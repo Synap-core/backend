@@ -49,6 +49,11 @@ import { useReauthOnUnauthorized } from "../use-reauth";
 import { FactsGrid } from "../facts-grid";
 import type { ObjectFrame } from "./object-frame";
 import { RenderedObject } from "../content/rendered-object";
+import {
+  automationStepPanel,
+  stepPanelFrame,
+  useStepSelection,
+} from "../step-panel/step-panel";
 
 /** Runs the Runs tab lists — the same window the console's run drawer reads. */
 const RUNS_SHOWN = 25;
@@ -57,11 +62,18 @@ export function AutomationObject({
   id,
   frame,
   onOpenRun,
+  stepPanel = false,
 }: {
   id: string;
   frame: ObjectFrame;
   /** Where a frame can show one run (the console's run drawer); else rows are inert. */
   onOpenRun?: (run: { id: string; flowName: string }) => void;
+  /**
+   * The step selected on the flow shows in full in ONE panel on the right
+   * (`step-panel.tsx`). Only a page with the room for a side: the console's
+   * own page of the object, never the receiver card or the beside panel.
+   */
+  stepPanel?: boolean;
 }) {
   const utils = trpc.useUtils();
   const query = trpc.automations.get.useQuery({ id }, { retry: false });
@@ -88,6 +100,7 @@ export function AutomationObject({
     },
   });
   useReauthOnUnauthorized(query.error, runs.error, pause.error);
+  const steps = useStepSelection();
 
   if (query.isLoading) return frame.loading("Loading rule…");
   const rule = query.data;
@@ -110,10 +123,17 @@ export function AutomationObject({
     : null;
   const description = shortDescription(rule.description);
   const runRows = runs.data?.runs ?? [];
+  const shown = stepPanel
+    ? stepPanelFrame(
+        frame,
+        steps.door,
+        automationStepPanel(rule.flowDefinition, steps.selection, steps.close)
+      )
+    : frame;
 
   return (
     <>
-      {frame.object({
+      {shown.object({
         header: {
           kind: "automation",
           noun: "Rule",
@@ -188,6 +208,7 @@ export function AutomationObject({
                 }}
                 workspaceId={rule.workspaceId ?? null}
                 title={rule.name}
+                hostSelects={stepPanel}
                 fallback={
                   <div className="flex flex-col gap-4">
                     {description && (

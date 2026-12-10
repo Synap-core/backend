@@ -29,6 +29,10 @@ const h = vi.hoisted(() => ({
   process: undefined as unknown,
   rule: undefined as unknown,
   run: undefined as unknown,
+  /** What each `RenderedObject` was asked: whether the host shows the step. */
+  hostSelects: [] as unknown[],
+  /** Every `playbooks.get` asked, with whether it was enabled. */
+  playbookGets: [] as boolean[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -55,6 +59,12 @@ vi.mock("../../../../lib/trpc", () => {
       useUtils: () => ({}),
       playbooks: {
         process: query(() => h.process),
+        get: {
+          useQuery: (_input: unknown, opts: { enabled: boolean }) => {
+            h.playbookGets.push(opts.enabled);
+            return { data: undefined, isError: false };
+          },
+        },
         archive: mutation,
         update: mutation,
       },
@@ -94,8 +104,8 @@ vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
 // The bodies' renderer resolution is tested on its own: no cell answers here,
 // so each page's own body draws.
 vi.mock("../content/rendered-object", () => ({
-  RenderedObject: (p: { fallback: unknown }) =>
-    typeof p.fallback === "function"
+  RenderedObject: (p: { fallback: unknown; hostSelects?: boolean }) =>
+    h.hostSelects.push(p.hostSelects) && typeof p.fallback === "function"
       ? (p.fallback as (c: { notInstalled: boolean }) => unknown)({
           notInstalled: false,
         })
@@ -207,6 +217,8 @@ const renderProcess = () =>
 
 beforeEach(() => {
   setAmbientCatalogLocale("en");
+  h.hostSelects = [];
+  h.playbookGets = [];
   h.process = processRead();
   h.rule = {
     id: RULE,
@@ -326,6 +338,49 @@ describe("a playbook's header", () => {
     const header = text(headerOf(renderProcess()));
     expect(header.indexOf("Pause")).toBeGreaterThan(-1);
     expect(header.indexOf("Pause")).toBeLessThan(header.indexOf("Open in app"));
+  });
+});
+
+describe("the step panel is the console page's alone", () => {
+  // `stepPanel` is what `/processes/[id]` and `/automations/[id]` pass. Any
+  // other place (the receiver card, the beside panel) has no room for a
+  // side: its frame is never asked for a selection, and it draws no shell.
+  it("a process page with it asks the flow for the selected step, under the panel's shell", () => {
+    const page = renderToStaticMarkup(
+      <ProcessObject
+        id={PLAYBOOK}
+        frame={FRAME}
+        viewerIsPodAdmin={false}
+        stepPanel
+      />
+    );
+    expect(h.hostSelects).toEqual([true]);
+    expect(page).toContain("data-step-panel-page");
+    // No step selected: no side, and what a step makes is not read.
+    expect(page).not.toContain("<aside");
+    expect(h.playbookGets).toEqual([false]);
+  });
+
+  it("a process drawn anywhere else is as it was: no selection asked, no shell", () => {
+    const page = renderProcess();
+    expect(h.hostSelects).toEqual([false]);
+    expect(page).not.toContain("data-step-panel-page");
+    expect(h.playbookGets).toEqual([false]);
+  });
+
+  it("an automation page with it asks too; without it, it does not", () => {
+    const withPanel = renderToStaticMarkup(
+      <AutomationObject id={RULE} frame={FRAME} stepPanel />
+    );
+    expect(h.hostSelects).toEqual([true]);
+    expect(withPanel).toContain("data-step-panel-page");
+    expect(withPanel).not.toContain("<aside");
+    h.hostSelects = [];
+    const without = renderToStaticMarkup(
+      <AutomationObject id={RULE} frame={FRAME} />
+    );
+    expect(h.hostSelects).toEqual([false]);
+    expect(without).not.toContain("data-step-panel-page");
   });
 });
 

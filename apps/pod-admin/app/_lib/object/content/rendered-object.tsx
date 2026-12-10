@@ -52,6 +52,7 @@ import type {
 } from "@synap-core/types/renderer-resolution";
 import {
   CELL_FRAME_MAX_BYTES,
+  MAP_HOST_SELECTS,
   cellDeclaresInput,
   cellMayAct,
   type CellFrameProposed,
@@ -464,11 +465,20 @@ export function useDrawsCell(
   return state.state === "resolved" && drawn.cellKey !== null;
 }
 
-/** A frame identity naming only its anchor (none: an empty identity). */
-function frameAnchorIdentity(
-  anchor: FrameAnchor | null
+/**
+ * A frame identity naming only its anchor (none: an empty identity), and,
+ * when the page shows the selected step beside the flow (`hostSelects`), the
+ * host filter that asks the frame for it (`MAP_HOST_SELECTS`: a frame that
+ * does not know the filter draws as it always did).
+ */
+export function frameAnchorIdentity(
+  anchor: FrameAnchor | null,
+  hostSelects = false
 ): Omit<ModuleFrameIdentity, "typeKey"> {
-  return anchor ? { anchor } : {};
+  return {
+    ...(anchor ? { anchor } : {}),
+    ...(hostSelects ? { filters: { ...MAP_HOST_SELECTS } } : {}),
+  };
 }
 
 /** A surface the object opens on, as the page is handed it to draw. */
@@ -525,6 +535,7 @@ export function RenderedObject({
   attachedLook,
   anchor,
   sayTooLarge = false,
+  hostSelects = false,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -559,6 +570,11 @@ export function RenderedObject({
   anchor?: FrameAnchor | null;
   /** `CellByKey`'s `sayTooLarge`: an editor's check of a look. */
   sayTooLarge?: boolean;
+  /**
+   * The page shows the step selected on an engine object's flow beside it
+   * (its `FrameSelectionProvider`): the frame is asked to say which one.
+   */
+  hostSelects?: boolean;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -627,7 +643,10 @@ export function RenderedObject({
             : {}
           : subject.kind === "entity"
             ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
-            : frameAnchorIdentity(subjectFrameAnchor(subject, anchor));
+            : frameAnchorIdentity(
+                subjectFrameAnchor(subject, anchor),
+                hostSelects
+              );
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

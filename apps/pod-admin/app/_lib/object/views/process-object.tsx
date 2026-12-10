@@ -78,6 +78,11 @@ import {
 } from "../../../(admin)/processes/_lib/process-page";
 import { TurnOnButton, useProcessStatus } from "../use-process-status";
 import { RenderedObject } from "../content/rendered-object";
+import {
+  stepPanelFrame,
+  useProcessStepPanel,
+  useStepSelection,
+} from "../step-panel/step-panel";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
@@ -87,6 +92,7 @@ export function ProcessObject({
   frame,
   viewerIsPodAdmin,
   onArchived,
+  stepPanel = false,
 }: {
   id: string;
   frame: ObjectFrame;
@@ -94,6 +100,12 @@ export function ProcessObject({
   viewerIsPodAdmin: boolean;
   /** After an archive lands (not when it was proposed). */
   onArchived?: () => void;
+  /**
+   * The step selected on the flow shows in full in ONE panel on the right
+   * (`step-panel.tsx`). Only a page with the room for a side: the console's
+   * own page of the object, never the receiver card or the beside panel.
+   */
+  stepPanel?: boolean;
 }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
@@ -117,6 +129,14 @@ export function ProcessObject({
   const status = useProcessStatus();
   const archive = trpc.playbooks.archive.useMutation();
   useReauthOnUnauthorized(query.error);
+  const steps = useStepSelection();
+  const panel = useProcessStepPanel(
+    id,
+    query.data,
+    stepPanel ? steps.selection : null,
+    steps.close
+  );
+  const shown = stepPanel ? stepPanelFrame(frame, steps.door, panel) : frame;
 
   const spaceName = useMemo(() => {
     const names = new Map(
@@ -222,7 +242,7 @@ export function ProcessObject({
     : null;
 
   const blocks = blocksToDraw(read);
-  return frame.object({
+  return shown.object({
     header: {
       kind: "playbook",
       title: def.name,
@@ -272,6 +292,7 @@ export function ProcessObject({
           }}
           workspaceId={workspaceId}
           title={def.name}
+          hostSelects={stepPanel}
           fallback={
             <div className="flex flex-col gap-6">
               {blocks

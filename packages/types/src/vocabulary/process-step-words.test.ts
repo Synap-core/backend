@@ -10,7 +10,9 @@ import { describe, expect, it } from "vitest";
 import { PROCESS_STEP_RUNNER_KINDS } from "../processes/steps.js";
 import { trackStepGateLabel } from "../units/track-step.js";
 import {
+  STEP_FIELD_LABELS,
   STEP_RUNNER_KIND_LABELS,
+  resolveStepFieldLabel,
   resolveFormerObjectNouns,
   resolveObjectNoun,
   resolveStepRunnerLabel,
@@ -45,6 +47,35 @@ describe("step runner words", () => {
       trackStepGateLabel("human")
     );
     expect(resolveStepRunnerLabel("machine_step")).toBe("Machine step");
+  });
+});
+
+describe("step field words (the step panel's labels)", () => {
+  it("names the approved labels, each field its own words", () => {
+    expect(resolveStepFieldLabel("goal")).toBe("Instruction");
+    expect(resolveStepFieldLabel("runner")).toBe("Worked by");
+    expect(resolveStepFieldLabel("tools")).toBe("Uses");
+    expect(resolveStepFieldLabel("expectedOutputs")).toBe("Makes");
+    expect(resolveStepFieldLabel("expression")).toBe("Looks at");
+    expect(resolveStepFieldLabel("cases")).toBe("Branches");
+    const fields = Object.keys(STEP_FIELD_LABELS);
+    expect(new Set(fields.map((f) => resolveStepFieldLabel(f))).size).toBe(
+      fields.length
+    );
+  });
+
+  it("every field has French words; an unknown field humanizes, none is empty", () => {
+    for (const field of Object.keys(STEP_FIELD_LABELS)) {
+      const fr = resolveStepFieldLabel(field, { locale: "fr" });
+      expect(fr, field).toBe(
+        vocabularyFr[`stepField.${field}` as keyof typeof vocabularyFr]
+      );
+      expect(fr, field).toBeTruthy();
+    }
+    // No "differs from English" check: "Branches" is spelled the same in both.
+    expect(resolveStepFieldLabel("goal", { locale: "fr" })).toBe("Consigne");
+    expect(resolveStepFieldLabel("retry_policy")).toBe("Retry policy");
+    expect(resolveStepFieldLabel(null)).toBe("");
   });
 });
 
