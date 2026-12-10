@@ -52,6 +52,7 @@ export function destinationName(
 ): string {
   const t = createT(locale, DESTINATION_CATALOGS);
   if (d === null || d === undefined) return t(destinationNameKey(d));
-  if (d.kind === "s3" || d.kind === "rest") return d.name;
-  return t(destinationNameKey(d));
+  if (d.kind === "synap" || d.kind === "repository")
+    return t(destinationNameKey({ kind: d.kind }));
+  return "name" in d ? d.name : t("offsite");
 }
