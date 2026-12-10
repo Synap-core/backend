@@ -2703,7 +2703,11 @@
           "sessionId": { "type": "string", "format": "uuid" },
           "projectId": { "type": ["string", "null"], "format": "uuid" },
           "forceSession": { "type": "boolean" },
-          "previewOnly": { "type": "boolean" }
+          "previewOnly": { "type": "boolean" },
+          "sourceRootId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,200}$"
+          }
         },
         "required": ["userId", "source", "items"]
       },
@@ -13477,6 +13481,10 @@
                     "additionalProperties": { "type": "string" }
                   },
                   "previewOnly": { "type": "boolean" },
+                  "sourceRootId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._:-]{1,200}$"
+                  },
                   "userId": { "type": "string", "minLength": 1 }
                 },
                 "required": ["source", "items"]

@@ -52,6 +52,7 @@ import {
   type IdentityResolutionInput,
 } from "../routers/proposals/executors/identity-resolution.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
+import { isImportSourceProvider } from "../import/import-stable-identity.js";
 import {
   advanceExistingFacet,
   type AdvanceableFacet,
@@ -1913,21 +1914,41 @@ export async function materializeCompositeGraph(
         // the caller's stable namespace (a retry), link the prior entity instead of
         // re-creating. Keyed by `${namespace}:${op.ref}` — distinct ops have
         // distinct refs, so two same-named entities never collide.
-        const idemExternalId =
-          options?.idempotency && op.ref
+        //
+        // An imported file's STABLE key (an `import:` link the op declares,
+        // `import-stable-identity.ts`) is its key instead: the same file applied
+        // again — this proposal retried, or a second run's proposal filed before
+        // the first was approved — links the entity it already made, never a
+        // second one. Its link is registered by the `externalLinks` pass below.
+        const stableLink = options?.idempotency
+          ? op.externalLinks?.find((l) => isImportSourceProvider(l.provider))
+          : undefined;
+        const idemProvider =
+          stableLink?.provider ?? options?.idempotency?.provider;
+        const idemExternalId = stableLink
+          ? stableLink.externalId
+          : options?.idempotency && op.ref
             ? `${options.idempotency.namespace}:${op.ref}`
+            : undefined;
+        const idemSeenKey =
+          idemExternalId !== undefined
+            ? stableLink
+              ? `${stableLink.provider}\0${idemExternalId}`
+              : idemExternalId
             : undefined;
         let idemHitId: string | null = null;
         if (
           options?.idempotency &&
+          idemProvider &&
           idemExternalId &&
+          idemSeenKey &&
           !op.existingEntityId &&
           // Only honor a hit from a PRIOR call (a real retry). A hit on a key already
           // created in THIS call is a within-proposal duplicate ref → do NOT merge.
-          !idemSeenThisCall.has(idemExternalId)
+          !idemSeenThisCall.has(idemSeenKey)
         ) {
           idemHitId = await options.idempotency.lookup(
-            options.idempotency.provider,
+            idemProvider,
             idemExternalId
           );
         }
@@ -1967,7 +1988,7 @@ export async function materializeCompositeGraph(
           if (await options?.idempotency?.ownsRetry?.(idemHitId)) {
             linkedByRetry = true;
           }
-          if (idemExternalId) idemSeenThisCall.add(idemExternalId);
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         } else if (resolutionDecision && !resolutionDecision.keepBoth) {
           realId = resolutionDecision.receipt.entityId;
           linkedExisting = true;
@@ -2155,15 +2176,16 @@ export async function materializeCompositeGraph(
             }
           }
           // Register the op's stable key so a retry under the same namespace links
-          // this entity instead of re-creating it.
-          if (options?.idempotency && idemExternalId) {
+          // this entity instead of re-creating it. A stable import key is
+          // registered with the op's other `externalLinks` below.
+          if (options?.idempotency && idemExternalId && !stableLink) {
             await options.idempotency.register(
               realId,
               options.idempotency.provider,
               idemExternalId
             );
-            idemSeenThisCall.add(idemExternalId);
           }
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         }
 
         // External records this entity mirrors (a connection sync's Google event,

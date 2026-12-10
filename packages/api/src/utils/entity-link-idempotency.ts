@@ -38,6 +38,11 @@ import {
   registerIdentitySignals,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { TRPCError } from "@trpc/server";
+import {
+  importSourceProviderBelongsTo,
+  isImportSourceProvider,
+} from "../import/import-stable-identity.js";
 
 const logger = createLogger({ module: "entity-link-idempotency" });
 
@@ -158,6 +163,13 @@ export function makeExternalLinkIdempotency(
     // resolves onto an entity the user owns, or one a connection of theirs
     // produced (an import someone else approved).
     lookup: async (p, externalId) => {
+      // Another user's stable import key is never theirs to resolve.
+      if (
+        isImportSourceProvider(p) &&
+        !importSourceProviderBelongsTo(p, userId)
+      ) {
+        return null;
+      }
       const [existing] = await database
         .select({ entityId: entityExternalLinks.entityId })
         .from(entityExternalLinks)
@@ -187,6 +199,18 @@ export function makeExternalLinkIdempotency(
     // lookup above would miss on every later retry and each retry would create
     // another duplicate.
     register: async (entityId, p, externalId, link) => {
+      // A stable import key names its user (`import:<userId>:<root>`): one
+      // naming another member would pre-register (or adopt) their file, so a
+      // forged op is refused rather than written.
+      if (
+        isImportSourceProvider(p) &&
+        !importSourceProviderBelongsTo(p, userId)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `external link ${p} belongs to another user's import`,
+        });
+      }
       // A mirrored record carries its source-app url and the connection that
       // produced it; an op-keyed idempotency key carries neither (sentinel).
       const linkFields = {

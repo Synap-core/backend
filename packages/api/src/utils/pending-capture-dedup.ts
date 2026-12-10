@@ -54,6 +54,7 @@ import {
 } from "../services/retrieval/stopwords.js";
 import { tokenize } from "../services/retrieval/understand-query.js";
 import { openLink } from "./deep-links.js";
+import { IMPORT_SOURCE_DOCUMENT_PROPERTY } from "../import/import-stable-identity.js";
 
 /** The create-graph proposal types whose operations[] we can scan in v1. */
 const CAPTURE_GRAPH_PROPOSAL_TYPES = ["import.graph", "capture.graph"] as const;
@@ -458,7 +459,23 @@ export function computeImportGraphIdempotencyKey(input: {
         title: op.title,
         description: op.description,
         content: op.content,
-        properties: op.properties,
+        properties: withoutRunProvenance(op.properties),
+      });
+    } else if (
+      op.op === "update_entity" &&
+      op.patch.properties?.sourcePath !== undefined
+    ) {
+      // A re-import's change to a file it imported before (every such patch
+      // names the file's `sourcePath`, import-stable-identity): part of what
+      // the graph means, so a re-sent analyze of the same edit dedups and a
+      // later edit files its own proposal. Other updates (an identity fill,
+      // which never carries the import's own keys) are left out, as before,
+      // so every existing key is unchanged.
+      entities.push({
+        ref: op.ref,
+        profileSlug: `update:${op.entityId}`,
+        title: op.patch.title,
+        properties: withoutRunProvenance(op.patch.properties),
       });
     } else if (op.op === "create_relation") {
       relations.push({
@@ -477,6 +494,24 @@ export function computeImportGraphIdempotencyKey(input: {
     entities,
     relations,
   });
+}
+
+/**
+ * Properties minus the per-run pointer to the staged source document
+ * (`IMPORT_SOURCE_DOCUMENT_PROPERTY`): each run stages its own rows for the
+ * same files, so folding it in would make no re-sent analyze ever dedup.
+ */
+function withoutRunProvenance(
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!properties || !(IMPORT_SOURCE_DOCUMENT_PROPERTY in properties)) {
+    return properties;
+  }
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(properties)) {
+    if (k !== IMPORT_SOURCE_DOCUMENT_PROPERTY) rest[k] = v;
+  }
+  return rest;
 }
 
 /** Recursively sort object keys so JSON.stringify is order-independent. */

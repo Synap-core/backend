@@ -20,6 +20,7 @@ import {
 import { importCurateProcedures } from "./import-curate.js";
 import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
 import { refuseCorpusPlacementAtEnqueue } from "../services/import/item-homes.js";
+import { SOURCE_ROOT_ID_PATTERN } from "../import/import-stable-identity.js";
 
 const logger = createLogger({ module: "import-router" });
 
@@ -69,6 +70,12 @@ const AnalyzeImportSchema = z.object({
    * Prevents inbox spam from preview/analyze loops.
    */
   previewOnly: z.boolean().optional(),
+  /**
+   * The source root, the same on every run of it (the CLI's id for a folder or
+   * vault). A re-run then skips unchanged files, updates changed ones and
+   * reports the missing ones. Send it only with the whole root.
+   */
+  sourceRootId: z.string().regex(SOURCE_ROOT_ID_PATTERN).optional(),
 });
 
 const applyImportOpsOrProposal = (
@@ -181,6 +188,7 @@ export const importRouter = router({
         playbookId: input.playbookId ?? null,
         playbookParams: input.playbookParams,
         previewOnly: input.previewOnly,
+        ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
       });
     }),
 
@@ -236,6 +244,7 @@ export const importRouter = router({
         sessionId: input.sessionId ?? null,
         projectId: input.projectId ?? null,
         previewOnly: input.previewOnly,
+        ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
       });
     }),
 
@@ -285,6 +294,7 @@ export const importRouter = router({
           source: input.source,
           items: input.items,
           aiStructure: input.aiStructure,
+          ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
           ...(session.sessionId ? { sessionId: session.sessionId } : {}),
           // The worker files under the queuing key's grant (the key fence).
           ...(grant ? { grant } : {}),

@@ -16,6 +16,10 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import {
+  describeReimport,
+  type ReimportSummary,
+} from "../../import/import-stable-identity.js";
 import type {
   ImportCorpusJobMeta,
   ImportCorpusPayload,
@@ -35,12 +39,20 @@ export interface ImportCorpusAnalyzeResult {
     counts?: { filesProcessed?: number; filesFailed?: number };
     findings?: Array<{ id?: string; severity: string; message: string }>;
   };
+  /** A re-run of a source root (`import-stable-identity.ts`). */
+  reimport?: ReimportSummary;
 }
 
 export interface ImportCorpusJobDeps {
   analyze?: (p: ImportCorpusPayload) => Promise<ImportCorpusAnalyzeResult>;
   /** Is the queuing key still active (not revoked, not expired)? */
   keyActive?: (apiKeyId: string) => Promise<boolean>;
+  /** Close the run session through the one close door (test seam). */
+  closeRun?: (
+    sessionId: string,
+    userId: string,
+    summary: string
+  ) => Promise<void>;
   notice?: (
     sessionId: string | null,
     content: string,
@@ -71,6 +83,8 @@ async function analyzeWithOrchestrator(
       sessionId: p.sessionId ?? null,
       // The caller's opt-in, carried by the job (deterministic when absent).
       ...(p.aiStructure === true ? { aiStructure: true } : {}),
+      // The source root's stable identity (wave 2); absent on older jobs.
+      ...(p.sourceRootId ? { sourceRootId: p.sourceRootId } : {}),
     })
   )) as ImportCorpusAnalyzeResult;
 }
@@ -130,11 +144,30 @@ async function roomNotice(
   }
 }
 
+/** The one close door; a close that fails is logged, never fails the run. */
+async function closeRunSession(
+  sessionId: string,
+  userId: string,
+  summary: string
+): Promise<void> {
+  try {
+    const { completeFocusSession } =
+      await import("../focus-sessions/complete-session.js");
+    await completeFocusSession({ sessionId, userId, summary });
+  } catch (err) {
+    logger.warn({ err, sessionId }, "import corpus: run session not closed");
+  }
+}
+
 function files(n: number): string {
   return `${n} file${n === 1 ? "" : "s"}`;
 }
 
 function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
+  if (!res.proposalId && res.reimport) {
+    const rest = describeReimport(res.reimport);
+    return `Import finished: nothing changed since the last import that can be applied (${files(res.reimport.files)} read${rest ? `: ${rest}` : ""}).`;
+  }
   if (!res.proposalId) return "Import finished: nothing to propose.";
   if (res.deduplicated) {
     return "Import finished: this same import was already proposed, so no second proposal was filed.";
@@ -159,6 +192,7 @@ export async function runImportCorpusJob(
 ): Promise<ImportCorpusResult> {
   const analyze = deps.analyze ?? analyzeWithOrchestrator;
   const notice = deps.notice ?? roomNotice;
+  const closeRun = deps.closeRun ?? closeRunSession;
   const total = p.items?.length ?? 0;
   const key = `import-corpus:${meta.jobId}`;
 
@@ -198,11 +232,13 @@ export async function runImportCorpusJob(
     throw err;
   }
 
-  await notice(
-    res.sessionId ?? p.sessionId ?? null,
-    finishedLine(res, total),
-    `${key}:finished`
-  );
+  const runSessionId = res.sessionId ?? p.sessionId ?? null;
+  await notice(runSessionId, finishedLine(res, total), `${key}:finished`);
+  // A re-run with nothing to file: its run is done, not left hanging with a
+  // room that says nothing happened.
+  if (!res.proposalId && res.reimport && runSessionId) {
+    await closeRun(runSessionId, p.userId, finishedLine(res, total));
+  }
 
   // Project the orchestrator's own numbers into the queue's OUTPUT contract
   // (ImportCorpusResult). pg-boss persists whatever the worker resolves to as
@@ -230,5 +266,8 @@ export async function runImportCorpusJob(
         severity: f.severity,
         message: f.message,
       })),
+    ...(res.reimport
+      ? { reimport: res.reimport as unknown as Record<string, unknown> }
+      : {}),
   };
 }

@@ -138,6 +138,12 @@ const CorpusJobOutputSchema = z
         })
       )
       .optional(),
+    /**
+     * A re-run of a source root (`sourceRootId`): counts (new, unchanged,
+     * changed, updated, conflicts, moved, deletedInPod, missing) and the rows
+     * of the changed, moved, deleted and missing files. Absent otherwise.
+     */
+    reimport: z.record(z.string(), z.unknown()).optional(),
   })
   .nullable();
 
@@ -421,6 +427,7 @@ export function registerCaptureRoutes(app: HubHono): void {
           source: body.source,
           items: body.items,
           aiStructure: body.aiStructure,
+          ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
           ...(session.sessionId ? { sessionId: session.sessionId } : {}),
           // The worker files the proposal: it needs the acting agent to
           // attribute it, exactly as /import/analyze does.
@@ -1229,6 +1236,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         projectId: body.projectId ?? null,
         forceSession: body.forceSession,
         previewOnly: body.previewOnly,
+        ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
       });
 
       logger.info(
