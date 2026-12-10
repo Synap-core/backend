@@ -64,8 +64,8 @@ vi.mock("./ask-slots.js", () => ({
 
 import { readEmbed } from "@synap-core/markdown-core/embeds";
 import { parseMarkdown } from "@synap-core/markdown-core/processor";
+import { holdsAskDefinition } from "@synap/database";
 import {
-  holdsAskDefinition,
   materializeAskDefinitions,
   materializeAskDefinitionsInOps,
   opsHoldAskDefinition,

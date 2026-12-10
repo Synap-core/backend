@@ -210,6 +210,8 @@ async function storeWholeQuote(p: {
     userId: p.userId,
     workspaceId: p.workspaceId,
     sourceProposalId: null,
+    // The person's own words: kept as written.
+    draftedByAgentUserId: null,
   });
   return id;
 }

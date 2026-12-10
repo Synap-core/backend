@@ -23,6 +23,7 @@ import {
   drizzleSql,
   EntityRepository,
   EntityBodyService,
+  isUnfiledAskDefinitionError,
   materializeEntity,
   eventRepository,
   insertChannelMessage,
@@ -351,12 +352,16 @@ export async function executeOutputStep(
       // carrying `documentId` — no post-create UPDATE, no window in which the
       // entity exists bodyless, and no second write to fail halfway.
       // FAILURE ISOLATION: setBody's text path catches its own storage/repo
-      // failures and folds back to `{ inlineContent }` (entity-body-service.ts
-      // :246-254), so a materialization failure degrades to inline content on
-      // the entity instead of failing the step or orphaning a document. We add
-      // no second layer — doing so would only convert a degraded-but-complete
+      // failures and folds back to `{ inlineContent }` (entity-body-service.ts),
+      // so a materialization failure degrades to inline content on the entity
+      // instead of failing the step or orphaning a document. We add no second
+      // layer for those — doing so would only convert a degraded-but-complete
       // write into a step failure, and pg-boss would retry it into a duplicate
-      // entity.
+      // entity. ONE refusal is not folded back: an agent's body holding an
+      // unfiled question definition (`ask-definition-guard.ts`) throws before
+      // anything is written. It can never succeed on a retry, so it is turned
+      // into a policy block (non-retryable, `decideStepRetry`) and the step
+      // fails once with the refusal's sentence; no entity is created.
       let documentId: string | undefined;
       let entityProperties = properties;
       // Only pre-mint (and pass) an id on the body path — the no-body path keeps
@@ -364,21 +369,28 @@ export async function executeOutputStep(
       const preMintedEntityId = bodyText ? randomUUID() : undefined;
 
       if (bodyText && preMintedEntityId) {
-        const body = await new EntityBodyService(db, eventRepository).setBody({
-          entityId: preMintedEntityId,
-          userId: ownerId,
-          workspaceId: workspaceId ?? null,
-          title: title || undefined,
-          text: bodyText,
-          // Provenance travels verbatim onto the `documents` row — the same
-          // agent/system attribution the entity row gets, plus the run's
-          // correlation id. Never re-labelled "human".
-          provenance: {
-            ...provenance,
-            createdByUserId: ownerId,
-            correlationId: automationContext.rootRunId,
-          },
-        });
+        const body = await new EntityBodyService(db, eventRepository)
+          .setBody({
+            entityId: preMintedEntityId,
+            userId: ownerId,
+            workspaceId: workspaceId ?? null,
+            title: title || undefined,
+            text: bodyText,
+            // Provenance travels verbatim onto the `documents` row — the same
+            // agent/system attribution the entity row gets, plus the run's
+            // correlation id. Never re-labelled "human".
+            provenance: {
+              ...provenance,
+              createdByUserId: ownerId,
+              correlationId: automationContext.rootRunId,
+            },
+          })
+          .catch((err: unknown) => {
+            if (isUnfiledAskDefinitionError(err)) {
+              throw new PolicyBlockedError("deny", err.message);
+            }
+            throw err;
+          });
         if (body.documentId) {
           documentId = body.documentId;
         } else if (body.inlineContent !== undefined) {
