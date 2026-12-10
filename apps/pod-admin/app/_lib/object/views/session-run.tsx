@@ -10,18 +10,25 @@
  *     and its computer each a door;
  *   • starting: handed, no run of it yet: "● Starting… · Claude on devbox"
  *     (the page reads the session again while it shows, `runLineRefetchMs`);
- *   • ended: one quiet line whose mark is its verdict; its agent and exit
- *     code one rung down (a disclosure);
- *   • nobody runs it (`agent_not_running`): the mark and, for the owner, why
- *     (the wake refusal as a mark, its fix as one sentence) and ONE filled
- *     act: hand it to another agent that takes the person's work AND this
- *     session's (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`)
- *     through `focusSessions.attachAgent` with `removeAgentId` (one act, with
- *     Undo), else the wake fix's page (`wakeFixDoor`). No agent takes the
- *     work: EXPLAIN, with the page that changes it (`noTakerDoor`). A refusal
- *     is worded from its typed reason (`handOffRefusalWords`), never the
- *     pod's agent-facing sentence;
+ *   • ended: one quiet line whose mark is its verdict; its agent one rung
+ *     down (a disclosure), its exit code one more (machinery, behind
+ *     "Details");
+ *   • nobody runs it (`agent_not_running`): ONE line, the mark, why its
+ *     agent can't start (the reason's words, never a second mark) and the
+ *     agent; for the owner the fix as one sentence and ONE filled act: hand
+ *     it to another agent that takes the person's work AND this session's
+ *     (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`) through
+ *     `focusSessions.attachAgent` with `removeAgentId` (one act, with Undo),
+ *     else resume its paused agent right here (`agentUsers.setPaused`, with
+ *     Undo), else the fix's page (`wakeFixDoor`). No agent takes the work:
+ *     EXPLAIN, with the page that changes it (`noTakerDoor`). A refusal stays
+ *     on the section (`WriteRefusal`) until the next act, worded from its
+ *     typed reason (`handOffRefusalWords`), never the pod's agent-facing
+ *     sentence;
  *   • nothing to tell: OMITTED. A failed holder read says so, with a retry.
+ *
+ * The run line is a live region (`role="status"`): a change of state is
+ * announced, not only drawn.
  */
 
 import {
@@ -56,6 +63,7 @@ import { StatusPill } from "../../../(admin)/components/status-pill";
 import { statusPillFor } from "../../../(admin)/components/status-tone";
 import { UNDO_WINDOW_MS } from "../../receipt/decision-receipt";
 import { receiptT } from "../../receipt/copy";
+import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { toneFillClass, toneTextClass } from "../../tone";
 import { objectPage } from "../content/markdown-model";
 import {
@@ -148,25 +156,17 @@ export function SessionRunSection({
       );
       break;
     case "not_running":
-      body = (
+      body = owner ? (
+        <NotRunning
+          sessionId={sessionId}
+          work={work}
+          view={view}
+          locale={locale}
+        />
+      ) : (
         <div className="flex flex-col gap-2" data-run="not-running">
-          <Line>
-            <RunMark tone={view.tone} label={view.label} />
-            <Sep />
-            <Where agent={view.agent} computer={view.computer} />
-          </Line>
-          {owner ? (
-            <NotRunningActs
-              sessionId={sessionId}
-              work={work}
-              agent={view.agent}
-              locale={locale}
-            />
-          ) : (
-            <p className="text-[12.5px] text-foreground/65">
-              {t("run.nobody")}
-            </p>
-          )}
+          <NotRunningLine view={view} why={null} locale={locale} />
+          <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
         </div>
       );
       break;
@@ -184,14 +184,51 @@ export function SessionRunSection({
   );
 }
 
+/**
+ * The run line. A line that moves on its own (live, starting) is a live
+ * region, so a change of state is announced; a settled one is not.
+ */
 function Line({ children, data }: { children: ReactNode; data?: string }) {
+  const moves = data === "live" || data === "starting";
   return (
     <p
+      role={moves ? "status" : undefined}
       className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/80"
       {...(data ? { "data-run": data } : {})}
     >
       {children}
     </p>
+  );
+}
+
+/**
+ * "● Agent not running · Paused · Claude on devbox": ONE line. Why its agent
+ * can't start is a word in the mark's ink beside it, never a second mark
+ * stacked under it.
+ */
+function NotRunningLine({
+  view,
+  why,
+  locale,
+}: {
+  view: Extract<SessionRunView, { kind: "not_running" }>;
+  why: string | null;
+  locale: Locale;
+}) {
+  return (
+    <Line data="not-running-line">
+      <RunMark tone={view.tone} label={view.label} />
+      {why && (
+        <>
+          <Sep />
+          <span className={`font-medium ${toneTextClass("warning")}`}>
+            {resolveAgentWakeRefusalLabel(why, locale)}
+          </span>
+        </>
+      )}
+      <Sep />
+      <Where agent={view.agent} computer={view.computer} />
+    </Line>
   );
 }
 
@@ -219,15 +256,28 @@ function EndedRun({
           </time>
         )}
       </summary>
-      <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-3">
-        <Where agent={view.agent} computer={view.computer} />
-        <Sep />
-        <span>
-          {view.exitCode
-            ? t("run.exitCode", { code: view.exitCode })
-            : t("run.saidNothing")}
-        </span>
-      </p>
+      <div className="mt-1.5 flex flex-col gap-1 pl-3">
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <Where agent={view.agent} computer={view.computer} />
+          {!view.exitCode && (
+            <>
+              <Sep />
+              <span>{t("run.saidNothing")}</span>
+            </>
+          )}
+        </p>
+        {/* How the process exited is machinery: one more rung down. */}
+        {view.exitCode && (
+          <details data-run="exit">
+            <summary className="w-fit cursor-pointer select-none rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+              {t("run.details")}
+            </summary>
+            <p className="mt-1 font-mono text-[12px]">
+              {t("run.exitCode", { code: view.exitCode })}
+            </p>
+          </details>
+        )}
+      </div>
     </details>
   );
 }
@@ -298,35 +348,53 @@ const nameOf = (a: Pick<RosterAgentLike, "name">) =>
   a.name ?? resolveObjectNoun("agent");
 
 /**
- * What the owner can do about a session nobody runs: why (the wake refusal
- * as a mark, its fix as one sentence), then ONE filled act and at most one
- * other; with no act at all, EXPLAIN with the page that changes it.
+ * A session nobody runs, for its owner: the one line (with why its agent
+ * can't start), the fix as one sentence, then ONE filled act and at most one
+ * other; with no act at all, EXPLAIN with the page that changes it. A
+ * refused or failed act stays here until the next one.
  */
-function NotRunningActs({
+function NotRunning({
   sessionId,
   work,
-  agent,
+  view,
   locale,
 }: {
   sessionId: string;
   work: WorkProtocol;
-  agent: RunAgent;
+  view: Extract<SessionRunView, { kind: "not_running" }>;
   locale: Locale;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
+  const agent = view.agent;
   const roster = trpc.agentUsers.roster.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,
   });
   const attach = trpc.focusSessions.attachAgent.useMutation();
-  if (roster.isLoading) return null;
+  const resume = trpc.agentUsers.setPaused.useMutation();
+  if (roster.isLoading) {
+    // Who else could take it is still being read: the shape of the acts.
+    return (
+      <div className="flex flex-col gap-2" data-run="not-running">
+        <NotRunningLine view={view} why={null} locale={locale} />
+        <div
+          aria-hidden
+          data-run="acts-loading"
+          className="h-8 w-40 rounded-md bg-foreground/[0.06] shimmer-pulse"
+        />
+      </div>
+    );
+  }
   if (roster.isError || !roster.data) {
     return (
-      <ResourceRowError
-        message={t("run.rosterFailed")}
-        onRetry={() => void roster.refetch()}
-      />
+      <div className="flex flex-col gap-2" data-run="not-running">
+        <NotRunningLine view={view} why={null} locale={locale} />
+        <ResourceRowError
+          message={t("run.rosterFailed")}
+          onRetry={() => void roster.refetch()}
+        />
+      </div>
     );
   }
   const agents = roster.data.agents;
@@ -338,7 +406,6 @@ function NotRunningActs({
     computerHref,
     computerId: own?.computer?.agentUserId ?? null,
     marketplaceHref: navHref("marketplace"),
-    computersHref: navHref("computers"),
   });
   const acts = notRunningActs({
     wake: own?.wake ?? null,
@@ -346,7 +413,14 @@ function NotRunningActs({
     candidates: candidates.length,
   });
 
-  const handOver = (to: RosterAgentLike) =>
+  // A failed act leaves its button busy then gone: put the reader on the
+  // section, where the refusal is said.
+  const focusSection = () =>
+    document.getElementById(sectionId(sessionId))?.focus();
+
+  const handOver = (to: RosterAgentLike) => {
+    // One refusal at a time: the other act's is answered by this one.
+    resume.reset();
     attach.mutate(handOverInput(sessionId, to.agentUserId, agent.id), {
       onSuccess: async () => {
         const key = addToast({
@@ -367,34 +441,61 @@ function NotRunningActs({
       },
       onError: (err) => {
         if (redirectToLoginIfUnauthorized(err)) return;
-        const words = handOffRefusalWords(
-          (err.data as { reasonCode?: unknown } | undefined)?.reasonCode,
-          { who: nameOf(to), work, takes: to.allowedWork, locale }
-        );
-        addToast(
-          words
-            ? {
-                title: t("run.handOffRefused"),
-                description: words,
-                color: "warning",
-              }
-            : {
-                title: t("run.handOffFailed"),
-                description: t("run.handOffFailedHint"),
-                color: "danger",
-              }
-        );
+        focusSection();
       },
     });
+  };
+
+  const resumeAgent = () => {
+    attach.reset();
+    resume.mutate(
+      { agentUserId: agent.id, paused: false },
+      {
+        onSuccess: async () => {
+          const key = addToast({
+            title: t("run.resumed", { agent: agent.name }),
+            color: "default",
+            timeout: UNDO_WINDOW_MS,
+            endContent: (
+              <UndoResume
+                sessionId={sessionId}
+                agent={agent}
+                onAnswered={() => key && closeToast(key)}
+              />
+            ),
+          });
+          await Promise.all([
+            utils.agentUsers.roster.invalidate(),
+            utils.agentUsers.list.invalidate(),
+            utils.focusSessions.get.invalidate({ id: sessionId }),
+          ]);
+          document.getElementById(sectionId(sessionId))?.focus();
+        },
+        onError: (err) => {
+          if (redirectToLoginIfUnauthorized(err)) return;
+          focusSection();
+        },
+      }
+    );
+  };
+
+  // The last act's refusal, kept on the section until the next act (a new
+  // `mutate` clears it).
+  const refusal =
+    handOffRefusal(attach, candidates, agents, work, locale) ??
+    (resume.error
+      ? {
+          title: t("run.resumeFailed", { agent: agent.name }),
+          detail: writeRefusalDetail(resume.error),
+        }
+      : null);
 
   const fixLabel =
-    door?.kind === "agent"
-      ? t("run.door.resume")
+    door?.kind === "move"
+      ? t("run.door.move")
       : door?.kind === "marketplace"
         ? t("run.door.marketplace")
-        : door?.kind === "computers"
-          ? t("run.door.computers")
-          : t("run.door.computer");
+        : t("run.door.computer");
 
   const act = (kind: NotRunningAct, filled: boolean) => {
     const style = {
@@ -403,6 +504,18 @@ function NotRunningActs({
       color: filled ? ("primary" as const) : ("default" as const),
       variant: filled ? ("solid" as const) : ("flat" as const),
     };
+    if (kind === "resume") {
+      return (
+        <Button
+          key={kind}
+          {...style}
+          isLoading={resume.isPending}
+          onPress={resumeAgent}
+        >
+          {t("run.resume", { agent: agent.name })}
+        </Button>
+      );
+    }
     if (kind === "fix_wake") {
       return (
         <Button key={kind} as={Link} href={door?.href ?? ""} {...style}>
@@ -442,7 +555,7 @@ function NotRunningActs({
             <DropdownItem
               key={a.agentUserId}
               description={[
-                resolveAgentWakeStateLabel(a.wake.state),
+                resolveAgentWakeStateLabel(a.wake.state, locale),
                 a.computer?.name,
               ]
                 .filter(Boolean)
@@ -456,17 +569,24 @@ function NotRunningActs({
     );
   };
 
+  const fix = why ? resolveAgentWakeRefusalFix(why, locale) : null;
+  const refusalNode = refusal && (
+    <WriteRefusal title={refusal.title} detail={refusal.detail} />
+  );
+
   if (!acts.primary) {
     // EXPLAIN: nothing here can get it working, and why.
     const to = noTakerDoor(agents, agent.id, work);
     return (
       <div className="flex flex-col items-start gap-2" data-run="explain">
-        {why && <WakeWhy why={why} locale={locale} />}
+        <NotRunningLine view={view} why={why} locale={locale} />
+        {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
         <p className="text-[12.5px] text-foreground/75">
           {t("run.noTaker", {
             work: resolveWorkProtocolLabel(work, { locale }),
           })}
         </p>
+        {refusalNode}
         <Button
           as={Link}
           href={
@@ -488,12 +608,12 @@ function NotRunningActs({
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      {why ? (
-        <WakeWhy why={why} locale={locale} />
-      ) : (
-        <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
-      )}
+    <div className="flex flex-col gap-2" data-run="not-running">
+      <NotRunningLine view={view} why={why} locale={locale} />
+      <p className="text-[12.5px] text-foreground/65">
+        {fix ?? t("run.nobody")}
+      </p>
+      {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
         {act(acts.primary, true)}
         {acts.secondary && act(acts.secondary, false)}
@@ -502,17 +622,83 @@ function NotRunningActs({
   );
 }
 
-/** Why its agent cannot be woken: the reason as a mark, its fix as one sentence. */
-function WakeWhy({ why, locale }: { why: string; locale: Locale }) {
-  const fix = resolveAgentWakeRefusalFix(why, locale);
+/**
+ * A refused or failed hand-over, in the person's words: the pod's typed
+ * reason (`handOffRefusalWords`) under "Not handed over", else "Couldn’t
+ * hand it over" with the plain hint. Null when the last hand-over did not
+ * fail.
+ */
+function handOffRefusal(
+  attach: {
+    error: { data?: unknown; message?: string } | null;
+    variables?: { agentId?: string } | undefined;
+  },
+  candidates: readonly RosterAgentLike[],
+  agents: readonly RosterAgentLike[],
+  work: WorkProtocol,
+  locale: Locale
+): { title: string; detail: string } | null {
+  if (!attach.error) return null;
+  const t = objectViewsT();
+  const to =
+    [...candidates, ...agents].find(
+      (a) => a.agentUserId === attach.variables?.agentId
+    ) ?? null;
+  const words = handOffRefusalWords(
+    (attach.error.data as { reasonCode?: unknown } | undefined)?.reasonCode,
+    {
+      who: to ? nameOf(to) : resolveObjectNoun("agent"),
+      work,
+      takes: to?.allowedWork ?? [],
+      locale,
+    }
+  );
+  return words
+    ? { title: t("run.handOffRefused"), detail: words }
+    : { title: t("run.handOffFailed"), detail: t("run.handOffFailedHint") };
+}
+
+/** Resuming its agent, undone: paused again. */
+function UndoResume({
+  sessionId,
+  agent,
+  onAnswered,
+}: {
+  sessionId: string;
+  agent: RunAgent;
+  onAnswered: () => void;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const undo = trpc.agentUsers.setPaused.useMutation({
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      // A failure never folds by itself (feedback-and-forms §1).
+      addToast({
+        title: t("run.undoResumeFailed", { agent: agent.name }),
+        color: "danger",
+        timeout: 0,
+      });
+    },
+    onSettled: async () => {
+      onAnswered();
+      await Promise.all([
+        utils.agentUsers.roster.invalidate(),
+        utils.agentUsers.list.invalidate(),
+        utils.focusSessions.get.invalidate({ id: sessionId }),
+      ]);
+    },
+  });
   return (
-    <div className="flex flex-col gap-1">
-      <RunMark
-        tone="warning"
-        label={resolveAgentWakeRefusalLabel(why, locale)}
-      />
-      {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
-    </div>
+    <Button
+      size="sm"
+      variant="flat"
+      radius="md"
+      isLoading={undo.isPending}
+      onPress={() => undo.mutate({ agentUserId: agent.id, paused: true })}
+    >
+      {receiptT()("undo")}
+    </Button>
   );
 }
 
