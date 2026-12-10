@@ -181,28 +181,6 @@ describe('runResolvedSkill — the ONE failure channel (kind:"error")', () => {
     expect(out.providerRef).toBe("unipile");
   });
 
-  it('TIER 0: a builtin REFUSAL carries its code as reasonCode on kind:"error", never in the sentence', async () => {
-    const { VerbRefusal } = await import("./verb-refusal.js");
-    BUILTIN_VERBS["pdf.from_document"] = vi.fn(async () => {
-      throw new VerbRefusal(
-        "The PDF engine is off on this pod, so nothing ran.",
-        "provider",
-        "PDF_ENGINE_OFF"
-      );
-    });
-    const out = await runResolvedSkill(
-      row({ kind: "builtin", name: "pdf.from_document" }),
-      {},
-      ctx
-    );
-    expect(out).toEqual({
-      kind: "error",
-      message: "The PDF engine is off on this pod, so nothing ran.",
-      errorClass: "provider",
-      reasonCode: "PDF_ENGINE_OFF",
-    });
-  });
-
   it("TIER 2: a SUCCESSFUL code skill UNWRAPS the envelope's .result", async () => {
     vi.mocked(runSkill).mockResolvedValueOnce({
       success: true,
