@@ -240,6 +240,15 @@ export const CELL_BRIDGE_READ_OPS = {
   // person asks, never per keystroke. No stream: one answer, the frame draws
   // its pending state while it waits.
   "ask.answer": ["query", "limit"],
+  // The links LEAVING some things (frame contract 30): a graph view's frame
+  // asks the relations among its rows, one bounded read per list of up to
+  // `CELL_BRIDGE_BATCH_MAX` things (`sourceIds`, a list param answered as ONE
+  // page of edges, not per key), never one read per row. The relations floor
+  // of `relations.list` narrowed by `sourceIds`, folded by
+  // `relationsFromAnswer`: id, both ends and the relation type, nothing else.
+  // At most `RELATIONS_FROM_PAGE_MAX` edges a page (`limit`, `offset`); the
+  // answer's `hasMore` says when a page was full. The host's space lens.
+  "relations.from": ["sourceIds", "type", "limit", "offset"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -420,6 +429,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "search.records": "refused",
   // One answer over the whole space's recall (frame contract 24).
   "ask.answer": "refused",
+  // The links leaving things the frame names by id (frame contract 30): not
+  // a set of the space's records, like `graph.of`.
+  "relations.from": "unaffected",
 };
 
 /**
@@ -2178,6 +2190,9 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   // `entities.count` counts.
   "statuses",
   "statusCategories",
+  // `relations.from` (frame contract 30): the things whose links are read,
+  // answered as one page of edges (`RelationsFromAnswer`), not per key.
+  "sourceIds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

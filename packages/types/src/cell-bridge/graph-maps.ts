@@ -1445,3 +1445,52 @@ export function mergeEngineMaps(
     cut: cut || edgeRows.length > ENGINE_MAP_MAX_EDGES,
   };
 }
+
+// ── relations.from ──────────────────────────────────────────────────────────
+
+/** The most edges one `relations.from` page carries (`relations.list`'s own cap). */
+export const RELATIONS_FROM_PAGE_MAX = 500;
+
+/** One link leaving one of the things asked: its id, both ends, its relation type. */
+export interface RelationsFromEdge {
+  id: string;
+  source: string;
+  target: string;
+  relation: string;
+}
+
+/** The `relations.from` answer: one page of the links leaving the things asked. */
+export interface RelationsFromAnswer {
+  edges: RelationsFromEdge[];
+  /** True when the page was full: a next page (`offset`) may hold more. */
+  hasMore: boolean;
+}
+
+/**
+ * A `relations.list` page read with `sourceIds` → the lean edges a graph
+ * view's frame draws (frame contract 30): id, both ends and the relation type
+ * only, never a relation's metadata or who wrote it. A row with no end (a
+ * dependency edge with no entity on one side) is dropped; `hasMore` is true
+ * when the page held `limit` rows. An answer without its list was not that
+ * read: it throws, so the frame gets an error, never "no links".
+ */
+export function relationsFromAnswer(
+  answer: unknown,
+  limit: number
+): RelationsFromAnswer {
+  const rows = listOf(recordOf(answer).relations, "The links");
+  const edges: RelationsFromEdge[] = [];
+  for (const r of rows.slice(0, RELATIONS_FROM_PAGE_MAX).map(recordOf)) {
+    const id = textOrNull(r.id, 100);
+    const source = textOrNull(r.sourceEntityId, 64);
+    const target = textOrNull(r.targetEntityId, 64);
+    if (!id || !source || !target) continue;
+    edges.push({
+      id,
+      source,
+      target,
+      relation: textOrNull(r.type, 100) ?? "related",
+    });
+  }
+  return { edges, hasMore: rows.length >= limit };
+}
