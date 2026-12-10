@@ -63,24 +63,6 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
             AND ssr_runner.agent_user_id = ssr.runner_agent_user_id
             AND ${runnerLiveSql("ssr_runner")}
         )
-        OR (
-          (SELECT count(*) FROM links ssr_bind
-            WHERE ssr_bind.from_type = 'participant'
-              AND ssr_bind.from_id = ssr.runner_agent_user_id
-              AND ssr_bind.to_type = 'tool'
-              AND ssr_bind.link_type = 'dispatched_via') = 1
-          AND EXISTS (
-            SELECT 1 FROM links ssr_bind
-            JOIN tools ssr_tool ON ssr_tool.id::text = ssr_bind.to_id
-            WHERE ssr_bind.from_type = 'participant'
-              AND ssr_bind.from_id = ssr.runner_agent_user_id
-              AND ssr_bind.to_type = 'tool'
-              AND ssr_bind.link_type = 'dispatched_via'
-              AND ssr_tool.kind = 'external'
-              AND ssr_tool.executor = 'external-agent'
-              AND coalesce(nullif(ssr_tool.status, ''), 'active') = 'active'
-          )
-        )
       )
   )`;
 }

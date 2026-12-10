@@ -527,7 +527,7 @@ export async function withNobodyRunning(
       if (!v) continue;
       out.set(s.id, {
         ...v,
-        runner: v.agentUserId === s.agentUserId ? v.runner : null,
+        runner: v.runner,
         kind: "person",
         waitKind: "agent_not_running",
         agentUserId: s.agentUserId,

@@ -497,7 +497,7 @@ export async function reportRunnerState(
           // A live row moves (THE runner rule); an END is recorded however
           // long the run was quiet (0497): its row left the window, its end
           // is still news.
-          ended ? undefined : runnerLiveSql(),
+          ended ? undefined : drizzleSql`${sessionRunners.lastSeenAt} > now() - make_interval(secs => 150)`,
           ended && endSaid
             ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text)`
             : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
