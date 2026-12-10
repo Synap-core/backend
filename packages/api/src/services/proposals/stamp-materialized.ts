@@ -28,6 +28,7 @@ import {
   inArray,
   isNull,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   proposals,
   transitionProposal,
   type ProposalTransitionSet,
@@ -1570,15 +1571,7 @@ export async function writeProducedEdges(args: {
         }))
       )
     )
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });
   return { inserted: inserted.length };
 }

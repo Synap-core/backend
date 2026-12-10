@@ -69,6 +69,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // `projects.get` with its pillars (`projectPillarsAnswer`).
   // `playbookIds` (frame contract 8): several processes in one read.
   "sessions.get": ["id"],
+  // ONE question of a session (frame contract 23): the stored slot with its
+  // answer, the asker and the viewer's role, read on the viewer's own floor
+  // (`focusSessions.askSlot`, lean through `askSlotAnswer`), the read the
+  // shared `askEmbedRead` draws an ask card from. `slot` is the slot's key or
+  // label, as a `:::synap-ask` directive names it. A session or a slot the
+  // viewer cannot read is an error, never an empty answer.
+  "sessions.ask": ["id", "slot"],
   "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
@@ -104,7 +111,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
   "automations.list": ["status", "limit", "offset"],
   "automations.runs": ["automationId", "limit"],
-  "playbooks.list": ["status", "limit", "cursor"],
+  // `params: true` (frame contract 22): each playbook also carries its
+  // declared params (what a run asks), for a bar's quick-run form.
+  "playbooks.list": ["status", "limit", "cursor", "params"],
   "surfaces.of": ["kind", "id"],
   // What a space CONNECTS to, for the outside layer of a space map (plan
   // d6587451): its declared data sources (the spaces it reads a domain
@@ -159,6 +168,53 @@ export const CELL_BRIDGE_READ_OPS = {
   // host's space when it names one, else the viewer's whole floor; on a
   // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "data.kinds": [],
+  // The WHOLE GRAPH (frame contract 20, decision 2329f2e0): every thing the
+  // viewer reads in the lens as a columnar skeleton (id, kind, title cut
+  // short) and the relations between two of them (`graph-skeleton.ts`), up
+  // to `GRAPH_SKELETON_MAX_NODES`, cut and said above it. `version`: the
+  // digest the host holds; unchanged, the pod answers `{ unchanged: true }`
+  // instead of the data. In the host's space when it names one, else the
+  // viewer's whole floor; on a project, what is filed in it, read once
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`); under a project filter, what the
+  // space holds of the project.
+  "graph.skeleton": ["version"],
+  // The WORK GRAPH (frame contract 21): the goals, the sessions and
+  // the links between them, folded for a map (`work-graph.ts`,
+  // `workGraphFrameAnswer`) from the pod's one work graph read
+  // (`focusSessions.graph`): each goal with the goal it sits under, each
+  // session with its goal and parent, the `serves`, `blocked_by` and
+  // `spawned_from` edges between two of them, each part's read state and what
+  // the window left out. In the host's space when it names one, else the
+  // viewer's whole floor; on a project, the project's sessions and every goal
+  // of it, read once (`CELL_BRIDGE_PROJECT_MERGED_OPS`). `trackId` narrows it
+  // to one goal's sessions, settled ones of any age.
+  "work.graph": ["trackId"],
+  // What the COMMAND BAR reads (frame contract 22, `command-bar.ts`): a bar
+  // drawn by a renderer cell asks the doors the console's own bar and the
+  // desktop's palette already ask, never a second search.
+  // `find.things`: THE find door (`knowledge.find`, `findForCaller`): the
+  // runnable verbs, intents, playbooks, spaces, libraries and every object
+  // that opens, by its words, each row with its door. `catalogs` narrows it
+  // (a list of the door's own catalogs; an unknown name is dropped).
+  // `search.records`: the records by their words (`typesense.search`, the
+  // index the palette's instant hits read), lean (`searchRecordsAnswer`).
+  // `entities.recent`: the things last changed on the viewer's floor in the
+  // lens (`entities.list` by `updatedAt`, newest first), lean
+  // (`entitiesRecentAnswer`). `commands.list`: the actions runnable here
+  // (`projectRunnableActions` over the registry, the projection Hub
+  // `GET /capabilities/actions` and MCP answer), lean
+  // (`commandsListAnswer`). A playbook's params ride `playbooks.list` with
+  // `params: true`.
+  "find.things": ["query", "catalogs", "limit"],
+  "search.records": ["query", "collections", "entityTypes", "limit", "prefix"],
+  "entities.recent": ["profileSlug", "limit"],
+  "commands.list": ["limit"],
+  // ONE ANSWER from the pod (frame contract 24): the recall door
+  // (`knowledge.answer`, what `synap_ask` answers), brief, with the sources it
+  // drew from (`askAnswerAnswer`). It runs a model: a bar asks it when the
+  // person asks, never per keystroke. No stream: one answer, the frame draws
+  // its pending state while it waits.
+  "ask.answer": ["query", "limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -227,10 +283,17 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * in the project, read once over the caller's floor (a thing counted once,
  * a link between two of its spaces kept). `engine.map`: run in every space
  * of the project the caller reads, merged (`mergeEngineMaps`); a space
- * whose read fails fails the read.
+ * whose read fails fails the read. `graph.skeleton` (frame contract 20): as
+ * `data.kinds`, what is filed in the project, read once. `work.graph` (frame
+ * contract 21): the project's sessions and goals, read once.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["data.kinds", "engine.map"]);
+  new Set<CellBridgeReadOp>([
+    "data.kinds",
+    "engine.map",
+    "graph.skeleton",
+    "work.graph",
+  ]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -267,6 +330,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
   "sessions.get": "unaffected",
+  // One question of one session by its id (frame contract 23).
+  "sessions.ask": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",
   "project.pillars": "unaffected",
@@ -309,6 +374,24 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // What the pod holds by kind (frame contract 19): the same whole-pod or
   // whole-space overview, not proven to narrow to a project.
   "data.kinds": "refused",
+  // The whole graph (frame contract 20): the space's things narrowed to the
+  // ones filed in the project (the System Map's project narrow, ANDed with
+  // the space's floor), the relations kept only between two of them.
+  "graph.skeleton": "filters",
+  // The work graph (frame contract 21): a project's goals belong to
+  // no one space, so "this space, only this project" is not proven to
+  // narrow; a project's graph is read through the project lens.
+  "work.graph": "refused",
+  // The command bar's reads (frame contract 22). The recents are
+  // `entities.list` and narrow as it does; the actions runnable here are
+  // what the space runs; the two searches answer the whole space, not
+  // proven to narrow to a project.
+  "entities.recent": "filters",
+  "commands.list": "unaffected",
+  "find.things": "refused",
+  "search.records": "refused",
+  // One answer over the whole space's recall (frame contract 24).
+  "ask.answer": "refused",
 };
 
 /**
@@ -543,7 +626,10 @@ export function automationRunsAnswer(answer: unknown): {
 }
 
 /** The `playbooks.list` answer: the playbooks usable in the space, lean. */
-export function playbooksListAnswer(answer: unknown): {
+export function playbooksListAnswer(
+  answer: unknown,
+  opts: { params?: boolean } = {}
+): {
   playbooks: Array<{
     id: string;
     name: string;
@@ -563,10 +649,16 @@ export function playbooksListAnswer(answer: unknown): {
     outputKinds?: string[];
     workspaceId: string | null;
     updatedAt: string | null;
+    /**
+     * Its declared params (`playbookParamsAnswer`), only when the read asked
+     * `params: true` (frame contract 22); absent otherwise.
+     */
+    params?: PlaybookParamFrame[];
   }>;
   nextCursor: string | null;
 } {
   const rows = listOf(answer, "playbooks", "The space's playbooks");
+  const withParams = opts.params === true;
   return {
     playbooks: rows.map(recordOf).map((p) => ({
       id: String(p.id),
@@ -581,8 +673,269 @@ export function playbooksListAnswer(answer: unknown): {
       outputKinds: playbookOutputKinds(p),
       workspaceId: textOrNull(p.workspaceId, 64),
       updatedAt: isoOrNull(p.updatedAt),
+      ...(withParams ? { params: playbookParamsAnswer(p.params) } : {}),
     })),
     nextCursor: textOrNull(recordOf(answer).nextCursor, 500),
+  };
+}
+
+/** The param types a playbook declares (`PlaybookParamType`, `@synap/playbooks`). */
+const PLAYBOOK_PARAM_FRAME_TYPES = new Set([
+  "text",
+  "number",
+  "entity",
+  "choice",
+  "boolean",
+]);
+
+/** One declared param of a playbook, as a run's form asks it. */
+export interface PlaybookParamFrame {
+  name: string;
+  label: string | null;
+  /** `text` | `number` | `entity` | `choice` | `boolean`; an unknown type reads as `text`. */
+  type: string;
+  required: boolean;
+  /** A `choice`'s options; empty otherwise. */
+  options: string[];
+  description: string | null;
+}
+
+/** The most params, and options per param, one playbook carries in an answer. */
+export const PLAYBOOK_FRAME_MAX_PARAMS = 50;
+export const PLAYBOOK_FRAME_MAX_OPTIONS = 50;
+
+/**
+ * A playbook's declared params (`playbooks.params`), lean: name, label,
+ * type, required, a choice's options and the description, each trimmed. A
+ * param without a name is dropped; an unknown type reads as `text`, as both
+ * readers of a run's form do (`playbookParamFieldType`).
+ */
+export function playbookParamsAnswer(params: unknown): PlaybookParamFrame[] {
+  if (!Array.isArray(params)) return [];
+  return params
+    .slice(0, PLAYBOOK_FRAME_MAX_PARAMS)
+    .map(recordOf)
+    .filter((d) => typeof d.name === "string" && d.name.length > 0)
+    .map((d) => ({
+      name: String(d.name).slice(0, 120),
+      label: textOrNull(d.label, 200),
+      type:
+        typeof d.type === "string" && PLAYBOOK_PARAM_FRAME_TYPES.has(d.type)
+          ? d.type
+          : "text",
+      required: d.required === true,
+      options: Array.isArray(d.options)
+        ? d.options
+            .filter((o): o is string => typeof o === "string" && o.length > 0)
+            .slice(0, PLAYBOOK_FRAME_MAX_OPTIONS)
+            .map((o) => o.slice(0, 200))
+        : [],
+      description: textOrNull(d.description, 280),
+    }));
+}
+
+// ── The command bar's reads (frame contract 22) ─────────────────────────────
+
+/** The most rows one command bar read answers. */
+export const COMMAND_BAR_MAX_ROWS = 50;
+
+/** One record a search found, lean: what a bar draws as a row and opens. */
+export interface SearchRecordFrame {
+  id: string;
+  /** `entities` | `documents` | `views` | `channels`. */
+  collection: string;
+  title: string;
+  /** The record's kind: an entity's kind, a view's type, a document's type. */
+  kind: string | null;
+  workspaceId: string | null;
+  /** The best highlighted passage, plain text, cut short. */
+  snippet: string | null;
+  /** A Library item opens in the Library (`SearchResult.libraryItem`). */
+  libraryItem?: { groupId?: string };
+}
+
+/** The collections a record search may read. */
+export const SEARCH_RECORDS_COLLECTIONS = [
+  "entities",
+  "documents",
+  "views",
+  "channels",
+] as const;
+
+function snippetOf(highlights: unknown): string | null {
+  if (!Array.isArray(highlights)) return null;
+  for (const h of highlights) {
+    const r = recordOf(h);
+    const text =
+      typeof r.snippet === "string"
+        ? r.snippet
+        : Array.isArray(r.snippets) && typeof r.snippets[0] === "string"
+          ? r.snippets[0]
+          : null;
+    // Typesense marks a match with <mark>; the bar draws plain text.
+    if (text) return text.replace(/<\/?mark>/g, "").slice(0, 200);
+  }
+  return null;
+}
+
+/**
+ * The `search.records` answer: each hit as a row (id, collection, title,
+ * kind, space, a plain snippet), never the indexed document itself. An
+ * answer without its `results` was not a search: it throws.
+ */
+export function searchRecordsAnswer(answer: unknown): {
+  hits: SearchRecordFrame[];
+  found: number;
+} {
+  const rows = listOf(answer, "results", "The search");
+  return {
+    hits: rows
+      .slice(0, COMMAND_BAR_MAX_ROWS)
+      .map(recordOf)
+      .filter((r) => typeof r.id === "string")
+      .map((r) => {
+        const doc = recordOf(r.document);
+        const library = recordOf(r.libraryItem);
+        return {
+          id: String(r.id),
+          collection: textOrNull(r.collection, 32) ?? "",
+          title: textOrNull(doc.title, 200) ?? textOrNull(doc.name, 200) ?? "",
+          kind:
+            textOrNull(doc.entityType, 120) ??
+            textOrNull(doc.viewType, 64) ??
+            textOrNull(doc.type, 64),
+          workspaceId: textOrNull(doc.workspaceId, 64),
+          snippet: snippetOf(r.highlights),
+          ...(r.libraryItem !== undefined
+            ? {
+                libraryItem:
+                  typeof library.groupId === "string"
+                    ? { groupId: library.groupId }
+                    : {},
+              }
+            : {}),
+        };
+      }),
+    found: numberOr0(recordOf(answer).found),
+  };
+}
+
+/** One thing last changed, lean. */
+export interface RecentEntityFrame {
+  id: string;
+  title: string;
+  profileSlug: string | null;
+  workspaceId: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * The `entities.recent` answer: the things of an `entities.list` read in
+ * its order (newest change first), each its id, title, kind, space and when
+ * it changed; never its properties or preview. An answer without its list
+ * was not that read: it throws.
+ */
+export function entitiesRecentAnswer(answer: unknown): {
+  items: RecentEntityFrame[];
+} {
+  const items = recordOf(answer).items;
+  const rows = Array.isArray(items)
+    ? items
+    : listOf(answer, "entities", "The recent things");
+  return {
+    items: rows
+      .slice(0, COMMAND_BAR_MAX_ROWS)
+      .map(recordOf)
+      .filter((e) => typeof e.id === "string")
+      .map((e) => ({
+        id: String(e.id),
+        title: textOrNull(e.title, 200) ?? "",
+        profileSlug: textOrNull(e.profileSlug, 120) ?? textOrNull(e.type, 120),
+        workspaceId: textOrNull(e.workspaceId, 64),
+        updatedAt: isoOrNull(e.updatedAt),
+      })),
+  };
+}
+
+/** One action runnable here (`RunnableCapabilityAction`), lean. */
+export interface CommandFrame {
+  verbId?: string;
+  skillId?: string;
+  label: string;
+  description: string | null;
+  tool: string | null;
+  /** `auto` runs now; `propose` files a request for review. */
+  governance: "auto" | "propose";
+  /** `read` | `write` | `action`; absent when the action does not say. */
+  kind?: string;
+  /** Its vendor-independent intent; absent when it declares none. */
+  intent?: string;
+  /** Its declared parameter schema, never a made-up form. */
+  parameters: Record<string, unknown>;
+  /**
+   * The page it opens on (frame contract 24), through `synap:surface:open`:
+   * its tool's page for a tool verb, its skill's page for a skill. Absent
+   * when the pod could not name one.
+   */
+  opens?: { kind: "tool" | "skill"; id: string };
+}
+
+const OPENS_KINDS = new Set(["tool", "skill"]);
+/** An action's page, as the door named it (`opens`), checked. */
+function opensOf(v: unknown): {
+  opens?: { kind: "tool" | "skill"; id: string };
+} {
+  const o = recordOf(v);
+  return typeof o.kind === "string" &&
+    OPENS_KINDS.has(o.kind) &&
+    typeof o.id === "string" &&
+    o.id.length > 0 &&
+    o.id.length <= 64
+    ? { opens: { kind: o.kind as "tool" | "skill", id: o.id } }
+    : {};
+}
+
+/** The most actions one `commands.list` answers. */
+export const COMMANDS_FRAME_MAX = 200;
+
+/**
+ * The `commands.list` answer: the runnable actions (each its ids, label,
+ * description, tool, how running it is governed, its kind and intent and its
+ * parameter schema), never its connection or execution mode; and the lens it
+ * was read in (`podOnly`: no space, so a space's own tools are not there).
+ */
+export function commandsListAnswer(
+  actions: unknown,
+  lens: { workspaceId: string | null },
+  limit: number = COMMANDS_FRAME_MAX
+): {
+  actions: CommandFrame[];
+  lens: { workspaceId: string | null; podOnly: boolean };
+} {
+  if (!Array.isArray(actions))
+    throw new Error("The actions could not be read.");
+  const cap = Math.max(1, Math.min(COMMANDS_FRAME_MAX, Math.floor(limit)));
+  return {
+    actions: actions
+      .slice(0, cap)
+      .map(recordOf)
+      .filter((a) => typeof a.label === "string")
+      .map((a): CommandFrame => {
+        const params = recordOf(a.parameters);
+        return {
+          ...(typeof a.verbId === "string" ? { verbId: a.verbId } : {}),
+          ...(typeof a.skillId === "string" ? { skillId: a.skillId } : {}),
+          label: textOrNull(a.label, 200) ?? "",
+          description: textOrNull(a.description, 500),
+          tool: textOrNull(a.tool, 200),
+          governance: a.governance === "auto" ? "auto" : "propose",
+          ...(typeof a.kind === "string" ? { kind: a.kind } : {}),
+          ...(typeof a.intent === "string" ? { intent: a.intent } : {}),
+          parameters: params,
+          ...opensOf(a.opens),
+        };
+      }),
+    lens: { workspaceId: lens.workspaceId, podOnly: lens.workspaceId === null },
   };
 }
 
@@ -593,7 +946,9 @@ export function playbooksListAnswer(answer: unknown): {
  * names none. A kind is the slot's own word (a record kind such as `post`,
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
  * decides which of them are kinds of its space. At most 30. THE rule: the
- * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it.
+ * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it,
+ * and so does the space health check `produced-vs-declared`
+ * (`services/space-contract/space-health-sources.ts`).
  */
 export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
@@ -1522,6 +1877,64 @@ export function capabilitiesListAnswer(
   };
 }
 
+// ── One answer from the pod (frame contract 24) ─────────────────────────────
+
+/** One source an answer drew from. */
+export interface AskSourceFrame {
+  substrate: string;
+  id: string;
+  title: string | null;
+  /** The document it lives in, when it is one. */
+  documentId: string | null;
+}
+
+/** The most sources one `ask.answer` carries. */
+export const ASK_ANSWER_MAX_SOURCES = 12;
+
+/**
+ * The `ask.answer` answer: the sentence (null when the model did not answer:
+ * `synthesisFailed`, with `failureClass` saying why; the sources still come,
+ * so a bar shows them instead of "nothing found"), the sources it drew from
+ * (substrate, id, title, document), and what retrieval said of itself
+ * (`degraded`, `verdict`). An answer with no `sources` list was not that
+ * read: it throws.
+ */
+export function askAnswerAnswer(answer: unknown): {
+  answer: string | null;
+  sources: AskSourceFrame[];
+  synthesisFailed: boolean;
+  failureClass: string | null;
+  degraded: string[];
+  verdict: string | null;
+} {
+  const read = recordOf(answer);
+  const sources = listOf(answer, "sources", "The answer");
+  return {
+    answer: typeof read.answer === "string" ? read.answer.slice(0, 8000) : null,
+    sources: sources
+      .slice(0, ASK_ANSWER_MAX_SOURCES)
+      .map(recordOf)
+      .filter((x) => typeof x.id === "string")
+      .map((x) => ({
+        substrate: textOrNull(x.substrate, 32) ?? "",
+        id: String(x.id),
+        title: textOrNull(x.title, 200),
+        documentId: textOrNull(x.documentId, 64),
+      })),
+    synthesisFailed: read.synthesisFailed === true,
+    failureClass: textOrNull(read.failureClass, 64),
+    degraded: Array.isArray(read.degraded)
+      ? read.degraded
+          .filter((d): d is string => typeof d === "string")
+          .slice(0, 20)
+      : [],
+    verdict:
+      typeof read.verdict === "string"
+        ? textOrNull(read.verdict, 64)
+        : textOrNull(recordOf(read.verdict).verdict, 64),
+  };
+}
+
 // ── A space's health (frame contract 10) ────────────────────────────────────
 
 /** A finding's tier: `error` makes the machinery wrong, `warn` drifts, `info` is worth a look. */
@@ -1583,6 +1996,13 @@ export interface SpaceHealthAnswer {
     reason: string;
   }>;
   ignoredTotal: number;
+  /**
+   * The checks that could not judge, beside `tiers` (a reader sees "0 warnings,
+   * 3 not judged"): `missing` (the space declares nothing for the check) and
+   * `cannot_tell` (capped or withheld). Optional: a pod older than this field
+   * leaves it out, which means "this pod does not say", never "none".
+   */
+  unjudged?: { missing: number; cannot_tell: number };
   /** True when entries were cut to fit the report (totals and tiers stay whole). */
   shed: boolean;
 }
@@ -1664,6 +2084,14 @@ export function spaceHealthAnswer(answer: unknown): SpaceHealthAnswer {
       reason: textOrNull(i.reason, 1000) ?? "",
     })),
     ignoredTotal: numberOr0(read.ignoredTotal),
+    ...(read.unjudged && typeof read.unjudged === "object"
+      ? {
+          unjudged: {
+            missing: numberOr0(recordOf(read.unjudged).missing),
+            cannot_tell: numberOr0(recordOf(read.unjudged).cannot_tell),
+          },
+        }
+      : {}),
     shed: read.shed !== undefined && read.shed !== null,
   };
 }
@@ -1713,6 +2141,11 @@ export type CellBridgeParamValue = string | number | boolean;
 export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "profileSlugs",
   "playbookIds",
+  // A narrowing list, not a batch (frame contract 22): the catalogs a find
+  // searches, the collections and kinds a record search reads.
+  "catalogs",
+  "collections",
+  "entityTypes",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

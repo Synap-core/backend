@@ -130,9 +130,17 @@ export interface MaterializableConnector {
  * only to document its multi-API shape: ONE `google` integration (Gmail +
  * Calendar + Drive via OAuth scopes); Gmail rides a Base-Url-Override to
  * gmail.googleapis.com, Calendar/Drive use the provider-default host.
+ *
+ * `github` is the one capability `github` (design 26e884d9, slice B1): GitHub
+ * is connected in several ways (Synap's App through the broker, a personal
+ * token), so its template is named after the service, not the broker. A
+ * GitHub connection applies `github`; without this entry it would look for a
+ * `nango-github` that does not exist and attach the App's way-to-connect row
+ * to a stray "GitHub" container.
  */
 export const PROVIDER_TEMPLATE_KEY: Record<string, string> = {
   google: "nango-google",
+  github: "github",
 };
 
 /**

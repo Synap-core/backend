@@ -17,7 +17,9 @@
  *   - Escape (or a pick) closes it and focus goes back where it was when it
  *     opened, into the frame when the chord came from one.
  *
- * What the bar searches and how it looks are `SearchModal`'s.
+ * Which bar opens is the one resolution's (frame contract 22, the
+ * `command-bar` host slot): a renderer cell kept warm in an overlay frame,
+ * else, and while that cell is not ready or when it failed, `SearchModal`.
  */
 
 import {
@@ -33,16 +35,18 @@ import {
 import { isCommandBarChord } from "@synap-core/types/cell-bridge";
 import type { ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
-import { SearchModal } from "../../(admin)/components/search-modal";
+import { ResolvedCommandBar } from "./resolved-command-bar";
 import {
   commandBarEnabled,
   commandBarRole,
+  handedQuery,
   returnFocus,
   type FocusTarget,
 } from "./command-bar-model";
 
 export interface CommandBarControls {
-  open: () => void;
+  /** Opens the bar, on `query` when one is handed over (Home's pill). */
+  open: (query?: string) => void;
   close: () => void;
   toggle: () => void;
 }
@@ -50,6 +54,8 @@ export interface CommandBarControls {
 export interface CommandBarSlotProps {
   isOpen: boolean;
   onClose: () => void;
+  /** What the bar opens on; empty unless a caller handed words over. */
+  initialQuery?: string;
 }
 
 /** The bar's controls, or null where there is no bar (signed out). */
@@ -59,7 +65,13 @@ const CommandBarRoleContext = createContext<
   ((role: ConsoleRole | null) => void) | null
 >(null);
 
-const DEFAULT_BAR = (props: CommandBarSlotProps) => <SearchModal {...props} />;
+/**
+ * The bar the one resolution picks (frame contract 22): a renderer cell in a
+ * warm overlay frame, else `SearchModal` (`resolved-command-bar.tsx`).
+ */
+const DEFAULT_BAR = (props: CommandBarSlotProps) => (
+  <ResolvedCommandBar {...props} />
+);
 
 export function CommandBarProvider({
   signedIn,
@@ -80,13 +92,16 @@ export function CommandBarProvider({
 }) {
   const [reported, setReported] = useState<ConsoleRole | null>(null);
   const [isOpen, setIsOpen] = useState(initialOpen);
+  const [initialQuery, setInitialQuery] = useState("");
   const openRef = useRef(initialOpen);
   const returnTo = useRef<FocusTarget | null>(null);
   const enabled = commandBarEnabled(signedIn, reported);
 
-  const open = useCallback(() => {
+  const open = useCallback((query?: string) => {
     if (openRef.current) return;
     openRef.current = true;
+    // The chord passes nothing: the bar then opens empty, as it always did.
+    setInitialQuery(handedQuery(query));
     const active = document.activeElement;
     // An iframe is an HTMLElement: focusing it puts the reader back inside.
     returnTo.current = active instanceof HTMLElement ? active : null;
@@ -129,7 +144,7 @@ export function CommandBarProvider({
         {children}
         {enabled ? (
           <ConsoleRoleProvider role={commandBarRole(role, reported)}>
-            {bar({ isOpen, onClose: close })}
+            {bar({ isOpen, onClose: close, initialQuery })}
           </ConsoleRoleProvider>
         ) : null}
       </CommandBarContext.Provider>

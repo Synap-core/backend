@@ -7,6 +7,8 @@
  * `ref` accepts:
  *   - `"catalog"` — the L1 catalog: one `slug — description` line per system
  *     skill, grouped by `skillGroup`.
+ *   - `"event-catalog"` (or `"event-catalog/<type prefix>"`) — the fact
+ *     catalog, built from the code (`event-catalog-read.ts`), not a stored row.
  *   - a full `system/<package>/<stem>` slug, a bare stem (`document-embeds`),
  *     or any other instruction skill's own slug.
  *
@@ -22,6 +24,11 @@ import { db, drizzleSql, skills } from "@synap/database";
 import { escapeLike } from "../../utils/term-match.js";
 import { openLink } from "../../utils/deep-links.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
+import {
+  EVENT_CATALOG_REF,
+  eventCatalogPrefix,
+  renderEventCatalog,
+} from "./event-catalog-read.js";
 
 export interface SkillLensOptions {
   /** Include this workspace's skills (membership is checked by the predicate). */
@@ -77,6 +84,14 @@ export async function loadSkillCatalog(
     byGroup.get(group)!.push(line);
   }
 
+  // Not a stored skill: the fact catalog, read from the code.
+  if (!byGroup.has("events")) byGroup.set("events", []);
+  byGroup
+    .get("events")!
+    .push(
+      `${EVENT_CATALOG_REF} — every event type the pod emits or logs: subject, payload keys, filter keys, whether it fires reactions and whether a Wait may key on it (narrow with ${EVENT_CATALOG_REF}/<type prefix>)`
+    );
+
   const groups = [...byGroup.entries()].sort(([a], [b]) => a.localeCompare(b));
   return groups
     .map(([group, lines]) => `## ${group}\n${lines.sort().join("\n")}`)
@@ -89,6 +104,8 @@ export async function resolveSkillContent(
   options?: SkillLensOptions
 ): Promise<string> {
   if (ref === "catalog") return loadSkillCatalog(userId, options);
+  const eventPrefix = eventCatalogPrefix(ref);
+  if (eventPrefix !== null) return renderEventCatalog(eventPrefix);
 
   // Seeded slugs have no extension (`ensureSystemSkills` strips it), but the
   // always-on session instructions spliced from `skills/synap/reflexes.md` refer

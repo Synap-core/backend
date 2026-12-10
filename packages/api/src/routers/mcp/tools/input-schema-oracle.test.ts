@@ -46,6 +46,12 @@ const RESUME_READ =
 const ASK_PRESENTATION =
   "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
 
+const E3_PARAMS =
+  "E3 (decision a93a7086 Q4): an agent's start or follow missing a required param is refused; only a person's owes it (backend#1723), after the manifest was frozen";
+
+const ASK_URGENCY_NOW =
+  "an ask's urgency takes three tiers, now | today | whenever (plan b4e8769a P9, A1): every ask's enum is ASK_URGENCIES, after the manifest was frozen";
+
 const WORK_FIT =
   "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
 
@@ -88,6 +94,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
   "synap_start_session.properties.params.additionalProperties": VACUOUS_OPEN,
   "synap_update_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_start_session.properties.params.description": E3_PARAMS,
+  "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
   // backend#1484 (main, after this fixture was frozen): update's criteria
@@ -172,8 +180,13 @@ const ACCEPTED: Record<string, string> = {
         `${tool}.properties.expectedOutputs.items.properties.ask`,
         `${tool}.properties.stages.items.properties.expectedOutputs.items.properties.ask`,
       ]),
-    ].map((ask) => [`${ask}.properties.presentation`, ASK_PRESENTATION])
+    ].flatMap((ask) => [
+      [`${ask}.properties.presentation`, ASK_PRESENTATION],
+      [`${ask}.properties.urgency.enum`, ASK_URGENCY_NOW],
+    ])
   ),
+  "synap_ask_person.properties.urgency.enum": ASK_URGENCY_NOW,
+  "synap_ask_person.properties.urgency.description": ASK_URGENCY_NOW,
 };
 
 /** Key order, `required` order and an empty `required` carry no meaning. */

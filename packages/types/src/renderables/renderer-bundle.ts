@@ -212,6 +212,11 @@ export interface RendererBundleDefaults {
   playbook?: string;
   automation?: string;
   run?: string;
+  /**
+   * The command bar (`HOST_SLOT_DEFAULT_SLOTS`, contract v22): a cell whose
+   * contentKind is `command-bar`, opened by the host on ⌘K.
+   */
+  "command-bar"?: string;
 }
 
 /**
@@ -225,6 +230,14 @@ export const ENGINE_PAGE_DEFAULT_SLOTS = [
   "automation",
   "run",
 ] as const;
+
+/**
+ * The defaults keys of the HOST's own slots (contract 22): what the host
+ * draws on its own, not an object's page. Each names a cell of the bundle
+ * whose contentKind is the slot's own name (`command-bar`: the bar ⌘K opens,
+ * founder 7 Dec 2026). Part of the frame contract's shape.
+ */
+export const HOST_SLOT_DEFAULT_SLOTS = ["command-bar"] as const;
 
 /**
  * What a bundle needs from the pod that runs it: the bundle is built against
@@ -612,7 +625,12 @@ export function validateRendererBundleDefinition(
       if (!cell) add(path, `"${String(key)}" is not a cell of this bundle.`);
       else if (!draws(cell)) add(path, `"${key}" does not draw ${slot}.`);
     };
-    for (const slot of ["entity-card", "entity-detail", "document"] as const)
+    for (const slot of [
+      "entity-card",
+      "entity-detail",
+      "document",
+      ...HOST_SLOT_DEFAULT_SLOTS,
+    ] as const)
       names(
         defaults[slot],
         `defaults.${slot}`,
@@ -648,6 +666,7 @@ export function validateRendererBundleDefinition(
           "views",
           "document",
           ...ENGINE_PAGE_DEFAULT_SLOTS,
+          ...HOST_SLOT_DEFAULT_SLOTS,
         ].includes(name)
       )
         add(`defaults.${name}`, `"${name}" is not a default slot.`);

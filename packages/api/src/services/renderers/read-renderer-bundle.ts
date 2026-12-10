@@ -133,6 +133,11 @@ export async function readRendererStatus(input: {
   };
 }
 
+/** The active renderer bundle's slug, or null when none is installed. */
+export async function readActiveRendererBundleSlug(): Promise<string | null> {
+  return (await activeBundle())?.slug ?? null;
+}
+
 /** The active host-module set's sha256, or null when no bundle is installed. */
 export async function readRendererSetSha256(): Promise<string | null> {
   return (await activeBundle())?.setSha256 ?? null;

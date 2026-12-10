@@ -7,24 +7,29 @@
  * wait kind's mark comes from `resolveWaitKindState`.
  *
  *   • A session's run line (`sessionRunView`): the live run ("Claude on
- *     devbox · Working since …"), an ended one (its verdict and exit code one
- *     rung down), the handed session nobody runs (`agent_not_running`), or
- *     nothing (OMIT). A failed holder read is `failed`, never "nothing".
+ *     devbox · Working since …"), a handed session waiting for its agent to
+ *     start ("Starting…"), an ended one (its verdict the mark, its exit code
+ *     one rung down), the handed session nobody runs (`agent_not_running`),
+ *     or nothing (OMIT). A failed holder read is `failed`, never "nothing".
  *   • An agent's live runs (`liveRunsOf`) and a computer's running agents
  *     (`runningByAgent`), from the same holder on each list row.
  *   • Who else could take a session nobody runs, and takes its work
- *     (`handOffCandidates`), and
- *     which act leads (`notRunningActs`): its wake fix when the pod knows
- *     why it cannot wake, else another agent.
+ *     (`handOffCandidates`), which act leads (`notRunningActs`: another
+ *     agent when one can take it, else its wake fix), the ONE page each wake
+ *     refusal's fix names (`wakeFixDoor`), and where to go when no agent
+ *     takes the work (`noTakerDoor`).
  *
  * Pure: no React, no tRPC. Words through the vocabulary door.
  */
 import {
+  ROUTE_REFUSAL_REASONS,
   resolveObjectNoun,
+  resolveRouteRefusalLine,
   resolveRunnerStateLabel,
-  resolveStatusLabel,
   resolveWaitKindLabel,
+  type RouteRefusalReason,
 } from "@synap-core/types/vocabulary";
+import type { Locale } from "@synap-core/types/i18n";
 import { resolveWaitKindState, type UnitTone } from "@synap-core/types/units";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 
@@ -88,10 +93,17 @@ export type SessionRunView =
       agent: RunAgent;
       computer: RunComputer | null;
       endedAt: string | null;
-      /** Its verdict in words ("Done", "Failed"); null = it said none. */
+      /** Its verdict token (`RUN_VERDICTS`: done, blocked, failed); null = it said none. */
       verdict: string | null;
       /** Its exit code or signal, as it said it; null = it said none. */
       exitCode: string | null;
+    }
+  /** Handed, no run of it yet: its agent and "Starting…". */
+  | {
+      kind: "starting";
+      agent: RunAgent;
+      computer: RunComputer | null;
+      tone: UnitTone;
     }
   | {
       kind: "not_running";
@@ -118,7 +130,9 @@ function runComputer(a: HolderAgentLike): RunComputer | null {
 
 /** A session's run line (see the header). */
 export function sessionRunView(
-  section: HolderSectionLike | null | undefined
+  section: HolderSectionLike | null | undefined,
+  /** The session is still open (not done, failed or cancelled). */
+  open = true
 ): SessionRunView {
   if (!section || section.status !== "ok") return { kind: "failed" };
   const { holder } = section;
@@ -135,7 +149,30 @@ export function sessionRunView(
     };
   }
   const runner = holder.runner;
-  if (!runner) return { kind: "none" };
+  if (!runner) {
+    // Working by the roster's live rule, with no runner row to name.
+    if (holder.waitKind === "agent_work") {
+      return {
+        kind: "live",
+        agent: runAgent(agent),
+        computer: runComputer(agent),
+        tone: resolveWaitKindState(holder.waitKind).tone,
+        label: resolveWaitKindLabel(holder.waitKind),
+        since: holder.since,
+      };
+    }
+    // Handed, and no run of it yet: the wake has not started it (THE rule
+    // turns this into `agent_not_running` once its window passes).
+    if (open && holder.waitKind === "agent_stopped") {
+      return {
+        kind: "starting",
+        agent: runAgent(agent),
+        computer: runComputer(agent),
+        tone: resolveWaitKindState("agent_work").tone,
+      };
+    }
+    return { kind: "none" };
+  }
   if (runner.live) {
     return {
       kind: "live",
@@ -153,7 +190,7 @@ export function sessionRunView(
     agent: runAgent(agent),
     computer: runComputer(agent),
     endedAt: runner.stateSince ?? runner.lastSeenAt,
-    verdict: runner.verdict ? resolveStatusLabel(runner.verdict) : null,
+    verdict: runner.verdict?.trim() || null,
     exitCode: runner.exitCode?.trim() || null,
   };
 }
@@ -272,9 +309,10 @@ export function handOverInput(
 export type NotRunningAct = "fix_wake" | "hand_off";
 
 /**
- * The acts on a session nobody runs, the first one filled. Its own agent
- * first when the pod knows why it cannot wake and the fix has a page (its
- * computer); otherwise another agent that can take it. Absent when neither
+ * The acts on a session nobody runs, the first one filled. Another agent
+ * that can take it leads (the work moves now); its own agent's wake fix is
+ * the other act, when the pod knows why it cannot wake and the fix has a
+ * page (`wakeFixDoor`). With no candidate the fix leads. Absent when neither
  * applies (never a dead button).
  */
 export function notRunningActs(p: {
@@ -286,6 +324,114 @@ export function notRunningActs(p: {
 }): { primary: NotRunningAct | null; secondary: NotRunningAct | null } {
   const fix = p.wake?.state === "cant_wake" && p.fixHref ? "fix_wake" : null;
   const hand = p.candidates > 0 ? "hand_off" : null;
-  if (fix) return { primary: fix, secondary: hand };
-  return { primary: hand, secondary: null };
+  if (hand) return { primary: hand, secondary: fix };
+  return { primary: fix, secondary: null };
+}
+
+/** Where a wake fix is made, by kind of page (the words are the caller's). */
+export type WakeFixDoorKind =
+  "agent" | "marketplace" | "computer" | "computers";
+
+/**
+ * THE page each wake refusal's fix names (`resolveAgentWakeRefusalFix` says
+ * the sentence): paused → its agent's page (Resume it); no_template → the
+ * Marketplace; no_computer → Computers; no_waker, computer_offline,
+ * wakes_off → its computer's "Wakes agents" card (`#wakes-agents`). No page
+ * fits the rest (binding_broken: the roster names no connector;
+ * no_template_wake: nothing starts it) → null, no act.
+ */
+export function wakeFixDoor(
+  why: string | null | undefined,
+  at: {
+    agentHref: string | null;
+    computerHref: (id: string) => string;
+    computerId: string | null;
+    marketplaceHref: string;
+    computersHref: string;
+  }
+): { kind: WakeFixDoorKind; href: string } | null {
+  switch (why) {
+    case "paused":
+      return at.agentHref ? { kind: "agent", href: at.agentHref } : null;
+    case "no_template":
+      return { kind: "marketplace", href: at.marketplaceHref };
+    case "no_computer":
+      return { kind: "computers", href: at.computersHref };
+    case "no_waker":
+    case "computer_offline":
+    case "wakes_off":
+      return at.computerId
+        ? {
+            kind: "computer",
+            href: `${at.computerHref(at.computerId)}#${WAKES_AGENTS_ANCHOR}`,
+          }
+        : null;
+    default:
+      return null;
+  }
+}
+
+/** The computer page's anchors a fix lands on (focused on arrival). */
+export const WAKES_AGENTS_ANCHOR = "wakes-agents";
+export const TAKES_ANCHOR = "takes";
+
+/**
+ * Where to go when NO agent takes a session's work (the EXPLAIN state): the
+ * computer whose Takes refuses it (its agent's first, else any of the
+ * person's agents that would take the work but for its computer), else the
+ * Agents page.
+ */
+export function noTakerDoor(
+  agents: readonly RosterAgentLike[],
+  currentAgentId: string,
+  work: string
+):
+  | { kind: "takes"; computerId: string; computerName: string }
+  | { kind: "agents" } {
+  const refusedByComputer = (a: RosterAgentLike) =>
+    a.canTakeYourWork &&
+    !a.paused &&
+    !a.allowedWork.includes(work) &&
+    !!a.computer?.agentUserId;
+  const own = agents.find(
+    (a) => a.agentUserId === currentAgentId && refusedByComputer(a)
+  );
+  const pick = own ?? agents.find(refusedByComputer);
+  return pick?.computer?.agentUserId
+    ? {
+        kind: "takes",
+        computerId: pick.computer.agentUserId,
+        computerName: pick.computer.name,
+      }
+    : { kind: "agents" };
+}
+
+/**
+ * A refused hand-off, in the person's words: the pod's typed reason
+ * (`data.reasonCode` from `focusSessions.attachAgent`: paused, not_owned,
+ * wrong_reach, not_member, wrong_work) through the route's refusal line
+ * (`resolveRouteRefusalLine`, en + fr). Null for no typed reason: the caller
+ * then says it could not hand it over, never the pod's raw sentence.
+ */
+export function handOffRefusalWords(
+  reasonCode: unknown,
+  p: {
+    who: string;
+    work: string;
+    takes: readonly string[];
+    locale?: Locale;
+  }
+): string | null {
+  if (
+    typeof reasonCode !== "string" ||
+    !(ROUTE_REFUSAL_REASONS as readonly string[]).includes(reasonCode)
+  )
+    return null;
+  return resolveRouteRefusalLine({
+    reason: reasonCode as RouteRefusalReason,
+    who: p.who,
+    work: p.work,
+    takes: p.takes,
+    locale: p.locale,
+  });
 }

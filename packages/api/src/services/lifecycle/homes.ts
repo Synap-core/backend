@@ -79,6 +79,7 @@ import {
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
+import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -651,13 +652,7 @@ async function playbookOutputKindsBySpace(
         id: playbooks.id,
         createdAt: playbooks.createdAt,
         expectedOutputs: playbooks.expectedOutputs,
-        stages: drizzleSql<unknown>`coalesce((
-          select jsonb_agg(jsonb_build_object('expectedOutputs', st.s -> 'expectedOutputs') order by st.n)
-            from jsonb_array_elements(
-              case when jsonb_typeof(${playbooks.stages}) = 'array'
-                   then ${playbooks.stages} else '[]'::jsonb end
-            ) with ordinality as st(s, n)
-        ), '[]'::jsonb)`,
+        stages: playbookStageOutputSlotsSql(),
       })
       .from(playbooks)
       .where(spacePlaybooksWhere(access.withLens(workspaceId), workspaceId));

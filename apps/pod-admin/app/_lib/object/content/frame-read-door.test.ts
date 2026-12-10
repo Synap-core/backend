@@ -29,6 +29,7 @@ import {
   frameReviewKey,
   frameSurfaceKey,
   frameSurfaceOfKey,
+  isProjectFilterRefusal,
   readThroughFrameDoor,
   reviewLens,
   type FrameSurface,
@@ -242,5 +243,28 @@ describe("one surface key and one review opt-in, for both frames (review round, 
     );
     expect(reviewLens({ source: "outside", sample })).toEqual({});
     expect(reviewLens(undefined)).toEqual({});
+  });
+});
+
+describe("isProjectFilterRefusal", () => {
+  it("is the pod's typed refusal of the project filter, and nothing else", () => {
+    expect(
+      isProjectFilterRefusal({
+        data: {
+          code: "BAD_REQUEST",
+          reasonCode: "FRAME_PROJECT_FILTER_UNSUPPORTED",
+        },
+      })
+    ).toBe(true);
+    for (const other of [
+      { data: { code: "BAD_REQUEST", reasonCode: "FRAME_READ_UNDECLARED" } },
+      { data: { code: "FORBIDDEN", reasonCode: "FRAME_PROJECT_NOT_IN_SPACE" } },
+      { data: { code: "BAD_REQUEST" } },
+      new Error("FRAME_PROJECT_FILTER_UNSUPPORTED"),
+      null,
+      "FRAME_PROJECT_FILTER_UNSUPPORTED",
+    ]) {
+      expect(isProjectFilterRefusal(other)).toBe(false);
+    }
   });
 });

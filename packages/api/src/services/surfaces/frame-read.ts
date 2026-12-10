@@ -153,6 +153,7 @@ import {
   pickBridgeParams,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
+  isWholeGraphCellKey,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
 import { canRead, userPrincipal, type Principal } from "../../access/door.js";
@@ -165,9 +166,12 @@ import {
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { readActiveRendererBundleSlug } from "../renderers/read-renderer-bundle.js";
 import {
   runAcrossProjectSpaces,
   readProjectDataKinds,
+  readProjectGraphSkeleton,
+  readProjectWorkGraph,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -1051,18 +1055,33 @@ export async function frameRead(
         : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
-  // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data is what is
-  // filed in the project, read once; Engine one map of its spaces.
+  // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data and the whole
+  // graph are what is filed in the project, read once; Engine one map of
+  // its spaces; the work graph the project's sessions and goals, read once.
   if (
     projectSpaces &&
     input.projectId &&
     CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
   ) {
-    return op === "data.kinds"
-      ? readProjectDataKinds(ctx, input.projectId)
-      : runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
-          runFrameReadOp(ctx, op, params, ws)
-        );
+    if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
+    if (op === "graph.skeleton") {
+      // A key bound to a space or granted some reads the project's spaces it
+      // reads, never the person's whole floor narrowed to the project.
+      const limited = Boolean(principal.key) || principal.grant != null;
+      return readProjectGraphSkeleton(
+        ctx,
+        input.projectId,
+        params,
+        limited ? projectSpaces.ids : undefined,
+        await placedWholeGraphFor(op, input.surface)
+      );
+    }
+    if (op === "work.graph") {
+      return readProjectWorkGraph(ctx, input.projectId, params);
+    }
+    return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
+      runFrameReadOp(ctx, op, params, ws)
+    );
   }
   if (projectSpaces && input.projectId) {
     return runAcrossProjectSpaces(
@@ -1072,5 +1091,33 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter);
+  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter, {
+    placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+  });
+}
+
+/**
+ * Is this frame the Entities page's own placed whole-graph cell? Only a
+ * `cell` surface naming the active renderer bundle's `entity-graph`
+ * (`isWholeGraphCellKey` with `bundleSlug`). A proposal or a cell version
+ * under review ("Run with my data" included), a draft, a page, a board or
+ * another package's cell is not: there a pod admin reads what they read as
+ * a person (founder, 9 Dec 2026: "No, own floor only").
+ */
+export function placedWholeGraph(
+  surface: FrameSurface,
+  bundleSlug: string | null
+): boolean {
+  return (
+    surface.kind === "cell" && isWholeGraphCellKey(surface.typeKey, bundleSlug)
+  );
+}
+
+/** `placedWholeGraph` for a `graph.skeleton` read, the bundle read once, only then. */
+async function placedWholeGraphFor(
+  op: string,
+  surface: FrameSurface
+): Promise<boolean> {
+  if (op !== "graph.skeleton" || surface.kind !== "cell") return false;
+  return placedWholeGraph(surface, await readActiveRendererBundleSlug());
 }

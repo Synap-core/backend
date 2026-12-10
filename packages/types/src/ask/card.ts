@@ -24,6 +24,7 @@ import {
   nounInSentence,
   resolveActionLabel,
   resolveObjectNoun,
+  resolveStatusLabel,
 } from "../vocabulary/index.js";
 import { declinedAnswerText } from "./declined.js";
 import { askT } from "./copy.js";
@@ -71,6 +72,10 @@ import {
   askEndsWithSession,
 } from "./ends-with-session.js";
 export { ASK_MODES_ENDING_WITH_SESSION, askEndsWithSession };
+import { untilFactLabel } from "../lifecycle/hold.js";
+import { formatAbsoluteDate } from "../value-format/dates.js";
+import { parseWaitUntil } from "../waits/until.js";
+import type { AskResolvesWhen } from "./slot-fields.js";
 
 // ─── Copy ───────────────────────────────────────────────────────────────────
 
@@ -398,6 +403,110 @@ const ASK_CAUSE_UNBLOCKS: Record<AskCauseKind, string> = {
  * back (`warnings`), so the agent can name the real next step next time.
  */
 export const ASK_UNBLOCKS_DEFAULT = "The agent goes on with this work";
+
+/**
+ * Every TEMPLATE line the pod writes when an asker said nothing: the hand-over
+ * default and each system cause's "what moves" line. A `why` or an `unblocks`
+ * equal to one of these says nothing of this question, so the question door
+ * (`fileAsk`, plan b4e8769a §11.4) refuses it (`template_why`,
+ * `unblocks_required`; `askEnvelopeProblems`, `./envelope.ts`). The defaults
+ * themselves stay until the door enforces (A10): this list is what it
+ * compares against. Derived from the two tables above, never re-typed.
+ */
+export const ASK_TEMPLATE_TEXTS: readonly string[] = Object.freeze([
+  ASK_UNBLOCKS_DEFAULT,
+  ...Object.values(ASK_CAUSE_UNBLOCKS),
+]);
+
+/** A line folded for comparison: trimmed, one space, no final stop, any case. */
+function foldTemplateLine(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.!]+$/, "")
+    .toLowerCase();
+}
+
+const TEMPLATE_LINES = new Set(ASK_TEMPLATE_TEXTS.map(foldTemplateLine));
+
+/** Is this line one of the pod's own template lines ({@link ASK_TEMPLATE_TEXTS})? */
+export function isAskTemplateText(text: string | null | undefined): boolean {
+  return typeof text === "string" && TEMPLATE_LINES.has(foldTemplateLine(text));
+}
+
+/**
+ * What closes a question without the person, in their words ("Closes by itself
+ * when backend#1694 merges"), for the card and the agent's receipt. `null`
+ * when the `resolvesWhen` does not parse: never a guessed line.
+ *
+ * A subject (`entity:<id>`, a goal, a session) or an awaited question has no
+ * name in the grammar (a slot is stored by its key): pass `name` when the
+ * caller resolved one through the reader's access floor; without it the line
+ * names its kind ("the goal it waits on", "the other question").
+ */
+export function describeResolvesWhen(
+  rw: AskResolvesWhen | null | undefined,
+  opts: { locale?: Locale; name?: string | null; now?: number } = {}
+): string | null {
+  const target = parseWaitUntil(rw);
+  if (!target) return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const t = askT(locale);
+  if (target.kind === "date") {
+    return t("ask.resolvesWhen.date", {
+      date: formatAbsoluteDate(target.at, opts.now ?? Date.now(), { locale }),
+    });
+  }
+  const name = opts.name?.trim() ?? "";
+  const named = name ? "yes" : "no";
+  if (target.kind === "wait") {
+    // The stored slot is a KEY or a label: never shown, only a resolved name.
+    return target.ref.kind === "answer"
+      ? t("ask.resolvesWhen.answered", { named, name })
+      : t("ask.resolvesWhen.proposalDecided");
+  }
+  if (target.kind === "fact") {
+    const ref = target.ref;
+    const label = untilFactLabel(ref);
+    if (ref.kind === "main")
+      return t("ask.resolvesWhen.mainGreen", { repo: label });
+    if (ref.kind === "job")
+      return t("ask.resolvesWhen.jobEnds", {
+        job: label,
+        verdict: target.to ?? "any",
+      });
+    if (ref.kind === "ai") return t("ask.resolvesWhen.aiBack");
+    if (target.to === "closed")
+      return t("ask.resolvesWhen.changeClosed", { pr: label });
+    if (target.to === "checks_failed")
+      return t("ask.resolvesWhen.changeChecksFailed", { pr: label });
+    if (target.to === "checks_green")
+      return t("ask.resolvesWhen.changeChecksGreen", { pr: label });
+    if (target.to === "settles")
+      return t("ask.resolvesWhen.changeSettles", { pr: label });
+    return t("ask.resolvesWhen.changeMerged", { pr: label });
+  }
+  const noun = nounInSentence(
+    resolveObjectNoun(
+      SUBJECT_NOUN_KIND[target.subjectType] ?? target.subjectType,
+      locale
+    )
+  );
+  return target.to
+    ? t("ask.resolvesWhen.movesTo", {
+        named,
+        name,
+        noun,
+        status: resolveStatusLabel(target.to, locale),
+      })
+    : t("ask.resolvesWhen.moves", { named, name, noun });
+}
+
+/** The vocabulary kind that names each subject a `resolvesWhen` may move on. */
+const SUBJECT_NOUN_KIND: Partial<Record<string, string>> = {
+  focus_session: "session",
+  playbook_run: "run",
+};
 
 /**
  * WHAT MOVES when the person answers (decision E): the slot's own declared

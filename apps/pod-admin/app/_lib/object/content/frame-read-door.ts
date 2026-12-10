@@ -124,6 +124,27 @@ export type FrameRead = (
   params: Record<string, CellBridgeParamValue>
 ) => Promise<unknown>;
 
+/** The code the door answers (400) to a project filter it cannot narrow a read to. */
+export const FRAME_PROJECT_FILTER_UNSUPPORTED =
+  "FRAME_PROJECT_FILTER_UNSUPPORTED";
+
+/**
+ * Whether a failed frame read is the door REFUSING the host's project filter
+ * (`FRAME_PROJECT_FILTER_UNSUPPORTED`, typed as `data.reasonCode` by the
+ * pod's error formatter). Any other failure is not this refusal: the page
+ * says "can't be narrowed" only when the pod said so.
+ */
+export function isProjectFilterRefusal(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const data = (err as { data?: unknown }).data;
+  return (
+    !!data &&
+    typeof data === "object" &&
+    (data as { reasonCode?: unknown }).reasonCode ===
+      FRAME_PROJECT_FILTER_UNSUPPORTED
+  );
+}
+
 /** One frame read, through the door. */
 export function readThroughFrameDoor(
   client: BridgeClient,

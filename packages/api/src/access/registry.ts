@@ -63,6 +63,7 @@ import {
   views,
   resourceShares,
   events,
+  waits,
 } from "@synap/database/schema";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { registerVisibility } from "./visibility.js";
@@ -578,6 +579,19 @@ registerVisibility({
     kind: "workspaceOwned",
     workspaceColumn: sourceSubscriptions.workspaceId,
     userColumn: sourceSubscriptions.userId,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// A Wait (0499, Waits plan W1) is its OWNER's: what it waits on is read under
+// that person's facts, and its effect acts for them. A NULL workspace stays
+// owner-private. Every write goes through `waits-service` (@synap/database).
+registerVisibility({
+  table: waits,
+  query: () => db.query.waits,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: waits.workspaceId,
+    userColumn: waits.userId,
     nullWorkspaceMeans: "ownerPrivate",
   },
 });

@@ -428,7 +428,7 @@ describe("session dedup — one open session per goal + scope", () => {
         sessionOwnerUserId: USER,
         workspaceId: null,
         entityCaller: { update: vi.fn() },
-        proposal: { id: null, sessionId: null },
+        proposal: { id: null, sessionId: null, agentUserId: null },
       });
       const out = await callers.sessionCaller.create({
         title: null,

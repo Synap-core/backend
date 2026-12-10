@@ -220,7 +220,7 @@ const callers = () =>
     sessionOwnerUserId: USER,
     workspaceId: null,
     entityCaller: { update: vi.fn() },
-    proposal: { id: randomUUID(), sessionId: null },
+    proposal: { id: randomUUID(), sessionId: null, agentUserId: null },
   });
 
 /** Goals by name, with their status and verdict. */

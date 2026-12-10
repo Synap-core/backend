@@ -40,15 +40,14 @@ import {
   FillBottomGapContext,
   FILL_MIN_HEIGHT,
   FillMinHeightContext,
-  fillHeightOf,
-  scrolledAround,
+  useRemainingHeight,
 } from "../../../_lib/object/content/fill-height";
 import { FrameSelectionProvider } from "../../../_lib/object/content/frame-selection";
 import { PageHeader, PageShell } from "../page-header";
 import { useSectionDashboard } from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
 import { en, fr } from "./copy";
-import { PanelRest, PanelSelected, ScopedRest } from "./map-panel";
+import { PanelRest, PanelSelected } from "./map-panel";
 import { scopeOf } from "../scope-nav/scope";
 import {
   mapAnswerOf,
@@ -70,42 +69,6 @@ const SHEET = { low: 0.42, tall: 0.82 } as const;
 const WIDE_GAP = 16;
 /** The map above a phone's sheet: as short as its region, never under this. */
 const PHONE_MAP_MIN = 160;
-
-/**
- * The page's height: the window under where it starts (a banner above it,
- * the member preview's, shortens it), followed as the window resizes.
- */
-function useRemainingHeight(ref: {
-  current: HTMLElement | null;
-}): number | undefined {
-  const [h, setH] = useState<number | undefined>(undefined);
-  useEffect(() => {
-    const measure = () => {
-      const el = ref.current;
-      if (!el) return;
-      setH(
-        fillHeightOf({
-          top: el.getBoundingClientRect().top,
-          scrolled: scrolledAround(el),
-          viewport: window.innerHeight,
-          gap: 0,
-          min: 0,
-        })
-      );
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    const Observer = globalThis.ResizeObserver;
-    const parent = ref.current?.parentElement ?? null;
-    const observer = Observer && parent ? new Observer(measure) : null;
-    if (observer && parent) observer.observe(parent);
-    return () => {
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
-  }, [ref]);
-  return h;
-}
 
 /** The window's height, followed as it resizes (0 before mount). */
 function useWindowHeight(): number {
@@ -294,21 +257,13 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
             </Button>
           </div>
         )}
-        {panel.mode === "rest" && scope.kind !== "pod" ? (
-          <ScopedRest
+        {panel.mode === "rest" ? (
+          <PanelRest
             section={id}
             scope={scope}
             name={scopeName}
             dash={dash}
-            answer={mapRead.state === "ready" ? mapRead.value : null}
-            unmapped={panel.unmapped}
-            onRetryMap={() => void answer.refetch()}
-          />
-        ) : panel.mode === "rest" ? (
-          <PanelRest
-            section={id}
-            dash={dash}
-            unmapped={panel.unmapped}
+            rest={panel.map}
             onRetryMap={() => void answer.refetch()}
           />
         ) : (

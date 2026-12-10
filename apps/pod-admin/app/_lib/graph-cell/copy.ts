@@ -1,6 +1,7 @@
 /**
  * The words AROUND the pod's map cells (`data-map`, `engine-map`,
- * `kinds-map` of the renderer bundle) on /data, /engine and /kinds
+ * `kinds-map`, `entity-graph` of the renderer bundle) on /data, /engine,
+ * /kinds and /entities
  * (`@synap-core/types/i18n` catalogs): English is the source and the type.
  * DRAFT French ("vous"), awaiting the founder's review. The maps' own words
  * (legends, counts, empty states) are the cells', never these.
@@ -17,6 +18,9 @@ export const en = {
   "kinds-map.frame": "Map of the pod’s kinds",
   "kinds-map.plan.body":
     "It draws the kinds this pod holds and the relations between them.",
+  "entity-graph.frame": "Graph of every entity",
+  "entity-graph.plan.body":
+    "It draws every entity you can read and how they link, coloured by kind.",
   // A pod with no Synap plan has no bundle carrying the maps (as the space
   // map, founder 2 Dec 2026): what the map is, in a plain tone, no error.
   "plan.title": "The map comes with a Synap plan",
@@ -33,6 +37,9 @@ export const fr: Catalog<typeof en> = {
   "kinds-map.frame": "Carte des types du pod",
   "kinds-map.plan.body":
     "Elle montre les types que ce pod contient et les relations entre eux.",
+  "entity-graph.frame": "Graphe de toutes les entités",
+  "entity-graph.plan.body":
+    "Il montre chaque entité que vous pouvez lire et leurs liens, en couleur par type.",
   "plan.title": "La carte est incluse dans un abonnement Synap",
   unavailable: "La carte ne peut pas être affichée ici.",
 };

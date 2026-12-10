@@ -76,6 +76,7 @@ const computer = (id: string, name: string, os = "darwin"): ComputerRef => ({
   os,
   arch: "arm64",
   installsFromPod: true,
+  hostRunnerKey: true,
 });
 const MAC = computer("m-mac", "MacBook-Pro");
 const DEVBOX = computer("m-devbox", "devbox", "linux");

@@ -41,6 +41,7 @@ import {
 } from "@synap/database";
 import { podAdminProcedure } from "../trpc.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import { NOT_AN_EMPTY_AUTO_BOARD } from "../utils/view-visibility.js";
 
 export const VIEWS_ADMIN_LIST_MAX_LIMIT = 100;
 
@@ -61,6 +62,12 @@ export const viewsAdminListInput = z.object({
     .optional(),
   /** One space; `null` = the pod-wide views (no space). Omitted = all. */
   workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * Leave out the empty boards the desktop app made by itself and nobody
+   * edited (`NOT_AN_EMPTY_AUTO_BOARD`): a list that offers views to CHOOSE
+   * (the Home picker) sets it; the admin's tidy-up list keeps every row.
+   */
+  hideEmptyAutoBoards: z.boolean().optional(),
 });
 
 export type ViewsAdminListInput = z.input<typeof viewsAdminListInput>;
@@ -89,6 +96,7 @@ export const viewsAdminList = podAdminProcedure
     if (input.workspaceId === null) where.push(isNull(views.workspaceId));
     else if (input.workspaceId)
       where.push(eq(views.workspaceId, input.workspaceId));
+    if (input.hideEmptyAutoBoards) where.push(NOT_AN_EMPTY_AUTO_BOARD);
     const filter = where.length > 0 ? and(...where) : undefined;
 
     const [items, [totalRow], layoutCounts] = await Promise.all([

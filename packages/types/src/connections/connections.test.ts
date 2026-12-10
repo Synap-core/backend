@@ -128,6 +128,28 @@ describe("groupConnections — labels from THIS side", () => {
 });
 
 describe("groupConnections — what leaves the section", () => {
+  it("a screen attached to the object is its Surfaces', never a connection; seen from the screen, its object stays", () => {
+    const page = n({
+      id: "page1",
+      kind: "document",
+      subtype: "html",
+      edgeType: "attaches",
+      direction: "outgoing",
+      via: "links",
+    });
+    const own = groupConnections({
+      neighbors: [page, n({ id: "t1" })],
+      relationTypes: TYPES,
+    });
+    expect(own.total).toBe(1);
+    expect(own.groups.flatMap((g) => g.items.map((i) => i.id))).toEqual(["t1"]);
+    const fromScreen = groupConnections({
+      neighbors: [{ ...page, id: "design1", direction: "incoming" }],
+      relationTypes: TYPES,
+    });
+    expect(fromScreen.total).toBe(1);
+  });
+
   it("a link that is also a key fact is dropped (render once)", () => {
     const { groups, total } = groupConnections({
       neighbors: [

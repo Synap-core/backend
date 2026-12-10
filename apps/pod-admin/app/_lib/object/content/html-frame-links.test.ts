@@ -225,7 +225,7 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
       handleFrameOpen({ source: FRAME, data: open("session") }, null, e)
     ).toBe(null);
     expect(
-      handleFrameOpen({ source: FRAME, data: open("capability") }, FRAME, e)
+      handleFrameOpen({ source: FRAME, data: open("agent") }, FRAME, e)
     ).toBe(null);
     expect(
       handleFrameOpen(

@@ -159,7 +159,9 @@ import {
  *     desktop companion runs, not an agent type at all).
  * Do not merge those lists into this one.
  *
- * The list is the harness registry's `surface` rows (`@synap-core/types/agents`);
+ * The list is the harness floor's `surface` rows (`@synap-core/types/agents`:
+ * the official agent templates); the door reads it under the installed
+ * templates' harnesses (`loadEngineAgentTypes`);
  * synap-cli `SURFACE_NAMES` is a copy that drifts (widening this allowlist is a
  * governance decision) — a CLI-only name is refused with
  * SURFACE_AGENT_TYPE_REQUIRED.

@@ -7,6 +7,7 @@
  *   POST /host-jobs/:id/heartbeat    {leaseId, phase}         → {leaseExpiresAt, stopRequested, logsRequested}
  *   POST /host-jobs/:id/report       {leaseId, health?, verify?, toolState?, observedVersion?, os?, arch?, log?} → {installationId, status}
  *   POST /host-jobs/:id/uploads      {leaseId, filename, mimeType, size} → presigned PUT (a hosted verb's output)
+ *   POST /host-jobs/:id/agent-key    {leaseId}                → the agent's key, ONCE (an `agent_add`, 0498)
  *   POST /host-jobs/:id/finish       {leaseId, status, files?, …} → {id, status, installationStatus, files?}
  *   GET  /host-jobs/:id/logs                                  → {id, status, log, logReceivedAt, logsRequestedAt}
  *
@@ -18,8 +19,8 @@
  * on the Mac) included: it reads the computer's installations, it never
  * writes what the computer observed, so it cannot forge the record dispatch
  * relies on. A computer acts only on jobs of its OWN
- * person, for installations ON ITSELF; both floors are read off the rows,
- * never the request.
+ * person, for installations ON ITSELF (or an `agent_add` queued for it); both
+ * floors are read off the rows, never the request.
  *
  * `GET /:id/logs` is the OWNER's read (hub-protocol.read), through the access
  * layer: the owner floor and the key's grant (subject `installation`) apply,
@@ -45,6 +46,7 @@ import { DeviceReportAckSchema } from "./computer-report.js";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   HOST_BODY_MAX_BYTES,
+  HostJobAgentKeyBodySchema,
   HostJobFinishBodySchema,
   HostJobUploadBodySchema,
   HostJobHeartbeatBodySchema,
@@ -56,6 +58,7 @@ import {
   hasScope,
   httpStatusForTrpcError,
   logger,
+  refuseStaleDeviceSession,
   requireUuidParam,
   type HubHono,
   type HubVariables,
@@ -70,11 +73,13 @@ import {
   loadLeasedHostJob,
   noteHostRunner,
   reportHostJob,
+  runnerKeySeat,
   type HostLeaseRefusal,
   type HostObserved,
   type HostRunner,
 } from "../../../services/host-jobs/host-jobs.js";
 import { boxStatusForVerdict } from "../../../services/box-runs/box-runs.js";
+import { collectAgentAddKey } from "../../../services/agent-add.js";
 import { reconcileComputer } from "../../../services/installations/installations.js";
 
 /** What the runner observed, only the fields it sent (a tool's verify, …). */
@@ -102,7 +107,7 @@ function observedFrom(b: {
  * person must be the computer's own person.
  */
 export async function resolveHostRunner(c: {
-  get: (k: "scopes" | "agentUserId" | "userId") => unknown;
+  get: (k: "scopes" | "agentUserId" | "userId" | "apiKeyId") => unknown;
 }): Promise<
   | { ok: true; runner: HostRunner }
   | { ok: false; status: 401 | 403; code: string; error: string }
@@ -113,7 +118,7 @@ export async function resolveHostRunner(c: {
       ok: false,
       status: 403,
       code: "SCOPE_REQUIRED",
-      error: `Insufficient scope: ${HOST_RUNNER_SCOPE} required. Turn on "Installs from the pod" for this computer.`,
+      error: `Insufficient scope: ${HOST_RUNNER_SCOPE} required. This computer's key does not have the permission to install: in pod admin › Computers, turn on "Installs from the pod" for it, or press Repair there if it is already on.`,
     };
   }
   const agentUserId = c.get("agentUserId") as string | undefined;
@@ -146,9 +151,16 @@ export async function resolveHostRunner(c: {
       error: "Only a connected computer's own key can run host jobs.",
     };
   }
+  // The OS user this runner's key is for (one computer key per seat, 0395):
+  // an `agent_add` is leased and collected only by its own seat's runner.
+  const apiKeyId = c.get("apiKeyId") as string | undefined;
   return {
     ok: true,
-    runner: { machineUserId: machine.id, ownerUserId: machine.owner },
+    runner: {
+      machineUserId: machine.id,
+      ownerUserId: machine.owner,
+      seat: apiKeyId ? await runnerKeySeat(apiKeyId, machine.id) : null,
+    },
   };
 }
 
@@ -157,6 +169,29 @@ const REFUSAL_TEXT = {
   NOT_FOUND: "No such host job for an installation on this computer.",
   LEASE_LOST:
     "This lease is no longer held (expired and re-leased, stale lease id, or the job finished). Clean up what you started; do not finish.",
+} as const;
+
+/** Why an `agent_add`'s key was not handed out (beyond the lease refusals). */
+const AGENT_KEY_REFUSAL = {
+  NOT_AN_AGENT_ADD: {
+    status: 400,
+    error: "Only an agent_add job hands out an agent's key.",
+  },
+  NOT_STARTED: {
+    status: 409,
+    error:
+      'Send the "running" heartbeat first: the key is handed out only while the job runs.',
+  },
+  ALREADY_COLLECTED: {
+    status: 409,
+    error:
+      "This job's key was already collected. Finish the job; the person adds the agent again if it was lost.",
+  },
+  AGENT_CHANGED: {
+    status: 409,
+    error:
+      "The agent changed since it was added (moved or removed). Finish the job as failed; the person adds it again.",
+  },
 } as const;
 
 export function registerHostJobsRoutes(app: HubHono): void {
@@ -305,6 +340,50 @@ export function registerHostJobsRoutes(app: HubHono): void {
     return c.json({ installationId: out.installationId, status: out.status });
   });
 
+  // ── POST /host-jobs/:id/agent-key ────────────────────────────────────────
+  // An `agent_add`'s key, ONCE, while the job runs: claimed before it is
+  // minted (services/agent-add). The answer is the only place the key ever
+  // appears: never stored in clear, never logged, never cached.
+  app.post("/host-jobs/:id/agent-key", async (c) => {
+    // It mints a credential: the step-up door every such Hub route calls (a
+    // computer's key passes; only a stale app device session is refused).
+    const stale = refuseStaleDeviceSession(c);
+    if (stale) return stale;
+    const who = await resolveHostRunner(c);
+    if (!who.ok)
+      return c.json({ code: who.code, error: who.error }, who.status);
+    const jobId = requireUuidParam(c, "id");
+    if (jobId instanceof Response) return jobId;
+    const parsed = await body(c, HostJobAgentKeyBodySchema);
+    if (!parsed.ok)
+      return c.json({ code: "BAD_REQUEST", error: parsed.error }, 400);
+    try {
+      const out = await collectAgentAddKey({
+        jobId,
+        leaseId: parsed.data.leaseId,
+        runner: who.runner,
+      });
+      if (!out.ok) {
+        if (out.code === "NOT_FOUND" || out.code === "LEASE_LOST")
+          return refused(c, { ok: false, code: out.code });
+        const r = AGENT_KEY_REFUSAL[out.code];
+        return c.json({ code: out.code, error: r.error }, r.status);
+      }
+      c.header("Cache-Control", "no-store");
+      return c.json(out.body);
+    } catch (err) {
+      logger.error({ err, jobId }, "host-jobs agent key collection failed");
+      return c.json(
+        {
+          code: "INTERNAL",
+          error:
+            "The agent's key could not be made. Finish the job as failed; the person adds the agent again.",
+        },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
   // ── POST /host-jobs/:id/uploads ──────────────────────────────────────────
   // One output file of a hosted verb (`verb`): the box runs' presigned upload
   // lane, minted for the run's REQUESTER (person, agent, session, space),
@@ -449,7 +528,9 @@ function registerHostJobsOpenApi(app: HubHono): void {
     description:
       "Answers `{ job: null }` when nothing is due. The job names the " +
       "installation's kind (`service` | `tool`), its approved manifest and " +
-      "version. Every lease is also the computer reporting: `manifest` " +
+      "version; an `agent_add` job (leased only when `jobKinds` names it) " +
+      "has no installation, its `spec` says which agent to add. Every lease " +
+      "is also the computer reporting: `manifest` " +
       "(optional, the device manifest v1) is stored on its device, and " +
       "`device` says what was recorded (`manifest`: accepted, absent or " +
       `refused with \`error\`); it never fails the lease. ` +
@@ -503,10 +584,10 @@ function registerHostJobsOpenApi(app: HubHono): void {
     request: { params: IdParams, body: HostJobReportBodySchema },
     responses: {
       200: {
-        description: "Stored",
+        description: "Stored (`installationId` null for an `agent_add`)",
         schema: zOpenapi.object({
-          installationId: zOpenapi.string(),
-          status: zOpenapi.string(),
+          installationId: zOpenapi.string().nullable(),
+          status: zOpenapi.string().nullable(),
         }),
       },
       ...refusals,
@@ -537,6 +618,37 @@ function registerHostJobsOpenApi(app: HubHono): void {
   });
   registerOpenApi(app, {
     method: "post",
+    path: "/host-jobs/:id/agent-key",
+    tags: ["HostJobs"],
+    summary: "Collect the key of the agent an agent_add job adds, once",
+    description:
+      "Only for a running `agent_add` job (after its `running` heartbeat), " +
+      "and only once: a second call is 409 `ALREADY_COLLECTED`. The key is " +
+      "minted at this call (never before), live at once, and replaces the " +
+      "agent's earlier keys. Write it into the agent's MCP config; never log " +
+      `it. ${runner}`,
+    request: { params: IdParams, body: HostJobAgentKeyBodySchema },
+    responses: {
+      200: {
+        description: "The agent and its key",
+        schema: zOpenapi.object({
+          agentUserId: zOpenapi.string(),
+          agentType: zOpenapi.string(),
+          templateSlug: zOpenapi.string(),
+          role: zOpenapi.string().nullable(),
+          seat: zOpenapi.string().nullable(),
+          displayName: zOpenapi.string(),
+          apiKey: zOpenapi.string(),
+          keyId: zOpenapi.string(),
+          expiresAt: zOpenapi.string().nullable(),
+        }),
+      },
+      ...refusals,
+      500: { description: "The key could not be made", schema: ErrorSchema },
+    },
+  });
+  registerOpenApi(app, {
+    method: "post",
     path: "/host-jobs/:id/finish",
     tags: ["HostJobs"],
     summary: "Finish a host job with its verdict",
@@ -550,7 +662,7 @@ function registerHostJobsOpenApi(app: HubHono): void {
         schema: zOpenapi.object({
           id: zOpenapi.string(),
           status: zOpenapi.enum(["done", "failed", "stopped"]),
-          installationStatus: zOpenapi.string(),
+          installationStatus: zOpenapi.string().nullable(),
           files: zOpenapi
             .array(zOpenapi.record(zOpenapi.string(), zOpenapi.unknown()))
             .optional(),

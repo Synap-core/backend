@@ -30,6 +30,8 @@ Common patterns:
 - `document.create.completed` — document created
 - `document.update.completed` — document updated
 
+Every other type, with what it is about, its payload keys and its filter keys: load `event-catalog` (`event-catalog/<prefix>` for one family, e.g. `event-catalog/focus_session`). Only a type marked "fires reactions" can trigger an automation; one marked "logged only" is history.
+
 Filters narrow the event to specific conditions:
 
 ```json

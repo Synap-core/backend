@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   jobs: [] as Array<{ name: string; data: Record<string, unknown> }>,
   tierChecks: [] as string[],
+  emits: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -55,7 +56,9 @@ vi.mock("../utils/tier-check.js", () => ({
 vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: () => undefined,
+  emitSideEffects: (payload: Record<string, unknown>) => {
+    h.emits.push(payload);
+  },
   getBoss: () => ({
     send: async (name: string, data: Record<string, unknown>) => {
       h.jobs.push({ name, data });
@@ -116,6 +119,22 @@ describe("workspaces.create — a settings blob never carries a template identit
       templateName: "Notes",
     });
     expect(init?.data.packageSlug).toBeUndefined();
+  });
+
+  it("the Space created event carries the new space as its workspace, so a trigger on it fires", async () => {
+    h.emits.length = 0;
+    const res = (await caller().create({ name: "Fresh space" })) as {
+      status: string;
+      workspaceId: string;
+    };
+    expect(res.status).toBe("created");
+    const emitted = h.emits.find(
+      (e) => e.subjectType === "workspace" && e.action === "create"
+    );
+    expect(emitted).toMatchObject({
+      subjectId: res.workspaceId,
+      workspaceId: res.workspaceId,
+    });
   });
 
   it("the name is still the identity: a taken name is a typed 409", async () => {

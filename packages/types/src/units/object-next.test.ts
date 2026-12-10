@@ -91,6 +91,23 @@ describe("objectNextOf — a thing or a session reads its next move", () => {
     ).toMatchObject({ action: "open", label: "Next: Qualified" });
   });
 
+  it("a step only a person may take carries the status it moves to; any other step does not", () => {
+    const step = (personOnly?: boolean) =>
+      objectNextOf("entity", {
+        nextMove: {
+          kind: "step",
+          actor: "user",
+          label: "Your move: Approved",
+          reason: "r",
+          to: "approved",
+          ...(personOnly !== undefined ? { personOnly } : {}),
+        },
+      });
+    expect(step(true)).toMatchObject({ action: "open", moveTo: "approved" });
+    expect(step()?.moveTo).toBeUndefined();
+    expect(step(false)?.moveTo).toBeUndefined();
+  });
+
   it("the AI's or nobody's move needs nothing from the person", () => {
     expect(
       objectNextOf("session", {

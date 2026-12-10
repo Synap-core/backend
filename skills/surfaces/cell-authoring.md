@@ -173,7 +173,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 19. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 25. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.get`: `id`
@@ -190,6 +190,7 @@ Frame contract 19. Every op a frame may declare in `reads` and ask with `window.
 - `documents.get`: `documentId`, `format`
 - `lens.page`: `since`
 - `sessions.get`: `id`
+- `sessions.ask`: `id`, `slot`
 - `playbook.process`: `playbookId`, `playbookIds`
 - `playbook.scorecard`: `playbookId`
 - `project.pillars`: `id`
@@ -201,7 +202,7 @@ Frame contract 19. Every op a frame may declare in `reads` and ask with `window.
 - `graph.of`: `id`, `direction`, `type`, `limit`, `offset`
 - `automations.list`: `status`, `limit`, `offset`
 - `automations.runs`: `automationId`, `limit`
-- `playbooks.list`: `status`, `limit`, `cursor`
+- `playbooks.list`: `status`, `limit`, `cursor`, `params`
 - `surfaces.of`: `kind`, `id`
 - `connections.list`: no params
 - `capabilities.list`: `limit`
@@ -215,6 +216,13 @@ Frame contract 19. Every op a frame may declare in `reads` and ask with `window.
 - `data.map`: `kind`, `limit`, `offset`
 - `engine.map`: no params
 - `data.kinds`: no params
+- `graph.skeleton`: `version`
+- `work.graph`: `trackId`
+- `find.things`: `query`, `catalogs`, `limit`
+- `search.records`: `query`, `collections`, `entityTypes`, `limit`, `prefix`
+- `entities.recent`: `profileSlug`, `limit`
+- `commands.list`: `limit`
+- `ask.answer`: `query`, `limit`
 
 <!-- generated:frame-read-ops:end -->
 
@@ -237,7 +245,7 @@ The same reads a kind's own page makes, so a frame can be that kind's dashboard.
 
 **On a project** (the host names a project as its lens): `entities.list`, `views.list`, `flow.of`, `attention.needsYou`, `automations.list`, `automations.runs`, `playbooks.list`, `surfaces.of`, `connections.list`, `capabilities.list` and `space.health` read every space of the project you can read and answer `{ projectId, spaces: [{ workspaceId, name, status: "ok", answer } | { workspaceId, name, status: "unavailable", error }], omitted }`, each `answer` the op's own one-space answer (a batch answer for a batch read), `name` the space's name (null when it could not be named). `playbook.process` reads the playbook by id, in its own space. `window.synap.open("workspace", id)` opens one of those spaces.
 
-**A space's health** (frame contract 10): `space.health` (no params, one space: refused in no space) answers the findings `synap_diagnose` lists for the space, so a map judges a space the server's way instead of its own: `{ workspaceId, name, derivedAt, tiers: { error, warn, info }, ignoredTiers, checks: [{ id, status, reason, notes, findings: [{ key, tier, what, evidence: [{ kind, id, name, note }], evidenceTotal, fix, recent }], total }], ignored: [{ key, check, tier, what, reason }], ignoredTotal, shed }`. A check's `status` is `ok`, `findings`, `missing` (the space declares nothing for it), `cannot_tell` (capped or withheld: not "none") or `unavailable` (its read failed, `reason` says why); a failed read of the whole space is an error, never "no issues".
+**A space's health** (frame contract 10): `space.health` (no params, one space: refused in no space) answers the findings `synap_diagnose` lists for the space, so a map judges a space the server's way instead of its own: `{ workspaceId, name, derivedAt, tiers: { error, warn, info }, ignoredTiers, unjudged: { missing, cannot_tell }, checks: [{ id, status, reason, notes, findings: [{ key, tier, what, evidence: [{ kind, id, name, note }], evidenceTotal, fix, recent }], total }], ignored: [{ key, check, tier, what, reason }], ignoredTotal, shed }`. A check's `status` is `ok`, `findings`, `missing` (the space declares nothing for it), `cannot_tell` (capped or withheld: not "none") or `unavailable` (its read failed, `reason` says why); a failed read of the whole space is an error, never "no issues". `unjudged` counts the checks that could not judge (`missing`, `cannot_tell`): draw "0 warnings" beside "3 not judged", never alone; a pod older than the field leaves it out.
 
 ```js
 const board = await SynapWidget.query("lifecycle.board", {
@@ -296,6 +304,7 @@ A view per type of work (its state and plan, the work running now, what finished
 | Operation            | Params                     | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions.get`       | `id` (a session, required) | `{ continuation: { session: { id, displayTitle, goal, status, statusLabel, currentStage, progress }, nextMove, userMustDecide, openRoomQuestions, blockedBy, waitingOn, workUnits, room, gates, live, stageRuns }, outcomes: { status, counts: { met, total }, outcomes: [{ key, label, kind, owner, met, retired, state }], inputs: [{ key, label, need, open, answered, blocksOutcomeKey }] }, cost }`: what the session must yield (criteria are outcomes of kind `fact`), what it waits on from the person, its next move. `outcomes.status: "unavailable"` = not read, not empty |
+| `sessions.ask`       | `id`, `slot` (required)    | `{ title, status, viewerRole, participants, expectedOutputs }`: ONE question of a session (`slot` its key or label, as `:::synap-ask` names it), its stored slot with its answer and key, the asker and the viewer's role; draw it with `askEmbedRead`. A session or slot the viewer cannot read is an error, never empty                                                                                                                                                                                                                                                             |
 | `playbook.process`   | `playbookId` (required)    | `{ playbook, when, steps, checks: { criteria, gates }, moves, needs, skills, runs: { counts, recent }, health, unavailable }`: the playbook seen whole. A part named in `unavailable` was not read                                                                                                                                                                                                                                                                                                                                                                                    |
 | `playbook.scorecard` | `playbookId` (required)    | `{ runs: { total, closed, evaluated, reopened, instantiated, attached }, escalations, overrides, criteria: [{ key, statement, required, sessions, passed, failed, unmeasured, passRate, overrides }] }`: how this viewer's runs of it went. `passRate: null` = nothing measured, not 0                                                                                                                                                                                                                                                                                                |
 | `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, pillar by pillar. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                         |

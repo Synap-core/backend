@@ -1,5 +1,5 @@
 /**
- * The eight space health checks on a hand-built contract: the pure assembler.
+ * The ten space health checks on a hand-built contract: the pure assembler.
  * The real reads are proven on PGlite in `space-health-sources.pglite.test.ts`.
  *
  * Rows rule out: a check folding `unavailable`, `missing` or `cannot_tell` into
@@ -14,7 +14,9 @@ import {
   assembleSpaceHealth,
   cadenceOf,
   fitSpaceHealth,
+  healthIgnoreKeyRefusal,
   refReadsRule,
+  type HealthOutputsRead,
   type HealthPlaybook,
   type SpaceHealthInputs,
 } from "./space-health.js";
@@ -146,14 +148,27 @@ const pb = (o: Partial<HealthPlaybook> & { id: string }): HealthPlaybook => ({
   subjectProfile: "post",
   cron: null,
   podWide: false,
+  outputKinds: [],
   ...o,
 });
+
+const NO_OUTPUTS: SpaceHealthInputs["outputs"] = {
+  ok: true,
+  value: { rows: [], recordKinds: [], withheldKinds: [], truncated: false },
+};
+const NO_AUTOMATIONS: SpaceHealthInputs["automations"] = {
+  ok: true,
+  value: { rows: [], truncated: false, withheld: null },
+};
 
 function run(o: {
   c?: SpaceContract;
   playbooks?: SpaceHealthInputs["playbooks"];
   props?: SpaceHealthInputs["relationProperties"];
   ignores?: unknown;
+  outputs?: SpaceHealthInputs["outputs"];
+  automations?: SpaceHealthInputs["automations"];
+  playbooksWithheld?: string;
 }) {
   return assembleSpaceHealth({
     now: NOW,
@@ -165,6 +180,9 @@ function run(o: {
       value: { rows: [], truncated: false },
     },
     ignores: { ok: true, value: o.ignores ?? null },
+    outputs: o.outputs ?? NO_OUTPUTS,
+    automations: o.automations ?? NO_AUTOMATIONS,
+    playbooksWithheld: o.playbooksWithheld ?? null,
   });
 }
 const check = (h: ReturnType<typeof run>, id: string) =>
@@ -764,6 +782,8 @@ describe("ignores", () => {
       playbooks: two,
       relationProperties: { ok: true, value: { rows: [], truncated: false } },
       ignores: { ok: false, error: "db down" },
+      outputs: NO_OUTPUTS,
+      automations: NO_AUTOMATIONS,
     });
     expect(h.ignoreProblems[0]).toContain("db down");
     expect(check(h, "playbook-overlap").findings).toHaveLength(1);
@@ -869,5 +889,384 @@ describe("recent and bounded", () => {
     expect(
       JSON.stringify(fitSpaceHealth(run({ playbooks: pbs(rows) }))).length
     ).toBeLessThan(6000);
+  });
+});
+
+describe("9 produced vs declared", () => {
+  const outputs = (
+    v: Partial<HealthOutputsRead>
+  ): SpaceHealthInputs["outputs"] => ({
+    ok: true,
+    value: {
+      rows: [],
+      recordKinds: [],
+      withheldKinds: [],
+      truncated: false,
+      ...v,
+    },
+  });
+  // The Bordeaux shape (space bccf27d7): a playbook that declares soirée and
+  // venue, three runs, nothing made.
+  const collect = pb({
+    id: "collect",
+    name: "Collect the evenings",
+    subjectProfile: null,
+    outputKinds: ["soiree", "venue", "document"],
+  });
+  const PVD = "produced-vs-declared";
+
+  it("a declared kind none of the closed runs made is a warn, per kind", () => {
+    const h = run({
+      playbooks: pbs([collect]),
+      outputs: outputs({
+        rows: [{ playbookId: "collect", runs: 3, failedRuns: 0, produced: [] }],
+        recordKinds: ["soiree", "venue"],
+      }),
+    });
+    const c = check(h, PVD);
+    expect(c.status).toBe("findings");
+    expect(c.findings.map((f) => [f.key, f.tier])).toEqual([
+      [`${PVD}:collect:soiree`, "warn"],
+      [`${PVD}:collect:venue`, "warn"],
+    ]);
+    expect(c.findings[0]!.what).toContain(
+      '3 run(s) within 14 days; none produced "soiree"'
+    );
+    expect(c.findings[0]!.evidence.map((e) => e.kind).sort()).toEqual([
+      "kind",
+      "playbook",
+    ]);
+    // `document` names no record kind: said, never judged.
+    expect(c.notes.join("|")).toContain("name no record kind (document)");
+    // The fixture contract already carries its own warn (an ownerless status):
+    // this check adds exactly its two.
+    expect(h.tiers.warn).toBe(run({}).tiers.warn + 2);
+  });
+
+  it("a declared kind one run made is no finding; a kind made but declared by nobody is info", () => {
+    const c = contract();
+    const h = run({
+      c,
+      playbooks: pbs([collect]),
+      outputs: outputs({
+        rows: [
+          {
+            playbookId: "collect",
+            runs: 5,
+            failedRuns: 0,
+            produced: [
+              { kind: "soiree", runs: 4 },
+              { kind: "venue", runs: 1 },
+              // The space declares `post` (the contract's kinds): declared.
+              { kind: "post", runs: 1 },
+              { kind: "note", runs: 2 },
+            ],
+          },
+        ],
+        recordKinds: ["soiree", "venue"],
+      }),
+    });
+    expect(check(h, PVD).findings.map((f) => [f.key, f.tier])).toEqual([
+      [`${PVD}:collect:note`, "info"],
+    ]);
+  });
+
+  it("no playbook that declares an output kind is missing, and counted as not judged", () => {
+    const h = run({ playbooks: pbs([pb({ id: "a" })]) });
+    expect(check(h, PVD)).toMatchObject({ status: "missing", findings: [] });
+    // A missing declaration is a fact, never a warning: the tiers are those of
+    // the same space with no playbook at all.
+    expect(h.tiers).toEqual(run({}).tiers);
+    expect(h.unjudged.missing).toBe(
+      h.checks.filter((x) => x.status === "missing").length
+    );
+    expect(h.unjudged.missing).toBeGreaterThanOrEqual(3);
+  });
+
+  it("no run in the window is cannot_tell, never ok", () => {
+    const h = run({
+      playbooks: pbs([collect]),
+      outputs: outputs({ rows: [], recordKinds: ["soiree", "venue"] }),
+    });
+    const c = check(h, PVD);
+    expect(c.status).toBe("cannot_tell");
+    expect(c.reason).toContain("no");
+    expect(c.findings).toEqual([]);
+    expect(h.unjudged.cannot_tell).toBeGreaterThanOrEqual(1);
+  });
+
+  it("a playbook with no run beside one with runs is a note, and the other is judged", () => {
+    const quiet = pb({ id: "quiet", name: "Quiet", outputKinds: ["soiree"] });
+    const h = run({
+      playbooks: pbs([collect, quiet]),
+      outputs: outputs({
+        rows: [{ playbookId: "collect", runs: 1, failedRuns: 0, produced: [] }],
+        recordKinds: ["soiree", "venue"],
+      }),
+    });
+    const c = check(h, PVD);
+    expect(c.findings.every((f) => f.key.startsWith(`${PVD}:collect:`))).toBe(
+      true
+    );
+    expect(c.notes.join("|")).toContain("no run within 14 days");
+    expect(c.notes.join("|")).toContain("Quiet");
+  });
+
+  it("failed runs are runs: named in the finding, and runs that only failed are a finding, never cannot_tell", () => {
+    const some = check(
+      run({
+        playbooks: pbs([collect]),
+        outputs: outputs({
+          rows: [
+            {
+              playbookId: "collect",
+              runs: 3,
+              failedRuns: 2,
+              produced: [{ kind: "venue", runs: 1 }],
+            },
+          ],
+          recordKinds: ["soiree", "venue"],
+        }),
+      }),
+      PVD
+    );
+    expect(some.findings.map((f) => f.key)).toEqual([`${PVD}:collect:soiree`]);
+    expect(some.findings[0]!.what).toContain(
+      '3 run(s) within 14 days, 2 failed; none produced "soiree"'
+    );
+    expect(some.findings[0]!.fix).toContain("why it failed");
+    const onlyFailed = check(
+      run({
+        playbooks: pbs([collect]),
+        outputs: outputs({
+          rows: [
+            { playbookId: "collect", runs: 2, failedRuns: 2, produced: [] },
+          ],
+          recordKinds: ["soiree", "venue"],
+        }),
+      }),
+      PVD
+    );
+    expect(onlyFailed.status).toBe("findings");
+    expect(onlyFailed.findings.map((f) => [f.key, f.tier])).toEqual([
+      [`${PVD}:collect:soiree`, "warn"],
+      [`${PVD}:collect:venue`, "warn"],
+    ]);
+    expect(onlyFailed.findings[0]!.what).toContain(
+      "2 run(s) within 14 days, 2 failed"
+    );
+  });
+
+  it("a failed read is unavailable with its reason; the playbook read failing too", () => {
+    expect(
+      check(
+        run({
+          playbooks: pbs([collect]),
+          outputs: { ok: false, error: "links down" },
+        }),
+        PVD
+      )
+    ).toMatchObject({ status: "unavailable", reason: "links down" });
+    expect(
+      check(run({ playbooks: { ok: false, error: "boom" } }), PVD)
+    ).toMatchObject({ status: "unavailable", reason: "boom" });
+  });
+
+  it("a capped read of what runs made is cannot_tell: a warn would be a guess", () => {
+    const c = check(
+      run({
+        playbooks: pbs([collect]),
+        outputs: outputs({
+          rows: [
+            { playbookId: "collect", runs: 3, failedRuns: 0, produced: [] },
+          ],
+          recordKinds: ["soiree", "venue"],
+          truncated: true,
+        }),
+      }),
+      PVD
+    );
+    expect(c).toMatchObject({ status: "cannot_tell", findings: [] });
+  });
+
+  it("a kind the key's grant does not read is not judged; withheld playbooks are cannot_tell", () => {
+    const c = check(
+      run({
+        playbooks: pbs([collect]),
+        outputs: outputs({
+          rows: [
+            { playbookId: "collect", runs: 3, failedRuns: 0, produced: [] },
+          ],
+          recordKinds: ["soiree"],
+          withheldKinds: ["venue"],
+        }),
+      }),
+      PVD
+    );
+    expect(c.findings.map((f) => f.key)).toEqual([`${PVD}:collect:soiree`]);
+    expect(c.notes.join("|")).toContain("grant does not read (venue)");
+    expect(
+      check(
+        run({
+          playbooks: pbs([collect]),
+          playbooksWithheld:
+            "this key's grant does not read this space's playbooks whole",
+          outputs: outputs({
+            rows: [
+              { playbookId: "collect", runs: 3, failedRuns: 0, produced: [] },
+            ],
+            recordKinds: ["soiree", "venue"],
+          }),
+        }),
+        PVD
+      ).status
+    ).toBe("cannot_tell");
+  });
+
+  it("unjudged counts exactly the missing and cannot_tell checks", () => {
+    const h = run({ playbooks: { ok: false, error: "boom" } });
+    expect(h.unjudged).toEqual({
+      missing: h.checks.filter((x) => x.status === "missing").length,
+      cannot_tell: h.checks.filter((x) => x.status === "cannot_tell").length,
+    });
+  });
+});
+
+describe("10 outputs undeclared (decision D3, option A)", () => {
+  const OU = "outputs-undeclared";
+  // The space declares no kind (no intent.produces, no primary).
+  const bare = () =>
+    contract({ objects: { status: "missing", reason: "no output kind" } });
+  const autos = (
+    rows: Array<{ id: string; name: string }>,
+    withheld: string | null = null
+  ): SpaceHealthInputs["automations"] => ({
+    ok: true,
+    value: {
+      rows: rows.map((r) => ({ ...r, updatedAt: OLD })),
+      truncated: false,
+      withheld,
+    },
+  });
+
+  it("a space with its own playbook and no declared output anywhere is ONE warn", () => {
+    const h = run({ c: bare(), playbooks: pbs([pb({ id: "a" })]) });
+    const c = check(h, OU);
+    expect(c.findings.map((f) => [f.key, f.tier])).toEqual([[OU, "warn"]]);
+    expect(c.findings[0]!.evidence.map((e) => [e.kind, e.id])).toEqual([
+      ["playbook", "a"],
+    ]);
+  });
+
+  it("an automation alone makes a working space too", () => {
+    const c = check(
+      run({ c: bare(), automations: autos([{ id: "au", name: "Daily" }]) }),
+      OU
+    );
+    expect(c.findings.map((f) => f.tier)).toEqual(["warn"]);
+    expect(c.findings[0]!.evidence[0]).toMatchObject({
+      kind: "automation",
+      id: "au",
+    });
+  });
+
+  it("a library (no playbook of its own, no automation) never fires", () => {
+    const c = check(
+      run({ c: bare(), playbooks: pbs([pb({ id: "pw", podWide: true })]) }),
+      OU
+    );
+    expect(c).toMatchObject({ status: "ok", findings: [] });
+    expect(c.notes.join()).toContain("library");
+  });
+
+  it("a declaration anywhere is enough: intent.produces, or one playbook's expected outputs", () => {
+    // The default contract declares `post` (intent.produces).
+    expect(check(run({ playbooks: pbs([pb({ id: "a" })]) }), OU).status).toBe(
+      "ok"
+    );
+    expect(
+      check(
+        run({
+          c: bare(),
+          playbooks: pbs([
+            pb({ id: "a" }),
+            pb({ id: "b", outputKinds: ["post"] }),
+          ]),
+        }),
+        OU
+      ).status
+    ).toBe("ok");
+  });
+
+  it("a failed read is unavailable, never ok", () => {
+    expect(
+      check(
+        run({
+          c: contract({
+            objects: { status: "unavailable", from: [], error: "space down" },
+          }),
+          playbooks: pbs([pb({ id: "a" })]),
+        }),
+        OU
+      )
+    ).toMatchObject({ status: "unavailable", reason: "space down" });
+    expect(
+      check(run({ c: bare(), playbooks: { ok: false, error: "boom" } }), OU)
+    ).toMatchObject({ status: "unavailable", reason: "boom" });
+    expect(
+      check(
+        run({ c: bare(), automations: { ok: false, error: "autos down" } }),
+        OU
+      )
+    ).toMatchObject({ status: "unavailable", reason: "autos down" });
+  });
+
+  it("a capped or withheld read is cannot_tell, never a library and never a warn", () => {
+    expect(
+      check(
+        run({
+          c: bare(),
+          playbooks: {
+            ok: true,
+            value: {
+              rows: [pb({ id: "a" })],
+              truncated: true,
+              schedulesUnread: null,
+            },
+          },
+        }),
+        OU
+      ).status
+    ).toBe("cannot_tell");
+    expect(
+      check(run({ c: bare(), automations: autos([], "withheld") }), OU).status
+    ).toBe("cannot_tell");
+    expect(
+      check(
+        run({
+          c: bare(),
+          playbooks: pbs([pb({ id: "a" })]),
+          playbooksWithheld: "withheld",
+        }),
+        OU
+      ).status
+    ).toBe("cannot_tell");
+  });
+});
+
+describe("an ignore names the new checks' keys the way they are built", () => {
+  it("outputs-undeclared has ONE finding, keyed by the check id alone; produced-vs-declared keys carry a playbook and a kind", () => {
+    expect(healthIgnoreKeyRefusal("outputs-undeclared")).toBeNull();
+    // Accepted, it would sit unmatched forever: refused when it is recorded.
+    expect(healthIgnoreKeyRefusal("outputs-undeclared:x")).toContain(
+      "has one finding"
+    );
+    expect(healthIgnoreKeyRefusal("produced-vs-declared")).toBeNull();
+    expect(
+      healthIgnoreKeyRefusal("produced-vs-declared:pb-1:soiree")
+    ).toBeNull();
+    expect(healthIgnoreKeyRefusal("produced-vs-declared:")).toContain(
+      "names no finding"
+    );
   });
 });

@@ -91,7 +91,7 @@ import {
 } from "../../../utils/observation-door.js";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../../automation-executor-types.js";
 
 const context = () =>
@@ -107,7 +107,7 @@ const autoCtx = {
   chainDepth: 2,
   rootRunId: "run-0",
   chainAutomationIds: ["auto-0", "auto-1"],
-} as unknown as ExecutionPayload["automationContext"];
+} as unknown as RunChainContext;
 
 const run = (config: Record<string, unknown>, producerAgentUserId?: string) =>
   executeOutputStep(

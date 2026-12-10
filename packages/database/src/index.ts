@@ -57,6 +57,7 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
@@ -104,8 +105,10 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
-export { expirePendingCreatesOfLandedRecord } from "./utils/expire-pending-creates.js";
-export { expirePendingHandOffsOfAttachedAgent } from "./utils/expire-pending-hand-offs.js";
+export {
+  retireProposalsSatisfiedBy,
+  type SatisfyingFact,
+} from "./utils/retire-satisfied-proposals.js";
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
@@ -387,6 +390,9 @@ export {
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";
 
+// A template's authored start page → the space's own view (name/slug → id).
+export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
+
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {
   projectTemplateIntent,
@@ -502,6 +508,8 @@ export {
   listDueInboundDeliveries,
   pruneInboundDeliveries,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
+  INBOUND_DELIVERY_SOURCES,
+  type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
 export {
@@ -536,7 +544,6 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
-export { expireProposalsStaleAfterMove } from "./services/lifecycle/stale-proposals.js";
 export {
   SessionStageConflictError,
   sessionStageIs,
@@ -577,6 +584,22 @@ export {
   type ReactionLogRow,
   type ReactionOutcome,
 } from "./services/lifecycle/reaction-log.js";
+// THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
+export {
+  cancelWait,
+  createWait,
+  createWaitProblem,
+  fireWait,
+  lapseWait,
+  settleWait,
+  supersedeWait,
+  waitRecordOf,
+  type CreateWaitInput,
+  type CreateWaitResult,
+  type SettleWaitInput,
+  type SettleWaitResult,
+  type WaitsExecutor,
+} from "./services/waits/waits-service.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

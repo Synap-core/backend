@@ -3,14 +3,20 @@
  * what it holds at rest, and what it holds for the node the person selected
  * on the map. Pure: `map-panel.tsx` draws it, its tests drive it.
  *
- *   rest      the section's Needs you now (capped), its cards (the pages
- *             this viewer may open, as the sidebar lists them), what the
- *             map does not draw (doors to the lists), Earlier changes;
- *   selected  the node's detail, read from the SAME answer the map draws
- *             (`data.kinds` / `engine.map`, through the frame read door, so
- *             the same floor): a kind's links in and out, an engine part's
- *             starts / uses / started by / used by, each a row that selects
- *             the other node.
+ *   rest      the section's Needs you now (capped), its four cards counted
+ *             from the SAME answer the map draws (Data: kinds, entities,
+ *             linked not drawn, linked to nothing; Engine: automations, the
+ *             processes they start, the automations that run their own
+ *             steps, the processes a person starts: round 2, decision
+ *             5e8b28d8, option A: what the map leaves out is said ONCE,
+ *             here), Earlier changes;
+ *   selected  the node's detail, read from that answer (`data.kinds` /
+ *             `engine.map`, through the frame read door, so the same
+ *             floor): a kind's links in and out; an automation read top to
+ *             bottom (When, If, its steps or the process it starts with
+ *             who does each stage, what it writes); an event's, a
+ *             process's or a tool's links, each a row that selects the
+ *             other node.
  *
  * A selection the answer does not hold (a node of another section, a kind
  * the viewer no longer reads) is `missing`, said as such, never a blank
@@ -21,14 +27,22 @@ import {
   resolveObjectNounPlural,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
-import type {
-  DataKindsAnswer,
-  EngineMapAnswer,
-  EngineMapNode,
-  EngineMapNodeType,
-  MapSelection,
+import {
+  dataKindsDrawn,
+  type DataKindsAnswer,
+  type EngineMapAnswer,
+  type EngineMapNode,
+  type EngineMapNodeType,
+  type EngineMapStage,
+  type EngineMapTrigger,
+  type MapSelection,
 } from "@synap-core/types/cell-bridge";
-import { navHref, objectHrefFor } from "../../../../lib/console-nav";
+import {
+  navHref,
+  objectHrefFor,
+  type NavId,
+  type NavItem,
+} from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
 import type {
   NowCard,
@@ -61,9 +75,13 @@ export function selectionFits(
   selection: MapSelection | null
 ): selection is MapSelection {
   if (!selection) return false;
+  // A thing of the whole graph (`entity`) is the Entities page's, never a section's.
   return section === "data"
     ? selection.type === "kind"
-    : selection.type !== "kind";
+    : selection.type === "event" ||
+        selection.type === "playbook" ||
+        selection.type === "automation" ||
+        selection.type === "tool";
 }
 
 /** A kind's name, as the map says it (the vocabulary's plural, else its slug in words). */
@@ -132,20 +150,53 @@ export interface EngineGroup {
   rows: EngineMapNode[];
 }
 
+/** One step of an automation's own flow, with the tool it calls when the map holds it. */
+export interface FlowStepRow {
+  label: string | null;
+  type: string;
+  tool: EngineMapNode | null;
+}
+
+/**
+ * An automation read top to bottom (the preview's "How it runs"): When (its
+ * trigger), If (its first condition), then EITHER the process it starts with
+ * its stages and who does each, OR its own steps with the tools they call;
+ * Writes (the kinds its steps create or update).
+ */
+export interface AutomationFlow {
+  when: EngineMapTrigger | null;
+  condition: string | null;
+  /** The process it starts (its first), or null: it runs its own steps. */
+  process: EngineMapNode | null;
+  stages: EngineMapStage[];
+  steps: FlowStepRow[];
+  writes: string[];
+}
+
 export interface EngineDetail {
   type: EngineMapNodeType;
   node: EngineMapNode;
   groups: EngineGroup[];
+  /** An automation's read, top to bottom; null for the other parts. */
+  flow: AutomationFlow | null;
 }
 
-/** Which groups each part has, in the order the panel draws them. */
+/**
+ * Which groups each part has, in the order the panel draws them. An
+ * automation has none: its read is its flow (`AutomationFlow`), whose steps
+ * name the tools it uses and whose process is the one it starts.
+ */
 export const ENGINE_GROUPS: Readonly<
   Record<EngineMapNodeType, readonly EngineGroupKey[]>
 > = {
-  automation: ["starts", "uses"],
+  event: ["starts"],
+  automation: [],
   playbook: ["startedBy", "uses"],
   tool: ["usedBy"],
 };
+
+/** The step types an automation's flow reads as its If, or as the process it starts: not listed as steps. */
+const NOT_A_STEP = new Set(["condition", "guard", "switch", "playbook_run"]);
 
 /** One part of the `engine.map` answer, or null when it is not there. */
 export function engineDetail(
@@ -179,11 +230,31 @@ export function engineDetail(
         .map((e) => e.source)
     );
   const rowsOf: Record<EngineGroupKey, () => EngineMapNode[]> = {
-    starts: () => out("playbook"),
+    starts: () => [...out("automation"), ...out("playbook")],
     uses: () => out("tool"),
-    startedBy: () => into("automation"),
+    startedBy: () => [...into("event"), ...into("automation")],
     usedBy: () => [...into("playbook"), ...into("automation")],
   };
+  let flow: AutomationFlow | null = null;
+  if (node.type === "automation") {
+    const process = out("playbook")[0] ?? null;
+    flow = {
+      when: node.trigger,
+      condition: node.condition,
+      process,
+      stages: process?.stages ?? [],
+      steps: process
+        ? []
+        : node.steps
+            .filter((st) => !NOT_A_STEP.has(st.type))
+            .map((st) => ({
+              label: st.label,
+              type: st.type,
+              tool: st.tool ? (byId.get(st.tool) ?? null) : null,
+            })),
+      writes: node.writes,
+    };
+  }
   return {
     type: node.type,
     node,
@@ -191,57 +262,161 @@ export function engineDetail(
       key,
       rows: rowsOf[key](),
     })),
+    flow,
   };
 }
 
-// ── Not on the map ──────────────────────────────────────────────────────────
-
-/** A part of the section the map links to nothing, with the list that holds it. */
-export interface UnmappedRow {
-  key:
-    "kinds-unlinked" | "automations-alone" | "playbooks-alone" | "tools-alone";
-  count: number;
-  /** The console page that lists them. */
-  page: "kinds" | "automations" | "processes" | "tools";
+/** A daily schedule's time ("05:00"), from its cron; null for any other. */
+export function dailyTimeOf(schedule: string | null): string | null {
+  if (!schedule) return null;
+  const f = schedule.trim().split(/\s+/);
+  if (f.length < 5) return null;
+  const [min, hour, dom, mon, dow] = f;
+  if (dom !== "*" || mon !== "*" || dow !== "*") return null;
+  if (!/^\d+$/.test(min ?? "") || !/^\d+$/.test(hour ?? "")) return null;
+  return `${hour!.padStart(2, "0")}:${min!.padStart(2, "0")}`;
 }
+
+// ── The four cards at rest (round 2, option A) ─────────────────────────────
+
+/** A card of the panel at rest, counted from the map's own answer. */
+export type RestCardKey =
+  | "kinds"
+  | "records"
+  | "notDrawn"
+  | "unlinked"
+  | "automations"
+  | "processes"
+  | "stepsOnly"
+  | "byPerson";
+
+export interface RestCard {
+  key: RestCardKey;
+  count: number;
+  /** How many of them are in error (automations), else 0. */
+  errors: number;
+  /** The list it opens; null when no list this viewer opens fits the scope. */
+  href: string | null;
+  /** What colours its mark: an engine family, a hue offset (a data card), or null (neutral). */
+  tint: EngineMapNodeType | number | null;
+  /** The answer was cut: the count is a floor ("300+"), never exact. */
+  atLeast: boolean;
+}
+
+/** The console page each card opens. */
+const CARD_PAGE: Record<RestCardKey, NavId> = {
+  kinds: "kinds",
+  records: "entities",
+  notDrawn: "kinds",
+  unlinked: "kinds",
+  automations: "automations",
+  processes: "processes",
+  stepsOnly: "automations",
+  byPerson: "processes",
+};
+
+/** The pages whose list takes a space (`?space=`): a card is a door there inside a space. */
+const SPACE_LISTS: ReadonlySet<NavId> = new Set<NavId>([
+  "entities",
+  "processes",
+]);
 
 /**
- * What the data map draws linked to nothing: kinds whose things link to no
- * other kind. A cut answer (a cap dropped links) cannot say a kind links to
- * nothing: none is claimed.
+ * The panel's four cards, counted from the SAME answer the map draws (the
+ * map draws what is left; the panel says what it leaves out, once: option A,
+ * decision 5e8b28d8). Data: its kinds, its things, the linked kinds the map
+ * does not draw and the kinds linked to nothing (`dataKindsDrawn`, the
+ * frame's own choice). Engine: its automations (and how many are in error),
+ * the processes an automation starts, the automations that run their own
+ * steps (start no process) and the processes a person starts. A count a cut
+ * answer cannot claim is not offered. A member sees what they read, no
+ * more: the first two. A card is a door only to a page this viewer opens,
+ * and inside a scope only to a list that filters to it.
  */
-export function dataUnmapped(answer: DataKindsAnswer): UnmappedRow[] {
-  if (answer.cut) return [];
-  const linked = new Set<string>();
-  for (const l of answer.links) {
-    if (l.source === l.target) continue;
-    linked.add(l.source);
-    linked.add(l.target);
+export function restCards(
+  map: MapAnswer,
+  opts: {
+    scope: MapScope;
+    /** The section's pages this viewer opens (`useSectionDashboard().pages`). */
+    pages: readonly Pick<NavItem, "id">[];
+    member: boolean;
   }
-  const count = answer.kinds.filter((k) => !linked.has(k.kind)).length;
-  return count > 0 ? [{ key: "kinds-unlinked", count, page: "kinds" }] : [];
-}
-
-/** The engine parts linked to nothing, per type (none claimed from a cut answer). */
-export function engineUnmapped(answer: EngineMapAnswer): UnmappedRow[] {
-  if (answer.cut) return [];
-  const linked = new Set<string>();
-  for (const e of answer.edges) {
-    linked.add(e.source);
-    linked.add(e.target);
+): RestCard[] {
+  const { scope, pages, member } = opts;
+  const opens = new Set(pages.map((p) => p.id));
+  const space = scope.kind === "workspace" ? scope.id : null;
+  const hrefOf = (key: RestCardKey): string | null => {
+    const page = CARD_PAGE[key];
+    if (!opens.has(page)) return null;
+    if (scope.kind === "pod") return navHref(page);
+    if (space && SPACE_LISTS.has(page))
+      return navHref(page, { space, scope: `workspace:${space}` });
+    return null;
+  };
+  const card = (
+    key: RestCardKey,
+    count: number,
+    tint: RestCard["tint"],
+    errors = 0
+  ): RestCard => ({
+    key,
+    count,
+    errors,
+    href: hrefOf(key),
+    tint,
+    atLeast: map.answer.cut,
+  });
+  if (map.section === "data") {
+    const a = map.answer;
+    const cards = [
+      card("kinds", a.kinds.length, 0),
+      card("records", a.total, 60),
+    ];
+    if (member) return cards;
+    const drawn = dataKindsDrawn(a);
+    cards.push(card("notDrawn", drawn.notDrawn.length, null));
+    if (!a.cut) cards.push(card("unlinked", drawn.unlinked.length, null));
+    return cards;
   }
-  const alone = (type: EngineMapNodeType) =>
-    answer.nodes.filter((n) => n.type === type && !linked.has(n.id)).length;
-  const rows: UnmappedRow[] = [
-    {
-      key: "automations-alone",
-      count: alone("automation"),
-      page: "automations",
-    },
-    { key: "playbooks-alone", count: alone("playbook"), page: "processes" },
-    { key: "tools-alone", count: alone("tool"), page: "tools" },
+  const a = map.answer;
+  const automations = a.nodes.filter((n) => n.type === "automation");
+  const processes = a.nodes.filter((n) => n.type === "playbook");
+  const starts = new Set(
+    a.edges.filter((e) => e.relation === "runs").map((e) => e.source)
+  );
+  const cards = [
+    card(
+      "automations",
+      automations.length,
+      "automation",
+      automations.filter((n) => n.health === "error").length
+    ),
+    card(
+      "processes",
+      processes.filter((n) => n.startedBy === "automation").length,
+      "playbook"
+    ),
   ];
-  return rows.filter((r) => r.count > 0);
+  if (member) return cards;
+  if (!a.cut)
+    cards.push(
+      card(
+        "stepsOnly",
+        automations.filter((n) => !starts.has(n.id)).length,
+        "automation"
+      )
+    );
+  // Only when every process could say what starts it: one that could not
+  // (a cut answer, another space) would make the count a false floor.
+  if (processes.every((n) => n.startedBy !== null))
+    cards.push(
+      card(
+        "byPerson",
+        processes.filter((n) => n.startedBy === "person").length,
+        "playbook"
+      )
+    );
+  return cards;
 }
 
 // ── The panel ───────────────────────────────────────────────────────────────
@@ -263,15 +438,15 @@ export type NodeDetailState =
  */
 export type MapRead = ReadState<MapAnswer> | { state: "absent" };
 
-/** What the map links to nothing, as far as it is known. */
-export type UnmappedState =
+/** The map's answer at rest, as far as it is known (the cards read it). */
+export type RestAnswerState =
   | { state: "loading" }
   | { state: "failed" }
   | { state: "absent" }
-  | { state: "ready"; rows: UnmappedRow[] };
+  | { state: "ready"; answer: MapAnswer };
 
 export type PanelState =
-  | { mode: "rest"; unmapped: UnmappedState }
+  | { mode: "rest"; map: RestAnswerState }
   | { mode: "selected"; selection: MapSelection; detail: NodeDetailState };
 
 /**
@@ -287,18 +462,12 @@ export function panelStateOf(input: {
   const answer =
     map.state === "ready" && map.value.section === section ? map.value : null;
   if (!selectionFits(section, selection)) {
-    const unmapped: UnmappedState = answer
-      ? {
-          state: "ready",
-          rows:
-            answer.section === "data"
-              ? dataUnmapped(answer.answer)
-              : engineUnmapped(answer.answer),
-        }
+    const rest: RestAnswerState = answer
+      ? { state: "ready", answer }
       : map.state === "ready"
         ? { state: "failed" }
         : { state: map.state };
-    return { mode: "rest", unmapped };
+    return { mode: "rest", map: rest };
   }
   if (map.state === "loading") {
     return { mode: "selected", selection, detail: { state: "loading" } };
@@ -373,8 +542,10 @@ export const MAP_OP = { data: "data.kinds", engine: "engine.map" } as const;
 export function enginePartHref(
   node: EngineMapNode,
   role: "admin" | "member"
-): string {
+): string | null {
   const enc = encodeURIComponent;
+  // An event is no object: what it starts is its door (the panel's rows).
+  if (node.type === "event") return null;
   if (node.type === "automation")
     return objectHrefFor(
       role,
@@ -404,51 +575,6 @@ export type MapScope =
   | { kind: "pod" }
   | { kind: "workspace"; id: string }
   | { kind: "project"; id: string };
-
-/** A scoped card: a count read from the map's own answer, a door when its list filters. */
-export interface ScopedCard {
-  key: "kinds" | "records" | "processes" | "automations" | "tools";
-  count: number;
-  /** The list filtered to the scope; null when that list cannot filter to it yet. */
-  href: string | null;
-}
-
-/**
- * The cards of a section inside a scope, counted from the SAME answer the
- * map draws (the pod's own cards count the whole pod). A card is a door
- * only to a list that filters to the scope (Entities and Processes take a
- * space): a list that would show the whole pod under the scope's name is
- * not offered.
- */
-export function scopedCards(
-  map: MapAnswer,
-  scope: Exclude<MapScope, { kind: "pod" }>
-): ScopedCard[] {
-  const space = scope.kind === "workspace" ? scope.id : null;
-  // The scope rides along (`?scope=`): the sidebar stays the space's there.
-  const inScope = { scope: `${scope.kind}:${scope.id}` };
-  if (map.section === "data") {
-    return [
-      { key: "kinds", count: map.answer.kinds.length, href: null },
-      {
-        key: "records",
-        count: map.answer.total,
-        href: space ? navHref("entities", { space, ...inScope }) : null,
-      },
-    ];
-  }
-  const count = (type: EngineMapNodeType) =>
-    map.answer.nodes.filter((n) => n.type === type).length;
-  return [
-    {
-      key: "processes",
-      count: count("playbook"),
-      href: space ? navHref("processes", { space, ...inScope }) : null,
-    },
-    { key: "automations", count: count("automation"), href: null },
-    { key: "tools", count: count("tool"), href: null },
-  ];
-}
 
 /**
  * The panel's read of the map's op, through the frame read door as the

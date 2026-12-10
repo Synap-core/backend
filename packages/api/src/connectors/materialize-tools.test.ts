@@ -270,6 +270,21 @@ describe("materializeConnectorTools — bare provider tool gets a container", ()
     expect(result.applied).toEqual(["google"]);
   });
 
+  it("a GitHub connection applies the one `github` capability, never a stray container", async () => {
+    // The catalog holds `github`, no `nango-github` (design 26e884d9, B1).
+    h.templateByKey["github"] = { key: "github", name: "GitHub", skills: [] };
+    const result = await materializeConnectorTools(
+      ctx,
+      connectorFor([{ uniqueKey: "github", displayName: "GitHub" }])
+    );
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(1);
+    const [def] = h.createCapabilityFromDefinitionCalls[0] as [unknown];
+    expect(def).toMatchObject({ key: "github" });
+    expect(h.createCalls).toHaveLength(0);
+    expect(h.addPartCalls).toHaveLength(0);
+    expect(result.applied).toEqual(["github"]);
+  });
+
   it("a GOVERNED apply that files proposals is pendingInstall, never 'applied'", async () => {
     h.templateByKey["nango-google"] = {
       key: "nango-google",

@@ -26,6 +26,7 @@ const computer = (
   os,
   arch,
   installsFromPod: true,
+  hostRunnerKey: true,
 });
 
 const here = dirname(fileURLToPath(import.meta.url));

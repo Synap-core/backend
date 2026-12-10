@@ -61,8 +61,16 @@ export interface PlanCallerContext {
   workspaceRole?: string;
   /** The SAME governed entity caller the apply uses (document → entity body). */
   entityCaller: { update: (input: any) => Promise<any> };
-  /** The proposal being applied — lineage for created rows and the undo. */
-  proposal: { id: string | null; sessionId: string | null };
+  /**
+   * The proposal being applied — lineage for created rows and the undo.
+   * `agentUserId`: the agent that wrote it (whose words a document step
+   * stores), read by the create door's unfiled-question guard.
+   */
+  proposal: {
+    id: string | null;
+    sessionId: string | null;
+    agentUserId: string | null;
+  };
 }
 
 /** The `links` row id of an edge, by its unique key. */
@@ -473,7 +481,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         sessionId,
         expectedLabel,
       }) => {
-        const { materializeApprovedDocument } =
+        const { draftingAgentOf, materializeApprovedDocument } =
           await import("../services/proposals/materialize-approved-document.js");
         const { id } = await materializeApprovedDocument({
           documentId: randomUUID(),
@@ -482,6 +490,12 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           userId,
           workspaceId,
           sourceProposalId: ctx.proposal.id,
+          // The plan's author: a plan filed before `submitCaptureGraph`
+          // refused question definitions is refused here, not stored raw.
+          draftedByAgentUserId: draftingAgentOf(
+            ctx.proposal.agentUserId,
+            sessionOwnerUserId
+          ),
         });
         if (entityId) {
           const attached = (await ctx.entityCaller.update({

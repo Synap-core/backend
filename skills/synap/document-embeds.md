@@ -101,7 +101,7 @@ Which database should the service use?
 :::
 ````
 
-On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room).
+On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room). Only `synap_create_document` (without `attachTo`) and `synap_update_document` file a question; every other door (a surface or `attachTo`, an entity body, a capture, a plan step) refuses a definition with the fix, so write the question in a document through one of those two, then attach the document where it belongs (`synap_attach_surface`, or `synap_create_document({entityId})` for an entity's body).
 
 - **Use an ask** for one real decision or one missing fact that changes what happens next: a choice between options, a go/no-go, a value only the person has. Mark exactly ONE option `recommended` when you have a view.
 - **Do not**: write the question in prose; put many asks in one document (a handful of related questions is a form, one `mode:"form"` ask; more than that is a conversation, not a document); ask something whose answer changes nothing; ask what you can read in the pod (`synap_ask`) or decide by a stated default (name the default in the prose instead).

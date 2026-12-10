@@ -9,7 +9,10 @@
  */
 
 import { PROPOSAL_SOURCES } from "@synap-core/types/proposals";
-import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import {
+  chainCauseOf,
+  type AutomationChainCause,
+} from "@synap-core/types/lifecycle";
 import { z } from "zod";
 import {
   db,
@@ -473,6 +476,10 @@ export function emitFacetSideEffects(opts: {
     origin: opts.origin,
     proposalId: opts.proposalId,
   }).then((origin) => {
+    // The chain leaves this door as THE cause record (reactions plan R2); the
+    // input keeps its older names.
+    const cause = chainCauseOf({ automationContext: opts.automationContext });
+    const chain = cause ? { cause } : {};
     emitSideEffects({
       subjectType: "entity_facet",
       action: opts.action,
@@ -480,7 +487,7 @@ export function emitFacetSideEffects(opts: {
       userId: opts.userId,
       workspaceId: commonWs,
       sessionId: opts.sessionId ?? null,
-      automationContext: opts.automationContext,
+      ...chain,
       data: {
         entityId: opts.entityId,
         facetId: opts.facetId,
@@ -509,7 +516,7 @@ export function emitFacetSideEffects(opts: {
       userId: opts.userId,
       workspaceId: commonWs,
       sessionId: opts.sessionId ?? null,
-      automationContext: opts.automationContext,
+      ...chain,
       data: {
         facetChange: true,
         facetAction: opts.action,

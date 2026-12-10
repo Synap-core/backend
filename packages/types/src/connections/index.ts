@@ -158,6 +158,14 @@ export interface GroupedConnections {
  * provenance line and the node neighbourhood can never disagree.
  */
 const PRODUCED_EDGE = "produced";
+/**
+ * `<anchor> --attaches--> view|document|cell_instance`: a screen put on the
+ * object. Its own page lists it under Surfaces (`surfaces.forObject`), so the
+ * object's Connected never lists it a second time (founder review e870b7f6:
+ * a design's page listed twice). Seen from the screen (incoming), the object
+ * it hangs on stays a connection.
+ */
+const SURFACE_ATTACH_EDGE = "attaches";
 const CAPTURE_KIND = "capture";
 
 export function isProvenanceEdge(n: ConnectionNeighbor): boolean {
@@ -341,6 +349,9 @@ export function groupConnections(
   // Pass 2 — data edges.
   for (const n of input.neighbors) {
     if (isProvenanceEdge(n) || provenanceIds.has(n.id)) continue;
+    if (n.edgeType === SURFACE_ATTACH_EDGE && n.direction === "outgoing") {
+      continue;
+    }
     if (keyFacts.has(n.id)) continue;
     const nameKey = n.kind === "entity" ? drawnNameKey(n.name) : null;
     if (nameKey && keyFacts.has(nameKey)) continue;

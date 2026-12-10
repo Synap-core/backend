@@ -28,7 +28,7 @@ import {
 } from "@synap-core/types/surfaces";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { isUuid } from "../../lib/format";
-import { agentHref } from "../../lib/console-nav";
+import { agentHref, navHref } from "../../lib/console-nav";
 
 export const HOST_TYPES = [
   "entity",
@@ -107,6 +107,15 @@ export function parseOpenSurfaceParam(value: unknown): string | null {
 }
 
 /**
+ * The `?print=1` of a document link (the Export menu's print view): only the
+ * literal `1` opens it; anything else is the document's own page.
+ */
+export function parseOpenPrintParam(value: unknown): boolean {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw === "1";
+}
+
+/**
  * The kinds whose page can open on an attached surface here: the anchor
  * kinds the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list)
  * that this page hosts. A served kind it bounces (a space) opens in the app.
@@ -145,8 +154,8 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
 
 /**
  * Where `/open/:type/:id` goes instead of drawing a card, or `null` to draw
- * it. A proposal has its review page; a space, a project and an agent have
- * their console page, which only a pod admin may open (a member stays on
+ * it. A proposal has its review page; a space, a project, an agent, an
+ * automation and a process (playbook) have their console page, which only a pod admin may open (a member stays on
  * `/open`: a space's map drawn there, decision 2fc8b713, `opensOnMap`; a
  * project's Home, `ProjectView`; the agent's receiver page). The link's
  * `?layer=` map focus goes along to a space's and a project's page (plan
@@ -166,6 +175,16 @@ export function openRedirect(
   if (parsed.status === "host") {
     if (!viewerIsPodAdmin) return null;
     if (parsed.type === "agent") return agentHref(parsed.id);
+    // An automation and a process (a playbook) have a full console page
+    // (with the sidebar) that neither reads a query param nor draws an
+    // attached surface: a `?surface=` link stays on `/open`.
+    if (parsed.type === "automation" || parsed.type === "playbook") {
+      if (link.surface) return null;
+      const base = navHref(
+        parsed.type === "automation" ? "automations" : "processes"
+      );
+      return `${base}/${encodeURIComponent(parsed.id)}`;
+    }
     if (parsed.type === "project") {
       if (link.surface) return null;
       const query = new URLSearchParams();

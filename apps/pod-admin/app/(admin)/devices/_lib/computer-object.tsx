@@ -30,7 +30,7 @@ import {
 import { ArrowRight, Bot, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   isComputerBelongsTo,
   seenLine,
@@ -38,6 +38,7 @@ import {
 } from "@synap-core/types/computers";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { trpc } from "../../../../lib/trpc";
 import {
@@ -65,11 +66,20 @@ import {
   useSetMachineTakes,
   useSetMachineWakesAgents,
 } from "../../../_lib/presence/use-sensitive-actions";
-import { runningByAgent, type LiveRun } from "../../../_lib/object/agent-runs";
+import {
+  TAKES_ANCHOR,
+  WAKES_AGENTS_ANCHOR,
+  runningByAgent,
+  type LiveRun,
+} from "../../../_lib/object/agent-runs";
 import { RunMark } from "../../../_lib/object/views/session-run";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
-import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowEmpty,
+  ResourceRowError,
+} from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { ConfirmModal } from "../../components/confirm-modal";
 import {
@@ -195,15 +205,20 @@ export function ComputerObject({
     },
   });
   // "Takes" (decision a47cab7b): a sensitive action, like Wakes agents.
+  // A proposed change waits for review: said on the card, with its door.
+  const [takesProposalId, setTakesProposalId] = useState<string | null>(null);
   const takes = useSetMachineTakes({
     onSuccess: async (out) => {
-      addToast({
-        title:
-          out.status === "proposed"
-            ? tc("takes.proposed")
-            : takesSavedLine(computer?.name ?? "", out.takes),
-        color: "default",
-      });
+      if (out.status === "proposed") {
+        setTakesProposalId(out.proposalId);
+        addToast({ title: tc("takes.proposed"), color: "default" });
+      } else {
+        setTakesProposalId(null);
+        addToast({
+          title: takesSavedLine(computer?.name ?? "", out.takes),
+          color: "default",
+        });
+      }
       await utils.machines.invalidate();
     },
     onError: (err) => {
@@ -318,6 +333,10 @@ export function ComputerObject({
   const impact = revokeImpact(c);
   const revoking = revoke.isPending;
   const revoked = c.key?.state === "revoked";
+  // The switch is on but no live key carries it (backend MachineView
+  // hostRunnerKey): its installs wait, said here with the one-click repair
+  // (turning the switch on again applies it to the computer's keys).
+  const keyMissing = c.hostsServices === true && c.hostRunnerKey === false;
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
 
@@ -481,6 +500,22 @@ export function ComputerObject({
                     limit={AGENTS_PREVIEW}
                     agentHref={links.agentHref}
                   />
+                  {/* Which work its agents are handed (decision a47cab7b):
+                      the current choice and one door to change it. A
+                      computer with no agent is handed nothing: omitted. */}
+                  {!revoked && c.agents.length > 0 && (
+                    <TakesRow
+                      computer={c}
+                      pending={takes.isPending}
+                      proposalId={takesProposalId}
+                      onChoose={(choice) =>
+                        takes.mutate({
+                          machineId: c.id,
+                          takes: takesInput(choice),
+                        })
+                      }
+                    />
+                  )}
                 </SectionCard>
                 {accessView === "keys" && (
                   <ComputerAccessSection computer={c} />
@@ -518,27 +553,54 @@ export function ComputerObject({
                 {!revoked && (
                   <SectionCard title="Installs from the pod">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
-                        {c.hostsServices
-                          ? `${c.name} installs, updates and removes the tools ${words.approves} for it.`
-                          : `Let ${c.name} install, update and remove the tools ${words.approves} for it.`}
-                      </p>
-                      <Button
-                        size="sm"
-                        radius="md"
-                        variant="flat"
-                        isLoading={hostsServices.isPending}
-                        onPress={() =>
-                          hostsServices.mutate({
-                            machineId: c.id,
-                            enabled: !c.hostsServices,
-                          })
-                        }
-                      >
-                        {c.hostsServices
-                          ? "Stop installing from the pod"
-                          : "Install from the pod here"}
-                      </Button>
+                      {keyMissing ? (
+                        <p
+                          role="status"
+                          className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                        >
+                          {`The switch is on, but ${c.name}'s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect ${c.name}.`}
+                        </p>
+                      ) : (
+                        <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+                          {c.hostsServices
+                            ? `${c.name} installs, updates and removes the tools ${words.approves} for it.`
+                            : `Let ${c.name} install, update and remove the tools ${words.approves} for it.`}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {keyMissing && (
+                          <Button
+                            size="sm"
+                            radius="md"
+                            color="primary"
+                            isLoading={hostsServices.isPending}
+                            onPress={() =>
+                              hostsServices.mutate({
+                                machineId: c.id,
+                                enabled: true,
+                              })
+                            }
+                          >
+                            Repair
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          radius="md"
+                          variant="flat"
+                          isLoading={hostsServices.isPending}
+                          onPress={() =>
+                            hostsServices.mutate({
+                              machineId: c.id,
+                              enabled: !c.hostsServices,
+                            })
+                          }
+                        >
+                          {c.hostsServices
+                            ? "Stop installing from the pod"
+                            : "Install from the pod here"}
+                        </Button>
+                      </div>
                     </div>
                   </SectionCard>
                 )}
@@ -549,85 +611,41 @@ export function ComputerObject({
                   />
                 )}
                 {!revoked && (
-                  <SectionCard title="Wakes agents">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex min-w-0 flex-1 flex-col gap-2">
-                        <p className="text-[12.5px] text-foreground/75">
-                          {waker.line}
-                        </p>
-                        {waker.command && (
-                          <CommandLine command={waker.command} />
-                        )}
-                        {waker.note && (
-                          <p className="text-[12px] text-foreground/65">
-                            {waker.note}
+                  <FixAnchor id={WAKES_AGENTS_ANCHOR}>
+                    <SectionCard title="Wakes agents">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 flex-col gap-2">
+                          <p className="text-[12.5px] text-foreground/75">
+                            {waker.line}
                           </p>
-                        )}
-                      </div>
-                      <Button
-                        size="sm"
-                        radius="md"
-                        variant="flat"
-                        isLoading={wakesAgents.isPending}
-                        onPress={() =>
-                          wakesAgents.mutate({
-                            machineId: c.id,
-                            enabled: !c.wakesAgents,
-                          })
-                        }
-                      >
-                        {c.wakesAgents
-                          ? "Stop waking agents"
-                          : "Wake agents here"}
-                      </Button>
-                    </div>
-                  </SectionCard>
-                )}
-                {/* Which work its agents are handed (decision a47cab7b):
-                    the current choice and one door to change it. */}
-                {!revoked && (
-                  <SectionCard title={tc("takes.title")}>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
-                        {takesLine(c)}
-                      </p>
-                      <Dropdown>
-                        <DropdownTrigger>
-                          <Button
-                            size="sm"
-                            radius="md"
-                            variant="flat"
-                            isLoading={takes.isPending}
-                          >
-                            {tc("takes.change")}
-                          </Button>
-                        </DropdownTrigger>
-                        <DropdownMenu
-                          aria-label={tc("takes.title")}
-                          selectionMode="single"
-                          selectedKeys={new Set([takesChoice(c.takes)])}
-                          items={takesChoices()}
-                          onAction={(key) => {
-                            const choice = takesChoices().find(
-                              (x) => x.key === String(key)
-                            );
-                            if (!choice || choice.key === takesChoice(c.takes))
-                              return;
-                            takes.mutate({
-                              machineId: c.id,
-                              takes: takesInput(choice.key),
-                            });
-                          }}
-                        >
-                          {(choice) => (
-                            <DropdownItem key={choice.key}>
-                              {choice.label}
-                            </DropdownItem>
+                          {waker.command && (
+                            <CommandLine command={waker.command} />
                           )}
-                        </DropdownMenu>
-                      </Dropdown>
-                    </div>
-                  </SectionCard>
+                          {waker.note && (
+                            <p className="text-[12px] text-foreground/65">
+                              {waker.note}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          radius="md"
+                          variant="flat"
+                          isLoading={wakesAgents.isPending}
+                          onPress={() =>
+                            wakesAgents.mutate({
+                              machineId: c.id,
+                              enabled: !c.wakesAgents,
+                            })
+                          }
+                        >
+                          {c.wakesAgents
+                            ? "Stop waking agents"
+                            : "Wake agents here"}
+                        </Button>
+                      </div>
+                    </SectionCard>
+                  </FixAnchor>
                 )}
                 {/* 0388: set at approval, changed only here. A row from
                     before it (no `belongsTo`) shows the choices with none
@@ -835,9 +853,10 @@ function AgentRows({
         );
       })}
       {running.failed && (
-        <p className="px-3 py-2 text-[12px] text-status-down" role="status">
-          {t("obj.runningFailed")}
-        </p>
+        <ResourceRowError
+          message={t("obj.runningFailed")}
+          onRetry={running.retry}
+        />
       )}
     </div>
   );
@@ -852,6 +871,7 @@ function AgentRows({
 function useRunningOnComputer(computer: ComputerLike): {
   byAgent: Map<string, LiveRun>;
   failed: boolean;
+  retry: () => void;
 } {
   const read = trpc.focusSessions.list.useQuery(
     {
@@ -867,7 +887,11 @@ function useRunningOnComputer(computer: ComputerLike): {
     },
     { enabled: computer.agents.length > 0, staleTime: 15_000, retry: false }
   );
-  return { byAgent: runningByAgent(read.data ?? []), failed: read.isError };
+  return {
+    byAgent: runningByAgent(read.data ?? []),
+    failed: read.isError,
+    retry: () => void read.refetch(),
+  };
 }
 
 /** "● Working · <session>": the agent's live run, a door to its session. */
@@ -904,3 +928,101 @@ function serviceOf(a: ComputerLike["agents"][number]): string | null {
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * A card a fix lands on (`wakeFixDoor`, `noTakerDoor`: `#wakes-agents`,
+ * `#takes`): an anchor that takes focus when the page opens on it, so the
+ * reader is put where the fix is made, not only scrolled near it.
+ */
+function FixAnchor({ id, children }: { id: string; children: ReactNode }) {
+  useEffect(() => {
+    if (window.location.hash !== `#${id}`) return;
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ block: "center" });
+    el?.focus();
+  }, [id]);
+  return (
+    <div
+      id={id}
+      tabIndex={-1}
+      className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {children}
+    </div>
+  );
+}
+
+/** "Work it takes": what its agents may be handed, and one door to change it. */
+function TakesRow({
+  computer,
+  pending,
+  proposalId,
+  onChoose,
+}: {
+  computer: ComputerLike;
+  pending: boolean;
+  proposalId: string | null;
+  onChoose: (choice: "all" | WorkProtocol) => void;
+}) {
+  const tc = computersT();
+  const current = takesChoice(computer.takes);
+  return (
+    <FixAnchor id={TAKES_ANCHOR}>
+      <div className="mt-2 flex flex-col gap-2 border-t border-foreground/[0.05] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <p className="text-[12px] font-medium text-foreground">
+              {tc("takes.title")}
+            </p>
+            <p className="text-[12.5px] text-foreground/75">
+              {takesLine(computer)}
+            </p>
+          </div>
+          <Dropdown>
+            <DropdownTrigger>
+              <Button size="sm" radius="md" variant="flat" isLoading={pending}>
+                {tc("takes.change")}
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu
+              aria-label={tc("takes.title")}
+              selectionMode="single"
+              selectedKeys={new Set([current])}
+              items={takesChoices()}
+              // At HeroUI 2.8.10 (@react-aria/menu 3.21) a press calls
+              // onAction in single selection mode too (useMenuItem's
+              // performAction runs on every click).
+              onAction={(key) => {
+                const choice = takesChoices().find(
+                  (x) => x.key === String(key)
+                );
+                if (choice && choice.key !== current) onChoose(choice.key);
+              }}
+            >
+              {(choice) => (
+                <DropdownItem key={choice.key}>{choice.label}</DropdownItem>
+              )}
+            </DropdownMenu>
+          </Dropdown>
+        </div>
+        {proposalId && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2.5 ring-1 ring-inset ring-status-stale/30">
+            <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
+              {tc("takes.proposed")}
+            </p>
+            <Button
+              as={Link}
+              href={navHref("review", { focus: proposalId })}
+              size="sm"
+              variant="flat"
+              radius="md"
+              endContent={<ArrowRight className="h-3.5 w-3.5" />}
+            >
+              {tc("obj.openReview")}
+            </Button>
+          </div>
+        )}
+      </div>
+    </FixAnchor>
+  );
+}

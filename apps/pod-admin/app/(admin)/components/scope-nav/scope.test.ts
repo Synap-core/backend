@@ -6,11 +6,13 @@
  * `?space=` FILTER alone never turns it; one row marks where you are.
  */
 import { describe, expect, it } from "vitest";
-import { spaceNav } from "@synap-core/types/space-nav";
+import { SPACE_NAV_SECTIONS, spaceNav } from "@synap-core/types/space-nav";
+import { navSection, sectionFor } from "../../../../lib/console-nav";
 import {
   activeRowKey,
-  mapLinkDestination,
+  scopeGoalsHref,
   scopeHref,
+  scopedSectionView,
   scopeOf,
   sectionOfPath,
 } from "./scope";
@@ -116,6 +118,8 @@ describe("activeRowKey", () => {
     expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=members"))).toBe(
       "settings"
     );
+    // An old map link shows the Home, where the map is now.
+    expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=map"))).toBe("home");
   });
 
   it("marks the section a console page belongs to", () => {
@@ -129,27 +133,94 @@ describe("activeRowKey", () => {
   });
 });
 
-describe("mapLinkDestination: an old map link, now the Map tab is gone", () => {
+describe("scopedSectionView: the pod sidebar's sections, inside the scope", () => {
   const ws = { kind: "workspace", id: WS } as const;
+  const pr = { kind: "project", id: PR } as const;
+  const pod = (id: (typeof SPACE_NAV_SECTIONS)[number]) =>
+    sectionFor(navSection(id), "admin")!;
 
-  it("lands each layer on the section that holds it, in the scope", () => {
-    expect(mapLinkDestination(ws, "data", null)).toBe(
-      `/data?scope=workspace%3A${WS}`
-    );
-    expect(mapLinkDestination(ws, "machinery", null)).toBe(
-      `/engine?scope=workspace%3A${WS}`
-    );
-    expect(mapLinkDestination(ws, "surfaces", null)).toMatch(/^\/display\//);
-    expect(mapLinkDestination(ws, "outside", null)).toBe(
-      `/data?scope=workspace%3A${WS}`
-    );
-    expect(mapLinkDestination(ws, null, "map")).toBe(
+  it("lists the very pages the pod's sidebar lists, in its order (one table, never a copy)", () => {
+    for (const id of SPACE_NAV_SECTIONS) {
+      const view = scopedSectionView(ws, pod(id));
+      expect(view.section).toBe(pod(id).section);
+      expect(view.pages.map((p) => p.id)).toEqual(
+        pod(id).pages.map((p) => p.id)
+      );
+      expect(view.pages.length, id).toBeGreaterThan(0);
+    }
+    // What the founder named: Data › Kinds, Entities; Engine › Processes,
+    // Automations, Tools.
+    expect(pod("data").pages.map((p) => p.id)).toEqual(["kinds", "entities"]);
+    expect(pod("engine").pages.map((p) => p.id)).toEqual([
+      "processes",
+      "automations",
+      "tools",
+    ]);
+  });
+
+  it("opens every row and page with the scope, so the scope's sidebar stays", () => {
+    for (const scope of [ws, pr]) {
+      for (const id of SPACE_NAV_SECTIONS) {
+        const view = scopedSectionView(scope, pod(id));
+        for (const href of [view.href, ...view.pages.map((p) => p.href)]) {
+          const [path, query] = href.split("?");
+          expect(scopeOf(path, q(query ?? "")), href).toEqual(scope);
+          // A page opened inside the scope lights its own section.
+          expect(sectionOfPath(path), href).toBe(id);
+        }
+      }
+    }
+    expect(scopedSectionView(ws, pod("data")).href).toBe(
       `/data?scope=workspace%3A${WS}`
     );
   });
 
-  it("leaves any other link on the page", () => {
-    expect(mapLinkDestination(ws, null, null)).toBeNull();
-    expect(mapLinkDestination(ws, null, "members")).toBeNull();
+  it("filters to a space the pages whose list reads ?space=, and only those", () => {
+    const space = (
+      scope: typeof ws | typeof pr,
+      id: "data" | "engine" | "display"
+    ) =>
+      Object.fromEntries(
+        scopedSectionView(scope, pod(id)).pages.map((p) => [
+          p.id,
+          q(p.href.split("?")[1]).get("space"),
+        ])
+      );
+    expect(space(ws, "data")).toEqual({ kinds: null, entities: WS });
+    expect(space(ws, "engine")).toEqual({
+      processes: WS,
+      automations: null,
+      tools: null,
+    });
+    // Views and boards keeps its own Space chip, never read from the
+    // address: it opens whole; Pages, Looks and Building blocks filter.
+    expect(space(ws, "display")).toEqual({
+      displayViews: null,
+      displayPages: WS,
+      displayLooks: WS,
+      displayBlocks: WS,
+    });
+    // A project: no list filters by project yet, every page opens whole.
+    for (const id of ["data", "engine", "display"] as const) {
+      expect(Object.values(space(pr, id)).every((v) => v === null)).toBe(true);
+    }
+  });
+
+  it("links a Display tab with parts to its first part (its bare address redirects and drops the query)", () => {
+    const hrefs = scopedSectionView(ws, pod("display")).pages.map(
+      (p) => p.href.split("?")[0]
+    );
+    expect(hrefs).not.toContain("/display/looks");
+    expect(hrefs).not.toContain("/display/blocks");
+    expect(hrefs[0]).toBe("/display/views");
+  });
+});
+
+describe("scopeGoalsHref", () => {
+  it("a project's goals map is its own page; a space has none", () => {
+    expect(
+      scopeGoalsHref({ kind: "project", id: "d4b84ad8-6fbe-4c09-9cee" })
+    ).toBe("/projects/d4b84ad8-6fbe-4c09-9cee/goals");
+    expect(scopeGoalsHref({ kind: "workspace", id: "808939d1" })).toBeNull();
   });
 });
