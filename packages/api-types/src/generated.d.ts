@@ -7603,6 +7603,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "pod.forecasts": readonly [
 	];
+	readonly "pod.health": readonly [
+		"section"
+	];
 	readonly "profiles.get": readonly [
 		"identifier",
 		"fill"
@@ -30808,6 +30811,22 @@ export interface HostActionsStatus {
 	 | {
 		read: "not_ready";
 	};
+}
+export interface PodHealthAnalysis {
+	playbook: {
+		id: string;
+		name: string;
+	} | null;
+	live: {
+		runId: string | null;
+		sessionId: string;
+		startedAt: string;
+	} | null;
+	pack: {
+		createdAt: string;
+		itemCount: number;
+		proposalId: string;
+	} | null;
 }
 export type StorageCategoryKey = "backups" | "buildCache" | "database" | "files" | "images";
 export interface StorageCategory {
@@ -59475,6 +59494,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		analysis: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PodHealthAnalysis;
+		}>;
 		forecasts: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
