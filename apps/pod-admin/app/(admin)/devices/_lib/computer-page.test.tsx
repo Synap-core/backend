@@ -70,6 +70,8 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
 }));
 
 import ComputerPage from "../[id]/page";
+import { formatTimestamp } from "../../../../lib/format";
+import { RECONNECT_COMMAND } from "./computer-model";
 
 function computer(over: Record<string, unknown>) {
   return {
@@ -507,6 +509,35 @@ describe("/devices/[id] — the Installs from the pod card (Settings)", () => {
     expect(h.mutations).toContain("machines.setHostsServices");
     const ok = text(render({ hostsServices: true, hostRunnerKey: true }).html);
     expect(ok).not.toContain("does not have the permission to install");
+    expect(ok).not.toContain("Repair");
+  });
+
+  // Rules out (10 Dec 2026): the switch on, a live key holding the
+  // permission, and the computer's worker refused every 30 s for the key it
+  // actually sent, the page saying nothing (the pod said "quiet").
+  it("on, but its worker was refused for the key it sent: which key, when, Repair and the reconnect command", () => {
+    const at = "2026-12-10T09:30:00.000Z";
+    const refused = {
+      hostsServices: true,
+      hostRunnerKey: true,
+      hostRunnerSeenAt: "2026-11-25T08:00:00.000Z",
+      hostRunnerRefusedAt: at,
+      hostRunnerRefusedKeyHint: "9f3a",
+    };
+    const { html, card } = render(refused);
+    const page = text(html);
+    expect(text(card)).toContain(
+      `Build box’s worker was refused at ${formatTimestamp(at)} with key …9f3a: that key does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:`
+    );
+    expect(text(card)).toContain(RECONNECT_COMMAND);
+    expect(text(card)).toContain("Repair");
+    // The header's one primary leads to it.
+    expect(page).toContain("Repair installs");
+    // A refusal older than its last lease is history: no warning.
+    const ok = text(
+      render({ ...refused, hostRunnerSeenAt: "2026-12-10T09:31:00.000Z" }).html
+    );
+    expect(ok).not.toContain("was refused");
     expect(ok).not.toContain("Repair");
   });
 

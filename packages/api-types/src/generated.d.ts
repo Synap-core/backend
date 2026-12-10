@@ -29536,6 +29536,14 @@ export interface MachineView {
 	hostRunnerKey: boolean;
 	/** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
 	hostRunnerSeenAt: Date | null;
+	/**
+	 * When its worker was last refused at the host-job door because the key it
+	 * sent lacks `host.runner` (`hostRunnerRefused`); null = never. Newer than
+	 * `hostRunnerSeenAt`: its installs wait on that key (`KEY_REFUSED`).
+	 */
+	hostRunnerRefusedAt: Date | null;
+	/** The last 4 characters of that refused key's id; null when unknown. */
+	hostRunnerRefusedKeyHint: string | null;
 	/** Whose computer it is (0388). Null only on a row written before it. */
 	belongsTo: ComputerBelongsTo | null;
 	agents: HostedAgentView[];
@@ -29617,6 +29625,7 @@ export interface InstallationView {
 declare const INSTALLATION_WAITING_REASONS: readonly [
 	"INSTALLS_OFF",
 	"INSTALLS_KEY_MISSING",
+	"KEY_REFUSED",
 	"PREREQUISITE",
 	"NOT_QUEUED",
 	"RUNNER_NEVER_SEEN",
@@ -29628,7 +29637,7 @@ export interface InstallationWaiting {
 	reason: InstallationWaitingReason;
 	/** One plain sentence for the person. */
 	text: string;
-	/** For RUNNER_QUIET: when the computer last asked for work. */
+	/** For RUNNER_QUIET: when the computer last asked for work; for KEY_REFUSED: when its key was refused. */
 	since: string | null;
 }
 /** A computer as an agent chooses among them. */
