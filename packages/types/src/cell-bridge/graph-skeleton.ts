@@ -42,19 +42,21 @@ export const GRAPH_SKELETON_VERSION_MAX = 64;
 export const WHOLE_GRAPH_CELL = "entity-graph";
 
 /**
- * Is `typeKey` the Entities page's own whole-graph cell, a bundle's
- * `entity-graph`? Only that placed cell may read a pod admin's pod-wide
- * graph (founder, 9 Dec 2026: a cell under review, a cell version or a
- * draft reads what the person reads as a person, never the admin-wide
- * graph).
+ * Is `typeKey` the Entities page's own whole-graph cell: the `entity-graph`
+ * of the pod's active renderer bundle (`bundleSlug`, the one host set), the
+ * cell pod admin places (`bundleCellKey`)? Only that cell may read a pod
+ * admin's pod-wide graph (founder, 9 Dec 2026: a cell under review, a cell
+ * version, a draft or any other package's cell reads what the person reads
+ * as a person, never the admin-wide graph). No bundle: never.
  */
-export function isWholeGraphCellKey(typeKey: string): boolean {
-  const parts = typeKey.split(":");
+export function isWholeGraphCellKey(
+  typeKey: string,
+  bundleSlug: string | null
+): boolean {
   return (
-    parts.length === 3 &&
-    parts[0] === "cell" &&
-    parts[1]!.length > 0 &&
-    parts[2] === WHOLE_GRAPH_CELL
+    typeof bundleSlug === "string" &&
+    bundleSlug.length > 0 &&
+    typeKey === `cell:${bundleSlug}:${WHOLE_GRAPH_CELL}`
   );
 }
 

@@ -362,11 +362,12 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
 
   it("through any other surface (a cell under review, a cell version, a draft), her own floor", async () => {
     // The door judges the surface: only the Entities page's placed cell.
+    const BUNDLE = "synap-renderers";
     expect(
-      placedWholeGraph({
-        kind: "cell",
-        typeKey: "cell:synap-renderers:entity-graph",
-      })
+      placedWholeGraph(
+        { kind: "cell", typeKey: `cell:${BUNDLE}:entity-graph` },
+        BUNDLE
+      )
     ).toBe(true);
     for (const surface of [
       { kind: "proposal", proposalId: randomUUID() },
@@ -374,10 +375,19 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
       { kind: "draft", draftId: randomUUID() },
       { kind: "document", id: randomUUID() },
       { kind: "cell", typeKey: "generated:person-card" },
-      { kind: "cell", typeKey: "cell:synap-renderers:data-map" },
+      { kind: "cell", typeKey: `cell:${BUNDLE}:data-map` },
+      // Another package's cell named like the graph (a marketplace install).
+      { kind: "cell", typeKey: "cell:other-pkg:entity-graph" },
     ] as const) {
-      expect(placedWholeGraph(surface), surface.kind).toBe(false);
+      expect(placedWholeGraph(surface, BUNDLE), surface.kind).toBe(false);
     }
+    // No renderer bundle installed: no cell is the placed graph.
+    expect(
+      placedWholeGraph(
+        { kind: "cell", typeKey: `cell:${BUNDLE}:entity-graph` },
+        null
+      )
+    ).toBe(false);
     const read = await skeleton(CAROL, null, {}, undefined, false);
     expect(read.nodes.id).toEqual([]);
   });

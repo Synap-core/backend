@@ -191,17 +191,22 @@ describe("parseGraphSkeleton", () => {
 });
 
 describe("isWholeGraphCellKey", () => {
-  it("is a bundle's entity-graph cell, nothing else", () => {
-    expect(isWholeGraphCellKey("cell:synap-renderers:entity-graph")).toBe(true);
-    expect(isWholeGraphCellKey("cell:my-pack:entity-graph")).toBe(true);
-    for (const key of [
-      "cell:synap-renderers:data-map",
-      "generated:entity-graph",
-      "cell::entity-graph",
-      "cell:a:b:entity-graph",
-      "entity-graph",
-    ]) {
-      expect(isWholeGraphCellKey(key), key).toBe(false);
+  it("is the active bundle's entity-graph cell, nothing else", () => {
+    expect(
+      isWholeGraphCellKey(
+        "cell:synap-renderers:entity-graph",
+        "synap-renderers"
+      )
+    ).toBe(true);
+    for (const [key, slug] of [
+      // Another package's cell with the same name (a marketplace install).
+      ["cell:my-pack:entity-graph", "synap-renderers"],
+      ["cell:synap-renderers:data-map", "synap-renderers"],
+      ["generated:entity-graph", "synap-renderers"],
+      ["cell:synap-renderers:entity-graph", null],
+      ["cell::entity-graph", ""],
+    ] as const) {
+      expect(isWholeGraphCellKey(key, slug), key).toBe(false);
     }
   });
 });
