@@ -129,7 +129,7 @@ export async function readKindsMap(
  * of `playbooks.listAllPage` and `automations.list`, read lean: a list
  * door's whole rows and goals are not needed), together, each up to
  * `ENGINE_MAP_MAX_PER_TYPE`; an automation's trigger, steps and run counts
- * and a process's stages and schedule are projected to the keys the map and
+ * and a process's stages are projected to the keys the map and
  * its panel read (frame contract 25: never a filter's whole object, a step's
  * parameters or a stage's goal); an automation's tools are the steps its
  * flow calls (`engineMapAnswer`); then, bounded by the
@@ -151,7 +151,8 @@ export async function readEngineMap(
   // its label, the keys naming what it calls and the kind an output writes;
   // its trigger to its event pattern, the filters a person reads, its
   // schedule and its webhook source; a process's stages to their name and
-  // whether a person does them, its schedule to its cron. No flow payload,
+  // the kind of their gate (a process's schedule is an activator: the
+  // automation that runs it is read with the others). No flow payload,
   // filter object, stage goal or secret is read. One past the cap, so the
   // fold can say the map was cut.
   const flowSteps = drizzleSql<unknown>`(
@@ -217,14 +218,6 @@ export async function readEngineMap(
     ) with ordinality as s(stage, ord)
     where jsonb_typeof(stage) = 'object'
   )`;
-  const schedule = drizzleSql<unknown>`case
-    when jsonb_typeof(${playbooks.schedule}) = 'object'
-      then jsonb_build_object(
-        'cron', ${playbooks.schedule}->>'cron',
-        'enabled', ${playbooks.schedule}->'enabled',
-        'timezone', ${playbooks.schedule}->>'timezone'
-      )
-    else null end`;
   const [playbookRows, automationRows] = await Promise.all([
     db
       .select({
@@ -233,7 +226,6 @@ export async function readEngineMap(
         status: playbooks.status,
         workspaceId: playbooks.workspaceId,
         stages: stageRows,
-        schedule,
       })
       .from(playbooks)
       .where(

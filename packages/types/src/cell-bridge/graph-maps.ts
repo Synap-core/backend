@@ -336,7 +336,7 @@ export type EngineMapEvery = (typeof ENGINE_MAP_EVERY)[number];
  */
 export interface EngineMapTrigger {
   type: EngineMapTriggerType;
-  /** The event pattern (`entity.create.completed`, `dev.pr_merged`), an event only. */
+  /** The event pattern (`entity.create.completed`, `relation.create.completed`), an event only. */
   event: string | null;
   /** The kind the event is about (`filters.profileSlug` / `lifecycleProfile`), an event only. */
   kind: string | null;
@@ -395,7 +395,7 @@ export interface EngineMapNode {
    */
   subtype: string | null;
   workspaceId: string | null;
-  /** An automation's trigger, a process's own schedule, an event's (grouped) trigger; else null. */
+  /** An automation's trigger, an event's (grouped) trigger; else null. */
   trigger: EngineMapTrigger | null;
   /** An automation's first condition (its If), by its label; else null. */
   condition: string | null;
@@ -410,11 +410,12 @@ export interface EngineMapNode {
   /** `error`: an automation in error; `warning`: a tool whose check needs a look; else null. */
   health: "error" | "warning" | null;
   /**
-   * What starts a process: an automation, its own schedule, or a person (no
+   * What starts a process: an automation (a scheduled process is started by
+   * its activator's automation, `playbook_automations`), or a person (no
    * automation starts it); null for the others, or when a cut answer cannot
    * say (an automation left out might start it).
    */
-  startedBy: "automation" | "schedule" | "person" | null;
+  startedBy: "automation" | "person" | null;
 }
 
 export interface EngineMapEdge {
@@ -633,7 +634,7 @@ export interface EngineMapAnswer {
 }
 
 export interface EngineMapParts {
-  /** `playbooks.listAllPage`'s answer, as the viewer reads it (rows may carry `stages`, `schedule`). */
+  /** `playbooks.listAllPage`'s answer, as the viewer reads it (rows may carry `stages`). */
   playbooks: unknown;
   /** `automations.list`'s answer, as the viewer reads it (rows may carry `triggerType`, `triggerConfig`, run counts). */
   automations: unknown;
@@ -701,28 +702,15 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     return Array.isArray(flowNodes) ? flowNodes.map(recordOf) : [];
   };
 
-  // Each automation's and each scheduled process's trigger, and the events they hang off.
+  // Each automation's trigger, and the events they hang off. A process has
+  // no trigger of its own: its schedule is an activator, compiled into an
+  // automation that runs it (`playbook_automations`), drawn as such.
   const triggers = new Map<string, EngineMapTrigger | null>();
   for (const a of automations)
     triggers.set(
       String(a.id),
       engineMapTriggerOf(a.triggerType, a.triggerConfig)
     );
-  const scheduleOf = (p: Record<string, unknown>): EngineMapTrigger | null => {
-    const s = recordOf(p.schedule);
-    const cron = textOrNull(s.cron, 120);
-    if (!cron || s.enabled === false) return null;
-    return {
-      type: "schedule",
-      event: null,
-      kind: null,
-      status: null,
-      schedule: cron,
-      every: engineMapEveryOf(cron),
-      source: null,
-      timezone: textOrNull(s.timezone, 64),
-    };
-  };
 
   const events = new Map<string, EngineMapTrigger>();
   const eventFor = (t: EngineMapTrigger) => {
@@ -731,10 +719,6 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     return id;
   };
   for (const t of triggers.values()) if (t) eventFor(t);
-  for (const p of playbooks) {
-    const s = scheduleOf(p);
-    if (s) eventFor(s);
-  }
 
   for (const p of playbooks) {
     const rawStages = Array.isArray(p.stages) ? p.stages.map(recordOf) : [];
@@ -746,7 +730,6 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       status: textOrNull(p.status, 32),
       subtype: null,
       workspaceId: textOrNull(p.workspaceId, 64),
-      trigger: scheduleOf(p),
       stages: rawStages
         .map(stageOf)
         .filter((s): s is EngineMapStage => s !== null)
@@ -898,8 +881,8 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     edge(g.fromId, g.toId, "grants");
   }
 
-  // What starts each process: an automation, its schedule, else a person
-  // (said only when no automation was left out).
+  // What starts each process: an automation, else a person (said only when
+  // no automation was left out, and in a space only of its own processes).
   const startedByAutomation = new Set(
     edges.filter((e) => e.relation === "runs").map((e) => e.target)
   );
@@ -908,11 +891,9 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     const space = parts.space ?? null;
     n.startedBy = startedByAutomation.has(n.id)
       ? "automation"
-      : n.trigger
-        ? "schedule"
-        : automationsCut || (space !== null && n.workspaceId !== space)
-          ? null
-          : "person";
+      : automationsCut || (space !== null && n.workspaceId !== space)
+        ? null
+        : "person";
   }
   const needsPerson = nodes.some(
     (n) =>
@@ -948,13 +929,11 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
   for (const n of nodes) {
     if (n.type === "automation" && n.trigger)
       edge(engineMapEventId(n.trigger), n.id, "reacts_to");
-    if (n.type === "playbook" && n.startedBy === "schedule" && n.trigger)
-      edge(engineMapEventId(n.trigger), n.id, "starts");
     if (n.type === "playbook" && n.startedBy === "person")
       edge(ENGINE_MAP_PERSON_EVENT, n.id, "starts");
   }
-  // An event that wakes nothing drawn (a process's schedule, when an
-  // automation starts it) is not drawn either.
+  // An event that wakes nothing drawn (its automations past the cap) is not
+  // drawn either.
   const fires = new Set(edges.map((e) => e.source));
   for (let i = nodes.length - 1; i >= 0; i--)
     if (nodes[i]!.type === "event" && !fires.has(nodes[i]!.id)) {
@@ -1047,14 +1026,6 @@ export function engineMapWhenWords(
     return w.charAt(0).toUpperCase() + w.slice(1);
   };
   const status = trigger.status;
-  if (ev === "dev.pr_merged")
-    return fr
-      ? { name: "Une pull request est fusionnée", sub: "GitHub" }
-      : { name: "A pull request is merged", sub: "GitHub" };
-  if (ev.startsWith("dev.pr") || ev.startsWith("github."))
-    return fr
-      ? { name: "Une pull request change", sub: "GitHub" }
-      : { name: "A pull request changes", sub: "GitHub" };
   if (
     ev.startsWith("entity.transition") ||
     (status && ev.startsWith("entity."))
@@ -1104,9 +1075,22 @@ export function engineMapWhenWords(
     return fr
       ? { name: "Une proposition est décidée", sub: "Propositions" }
       : { name: "A proposal is decided", sub: "Proposals" };
+  // Any other event: its pattern in words (`acme.order_shipped` → "Acme:
+  // order shipped"), never a domain spelled out here (rules/agnostic-backend).
+  const parts = ev
+    .replace(/\.(?:completed|\*)$/, "")
+    .split(".")
+    .filter(Boolean)
+    .map((p) => p.replace(/[_-]+/g, " ").trim());
+  const worded =
+    parts.length > 1
+      ? `${said(parts[0]!)}: ${parts.slice(1).join(" ")}`
+      : parts[0]
+        ? said(parts[0])
+        : "";
   return fr
-    ? { name: ev || "Un évènement", sub: "Évènement" }
-    : { name: ev || "An event", sub: "Event" };
+    ? { name: worded || "Un évènement", sub: trigger.source ?? "Évènement" }
+    : { name: worded || "An event", sub: trigger.source ?? "Event" };
 }
 
 // ── data.kinds ──────────────────────────────────────────────────────────────

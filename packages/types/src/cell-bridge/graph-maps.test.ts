@@ -630,7 +630,6 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 25)
         name: "Night shift",
         status: "active",
         workspaceId: "w",
-        schedule: { cron: "0 5 * * *", enabled: true },
       },
       { id: "p-hand", name: "Repurpose", status: "active", workspaceId: "w" },
     ],
@@ -656,13 +655,12 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 25)
       "when:event:entity.create.completed:pensee:*>a-pensee-2",
       "when:schedule:morning>a-brief",
     ]);
-    expect(of("starts")).toEqual([
-      "when:schedule:morning>p-night",
-      "when:person>p-hand",
-    ]);
+    // A process's own schedule is its activator's automation, never read
+    // here: a process no automation of the answer starts is a person's.
+    expect(of("starts")).toEqual(["when:person>p-night", "when:person>p-hand"]);
     const by = (id: string) => map.nodes.find((n) => n.id === id)!;
     expect(by("p-unfold").startedBy).toBe("automation");
-    expect(by("p-night").startedBy).toBe("schedule");
+    expect(by("p-night").startedBy).toBe("person");
     expect(by("p-hand").startedBy).toBe("person");
     expect(by("a-brief").trigger).toMatchObject({
       type: "schedule",
@@ -779,30 +777,21 @@ describe("engineMapAnswer: honest claims across spaces and caps (contract 25 rev
     expect(by("p-pod").startedBy).toBeNull();
   });
 
-  it("draws no event that wakes nothing (a schedule of a process an automation starts)", () => {
-    const map = engineMapAnswer({
-      ...base,
-      automations: [
-        {
-          id: "a",
-          name: "a",
-          status: "active",
-          workspaceId: "w",
-          flowDefinition: {
-            nodes: [
-              { id: "r", type: "playbook_run", data: { playbookId: "p" } },
-            ],
-          },
-        },
-      ],
-      playbooks: {
-        playbooks: [
-          { ...pb("p", "w"), schedule: { cron: "0 6 * * *", enabled: true } },
-        ],
-        nextCursor: null,
+  it("words an event the backend has no name for from its pattern, naming no domain", () => {
+    const words = engineMapWhenWords(
+      {
+        type: "event",
+        event: "acme.order_shipped.completed",
+        kind: null,
+        status: null,
+        schedule: null,
+        every: null,
+        source: null,
+        timezone: null,
       },
-    });
-    expect(map.nodes.filter((n) => n.type === "event")).toEqual([]);
+      "en"
+    );
+    expect(words.name).toBe("Acme: order shipped");
   });
 
   it("keeps an event id a map selection can carry, and writes a facet's role and a create's default kind", () => {
