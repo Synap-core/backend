@@ -16,7 +16,11 @@
  *                     `@synap-core/types/actions`): `answer-ask` →
  *                     focusSessions.answerOutput, as the person, only while
  *                     the question is still open (`requireOpen`) and as it
- *                     was shown (`askFingerprint`). Only a frame its host lets
+ *                     was shown (`askFingerprint`);
+ *                     `set-project-icon` → projects.update `icon`;
+ *                     `set-space-icon` → workspaces.setIdentityIcon (only
+ *                     `settings.identity.icon`: `workspaces.update` replaces
+ *                     the whole settings). Only a frame its host lets
  *                     act sends it (`CellFrameHostOptions.acts`).
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
@@ -256,7 +260,44 @@ async function actForFrame(
       }
       return blockActionAnswer("applied");
     }
+    case "set-project-icon":
+    case "set-space-icon": {
+      const { icon } = picked.input;
+      try {
+        const answer =
+          picked.action === "set-project-icon"
+            ? await client.projects.update.mutate({
+                id: payload.subjectId,
+                icon,
+              })
+            : await client.workspaces.setIdentityIcon.mutate({
+                workspaceId: payload.subjectId,
+                icon,
+              });
+        return iconActAnswer(answer);
+      } catch (err) {
+        return blockActionAnswer(blockActionErrorResult(err), {
+          error: readableError((err as WriteError)?.message),
+        });
+      }
+    }
   }
+}
+
+/**
+ * What an icon door answered, as the frame reads it: `updated` applied,
+ * `proposed` sent for review (with its proposal), anything else is NOT an
+ * applied icon: the picker keeps the old one and says so (`failed`).
+ */
+function iconActAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as { status?: unknown; proposalId?: unknown };
+  if (a.status === "updated") return blockActionAnswer("applied");
+  if (a.status === "proposed") {
+    return blockActionAnswer("proposed", {
+      ...(typeof a.proposalId === "string" ? { proposalId: a.proposalId } : {}),
+    });
+  }
+  return blockActionAnswer("failed", { error: UNREAD_WRITE_ANSWER });
 }
 
 /** One checked, stamped write → the pod's governed door → its answer. */
