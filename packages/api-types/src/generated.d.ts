@@ -7468,6 +7468,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "commands.list": readonly [
+		"limit"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -7492,6 +7495,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"includeDescendants",
 		"limit",
 		"offset"
+	];
+	readonly "entities.recent": readonly [
+		"profileSlug",
+		"limit"
+	];
+	readonly "find.things": readonly [
+		"query",
+		"catalogs",
+		"limit"
 	];
 	readonly "flow.of": readonly [
 		"profileSlug",
@@ -7553,7 +7565,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "playbooks.list": readonly [
 		"status",
 		"limit",
-		"cursor"
+		"cursor",
+		"params"
 	];
 	readonly "pod.forecasts": readonly [
 	];
@@ -7569,6 +7582,13 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "propertyDefs.list": readonly [
 		"profileId"
+	];
+	readonly "search.records": readonly [
+		"query",
+		"collections",
+		"entityTypes",
+		"limit",
+		"prefix"
 	];
 	readonly "sessions.get": readonly [
 		"id"
@@ -10024,6 +10044,12 @@ export type ToolVerbCatalogEntry = {
 	/** read = pull · write/action = push. */
 	kind: "action" | "read" | "write";
 	label: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
 };
 declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
@@ -14459,8 +14485,9 @@ export interface ReconcileReport {
 	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
 	 * the dedup keys of overlay items appended to the workspace's sidebar.
 	 *
-	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
-	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 * `primarySurfaceChanged` is always false: `settings.layout.primarySurface`
+	 * is no longer written by a reconcile (a space's Home is its attached
+	 * surface). The field stays so readers of the report keep compiling.
 	 */
 	layout: {
 		primarySurfaceChanged: boolean;
@@ -18536,6 +18563,12 @@ export interface ToolVerb {
 	 * is a later row). It is `string`, never a closed union, for that reason.
 	 */
 	intent?: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
 }
 /** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
 export interface CredentialRequirement {
@@ -23020,6 +23053,27 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+export type PdfEngineState = "down" | "off" | "ok";
+/** What a page shows after "PDF on the pod". */
+export type DocumentPdfExportAnswer = {
+	fileEntityId: string;
+	status: "created";
+	title: string;
+} | {
+	proposalId: string | null;
+	reviewUrl: string | null;
+	status: "proposed";
+} | {
+	/**
+	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
+	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
+	 * failure carried none.
+	 */
+	code: string | null;
+	/** The door's own sentence: a detail, never the headline. */
+	detail: string;
+	status: "failed";
+};
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -32641,6 +32695,9 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
+declare const PILLARS_UNAVAILABLE: {
+	readonly status: "unavailable";
+};
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -32667,6 +32724,13 @@ export interface AdminProjectCard {
 	goalCount: number;
 	/** Spaces this project uses, oldest link first. */
 	usedWorkspaces: AdminProjectRef[];
+	/**
+	 * Where the project stands across its pillars (the spaces in
+	 * `usedWorkspaces`): the worst pillar, and how many are moving. The same
+	 * rule as `projects.get`'s `rootHealth`, over the spaces and goals this
+	 * list shows. `{ status: "unavailable" }` = the goals were not read.
+	 */
+	rootHealth: ProjectRootHealth | typeof PILLARS_UNAVAILABLE;
 }
 /** One thing the project's work produced. */
 export interface ProjectOutputItem {
@@ -44525,6 +44589,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				alreadyEnded?: undefined;
 				success: boolean;
+			};
+		}>;
+		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: DocumentPdfExportAnswer;
+		}>;
+		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				pdfEngine: PdfEngineState;
 			};
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
