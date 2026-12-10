@@ -24,6 +24,8 @@ import {
   EntityRepository,
   EntityBodyService,
   isUnfiledAskDefinitionError,
+  UnfiledAskDefinitionError,
+  unfiledAskDefinitionRefusal,
   materializeEntity,
   eventRepository,
   insertChannelMessage,
@@ -360,9 +362,11 @@ export async function executeOutputStep(
       // write into a step failure, and pg-boss would retry it into a duplicate
       // entity. ONE refusal is not folded back: an agent's body holding an
       // unfiled question definition (`ask-definition-guard.ts`) throws before
-      // anything is written. It can never succeed on a retry, so it is turned
-      // into a policy block (non-retryable, `decideStepRetry`) and the step
-      // fails once with the refusal's sentence; no entity is created.
+      // anything is written. It is a FAILURE (red, never the calm
+      // `blocked_by_policy`: no policy decided it), said in the step's own
+      // words (what an automation can do instead), and it can never succeed on
+      // a retry (`decideStepRetry` stops at the first attempt); no entity is
+      // created.
       let documentId: string | undefined;
       let entityProperties = properties;
       // Only pre-mint (and pass) an id on the body path — the no-body path keeps
@@ -387,8 +391,17 @@ export async function executeOutputStep(
             },
           })
           .catch((err: unknown) => {
+            // Re-said for the step: the body door's advice names a session
+            // the automation does not have.
             if (isUnfiledAskDefinitionError(err)) {
-              throw new PolicyBlockedError("deny", err.message);
+              throw new UnfiledAskDefinitionError(
+                unfiledAskDefinitionRefusal(
+                  [bodyText],
+                  authorAgentUserId,
+                  "write",
+                  "step"
+                ) ?? err.message
+              );
             }
             throw err;
           });

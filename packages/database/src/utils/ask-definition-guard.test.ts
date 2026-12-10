@@ -131,9 +131,16 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
   });
 
   it("a body door names the body route; a block it could not read says why", () => {
-    expect(
-      unfiledAskDefinitionRefusal([DEFINITION], "agent-1", "write", "body")
-    ).toMatch(/synap_create_document\(\{entityId\}\)/);
+    const body = unfiledAskDefinitionRefusal(
+      [DEFINITION],
+      "agent-1",
+      "write",
+      "body"
+    );
+    expect(body).toMatch(/synap_create_document\(\{entityId\}\)/);
+    // An entity that already has a body cannot take a second one: that case
+    // names the door that changes it.
+    expect(body).toMatch(/already has one, change that body with synap_update_document/);
     // An indented opener is no definition the pod can file: the refusal adds
     // the scanner's own sentence (rules out a bare generic refusal).
     const indented = DEFINITION.split("\n")
@@ -143,6 +150,19 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
       /\(Line 1: start `:::synap-ask` at the beginning of a line\.\)$/
     );
     expect(unfiledAskDefinitionRefusal([DEFINITION], null)).toBeNull();
+  });
+});
+
+describe("a step's refusal", () => {
+  it("says what an automation can do, in plain words, without the agent's session advice", () => {
+    const step = unfiledAskDefinitionMessage("write", "step");
+    expect(step).toMatch(/Write the body without the `:::synap-ask` block/);
+    expect(step).toMatch(/synap_update_document/);
+    expect(step).toMatch(/synap_ask_person/);
+    expect(step).not.toMatch(/your own session|props block|definition/);
+    expect(
+      unfiledAskDefinitionRefusal([DEFINITION], "agent-1", "write", "step")
+    ).toBe(step);
   });
 });
 

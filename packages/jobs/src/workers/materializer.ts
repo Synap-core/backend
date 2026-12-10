@@ -35,6 +35,8 @@ import {
   ProfileRepository,
   isProfileKindTwinError,
   isUnfiledAskDefinitionError,
+  unfiledAskDefinitionMessage,
+  transitionProposal,
   RelationDefRepository,
   FacetRepository,
   type ProfileScope,
@@ -72,6 +74,7 @@ import {
   type EventPhase,
 } from "../types/unified-events.js";
 import type { SynapEvent } from "@synap-core/core";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 import { config, createLogger } from "@synap-core/core";
 import { redactSecrets } from "@synap/shared-utils";
 import {
@@ -113,6 +116,37 @@ export interface MaterializePayload {
 /**
  * Handle materialization of a proposal-approved validated event.
  */
+/**
+ * An approved proposal whose body still holds an unfiled question was refused
+ * here, after its approval: record it as the approve path records any failed
+ * apply (`approval_failed`, the safe sentence as `rejectionReason`, the class
+ * on `data.failure`), so it stands in the person's Needs you as a failed
+ * request instead of an approval that silently wrote nothing. Through the one
+ * status door (`approved` / `auto_approved` → `approval_failed` is a declared
+ * move); the class is a `validation` failure: the words can never be written
+ * as they are, and no retry changes that.
+ */
+async function recordUnfiledAskRefusal(proposalId: string): Promise<void> {
+  const row = await sharedDb.query.proposals.findFirst({
+    where: eq(proposals.id, proposalId),
+    columns: { data: true },
+  });
+  const data = (row?.data as Record<string, unknown> | null) ?? {};
+  await transitionProposal(sharedDb, {
+    to: ProposalStatus.APPROVAL_FAILED,
+    from: [ProposalStatus.APPROVED, ProposalStatus.AUTO_APPROVED],
+    set: {
+      rejectionReason: unfiledAskDefinitionMessage("approval", "body"),
+      data: {
+        ...data,
+        failure: { errorClass: "validation" satisfies FailureErrorClass },
+      } as never,
+      updatedAt: new Date(),
+    },
+    where: eq(proposals.id, proposalId),
+  });
+}
+
 export async function handleMaterialize(
   job: PgBoss.Job<MaterializePayload>
 ): Promise<void> {
@@ -290,6 +324,14 @@ export async function handleMaterialize(
       logger.error(
         { err: error, eventType, subjectId, correlationId },
         "REFUSED materialization: the body holds a question definition that was never filed; nothing was written."
+      );
+      // The person sees it: the approved proposal is recorded FAILED with the
+      // sentence (the existing failure record, read by Needs you).
+      await recordUnfiledAskRefusal(proposal.id).catch((err: unknown) =>
+        logger.error(
+          { err, sourceProposalId: proposal.id },
+          "the refused materialization could not be recorded on its proposal"
+        )
       );
       return;
     }
