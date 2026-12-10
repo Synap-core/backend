@@ -335,9 +335,10 @@ function isFocusSessionCriteriaUpdate(
  * the stamp here and force the write to a PROPOSAL (decideAgentPolicy rung 2.1)
  * even when the action would otherwise auto-approve.
  *
- * Mirrors the F2 depth-floor's `deriveSessionChainContext` (automation-trigger-
- * matcher.ts): a session-keyed governance property the write-side gate re-derives
- * from the session because the agent's Hub call cannot carry it explicitly.
+ * Mirrors the F2 depth-floor's `sessionChainCause` (@synap/jobs
+ * run-session-chain.ts): a session-keyed governance property the write-side
+ * gate re-derives from the session because the agent's Hub call cannot carry
+ * it explicitly.
  *
  * Best-effort: a lookup failure degrades to `false` (no forced proposal) rather
  * than blocking the write — the caller's own `forcePropose` and the rest of the

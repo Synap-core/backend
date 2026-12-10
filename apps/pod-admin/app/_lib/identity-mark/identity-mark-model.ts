@@ -16,6 +16,7 @@
  */
 
 import {
+  PROJECT_COLOR_SLOTS,
   parseProjectIcon,
   projectInitials,
   resolveProjectColorSlot,
@@ -53,4 +54,29 @@ export function identityMarkFace(input: IdentityMarkInput): IdentityMarkFace {
   if (icon?.kind === "glyph")
     return { kind: "glyph", glyph: icon.name, color, initials };
   return { kind: "initials", color, initials };
+}
+
+/**
+ * The mark of a space from its `settings` (`settings.identity`, decision
+ * 8ec6b558): a stored slot 1–12 and icon, else none. A hand-edited, malformed
+ * value reads as none chosen (the colour derives from the id, the icon is the
+ * initials), the same as `workspaces.adminOverview` answers.
+ */
+export function settingsIdentity(
+  settings: Record<string, unknown> | null | undefined
+): Pick<IdentityMarkInput, "colorSlot" | "icon"> {
+  const raw = settings?.identity;
+  const identity =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const slot = identity.colorSlot;
+  return {
+    colorSlot:
+      typeof slot === "number" &&
+      Number.isInteger(slot) &&
+      slot >= 1 &&
+      slot <= PROJECT_COLOR_SLOTS
+        ? slot
+        : null,
+    icon: typeof identity.icon === "string" ? identity.icon : null,
+  };
 }

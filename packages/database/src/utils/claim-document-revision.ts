@@ -55,6 +55,7 @@ import {
   htmlPageSizeRefusal,
   isHtmlPageBody,
 } from "./html-page-door-token.js";
+import { assertNoUnfiledAskDefinition } from "./ask-definition-guard.js";
 import type { Document } from "../schema/documents.js";
 import type { LensScope } from "@synap-core/types/lens";
 
@@ -490,6 +491,13 @@ export interface CreateDocumentWithContentInput {
    * does not touch it; readers still skip the duplicate heading in read mode.
    */
   verbatim?: boolean;
+  /**
+   * The agent whose WORDS this body is, when a person's approval writes them
+   * under the person's provenance (an approved agent proposal). A
+   * `provenance.agentUserId` says the same. Read only by
+   * the unfiled-question guard (`ask-definition-guard.ts`): not stored.
+   */
+  draftedByAgentUserId?: string | null;
 }
 
 /** Storage extension for a document type (`markdown` → `md`). */
@@ -568,6 +576,20 @@ export async function createDocumentWithContent(
   ) {
     throw new Error(
       "An HTML page is created only through createHtmlPage (@synap/database html-page door), which checks its size and declared reads."
+    );
+  }
+  // The last guard: an agent's markdown that still holds a question
+  // DEFINITION is refused, never stored as a block nobody can answer
+  // (`ask-definition-guard.ts`). Agent doors file it (Hub create) or refuse
+  // it first; this catches a door that forgot, and an approval of a proposal
+  // filed before them. The agent is the one NAMED (`agentUserId`, as
+  // `materialize-asks.ts` reads it): a person's or the pod's body, and a raw
+  // source kept `verbatim`, keep their bytes.
+  if (input.type === "markdown" && !input.verbatim) {
+    assertNoUnfiledAskDefinition(
+      [input.content],
+      input.provenance.agentUserId ?? input.draftedByAgentUserId,
+      input.draftedByAgentUserId ? "approval" : "write"
     );
   }
   const id = input.id ?? randomUUID();

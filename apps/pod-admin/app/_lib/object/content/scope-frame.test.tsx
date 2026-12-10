@@ -278,6 +278,86 @@ describe("a project reads with the project lens", () => {
     ]);
   });
 
+  describe("a refused project filter reaches the host", () => {
+    const REFUSAL = {
+      data: {
+        code: "BAD_REQUEST",
+        reasonCode: "FRAME_PROJECT_FILTER_UNSUPPORTED",
+      },
+    };
+    /** A host whose door answers `failure`; the frame's read goes through it. */
+    const run = async (
+      failure: unknown,
+      options: { projectFilter?: string; withHook?: boolean }
+    ) => {
+      const refused = vi.fn();
+      const client = {
+        surfaces: {
+          frameRead: {
+            query: async () => {
+              throw failure;
+            },
+          },
+        },
+      } as unknown as BridgeClient;
+      const posted: Array<Record<string, unknown>> = [];
+      const frame = {
+        postMessage: (m: unknown) => posted.push(m as Record<string, unknown>),
+      };
+      const onMessage = createModuleFrameHost({
+        frameWindow: () => frame,
+        client,
+        lens: { workspaceId: SPACE, projectId: null },
+        ...(options.projectFilter
+          ? { projectFilter: options.projectFilter }
+          : {}),
+        ...(options.withHook === false
+          ? {}
+          : { onProjectFilterRefused: refused }),
+        identity: { typeKey: TYPE },
+        theme: () => "light",
+      });
+      await onMessage({
+        source: frame,
+        origin: "null",
+        data: { type: "synap:hello" },
+        ports: [{ postMessage: (m: unknown) => frame.postMessage(m) }],
+      });
+      await onMessage({
+        source: frame,
+        origin: "null",
+        data: {
+          type: "synap:query",
+          id: "r1",
+          operation: "entities.get",
+          params: { id: ENTITY },
+        },
+      });
+      return { refused, posted };
+    };
+
+    it("tells the page, and the frame still gets the error", async () => {
+      const { refused, posted } = await run(REFUSAL, { projectFilter: "p-1" });
+      expect(refused).toHaveBeenCalledTimes(1);
+      expect(
+        posted.some((m) => m.type === "synap:query:result" && "error" in m)
+      ).toBe(true);
+    });
+
+    it("any other failure is not a refusal of the filter", async () => {
+      const { refused } = await run(
+        { data: { code: "FORBIDDEN", reasonCode: "FRAME_READ_UNDECLARED" } },
+        { projectFilter: "p-1" }
+      );
+      expect(refused).not.toHaveBeenCalled();
+    });
+
+    it("with no filter, the same refusal is not the filter's", async () => {
+      const { refused } = await run(REFUSAL, {});
+      expect(refused).not.toHaveBeenCalled();
+    });
+  });
+
   it("a page never names a project: it reads in its own space", async () => {
     const calls: unknown[] = [];
     const client = {

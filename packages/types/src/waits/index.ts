@@ -1,0 +1,57 @@
+/**
+ * `@synap-core/types/waits` — THE WAIT (Waits plan W1): the row's shape and
+ * states (`./model.ts`), the one `until` grammar and its look-back table
+ * (`./until.ts`), and the pure evaluator with the rules it shares with the
+ * hold-resume worker (`./met.ts`). The one write door is `waits-service`
+ * (`@synap/database`).
+ */
+export {
+  WAIT_EFFECT_KINDS,
+  WAIT_END_STATES,
+  WAIT_EVENT_SUBJECT_TYPE,
+  WAIT_EVENT_TYPES,
+  WAIT_STATES,
+  isWaitEffect,
+  isWaitEnded,
+  type WaitEffect,
+  type WaitEffectKind,
+  type WaitEndState,
+  type WaitRecord,
+  type WaitState,
+} from "./model.js";
+export {
+  WAIT_LOOK_BACK,
+  WAIT_UNTIL_FIELD,
+  parseWaitUntil,
+  waitDayStart,
+  waitLookBack,
+  waitUntilOf,
+  waitUntilProblem,
+  type WaitLookBack,
+  type WaitTarget,
+  type WaitUntilInput,
+  type WaitUntilStored,
+} from "./until.js";
+export {
+  answerWaitMet,
+  proposalWaitMet,
+  subjectWaitMet,
+  waitMet,
+  type WaitAiReading,
+  type WaitAnswerSession,
+  type WaitFactRows,
+  type WaitFacts,
+  type WaitMet,
+  type WaitProposal,
+  type WaitSubjectMove,
+  type WaitToJudge,
+} from "./met.js";
+export {
+  UNTIL_DATE_PREFIX,
+  classifyUntilMoves,
+  parseUntilDate,
+  untilMovesRef,
+  untilProblem,
+  type UntilProblemOptions,
+  type UntilTarget,
+} from "../lifecycle/hold.js";

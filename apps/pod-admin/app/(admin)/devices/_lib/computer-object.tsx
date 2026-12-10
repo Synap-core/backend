@@ -333,6 +333,10 @@ export function ComputerObject({
   const impact = revokeImpact(c);
   const revoking = revoke.isPending;
   const revoked = c.key?.state === "revoked";
+  // The switch is on but no live key carries it (backend MachineView
+  // hostRunnerKey): its installs wait, said here with the one-click repair
+  // (turning the switch on again applies it to the computer's keys).
+  const keyMissing = c.hostsServices === true && c.hostRunnerKey === false;
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
 
@@ -549,27 +553,54 @@ export function ComputerObject({
                 {!revoked && (
                   <SectionCard title="Installs from the pod">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
-                        {c.hostsServices
-                          ? `${c.name} installs, updates and removes the tools ${words.approves} for it.`
-                          : `Let ${c.name} install, update and remove the tools ${words.approves} for it.`}
-                      </p>
-                      <Button
-                        size="sm"
-                        radius="md"
-                        variant="flat"
-                        isLoading={hostsServices.isPending}
-                        onPress={() =>
-                          hostsServices.mutate({
-                            machineId: c.id,
-                            enabled: !c.hostsServices,
-                          })
-                        }
-                      >
-                        {c.hostsServices
-                          ? "Stop installing from the pod"
-                          : "Install from the pod here"}
-                      </Button>
+                      {keyMissing ? (
+                        <p
+                          role="status"
+                          className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                        >
+                          {`The switch is on, but ${c.name}'s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect ${c.name}.`}
+                        </p>
+                      ) : (
+                        <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+                          {c.hostsServices
+                            ? `${c.name} installs, updates and removes the tools ${words.approves} for it.`
+                            : `Let ${c.name} install, update and remove the tools ${words.approves} for it.`}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {keyMissing && (
+                          <Button
+                            size="sm"
+                            radius="md"
+                            color="primary"
+                            isLoading={hostsServices.isPending}
+                            onPress={() =>
+                              hostsServices.mutate({
+                                machineId: c.id,
+                                enabled: true,
+                              })
+                            }
+                          >
+                            Repair
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          radius="md"
+                          variant="flat"
+                          isLoading={hostsServices.isPending}
+                          onPress={() =>
+                            hostsServices.mutate({
+                              machineId: c.id,
+                              enabled: !c.hostsServices,
+                            })
+                          }
+                        >
+                          {c.hostsServices
+                            ? "Stop installing from the pod"
+                            : "Install from the pod here"}
+                        </Button>
+                      </div>
                     </div>
                   </SectionCard>
                 )}

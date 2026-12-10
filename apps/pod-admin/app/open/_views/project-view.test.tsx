@@ -66,6 +66,7 @@ vi.mock("../../_lib/space-map/space-map", () => ({
 }));
 
 import { ProjectView } from "./project-view";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { en as MAP_EN } from "../../_lib/space-map/copy";
 
 const draw = () =>
@@ -111,6 +112,8 @@ describe("/open/project/<id>", () => {
     // The map is the next tab, not drawn on the Home.
     expect(out).toContain(MAP_EN["map.tab"]);
     expect(h.maps).toEqual([]);
+    // Its goals map is a tab too (the work map), under the vocabulary's noun.
+    expect(out).toContain(resolveObjectNounPlural("track", "en"));
   });
 
   it("a map link (?layer=) opens on the Map tab, focused, not on the Home", () => {

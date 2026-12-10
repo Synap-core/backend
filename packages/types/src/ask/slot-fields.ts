@@ -1,0 +1,156 @@
+/**
+ * THE QUESTION'S OWN LIFE, as slot fields (plan b4e8769a §11.4, W4 "Fewer,
+ * clearer questions"; decision a93a7086): how a question is found again, how
+ * it closes without the person, when it lapses and what happens then, and the
+ * two receipts of a question that closed without an answer.
+ *
+ *   `subjectKey`   — WHAT it is about, as a key, so the same question asked in
+ *                    another session is found (O6: optional for an agent,
+ *                    derived when missing, required for a system producer).
+ *   `resolvesWhen` — the event that answers it without the person: the hold
+ *                    `until` grammar (`../lifecycle/hold.ts`), plus `date:`.
+ *   `lapsesAt`     — when it stops being owed (14 days by default).
+ *   `onLapse`      — its stated default on expiry (P12): take the recommended
+ *                    answer, or drop the question.
+ *   `resolvedBy`   — RECEIPT: the event that closed it.
+ *   `mergedInto`   — RECEIPT: the open question it was folded into.
+ *
+ * Shape only. The wire re-parses STORED slots on every wholesale patch, so
+ * nothing here reads the clock: a `date:` or a `lapsesAt` that has since passed
+ * must still parse. The write-time checks (in the future, not too far, a wait
+ * on your own session) belong to the door (`askEnvelopeProblems`,
+ * `./envelope.ts`).
+ *
+ * `./index.ts` re-exports it, so nothing from there is read at LOAD time:
+ * `isAskInstant` is called at parse time only.
+ */
+import { z } from "zod";
+import { untilProblem } from "../lifecycle/hold.js";
+import { isAskInstant } from "./index.js";
+
+// ─── Subject key ────────────────────────────────────────────────────────────
+
+/** Bound on a subject key, in characters. */
+export const ASK_SUBJECT_KEY_MAX_CHARS = 200;
+
+/**
+ * `<namespace>:<what>`, no spaces: `pr:synap-core/backend#1694`,
+ * `param:design-a-user-flow/persona`, `deploy-target:eu`. The namespace makes
+ * two agents' keys comparable; prose is not a key. The namespace compares
+ * case-insensitively, the rest as written ({@link normalizeAskSubjectKey}):
+ * a branch, a path or a secret name can differ by case alone.
+ */
+const SUBJECT_KEY_RE = /^[a-z][a-z0-9_-]{0,39}:\S+$/i;
+
+/** True for a well-formed subject key. */
+export function isAskSubjectKey(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= ASK_SUBJECT_KEY_MAX_CHARS &&
+    SUBJECT_KEY_RE.test(value)
+  );
+}
+
+/** The ONE spelling two subject keys are compared in: the namespace lower-cased. */
+export function normalizeAskSubjectKey(key: string): string {
+  const k = key.trim();
+  const i = k.indexOf(":");
+  return i < 0 ? k : `${k.slice(0, i).toLowerCase()}${k.slice(i)}`;
+}
+
+export const AskSubjectKeySchema = z
+  .string()
+  .trim()
+  .max(ASK_SUBJECT_KEY_MAX_CHARS)
+  .refine(isAskSubjectKey, {
+    message:
+      "subjectKey must be '<namespace>:<what>' with no spaces, e.g. 'pr:synap-core/backend#1694' or 'deploy-target:eu'",
+  });
+
+// ─── resolvesWhen ───────────────────────────────────────────────────────────
+
+/** Bound on `resolvesWhen.moves` (a slot wait names a slot of up to 500). */
+export const RESOLVES_WHEN_MOVES_MAX_CHARS = 600;
+
+/**
+ * The event that answers a question without the person: EXACTLY a hold's
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
+ * form a hold spells as `until.date`: `date:<ISO>`.
+ */
+export interface AskResolvesWhen {
+  moves: string;
+  to?: string;
+}
+
+/**
+ * What a `resolvesWhen` names is read by THE one parser, `parseWaitUntil`
+ * (`@synap-core/types/waits`: a `UntilTarget`), and judged by THE one rule,
+ * `untilProblem` (`../lifecycle/hold.ts`) with `dateRef: true`: no grammar of
+ * its own lives here (tripwire `wait-until-one-grammar`).
+ */
+
+export const AskResolvesWhenSchema = z
+  .object({
+    moves: z.string().trim().min(1).max(RESOLVES_WHEN_MOVES_MAX_CHARS),
+    to: z.string().trim().min(1).max(80).optional(),
+  })
+  .strict()
+  .superRefine((rw, ctx) => {
+    // Shape only: stored slots are re-parsed on every wholesale patch, so a
+    // `date:` that has since passed must still parse (no `now` here).
+    const problem = untilProblem(
+      { ...rw, moves: rw.moves.trim() },
+      { field: "resolvesWhen", dateRef: true }
+    );
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+  });
+
+// ─── Lapse ──────────────────────────────────────────────────────────────────
+
+/**
+ * What a question does when it lapses — the default it STATES (P12):
+ *   `recommended` — the agent takes the recommended answer;
+ *   `drop`        — the question is dropped and goes back to the agent.
+ */
+export const ASK_ON_LAPSE = ["recommended", "drop"] as const;
+export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];
+
+export const AskLapsesAtSchema = z
+  .string()
+  .max(40)
+  // A lambda, not the bare reference: read at parse time, never at load
+  // (this leaf and `./index.ts` import each other).
+  .refine((v) => isAskInstant(v), {
+    message:
+      "lapsesAt must be an ISO-8601 instant with its offset, e.g. 2026-12-22T17:00:00Z",
+  });
+
+export const AskOnLapseSchema = z.enum(ASK_ON_LAPSE);
+
+// ─── The two receipts ───────────────────────────────────────────────────────
+
+/** RECEIPT: the event that closed the question (`retiredReason: 'resolved'`). */
+export const AskResolvedBySchema = z
+  .object({
+    /** The `resolvesWhen.moves` that fired, in its stored spelling. */
+    ref: z.string().min(1).max(RESOLVES_WHEN_MOVES_MAX_CHARS),
+    /** The event (or transition) that carried it. */
+    eventId: z.string().min(1).max(200),
+    /** ISO — when it closed. */
+    at: z.string().min(1).max(40),
+  })
+  .strict();
+export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
+
+/** RECEIPT: the open question this one was folded into (`retiredReason: 'merged'`). */
+export const AskMergedIntoSchema = z
+  .object({
+    // A bounded string, not `.uuid()`: a server-written receipt that zod 4's
+    // strict variant check refused would make every later wholesale patch of
+    // the session fail its re-parse of the stored slot.
+    sessionId: z.string().min(1).max(64),
+    /** The slot key of the question it joined. */
+    key: z.string().min(1).max(64),
+  })
+  .strict();
+export type AskMergedInto = z.infer<typeof AskMergedIntoSchema>;

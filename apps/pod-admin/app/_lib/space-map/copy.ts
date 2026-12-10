@@ -22,9 +22,8 @@ export const en = {
   "project.notFoundHint": "It may have been deleted, or the link is stale.",
   "project.loadFailed": "This project couldn’t be loaded.",
   "project.openInApp": "Open in app",
-  // The space page (/workspaces/<id>). `space.back` names the console's
-  // Spaces page (`navLabel("spaces")`, English until the nav has a catalog).
-  "space.back": "Spaces",
+  // The space page (/workspaces/<id>). Its way back is the sidebar's
+  // "Your pod" (scope nav), not a button of the page.
   "space.tabs.label": "Space sections",
   "space.tab.overview": "Overview",
   "space.tab.members": "Members",
@@ -59,7 +58,6 @@ export const fr: Catalog<typeof en> = {
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",
   "project.loadFailed": "Ce projet n’a pas pu être chargé.",
   "project.openInApp": "Ouvrir dans l’app",
-  "space.back": "Espaces",
   "space.tabs.label": "Sections de l’espace",
   "space.tab.overview": "Vue d’ensemble",
   "space.tab.members": "Membres",

@@ -224,6 +224,10 @@ const coreProcedures = {
         action: "create",
         subjectId: workspaceId,
         userId: ctx.userId,
+        // The new space's own id: `automation-trigger-match` takes only a
+        // workspace-scoped event, so without it a trigger on "Space created"
+        // fired for template-made spaces (template-door.ts) and never here.
+        workspaceId,
       });
 
       // 5. Enqueue workspace-init for default whiteboard/views/commands

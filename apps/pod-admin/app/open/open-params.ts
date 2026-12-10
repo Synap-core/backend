@@ -107,6 +107,15 @@ export function parseOpenSurfaceParam(value: unknown): string | null {
 }
 
 /**
+ * The `?print=1` of a document link (the Export menu's print view): only the
+ * literal `1` opens it; anything else is the document's own page.
+ */
+export function parseOpenPrintParam(value: unknown): boolean {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw === "1";
+}
+
+/**
  * The kinds whose page can open on an attached surface here: the anchor
  * kinds the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list)
  * that this page hosts. A served kind it bounces (a space) opens in the app.

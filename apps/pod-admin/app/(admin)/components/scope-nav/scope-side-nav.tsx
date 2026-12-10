@@ -77,7 +77,12 @@ import {
 import { useConsoleRole } from "../side-nav-role";
 import { NAV_ICONS } from "../nav-icons";
 import { SCOPE_NAV_CATALOGS } from "./copy";
-import { activeRowKey, scopeHref, scopedSectionView } from "./scope";
+import {
+  activeRowKey,
+  scopeGoalsHref,
+  scopeHref,
+  scopedSectionView,
+} from "./scope";
 import { useScopeNav, type ScopeNavState } from "./use-scope-nav";
 
 /**
@@ -359,6 +364,9 @@ function ReadyNav({
     <NavGroup
       key={g.key}
       title={t(GROUP_WORD[g.key])}
+      // A project's Goals heading is the door to its goals map.
+      titleHref={g.key === "goals" ? scopeGoalsHref(nav.scope) : null}
+      onNavigate={onNavigate}
       rows={g.rows}
       cap={g.cap}
       activeKey={active}
@@ -484,6 +492,8 @@ const noop = () => {};
 
 function NavGroup({
   title,
+  titleHref,
+  onNavigate,
   rows,
   cap,
   activeKey,
@@ -491,6 +501,9 @@ function NavGroup({
   size,
 }: {
   title: string;
+  /** The group's own page, when it has one: the heading is its door. */
+  titleHref?: string | null;
+  onNavigate?: () => void;
   rows: SpaceNavRow[];
   cap: number;
   activeKey: string | null;
@@ -505,7 +518,19 @@ function NavGroup({
   const hidden = rows.length - cap;
   return (
     <div>
-      <p className={HEADING}>{title}</p>
+      {titleHref ? (
+        <p className={HEADING}>
+          <Link
+            href={titleHref}
+            onClick={onNavigate}
+            className={["rounded-sm hover:text-foreground", FOCUS].join(" ")}
+          >
+            {title}
+          </Link>
+        </p>
+      ) : (
+        <p className={HEADING}>{title}</p>
+      )}
       <ul className="flex flex-col gap-px">
         {shown.map(renderRow)}
         {hidden > 0 && (

@@ -203,6 +203,8 @@ export const DURABLE_OBJECT_VERBS: ReadonlySet<string> = new Set([
   "document.update",
   "document.stamp_diagnostics",
   "document.generate",
+  // A PDF of one document: the request names the document it prints.
+  "pdf.from_document",
   "entity_facet.attach",
   "entity_facet.update",
   "entity_facet.detach",

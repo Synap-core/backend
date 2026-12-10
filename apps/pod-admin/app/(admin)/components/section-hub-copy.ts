@@ -12,7 +12,7 @@ export const en = {
   "about.data":
     "What your pod holds: the kinds of things and the things themselves.",
   "about.engine":
-    "What moves your data: processes, automations and the tools they use.",
+    "What runs by itself: the event, the automation that reacts, the process it starts, and the tools they use.",
   "about.people":
     "Who uses your pod: the people you invited and the agents working for them.",
   "about.governance":
@@ -84,7 +84,7 @@ export const fr: Catalog<typeof en> = {
   "about.data":
     "Ce que contient votre pod : les types de choses et les choses elles-mêmes.",
   "about.engine":
-    "Ce qui fait avancer vos données : processus, automatisations et les outils qu’ils utilisent.",
+    "Ce qui tourne tout seul : l’évènement, l’automatisation qui réagit, le processus qu’elle lance et les outils qu’ils utilisent.",
   "about.people":
     "Qui utilise votre pod : les personnes invitées et les agents qui travaillent pour elles.",
   "about.governance":

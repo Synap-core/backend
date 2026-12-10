@@ -9,11 +9,21 @@
  * (tools / playbooks / links); the interfaces here describe the behavioral
  * shapes the loosely-typed JSONB columns conform to, applied at the domain/API
  * boundary. Small string-unions are intentionally re-declared here (rather than
- * imported from @synap/database) so this package stays dependency-free — they
- * must stay in lock-step with the `.$type<>()` unions in the schema files.
+ * imported from @synap/database) so this package stays free of the database —
+ * they must stay in lock-step with the `.$type<>()` unions in the schema files.
+ *
+ * ONE dependency, TYPES only: the ask a slot carries is the zod-inferred `Ask`
+ * of `@synap-core/types/ask`, the pure leaf every surface reads.
  *
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
+import type {
+  Ask,
+  AskMergedInto,
+  AskOnLapse,
+  AskResolvedBy,
+  AskResolvesWhen,
+} from "@synap-core/types/ask";
 
 // ── Executor — the agnostic "hands" ──────────────────────────────────────────
 /** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
@@ -101,6 +111,12 @@ export interface ToolVerb {
    * is a later row). It is `string`, never a closed union, for that reason.
    */
   intent?: string;
+  /**
+   * The ways to connect of this tool that may serve this verb, by key
+   * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+   * the dispatcher's pick; the verb's governance does not change with it.
+   */
+  methods?: string[];
 }
 
 /** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
@@ -301,6 +317,22 @@ export const OUTPUT_RETIRED_REASONS = [
   // params, the goal's params, an answer to a sibling slot): the question is
   // moot (decision a93a7086 Q4, api `focus-sessions/param-slots.ts`).
   "param_supplied",
+  // The question LAPSED: nobody answered it by its `lapsesAt` (14 days by
+  // default), so it went back to the agent with its stated default
+  // (`onLapse`, P12). Plan b4e8769a §11.4, the expiry sweep (A6).
+  "lapsed",
+  // Its `resolvesWhen` event happened: the question closed by itself, no
+  // answer written (`resolvedBy` is the receipt). §11.4 A7.
+  "resolved",
+  // Folded into an open question on the same subject (`mergedInto` is the
+  // receipt). §11.4 checks before filing.
+  "merged",
+  // The person's answer reached it from elsewhere: the same subject's answer
+  // in another session, a decided decision. §11.4 checks before filing.
+  "answered_elsewhere",
+  // Dropped on purpose: a lapsed question whose default is `drop`, or a
+  // commitment the person dropped from "Waiting long". §11.4 expiry.
+  "dropped",
 ] as const;
 
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
@@ -736,7 +768,7 @@ export interface ExpectedOutput {
    * the slot is handed back (`stampUnblocked`) — the ask was the person's to
    * answer; the answer's `question` keeps what was asked.
    */
-  ask?: SlotAsk | null;
+  ask?: SlotAskRead | null;
   /**
    * WHO asked — the agent user that handed this slot to the person (or posed
    * its current ask). SERVER-STAMPED from the acting door's verified auth
@@ -803,6 +835,32 @@ export interface ExpectedOutput {
   blockerKey?: string;
   /** What clears it — see {@link SlotClearedBy}. DECLARED, like `blocks`. */
   clearedBy?: SlotClearedBy;
+  /*
+   * THE QUESTION'S OWN LIFE (plan b4e8769a §11.4, the envelope; shapes and
+   * grammar: `@synap-core/types/ask` `./slot-fields.ts`). All six are
+   * SERVER-STAMPED for now: the question door (`fileAsk`, A3) writes the first
+   * four from a checked envelope, and the lapse / resolve / merge doors write
+   * the two receipts. Nothing reads them yet.
+   */
+  /**
+   * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
+   * the same question in another session is found. Optional for an agent,
+   * derived when missing, required for a system producer (O6).
+   */
+  subjectKey?: string;
+  /**
+   * The event that answers the question without the person: the hold
+   * `until` grammar (`{moves, to?}`) plus `date:<ISO>`.
+   */
+  resolvesWhen?: AskResolvesWhen;
+  /** ISO — when the question stops being owed (14 days after filing by default). */
+  lapsesAt?: string;
+  /** What happens when it lapses: take the recommended answer, or drop it (P12). */
+  onLapse?: AskOnLapse;
+  /** RECEIPT of the event that closed it (`retiredReason: 'resolved'`). */
+  resolvedBy?: AskResolvedBy;
+  /** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
+  mergedInto?: AskMergedInto;
 }
 
 /** See {@link ExpectedOutput.lands}. */
@@ -934,65 +992,28 @@ export interface PlaybookStageOnFail {
 }
 
 /**
- * The ASK on a human-owned slot — HOW to answer it.
- *
- * STRUCTURAL MIRROR of `Ask` in `@synap-core/types/ask` (the zod schema, its
- * limits, and the validation rule live there). Duplicated as a TYPE because
- * this package is dependency-free by design — the `OUTPUT_REF_KINDS`
- * precedent. The duplication is not left to trust: api's
- * `expectedOutputWireSchema` parses `ask` with the types-leaf schema and is
- * `satisfies z.ZodType<ExpectedOutput, ExpectedOutput>`, and
- * `services/focus-sessions/update-session.ts` asserts the two types are
- * MUTUALLY assignable at compile time — a drift on either side stops the build.
+ * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
+ * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
-export type SlotAsk = (
-  | {
-      mode: "confirm";
-      prompt?: string;
-      yes?: SlotAskConfirmAnswer;
-      no?: SlotAskConfirmAnswer;
-    }
-  | { mode: "choose"; options: SlotAskChooseOption[]; allowOther?: boolean }
-  | { mode: "form"; form: SlotAskFormSpec }
-  | { mode: "act"; url?: string; steps?: string[] }
-  | { mode: "provide"; provide: SlotAskProvide }
-) & {
-  /**
-   * What answering COMMITS the person to — mirrors `AskStakes`
-   * (`@synap-core/types/ask`). Absent reads `routine`. The pod only ever
-   * RAISES it (`effectiveAskStakes`): a relayed answer to a `commitment`
-   * waits for the person's tap.
-   */
-  stakes?: SlotAskStakes;
-  /**
-   * "What I looked at" (trust ladder rung 1, a PREPARED question): at most 8
-   * objects the agent read before asking. Stored as `{kind, id}` — the agent's
-   * own `title` is stripped at the parse — and floored at the declaring door
-   * like `ref`. `title` is filled ONLY by the owed-slot read, resolved through
-   * the viewer's access floor; a ref the viewer cannot see is dropped there.
-   */
-  lookedAt?: SlotAskLookedAt[];
-  /** How much is at stake: high and medium draw a mark, low draws nothing. */
-  risk?: "high" | "medium" | "low";
-  /**
-   * The TICKET fields (mirror of `ticketFields`, `@synap-core/types/ask`):
-   * the asker's urgency HINT (it only lowers the pod-derived priority), the
-   * instant the answer is needed by (ISO-8601 with offset), what the answer
-   * does and whether that can be undone, and the asker's own dedupe handle
-   * (same asker + same key = the same open ask, updated).
-   */
-  urgency?: SlotAskUrgency;
-  answerBy?: string;
-  consequence?: string;
-  reversible?: boolean;
-  dedupeKey?: string;
-};
+export type SlotAsk = Ask;
 
-/** Mirrors `ASK_URGENCIES` (@synap-core/types/ask). */
-export type SlotAskUrgency = "today" | "whenever";
+/**
+ * The ask as a READER sees it: the owed read stamps a server-resolved `title`
+ * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
+ * the union stays a union. The write path keeps {@link SlotAsk}.
+ */
+export type SlotAskRead = Ask extends infer A
+  ? A extends unknown
+    ? Omit<A, "lookedAt"> & { lookedAt?: SlotAskLookedAt[] }
+    : never
+  : never;
 
-/** Mirrors `ASK_STAKES` (@synap-core/types/ask). */
-export type SlotAskStakes = "routine" | "commitment";
+/** Derived from `ASK_URGENCIES` (@synap-core/types/ask). */
+export type SlotAskUrgency = NonNullable<Ask["urgency"]>;
+
+/** Derived from `ASK_STAKES` (@synap-core/types/ask). */
+export type SlotAskStakes = NonNullable<Ask["stakes"]>;
 
 /** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
 export interface SlotAskLookedAt {
@@ -1023,13 +1044,6 @@ export interface SlotAskCause {
 export type SlotAskCauseKind =
   "decision" | "gate" | "run" | "external_approval" | "param" | "criterion";
 
-/** One side of a confirm — mirror of `AskConfirmAnswer`. At most ONE recommended. */
-export interface SlotAskConfirmAnswer {
-  label?: string;
-  description?: string;
-  recommended?: boolean;
-}
-
 export interface SlotAskOption {
   label: string;
   /** Absent ⇒ the label IS the value. */
@@ -1049,56 +1063,11 @@ export interface SlotAskOption {
   };
 }
 
-/** The question a choose option opens once picked: ONE level, 2–4 options. */
-export interface SlotAskFollowUp {
-  prompt: string;
-  options: SlotAskOption[];
-}
-
-/** A choose ask's option: may open ONE follow-up. Mirrors `AskChooseOption`. */
-export type SlotAskChooseOption = SlotAskOption & {
-  followUp?: SlotAskFollowUp;
-};
-
-/** A FLAT form (no nested fields). */
-export interface SlotAskFormSpec {
-  title?: string;
-  note?: string;
-  fields: Array<{
-    key: string;
-    label: string;
-    type: string;
-    constraints?: {
-      enum?: string[];
-      min?: number;
-      max?: number;
-      pattern?: string;
-    };
-    required?: boolean;
-    help?: string;
-  }>;
-}
-
-/** What a `provide` ask hands over — vault-first, through its own door. */
-export type SlotAskProvide =
-  | { kind: "connection"; service: string }
-  | { kind: "file"; accept?: string[] }
-  | {
-      kind: "secret";
-      name: string;
-      /** What it is for, declared. Mirrors `AskSecretPurpose` (@synap-core/types/ask). */
-      purpose?: SlotAskSecretPurpose;
-      /** One read, or until the job closes (the default). Mirrors `PROVIDE_SECRET_USES`. */
-      uses?: "once" | "session";
-    };
-
-/** Mirrors `AskSecretPurpose` (@synap-core/types/ask): short words, never the secret. */
-export interface SlotAskSecretPurpose {
-  for: string;
-  tool: string;
-  action?: string;
-  on?: string;
-}
+/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
+export type SlotAskChooseOption = Extract<
+  SlotAsk,
+  { mode: "choose" }
+>["options"][number];
 
 /** A `provide` answer stores a REFERENCE, never the value. */
 export type SlotProvideRef =

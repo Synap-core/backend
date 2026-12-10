@@ -87,7 +87,9 @@ import {
   frameReviewKey,
   frameSurfaceKey,
   frameSurfaceOfKey,
+  isProjectFilterRefusal,
   reviewLens,
+  type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
@@ -139,6 +141,12 @@ export interface ModuleFrameIdentity {
    * is another frame (the host keys the cell on it).
    */
   projectFilter?: string;
+  /**
+   * Called when the pod refuses a read of this frame because it cannot narrow
+   * it to `projectFilter` (`isProjectFilterRefusal`). The page says so with
+   * "Show all"; the frame itself still gets the error.
+   */
+  onProjectFilterRefused?: () => void;
 }
 
 /**
@@ -153,11 +161,19 @@ export function createModuleFrameHost(options: {
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
   projectFilter?: string;
+  /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
+  onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
   /** The console's language: the frame's words follow it (`synap:init` `locale`). */
   locale?: () => Locale;
   /** `page` refuses every write (a stored HTML page's rule). Default `module`. */
   mechanism?: "module" | "page";
+  /**
+   * The frame may send a block's action (`act`, frame contract 23): only
+   * for a cell whose INSTALLED row declares it (`cellMayAct`), which
+   * only a renderer bundle from Synap may. Absent: every `act` is denied.
+   */
+  acts?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9), for
    * a cell that DECLARED the `proposed` input (its cell read checks it): it
@@ -201,6 +217,7 @@ export function createModuleFrameHost(options: {
   return createCellFrameHost({
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
+    ...(options.acts === true ? { acts: true } : {}),
     lens,
     identity: {
       ...(identity.typeKey ? { typeKey: identity.typeKey } : {}),
@@ -222,19 +239,24 @@ export function createModuleFrameHost(options: {
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens (or the
     // surface the caller names: a kept version, previewed).
-    read: frameReadFor(
-      client,
-      options.readSurface ??
-        (identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null),
-      {
-        workspaceId: lens.workspaceId,
-        projectId: lens.projectId ?? null,
-        ...(options.projectFilter
-          ? { projectFilter: options.projectFilter }
-          : {}),
-        // The person's opt-in rides the read only when they gave it.
-        ...reviewLens(options.review),
-      }
+    read: refusalAware(
+      frameReadFor(
+        client,
+        options.readSurface ??
+          (identity.typeKey
+            ? { kind: "cell", typeKey: identity.typeKey }
+            : null),
+        {
+          workspaceId: lens.workspaceId,
+          projectId: lens.projectId ?? null,
+          ...(options.projectFilter
+            ? { projectFilter: options.projectFilter }
+            : {}),
+          // The person's opt-in rides the read only when they gave it.
+          ...reviewLens(options.review),
+        }
+      ),
+      options.projectFilter ? options.onProjectFilterRefused : undefined
     ),
     // In review the leaf denies every write and every link, and reads sample
     // data unless the person opted in (`cellFrameReviewRead`).
@@ -255,6 +277,22 @@ export function createModuleFrameHost(options: {
       resize: options.onResize,
     },
   });
+}
+
+/** A read that tells the host when the pod refused its project filter, then fails as before. */
+function refusalAware(
+  read: FrameRead,
+  onRefused: (() => void) | undefined
+): FrameRead {
+  if (!onRefused) return read;
+  return async (op, params) => {
+    try {
+      return await read(op, params);
+    } catch (err) {
+      if (isProjectFilterRefusal(err)) onRefused();
+      throw err;
+    }
+  };
 }
 
 /** Our own words for a denial: the receipt says the hint, never these. */
@@ -836,6 +874,7 @@ export function ModuleFrame({
   notDrawn,
   failedContent,
   room,
+  acts = false,
   proposed,
   review,
   readSurface,
@@ -876,6 +915,11 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The frame may send a block's action (`act`): its installed cell declares
+   * it (`cellMayAct`). Default false: every `act` is denied.
+   */
+  acts?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9): only
    * for a cell that declared the `proposed` input. Its frame writes nothing.
@@ -1014,6 +1058,8 @@ export function ModuleFrame({
     run,
     client,
   });
+  const filterRefusedRef = useRef(identity.onProjectFilterRefused);
+  filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
   roomGateRef.current = liveRoom.gate;
   useEffect(() => {
@@ -1024,7 +1070,9 @@ export function ModuleFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
+      onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
+      ...(acts ? { acts: true } : {}),
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
         : {}),
@@ -1044,7 +1092,9 @@ export function ModuleFrame({
       },
       onResize: (h) => setHeight(h),
       onWriteAnswer: (result, request) => {
-        const receipt = writeReceipt(result);
+        // A block's action draws its own result in the frame (an error with
+        // a retry, a stale card redrawn): no second word from the host.
+        const receipt = request.op === "act" ? null : writeReceipt(result);
         if (receipt) showReceipt(receipt);
         const stale = readsToRefresh(request, result, frameIdentity);
         for (const id of stale.entityIds) {
@@ -1088,6 +1138,7 @@ export function ModuleFrame({
     live,
     run,
     frameContext,
+    acts,
     proposedKey,
     reviewKey,
     readSurfaceKey,

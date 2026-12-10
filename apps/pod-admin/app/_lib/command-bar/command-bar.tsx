@@ -17,7 +17,9 @@
  *   - Escape (or a pick) closes it and focus goes back where it was when it
  *     opened, into the frame when the chord came from one.
  *
- * What the bar searches and how it looks are `SearchModal`'s.
+ * Which bar opens is the one resolution's (frame contract 22, the
+ * `command-bar` host slot): a renderer cell kept warm in an overlay frame,
+ * else, and while that cell is not ready or when it failed, `SearchModal`.
  */
 
 import {
@@ -33,7 +35,7 @@ import {
 import { isCommandBarChord } from "@synap-core/types/cell-bridge";
 import type { ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
-import { SearchModal } from "../../(admin)/components/search-modal";
+import { ResolvedCommandBar } from "./resolved-command-bar";
 import {
   commandBarEnabled,
   commandBarRole,
@@ -63,7 +65,13 @@ const CommandBarRoleContext = createContext<
   ((role: ConsoleRole | null) => void) | null
 >(null);
 
-const DEFAULT_BAR = (props: CommandBarSlotProps) => <SearchModal {...props} />;
+/**
+ * The bar the one resolution picks (frame contract 22): a renderer cell in a
+ * warm overlay frame, else `SearchModal` (`resolved-command-bar.tsx`).
+ */
+const DEFAULT_BAR = (props: CommandBarSlotProps) => (
+  <ResolvedCommandBar {...props} />
+);
 
 export function CommandBarProvider({
   signedIn,

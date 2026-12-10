@@ -201,6 +201,7 @@ import {
   linkEntityToProject,
   EntityBodyService,
   getRequestGrant,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import {
   materializeCompositeGraph,
@@ -282,16 +283,23 @@ function readCapturedLink(
  * inside the service, so capture is never blocked. The prior path stamped the
  * document with default `human` provenance — preserved here.
  */
-async function resolveCapturedBody(params: {
+export async function resolveCapturedBody(params: {
   content: string | undefined | null;
   title?: string;
   userId: string;
   workspaceId?: string | null;
   db: unknown;
   eventRepo: typeof eventRepository;
+  /**
+   * The agent whose capture this is (`ctx.agentUserId`). The body keeps its
+   * `human` stamp (above), so the body door cannot see the agent: its words
+   * holding a question DEFINITION are refused here (`ask-definition-guard`).
+   */
+  agentUserId: string | null | undefined;
 }): Promise<{ documentId?: string; inlineContent?: string }> {
   const { content, title, userId, workspaceId, db, eventRepo } = params;
   if (!content) return {};
+  assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
   const body = await new EntityBodyService(db, eventRepo).setBody({
     // Storage-path key only (mirrors the old random-uuid path — the entity does
     // not exist yet at this pre-create point).
@@ -1063,6 +1071,7 @@ const captureBaseRouter = router({
         workspaceId,
         db: database,
         eventRepo,
+        agentUserId: ctx.agentUserId,
       });
       if (inlineContent !== undefined) {
         properties = { ...properties, content: inlineContent };
@@ -3827,6 +3836,20 @@ const captureBaseRouter = router({
         gateOperations,
         captureSourceLabel
       );
+      // A captured body files no question: an agent's body (its `content`, or
+      // the inline `properties.content`) holding a question DEFINITION is
+      // refused here, before the gate, so no proposal carries it raw
+      // (`resolveCapturedBody` refuses it again where the body is written).
+      assertNoUnfiledAskDefinition(
+        input.entities.flatMap((e) => {
+          const inline = (e.properties as { content?: unknown } | undefined)
+            ?.content;
+          return [e.content ?? "", typeof inline === "string" ? inline : ""];
+        }),
+        ctx.agentUserId,
+        "write",
+        "body"
+      );
       // An EMPTY capture (`entities: []`, `relations: []` — zod accepts it) has
       // no write to gate, and `deriveGatePairFromOperations` refuses an empty
       // batch by design: a gate that cannot name its write must not invent one.
@@ -4231,6 +4254,7 @@ const captureBaseRouter = router({
             workspaceId,
             db: database,
             eventRepo,
+            agentUserId: ctx.agentUserId,
           });
           const properties: Record<string, unknown> = {
             ...(op.properties ?? {}),

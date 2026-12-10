@@ -186,11 +186,26 @@ describe("content is drawn, never injected", () => {
       "content",
       "module-frame.tsx"
     );
+    // The command bar's warm overlay (frame contract 22) hands a srcdoc to the
+    // module frame's OWN sandbox element (`ModuleSandbox`): it draws no
+    // `<iframe>` of its own, so the module frame's sandbox is the only one
+    // it can run in (asserted below).
+    const commandBar = join(
+      "app",
+      "_lib",
+      "command-bar",
+      "command-bar-frame.tsx"
+    );
     const code = FILES.filter((f) => !f.test);
     const frames = code.filter((f) =>
       /<iframe\b|\bsrcDoc\b|createElement\(\s*["']iframe["']/i.test(f.body)
     );
-    expect(frames.map((f) => f.path).sort()).toEqual([door, moduleDoor].sort());
+    expect(frames.map((f) => f.path).sort()).toEqual(
+      [door, moduleDoor, commandBar].sort()
+    );
+    const barBody = code.find((f) => f.path === commandBar)?.body ?? "";
+    expect(barBody).toContain("<ModuleSandbox");
+    expect(barBody).not.toMatch(/<iframe\b|createElement\(\s*["']iframe["']/i);
     // Non-vacuity: each door is seen, and its sandbox is the shared constant.
     expect(code.find((f) => f.path === door)?.body).toContain(
       "sandbox={CELL_FRAME_SANDBOX}"
@@ -318,6 +333,9 @@ describe("content is drawn, never injected", () => {
     expect(html.mounters).toEqual(
       [
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // The work map (a project's goals, one goal's sessions): the bundle's
+        // `work-map` cell, placed directly (`work-map.test.tsx`).
+        join("app", "_lib", "work-map", "work-map.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
@@ -400,7 +418,12 @@ describe("content is drawn, never injected", () => {
     // proposed state, only a cell that declared it, frame contract v9:
     // `rendered-object.test.tsx`, `proposed-object.test.tsx`), and Display's
     // open look on its Real data view. A new site would run a cell where no
-    // test looks.
+    // test looks. ONE other site mounts the module frame's parts directly:
+    // the command bar's warm overlay (`command-bar-frame.tsx`, frame contract
+    // 22), which keeps ONE cell mounted hidden for the whole session and so
+    // cannot use `ModuleFrame` (it mounts near the viewport and draws a page's
+    // chrome). It runs in `ModuleSandbox` with `createModuleFrameHost`, the
+    // same sandbox and bridge (`command-bar-overlay.dom.test.tsx`).
     const content = ["app", "_lib", "object", "content"];
     const moduleDoor = join(...content, "module-frame.tsx");
     const renderedDoor = join(...content, "rendered-object.tsx");
@@ -410,7 +433,12 @@ describe("content is drawn, never injected", () => {
         f.path !== moduleDoor &&
         /\b(?:ModuleFrame|ModuleSandbox|createModuleFrameHost)\b/.test(f.body)
     ).map((f) => f.path);
-    expect(frameSites).toEqual([renderedDoor]);
+    expect(frameSites.sort()).toEqual(
+      [
+        renderedDoor,
+        join("app", "_lib", "command-bar", "command-bar-frame.tsx"),
+      ].sort()
+    );
     const renderedSites = FILES.filter(
       (f) =>
         !f.test &&
@@ -426,6 +454,9 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // The work map on the project's goals page and the goal page: one
+        // frame per page, anchored to the project (`work-map.test.tsx`).
+        join("app", "_lib", "work-map", "work-map.tsx"),
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),

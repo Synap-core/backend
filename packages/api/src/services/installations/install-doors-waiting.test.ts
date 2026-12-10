@@ -65,7 +65,7 @@ describe("a computer takes installs only when its switch AND a live key say so",
     expect(refusal).toEqual({
       reason: "INSTALLS_KEY_MISSING",
       error:
-        "Installs from the pod is on for studio-mac.local, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.",
+        '"Installs from the pod" is on for studio-mac.local, but its key does not have the permission to install yet: press Repair on its page, or reconnect studio-mac.local.',
     });
     // The install form greys it with that why; the approval refuses it too
     // (the executor reads `installRefusal`).
@@ -173,20 +173,20 @@ describe("installationWaiting: why a planned install has not started", () => {
     const at = (c: WaitingComputer) =>
       installationWaiting(planned, c, jobs(), NOW);
     expect(at(computer({ installsFromPod: false }))?.text).toBe(
-      "This computer does not take installs: turn on Installs from the pod."
+      'studio-mac.local does not take installs: turn on "Installs from the pod" on its page.'
     );
     expect(at(computer({ hostRunnerSeenAt: null }))?.text).toBe(
-      "The computer has not asked for its installs yet: is synap worker running on it?"
+      "studio-mac.local has not asked for its installs yet: check that Synap is running on it."
     );
     expect(
       at(computer({ hostRunnerSeenAt: new Date("2026-12-09T09:05:00Z") }))
     ).toEqual({
       reason: "RUNNER_QUIET",
-      text: "The computer has not asked for work since 9 Dec 2026, 09:05 UTC.",
+      text: "studio-mac.local has not asked for work since 9 Dec 2026, 09:05 UTC: check that Synap is running on it.",
       since: "2026-12-09T09:05:00.000Z",
     });
     expect(at(computer())?.text).toBe(
-      "Queued: the computer picks it up on its next pass."
+      "Queued: studio-mac.local picks it up on its next pass."
     );
   });
 
@@ -261,7 +261,7 @@ describe("installationWaiting: why a planned install has not started", () => {
       installationWaiting(planned, long, jobs({ computerBusy: true }), NOW)
     ).toEqual({
       reason: "QUEUED",
-      text: "Queued: the computer is busy with another install and picks it up next.",
+      text: "Queued: studio-mac.local is busy with another install and picks it up next.",
       since: null,
     });
     expect(installationWaiting(planned, long, jobs(), NOW)?.reason).toBe(

@@ -30,6 +30,9 @@ describe("tripwire: providers are data-driven, not hardcoded", () => {
     expect(providerTemplateKey("notion")).toBe("nango-notion");
     // Known override still resolves to its explicit key.
     expect(providerTemplateKey("google")).toBe("nango-google");
+    // GitHub's one capability is named after the service (several ways to
+    // connect, the broker is one of them): design 26e884d9, slice B1.
+    expect(providerTemplateKey("github")).toBe("github");
   });
 
   it("materialize no longer hard-gates on a per-provider map entry", () => {

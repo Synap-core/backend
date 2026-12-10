@@ -10,6 +10,7 @@ import { SPACE_NAV_SECTIONS, spaceNav } from "@synap-core/types/space-nav";
 import { navSection, sectionFor } from "../../../../lib/console-nav";
 import {
   activeRowKey,
+  scopeGoalsHref,
   scopeHref,
   scopedSectionView,
   scopeOf,
@@ -212,5 +213,14 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
     expect(hrefs).not.toContain("/display/looks");
     expect(hrefs).not.toContain("/display/blocks");
     expect(hrefs[0]).toBe("/display/views");
+  });
+});
+
+describe("scopeGoalsHref", () => {
+  it("a project's goals map is its own page; a space has none", () => {
+    expect(
+      scopeGoalsHref({ kind: "project", id: "d4b84ad8-6fbe-4c09-9cee" })
+    ).toBe("/projects/d4b84ad8-6fbe-4c09-9cee/goals");
+    expect(scopeGoalsHref({ kind: "workspace", id: "808939d1" })).toBeNull();
   });
 });

@@ -33,8 +33,10 @@ export {
   isValidEventType,
   getAllEventTypes,
   getEventCatalog,
+  getFactCatalog,
   getEventType,
   type EventDefinition,
+  type ServedEventDefinition,
   type EventType,
   type SystemEventType,
   type OperationalEventType,
@@ -93,6 +95,8 @@ export {
 // The delivery of a stored inbound webhook (0372, pipeline-health W1).
 export {
   inboundDeliverySideEffect,
+  n8nInboxItemSideEffect,
+  N8N_INBOX_SOURCE,
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,

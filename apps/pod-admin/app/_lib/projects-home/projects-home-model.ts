@@ -293,24 +293,3 @@ export function stuckLine(
     more: rows.length - 1,
   };
 }
-
-// ─── The pill ───────────────────────────────────────────────────────────────
-
-/** The rows drawn under the pill, and whether the bar holds more. */
-export function pillRows<T>(
-  results: readonly T[],
-  cap: number = PILL_RESULTS_CAP
-): { shown: T[]; more: boolean } {
-  return { shown: results.slice(0, cap), more: results.length > cap };
-}
-
-/** The highlighted row after a key: clamped to the rows drawn. */
-export function pillMove(
-  active: number,
-  key: "ArrowDown" | "ArrowUp",
-  shown: number
-): number {
-  if (shown <= 0) return 0;
-  const next = key === "ArrowDown" ? active + 1 : active - 1;
-  return Math.min(Math.max(next, 0), shown - 1);
-}

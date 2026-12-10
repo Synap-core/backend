@@ -118,7 +118,7 @@ export async function resolveHostRunner(c: {
       ok: false,
       status: 403,
       code: "SCOPE_REQUIRED",
-      error: `Insufficient scope: ${HOST_RUNNER_SCOPE} required. Turn on "Installs from the pod" for this computer.`,
+      error: `Insufficient scope: ${HOST_RUNNER_SCOPE} required. This computer's key does not have the permission to install: in pod admin › Computers, turn on "Installs from the pod" for it, or press Repair there if it is already on.`,
     };
   }
   const agentUserId = c.get("agentUserId") as string | undefined;

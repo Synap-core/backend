@@ -1841,7 +1841,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
+      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
       "parameters": [
         {
           "name": "attachTo",
@@ -2013,7 +2013,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
+      "description": "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
       "parameters": [
         {
           "name": "documentId",
@@ -3695,7 +3695,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -4257,7 +4257,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -5135,8 +5135,8 @@
           "name": "urgency",
           "type": "enum",
           "required": false,
-          "description": "A hint: today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
-          "enum": ["today", "whenever"]
+          "description": "A hint: now | today (default) | whenever. None RAISES the pod's priority: now ranks as today, whenever lower.",
+          "enum": ["now", "today", "whenever"]
         },
         {
           "name": "answerBy",
@@ -5223,7 +5223,10 @@
               },
               "risk": { "type": "string", "enum": ["high", "medium", "low"] },
               "stakes": { "type": "string", "enum": ["routine", "commitment"] },
-              "urgency": { "type": "string", "enum": ["today", "whenever"] },
+              "urgency": {
+                "type": "string",
+                "enum": ["now", "today", "whenever"]
+              },
               "answerBy": {
                 "description": "ISO-8601 with offset",
                 "type": "string"
@@ -5296,9 +5299,9 @@
             ]
           },
           "urgency": {
-            "description": "A hint: today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
+            "description": "A hint: now | today (default) | whenever. None RAISES the pod's priority: now ranks as today, whenever lower.",
             "type": "string",
-            "enum": ["today", "whenever"]
+            "enum": ["now", "today", "whenever"]
           },
           "answerBy": {
             "description": "When you need the answer: ISO-8601 with its offset ('2026-11-05T17:00:00Z'). Due within the hour, it is their top priority.",
@@ -7229,7 +7232,7 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"]
+                            "enum": ["now", "today", "whenever"]
                           },
                           "answerBy": {
                             "description": "ISO-8601 with offset",
@@ -7465,7 +7468,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -7881,7 +7884,7 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"]
+                            "enum": ["now", "today", "whenever"]
                           },
                           "answerBy": {
                             "description": "ISO-8601 with offset",
@@ -8166,7 +8169,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -13128,7 +13131,10 @@
               },
               "risk": { "type": "string", "enum": ["high", "medium", "low"] },
               "stakes": { "type": "string", "enum": ["routine", "commitment"] },
-              "urgency": { "type": "string", "enum": ["today", "whenever"] },
+              "urgency": {
+                "type": "string",
+                "enum": ["now", "today", "whenever"]
+              },
               "answerBy": {
                 "description": "ISO-8601 with offset",
                 "type": "string"
@@ -13875,7 +13881,7 @@
         "destructiveHint": false,
         "openWorldHint": true
       },
-      "description": "Ask to install a capability on one of the person's computers, or on the pod. Name where with `computer` (or `device`, its device id): one of the two is required. Find it with synap_run_capability market.search (kind capability); `computers[].canInstall` says which computer can take it. One call files ONE proposal the person approves on one card: if the pod does not have the capability yet, approving adds it from the marketplace AND installs it on the computer you named (once per capability and computer; a check, or a repair at the approved version, asks nobody). `proposed` is success. A wrong choice answers `status: refused` with a `code`, a `reason` (INSTALLS_FROM_POD_OFF: the person turns on \"Installs from the pod\" for that computer; INSTALLS_KEY_MISSING: the switch is on but the key of that computer does not carry it yet, so the person turns it off and on again or reconnects the computer; UNSUPPORTED_COMPUTER: its system or processor is not supported; RUNS_ON_POD: ask with computer \"pod\"; RUNS_ON_COMPUTER: name a computer) and `computers` to choose again from. Two computers fit the name: AMBIGUOUS_COMPUTER (`candidates`): ask the person, never pick. After the computer's worker runs it, read the result with synap_list_installations.",
+      "description": "Ask to install a capability on one of the person's computers, or on the pod. Name where with `computer` (or `device`, its device id): one of the two is required. Find it with synap_run_capability market.search (kind capability); `computers[].canInstall` says which computer can take it. One call files ONE proposal the person approves on one card: if the pod does not have the capability yet, approving adds it from the marketplace AND installs it on the computer you named (once per capability and computer; a check, or a repair at the approved version, asks nobody). `proposed` is success. A wrong choice answers `status: refused` with a `code`, a `reason` (INSTALLS_FROM_POD_OFF: the person turns on \"Installs from the pod\" for that computer; INSTALLS_KEY_MISSING: the switch is on but the key of that computer does not have the permission to install yet, so the person presses Repair on its page or reconnects the computer; UNSUPPORTED_COMPUTER: its system or processor is not supported; RUNS_ON_POD: ask with computer \"pod\"; RUNS_ON_COMPUTER: name a computer) and `computers` to choose again from. Two computers fit the name: AMBIGUOUS_COMPUTER (`candidates`): ask the person, never pick. After the computer's worker runs it, read the result with synap_list_installations.",
       "parameters": [
         {
           "name": "reasoning",

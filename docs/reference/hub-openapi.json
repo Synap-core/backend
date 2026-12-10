@@ -903,8 +903,8 @@
                   },
                   "urgency": {
                     "type": "string",
-                    "enum": ["today", "whenever"],
-                    "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                   },
                   "answerBy": {
                     "type": "string",
@@ -1144,8 +1144,8 @@
                   },
                   "urgency": {
                     "type": "string",
-                    "enum": ["today", "whenever"],
-                    "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                   },
                   "answerBy": {
                     "type": "string",
@@ -1250,8 +1250,8 @@
                   },
                   "urgency": {
                     "type": "string",
-                    "enum": ["today", "whenever"],
-                    "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                   },
                   "answerBy": {
                     "type": "string",
@@ -1327,8 +1327,8 @@
                   },
                   "urgency": {
                     "type": "string",
-                    "enum": ["today", "whenever"],
-                    "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                   },
                   "answerBy": {
                     "type": "string",
@@ -1468,8 +1468,8 @@
                   },
                   "urgency": {
                     "type": "string",
-                    "enum": ["today", "whenever"],
-                    "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                   },
                   "answerBy": {
                     "type": "string",
@@ -18413,8 +18413,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -18700,8 +18704,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -18829,8 +18837,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -18912,8 +18924,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -19065,8 +19081,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -19308,8 +19328,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -19611,8 +19635,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -19753,8 +19781,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -19843,8 +19875,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -20015,8 +20051,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -20593,8 +20633,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -20896,8 +20940,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -21034,8 +21082,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -21124,8 +21176,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -21293,8 +21349,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -23836,8 +23896,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -24123,8 +24187,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -24252,8 +24320,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -24335,8 +24407,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -24488,8 +24564,12 @@
                                           },
                                           "urgency": {
                                             "type": "string",
-                                            "enum": ["today", "whenever"],
-                                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                            "enum": [
+                                              "now",
+                                              "today",
+                                              "whenever"
+                                            ],
+                                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                           },
                                           "answerBy": {
                                             "type": "string",
@@ -24731,8 +24811,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -25034,8 +25118,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -25176,8 +25264,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -25266,8 +25358,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -25438,8 +25534,12 @@
                                                 },
                                                 "urgency": {
                                                   "type": "string",
-                                                  "enum": ["today", "whenever"],
-                                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                  "enum": [
+                                                    "now",
+                                                    "today",
+                                                    "whenever"
+                                                  ],
+                                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                                 },
                                                 "answerBy": {
                                                   "type": "string",
@@ -26016,8 +26116,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -26319,8 +26423,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -26457,8 +26565,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -26547,8 +26659,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -26716,8 +26832,12 @@
                                               },
                                               "urgency": {
                                                 "type": "string",
-                                                "enum": ["today", "whenever"],
-                                                "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                                "enum": [
+                                                  "now",
+                                                  "today",
+                                                  "whenever"
+                                                ],
+                                                "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                               },
                                               "answerBy": {
                                                 "type": "string",
@@ -32531,8 +32651,8 @@
                                       },
                                       "urgency": {
                                         "type": "string",
-                                        "enum": ["today", "whenever"],
-                                        "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                        "enum": ["now", "today", "whenever"],
+                                        "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                       },
                                       "answerBy": {
                                         "type": "string",
@@ -32811,8 +32931,8 @@
                                       },
                                       "urgency": {
                                         "type": "string",
-                                        "enum": ["today", "whenever"],
-                                        "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                        "enum": ["now", "today", "whenever"],
+                                        "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                       },
                                       "answerBy": {
                                         "type": "string",
@@ -32936,8 +33056,8 @@
                                       },
                                       "urgency": {
                                         "type": "string",
-                                        "enum": ["today", "whenever"],
-                                        "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                        "enum": ["now", "today", "whenever"],
+                                        "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                       },
                                       "answerBy": {
                                         "type": "string",
@@ -33019,8 +33139,8 @@
                                       },
                                       "urgency": {
                                         "type": "string",
-                                        "enum": ["today", "whenever"],
-                                        "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                        "enum": ["now", "today", "whenever"],
+                                        "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                       },
                                       "answerBy": {
                                         "type": "string",
@@ -33172,8 +33292,8 @@
                                       },
                                       "urgency": {
                                         "type": "string",
-                                        "enum": ["today", "whenever"],
-                                        "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                        "enum": ["now", "today", "whenever"],
+                                        "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                       },
                                       "answerBy": {
                                         "type": "string",
@@ -33724,8 +33844,8 @@
                                     },
                                     "urgency": {
                                       "type": "string",
-                                      "enum": ["today", "whenever"],
-                                      "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                      "enum": ["now", "today", "whenever"],
+                                      "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                     },
                                     "answerBy": {
                                       "type": "string",
@@ -34002,8 +34122,8 @@
                                     },
                                     "urgency": {
                                       "type": "string",
-                                      "enum": ["today", "whenever"],
-                                      "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                      "enum": ["now", "today", "whenever"],
+                                      "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                     },
                                     "answerBy": {
                                       "type": "string",
@@ -34121,8 +34241,8 @@
                                     },
                                     "urgency": {
                                       "type": "string",
-                                      "enum": ["today", "whenever"],
-                                      "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                      "enum": ["now", "today", "whenever"],
+                                      "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                     },
                                     "answerBy": {
                                       "type": "string",
@@ -34204,8 +34324,8 @@
                                     },
                                     "urgency": {
                                       "type": "string",
-                                      "enum": ["today", "whenever"],
-                                      "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                      "enum": ["now", "today", "whenever"],
+                                      "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                     },
                                     "answerBy": {
                                       "type": "string",
@@ -34357,8 +34477,8 @@
                                     },
                                     "urgency": {
                                       "type": "string",
-                                      "enum": ["today", "whenever"],
-                                      "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                      "enum": ["now", "today", "whenever"],
+                                      "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                     },
                                     "answerBy": {
                                       "type": "string",
@@ -43430,8 +43550,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -43699,8 +43819,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -43811,8 +43931,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -43888,8 +44008,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -44041,8 +44161,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -44221,6 +44341,68 @@
                             }
                           ]
                         },
+                        "subjectKey": { "type": "string", "maxLength": 200 },
+                        "resolvesWhen": {
+                          "type": "object",
+                          "properties": {
+                            "moves": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": ["moves"],
+                          "additionalProperties": false
+                        },
+                        "lapsesAt": { "type": "string", "maxLength": 40 },
+                        "onLapse": {
+                          "type": "string",
+                          "enum": ["recommended", "drop"]
+                        },
+                        "resolvedBy": {
+                          "type": "object",
+                          "properties": {
+                            "ref": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "eventId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["ref", "eventId", "at"],
+                          "additionalProperties": false
+                        },
+                        "mergedInto": {
+                          "type": "object",
+                          "properties": {
+                            "sessionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            }
+                          },
+                          "required": ["sessionId", "key"],
+                          "additionalProperties": false
+                        },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
                         "attestedAt": { "type": "string" },
@@ -44233,7 +44415,12 @@
                             "withdrawn",
                             "session_ended",
                             "not_asked",
-                            "param_supplied"
+                            "param_supplied",
+                            "lapsed",
+                            "resolved",
+                            "merged",
+                            "answered_elsewhere",
+                            "dropped"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -45812,8 +45999,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -46081,8 +46268,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -46193,8 +46380,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -46270,8 +46457,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -46423,8 +46610,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -47881,8 +48068,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -48150,8 +48337,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -48262,8 +48449,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -48339,8 +48526,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -48492,8 +48679,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -48672,6 +48859,68 @@
                             }
                           ]
                         },
+                        "subjectKey": { "type": "string", "maxLength": 200 },
+                        "resolvesWhen": {
+                          "type": "object",
+                          "properties": {
+                            "moves": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": ["moves"],
+                          "additionalProperties": false
+                        },
+                        "lapsesAt": { "type": "string", "maxLength": 40 },
+                        "onLapse": {
+                          "type": "string",
+                          "enum": ["recommended", "drop"]
+                        },
+                        "resolvedBy": {
+                          "type": "object",
+                          "properties": {
+                            "ref": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "eventId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["ref", "eventId", "at"],
+                          "additionalProperties": false
+                        },
+                        "mergedInto": {
+                          "type": "object",
+                          "properties": {
+                            "sessionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            }
+                          },
+                          "required": ["sessionId", "key"],
+                          "additionalProperties": false
+                        },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
                         "attestedAt": { "type": "string" },
@@ -48684,7 +48933,12 @@
                             "withdrawn",
                             "session_ended",
                             "not_asked",
-                            "param_supplied"
+                            "param_supplied",
+                            "lapsed",
+                            "resolved",
+                            "merged",
+                            "answered_elsewhere",
+                            "dropped"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -50263,8 +50517,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -50532,8 +50786,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -50644,8 +50898,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -50721,8 +50975,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -50874,8 +51128,8 @@
                                 },
                                 "urgency": {
                                   "type": "string",
-                                  "enum": ["today", "whenever"],
-                                  "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                                  "enum": ["now", "today", "whenever"],
+                                  "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                                 },
                                 "answerBy": {
                                   "type": "string",
@@ -51756,8 +52010,8 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"],
-                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                            "enum": ["now", "today", "whenever"],
+                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                           },
                           "answerBy": {
                             "type": "string",
@@ -52010,8 +52264,8 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"],
-                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                            "enum": ["now", "today", "whenever"],
+                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                           },
                           "answerBy": {
                             "type": "string",
@@ -52122,8 +52376,8 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"],
-                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                            "enum": ["now", "today", "whenever"],
+                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                           },
                           "answerBy": {
                             "type": "string",
@@ -52199,8 +52453,8 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"],
-                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                            "enum": ["now", "today", "whenever"],
+                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                           },
                           "answerBy": {
                             "type": "string",
@@ -52349,8 +52603,8 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"],
-                            "description": "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                            "enum": ["now", "today", "whenever"],
+                            "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
                           },
                           "answerBy": {
                             "type": "string",

@@ -56,6 +56,8 @@ import { StatusDot } from "../../(admin)/components/status-pill";
 import type { DiagnoseSection } from "../../(admin)/home/_lib/needs-you";
 import {
   goalProgress,
+  pillarsMark,
+  type PillarsMark,
   type ProjectCardLike,
 } from "../../(admin)/projects/_lib/projects-grid-model";
 import {
@@ -195,7 +197,10 @@ function ProjectsSection() {
             {row.cards.map((card) => (
               <li
                 key={card.project.id}
-                className="grid w-[300px] shrink-0 snap-start"
+                // Equal cards: the one column may shrink to the fixed width
+                // (an `auto` column grows to a long name and its needs-you
+                // mark, and the card then covers the next one).
+                className="grid w-[300px] shrink-0 snap-start grid-cols-[minmax(0,1fr)]"
               >
                 <ProjectRowCardView card={card} role={role} />
               </li>
@@ -258,11 +263,14 @@ function ProjectRowCardView({
           : undefined
       }
       description={
-        <span className="line-clamp-1">
-          {p.mainGoal
-            ? t("projects.goal", { name: p.mainGoal.name })
-            : t("projects.noGoal")}
-        </span>
+        <>
+          <span className="line-clamp-1">
+            {p.mainGoal
+              ? t("projects.goal", { name: p.mainGoal.name })
+              : t("projects.noGoal")}
+          </span>
+          <PillarsLine mark={pillarsMark(p.rootHealth)} />
+        </>
       }
       progress={
         progress
@@ -278,6 +286,40 @@ function ProjectRowCardView({
       }
       links={[]}
     />
+  );
+}
+
+/** How many dots a card draws; the count is always said in words. */
+const PILLAR_DOTS = 6;
+
+/** "2 of 3 pillars moving": one dot per pillar, filled when it moves. */
+function PillarsLine({ mark }: { mark: PillarsMark }) {
+  const t = useT(PROJECTS_HOME_CATALOGS);
+  if (mark.state === "omit") return null;
+  if (mark.state === "failed") {
+    return <span className="block">{t("projects.pillarsFailed")}</span>;
+  }
+  return (
+    <span className="flex items-center gap-1.5">
+      {mark.total <= PILLAR_DOTS && (
+        <span className="flex items-center gap-0.5" aria-hidden>
+          {Array.from({ length: mark.total }, (_, i) => (
+            <span
+              key={i}
+              className={
+                i < mark.moving
+                  ? "h-1.5 w-1.5 rounded-full bg-foreground/70"
+                  : "h-1.5 w-1.5 rounded-full ring-1 ring-inset ring-foreground/40"
+              }
+            />
+          ))}
+        </span>
+      )}
+      {t("projects.pillars", {
+        moving: mark.moving,
+        n: mark.total,
+      })}
+    </span>
   );
 }
 

@@ -368,3 +368,61 @@ describe("dispatchLifecycleTransition — the owed event is delivered once", () 
     expect(h.emitted).toHaveLength(0);
   });
 });
+
+/**
+ * ONE CHAIN ACROSS BOTH ENGINES (reactions plan R2): the move's own cause
+ * reaches the matcher on every fan-out, so the matcher counts the same depth
+ * the reactions engine counts. Before R2 a reaction's move reached the
+ * matcher with no chain, and an automation's move only through the emit
+ * context.
+ */
+describe("R2: the fan-out hands the matcher the move's own cause", () => {
+  const byReaction = {
+    reactionId: "builtin:stage-met-advances",
+    transitionId: "t0",
+    chainId: "t-root",
+    depth: 2,
+    seenAutomationIds: ["auto-a"],
+  };
+  const byAutomation = {
+    by: "automation" as const,
+    automationId: "auto-a",
+    transitionId: "run-1",
+    chainId: "run-0",
+    depth: 1,
+    seenAutomationIds: ["auto-a"],
+  };
+
+  it("a reaction's move: its cause on the transition and the back-compat update", async () => {
+    await emitLifecycleTransition({ ...T, cause: byReaction });
+    expect(h.emitted).toHaveLength(2);
+    for (const e of h.emitted) {
+      expect(e.cause).toEqual(byReaction);
+      expect(e).not.toHaveProperty("automationContext");
+    }
+  });
+
+  it("an automation's move: its cause, on a goal's or a session's fan-out too", async () => {
+    await emitLifecycleTransition({ ...G, cause: byAutomation });
+    expect(h.emitted).toHaveLength(1);
+    expect(h.emitted[0].cause).toEqual(byAutomation);
+  });
+
+  it("an outbox row owed before R2 hands over the chain its emit context stored", async () => {
+    await emitLifecycleTransition(T, {
+      automationContext: {
+        automationRunId: "run-1",
+        automationId: "auto-a",
+        chainDepth: 1,
+        rootRunId: "run-0",
+        chainAutomationIds: ["auto-a"],
+      },
+    });
+    expect(h.emitted[0].cause).toEqual(byAutomation);
+  });
+
+  it("a move nothing caused carries no chain", async () => {
+    await emitLifecycleTransition(T);
+    for (const e of h.emitted) expect(e).not.toHaveProperty("cause");
+  });
+});
