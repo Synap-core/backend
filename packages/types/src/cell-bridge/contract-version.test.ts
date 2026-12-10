@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { BLOCK_ACTION_SLUGS } from "../actions/index.js";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_LIST_PARAMS,
@@ -56,6 +57,9 @@ import {
  * selection's types, not the tables: its shape is 24's.
  * 26 adds how a frame embeds its kit layers (`kitLayerEmbedding`) and a
  * twelve-layer cap.
+ * 27 adds the block actions the host knows (`blockActions`: `answer-ask`,
+ * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
+ * `set-space-icon` needs a pod that has it.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -83,6 +87,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   24: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   25: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   26: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
+  27: "TO-RECORD",
 };
 
 describe("the frame contract's version", () => {
@@ -113,6 +118,7 @@ describe("the frame contract's version", () => {
             ...FRAME_COMMAND_BAR_MESSAGE_TYPES,
             ...COMMAND_BAR_CONTEXT_FIELDS,
           ],
+          blockActions: BLOCK_ACTION_SLUGS,
         })
       )
       .digest("hex");

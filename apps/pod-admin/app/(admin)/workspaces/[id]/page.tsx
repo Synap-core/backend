@@ -56,7 +56,7 @@ import {
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
-import { IdentityMark } from "../../../_lib/identity-mark/identity-mark";
+import { EditableIdentityMark } from "../../../_lib/identity-mark/editable-identity-mark";
 import { ProjectFilterMenu } from "../../../_lib/space-project-filter/project-filter-menu";
 import { useSpaceProjects } from "../../../_lib/space-project-filter/use-space-projects";
 import {
@@ -296,7 +296,9 @@ function WorkspaceDetailInner() {
       <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-center gap-3">
           {ws ? (
-            <IdentityMark
+            <EditableIdentityMark
+              kind="workspace"
+              workspaceId={ws.id}
               place={{
                 id: ws.id,
                 name: ws.name,

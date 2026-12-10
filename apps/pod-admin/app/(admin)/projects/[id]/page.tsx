@@ -30,6 +30,7 @@ import {
   PageShell,
 } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
+import { EditableIdentityMark } from "../../../_lib/identity-mark/editable-identity-mark";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
@@ -109,6 +110,18 @@ function ProjectPageInner() {
   return (
     <PageShell width="wide">
       <PageHeader
+        leading={
+          <EditableIdentityMark
+            kind="project"
+            workspaceId={project.workspaceId ?? null}
+            place={{
+              id: project.id,
+              name: project.name,
+              colorSlot: project.colorSlot ?? null,
+              icon: project.icon ?? null,
+            }}
+          />
+        }
         title={project.name}
         description={project.description ?? undefined}
         actions={

@@ -74,6 +74,7 @@ import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
+import { iconChangedBy } from "../../identity-mark/icon-act";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
@@ -1103,6 +1104,15 @@ export function ModuleFrame({
         if (stale.viewId) {
           void utils.views.get.invalidate({ id: stale.viewId });
           void utils.views.execute.invalidate();
+        }
+        // An icon the picker changed: what draws that place's mark reads again.
+        const icon = iconChangedBy(request, result);
+        if (icon?.kind === "workspace") {
+          void utils.workspaces.adminGet.invalidate({ id: icon.id });
+          void utils.workspaces.list.invalidate();
+        } else if (icon?.kind === "project") {
+          void utils.projects.get.invalidate({ id: icon.id });
+          void utils.projects.list.invalidate();
         }
       },
       onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
