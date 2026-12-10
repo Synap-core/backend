@@ -56,3 +56,7 @@ packages/jobs/src/workers/__tests__/fixtures/official-catalog-cp/
 # committed exactly as the generator writes them, so a refresh is one command.
 scripts/ci/check-scores.json
 scripts/ci/shard-plan.json
+
+# Taught text: a tripwire (skills-teach-pathway) reads its one-line JSON example
+# verbatim, so prettier must not expand it.
+skills/synap/multi-entity-capture.md

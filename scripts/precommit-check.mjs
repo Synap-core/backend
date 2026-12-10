@@ -53,9 +53,9 @@ const ZERO = /^0+$/;
 const blob = (sha) => git(["cat-file", "blob", sha]).toString("utf8");
 const ext = (p) => path.extname(p).slice(1);
 
-// --raw gives both blob ids: dst = the staged (index) blob, src = HEAD's (or the rename source).
+// --raw (full ids, so a blob can be compared with another ref's) gives both blob ids: dst = the staged (index) blob, src = HEAD's (or the rename source).
 function stagedEntries() {
-  const parts = git(["diff", "--cached", "--raw", "-z", "-M", "--diff-filter=ACMR"])
+  const parts = git(["diff", "--cached", "--raw", "--no-abbrev", "-z", "-M", "--diff-filter=ACMR"])
     .toString("utf8")
     .split("\0");
   const out = [];
