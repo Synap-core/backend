@@ -17,7 +17,6 @@ export const en = {
     "An admin of your company’s Synap can change what it may do without asking.",
   "agent.writes.saved": "Changed: {mode}",
   "agent.writes.failed": "Couldn’t change how its writes land",
-  "agent.writes.loadFailed": "Couldn’t load how its writes land.",
   "agent.writes.failedHint": "Nothing changed. Try again.",
   "agent.writes.whoMay":
     "Only the person who connected it, or a pod admin, can change this.",
@@ -103,18 +102,6 @@ export const en = {
   "agent.tab.activity": "Activity",
   "agent.yourAi": "Your AI",
   "agent.worksFor": "Works for",
-  "agent.more": "More for {agent}",
-  "agent.more.disconnect": "Disconnect",
-  "agent.more.remove": "Remove agent",
-  "agent.more.removeAll": "Remove all {n} agents {creator} created",
-  "agent.connectDoor": "Connect",
-  "agent.runsOn.move": "Move",
-  "agent.runsOn.moveClose": "Done",
-  "agent.runsOn.computer": "Computer",
-  "agent.details": "Details",
-  "agent.pers.defaultLine.synapAi":
-    "Used in chat unless a space or channel sets one",
-  "agent.pers.defaultLine.agent": "Used when a playbook step asks for it",
   "agent.runsOn.line.managed": "The pod’s AI service. Nothing to set up.",
   "agent.runsOn.line.computer":
     "A program on a computer. The pod can start it.",
@@ -310,8 +297,6 @@ export const fr: Catalog<typeof en> = {
   "agent.writes.saved": "Modifié\u00a0: {mode}",
   "agent.writes.failed":
     "Impossible de changer la façon dont ses écritures s’appliquent",
-  "agent.writes.loadFailed":
-    "Impossible de charger la façon dont ses écritures s’appliquent.",
   "agent.writes.failedHint": "Rien n’a changé. Réessayez.",
   "agent.writes.whoMay":
     "Seule la personne qui l’a connecté, ou un administrateur du pod, peut changer cela.",
@@ -402,19 +387,6 @@ export const fr: Catalog<typeof en> = {
   "agent.tab.activity": "Activité",
   "agent.yourAi": "Votre IA",
   "agent.worksFor": "Travaille pour",
-  "agent.more": "Plus pour {agent}",
-  "agent.more.disconnect": "Déconnecter",
-  "agent.more.remove": "Retirer l’agent",
-  "agent.more.removeAll": "Retirer les {n} agents créés par {creator}",
-  "agent.connectDoor": "Connecter",
-  "agent.runsOn.move": "Déplacer",
-  "agent.runsOn.moveClose": "Terminé",
-  "agent.runsOn.computer": "Ordinateur",
-  "agent.details": "Détails",
-  "agent.pers.defaultLine.synapAi":
-    "Utilisée dans le chat sauf si un espace ou un canal en fixe une",
-  "agent.pers.defaultLine.agent":
-    "Utilisée quand une étape de playbook la demande",
   "agent.runsOn.line.managed": "Le service d’IA du pod. Rien à configurer.",
   "agent.runsOn.line.computer":
     "Un programme sur un ordinateur. Le pod peut le démarrer.",
