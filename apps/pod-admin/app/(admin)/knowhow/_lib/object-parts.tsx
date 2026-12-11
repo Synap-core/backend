@@ -45,6 +45,7 @@ import type { Fact } from "../../../_lib/object/facts-grid";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
 import { SegmentedChoice } from "../../components/segmented-choice";
+import { StatusPill, type StatusKind } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS, knowhowT } from "./copy";
@@ -635,6 +636,13 @@ export function ReachesNow({ skillId }: { skillId: string }) {
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {rows.map((a) => {
             const name = a.name?.trim() || t("personality.unnamedAgent");
+            const mark: { kind: StatusKind; label: string } | null = a.notPushed
+              ? { kind: "unknown", label: t("mark.notPushed") }
+              : a.skipped === "too-long"
+                ? { kind: "stale", label: t("mark.tooLong") }
+                : a.skipped === "no-room"
+                  ? { kind: "stale", label: t("mark.noRoom") }
+                  : null;
             return (
               <ResourceRow
                 key={a.agentUserId}
@@ -642,21 +650,16 @@ export function ReachesNow({ skillId }: { skillId: string }) {
                   <AgentMark name={name} size="sm" ai={Boolean(a.synapAi)} />
                 }
                 primary={name}
+                // The rail is narrow: an exception takes the subline's place
+                // (it says more than "Always"), so the name is never cut.
                 secondary={
-                  a.notPushed
-                    ? undefined
-                    : a.reaches === "always"
-                      ? t("reaches.always")
-                      : t("reaches.fits")
-                }
-                status={
-                  a.notPushed
-                    ? { kind: "unknown", label: t("mark.notPushed") }
-                    : a.skipped === "too-long"
-                      ? { kind: "stale", label: t("mark.tooLong") }
-                      : a.skipped === "no-room"
-                        ? { kind: "stale", label: t("mark.noRoom") }
-                        : undefined
+                  mark ? (
+                    <StatusPill kind={mark.kind} label={mark.label} />
+                  ) : a.reaches === "always" ? (
+                    t("reaches.always")
+                  ) : (
+                    t("reaches.fits")
+                  )
                 }
                 onSelect={
                   role === "admin"
