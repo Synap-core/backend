@@ -93,17 +93,17 @@ export async function replaceKeyGrants(args: {
   const roles = new GrantRoleRepository(db);
   for (const grant of args.grants) {
     assertGrantInput(grant);
-    // A role is the caller's own, or (an admin keeping a member's key's
-    // lineage) the key owner's.
+    // A role the caller may use (a pod role, or their own), or (an admin
+    // keeping a member's key's lineage) one the key owner may use.
     if (
       grant.roleId &&
-      !(await roles.findOwned(actorId, grant.roleId)) &&
+      !(await roles.findUsable(actorId, grant.roleId)) &&
       (keyOwnerId === actorId ||
-        !(await roles.findOwned(keyOwnerId, grant.roleId)))
+        !(await roles.findUsable(keyOwnerId, grant.roleId)))
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "That role is not one of yours.",
+        message: "That role is not available to you.",
       });
     }
   }
