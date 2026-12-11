@@ -24,6 +24,7 @@ import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
+import { NotRunningReason } from "../../../_lib/object/views/session-run";
 import { reviewRowView } from "./review-row-view";
 
 /** An ask's "Review" when its door is another page. */
@@ -165,6 +166,12 @@ export function ReviewListRow({
                 : undefined
           }
         />
+        {row.notRunningAgent && (
+          // Why its agent can't start, and the session page's own fix.
+          <div className="relative z-10 mt-1.5">
+            <NotRunningReason agent={row.notRunningAgent} />
+          </div>
+        )}
       </div>
       {(view.inlineApprove ||
         (view.inlineAllow && onAllow) ||

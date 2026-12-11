@@ -2,12 +2,17 @@
 
 /**
  * BEING DONE NOW on an agent's page: the sessions it runs right now, each a
- * door to its session. ONE read, the sessions door the work pages use
- * (`focusSessions.list`, narrowed in SQL to this agent's open sessions, with
- * `nextMove: true` for each row's `holder`, THE holder read); a run is live
- * when the holder names this agent and its runner is live (`liveRunsOf`,
- * `../agent-runs.ts`). The first {@link LIVE_RUNS_CAP}, then "Show all N".
- * Nothing running: OMITTED. A failed read says so, with a retry.
+ * door to its session, then "Waiting to start (N)": the sessions handed to
+ * it that nothing runs yet (starting, or nobody runs them), each a door too.
+ * ONE read, the sessions door the work pages use (`focusSessions.list`,
+ * narrowed in SQL to this agent's open sessions, with `nextMove: true` for
+ * each row's `holder`, THE holder read); a run is live when the holder names
+ * this agent and its runner is live (`liveRunsOf`), waiting when its run
+ * line reads starting or not running (`waitingRunsOf`, `../agent-runs.ts`).
+ * The first {@link LIVE_RUNS_CAP} of each, then "Show all N". It is read
+ * again only while a run moves on its own (`runsMove`: live or starting);
+ * a hand-over or resume invalidates it. Nothing running and nothing waiting:
+ * OMITTED. A failed read says so, with a retry.
  */
 
 import { useState } from "react";
@@ -23,8 +28,8 @@ import {
 } from "../../../(admin)/components/resource-row";
 import { kindIcon } from "../kind-icon";
 import { objectPage } from "../content/markdown-model";
-import { liveRunsOf } from "../agent-runs";
-import { RunMark } from "./session-run";
+import { liveRunsOf, runsMove, waitingRunsOf } from "../agent-runs";
+import { RUN_LINE_REFETCH_MS, RunMark } from "./session-run";
 import { objectViewsT } from "./copy";
 
 /** Live runs shown before "Show all N". */
@@ -50,7 +55,12 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
       nextMove: true,
       limit: SESSIONS_READ,
     },
-    { staleTime: 15_000, retry: false }
+    {
+      staleTime: 15_000,
+      retry: false,
+      refetchInterval: (q) =>
+        q.state.data && runsMove(q.state.data) ? RUN_LINE_REFETCH_MS : false,
+    }
   );
   if (read.isLoading) return null;
   if (read.isError || !read.data) {
@@ -64,33 +74,45 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
     );
   }
   const runs = liveRunsOf(read.data, agentId);
-  if (runs.length === 0) return null;
-  const shown = all ? runs : runs.slice(0, LIVE_RUNS_CAP);
+  const waiting = waitingRunsOf(read.data, agentId);
+  if (runs.length === 0 && waiting.length === 0) return null;
+  const more =
+    runs.length > LIVE_RUNS_CAP || waiting.length > LIVE_RUNS_CAP
+      ? runs.length + waiting.length
+      : 0;
+  const shownRuns = all ? runs : runs.slice(0, LIVE_RUNS_CAP);
+  const shownWaiting = all ? waiting : waiting.slice(0, LIVE_RUNS_CAP);
   const SessionIcon = kindIcon("session");
+  const open = (sessionId: string) => {
+    const href = objectPage("session", sessionId);
+    return href ? () => router.push(href) : undefined;
+  };
   return (
     <SectionCard
       variant="flat"
-      title={t("agent.live.title")}
-      count={runs.length}
+      // Nothing running, only waiting: the section is named for what it shows.
+      title={
+        runs.length > 0 ? t("agent.live.title") : t("agent.live.waitingTitle")
+      }
+      count={runs.length > 0 ? runs.length : waiting.length}
       actions={
-        !all && runs.length > LIVE_RUNS_CAP ? (
+        !all && more > 0 ? (
           <button
             type="button"
             onClick={() => setAll(true)}
             className="rounded-sm text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            {t("agent.live.showAll", { n: runs.length })}
+            {t("agent.live.showAll", { n: more })}
           </button>
         ) : undefined
       }
     >
-      <div
-        className="-mx-2 divide-y divide-foreground/[0.05]"
-        data-live-runs=""
-      >
-        {shown.map((run) => {
-          const href = objectPage("session", run.sessionId);
-          return (
+      {shownRuns.length > 0 && (
+        <div
+          className="-mx-2 divide-y divide-foreground/[0.05]"
+          data-live-runs=""
+        >
+          {shownRuns.map((run) => (
             <ResourceRow
               key={run.sessionId}
               Icon={SessionIcon}
@@ -107,11 +129,33 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
                   )}
                 </span>
               }
-              onSelect={href ? () => router.push(href) : undefined}
+              onSelect={open(run.sessionId)}
             />
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
+      {shownWaiting.length > 0 && (
+        <div data-waiting-runs="">
+          {runs.length > 0 && (
+            <p className="mt-2 text-[12px] font-medium text-foreground/75">
+              {t("agent.live.waiting", { n: waiting.length })}
+            </p>
+          )}
+          <div className="-mx-2 divide-y divide-foreground/[0.05]">
+            {shownWaiting.map((w) => (
+              <ResourceRow
+                key={w.sessionId}
+                Icon={SessionIcon}
+                primary={w.title}
+                secondary={
+                  <RunMark tone={w.tone} label={w.label ?? t("run.starting")} />
+                }
+                onSelect={open(w.sessionId)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </SectionCard>
   );
 }

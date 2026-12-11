@@ -811,11 +811,15 @@ const GRANT_CHECKED_DEEPER: Readonly<
     chain: [
       { name: "analyze", file: "services/import-orchestrator.ts" },
       {
+        name: "fenceImportPlacement",
+        file: "services/import/item-homes.ts",
+      },
+      {
         name: "fenceImportGraphOperations",
         file: "services/capture-agent/fenced-capture-graph.ts",
       },
     ],
-    why: "a key limited to spaces files an import only when its grant allows each operation in the import's space (grantWriteDenial: entity.<kind>.create, facet.create, relation.create, entity.<kind>.update for a linked record), before any session, intake or proposal is written (finding c54ff30e)",
+    why: "a key limited to spaces files an import only when every record has a space decided at filing (its pin, its item's home, or the import's; unplaced items refused by path, decision 1ca54306) and its grant allows each operation there (grantWriteDenial: entity.<kind>.create, facet.create, relation.create, entity.<kind>.update for a linked record), before any session, intake or proposal is written (finding c54ff30e)",
   },
   "POST /designs/apply": {
     chain: [

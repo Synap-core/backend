@@ -22,6 +22,7 @@ import { ProposalStatus } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import type { GuidanceDeclaration } from "@synap-core/types/guidance";
 import type { PlaybookRunner } from "@synap/playbooks";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import type { Context } from "../../../context.js";
 import {
   registerProposalExecutor,
@@ -236,6 +237,9 @@ export function registerPlaybookExecutors(): void {
         // `playbooks.create`; read back so an approved playbook keeps them.
         runner: innerData.runner as PlaybookRunner | null | undefined,
         requires: innerData.requires as string[] | undefined,
+        // Its declared work type (0501). Re-validated by `playbooks.create`;
+        // read back so an approved playbook keeps it.
+        work: innerData.work as WorkProtocol | undefined,
       };
       // The replay must APPLY, never re-propose — see `assertApplied`.
       const created = await playbookCaller.create(
@@ -360,6 +364,7 @@ export function registerPlaybookExecutors(): void {
         "scope",
         "runner",
         "requires",
+        "work",
         "metadata",
       ] as const;
       const patch: Record<string, unknown> = { id: playbookId };

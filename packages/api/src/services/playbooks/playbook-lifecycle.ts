@@ -1041,6 +1041,10 @@ export async function promoteSessionToPlaybook(
     const slug = subject?.type?.trim();
     if (slug) subjectProfile = { profileSlug: slug };
   }
+  // The new playbook declares the work type its session was worked as
+  // (decision 6b4012f0): a promoted ad-hoc code session stays code.
+  const { readSessionWork } = await import("../agent-dispatch/work-fit.js");
+  const work = await readSessionWork(session.id);
   const owner = await ownerAndActor(db, input.userId, input.agentUserId);
   let playbook: Playbook;
   let reused = false;
@@ -1067,6 +1071,7 @@ export async function promoteSessionToPlaybook(
           status: "draft",
           subjectProfile,
           tools: declaredTools,
+          work,
           // Lineage lives in the `session → promoted_to → playbook` edge below — the
           // single source of truth — not duplicated here.
         })

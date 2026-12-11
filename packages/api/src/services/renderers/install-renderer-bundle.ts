@@ -7,17 +7,20 @@
  *   2. the pod RE-HASHES every module and cell with node crypto, and the set
  *      (`rendererSetSha256`), and refuses any declared hash that differs —
  *      the declared ones are never trusted;
- *   3. one transaction, one install at a time (an advisory lock: two
- *      installs of one slug run one after the other; a key violation that
- *      still gets through is refused CONFLICT `RENDERER_BUNDLE_INSTALL_RACED`,
- *      retry-safe, never a raw error): ONE active host-module set per pod (a second slug is
- *      refused `RENDERER_HOST_SET_TAKEN`, and the database refuses it too:
- *      `renderer_host_modules_one_set`), the modules, the cells through the
+ *   3. one transaction, one change of the pod's packs at a time (an advisory
+ *      lock, `RENDERER_PACKS_LOCK_KEY`: two installs run one after the other;
+ *      a key violation that still gets through is refused CONFLICT
+ *      `RENDERER_BUNDLE_INSTALL_RACED`, retry-safe, never a raw error): the
+ *      pack's OWN host-module set (several packs per pod, decision d69849d3:
+ *      a second slug installs beside the first and an update replaces only
+ *      its own set), the modules, the cells through the
  *      one cell door (`installCellFromDefinition`: `cell:<slug>:<key>`,
  *      mechanism `frame`, its slot, view types and the bundle's version: the
  *      catalog row's, `options.version`, never `_meta.version`), and
  *      the bundle row LAST, carrying `defaults` (never `renderer_bindings`:
- *      a binding would beat the desktop's own adapters);
+ *      a binding would beat the desktop's own adapters), then the default
+ *      pack kept (`keepDefaultPackAfterInstall`: a second pack makes the
+ *      first one the pod's default, so it draws only what is chosen for it);
  *   4. after the commit, each written cell is announced (`emitCellWritten`).
  *
  * Before any of it, the bundle's requirements are checked against this pod's
@@ -62,8 +65,8 @@
  * `renderer-bundle`: a person installs, an agent proposes). `defineCell`
  * refuses an acting agent here too.
  *
- * Honest limits (W1): a cell a newer version drops stays installed (there is
- * no uninstall yet), and the delivery gate is the control plane's, not a
+ * Honest limits (W1): a cell a newer version drops stays installed (only
+ * removing the whole pack retires its cells, `removeRendererPack`), and the delivery gate is the control plane's, not a
  * protection of the code (the licence is).
  */
 
@@ -112,21 +115,21 @@ import {
   startRendererInstallTimer,
   type RendererInstallTimer,
 } from "./install-timing.js";
+import {
+  keepDefaultPackAfterInstall,
+  RENDERER_PACKS_LOCK_KEY,
+} from "./renderer-pack-choices.js";
 
 /** Machine reasons on the refusals below (`error.data.reasonCode`). */
 export const RENDERER_BUNDLE_INVALID = "RENDERER_BUNDLE_INVALID" as const;
 export const RENDERER_BUNDLE_HASH_MISMATCH =
   "RENDERER_BUNDLE_HASH_MISMATCH" as const;
-export const RENDERER_HOST_SET_TAKEN = "RENDERER_HOST_SET_TAKEN" as const;
 export const RENDERER_BUNDLE_INSTALL_RACED =
   "RENDERER_BUNDLE_INSTALL_RACED" as const;
 export const RENDERER_BUNDLE_REQUIRES_UNMET =
   "RENDERER_BUNDLE_REQUIRES_UNMET" as const;
 export const RENDERER_BUNDLE_ROOM_NOT_SYNAP =
   "RENDERER_BUNDLE_ROOM_NOT_SYNAP" as const;
-
-/** Serialises renderer bundle installs (`pg_advisory_xact_lock`). */
-const INSTALL_LOCK_KEY = "renderer-bundles:install";
 
 /**
  * The reads a bundle's cells declare: the read ops of its
@@ -219,15 +222,12 @@ export function rendererBundleContentHash(
   return officialContentHash(RENDERER_BUNDLE_KIND, definition);
 }
 
-/** The host-module constraints a racing install can meet. */
-const HOST_MODULE_CONSTRAINTS = [
-  "renderer_host_modules_one_set",
-  "renderer_host_modules_pkey",
-] as const;
+/** The host-module constraint a racing install of the same slug can meet. */
+const HOST_MODULE_CONSTRAINTS = ["renderer_host_modules_pkey"] as const;
 
 /**
- * The database refused a host-module row (another install's rows, committed
- * while this one ran): the one-set index or the (bundle, module) key.
+ * The database refused a host-module row (another install of this slug,
+ * committed while this one ran): the (bundle, module) key.
  */
 function isHostModuleViolation(err: unknown): boolean {
   const e = findPgError(err, PG_UNIQUE_VIOLATION);
@@ -236,26 +236,6 @@ function isHostModuleViolation(err: unknown): boolean {
   const name = uniqueViolationConstraint(err) ?? "";
   const message = String((e as { message?: unknown }).message ?? "");
   return HOST_MODULE_CONSTRAINTS.some((c) => name === c || message.includes(c));
-}
-
-/** Who holds the pod's host-module set now, read after a refused write. */
-async function hostSetHolder(): Promise<string | null> {
-  const db = await getDb();
-  const [row] = await db
-    .select({ slug: rendererHostModules.bundleSlug })
-    .from(rendererHostModules)
-    .limit(1);
-  return row?.slug ?? null;
-}
-
-function hostSetTaken(slug: string, holder: string | null): TRPCError {
-  return new TRPCError({
-    code: "CONFLICT",
-    message: holder
-      ? `This pod already runs the renderer bundle "${holder}". A pod runs one host-module set: "${slug}" was not installed.`
-      : `This pod already runs another renderer bundle's host modules: "${slug}" was not installed.`,
-    cause: { reasonCode: RENDERER_HOST_SET_TAKEN, holder },
-  });
 }
 
 /**
@@ -392,19 +372,13 @@ async function installTimed(
   try {
     cells = await timer.time("writes", () =>
       db.transaction(async (tx) => {
-        // One install at a time per pod: a second install (the same slug or
-        // another) waits here, then sees the first one committed, so the same
-        // slug re-installs over it and another slug meets the refusal below.
+        // One change of the pod's packs at a time: a second install (the same
+        // slug or another) or a removal waits here, then sees the first one
+        // committed, so the same slug re-installs over it and another slug
+        // installs beside it.
         await tx.execute(
-          drizzleSql`select pg_advisory_xact_lock(hashtext(${INSTALL_LOCK_KEY}))`
+          drizzleSql`select pg_advisory_xact_lock(hashtext(${RENDERER_PACKS_LOCK_KEY}))`
         );
-        // One host set per pod: the friendly refusal (the index is the floor).
-        const [holder] = await tx
-          .select({ slug: rendererHostModules.bundleSlug })
-          .from(rendererHostModules)
-          .where(ne(rendererHostModules.bundleSlug, slug))
-          .limit(1);
-        if (holder) throw hostSetTaken(slug, holder.slug);
 
         const [before] = await tx
           .select({ version: rendererBundles.version })
@@ -537,17 +511,16 @@ async function installTimed(
               updatedAt: new Date(),
             },
           });
+        // A second pack never takes over what the first one drew.
+        await keepDefaultPackAfterInstall(tx, slug);
         return written;
       })
     );
   } catch (err) {
-    // Another install's host modules committed while this one ran (the lock
-    // above serialises installs, this is the floor under it): another slug's
-    // set is the usual refusal; this same slug's is a race, and retrying is
-    // safe (nothing of this attempt was written).
+    // Another install of this slug committed its host modules while this one
+    // ran (the lock above serialises installs, this is the floor under it):
+    // a race, and retrying is safe (nothing of this attempt was written).
     if (isHostModuleViolation(err)) {
-      const holder = await hostSetHolder().catch(() => null);
-      if (holder && holder !== slug) throw hostSetTaken(slug, holder);
       throw new TRPCError({
         code: "CONFLICT",
         message: `Another install of the renderer bundle "${slug}" ran at the same moment. Nothing of this one was written: retry it.`,

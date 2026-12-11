@@ -61,7 +61,6 @@ import {
 } from "@synap/database/schema";
 import {
   passedOverLine,
-  sessionWorkProtocol,
   type RunOn,
   type RunnerPassedOver,
 } from "@synap-core/types/agents";
@@ -77,6 +76,7 @@ import {
 import { requiresOf } from "./requires-of.js";
 import { createLogger } from "@synap-core/core";
 import { requiresOnComputer, resolveRunner } from "../agent-dispatch/runner.js";
+import { readSessionWork } from "../agent-dispatch/work-fit.js";
 
 const logger = createLogger({ module: "playbooks/stage-runner" });
 
@@ -516,8 +516,6 @@ async function enterStageUnsafe(p: {
       status: true,
       playbookId: true,
       metadata: true,
-      expectedOutputs: true,
-      stages: true,
     },
     where: eq(focusSessions.id, p.sessionId),
   });
@@ -622,8 +620,9 @@ async function enterStageUnsafe(p: {
       runner,
       requires,
       synapAiAllowed: true,
-      // Only an agent that takes this session's kind of work is picked.
-      work: sessionWorkProtocol(session),
+      // Only an agent that takes this session's kind of work (what its
+      // playbook declares) is picked.
+      work: await readSessionWork(session.id),
     });
     passedOver = resolved.passedOver;
     const chosen = resolved.chosen;

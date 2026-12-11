@@ -97,6 +97,8 @@
     "relations.exposeToAnchor",
     "relations.grantAnchorMembership",
     "relations.update",
+    "renderers.removePack",
+    "renderers.setChoices",
     "roles.create",
     "roles.delete",
     "roles.update",

@@ -68,11 +68,16 @@ export async function recordImportIntake(input: {
   workspaceId: string | null;
   sessionId: string | null;
   source: string;
-  /** `sourceDocumentId`: a replay of a stored item — staging reuses that row. */
+  /**
+   * `sourceDocumentId`: a replay of a stored item — staging reuses that row.
+   * `workspaceId`: the item's own home; its source is staged there, not in
+   * the run's space (`withStagingHomes`).
+   */
   items: ReadonlyArray<{
     path: string;
     content: string;
     sourceDocumentId?: string;
+    workspaceId?: string;
   }>;
   /** Manifest facts beyond the sources (guidelines, engine, model, …). */
   run: Omit<RunManifestPatch, "sourceDocumentIds">;
@@ -94,7 +99,7 @@ export async function recordImportIntake(input: {
           const staged = await stageIntakeSource({
             database: input.database,
             userId: input.userId,
-            workspaceId: input.workspaceId,
+            workspaceId: item.workspaceId ?? input.workspaceId,
             sessionId: input.sessionId,
             door: "import",
             kind: "import_item",

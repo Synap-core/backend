@@ -6,10 +6,12 @@
  *
  * A model, not a widget: the kit (shadcn, every generated app) and the
  * browser (spatial-ui) each render it, so no surface forks the rule. Pure:
- * no import, no I/O, no clock (`now` is a parameter). The kit vendors this
- * file byte-identical until the published package replaces it, which is why
- * it imports nothing, not even from this package.
+ * no I/O, no clock (`now` is a parameter). Its one import is the runner live
+ * window, from the runner-state leaf (itself import-free at run time), so the
+ * room and the pod read ONE number: a copy of this file carries that leaf
+ * with it.
  */
+import { RUNNER_LIVE_WINDOW_SECONDS } from "../units/runner-state.js";
 
 /** A slot as the pod ships it on focus_sessions.expectedOutputs (only the fields the room reads). */
 export interface RoomSlot {
@@ -277,8 +279,8 @@ export type AgentLine =
   /** The read did not say (never folded into 'nobody'). */
   | { state: "unknown" };
 
-/** A runner counts live within this long of its `lastSeenAt`. */
-export const ROOM_RUNNER_LIVE_MS = 150_000;
+/** A runner counts live within this long of its `lastSeenAt`: THE window, in ms. */
+export const ROOM_RUNNER_LIVE_MS = RUNNER_LIVE_WINDOW_SECONDS * 1000;
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null =>
