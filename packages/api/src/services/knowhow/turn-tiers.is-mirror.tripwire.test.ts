@@ -36,6 +36,7 @@ import {
   placeTurnSkills,
   type TurnSkillRow,
 } from "./turn-tiers.js";
+import { TURN_SKILLS_READ } from "./agent-reach.js";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const MIRROR_SRC = readFileSync(join(HERE, "turn-tiers.ts"), "utf8");
@@ -259,6 +260,8 @@ describe("2. the mirror's own source holds each pinned rule", () => {
       CATALOG_FLOOR: 1_000,
     });
     expect(PERSONALITY_MAX_SKILLS).toBe(20);
+    // The read the reach makes is the one the IS makes.
+    expect(TURN_SKILLS_READ).toEqual({ status: "active", approved: true });
   });
 });
 

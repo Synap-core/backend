@@ -52,6 +52,12 @@ import {
   type TurnTier,
 } from "./turn-tiers.js";
 
+/**
+ * What the IS asks the turn's skills read for (`fetchApprovedSkills`), pinned
+ * by `turn-tiers.is-mirror.tripwire.test.ts`. A READ filter, never a write.
+ */
+export const TURN_SKILLS_READ = { status: "active", approved: true } as const;
+
 /** Where a skill or rule comes from. */
 export type ReachFrom =
   | { kind: "pod" }
@@ -311,8 +317,7 @@ async function readTurnInputs(
     return (await hubSkills.createCaller(ctx as never).getSkills({
       userId: personUserId,
       ...(workspaceId ? { workspaceId } : {}),
-      status: "active",
-      approved: true,
+      ...TURN_SKILLS_READ,
     })) as unknown as ReachRow[];
   })();
 
