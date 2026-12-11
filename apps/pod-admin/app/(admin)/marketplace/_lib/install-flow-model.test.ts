@@ -7,14 +7,21 @@ import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
 import { en, fr } from "./install-copy";
 import {
+  connectPlanOf,
+  firstRunArgs,
   firstSessionOf,
   installSteps,
   nextStep,
   readyNextOf,
   reviewHeadline,
   reviewLines,
+  setupNeedFromPreview,
   setupNeedOf,
+  tryAnswerOf,
   updateSteps,
+  wayLines,
+  wayName,
+  type ConnectWay,
   type FlowFacts,
 } from "./install-flow-model";
 import type { MarketPreflight, PreflightReport } from "./types";
@@ -381,5 +388,149 @@ describe("firstSessionOf", () => {
   it("is null when none is declared", () => {
     expect(firstSessionOf({ meta: { start: {} } })).toBeNull();
     expect(firstSessionOf(null)).toBeNull();
+  });
+});
+
+const APP_WAY: ConnectWay = {
+  key: "synap_app",
+  label: "Synap's GitHub App",
+  kind: "provider",
+  provider: "github",
+  acts: "bot",
+  gives: ["events"],
+  podWide: false,
+  verbs: ["github_pr_get"],
+};
+const TOKEN_WAY: ConnectWay = {
+  key: "token",
+  label: null,
+  kind: "vault",
+  provider: null,
+  acts: "person",
+  gives: [],
+  podWide: false,
+  verbs: [],
+};
+
+describe("connect first, install last (S2)", () => {
+  it("puts Connect before Review, after a setup the preview names", () => {
+    expect(nextStep("what", "optional", { connect: true })).toBe("connect");
+    expect(nextStep("connect", "optional", { connect: true })).toBe("review");
+    expect(nextStep("what", "optional", { setup: true, connect: true })).toBe(
+      "setup"
+    );
+    expect(nextStep("setup", "optional", { setup: true, connect: true })).toBe(
+      "connect"
+    );
+    expect(nextStep("where", "required", { connect: true })).toBe("connect");
+    const steps = installSteps(
+      t,
+      facts({
+        at: "review",
+        connect: true,
+        connectAnswer: "Synap's GitHub App",
+      })
+    );
+    expect(steps.map((s) => [s.key, s.state])).toEqual([
+      ["what", "done"],
+      ["where", "done"],
+      ["connect", "done"],
+      ["review", "current"],
+      ["ready", "upcoming"],
+    ]);
+    expect(steps[2]!.answer).toBe("Synap's GitHub App");
+  });
+
+  it("a tool with no account has no Connect step", () => {
+    expect(installSteps(t, facts({})).map((s) => s.key)).not.toContain(
+      "connect"
+    );
+  });
+
+  it("offers the recommended way that signs in to a service, the rest behind a disclosure", () => {
+    const plan = connectPlanOf({
+      ways: [TOKEN_WAY, APP_WAY],
+      recommended: "token",
+      connected: false,
+      connectedWay: null,
+    });
+    expect(plan?.way.key).toBe("synap_app");
+    expect(plan?.others.map((w) => w.key)).toEqual(["token"]);
+    expect(
+      connectPlanOf({
+        ways: [TOKEN_WAY],
+        recommended: "token",
+        connected: false,
+        connectedWay: null,
+      })
+    ).toBeNull();
+    expect(connectPlanOf(null)).toBeNull();
+  });
+
+  it("says each way as what it means for the person", () => {
+    expect(wayName(t, APP_WAY, "GitHub")).toBe("Synap's GitHub App");
+    expect(wayName(t, TOKEN_WAY, "GitHub")).toBe("A key");
+    expect(wayLines(t, APP_WAY, "GitHub")).toEqual([
+      "Acts as GitHub's app, not as you.",
+      "Also tells your pod when something happens there.",
+    ]);
+    expect(wayLines(t, TOKEN_WAY, "GitHub")).toEqual([
+      "Acts as you on GitHub.",
+    ]);
+  });
+
+  it("reads the preview's setup need as a step before anything is tried", () => {
+    expect(
+      setupNeedFromPreview([
+        { need: "not_offered", provider: "github", who: "admin" },
+      ])
+    ).toEqual({ kind: "connection", provider: "github" });
+    expect(setupNeedFromPreview([])).toBeNull();
+  });
+});
+
+describe("Try it (S2)", () => {
+  it("builds the first run's arguments from its fixed ones and what the person typed", () => {
+    const run = {
+      verb: "github_pr_list",
+      params: { state: "open" },
+      ask: [{ name: "owner" }, { name: "repo" }],
+    };
+    expect(firstRunArgs(run, { owner: " Synap-core " })).toEqual({
+      args: { state: "open", owner: "Synap-core" },
+      missing: ["repo"],
+    });
+  });
+
+  it("says what it read: a count and the first rows, named", () => {
+    const a = tryAnswerOf({
+      kind: "run",
+      result: {
+        count: 7,
+        pullRequests: Array.from({ length: 7 }, (_, i) => ({
+          number: i + 1,
+          title: `PR ${i + 1}`,
+        })),
+      },
+    });
+    expect(a).toEqual({
+      kind: "ran",
+      count: 7,
+      items: ["#1 PR 1", "#2 PR 2", "#3 PR 3", "#4 PR 4", "#5 PR 5"],
+      raw: null,
+    });
+  });
+
+  it("an answer with no list is shown as it came; a proposal and a refusal are their own", () => {
+    const raw = tryAnswerOf({ kind: "run", result: { tag: "v1.2" } });
+    expect(raw.kind === "ran" && raw.raw).toContain('"tag": "v1.2"');
+    expect(tryAnswerOf({ kind: "proposed", proposalId: "p1" })).toEqual({
+      kind: "proposed",
+      proposalId: "p1",
+    });
+    expect(tryAnswerOf({ kind: "deny", reason: "Not allowed." })).toEqual({
+      kind: "refused",
+      message: "Not allowed.",
+    });
   });
 });
