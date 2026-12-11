@@ -33705,6 +33705,15 @@ export interface ReachItem {
 	 * as a skill to load instead of pushing its words.
 	 */
 	draft?: true;
+	/**
+	 * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
+	 * lineage.ts`) is turned off (not approved, or not active), so the know-how
+	 * the rule leans on reaches no agent. The rule's own words still reach as
+	 * `reaches` says: the IS pushes the rule row whatever its fact skill's state.
+	 */
+	blockedBy?: "skill-off";
+	/** Rules only, with `blockedBy`: the fact skill that is off. */
+	factSkillId?: string;
 	/** The turn tier (agents the pod runs only). */
 	tier?: TurnTier;
 	/** The agent types it is scoped to; null = every agent. */
@@ -33758,8 +33767,11 @@ export interface ReachesNow {
 	/** Each agent it reaches now, read in that space (or none). */
 	agents: Array<{
 		agentUserId: string;
+		/** A rule whose fact skill is off (see `ReachItem.blockedBy`). */
+		blockedBy?: "skill-off";
 		delivery: ReachDelivery;
 		demoted?: true;
+		factSkillId?: string;
 		name: string | null;
 		reaches: "always" | "when-it-fits";
 		skipped?: "no-room" | "too-long";
