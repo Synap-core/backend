@@ -10,8 +10,8 @@
  *                   Remove (a confirmation first: what it drew goes back to
  *                   the default pack)
  *   Who draws what  each content type another pack can draw, by group (a
- *                   heading only over a group of several: one Select's own
- *                   label names its group), with
+ *                   Select's label is not drawn when it only repeats its
+ *                   group's heading, "Documents" under "Documents"), with
  *                   a choice of pack ("Default pack (…)" or one that
  *                   declares it); Save sends only what changed
  *                   (`renderers.setChoices`). Save is filled only while a
@@ -318,17 +318,21 @@ function Ready({
           </div>
           {view.groups.map(({ group, rows }) => (
             <div key={group} className="flex flex-col gap-2">
-              {/* A group of one: the Select's own label names it; a heading
-                  above would say the same twice. */}
-              {rows.length > 1 && (
-                <p className="text-[12px] font-medium text-foreground/70">
-                  {tt(GROUP_KEYS[group])}
-                </p>
-              )}
+              <p className="text-[12px] font-medium text-foreground/70">
+                {tt(GROUP_KEYS[group])}
+              </p>
               {rows.map((row) => (
                 <Select
                   key={row.type}
-                  label={typeLabel(row.type)}
+                  // The heading carries the structure: a label that only
+                  // repeats it ("Documents" under "Documents") is dropped
+                  // from view and kept for a screen reader.
+                  label={
+                    typeLabel(row.type) === tt(GROUP_KEYS[group])
+                      ? undefined
+                      : typeLabel(row.type)
+                  }
+                  aria-label={typeLabel(row.type)}
                   size="sm"
                   radius="md"
                   variant="bordered"

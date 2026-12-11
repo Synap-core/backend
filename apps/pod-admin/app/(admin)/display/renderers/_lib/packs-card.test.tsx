@@ -5,7 +5,7 @@
  * while a choice waits, and a refused act as an ErrorNote. Words a person
  * reads: a pack's version is the day it was installed (the hash only on
  * demand), a view type is named ("Table views", never `views.table`), and a
- * group of one Select has no heading repeating that Select's label.
+ * Select's label is not drawn when it only repeats its group's heading.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -106,32 +106,31 @@ describe("PacksBody", () => {
     expect(out).not.toContain("views.table");
   });
 
-  it("a group of one Select has no heading repeating its label; a group of several keeps it", () => {
-    const one = render(ready());
-    expect(one).not.toMatch(/>Views</);
-    const several = render(
+  it("a Select's label is not drawn when it only repeats its group's heading", () => {
+    const out = render(
       ready({
         view: {
           ...VIEW,
           groups: [
             {
-              group: "views",
+              group: "documents",
               rows: [
-                {
-                  type: "views.table",
-                  chosen: "acme-pack",
-                  options: ["acme-pack"],
-                },
-                { type: "views.map", chosen: null, options: ["acme-pack"] },
+                { type: "document", chosen: null, options: ["acme-pack"] },
               ],
             },
+            ...VIEW.groups,
           ],
         },
       })
     );
-    expect(several).toMatch(/>Views</);
-    expect(several).toContain("Table views");
-    expect(several).toContain("Map views");
+    // The headings stay: they carry the structure.
+    expect(out).toMatch(/>Documents</);
+    expect(out).toMatch(/>Views</);
+    // "Documents" under "Documents": drawn once, the Select keeps an aria-label.
+    expect(out.match(/>Documents</g)).toHaveLength(1);
+    expect(out).toContain('aria-label="Documents"');
+    // "Table views" under "Views" says more: it stays labelled.
+    expect(out).toMatch(/>Table views</);
   });
 
   it("at rest Save is not filled; a waiting choice fills it", () => {
