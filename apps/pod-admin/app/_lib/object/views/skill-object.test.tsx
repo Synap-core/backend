@@ -373,14 +373,13 @@ describe("the request on the rule's page, said once", () => {
 });
 
 describe("Know-how's parts on a rule's page (founder, 10–11 Dec 2026)", () => {
-  it("says which of today's forms the rule is, after its words", () => {
+  it("draws a plain-words rule as its words alone: nothing joined, nothing run, no Tool history line", () => {
     const out = text(render());
     expect(out).toContain("LIVE-BODY");
-    expect(out).toContain("Written in plain words");
-    // Its words come first, the form line after them.
-    expect(out.indexOf("LIVE-BODY")).toBeLessThan(
-      out.indexOf("Written in plain words")
-    );
+    expect(out).not.toContain("Agents know");
+    expect(out).not.toContain("Runs");
+    // A Tool's "why there is no history" never shows on a Know-how page.
+    expect(out).not.toContain("no history to show");
   });
 
   it("offers an admin the door to make the pod stop it (Exceptions)", () => {

@@ -134,9 +134,14 @@ function SkillsInner() {
         rowCount={shown.length}
         emptyMessage={
           none ? (
+            // A member cannot write one here: EXPLAIN, with no action.
             <KnowhowEmpty
               title={t("skills.empty")}
-              hint={t("skills.empty.hint")}
+              hint={
+                role === "admin"
+                  ? t("skills.empty.hint")
+                  : t("skills.empty.member")
+              }
               action={
                 role === "admin" ? <KnowhowNewButton only="skill" /> : undefined
               }

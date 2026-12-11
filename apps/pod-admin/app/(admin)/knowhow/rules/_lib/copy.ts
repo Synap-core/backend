@@ -7,14 +7,15 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   description:
-    "Always or never, every time: every agent is held to them in their scope. For the pod itself to stop something, use an exception.",
+    "Always or never, every time: every agent is held to them wherever they apply.",
+  exceptionDoor: "When the pod itself must stop it: Exceptions",
   "filter.where": "Where",
-  "filter.anywhere": "Anywhere",
+  "filter.anywhere": "All",
   "list.title": "Every rule",
   "list.failed": "Couldn’t load the rules.",
   "list.emptyTitle": "No rules yet",
   "list.empty":
-    "A rule is an always or a never every agent is held to in its scope.",
+    "A rule is an always or a never every agent is held to wherever it applies.",
   "list.none": "No rule matches “{query}”.",
   "list.noneHere": "No rule applies here.",
   "list.partial":
@@ -23,19 +24,19 @@ export const en = {
   "automation.many": "{count} automations",
   "automation.failed": "Couldn’t read which rules came with an automation.",
   search: "Search rules",
-  retry: "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   description:
-    "Toujours ou jamais, à chaque fois : chaque agent y est tenu dans leur portée. Pour que le pod lui-même arrête quelque chose, utilisez une exception.",
+    "Toujours ou jamais, à chaque fois : chaque agent y est tenu là où elles s’appliquent.",
+  exceptionDoor: "Quand le pod lui-même doit l’arrêter : Exceptions",
   "filter.where": "Où",
-  "filter.anywhere": "Partout",
+  "filter.anywhere": "Tous",
   "list.title": "Toutes les règles",
   "list.failed": "Impossible de charger les règles.",
   "list.emptyTitle": "Aucune règle pour l’instant",
   "list.empty":
-    "Une règle est un toujours ou un jamais auquel chaque agent est tenu dans sa portée.",
+    "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
   "list.none": "Aucune règle ne correspond à « {query} ».",
   "list.noneHere": "Aucune règle ne s’applique ici.",
   "list.partial":
@@ -45,5 +46,4 @@ export const fr: Catalog<typeof en> = {
   "automation.failed":
     "Impossible de lire quelles règles viennent avec une automatisation.",
   search: "Rechercher des règles",
-  retry: "Réessayer",
 };

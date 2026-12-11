@@ -31,6 +31,8 @@ export const en = {
   "skills.search": "Search skills",
   "skills.empty": "No skills yet",
   "skills.empty.hint": "Write down one thing you explain to every agent.",
+  "skills.empty.member":
+    "Know-how an agent loads when the work calls for it appears here once it is written.",
   "skills.write": "Write a skill",
   "skills.none": "No skill matches “{query}”.",
   "skills.noneHere": "No skill applies here.",
@@ -41,7 +43,7 @@ export const en = {
   "rules.failed": "Couldn’t load the rules.",
   "rules.empty": "No rules yet",
   "rules.empty.hint":
-    "A rule is an always or a never every agent is held to in its scope.",
+    "A rule is an always or a never every agent is held to wherever it applies.",
   "rules.write": "Write a rule",
   "personalities.description":
     "Ways of working any agent can take on. Never a change of access.",
@@ -49,7 +51,7 @@ export const en = {
     "No personalities yet. A personality is a way of working any agent can take on.",
   "personalities.failed": "Couldn’t load the personalities.",
   "filter.where": "Where",
-  "filter.anywhere": "Anywhere",
+  "filter.anywhere": "All",
   "where.everywhere": "Everywhere",
   "where.onlyYou": "Only you",
   "where.space": "A space",
@@ -62,6 +64,9 @@ export const en = {
   retry: "Try again",
   // A skill's page (the parts Know-how adds to `SkillObject`)
   "object.words": "Its words",
+  "noun.skill": "Skill",
+  "loading.skill": "Loading skill…",
+  "loading.rule": "Loading rule…",
   "id.loadsBy": "Loads by",
   "fact.where": "Where",
   "fact.reaches": "Reaches an agent",
@@ -76,8 +81,6 @@ export const en = {
   "rule.runs": "Runs",
   "rule.automationGone": "An automation that was removed",
   "rule.automationFailed": "Couldn’t read this automation.",
-  "rule.form.prose": "Written in plain words",
-  "rule.form.loop": "Written by an agent, with what it runs",
   "rule.failed": "Couldn’t read what this rule joins and runs.",
   "rule.draftWhy":
     "A draft cannot run: it stays words until its holes are filled.",
@@ -150,6 +153,8 @@ export const fr: Catalog<typeof en> = {
   "skills.search": "Rechercher des compétences",
   "skills.empty": "Aucune compétence pour l’instant",
   "skills.empty.hint": "Notez une chose que vous expliquez à chaque agent.",
+  "skills.empty.member":
+    "Le savoir-faire qu’un agent charge quand le travail le demande apparaîtra ici une fois écrit.",
   "skills.write": "Écrire une compétence",
   "skills.none": "Aucune compétence ne correspond à « {query} ».",
   "skills.noneHere": "Aucune compétence ne s’applique ici.",
@@ -160,7 +165,7 @@ export const fr: Catalog<typeof en> = {
   "rules.failed": "Impossible de charger les règles.",
   "rules.empty": "Aucune règle pour l’instant",
   "rules.empty.hint":
-    "Une règle est un toujours ou un jamais auquel chaque agent est tenu dans sa portée.",
+    "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
   "rules.write": "Écrire une règle",
   "personalities.description":
     "Des façons de travailler que tout agent peut adopter. Jamais un changement d’accès.",
@@ -168,7 +173,7 @@ export const fr: Catalog<typeof en> = {
     "Aucune personnalité pour l’instant. Une personnalité est une façon de travailler que tout agent peut adopter.",
   "personalities.failed": "Impossible de charger les personnalités.",
   "filter.where": "Où",
-  "filter.anywhere": "Partout ou non",
+  "filter.anywhere": "Tous",
   "where.everywhere": "Partout",
   "where.onlyYou": "Vous seul",
   "where.space": "Un espace",
@@ -180,6 +185,9 @@ export const fr: Catalog<typeof en> = {
   "mark.skillOff": "Sa compétence est désactivée",
   retry: "Réessayer",
   "object.words": "Ses mots",
+  "noun.skill": "Compétence",
+  "loading.skill": "Chargement de la compétence…",
+  "loading.rule": "Chargement de la règle…",
   "id.loadsBy": "Chargée par",
   "fact.where": "Où",
   "fact.reaches": "Atteint un agent",
@@ -194,8 +202,6 @@ export const fr: Catalog<typeof en> = {
   "rule.runs": "Lance",
   "rule.automationGone": "Une automatisation supprimée",
   "rule.automationFailed": "Impossible de lire cette automatisation.",
-  "rule.form.prose": "Écrite en mots simples",
-  "rule.form.loop": "Écrite par un agent, avec ce qu’elle lance",
   "rule.failed": "Impossible de lire ce que cette règle rejoint et lance.",
   "rule.draftWhy":
     "Un brouillon ne peut pas s’exécuter : il reste des mots tant que ses trous ne sont pas comblés.",

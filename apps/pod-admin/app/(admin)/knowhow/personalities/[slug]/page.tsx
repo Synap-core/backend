@@ -26,9 +26,10 @@ import { openIn } from "../../../../../lib/open-in";
 import { trpc } from "../../../../../lib/trpc";
 import { ContentBody } from "../../../../_lib/object/content/content-block";
 import { prepareContent } from "../../../../_lib/object/content/markdown-model";
-import type { Fact } from "../../../../_lib/object/facts-grid";
+import { FactsGrid, type Fact } from "../../../../_lib/object/facts-grid";
 import { loadFailure } from "../../../../_lib/object/load-failure";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
+import { ResourceRowError } from "../../../components/resource-row";
 import { useAllSkills } from "../../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS } from "../../_lib/copy";
 import {
@@ -65,6 +66,16 @@ export default function PersonalityPage() {
     staleTime: 60_000,
     retry: false,
   });
+  // A document or a record it reads first, named by the pod's one resolver
+  // (user-floored): its door says where it goes.
+  const refs = (query.data?.contextRefs ?? []).filter(
+    (r) => r.kind !== "space"
+  );
+  const resolved = trpc.useQueries((q) =>
+    refs.map((r) =>
+      q.diagnose.resolveOpen({ id: r.id }, { staleTime: 60_000, retry: false })
+    )
+  );
 
   if (query.isLoading) return FRAME.loading(t("personality.loading"));
   const p = query.data;
@@ -98,6 +109,12 @@ export default function PersonalityPage() {
     ));
   const spaceName = (id: string) =>
     (spaces.data ?? []).find((s) => s.id === id)?.name;
+  const refName = new Map(
+    refs.flatMap((r, i) => {
+      const name = resolved[i]?.data?.displayName?.trim();
+      return name ? [[r.id, name] as const] : [];
+    })
+  );
   const context = p.contextRefs.map((ref) =>
     ref.kind === "space" ? (
       <Link
@@ -119,9 +136,10 @@ export default function PersonalityPage() {
         }
         className={DOOR}
       >
-        {ref.kind === "document"
-          ? t("personality.context.document")
-          : t("personality.context.entity")}
+        {refName.get(ref.id) ??
+          (ref.kind === "document"
+            ? t("personality.context.document")
+            : t("personality.context.entity"))}
       </a>
     )
   );
@@ -185,8 +203,8 @@ export default function PersonalityPage() {
       summary: p.description ?? undefined,
       breadcrumb: FRAME.breadcrumb?.(p.name),
     },
-    facts,
-    factColumns: 2,
+    // Its words lead, then what it carries (the approved order): the facts
+    // are drawn in the body, after the words, not above them.
     children: (
       <div className="flex flex-col gap-5">
         <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/80">
@@ -214,6 +232,14 @@ export default function PersonalityPage() {
             </p>
           )}
         </section>
+        {skills.isError && (
+          // A failed read is never "carries nothing".
+          <ResourceRowError
+            message={t("skills.failed")}
+            onRetry={skills.refetch}
+          />
+        )}
+        <FactsGrid facts={facts} columns={2} />
         {parts && parts.unknown.length > 0 && (
           <p className="text-[12px] text-foreground/65">
             {t("personality.unknown", { n: parts.unknown.length })}

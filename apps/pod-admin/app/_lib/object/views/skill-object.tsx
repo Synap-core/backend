@@ -75,7 +75,20 @@ import {
 
 const NO_VERBS = actionLabelFor([]);
 
-export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
+export function SkillObject({
+  id,
+  frame,
+  knowhow: knownAs,
+}: {
+  id: string;
+  frame: ObjectFrame;
+  /**
+   * What the console route already knows it opens (Know-how's Skills or
+   * Rules), so loading and a failed read say "skill" or "rule", never
+   * "tool". The loaded row still decides the page (`skillObjectKind`).
+   */
+  knowhow?: "skill" | "rule";
+}) {
   const t = useT(TOOLS_CATALOGS);
   const k = useT(KNOWHOW_CATALOGS);
   const utils = trpc.useUtils();
@@ -125,14 +138,28 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   );
   useReauthOnUnauthorized(query.error, setApproved.error);
 
-  if (query.isLoading) return frame.loading(t("loading"));
+  // The noun of a page not loaded yet: Know-how's, else Tools'.
+  const pendingNoun =
+    knownAs === "rule"
+      ? resolveObjectNoun("rule")
+      : knownAs === "skill"
+        ? k("noun.skill")
+        : "Tool";
+  if (query.isLoading)
+    return frame.loading(
+      knownAs === "rule"
+        ? k("loading.rule")
+        : knownAs === "skill"
+          ? k("loading.skill")
+          : t("loading")
+    );
   const skill = query.data?.skill;
-  const fail = loadFailure(query.error, "Tool");
+  const fail = loadFailure(query.error, pendingNoun);
   if (fail || !skill) {
     return frame.failure({
       kind: "skill",
       id,
-      failure: fail ?? couldNotLoad("Tool"),
+      failure: fail ?? couldNotLoad(pendingNoun),
     });
   }
 
@@ -199,9 +226,24 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           ...(objectKind === "rule"
             ? { profile: { uiHints: { icon: "ListChecks" } } }
             : {}),
+          // The registry's `skill` noun is the umbrella "Tool": a Know-how
+          // skill says Skill, as its list does; a rule, the rule noun.
+          ...(knowhow
+            ? {
+                noun:
+                  knowhow === "skill"
+                    ? k("noun.skill")
+                    : resolveObjectNoun("rule"),
+              }
+            : {}),
           title: skill.name,
           summary: skill.description?.trim() || undefined,
-          status: approvedStatus(skill),
+          // Know-how marks the exception only: Off, never On.
+          status: knowhow
+            ? skill.approved
+              ? null
+              : approvedStatus(skill)
+            : approvedStatus(skill),
           breadcrumb: frame.breadcrumb?.(skill.name),
           primaryAction,
         },
@@ -232,9 +274,12 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             {instruction ? (
               <>
                 {instructionsSection}
-                <p className="text-[12.5px] text-foreground/65">
-                  {t("skill.silence")}
-                </p>
+                {/* Why a Tool has no history; a Know-how page draws none. */}
+                {!knowhow && (
+                  <p className="text-[12.5px] text-foreground/65">
+                    {t("skill.silence")}
+                  </p>
+                )}
                 {knowhow === "rule" && <RuleBody skill={skill} />}
               </>
             ) : (

@@ -14,9 +14,10 @@
  * A RULE: where it applies and its review date; then the skill it joins (a
  * door, marked Off when that skill is off) and the automations it runs
  * (doors to Engine), read from the pod's edges (`skills.getRule`: the
- * `documents` and `activates` links), and which of today's two forms it is:
- * plain words (a prose rule, its words are its body) or written by an agent
- * with what it runs (the rule loop). A Must strength and "Reaches now" come
+ * `documents` and `activates` links). Both of today's forms draw here: a
+ * plain-words rule (prose: its words are its body, nothing linked) shows its
+ * words alone; an agent-written one (the rule loop) adds what it joins and
+ * runs, and why a draft cannot run. A Must strength and "Reaches now" come
  * later (phase 2): nothing about them is drawn.
  *
  * Doors follow the viewer (`useConsoleRole`; `member` outside the console):
@@ -52,7 +53,7 @@ import {
   type KnowhowSkillSource,
   type KnowhowSpaceLike,
 } from "./knowhow-model";
-import { PersonalityIcon, RuleLine, SkillIcon } from "./knowhow-parts";
+import { PersonalityLine, RuleLine, SkillIcon } from "./knowhow-parts";
 import { rulesOf } from "../rules/_lib/rules-model";
 
 /** The skill fields a Know-how page reads (`skills.get`'s row, structural). */
@@ -182,7 +183,6 @@ export function SkillRail({
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const role = useConsoleRole();
-  const router = useRouter();
   const skills = useAllSkills();
   const personalities = trpc.personalities.list.useQuery(undefined, {
     staleTime: 30_000,
@@ -244,17 +244,11 @@ export function SkillRail({
       <RailSection key="personalities" title={t("skill.personalities")}>
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {loading.map((p) => (
-            <ResourceRow
+            <PersonalityLine
               key={p.id}
-              Icon={PersonalityIcon}
-              primary={p.name}
-              secondary={p.description ?? undefined}
+              personality={p}
               // A personality's page is an admin page: a member reads it here.
-              onSelect={
-                role === "admin"
-                  ? () => router.push(personalityHref(p.slug))
-                  : undefined
-              }
+              href={role === "admin" ? personalityHref(p.slug) : null}
             />
           ))}
         </div>
@@ -347,13 +341,6 @@ export function RuleBody({
 
   return (
     <div className="flex flex-col gap-4">
-      {(rule.data || wordsOnly) && (
-        <p className="text-[12.5px] text-foreground/65">
-          {wordsOnly || rule.data?.rule.form === "prose"
-            ? t("rule.form.prose")
-            : t("rule.form.loop")}
-        </p>
-      )}
       {facts.draft && (
         <p className="text-[12.5px] text-foreground/80">{t("rule.draftWhy")}</p>
       )}

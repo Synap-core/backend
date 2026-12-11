@@ -29,7 +29,6 @@ import {
   Textarea,
 } from "@heroui/react";
 import { ChevronDown, Plus } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { navHref } from "../../../../lib/console-nav";
@@ -184,13 +183,7 @@ function CreateForm({ kind, onClose }: { kind: NewKind; onClose: () => void }) {
         onClose={onClose}
       >
         <p className="text-[13px] text-foreground/80" role="status">
-          {t("create.proposed")}{" "}
-          <Link
-            href={navHref("review")}
-            className="text-primary hover:underline"
-          >
-            {t("create.openRequests")}
-          </Link>
+          {t("create.proposed")}
         </p>
       </FormModal>
     );

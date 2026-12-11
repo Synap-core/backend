@@ -21,5 +21,7 @@ const FRAME = consoleFrame({
 
 export default function KnowhowRulePage() {
   const { id: raw } = useParams<{ id: string }>();
-  return <SkillObject id={decodeURIComponent(raw)} frame={FRAME} />;
+  return (
+    <SkillObject id={decodeURIComponent(raw)} frame={FRAME} knowhow="rule" />
+  );
 }

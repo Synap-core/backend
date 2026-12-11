@@ -105,10 +105,10 @@ export default function KnowhowHomePage() {
           onRetry={skills.refetch}
           errorMessage={t("skills.failed")}
           empty={
+            // The header's New is the one action (one primary per page).
             <KnowhowEmpty
               title={t("skills.empty")}
               hint={t("skills.empty.hint")}
-              action={<KnowhowNewButton only="skill" />}
             />
           }
           rowCount={skillRows.shown.length}
@@ -136,7 +136,6 @@ export default function KnowhowHomePage() {
             <KnowhowEmpty
               title={t("rules.empty")}
               hint={t("rules.empty.hint")}
-              action={<KnowhowNewButton only="rule" />}
             />
           }
           rowCount={ruleRows.shown.length}
@@ -151,25 +150,28 @@ export default function KnowhowHomePage() {
           ))}
         </KnowhowSection>
 
-        <KnowhowSection
-          title={t("section.personalities")}
-          total={personalities.data ? people.total : null}
-          allHref={navHref("personalities")}
-          loading={personalities.isLoading}
-          isError={personalities.isError}
-          onRetry={() => void personalities.refetch()}
-          errorMessage={t("personalities.failed")}
-          empty={t("personalities.empty")}
-          rowCount={people.shown.length}
-        >
-          {people.shown.map((p) => (
-            <PersonalityLine
-              key={p.id}
-              personality={p}
-              href={personalityHref(p.slug)}
-            />
-          ))}
-        </KnowhowSection>
+        {/* No personality yet: OMIT. Nothing here writes one today. */}
+        {!(personalities.isSuccess && people.total === 0) && (
+          <KnowhowSection
+            title={t("section.personalities")}
+            total={personalities.data ? people.total : null}
+            allHref={navHref("personalities")}
+            loading={personalities.isLoading}
+            isError={personalities.isError}
+            onRetry={() => void personalities.refetch()}
+            errorMessage={t("personalities.failed")}
+            empty={t("personalities.empty")}
+            rowCount={people.shown.length}
+          >
+            {people.shown.map((p) => (
+              <PersonalityLine
+                key={p.id}
+                personality={p}
+                href={personalityHref(p.slug)}
+              />
+            ))}
+          </KnowhowSection>
+        )}
       </div>
     </PageShell>
   );

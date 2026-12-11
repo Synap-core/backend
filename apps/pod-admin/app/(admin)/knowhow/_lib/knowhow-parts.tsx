@@ -138,7 +138,8 @@ export function PersonalityLine({
   href,
 }: {
   personality: Pick<PersonalityLike, "id" | "name" | "description" | "scope">;
-  href: string;
+  /** Its page; null where the reader may not open it (a member). */
+  href: string | null;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
@@ -152,7 +153,7 @@ export function PersonalityLine({
       ]
         .filter(Boolean)
         .join(" · ")}
-      onSelect={() => router.push(href)}
+      onSelect={href ? () => router.push(href) : undefined}
       wrap
     />
   );

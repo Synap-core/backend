@@ -19,6 +19,7 @@
  */
 
 import { Button } from "@heroui/react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo } from "react";
@@ -39,6 +40,7 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { useConsoleRole } from "../../components/side-nav-role";
+import { ResourceRowError } from "../../components/resource-row";
 import { useFocusRow } from "../../components/use-focus-row";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
 import { knowhowHref, whereOptions } from "../_lib/knowhow-model";
@@ -110,7 +112,24 @@ function RulesInner() {
     <PageShell>
       <PageHeader
         title={TITLE}
-        description={t("description")}
+        description={
+          <>
+            {t("description")}
+            {/* What the pod itself stops is an Exception (an admin page). */}
+            {role === "admin" && (
+              <>
+                {" "}
+                <Link
+                  href={navHref("approvals")}
+                  className="inline-flex items-center gap-0.5 rounded-sm text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  {t("exceptionDoor")}
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </>
+            )}
+          </>
+        }
         actions={
           none || role !== "admin" ? undefined : (
             <KnowhowNewButton only="rule" />
@@ -174,20 +193,12 @@ function RulesInner() {
                 {t("list.partial", { count: skills.shown })}
               </p>
             )}
+            {/* The rows still draw; only their automation doors are unknown. */}
             {lineage.isError && !skills.isLoading && (
-              <div className="flex flex-wrap items-center gap-2 px-1 pt-3">
-                <p className="text-[12px] text-foreground/65">
-                  {t("automation.failed")}
-                </p>
-                <Button
-                  size="sm"
-                  variant="light"
-                  radius="md"
-                  onPress={() => void lineage.refetch()}
-                >
-                  {t("retry")}
-                </Button>
-              </div>
+              <ResourceRowError
+                message={t("automation.failed")}
+                onRetry={() => void lineage.refetch()}
+              />
             )}
           </>
         }
