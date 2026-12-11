@@ -296,6 +296,9 @@ describe("a sibling with no mirror (app-bases)", () => {
         repos: [
           { dir: DIR, repo: "Synap-core/control-plane-api", ref: cp },
           { dir: APP, repo: "Synap-core/app-bases", ref: app },
+          // Every registered sibling is pinned (registryProblems): the CLI's
+          // pin stays where it is here.
+          { dir: "synap-cli", repo: "Synap-core/synap-cli", ref: OLD },
         ],
       },
       null,

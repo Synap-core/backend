@@ -47,7 +47,7 @@ function parseVersion(v: string | null | undefined): ParsedVersion | null {
 
 function comparePre(a: string[], b: string[]): number {
   // A release is above any of its prereleases (1.13.1-beta.2 < 1.13.1).
-  if (a.length === 0 || b.length === 0) return b.length - a.length;
+  if (a.length === 0 || b.length === 0) return Math.sign(b.length - a.length);
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     if (a[i] === undefined) return -1;
     if (b[i] === undefined) return 1;

@@ -651,42 +651,50 @@ describe("machines.revoke — the installations on the computer (0409)", () => {
 // Plan d8d386c6 §2, §3: "Update automatically", "Update now" and the trusted
 // folders, each a person's act, signed in, on the computer they manage.
 describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
+  // Its own computer: the one made at the top is revoked by then.
+  let pc = "";
+  beforeAll(async () => {
+    pc = (await connectComputer("cli-box")).computer.id;
+  });
   const meta = async () =>
     (
       await q<{ agent_metadata: Record<string, unknown> | null }>(
         `select agent_metadata from users where id = $1`,
-        [computerId]
+        [pc]
       )
     )[0]?.agent_metadata ?? {};
+  /** This computer's row (the list holds every computer made above, newest first). */
+  const mine = async () =>
+    (await caller(HUMAN).list()).find((m) => m.id === pc)!;
   const updates = () =>
     q<{ id: string; status: string; user_id: string; spec: unknown }>(
       `select id, status, user_id, spec from host_jobs where machine_user_id = $1 and kind = 'cli_update' order by queued_at`,
-      [computerId]
+      [pc]
     );
 
   it("a computer set up through the device flow starts with Update automatically on; off and on again", async () => {
     expect((await meta()).autoUpdate).toBe(true);
-    expect((await caller(HUMAN).list())[0]).toMatchObject({
+    expect(await mine()).toMatchObject({
       autoUpdate: true,
     });
     await expect(
-      caller(HUMAN).setAutoUpdate({ machineId: computerId, enabled: false })
+      caller(HUMAN).setAutoUpdate({ machineId: pc, enabled: false })
     ).resolves.toMatchObject({ status: "updated", autoUpdate: false });
     expect((await meta()).autoUpdate).toBe(false);
-    expect((await caller(HUMAN).list())[0]).toMatchObject({
+    expect(await mine()).toMatchObject({
       autoUpdate: false,
     });
-    await caller(HUMAN).setAutoUpdate({ machineId: computerId, enabled: true });
+    await caller(HUMAN).setAutoUpdate({ machineId: pc, enabled: true });
     expect((await meta()).autoUpdate).toBe(true);
   });
 
   it("records the trusted folders and shows them; null goes back to the default", async () => {
-    expect((await caller(HUMAN).list())[0]).toMatchObject({
+    expect(await mine()).toMatchObject({
       trustedFolders: null,
     });
     await expect(
       caller(HUMAN).setTrustedFolders({
-        machineId: computerId,
+        machineId: pc,
         folders: ["~/code", "/srv/work", "~/code"],
       })
     ).resolves.toMatchObject({
@@ -694,11 +702,11 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
       trustedFolders: ["~/code", "/srv/work"],
     });
     expect((await meta()).trustedFolders).toEqual(["~/code", "/srv/work"]);
-    expect((await caller(HUMAN).list())[0]).toMatchObject({
+    expect(await mine()).toMatchObject({
       trustedFolders: ["~/code", "/srv/work"],
     });
     await caller(HUMAN).setTrustedFolders({
-      machineId: computerId,
+      machineId: pc,
       folders: null,
     });
     expect("trustedFolders" in (await meta())).toBe(false);
@@ -708,16 +716,16 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     for (const bad of ["code", "/a/../etc", ""])
       await expect(
         caller(HUMAN).setTrustedFolders({
-          machineId: computerId,
+          machineId: pc,
           folders: [bad],
         })
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(
-      caller(STRANGER).setTrustedFolders({ machineId: computerId, folders: [] })
+      caller(STRANGER).setTrustedFolders({ machineId: pc, folders: [] })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(
       caller(HUMAN, false).setAutoUpdate({
-        machineId: computerId,
+        machineId: pc,
         enabled: false,
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -726,23 +734,23 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
 
   it("Update now: refused installs_off until a key may run installs; then ONE open cli_update for the computer's person", async () => {
     await caller(HUMAN).setHostsServices({
-      machineId: computerId,
+      machineId: pc,
       enabled: false,
     });
     await expect(
-      caller(HUMAN).updateCli({ machineId: computerId })
+      caller(HUMAN).updateCli({ machineId: pc })
     ).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
-      cause: { reasonCode: "installs_off" },
+      cause: expect.objectContaining({ reasonCode: "installs_off" }),
     });
     expect(await updates()).toEqual([]);
     await caller(HUMAN).setHostsServices({
-      machineId: computerId,
+      machineId: pc,
       enabled: true,
     });
-    const first = await caller(HUMAN).updateCli({ machineId: computerId });
+    const first = await caller(HUMAN).updateCli({ machineId: pc });
     expect(first).toMatchObject({ status: "queued" });
-    const second = await caller(HUMAN).updateCli({ machineId: computerId });
+    const second = await caller(HUMAN).updateCli({ machineId: pc });
     expect(second).toEqual({ status: "already_queued", jobId: first.jobId });
     const rows = await updates();
     expect(rows).toEqual([
@@ -753,7 +761,7 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
       `update host_jobs set queued_at = now() - interval '11 minutes' where id = $1`,
       [first.jobId]
     );
-    const third = await caller(HUMAN).updateCli({ machineId: computerId });
+    const third = await caller(HUMAN).updateCli({ machineId: pc });
     expect(third.status).toBe("queued");
     expect(third.jobId).not.toBe(first.jobId);
     expect((await updates()).map((r) => r.status)).toEqual([
@@ -761,16 +769,16 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
       "queued",
     ]);
     await expect(
-      caller(STRANGER).updateCli({ machineId: computerId })
+      caller(STRANGER).updateCli({ machineId: pc })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("the roster says where the update stands, from the version its last poll said and the newest update", async () => {
     await q(
       `update api_keys set worker_served_at = now(), worker_served_version = '1.12.0' where user_id = $1 and revoked_at is null`,
-      [computerId]
+      [pc]
     );
-    const row = (await caller(HUMAN).list())[0]!;
+    const row = (await mine())!;
     expect(row.waker).toMatchObject({
       online: true,
       version: "1.12.0",
@@ -784,14 +792,14 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     });
     await q(
       `update api_keys set worker_served_version = $2 where user_id = $1 and revoked_at is null`,
-      [computerId, CLI_MIN_VERSION]
+      [pc, CLI_MIN_VERSION]
     );
-    expect((await caller(HUMAN).list())[0]!.cliUpdate).toBeNull();
+    expect((await mine())!.cliUpdate).toBeNull();
   });
 
   it("only a runner naming cli_update leases it: no installation, an empty spec; its finish closes it", async () => {
     const runner = {
-      machineUserId: computerId,
+      machineUserId: pc,
       ownerUserId: HUMAN,
       seat: null,
     };
