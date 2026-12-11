@@ -4,13 +4,32 @@
  * one `focus_session.transition.completed` owed per close, in the shape and
  * with the actor the close names, and the `focus_session.closed` event still
  * emitted beside it (its reactors read it).
+ *
+ * And THE CLOSE EVENT IS OWED (durable-events plan E2, shadow): one
+ * `event_outbox` row per close, in the close's transaction; the logged
+ * history row takes its id and time, the older emit carries its id as a
+ * durable `eventId`, and the owed delivery is dispatched after commit.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const closeEmits = vi.hoisted(
-  () => [] as Array<{ subjectType: string; action: string }>
+  () =>
+    [] as Array<{
+      subjectType: string;
+      action: string;
+      eventId?: string;
+      durable?: boolean;
+    }>
 );
+const e2 = vi.hoisted(() => ({
+  dispatched: [] as unknown[],
+  logged: [] as Array<{
+    type: string;
+    options: Record<string, unknown>;
+    inTransaction: boolean;
+  }>,
+}));
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
   const state = {
@@ -56,13 +75,29 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: async (p: { subjectType: string; action: string }) => {
     closeEmits.push(p);
   },
+  // The owed delivery: recorded, not run (its events append and fan-out
+  // have their own suite, events owed-events.test.ts).
+  dispatchOwed: async (owed: unknown) => {
+    e2.dispatched.push(owed);
+    return 0;
+  },
 }));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logEvent: async (
+    _user: string,
+    type: string,
+    _data: unknown,
+    options: Record<string, unknown>,
+    executor?: unknown
+  ) => {
+    // An executor = the caller's transaction (the module's db otherwise).
+    e2.logged.push({ type, options, inTransaction: executor !== undefined });
+    return undefined;
+  },
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
@@ -70,6 +105,7 @@ vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
 
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
+  eventOutbox,
   focusSessions,
   lifecycleTransitionOutbox,
   links,
@@ -90,6 +126,7 @@ beforeAll(async () => {
   // The tables the close door reads beside the session (the close-stamps
   // suite's set).
   for (const t of [
+    eventOutbox,
     focusSessions,
     lifecycleTransitionOutbox,
     links,
@@ -187,5 +224,74 @@ describe("the close door owes the session's transition", () => {
     await completeFocusSession({ sessionId: id, userId: USER });
     expect(await owed(id)).toEqual([]);
     expect(closedEmits()).toBe(before);
+    expect(await owedFacts(id)).toEqual([]);
+  });
+});
+
+const owedFacts = async (id: string) =>
+  (
+    await q<{
+      id: string;
+      type: string;
+      subject_key: string;
+      user_id: string;
+      payload: Record<string, unknown>;
+      created_at: Date;
+    }>(
+      `select id, type, subject_key, user_id, payload, created_at from event_outbox where subject_key = $1`,
+      [`focus_session:${id}`]
+    )
+  ).rows;
+
+describe("the close event is owed (durable events E2, shadow)", () => {
+  it("one owed row per close; the log row, the older emit and the dispatch all name it", async () => {
+    const id = await session();
+    await completeFocusSession({ sessionId: id, userId: USER });
+
+    const facts = await owedFacts(id);
+    expect(facts).toHaveLength(1);
+    const [fact] = facts;
+    expect(fact).toMatchObject({
+      type: "focus_session.closed.completed",
+      user_id: USER,
+      payload: expect.objectContaining({
+        subjectType: "focus_session",
+        subjectId: id,
+        action: "closed",
+        delivery: "shadow",
+        data: expect.objectContaining({
+          sessionId: id,
+          status: "closed",
+          closedAs: "done",
+        }),
+      }),
+    });
+
+    // The history row IS the fact's events row: its id and its time.
+    const log = e2.logged.filter(
+      (l) =>
+        l.type === "focus_session.closed.completed" &&
+        l.options.subjectId === id
+    );
+    expect(log).toHaveLength(1);
+    expect(log[0].options.id).toBe(fact.id);
+    // Written in the close's own transaction: a sweep can never write it
+    // first, and a close never commits without it.
+    expect(log[0].inTransaction).toBe(true);
+    expect(new Date(log[0].options.timestamp as Date).getTime()).toBe(
+      new Date(fact.created_at).getTime()
+    );
+
+    // The older emit carries the fact's id, durable (the matcher's key).
+    const emit = closeEmits.filter(
+      (e) => e.action === "closed" && e.eventId === fact.id
+    );
+    expect(emit).toHaveLength(1);
+    expect(emit[0].durable).toBe(true);
+
+    // And the owed delivery went out after commit.
+    expect(e2.dispatched).toContainEqual(
+      expect.objectContaining({ id: fact.id })
+    );
   });
 });

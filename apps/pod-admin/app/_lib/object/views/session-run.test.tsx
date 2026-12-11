@@ -64,7 +64,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace() {}, push() {} }),
 }));
 
-import { SessionRunSection, runLineRefetchMs } from "./session-run";
+import {
+  NotRunningReason,
+  SessionRunSection,
+  runLineRefetchMs,
+} from "./session-run";
 import { AgentLiveRuns } from "./agent-live-runs";
 import { sessionRunView } from "../agent-runs";
 import { catalogProblems } from "@synap-core/types/i18n";
@@ -424,6 +428,96 @@ describe("SessionRunSection", () => {
   });
 });
 
+// Lane U2 (journey gap): hand work to an agent only as a recovery. An open
+// session with no agent invites ONE hand-over, through the same picker.
+describe("SessionRunSection — an open session with no agent", () => {
+  const unhanded = () =>
+    holder({ kind: "nobody", reason: "no_agent", agent: null, runner: null });
+
+  it("for its owner: one invite, not filled, offering only who takes its work", () => {
+    roster(
+      rosterAgent({}),
+      rosterAgent({ agentUserId: C, name: "Paused", paused: true }),
+      rosterAgent({
+        agentUserId: A,
+        name: "Folder only",
+        allowedWork: ["work-folder"],
+      })
+    );
+    const html = render({ holder: unhanded() });
+    const page = text(html);
+    expect(page).toContain("Who runs it");
+    expect(page).toContain("No agent is working on it.");
+    expect(page).toContain("Hand it to an agent");
+    expect(html).toContain('data-run="unhanded"');
+    expect(filled(html)).toBe(0);
+  });
+
+  it("a member reads nothing; nobody to hand it to: omitted; a failed read says so", () => {
+    roster(rosterAgent({}));
+    expect(render({ holder: unhanded(), owner: false })).toBe("");
+    roster(rosterAgent({ paused: true }));
+    expect(render({ holder: unhanded() })).toBe("");
+    h.failing.add("agentUsers.roster");
+    expect(text(render({ holder: unhanded() }))).toContain(
+      "Who else could take it couldn’t be read."
+    );
+    h.failing.delete("agentUsers.roster");
+  });
+
+  it("a refused hand: our words on the section, never the pod's sentence", () => {
+    roster(rosterAgent({}));
+    h.settled.set("focusSessions.attachAgent", {
+      error: {
+        message: "agent cannot take code",
+        data: { code: "PRECONDITION_FAILED", reasonCode: "paused" },
+      },
+      variables: { id: SESSION, agentId: B },
+    });
+    try {
+      const html = render({ holder: unhanded() });
+      expect(html).toContain('role="alert"');
+      expect(text(html)).toContain("Not handed over");
+      expect(html).not.toContain("agent cannot take code");
+    } finally {
+      h.settled.delete("focusSessions.attachAgent");
+    }
+  });
+});
+
+// Lane U2: the needs-you card for agent_not_running said only "Agent not
+// running". It carries why its agent can't start and the session page's fix.
+describe("NotRunningReason — the needs-you card's reason and fix", () => {
+  const card = () =>
+    renderToStaticMarkup(
+      <NotRunningReason agent={{ agentUserId: A, name: "Claude" }} />
+    );
+
+  it("why it can't start, the agent a door, and the fix's page", () => {
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        wake: { state: "cant_wake", why: "wakes_off", how: null },
+      })
+    );
+    const html = card();
+    expect(text(html)).toContain("Claude");
+    expect(html).toContain(`href="/open/agent/${A}"`);
+    expect(html).toContain(`/${PC}#start-agents"`);
+    expect(text(html)).toContain("Open its computer");
+  });
+
+  it("an agent that could start: the agent only, no door; a failed read says so", () => {
+    roster(rosterAgent({ agentUserId: A, name: "Claude" }));
+    const html = card();
+    expect(html).not.toContain("#start-agents");
+    h.failing.add("agentUsers.roster");
+    expect(text(card())).toContain("Why it can’t start couldn’t be read.");
+    h.failing.delete("agentUsers.roster");
+  });
+});
+
 describe("AgentLiveRuns", () => {
   const live = (n: number, agentUserId = A) => ({
     id: `5e551011-0000-4000-8000-00000000010${n}`,
@@ -454,6 +548,36 @@ describe("AgentLiveRuns", () => {
     expect(page).not.toContain("Run 5");
     expect(page).not.toContain("Run 2");
     expect(page).toContain("Show all 4 sessions");
+  });
+
+  // Lane U2: a handed session nobody runs vanished from its agent's page.
+  it("Waiting to start (N): its handed sessions nothing runs yet, each a door with its mark", () => {
+    const waiting = (n: number, waitKind: string) => ({
+      id: `5e551011-0000-4000-8000-00000000020${n}`,
+      title: `Handed ${n}`,
+      holder: holder({ waitKind, runner: null }),
+    });
+    h.answers.set("focusSessions.list", [
+      live(1),
+      waiting(1, "agent_stopped"),
+      waiting(2, "agent_not_running"),
+    ]);
+    const html = renderToStaticMarkup(<AgentLiveRuns agentId={A} />);
+    const page = text(html);
+    expect(page).toContain("Run 1");
+    expect(page).toContain("Waiting to start (2)");
+    expect(page).toContain("Handed 1");
+    expect(page).toContain("Starting…");
+    expect(page).toContain("Handed 2");
+    expect(page).toContain("Agent not running");
+    expect(html).toContain("data-waiting-runs");
+    // Nothing live, only waiting: the section still shows, named for what
+    // it shows (review of #1833), never "Being done now".
+    h.answers.set("focusSessions.list", [waiting(2, "agent_not_running")]);
+    const only = text(renderToStaticMarkup(<AgentLiveRuns agentId={A} />));
+    expect(only).toContain("Waiting to start");
+    expect(only).toContain("Handed 2");
+    expect(only).not.toContain("Being done now");
   });
 
   it("nothing running omits the section; a failed read says so", () => {

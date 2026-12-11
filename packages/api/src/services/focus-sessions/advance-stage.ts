@@ -83,7 +83,7 @@ import {
   type StatusMoveActor,
 } from "@synap/database";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   resolveStageGate,
@@ -370,42 +370,71 @@ export async function advanceSessionStage(
     agentUserId: input.agentUserId ?? null,
     via: "advance" as const,
   };
-  if (input.stageWrite === "door") {
-    const written = await db
-      .update(focusSessions)
-      .set({
-        currentStage: toStage,
-        stageHistory: appendSessionStageHistory(move),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(focusSessions.id, session.id),
-          input.expectedStage === undefined
-            ? undefined
-            : sessionStageIs(input.expectedStage),
-          input.bySystem ? eq(focusSessions.status, "active") : undefined
+  const stageChangedData = {
+    sessionId: session.id,
+    subjectId: session.subjectEntityId,
+    playbookId: session.playbookId,
+    fromStage,
+    toStage,
+    workspaceId: session.workspaceId,
+    userId,
+  };
+  // The move's `stage_changed` event is OWED in the transaction that writes
+  // the stage (durable-events plan E2, shadow): it commits iff the move
+  // does, and the sweeper delivers it if the dispatch below is lost.
+  const owed = await db.transaction(async (tx) => {
+    if (input.stageWrite === "door") {
+      const written = await tx
+        .update(focusSessions)
+        .set({
+          currentStage: toStage,
+          stageHistory: appendSessionStageHistory(move),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(focusSessions.id, session.id),
+            input.expectedStage === undefined
+              ? undefined
+              : sessionStageIs(input.expectedStage),
+            input.bySystem ? eq(focusSessions.status, "active") : undefined
+          )
         )
-      )
-      .returning({ id: focusSessions.id });
-    if (written.length === 0 && input.expectedStage !== undefined) {
-      const stale = await staleStage(
-        session.id,
-        input.expectedStage,
-        !!input.bySystem
-      );
-      return { ...UNCHANGED, ...(stale ? { stale } : {}) };
+        .returning({ id: focusSessions.id });
+      // A stale expectation moved nothing: nothing is owed.
+      if (written.length === 0 && input.expectedStage !== undefined) {
+        return null;
+      }
+    } else {
+      await tx
+        .update(focusSessions)
+        .set({ stageHistory: appendSessionStageHistory(move) })
+        .where(
+          and(
+            eq(focusSessions.id, session.id),
+            eq(focusSessions.currentStage, toStage)
+          )
+        );
     }
-  } else {
-    await db
-      .update(focusSessions)
-      .set({ stageHistory: appendSessionStageHistory(move) })
-      .where(
-        and(
-          eq(focusSessions.id, session.id),
-          eq(focusSessions.currentStage, toStage)
-        )
-      );
+    return oweEvent(tx, {
+      subjectType: "focus_session",
+      action: "stage_changed",
+      subjectId: session.id,
+      userId,
+      workspaceId: session.workspaceId,
+      sessionId: session.id,
+      agentUserId: input.agentUserId ?? null,
+      data: stageChangedData,
+      delivery: "shadow",
+    });
+  });
+  if (owed === null && input.expectedStage !== undefined) {
+    const stale = await staleStage(
+      session.id,
+      input.expectedStage,
+      !!input.bySystem
+    );
+    return { ...UNCHANGED, ...(stale ? { stale } : {}) };
   }
 
   // The stage is ENTERED: what it owes becomes the session's slots, gated or
@@ -428,21 +457,20 @@ export async function advanceSessionStage(
     subjectId: session.id,
     userId,
     workspaceId: session.workspaceId,
-    data: {
-      sessionId: session.id,
-      subjectId: session.subjectEntityId,
-      playbookId: session.playbookId,
-      fromStage,
-      toStage,
-      workspaceId: session.workspaceId,
-      userId,
-    },
+    data: stageChangedData,
+    // The owed fact's id: the matcher fires a rule once per move, whichever
+    // of this emit and the owed delivery arrives first.
+    ...(owed ? { eventId: owed.id, durable: true } : {}),
   }).catch((err) => {
     logger.warn(
       { err, sessionId: session.id, toStage },
       "stage_changed emit failed (non-fatal)"
     );
   });
+  // Shadow (plan E2): the owed delivery reaches the automation matcher only.
+  // Fire-and-forget like the emit above; it never throws, and the sweeper
+  // retries what it misses.
+  if (owed) void dispatchOwed(owed);
 
   const gate = await applyStageGateOnAdvance({
     sessionId: session.id,

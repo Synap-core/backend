@@ -66,6 +66,7 @@ import { focusSessions } from "../../schema/focus-sessions.js";
 import { sessionStageRuns } from "../../schema/session-stage-runs.js";
 import { ownerAndActor } from "../../utils/owner-person.js";
 import { insertTransitionOutbox } from "./transition-outbox.js";
+import { bindHoldWaits } from "../waits/hold-waits.js";
 import { HoldRefusedError, listHolds } from "./holds.js";
 import {
   transitionBaseOf,
@@ -277,6 +278,8 @@ export async function setRunStatus(
           stopReason: row.stopReason ?? null,
         };
       });
+    // A pause's `until`, resume and review are its Wait, in this transaction.
+    await bindHoldWaits(tx, transitions);
     await insertTransitionOutbox(tx, transitions);
 
     // 4. The run ended: so does its open step, in the same transaction.

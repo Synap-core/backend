@@ -245,9 +245,9 @@ const outputsOf = (v: unknown) =>
  * its run's params, each text clipped and each list capped. Never the long
  * columns (stages' goals and criteria, `metadata.prompt`, `metadata.runTurns`,
  * criteria): those made a lean read 18,987 characters (finding 69fdd2e6),
- * over the reply cap. A worker reads how to run a session from these fields
- * (`playbookId`, `metadata.params`, the declared outputs' kinds); the full
- * read (`detail: 'full'`) still has the rest.
+ * over the reply cap. How a worker runs the session is its `work` (what its
+ * playbook declares), which the door adds beside this header; the full read
+ * (`detail: 'full'`) still has the rest.
  */
 export function projectLeanSessionHeader(row: {
   id: string;

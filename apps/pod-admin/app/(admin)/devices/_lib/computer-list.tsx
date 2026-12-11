@@ -31,7 +31,7 @@ import { StatusPill } from "../../components/status-pill";
 import { useFocusRow } from "../../components/use-focus-row";
 import {
   COMPUTER_FILTERS,
-  CONNECT_COMMAND,
+  SETUP_COMMAND,
   RECONNECT_COMMAND,
   agentsPhrase,
   computerCounts,
@@ -147,7 +147,7 @@ export function ComputerList({
             <p className="text-[12.5px] text-foreground/65">
               {t("list.empty")}
             </p>
-            <CommandLine command={CONNECT_COMMAND} />
+            <CommandLine command={SETUP_COMMAND} />
           </div>
         ) : visible.length === 0 ? (
           <ResourceRowEmpty message={emptyMessage(filter)} />

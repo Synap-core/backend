@@ -254,6 +254,9 @@ export async function createWait(
       const [row] = await tx
         .insert(waits)
         .values({
+          // The door names the row itself (as it names its event): a table
+          // stood up without its column defaults (a test's) still takes it.
+          id: randomUUID(),
           userId: input.userId,
           workspaceId: input.workspaceId ?? null,
           subjectType: input.subjectType,

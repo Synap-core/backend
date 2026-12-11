@@ -17,6 +17,10 @@
  *   terminal  a computer waits for a permission or an answer in its own
  *             terminal (`session-permission`): only that terminal can answer
  *             the dialog, so the row says so and offers nothing else.
+ *   start     the session was handed to an agent nobody runs
+ *             (`session-permission` with wait kind `agent_not_running`):
+ *             why that agent can't start and the session page's own fix
+ *             door (`NotRunningReason`), never "answer it in the terminal".
  *   room      a capture that needs an answer to finish filing: its question
  *             is in the conversation, opened on its own page here.
  *   move      anything else about the work itself (a draft to accept, work
@@ -47,12 +51,16 @@ export interface OwedActSignal {
   notificationType?: string | null;
   slotKind?: string | null;
   criterionKey?: string | null;
+  waitKind?: string | null;
+  /** The agent nobody runs, on an `agent_not_running` row. */
+  notRunningAgent?: { agentUserId: string; name: string | null } | null;
 }
 
 export type OwedAct =
   | { kind: "reply" }
   | { kind: "grade"; criterionKey: string }
   | { kind: "terminal" }
+  | { kind: "start"; agent: { agentUserId: string; name: string | null } }
   | { kind: "room" }
   | { kind: "move" }
   | { kind: "elsewhere" };
@@ -75,7 +83,11 @@ export function owedActOf(s: OwedActSignal, sessionId: string): OwedAct {
   ) {
     return { kind: "reply" };
   }
-  if (s.kind === "session-permission") return { kind: "terminal" };
+  if (s.kind === "session-permission") {
+    return s.waitKind === "agent_not_running" && s.notRunningAgent
+      ? { kind: "start", agent: s.notRunningAgent }
+      : { kind: "terminal" };
+  }
   if (s.kind === "capture") return { kind: "room" };
   return { kind: "move" };
 }

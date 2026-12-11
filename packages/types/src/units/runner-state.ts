@@ -29,6 +29,17 @@ export const RUNNER_STATES = [
 ] as const;
 export type RunnerState = (typeof RUNNER_STATES)[number];
 
+/**
+ * THE live window: a runner reads as LIVE while it was seen within this many
+ * seconds and did not say `ended`. One number for the pod's SQL rule
+ * (`runnerLiveSql`, @synap/database) and every client that re-reads a
+ * runner's `lastSeenAt` (the session room model). A watcher that keeps
+ * re-waiting is stamped every minute, a worker's run by its worker's
+ * heartbeat every minute; one 90-second wait (the max) plus the gap before
+ * the next fits inside it.
+ */
+export const RUNNER_LIVE_WINDOW_SECONDS = 150;
+
 /** A word a LIVE runner says (an ended one says nothing about now). */
 export type LiveRunnerState = Exclude<RunnerState, "ended">;
 
