@@ -1848,6 +1848,9 @@ const STATUS_LABEL_ROWS = {
   // owing the person an open slot (automation_runs / playbook_runs). Not
   // failed, not running — waiting on the human.
   waiting_on_you: "Waiting on you",
+  // An agent whose key or connect request waits on a person (the Agents
+  // list's one word for it: words only where the reader is needed).
+  needs_your_ok: "Needs your OK",
   // connection sync phases (K2 `SyncPhase`, `connection-sync.ts`). `failed` is
   // shared with the run lifecycle above. `mapping` is what the user sees happen
   // — records matched against what is already in Synap — not the mapper's name.
@@ -4616,6 +4619,38 @@ export function resolveAgentWakeRefusalFix(
 }
 
 /**
+ * How an agent runs (`AgentRunsOn`, `@synap-core/types/agents`): the three
+ * groups of the Agents list (founder, 10–11 Dec 2026). Never "internal" or
+ * "external". `agents/runs-on.ts` is the rule; a new value ships with its
+ * words (`agentRunsOn.<value>`).
+ */
+export const AGENT_RUNS_ON_LABELS = {
+  managed: "Managed by Synap",
+  computer: "On a computer",
+  self: "Connects by itself",
+} as const;
+
+/** The runs-on rows, exactly typed: the keys of `agentRunsOn.*`. */
+export type AgentRunsOnLabelRows = typeof AGENT_RUNS_ON_LABELS;
+
+/**
+ * How an agent runs, in `locale` (else the ambient catalog locale), through
+ * `agentRunsOn.<value>`; an unknown value humanizes rather than leaks.
+ */
+export function resolveAgentRunsOnLabel(
+  runsOn: string | null | undefined,
+  locale?: Locale
+): string {
+  if (!runsOn) return "";
+  if (!Object.hasOwn(AGENT_RUNS_ON_LABELS, runsOn))
+    return humanizeToken(runsOn);
+  return (
+    translatedWord(`agentRunsOn.${runsOn}`, catalogLocaleOf(locale)) ??
+    AGENT_RUNS_ON_LABELS[runsOn as keyof AgentRunsOnLabelRows]
+  );
+}
+
+/**
  * The pod's own AI, as a person picks it from "who runs this" (a run choice of
  * `is-agent`, `@synap-core/types/agents` run-choice). ONE name everywhere a
  * surface offers it beside the person's agents.
@@ -4780,6 +4815,7 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeStates: AGENT_WAKE_STATE_LABELS,
   agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
+  agentRunsOn: AGENT_RUNS_ON_LABELS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

@@ -542,6 +542,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.skipped": "Ignoré",
   "status.created": "Créé",
   "status.waiting_on_you": "Attend votre action",
+  "status.needs_your_ok": "Attend votre accord",
   "status.fetching": "Récupération",
   "status.mapping": "Rapprochement",
   "status.review_ready": "Prêt à examiner",
@@ -677,6 +678,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Son ordinateur est hors ligne. Allumez-le ou démarrez Synap dessus.",
   "agentWake.fix.wakes_off":
     "Son ordinateur est réglé pour ne pas démarrer d’agents. Réactivez-le sur cet ordinateur.",
+  // ── How an agent runs: `agentRunsOn.<value>` (the Agents list's groups) ──
+  "agentRunsOn.managed": "Géré par Synap",
+  "agentRunsOn.computer": "Sur un ordinateur",
+  "agentRunsOn.self": "Se connecte seul",
   // ── Device statuses: `deviceStatus.<status>` (the Devices page) ──
   "deviceStatus.online": "En ligne",
   "deviceStatus.offline": "Hors ligne",
