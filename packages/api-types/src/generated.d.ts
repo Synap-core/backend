@@ -30572,6 +30572,11 @@ declare function proposeCapabilityEnable(input: {
  * unexplained classification is not reviewable.
  */
 export type RuleShape = "behaviour" | "extraction" | "fact" | "notification" | "schedule" | "structure" | "unknown";
+declare const RULE_STRENGTHS: readonly [
+	"guidance",
+	"must"
+];
+export type RuleStrength = (typeof RULE_STRENGTHS)[number];
 export interface RuleBehaviourRecord {
 	/**
 	 * The KEY the snapshot below is stored under — NOT the membership store.
@@ -33695,6 +33700,143 @@ export interface PersonalityView {
 	origin: string;
 	archived: boolean;
 	updatedAt: string;
+}
+/**
+ * Where a row lands:
+ *   - `rule`    — STANDING RULES, its words in every turn (or skipped);
+ *   - `space`   — THIS SPACE'S SKILLS, its body in every turn here;
+ *   - `core`    — core DNA (`metadata.autoLoad`), its body in every turn;
+ *   - `catalog` — a line in AVAILABLE SKILLS (or the system catalog), its
+ *                 body loaded when the work calls for it;
+ *   - `system`  — a seeded `system/*` skill, delivered by the IS's system-skill
+ *                 loader (`skills/skill-loader.ts`): its body in every turn
+ *                 when the row is `alwaysOn`, else a system-catalog line;
+ *   - `personality` — loaded in full because the turn's personality names it.
+ */
+export type TurnTier = "catalog" | "core" | "personality" | "rule" | "space" | "system";
+/** Where a skill or rule comes from. */
+export type ReachFrom = {
+	kind: "pod";
+} | {
+	kind: "space";
+	workspaceId: string;
+} | {
+	kind: "person";
+	userId: string;
+};
+/** How an agent receives know-how. */
+export type ReachDelivery = "connects" | "turn";
+export interface ReachItem {
+	/** The skill row (a generated space skill: `generated:<slug>:<space>`). */
+	id: string;
+	/** `rule` by the one rule predicate (`isRuleSkill`), else `skill`. */
+	kind: "rule" | "skill";
+	name: string;
+	slug: string | null;
+	from: ReachFrom;
+	/**
+	 * The personality that loads it in full, when one does. Today a turn wears
+	 * the space's personality; the agent's own default joins in lane W5a.
+	 */
+	fromPersonality: {
+		name: string;
+		slug: string;
+	} | null;
+	/**
+	 * `always`: its words (a rule) or body (a skill) are in every turn;
+	 * `when-it-fits`: loaded when the work calls for it; `no`: it does not
+	 * reach this agent (`notBecause` says why).
+	 */
+	reaches: "always" | "no" | "when-it-fits";
+	/** A rule the turn names as skipped: over the tier alone, or no room left. */
+	skipped?: "no-room" | "too-long";
+	/** An always body over its budget, loaded on demand instead. */
+	demoted?: true;
+	/**
+	 * Why it does not reach: `agent-type` (it names other agent types),
+	 * `no-ref` (no slug, so an outside agent cannot load it).
+	 */
+	notBecause?: "agent-type" | "no-ref";
+	/**
+	 * A DRAFT rule (it has holes): never a standing rule, so the turn lists it
+	 * as a skill to load instead of pushing its words.
+	 */
+	draft?: true;
+	/**
+	 * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
+	 * lineage.ts`) is turned off (not approved, or not active), so the know-how
+	 * the rule leans on reaches no agent. The rule's own words still reach as
+	 * `reaches` says: the IS pushes the rule row whatever its fact skill's state.
+	 */
+	blockedBy?: "skill-off";
+	/** Rules only, with `blockedBy`: the fact skill that is off. */
+	factSkillId?: string;
+	/** The turn tier (agents the pod runs only). */
+	tier?: TurnTier;
+	/** The agent types it is scoped to; null = every agent. */
+	agentTypes: string[] | null;
+	/** Rules only: guidance or must. */
+	strength?: RuleStrength;
+	/** Derived at read time from the space (never stored, never editable). */
+	generated?: true;
+}
+interface AgentReach$1 {
+	agent: {
+		agentType: string | null;
+		delivery: ReachDelivery;
+		id: string;
+		name: string | null;
+		personUserId: string;
+	};
+	/** The space the read is for (an outside agent: its focus when none given). */
+	workspaceId: string | null;
+	personality: {
+		name: string;
+		slug: string;
+	} | null;
+	skills: ReachItem[];
+	rules: ReachItem[];
+	/** The person's own skills and rules, counted for a viewer who is not them. */
+	hiddenPersonal: number;
+	/**
+	 * A read that FAILED, so the answer may be missing what it would add:
+	 * `space-brief` (the space's always skills), `personality`. Never the same
+	 * as "none".
+	 */
+	unavailable: Array<"personality" | "space-brief">;
+}
+export interface ReachesNow {
+	skillId: string;
+	kind: "rule" | "skill";
+	/**
+	 * The spaces it applies in: every space (a pod-wide one), its own space, or
+	 * only its person's work (a personal one, in every space they work in).
+	 */
+	spaces: {
+		kind: "everywhere";
+	} | {
+		kind: "space";
+		workspaceId: string;
+	} | {
+		kind: "person";
+		userId: string;
+	};
+	/** Each agent it reaches now, read in that space (or none). */
+	agents: Array<{
+		agentUserId: string;
+		/** A rule whose fact skill is off (see `ReachItem.blockedBy`). */
+		blockedBy?: "skill-off";
+		delivery: ReachDelivery;
+		demoted?: true;
+		factSkillId?: string;
+		name: string | null;
+		reaches: "always" | "when-it-fits";
+		skipped?: "no-room" | "too-long";
+	}>;
+	/** True when the roster was longer than {@link REACHES_NOW_AGENT_CAP}. */
+	capped: boolean;
+	/** Agents whose read failed: never counted as "not reached". */
+	unreadAgents: number;
 }
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
@@ -57855,6 +57997,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
+	knowhow: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		agentReach: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				agentUserId: string;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: AgentReach$1;
+		}>;
+		reachesNow: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				skillId: string;
+			};
+			meta: object;
+			output: ReachesNow;
+		}>;
+	}>>;
 	knowledge: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -69764,6 +69952,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					workspaceId?: string | undefined;
 				};
 				sentence?: unknown;
+				strength?: "guidance" | "must" | undefined;
 			};
 			meta: object;
 			output: CreateRuleGovernedResult;
@@ -69932,6 +70121,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						sentence?: unknown;
 						v: 1;
 					};
+					strength: "guidance" | "must";
 					workspaceId: any;
 				};
 			};
@@ -70197,6 +70387,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					workspaceId?: string | undefined;
 				};
 				sentence?: unknown;
+				strength?: "guidance" | "must" | undefined;
 			};
 			meta: object;
 			output: {
