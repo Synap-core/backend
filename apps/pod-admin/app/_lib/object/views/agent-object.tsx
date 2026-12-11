@@ -1220,7 +1220,7 @@ export function AgentObject({
       href={`?${OBJECT_TAB_PARAM}=may`}
       size="sm"
       radius="md"
-      color="primary"
+      variant="flat"
     >
       {tv("agent.connectDoor")}
     </Button>

@@ -13,7 +13,10 @@
 
 import type { ReactNode } from "react";
 import { Sparkles } from "lucide-react";
-import { resolveServiceMark } from "@synap-core/types/service-marks";
+import {
+  GENERIC_SERVICE_PATH,
+  resolveServiceMark,
+} from "@synap-core/types/service-marks";
 import type { Exit } from "../../../lib/open-in";
 import { externalProps } from "../../../lib/exit-link";
 
@@ -154,8 +157,8 @@ const AGENT_MARK_SIZE = {
 /**
  * THE agent's mark, everywhere an agent is drawn (a provenance chip, a holder
  * stack, a row on Agents, its page's header): one object, one look (polish
- * rule 2). A known service draws its registry glyph; any other agent its
- * fixed initials, read from its name (never a generic robot). A person's
+ * rule 2). A service the registry draws a glyph for wears it; any other
+ * agent its fixed initials, read from its name (never a generic glyph). A person's
  * Synap AI (`ai`) is the AI tile: the sparkles in the AI colour.
  */
 export function AgentMark({
@@ -185,7 +188,9 @@ export function AgentMark({
       </span>
     );
   const mark = resolveServiceMark(name, "mono");
-  if (!mark.known)
+  // No glyph of its own (an unknown service, or a known one the registry
+  // draws no mark for): its initials, never the neutral placeholder.
+  if (!mark.known || mark.path === GENERIC_SERVICE_PATH)
     return (
       <span
         aria-hidden
