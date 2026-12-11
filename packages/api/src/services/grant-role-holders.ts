@@ -104,30 +104,40 @@ export async function listGrantRoleHolders(args: {
     .where(admin ? live : and(live, eq(grants.onBehalfOf, args.viewerId)));
 
   const userIds = [...new Set(rows.map((r) => r.keyUserId))];
-  const [userRows, appRows] =
+  const userRows: Array<{
+    id: string;
+    name: string | null;
+    userType: string;
+    agentType: string | null;
+  }> =
     userIds.length === 0
-      ? [[], []]
-      : await Promise.all([
-          db
-            .select({
-              id: users.id,
-              name: users.name,
-              userType: users.userType,
-              agentType: users.agentType,
-            })
-            .from(users)
-            .where(inArray(users.id, userIds)),
-          db
-            .select({
-              publicId: apps.publicId,
-              name: apps.name,
-              agentUserId: apps.agentUserId,
-            })
-            .from(apps)
-            .where(
-              and(inArray(apps.agentUserId, userIds), isNull(apps.removedAt))
-            ),
-        ]);
+      ? []
+      : await db
+          .select({
+            id: users.id,
+            name: users.name,
+            userType: users.userType,
+            agentType: users.agentType,
+          })
+          .from(users)
+          .where(inArray(users.id, userIds));
+  const appRows: Array<{
+    publicId: string;
+    name: string;
+    agentUserId: string | null;
+  }> =
+    userIds.length === 0
+      ? []
+      : await db
+          .select({
+            publicId: apps.publicId,
+            name: apps.name,
+            agentUserId: apps.agentUserId,
+          })
+          .from(apps)
+          .where(
+            and(inArray(apps.agentUserId, userIds), isNull(apps.removedAt))
+          );
   const userOf = new Map(userRows.map((u) => [u.id, u]));
   const appOf = new Map(appRows.map((a) => [a.agentUserId, a]));
 
