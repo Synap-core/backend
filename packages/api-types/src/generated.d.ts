@@ -2828,6 +2828,7 @@ declare const agentWakeSchema: z.ZodObject<{
 }, z.core.$strict>;
 export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
 declare const agentRunSchema: z.ZodObject<{
+	isolateArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
 	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
 	output: z.ZodEnum<{
 		"stream-json": "stream-json";

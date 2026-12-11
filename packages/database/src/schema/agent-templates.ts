@@ -27,6 +27,7 @@ import {
 import type {
   AgentAccept,
   AgentTemplateDetect,
+  AgentTemplateHome,
   AgentTemplateLaunch,
   AgentTemplateMcp,
   AgentTemplateReopen,
@@ -88,6 +89,11 @@ export const agentTemplates = pgTable(
     reopen: jsonb("reopen").$type<AgentTemplateReopen | null>(),
     /** How it reaches the pod: account | pod; null = not declared (0496). */
     doors: jsonb("doors").$type<HarnessDoor[] | null>(),
+    /**
+     * The variable that gives each agent its own program home
+     * (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); null = none (0512).
+     */
+    home: jsonb("home").$type<AgentTemplateHome | null>(),
     /**
      * The `templateRunHash` (wake + run) of the run that proved it on THIS
      * pod, and when (0496, decision 99fec634): tried per pod, per template,

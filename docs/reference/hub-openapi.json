@@ -7716,6 +7716,7 @@
           "tried": { "type": "boolean" },
           "detect": {},
           "mcp": {},
+          "home": {},
           "accepts": {
             "type": ["array", "null"],
             "items": { "type": "string" }
