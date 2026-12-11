@@ -7,21 +7,27 @@
  * The per-minute sweeper (`@synap/jobs` lifecycle-transition-sweeper, through
  * its `registerParkedEventsSignal` IoC slot) hands this the types a sweep
  * parked. Per type, the pod's owner and admins (`resolvePodAdminUserIds`, the
- * pod-wide operator audience) get ONE card a UTC day:
+ * pod-wide operator audience) get ONE card per UTC day of the parks (the
+ * day of the type's newest park, never the caller's clock: a row parked at
+ * 23:59:58 and signalled at 00:00:02 lands on its own day's card):
  *   - no card for the type today: `create()` one;
  *   - an OPEN card (unread or snoozed): bump its count, last subject and last
  *     error (`bumpOpenByDedupeKey`), nothing raised or pushed again;
  *   - a card the person read or dismissed today: left as it is; the next
  *     park on the next UTC day raises a fresh one.
- * The count is READ from the outbox (rows of the type parked since the start
- * of the UTC day), never incremented here, so a repeated or concurrent call
- * says the same number.
+ * The count is READ from the outbox (rows of the type parked on that UTC
+ * day), never incremented here, so a repeated or concurrent call says the
+ * same number. The card speaks plainly (no type ids, no machinery, the error
+ * cut to ~200 characters); the raw type, subject and full error go to the
+ * log line each raise or bump writes.
  *
  * FOLLOW-UP (not built): the card should clear itself when the parked rows
  * are delivered or retired (a Wait on the outbox, after plan step A3).
  */
 
 import { createLogger } from "@synap-core/core";
+// Sub-path: the catalog alone (labels), not the events runtime.
+import { OperationalEventTypes } from "@synap/events/event-types";
 import {
   db,
   summarizeParkedEventTypes,
@@ -46,24 +52,54 @@ export function eventsParkedKey(eventType: string, day: string): string {
   return `pod:${EVENTS_PARKED_NOTIFICATION_TYPE}:${eventType}:${day}`;
 }
 
-/** The card's words, from what the outbox says today. Pure. */
+/** How far back a sweep's parks are looked for: one day covers midnight. */
+const LOOKBACK_MS = 24 * 60 * 60 * 1000;
+/** The card's error is cut here; the log line keeps it whole. */
+export const CARD_ERROR_MAX = 200;
+
+const LABEL_BY_TYPE: ReadonlyMap<string, string> = new Map(
+  Object.values(
+    OperationalEventTypes as Record<string, { type: string; label: string }>
+  ).map((e) => [e.type, e.label])
+);
+
+/**
+ * A fact type in words: its catalog label ("Session closed"), else the type
+ * read as words ("focus session closed"). Pure.
+ */
+export function readableEventType(type: string): string {
+  const label = LABEL_BY_TYPE.get(type);
+  if (label) return label;
+  return type
+    .replace(/\.completed$/, "")
+    .replace(/[._]+/g, " ")
+    .trim();
+}
+
+/** The error as the card shows it: one line, at most `CARD_ERROR_MAX`. Pure. */
+export function cardError(error: string | null): string {
+  const one = (error ?? "").replace(/\s+/g, " ").trim();
+  if (!one) return "none was recorded";
+  return one.length > CARD_ERROR_MAX
+    ? `${one.slice(0, CARD_ERROR_MAX - 1).trimEnd()}…`
+    : one;
+}
+
+/** The card's words, from what the outbox says on the card's day. Pure. */
 export function eventsParkedData(
-  s: ParkedEventTypeSummary
+  s: ParkedEventTypeSummary,
+  today: string
 ): Record<string, string | number> {
-  const how = s.count === 1 ? "1 event" : `${s.count} events`;
-  const error = s.lastError?.trim() || "no error was recorded";
+  const label = readableEventType(s.type);
+  const when = s.day === today ? `${s.count} today` : `${s.count} on ${s.day}`;
   return {
-    eventType: s.type,
+    eventLabel: label,
     count: s.count,
-    subject: s.lastSubjectKey,
-    lastError: error,
     summary:
-      `${how} of type ${s.type} could not be delivered today after 12 tries. ` +
-      `The latest is about ${s.lastSubjectKey}; its last error: ${error}. ` +
-      `Nothing is lost: each one is kept in the event outbox with its data, ` +
-      `but it is not retried any more, so the automations and waits that ` +
-      `listen for it have not seen it. To find the cause, look for ` +
-      `"owed event PARKED" in the pod's logs.`,
+      `Some "${label}" updates could not be delivered after 12 tries (${when}). ` +
+      `Nothing is lost: they are kept and can be sent again. ` +
+      `Last error: ${cardError(s.lastError)}. ` +
+      `Ask your admin or Synap support, quoting this card.`,
   };
 }
 
@@ -85,11 +121,11 @@ export async function raiseParkedEventSignals(
   const result: ParkedSignalResult = { raised: 0, bumped: 0, closed: 0 };
   try {
     const now = deps.now ?? new Date();
-    const day = utcDayOf(now);
+    const today = utcDayOf(now);
     const summaries = await summarizeParkedEventTypes(
       db,
       types,
-      new Date(`${day}T00:00:00.000Z`)
+      new Date(now.getTime() - LOOKBACK_MS)
     );
     if (summaries.length === 0) return result;
     const recipients = await (deps.recipients ?? resolvePodAdminUserIds)();
@@ -101,8 +137,19 @@ export async function raiseParkedEventSignals(
       return result;
     }
     for (const s of summaries) {
-      const key = eventsParkedKey(s.type, day);
-      const data = eventsParkedData(s);
+      const key = eventsParkedKey(s.type, s.day);
+      const data = eventsParkedData(s, today);
+      // The raw facts the card leaves out, for whoever reads the logs.
+      logger.warn(
+        {
+          eventType: s.type,
+          day: s.day,
+          count: s.count,
+          subject: s.lastSubjectKey,
+          error: s.lastError,
+        },
+        "owed events PARKED: raising or bumping the system.events_parked card"
+      );
       for (const userId of recipients) {
         try {
           const bump = await NotificationService.bumpOpenByDedupeKey({

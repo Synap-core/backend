@@ -1502,10 +1502,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // (`informational`, as `system.intelligence_degraded`).
     type: "system.events_parked",
     category: "system",
-    label: "Events not delivered",
+    label: "Updates not delivered",
     icon: "alert-triangle",
     priority: "high",
-    titleTemplate: "Events not delivered: {{eventType}}",
+    titleTemplate: "Updates not delivered: {{eventLabel}}",
     bodyTemplate: "{{summary}}",
     defaultChannels: ["in_app"],
     ttl: 0,

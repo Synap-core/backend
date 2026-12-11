@@ -190,14 +190,14 @@ describe("bumpOpenByDedupeKey (the one notification door)", () => {
       workspaceId: null,
       sourceType: "system",
       groupKey: key,
-      data: { eventType: "t", summary: "first" },
+      data: { eventLabel: "t", summary: "first" },
     });
   const bump = (summary: string) =>
     NotificationService.bumpOpenByDedupeKey({
       userId: ADMIN,
       type: EVENTS_PARKED_NOTIFICATION_TYPE,
       dedupeKey: key,
-      data: { eventType: "t", summary },
+      data: { eventLabel: "t", summary },
     });
 
   it("rewrites the body of the OPEN row, nothing else, and sends nothing", async () => {
@@ -247,18 +247,24 @@ describe("bumpOpenByDedupeKey (the one notification door)", () => {
 });
 
 describe("a parked event raises one card per type per UTC day", () => {
-  it("a park raises ONE card that says the type, the count, the subject, the error and that nothing is lost", async () => {
+  it("a park raises ONE card in plain words: what, how many, the error, that nothing is lost, whom to ask", async () => {
     const now = noon();
     await park(now, "focus_session:s-1", "queue unavailable");
     expect(await raise(now)).toEqual({ raised: 1, bumped: 0, closed: 0 });
     const all = await cards();
     expect(all).toHaveLength(1);
     expect(all[0]!.dedupe_key).toBe(eventsParkedKey(TYPE, utcDayOf(now)));
-    expect(all[0]!.title).toBe(`Events not delivered: ${TYPE}`);
-    expect(all[0]!.body).toContain(`1 event of type ${TYPE}`);
-    expect(all[0]!.body).toContain("focus_session:s-1");
-    expect(all[0]!.body).toContain("queue unavailable");
-    expect(all[0]!.body).toContain("Nothing is lost");
+    // The catalog's label, never the type id.
+    expect(all[0]!.title).toBe("Updates not delivered: Session closed");
+    expect(all[0]!.body).toBe(
+      'Some "Session closed" updates could not be delivered after 12 tries (1 today). ' +
+        "Nothing is lost: they are kept and can be sent again. " +
+        "Last error: queue unavailable. " +
+        "Ask your admin or Synap support, quoting this card."
+    );
+    // No machinery on the card: no type id, no subject key.
+    expect(all[0]!.body).not.toContain(TYPE);
+    expect(all[0]!.body).not.toContain("focus_session:s-1");
     // In-app only: never a push.
     expect(h.pushes).toHaveLength(0);
   });
@@ -279,9 +285,8 @@ describe("a parked event raises one card per type per UTC day", () => {
     expect(all[0]!.id).toBe(first!.id);
     expect(all[0]!.status).toBe("unread");
     expect(all[0]!.created_at).toEqual(first!.created_at);
-    expect(all[0]!.body).toContain(`2 events of type ${TYPE}`);
-    expect(all[0]!.body).toContain("focus_session:s-2");
-    expect(all[0]!.body).toContain("log append: boom");
+    expect(all[0]!.body).toContain("(2 today)");
+    expect(all[0]!.body).toContain("Last error: log append: boom.");
   });
 
   it("a card dismissed today stays dismissed; the next UTC day raises a fresh one", async () => {
@@ -300,12 +305,59 @@ describe("a parked event raises one card per type per UTC day", () => {
     expect(all.map((c) => c.status)).toEqual(["dismissed", "unread"]);
     expect(all[1]!.dedupe_key).toBe(eventsParkedKey(TYPE, utcDayOf(tomorrow)));
     // Tomorrow's count is tomorrow's parks only.
-    expect(all[1]!.body).toContain(`1 event of type ${TYPE}`);
+    expect(all[1]!.body).toContain("(1 today)");
   });
 
-  it("raises nothing for a type with no park today (yesterday's does not count)", async () => {
+  it("across midnight: a park at 23:59:58 signalled at 00:00:02 lands on ITS day's card; a park at 00:00:01 opens the new day's", async () => {
+    const midnight = new Date(
+      `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
+    );
+    const late = new Date(midnight.getTime() - 2000);
+    const signalled = new Date(midnight.getTime() + 2000);
+    await park(late, "focus_session:s-1", "queue unavailable");
+    expect(await raise(signalled)).toEqual({ raised: 1, bumped: 0, closed: 0 });
+    let all = await cards();
+    expect(all).toHaveLength(1);
+    expect(all[0]!.dedupe_key).toBe(eventsParkedKey(TYPE, utcDayOf(late)));
+    // Its day is not "today" any more: the card names it.
+    expect(all[0]!.body).toContain(`(1 on ${utcDayOf(late)})`);
+
+    await park(
+      new Date(midnight.getTime() + 1000),
+      "focus_session:s-2",
+      "queue unavailable"
+    );
+    expect(await raise(signalled)).toEqual({ raised: 1, bumped: 0, closed: 0 });
+    all = await cards();
+    expect(all.map((c) => c.dedupe_key)).toEqual([
+      eventsParkedKey(TYPE, utcDayOf(late)),
+      eventsParkedKey(TYPE, utcDayOf(signalled)),
+    ]);
+    // Each day counts its own parks.
+    expect(all[1]!.body).toContain("(1 today)");
+  });
+
+  it("cuts a long error to about 200 characters on the card", async () => {
     const now = noon();
-    await park(new Date(now.getTime() - DAY_MS), "focus_session:s-0", "old");
+    const long = `log append: ${"x".repeat(400)} END`;
+    await park(now, "focus_session:s-1", long);
+    await raise(now);
+    const [card] = await cards();
+    expect(card!.body).not.toContain("END");
+    const shown =
+      /Last error: (.*)\. Ask your admin/.exec(card!.body)?.[1] ?? "";
+    expect(shown.endsWith("…")).toBe(true);
+    expect(shown.length).toBeLessThanOrEqual(200);
+    expect(shown.length).toBeGreaterThan(150);
+  });
+
+  it("raises nothing for a park older than the one-day look-back", async () => {
+    const now = noon();
+    await park(
+      new Date(now.getTime() - DAY_MS - 60_000),
+      "focus_session:s-0",
+      "old"
+    );
     expect(await raise(now)).toEqual({ raised: 0, bumped: 0, closed: 0 });
     expect(await cards()).toHaveLength(0);
   });

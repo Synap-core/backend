@@ -234,22 +234,26 @@ export async function countParkedEvents(
   };
 }
 
-/** One type's rows parked since a moment: how many, and its newest one. */
+/** One type's parks on the UTC day of its newest park. */
 export interface ParkedEventTypeSummary {
   type: string;
+  /** The UTC day (`YYYY-MM-DD`) of the type's newest park: the card's day. */
+  day: string;
+  /** Rows of the type parked on that UTC day. */
   count: number;
   /** The newest parked row's `<subjectType>:<subjectId>`. */
   lastSubjectKey: string;
   /** Its last delivery error (what the 12th try said), or null. */
   lastError: string | null;
-  lastParkedAt: Date;
 }
 
 /**
- * Per type in `types`, the rows parked at or after `since`: how many, and the
- * newest one's subject and error (the parked-events signal, plan E2). A type
- * with none since then is left out. `since` is bound as text: a Date bind
- * crashes postgres.js 3.4.8 on the pod image.
+ * Per type in `types`, its NEWEST row parked at or after `since`, and how
+ * many rows of the type parked on that row's UTC day (the parked-events
+ * signal, plan E2). The day comes from the rows, never from the caller's
+ * clock: a row parked at 23:59:58 and signalled at 00:00:02 counts on its
+ * own day. A type with no park since `since` is left out. Bounds are bound
+ * as text: a Date bind crashes postgres.js 3.4.8 on the pod image.
  */
 export async function summarizeParkedEventTypes(
   db: Db,
@@ -260,17 +264,6 @@ export async function summarizeParkedEventTypes(
   const sinceIso = since.toISOString();
   const out: ParkedEventTypeSummary[] = [];
   for (const type of [...new Set(types)]) {
-    const parkedSince = and(
-      eq(eventOutbox.type, type),
-      isNotNull(eventOutbox.parkedAt),
-      sql`${eventOutbox.parkedAt} >= ${sinceIso}::timestamptz`
-    );
-    const [counted] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(eventOutbox)
-      .where(parkedSince);
-    const count = Number(counted?.n ?? 0);
-    if (count === 0) continue;
     const [last] = await db
       .select({
         subjectKey: eventOutbox.subjectKey,
@@ -278,16 +271,35 @@ export async function summarizeParkedEventTypes(
         parkedAt: eventOutbox.parkedAt,
       })
       .from(eventOutbox)
-      .where(parkedSince)
+      .where(
+        and(
+          eq(eventOutbox.type, type),
+          isNotNull(eventOutbox.parkedAt),
+          sql`${eventOutbox.parkedAt} >= ${sinceIso}::timestamptz`
+        )
+      )
       .orderBy(desc(eventOutbox.parkedAt))
       .limit(1);
-    if (!last) continue;
+    if (!last?.parkedAt) continue;
+    const day = new Date(last.parkedAt).toISOString().slice(0, 10);
+    const dayStart = `${day}T00:00:00.000Z`;
+    const [counted] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(eventOutbox)
+      .where(
+        and(
+          eq(eventOutbox.type, type),
+          isNotNull(eventOutbox.parkedAt),
+          sql`${eventOutbox.parkedAt} >= ${dayStart}::timestamptz`,
+          sql`${eventOutbox.parkedAt} < ${dayStart}::timestamptz + interval '1 day'`
+        )
+      );
     out.push({
       type,
-      count,
+      day,
+      count: Number(counted?.n ?? 0),
       lastSubjectKey: last.subjectKey,
       lastError: last.lastError ?? null,
-      lastParkedAt: new Date(last.parkedAt!),
     });
   }
   return out;
