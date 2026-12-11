@@ -480,7 +480,6 @@ describe("the panel at rest", () => {
     expect(rest.cards.map((c) => c.page.id)).toEqual([
       "processes",
       "automations",
-      "tools",
     ]);
     expect(rest.earlier?.id).toBe("audit");
     expect(restFor("data", "admin").cards.map((c) => c.page.id)).toEqual([
@@ -494,7 +493,6 @@ describe("the panel at rest", () => {
     expect(engine.cards.map((c) => c.page.id)).toEqual([
       "processes",
       "automations",
-      "tools",
     ]);
     expect(engine.earlier).toBeNull();
     // Kinds and Entities are admin pages: a member's Data holds no card.

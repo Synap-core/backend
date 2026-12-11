@@ -175,7 +175,8 @@ describe("buildNeedsYou unknown and malformed sections", () => {
     expect(row.headline).toBe("Quality dipped");
     expect(row.action).toEqual({
       kind: "link",
-      label: "Open intelligence",
+      // The page's name mid-sentence, its acronym kept.
+      label: "Open AI providers",
       exit: { href: "/intelligence" },
     });
   });

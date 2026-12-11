@@ -5,7 +5,13 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { navSection, sectionFor, type NavItem } from "../../../lib/console-nav";
+import {
+  navItem,
+  navSection,
+  sectionFor,
+  type NavId,
+  type NavItem,
+} from "../../../lib/console-nav";
 import type { DiagnoseSection } from "../home/_lib/needs-you";
 import type { PodUpdatesView } from "../updates/_lib/updates-model";
 import {
@@ -69,25 +75,35 @@ function reads(over: Partial<SectionReads> = {}): SectionReads {
   };
 }
 
+type Hub = "data" | "engine" | "knowhow" | "status" | "safety";
+const HUBS: readonly Hub[] = ["data", "engine", "knowhow", "status", "safety"];
+
 function pagesOf(
-  id: "data" | "engine" | "people" | "governance" | "pod",
+  id: Hub,
   role: "admin" | "member" = "admin"
 ): readonly NavItem[] {
   return sectionFor(navSection(id), role)?.pages ?? [];
 }
 
-function dash(
-  id: "data" | "engine" | "people" | "governance" | "pod",
+/** A dashboard over any pages: the model is the section's, not its ids'. */
+function dashOf(
+  pages: readonly NavItem[],
   r: SectionReads = reads(),
   role: "admin" | "member" = "admin"
 ) {
-  return buildSectionDashboard({
-    pages: pagesOf(id, role),
-    reads: r,
-    audience: role,
-    now: NOW,
-  });
+  return buildSectionDashboard({ pages, reads: r, audience: role, now: NOW });
 }
+
+function dash(
+  id: Hub,
+  r: SectionReads = reads(),
+  role: "admin" | "member" = "admin"
+) {
+  return dashOf(pagesOf(id, role), r, role);
+}
+
+/** Pages that no hub lists any more (their sections land on them). */
+const items = (...ids: NavId[]) => ids.map(navItem);
 
 function body(
   d: ReturnType<typeof dash>,
@@ -101,9 +117,9 @@ describe("Needs you now: Home's rows, for this section's pages only", () => {
     state: "ready",
     value: [
       section("schema_contract"), // Kinds (Data)
-      section("capabilities"), // Tools (Engine)
-      section("resources", "degraded"), // Pod health (Pod)
-      section("agent_activity"), // Agents (People)
+      section("capabilities"), // Tools (its own row)
+      section("resources", "degraded"), // Pod health (Status)
+      section("agent_activity"), // Agents (its own row)
       section("failed_flows", "degraded"), // left for the desktop app
       section("review_backlog"), // Requests: never a section's
     ],
@@ -114,31 +130,35 @@ describe("Needs you now: Home's rows, for this section's pages only", () => {
     expect(dash("data", r).needs.map((n) => n.key)).toEqual([
       "schema_contract",
     ]);
-    expect(dash("engine", r).needs.map((n) => n.key)).toEqual(["capabilities"]);
-    expect(dash("people", r).needs.map((n) => n.key)).toEqual([
-      "agent_activity",
-    ]);
-    expect(dash("pod", r).needs.map((n) => n.key)).toEqual(["resources"]);
-    expect(dash("governance", r).needs).toEqual([]);
+    expect(dash("status", r).needs.map((n) => n.key)).toEqual(["resources"]);
+    // Tools and Agents are rows of their own now: no hub lists their checks.
+    expect(dash("engine", r).needs).toEqual([]);
+    expect(dash("knowhow", r).needs).toEqual([]);
+    expect(dash("safety", r).needs).toEqual([]);
+    expect(dashOf(items("tools", "agents"), r).needs.map((n) => n.key)).toEqual(
+      ["capabilities", "agent_activity"]
+    );
   });
 
   it("never shows a row that belongs to no page (desktop work, requests)", () => {
-    const all = (["data", "engine", "people", "governance", "pod"] as const)
-      .flatMap((id) => dash(id, reads({ diagnose })).needs)
-      .map((n) => n.key);
+    const all = HUBS.flatMap((id) => dash(id, reads({ diagnose })).needs).map(
+      (n) => n.key
+    );
     expect(all).not.toContain("failed_flows");
     expect(all).not.toContain("review_backlog");
   });
 
-  it("puts a last update that did not land under Pod, and only there", () => {
+  it("puts a last update that did not land under Pod updates, and only there", () => {
     const r = reads({
       updates: {
         state: "ready",
         value: updatesView({ outcomeStatus: "rolled_back" }),
       },
     });
-    expect(dash("pod", r).needs.map((n) => n.key)).toEqual(["pod_update"]);
-    expect(dash("data", r).needs).toEqual([]);
+    expect(dashOf(items("updates"), r).needs.map((n) => n.key)).toEqual([
+      "pod_update",
+    ]);
+    for (const id of HUBS) expect(dash(id, r).needs, id).toEqual([]);
   });
 
   it("says the health checks failed rather than nothing needs you", () => {
@@ -148,9 +168,10 @@ describe("Needs you now: Home's rows, for this section's pages only", () => {
     expect(
       dash("data", reads({ diagnose: { state: "loading" } })).needsRead
     ).toBe("loading");
-    // Pod waits for its updates read too before it may say "nothing".
+    // Pod updates waits for its updates read too before it may say "nothing".
     expect(
-      dash("pod", reads({ updates: { state: "loading" } })).needsRead
+      dashOf(items("updates"), reads({ updates: { state: "loading" } }))
+        .needsRead
     ).toBe("loading");
     expect(
       dash("data", reads({ updates: { state: "loading" } })).needsRead
@@ -164,13 +185,9 @@ describe("Now: one card per page, in the sidebar's order", () => {
       "kinds",
       "entities",
     ]);
-    const pod = dash("pod").cards.map((c) => c.page.id);
-    expect(pod).toEqual(
-      pagesOf("pod")
-        .map((p) => p.id)
-        .filter((id) => id !== "audit")
-    );
-    expect(pod).not.toContain("audit");
+    const safety = dash("safety").cards.map((c) => c.page.id);
+    expect(pagesOf("safety").map((p) => p.id)).toContain("audit");
+    expect(safety).toEqual(["security", "keys", "backups"]);
   });
 
   it("shows a measured number, even 0, from the counts read", () => {
@@ -193,7 +210,10 @@ describe("Now: one card per page, in the sidebar's order", () => {
   });
 
   it("says a failed read failed, with what to retry, never a 0", () => {
-    const failed = dash("people", reads({ stats: { state: "failed" } }));
+    const failed = dashOf(
+      items("members", "agents"),
+      reads({ stats: { state: "failed" } })
+    );
     expect(body(failed, "members")).toEqual({
       kind: "failed",
       retry: ["stats"],
@@ -202,14 +222,14 @@ describe("Now: one card per page, in the sidebar's order", () => {
       kind: "failed",
       retry: ["stats"],
     });
-    const errors = dash("pod", reads({ latestError: { state: "failed" } }));
+    const errors = dash("status", reads({ latestError: { state: "failed" } }));
     expect(body(errors, "errors")).toEqual({
       kind: "failed",
       retry: ["latestError"],
     });
     // An update record that exists but cannot be read is not "none".
-    const unreadable = dash(
-      "pod",
+    const unreadable = dashOf(
+      items("updates"),
       reads({
         updates: {
           state: "ready",
@@ -231,17 +251,18 @@ describe("Now: one card per page, in the sidebar's order", () => {
 
   it("keeps the description line where no cheap read exists", () => {
     const about = [
-      ["engine", "processes"],
-      ["governance", "rules"],
-      ["governance", "whoCan"],
-      ["governance", "approvals"],
-      ["pod", "security"],
-      ["pod", "keys"],
+      "processes",
+      "rules",
+      "whoCan",
+      "approvals",
+      "security",
+      "keys",
     ] as const;
-    for (const [s, page] of about) {
-      expect(body(dash(s), page), page).toEqual({ kind: "about" });
+    for (const page of about) {
+      expect(body(dashOf(items(page)), page), page).toEqual({ kind: "about" });
       expect(CARD_READS[page], page).toBeUndefined();
     }
+    expect(body(dash("knowhow"), "rules")).toEqual({ kind: "about" });
   });
 
   it("marks a page with the worst diagnose check placed on it", () => {
@@ -269,8 +290,9 @@ describe("Now: one card per page, in the sidebar's order", () => {
   });
 
   it("reads each pod part's own state", () => {
-    const pod = dash(
-      "pod",
+    const parts = items("backups", "intelligence", "errors", "updates");
+    const pod = dashOf(
+      parts,
       reads({
         backups: {
           state: "ready",
@@ -303,8 +325,8 @@ describe("Now: one card per page, in the sidebar's order", () => {
       caption: { key: "card.updates.landed" },
     });
 
-    const calm = dash(
-      "pod",
+    const calm = dashOf(
+      parts,
       reads({
         backups: {
           state: "ready",
@@ -347,28 +369,22 @@ describe("Now: one card per page, in the sidebar's order", () => {
 });
 
 describe("Coming up and Earlier", () => {
-  it("lists the next update under Pod when updates install on their own", () => {
+  it("lists the next update under Pod updates when updates install on their own", () => {
     const auto = reads({
       updates: {
         state: "ready",
         value: updatesView({ settings: { auto: true, channel: "fast" } }),
       },
     });
-    expect(dash("pod", auto).next).toEqual([
+    expect(dashOf(items("updates"), auto).next).toEqual([
       expect.objectContaining({ key: "next.updates.auto", channel: "fast" }),
     ]);
     expect(dash("data", auto).next).toEqual([]);
-    expect(dash("pod").next).toEqual([]);
+    expect(dashOf(items("updates")).next).toEqual([]);
   });
 
   it("links the past once, to the Audit log", () => {
-    for (const id of [
-      "data",
-      "engine",
-      "people",
-      "governance",
-      "pod",
-    ] as const) {
+    for (const id of HUBS) {
       expect(dash(id).earlier?.id, id).toBe("audit");
     }
   });
@@ -387,13 +403,14 @@ describe("readsFor: only what the section's cards use", () => {
       "diagnose",
       "stats",
     ]);
-    expect([...readsFor(pagesOf("governance"))]).toEqual(["diagnose"]);
-    expect([...readsFor(pagesOf("pod"))].sort()).toEqual([
+    expect([...readsFor(pagesOf("knowhow"))]).toEqual(["diagnose"]);
+    expect([...readsFor(pagesOf("status"))].sort()).toEqual([
+      "diagnose",
+      "latestError",
+    ]);
+    expect([...readsFor(pagesOf("safety"))].sort()).toEqual([
       "backups",
       "diagnose",
-      "intelligence",
-      "latestError",
-      "updates",
     ]);
     expect(readsFor([]).size).toBe(0);
   });

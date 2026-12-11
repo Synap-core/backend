@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * `/intelligence` — the AI of this pod, three objects on three tabs
+ * `/intelligence` — AI providers (founder, 10–11 Dec 2026: the nav's word,
+ * `navLabel`; the route stays): the AI of this pod, three objects on three tabs
  * (`?section=`, Your AI by default; plan "Intelligence page: domain map and
  * consolidation proposal", 27 Nov 2026):
  *   Your AI  — the signed-in person's own Synap AI: connected, what it runs
@@ -17,6 +18,7 @@
 
 import { Sparkles } from "lucide-react";
 import { Suspense } from "react";
+import { navLabel } from "../../../lib/console-nav";
 import { UrlTabs, type UrlTab } from "../components/url-tabs";
 import { PageShell } from "../components/page-header";
 import {
@@ -58,7 +60,7 @@ export default function IntelligencePage() {
         </span>
         <div className="flex flex-col gap-1">
           <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
-            Intelligence
+            {navLabel("intelligence")}
           </h1>
           <p className="text-[13px] text-foreground/65">
             Your AI, the models it may use, and the service that runs it.
@@ -71,7 +73,7 @@ export default function IntelligencePage() {
       <Suspense fallback={SECTIONS[0]!.content}>
         <UrlTabs
           param={INTELLIGENCE_TAB_PARAM}
-          ariaLabel="Intelligence sections"
+          ariaLabel={`${navLabel("intelligence")} sections`}
           tabs={SECTIONS}
         />
       </Suspense>
