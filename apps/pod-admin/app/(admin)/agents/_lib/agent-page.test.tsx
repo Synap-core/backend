@@ -220,6 +220,13 @@ describe("/agents/[id] — Move to a computer", () => {
   it("is offered to a pod admin who does not own it (the console is pod-admin only)", () => {
     answer();
     h.failed.clear();
+    // On no computer: the move door is open and says so (on one, its fact
+    // names the computer and the door stays closed).
+    const list = h.answers.get("agentUsers.list") as Array<{ id: string }>;
+    h.answers.set(
+      "agentUsers.list",
+      list.map((r) => (r.id === h.id ? { ...r, hostComputer: null } : r))
+    );
     h.answers.set("agentUsers.moveTargets", {
       current: null,
       computers: [{ id: COMPUTER, name: "Build box" }],
