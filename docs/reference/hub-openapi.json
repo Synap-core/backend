@@ -13533,7 +13533,7 @@
       "get": {
         "tags": ["Import"],
         "summary": "Poll a background corpus-import job",
-        "description": "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods.",
+        "description": "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods. `sessionId` is the run session the job belongs to (the run's page); `progress` is where the run stands as that session records it (state, files structured of the total, chunk); both null when the job has no session or wrote no progress yet, absent on older pods.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -13601,6 +13601,31 @@
                           }
                         }
                       }
+                    },
+                    "sessionId": { "type": ["string", "null"] },
+                    "progress": {
+                      "type": ["object", "null"],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": ["running", "finished", "failed"]
+                        },
+                        "jobId": { "type": ["string", "null"] },
+                        "filesTotal": { "type": "number" },
+                        "filesProcessed": { "type": ["number", "null"] },
+                        "filesFailed": { "type": ["number", "null"] },
+                        "chunk": { "type": "number" },
+                        "chunks": { "type": "number" },
+                        "updatedAt": { "type": "string" }
+                      },
+                      "required": [
+                        "state",
+                        "jobId",
+                        "filesTotal",
+                        "filesProcessed",
+                        "filesFailed",
+                        "updatedAt"
+                      ]
                     }
                   },
                   "required": [
