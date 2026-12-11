@@ -7,10 +7,12 @@
  * on its page). Today's `personalities` rows (`personalities.list`: the
  * pod-wide ones and the reader's own; archived ones are never listed).
  *
- * Which agents hold one, and the playbook steps that name one, come with the
- * duties merge (phase 2): nothing about them is drawn here yet.
+ * How many agents hold each is a mark on its card (`personalities.usedBy`,
+ * lane W5a, backend#1848); its page lists them and the playbook steps that
+ * name it.
  */
 
+import { Bot } from "lucide-react";
 import { useMemo } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
@@ -39,6 +41,15 @@ export default function PersonalitiesPage() {
     [personalities.data]
   );
   const known = skills.skills as readonly KnowhowSkillSource[] | null;
+  // Who holds each (lane W5a's `personalities.usedBy`), one read per card.
+  const usage = trpc.useQueries((q) =>
+    rows.map((p) =>
+      q.personalities.usedBy(
+        { slug: p.slug },
+        { staleTime: 30_000, retry: false }
+      )
+    )
+  );
 
   return (
     <PageShell>
@@ -59,9 +70,10 @@ export default function PersonalitiesPage() {
         skeletonRows={3}
       >
         <div className={GALLERY_GRID}>
-          {rows.map((p) => {
+          {rows.map((p, i) => {
             // The marks are facts only once the skills read answered.
             const parts = known ? personalityParts(p, known) : null;
+            const agents = usage[i]?.data?.agents.length ?? 0;
             return (
               <GalleryCard
                 key={p.id}
@@ -73,10 +85,18 @@ export default function PersonalitiesPage() {
                 }
                 description={p.description ?? undefined}
                 foot={
-                  parts &&
-                  (parts.skills.length > 0 || parts.rules.length > 0) ? (
+                  agents > 0 ||
+                  (parts &&
+                    (parts.skills.length > 0 || parts.rules.length > 0)) ? (
                     <span className="flex items-center gap-3">
-                      {parts.skills.length > 0 && (
+                      {agents > 0 && (
+                        <Mark
+                          Icon={Bot}
+                          label={t("personality.marks.agents", { n: agents })}
+                          n={agents}
+                        />
+                      )}
+                      {parts && parts.skills.length > 0 && (
                         <Mark
                           Icon={SkillIcon}
                           label={t("personality.marks.skills", {
@@ -85,7 +105,7 @@ export default function PersonalitiesPage() {
                           n={parts.skills.length}
                         />
                       )}
-                      {parts.rules.length > 0 && (
+                      {parts && parts.rules.length > 0 && (
                         <Mark
                           Icon={RuleIcon}
                           label={t("personality.marks.rules", {

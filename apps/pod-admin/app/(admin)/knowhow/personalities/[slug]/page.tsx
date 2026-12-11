@@ -11,16 +11,16 @@
  * Read: `personalities.get({ slug })` (the pod-wide one or the reader's own,
  * theirs first); the skills it names resolve against every skill the reader
  * can see (`useAllSkills`); space names from `workspaces.list`. Read-only
- * today: who holds it and which playbook steps name it come with the duties
- * merge (phase 2), and so does editing it here.
+ * today. Who holds it and which playbook steps name it: `personalities.usedBy`
+ * (lane W5a, backend#1848), in the rail. Editing it here is a later slice.
  */
 
-import { Lock, ChevronRight } from "lucide-react";
+import { Bot, Lock, ChevronRight, Workflow } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { resolveToolLabel } from "@synap-core/types/vocabulary";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { agentHref, navHref, navLabel } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../../lib/open-in";
 import { trpc } from "../../../../../lib/trpc";
@@ -29,7 +29,10 @@ import { prepareContent } from "../../../../_lib/object/content/markdown-model";
 import { FactsGrid, type Fact } from "../../../../_lib/object/facts-grid";
 import { loadFailure } from "../../../../_lib/object/load-failure";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
-import { ResourceRowError } from "../../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+} from "../../../components/resource-row";
 import { useAllSkills } from "../../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS } from "../../_lib/copy";
 import {
@@ -75,6 +78,12 @@ export default function PersonalityPage() {
     refs.map((r) =>
       q.diagnose.resolveOpen({ id: r.id }, { staleTime: 60_000, retry: false })
     )
+  );
+
+  // Who uses it (lane W5a): the agents holding it, the playbook steps naming it.
+  const usage = trpc.personalities.usedBy.useQuery(
+    { slug },
+    { enabled: Boolean(query.data), staleTime: 30_000, retry: false }
   );
 
   if (query.isLoading) return FRAME.loading(t("personality.loading"));
@@ -247,6 +256,91 @@ export default function PersonalityPage() {
         )}
       </div>
     ),
+    rail: <UsedBy usage={usage} />,
     advanced: { ids: [{ label: t("id.loadsBy"), value: p.slug }], raw: p },
   });
+}
+
+interface UsageRead {
+  data?: {
+    agents: ReadonlyArray<{
+      agentUserId: string;
+      name: string;
+      isDefault: boolean;
+    }>;
+    playbookSteps: ReadonlyArray<{
+      playbookId: string;
+      playbookName: string;
+      stageKey: string;
+      stageName: string;
+    }>;
+  };
+  isLoading: boolean;
+  isError: boolean;
+  refetch: () => unknown;
+}
+
+/**
+ * The rail: the agents that hold it (its default ones marked) and the
+ * playbook steps that name it, each a door to its own page. A section with
+ * nothing is omitted; a failed read says so with Retry, never "nobody".
+ */
+function UsedBy({ usage }: { usage: UsageRead }) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const router = useRouter();
+  if (usage.isError)
+    return (
+      <ResourceRowError
+        message={t("personality.usageFailed")}
+        onRetry={() => void usage.refetch()}
+      />
+    );
+  const agents = usage.data?.agents ?? [];
+  const steps = usage.data?.playbookSteps ?? [];
+  if (agents.length === 0 && steps.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-5">
+      {agents.length > 0 && (
+        <section className="flex flex-col gap-1.5">
+          <h2 className="text-[13px] font-medium text-foreground">
+            {t("personality.usedBy")}
+          </h2>
+          <div className="-mx-2 divide-y divide-foreground/[0.05]">
+            {agents.map((a) => (
+              <ResourceRow
+                key={a.agentUserId}
+                Icon={Bot}
+                primary={a.name}
+                // Only the default is marked: taking it on is the usual case.
+                secondary={a.isDefault ? t("personality.default") : undefined}
+                onSelect={() => router.push(agentHref(a.agentUserId))}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+      {steps.length > 0 && (
+        <section className="flex flex-col gap-1.5">
+          <h2 className="text-[13px] font-medium text-foreground">
+            {t("personality.steps")}
+          </h2>
+          <div className="-mx-2 divide-y divide-foreground/[0.05]">
+            {steps.map((step) => (
+              <ResourceRow
+                key={`${step.playbookId}:${step.stageKey}`}
+                Icon={Workflow}
+                primary={step.stageName}
+                secondary={step.playbookName}
+                onSelect={() =>
+                  router.push(
+                    `${navHref("processes")}/${encodeURIComponent(step.playbookId)}`
+                  )
+                }
+              />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }

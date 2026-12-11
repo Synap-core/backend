@@ -115,6 +115,12 @@ export const en = {
   "tier.complex": "Deepest",
   "personality.marks.skills": "{n, plural, one {# skill} other {# skills}}",
   "personality.marks.rules": "{n, plural, one {# rule} other {# rules}}",
+  "personality.marks.agents":
+    "{n, plural, one {# agent holds it} other {# agents hold it}}",
+  "personality.usedBy": "Used by",
+  "personality.steps": "Playbook steps",
+  "personality.default": "Default",
+  "personality.usageFailed": "Couldn’t read who uses it.",
   // The New forms
   "create.skill.title": "New skill",
   "create.rule.title": "New rule",
@@ -237,6 +243,12 @@ export const fr: Catalog<typeof en> = {
   "personality.marks.skills":
     "{n, plural, one {# compétence} other {# compétences}}",
   "personality.marks.rules": "{n, plural, one {# règle} other {# règles}}",
+  "personality.marks.agents":
+    "{n, plural, one {# agent l’adopte} other {# agents l’adoptent}}",
+  "personality.usedBy": "Utilisée par",
+  "personality.steps": "Étapes de playbook",
+  "personality.default": "Par défaut",
+  "personality.usageFailed": "Impossible de lire qui l’utilise.",
   "create.skill.title": "Nouvelle compétence",
   "create.rule.title": "Nouvelle règle",
   "create.name": "Nom",
