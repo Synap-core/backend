@@ -756,6 +756,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/pod-hygiene-cleanup-pack-cron.js");
         const { registerNotificationCreator } =
           await import("@synap/jobs/utils/notification-creator.js");
+        const { registerParkedEventsSignal } =
+          await import("@synap/jobs/workers/lifecycle-transition-sweeper.js");
         const { registerEventEndRunner } =
           await import("@synap/jobs/workers/event-end-cron.js");
         const { registerKeyGrantAudience } =
@@ -1018,6 +1020,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerServiceHealthNotifier((input) =>
           api.notifyIntelligenceServiceUnhealthy(input)
         );
+        // A durable event parked after its 12th try: one bell card per type
+        // per UTC day for the pod's owner and admins, its count bumped.
+        registerParkedEventsSignal(async (types) => {
+          await api.raiseParkedEventSignals(types);
+        });
         log.info(
           "Registered capability / mail-feed / event-sync / event-end / session-recap / signal handlers (IoC)"
         );
