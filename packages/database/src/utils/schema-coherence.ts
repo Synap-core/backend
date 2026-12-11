@@ -48,6 +48,7 @@ import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
 import { waits } from "../schema/waits.js";
+import { eventOutbox } from "../schema/event-outbox.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -1028,6 +1029,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "playbook_versions",
     column: "definition",
     addedBy: "0416_playbook_runner_and_versions.sql",
+  },
+  // A playbook's declared work type (0501): every playbook read selects it,
+  // and every hand-off and wake reads it (`work-fit.ts`).
+  {
+    table: "playbooks",
+    column: "work",
+    addedBy: "0501_playbook_work.sql",
   },
   // Who works each step of a run (0422): the stage runner writes a row on
   // every step entry, so its absence fails every stage advance.
@@ -2469,6 +2477,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "event_id",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
+  // The event outbox (0502, durable-events plan E2). Absence means every door
+  // that owes its fact (`oweEvent`, in the caller's transaction) fails, and
+  // the write it belongs to rolls back with it.
+  {
+    table: "event_outbox",
+    column: "subject_key",
+    addedBy: "0502_event_outbox.sql",
+  },
+  {
+    table: "event_outbox",
+    column: "delivered",
+    addedBy: "0502_event_outbox.sql",
+  },
+  {
+    table: "event_outbox",
+    column: "claimed_until",
+    addedBy: "0502_event_outbox.sql",
+  },
+  {
+    table: "event_outbox",
+    column: "parked_at",
+    addedBy: "0502_event_outbox.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -2713,6 +2744,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "renderer_bundle_updates",
     column: "apply_after",
     addedBy: "0449_renderer_bundle_updates.sql",
+  },
+  // Renderer pack choices (0503): `renderers.status` reads them on every page
+  // that draws pod content, and every install and removal of a pack writes
+  // them; absence means every one of those would fail (42P01).
+  {
+    table: "renderer_pack_choices",
+    column: "content_type",
+    addedBy: "0503_renderer_packs.sql",
   },
 
   // Document passages (0358b) — a document body as recall-sized units, and
@@ -3596,6 +3635,10 @@ const REQUIRED_INDEX_TABLES = [
   // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
   // The partial ref, due-date and lapse indexes are what fires a Wait.
   waits,
+  // Event outbox (0502): `event_outbox_dedupe_uq` IS "a producer's key is owed
+  // once" (the door's insert conflicts on it); the pending and per-subject
+  // partial indexes are what the claim's turn check and the sweep read.
+  eventOutbox,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

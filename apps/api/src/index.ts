@@ -22,7 +22,6 @@ import "dotenv/config";
 import { Hono, type Context as HonoContext } from "hono";
 import { HTTPException } from "hono/http-exception";
 
-import { logger } from "hono/logger";
 import { redactSecretPath } from "./middleware/redact-secret-path.js";
 import { responseCompression } from "./middleware/response-compression.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -71,6 +70,7 @@ import {
   watchPodRateLimits,
 } from "./middleware/security.js";
 import { usageTelemetry } from "./middleware/usage-telemetry.js";
+import { accessLog } from "./middleware/access-log.js";
 import { eventLoopWatch } from "./status/event-loop-watch.js";
 import { configuredPodAdminBase } from "./pod-admin-config.js";
 import { registerInviteBounce } from "./invite-bounce.js";
@@ -334,15 +334,12 @@ apiLogger.info("Security middleware registered");
 // HTTP Cache Headers — see pod-edge-cors.ts (extracted verbatim, Sites W3).
 app.use("*", httpCacheHeadersMiddleware);
 
-// Logging — the path is redacted first: two routes carry their capability IN
-// the path (calendar ICS feed, agent setup hand-off), and a subscribed calendar
-// client would otherwise write its permanent token to stdout every 5 minutes.
-app.use(
-  "*",
-  logger((message, ...rest) =>
-    console.log(redactSecretPath(message), ...rest.map(String))
-  )
-);
+// Logging — one line in, one line out, with the time, the calling key's id
+// prefix and the client (middleware/access-log.ts). The path is redacted first:
+// routes carry their capability IN the path (calendar ICS feed, agent setup
+// hand-off), and a subscribed calendar client would otherwise write its
+// permanent token to stdout every 5 minutes.
+app.use("*", accessLog());
 
 // Data check for /health — see status/pod-data-status.ts for why a data alarm
 // is a body field ("degraded" + `data`) and never a non-200.

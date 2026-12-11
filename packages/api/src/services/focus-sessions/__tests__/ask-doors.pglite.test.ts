@@ -135,6 +135,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   notifications,
   notificationPreferences,
@@ -341,6 +342,7 @@ describe("W2 typed ask doors", () => {
     for (const t of [
       focusSessions,
       // Slot doors owe their transition.
+      eventOutbox,
       lifecycleTransitionOutbox,
       notifications,
       notificationPreferences,

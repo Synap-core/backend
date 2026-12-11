@@ -588,6 +588,9 @@ export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/
 export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
+// Exported for @synap/jobs' `registerAppliedApprovalFailureRecorder` IoC slot:
+// a request already approved that a worker failed to apply.
+export { recordAppliedApprovalFailure } from "./services/proposals/record-applied-approval-failure.js";
 // Session recall runner — apps/api fills the @synap/jobs `registerSessionRecallRunner`
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";

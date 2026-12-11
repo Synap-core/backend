@@ -36,6 +36,10 @@ import {
   resolveWorkProtocolLabel,
   sentenceCaseLabel,
 } from "@synap-core/types/vocabulary";
+import {
+  AGENT_ADD_REFUSALS,
+  type AgentAddRefusal,
+} from "@synap-core/types/host-jobs";
 import type { SubjectEventLike } from "../../../_lib/object/subject-activity";
 import type { StatusKind } from "../../components/status-pill";
 
@@ -46,7 +50,6 @@ export {
   computerKeyState,
   days,
   daysLeft,
-  CONNECT_COMMAND,
   isLiveKey,
   platformLabel,
   RECONNECT_COMMAND,
@@ -64,6 +67,14 @@ export interface ComputerAgentLike {
   displayName: string;
   lastSeenAt: Date | string | null;
   key: ComputerKeyLike | null;
+  /** Its newest add from pod admin (`machines.addAgent`); null/absent = none. */
+  lastAdd?: {
+    status: string;
+    queuedAt: Date | string;
+    templateSlug: string | null;
+    /** What the computer said when it failed (its words: a detail). */
+    error?: string | null;
+  } | null;
 }
 
 /** A row of `machines.list` (and of `machines.adminList`, which adds `owner`). */
@@ -480,11 +491,20 @@ export function revokeLine(c: ComputerLike): string {
 
 // ─── "Starts its agents": the card, and the one command a computer runs ─
 
-/** The CLI package, as every command the console hands over names it. */
-const CLI_PACKAGE = AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
+/**
+ * The npm dist-tag every command below installs or runs the CLI from. `next`
+ * until a stable CLI is published: `latest` (1.13.0, 27 Oct 2026) has no
+ * `synap waker` and its `init` sets nothing up to start agents (both only on
+ * `next`, synap-cli#146). Switching back to `latest` needs that stable
+ * release first (the founder's step). The one place the tag is named.
+ */
+export const CLI_DIST_TAG = "next";
+
+/** The CLI package at {@link CLI_DIST_TAG}, as every command below names it. */
+const CLI_PACKAGE = `${AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
   / init$/,
   ""
-);
+)}@${CLI_DIST_TAG}`;
 /**
  * The ONE command a computer runs, once: installs the CLI globally (a service
  * cannot run from npx's cache, synap-cli `checkSynapEntry`), then installs
@@ -492,6 +512,12 @@ const CLI_PACKAGE = AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
  * unit on Linux). A CLI command, copied verbatim: its words are the CLI's.
  */
 export const WAKER_INSTALL_COMMAND = `npm install -g ${CLI_PACKAGE} && synap waker install`;
+/**
+ * The ONE command a NEW computer runs: installs the CLI globally, connects
+ * the computer, and sets up what starts its agents (`synap init` installs it
+ * by default, synap-cli#146). What is left is one switch, on its page.
+ */
+export const SETUP_COMMAND = `npm install -g ${CLI_PACKAGE} && synap init`;
 /** Runs it in the foreground: an OS with no service keeps it running itself. */
 export const WAKER_RUN_COMMAND = `npx ${CLI_PACKAGE} waker`;
 /** Says whether it runs and what the pod answers it. */
@@ -537,26 +563,42 @@ export function setupCommandFor(
 /** The card's state mark: can this computer start its agents now. */
 export type StartAgentsMark = "ready" | "off" | "not_running" | "not_set_up";
 
+/**
+ * The step "Set up this computer" waits on, in order: `run` the one command
+ * on it (never set up), or `check` it (set up, not answering now); then
+ * `allow` it to start its agents (the switch). Null: ready.
+ */
+export type SetupStep = "run" | "check" | "allow";
+
 export interface StartAgentsCard {
   mark: StartAgentsMark;
   /** The mark's word. */
   markLabel: string;
-  /** The card's sentence. */
+  /** The current step's sentence (ready: what it does now). */
   line: string;
   /** The command to run on the computer, when one is owed. */
   setup: SetupCommand | null;
+  /** The step it waits on; null = ready, it starts its agents. */
+  step: SetupStep | null;
+  /** Step one is done: something on it asked the pod for work once. */
+  ran: boolean;
+  /** Step two is done: "Let it start its agents" is on. */
+  allowed: boolean;
 }
 
 /**
- * The "Starts its agents" card, from the switch and what the start rule
- * reads (`computerWakerOf`): `waker === null` = nothing on it ever asked the
- * pod for work (hand over the setup command for its OS); `online === false`
- * = it was set up and is not answering now (hand over the status command).
+ * "Set up this computer", ONE guided step from what the start rule reads
+ * (`computerWakerOf`) and the switch: run the command (`waker === null`:
+ * nothing on it ever asked the pod for work; the command for its OS), or
+ * check it (`online === false`: set up, not answering; the status command),
+ * then let it start its agents; it ends on the ready mark.
  */
 export function startAgentsCard(c: ComputerLike): StartAgentsCard {
   const t = computersT();
   const computer = c.name;
   const waker = c.waker ?? null;
+  const allowed = c.wakesAgents === true;
+  const ran = waker !== null;
   const mark = (
     m: StartAgentsMark
   ): Pick<StartAgentsCard, "mark" | "markLabel"> => ({
@@ -572,12 +614,22 @@ export function startAgentsCard(c: ComputerLike): StartAgentsCard {
     ),
   });
   if (waker?.online) {
-    return c.wakesAgents
-      ? { ...mark("ready"), line: t("start.ready", { computer }), setup: null }
+    return allowed
+      ? {
+          ...mark("ready"),
+          line: t("start.ready", { computer }),
+          setup: null,
+          step: null,
+          ran,
+          allowed,
+        }
       : {
           ...mark("off"),
-          line: t("start.readyOff", { computer }),
+          line: t("setup.allowLine"),
           setup: null,
+          step: "allow",
+          ran,
+          allowed,
         };
   }
   if (waker) {
@@ -585,12 +637,18 @@ export function startAgentsCard(c: ComputerLike): StartAgentsCard {
       ...mark("not_running"),
       line: t("start.notRunning", { computer }),
       setup: { command: WAKER_STATUS_COMMAND, note: null, noteCommand: null },
+      step: "check",
+      ran,
+      allowed,
     };
   }
   return {
     ...mark("not_set_up"),
-    line: t(c.wakesAgents ? "start.setUpOn" : "start.setUp", { computer }),
+    line: t("setup.run", { computer }),
     setup: setupCommandFor(c.platform),
+    step: "run",
+    ran,
+    allowed,
   };
 }
 
@@ -638,6 +696,8 @@ export function computerNextMove(c: ComputerLike): ComputerNextMove {
 /** The page's anchors its next move lands on (focused on arrival). */
 export const RECONNECT_ANCHOR = "reconnect";
 export const INSTALLS_ANCHOR = "installs";
+/** Its agents card, where an add's refusal is said. */
+export const AGENTS_ANCHOR = "agents-here";
 
 // ─── Takes (decision a47cab7b) ───────────────────────────────────────
 
@@ -704,4 +764,227 @@ export function takesSavedLine(
         computer: name,
         work: resolveWorkProtocolLabel(choice),
       });
+}
+
+// ─── Add agent (`machines.addAgent`, founder decision 6d3306dd) ──────
+
+/** How often the page reads its computers again while an add waits on one. */
+export const ADD_POLL_MS = 10_000;
+/**
+ * How long after its click an add is polled for: a computer that takes it
+ * does so within seconds; past this the row keeps saying it waits, and the
+ * page reads again on the next visit or write (no endless timer).
+ */
+export const ADD_POLL_WINDOW_MS = 5 * 60_000;
+
+/** An installed agent template as "Add agent" names it (`machines.agentTemplates`). */
+export interface AgentTemplateLike {
+  slug: string;
+  name: string;
+  harness: string;
+}
+
+/**
+ * Where an agent's add from pod admin stands: `adding` while its job is open
+ * (the computer has not made it yet), `failed` when the job ended without
+ * the agent getting its key, else null (added, or never added from here).
+ */
+export function agentAddState(
+  a: Pick<ComputerAgentLike, "key" | "lastAdd">
+): "adding" | "failed" | null {
+  const status = a.lastAdd?.status;
+  if (status === "queued" || status === "leased" || status === "running")
+    return "adding";
+  if ((status === "failed" || status === "stopped") && !isLiveKey(a.key))
+    return "failed";
+  return null;
+}
+
+/**
+ * The computers read's refetch: every {@link ADD_POLL_MS} while an add
+ * clicked in the last {@link ADD_POLL_WINDOW_MS} waits on one of them, else
+ * none (an add is the only thing on the page that moves without a write
+ * here, and it is not polled forever).
+ */
+export function computersRefetchMs(
+  rows: readonly Pick<ComputerLike, "agents">[] | undefined,
+  now: number = Date.now()
+): number | false {
+  return rows?.some((c) =>
+    c.agents.some(
+      (a) =>
+        agentAddState(a) === "adding" &&
+        now - new Date(a.lastAdd!.queuedAt).getTime() < ADD_POLL_WINDOW_MS
+    )
+  )
+    ? ADD_POLL_MS
+    : false;
+}
+
+/** The row of an agent added here that its computer has not made yet. */
+export function addWaitingLine(
+  c: Pick<ComputerLike, "name" | "waker">
+): string {
+  const t = computersT();
+  return c.waker?.online
+    ? t("add.waiting", { computer: c.name })
+    : t("add.waitingOffline", { computer: c.name });
+}
+
+/** A roster agent as "Add agent" reads it (`agentUsers.roster`). */
+export interface AddRosterAgentLike {
+  agentUserId: string;
+  name: string | null;
+  agentType: string | null;
+  duty: unknown;
+  computer: unknown;
+}
+
+/** One line of the "Add agent" menu, and what picking it does. */
+export type AddMenuItem =
+  /** Add an agent from this template (`machines.addAgent`). */
+  | { key: string; kind: "add"; label: string; description?: string }
+  /** The person's agent of this program is on no computer: move it here (its page). */
+  | {
+      key: string;
+      kind: "move";
+      label: string;
+      description: string;
+      agentId: string;
+    }
+  /** It does not install from the pod: turn that on first (its Settings card). */
+  | { key: string; kind: "installs"; label: string; description: string }
+  /** Every agent the pod has is on it: get more (the Marketplace). */
+  | { key: string; kind: "more"; label: string; description: string }
+  /** The templates could not be read: try again. */
+  | { key: string; kind: "retry"; label: string; description: string };
+
+/**
+ * The "Add agent" menu, offering only what can apply (ui-composition §12):
+ * a computer that does not install from the pod offers to turn that on
+ * first (the pod would refuse `installs_off`); a program whose agent the
+ * person has on no computer offers to move that one here (the pod would
+ * refuse `on_no_computer`); else the templates whose program has no agent
+ * on it yet (`addableTemplates`); none left, the Marketplace; a failed
+ * read, try again. The pod still decides: its refusal stays on the card.
+ */
+export function addMenuItems(p: {
+  computer: Pick<
+    ComputerLike,
+    "name" | "agents" | "hostsServices" | "hostRunnerKey"
+  >;
+  templates: readonly AgentTemplateLike[] | undefined;
+  failed: boolean;
+  roster: readonly AddRosterAgentLike[] | undefined;
+}): AddMenuItem[] {
+  const t = computersT();
+  const computer = p.computer.name;
+  if (p.computer.hostsServices !== true || p.computer.hostRunnerKey === false)
+    return [
+      {
+        key: "__installs",
+        kind: "installs",
+        label: t("add.installsFirst", { setting: t("installs.title") }),
+        description: t("add.installsWhy", { computer }),
+      },
+    ];
+  if (p.failed)
+    return [
+      {
+        key: "__retry",
+        kind: "retry",
+        label: t("add.retry"),
+        description: t("add.loadFailed"),
+      },
+    ];
+  const addable = addableTemplates(p.templates ?? [], p.computer);
+  if (addable.length === 0)
+    return [
+      {
+        key: "__more",
+        kind: "more",
+        label: t("add.more"),
+        description: t("add.none", { computer }),
+      },
+    ];
+  return addable.map((tpl) => {
+    const loose = p.roster?.find(
+      (a) => a.agentType === tpl.harness && a.computer == null && a.duty == null
+    );
+    return loose
+      ? {
+          key: tpl.slug,
+          kind: "move" as const,
+          label: t("add.move", { agent: loose.name?.trim() || tpl.name }),
+          description: t("add.moveWhy"),
+          agentId: loose.agentUserId,
+        }
+      : { key: tpl.slug, kind: "add" as const, label: tpl.name };
+  });
+}
+
+/**
+ * The templates "Add agent" offers on this computer: the installed ones
+ * whose program has no agent on it yet (an agent of that program is already
+ * there or being added: adding it again is refused). Only what can apply.
+ */
+export function addableTemplates(
+  templates: readonly AgentTemplateLike[],
+  c: Pick<ComputerLike, "agents">
+): AgentTemplateLike[] {
+  const here = new Set(c.agents.map((a) => a.agentType));
+  return templates.filter((t) => !here.has(t.harness));
+}
+
+/** Where a refused add's fix is made, when it is made elsewhere. */
+export type AddRefusalFix = "installs" | "agents";
+
+/**
+ * A refused add, in the person's words: its typed reason (`data.reasonCode`,
+ * `AGENT_ADD_REFUSALS`) and the page its fix is made on. Null for no typed
+ * reason: the caller then says it couldn’t add it, never the pod's sentence.
+ */
+export function addRefusalWords(
+  reasonCode: unknown,
+  p: { computer: string; agent: string }
+): { detail: string; fix: AddRefusalFix | null } | null {
+  if (
+    typeof reasonCode !== "string" ||
+    !(AGENT_ADD_REFUSALS as readonly string[]).includes(reasonCode)
+  )
+    return null;
+  const t = computersT();
+  const reason = reasonCode as AgentAddRefusal;
+  // One message per reason, each with its own params (a switch: the
+  // catalog types each message's params, so no shared call fits them all).
+  const words = (r: AgentAddRefusal): string => {
+    switch (r) {
+      case "not_signed_in":
+        return t("add.refused.notSignedIn");
+      case "installs_off":
+        return t("add.refused.installsOff", {
+          computer: p.computer,
+          setting: t("installs.title"),
+        });
+      case "several_users":
+        return t("add.refused.severalUsers", p);
+      case "no_template":
+        return t("add.refused.noTemplate", { agent: p.agent });
+      case "already_here":
+        return t("add.refused.alreadyHere", p);
+      case "other_template":
+        return t("add.refused.otherTemplate", p);
+      case "on_no_computer":
+        return t("add.refused.onNoComputer", p);
+    }
+  };
+  return {
+    detail: words(reason),
+    fix:
+      reason === "installs_off"
+        ? "installs"
+        : reason === "on_no_computer"
+          ? "agents"
+          : null,
+  };
 }

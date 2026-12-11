@@ -17,6 +17,7 @@ import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { ComputerObject, type ComputerLinks } from "../_lib/computer-object";
 import { usePodKeyDefaults } from "../_lib/pod-key-lifetime";
+import { computersRefetchMs } from "../_lib/computer-model";
 
 const FRAME = consoleFrame({
   label: navLabel("computers"),
@@ -34,6 +35,8 @@ export default function ComputerPage() {
   const list = trpc.machines.adminList.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,
+    // Read again only while an agent added here waits on its computer.
+    refetchInterval: (q) => computersRefetchMs(q.state.data),
   });
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
   const defaults = usePodKeyDefaults();

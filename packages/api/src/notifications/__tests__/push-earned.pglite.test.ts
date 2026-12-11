@@ -114,6 +114,7 @@ import {
   proposals,
   messages,
   apiKeys,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { askFingerprint, type Ask } from "@synap-core/types/ask";
@@ -211,6 +212,7 @@ const rowsFor = (sourceId: string) =>
 describe("W8 — a push is earned", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,

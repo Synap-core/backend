@@ -3,17 +3,17 @@
  *
  * The defect this exists to prevent is not "the helper is wrong" — it is "the
  * helper is correct and nobody calls it". So the load-bearing test here is the
- * REACHABILITY one: it wires `hono/logger` exactly as `index.ts` does, drives a
- * real request through it, and asserts the token never reaches the sink.
+ * REACHABILITY one: it drives a real request through the REAL access log
+ * (`access-log.ts`, the one `index.ts` mounts) and asserts the token never
+ * reaches the sink.
  *
  * Negative control (run when changing this file): drop `redactSecretPath` from
- * the `logger()` callback in `apps/api/src/index.ts` and re-run — the
- * reachability test must go RED. A test that has only ever been green proves
- * nothing.
+ * `access-log.ts` and re-run — the reachability test must go RED. A test that
+ * has only ever been green proves nothing.
  *
- * What this does NOT cover, measured: it wires its own logger rather than
- * importing `index.ts` (which boots a server on import), so it verifies the
- * REDACTOR under the real middleware, not that `index.ts` still calls it. The
+ * What this does NOT cover, measured: it mounts the access log itself rather
+ * than importing `index.ts` (which boots a server on import), so it verifies
+ * the real middleware, not that `index.ts` still mounts it. The
  * source assertion at the bottom covers that half — and it is a source scan,
  * so it can see a deleted call but not a reordered one.
  */
@@ -26,6 +26,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { redactSecretPath } from "./redact-secret-path.js";
+import { accessLog } from "./access-log.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_TS = path.join(HERE, "..", "index.ts");
@@ -89,13 +90,8 @@ describe("the request logger actually redacts (reachability)", () => {
   it("never writes the token to the log sink, on 200 or on 404", async () => {
     const written: string[] = [];
     const app = new Hono();
-    // Same wiring as apps/api/src/index.ts.
-    app.use(
-      "*",
-      logger((message, ...rest) =>
-        written.push([redactSecretPath(message), ...rest.map(String)].join(" "))
-      )
-    );
+    // The middleware apps/api/src/index.ts mounts.
+    app.use("*", accessLog({ print: (line) => written.push(line) }));
     app.get("/api/hub/calendar/feed/:token", (c) => c.text("BEGIN:VCALENDAR"));
 
     await app.request(`/api/hub/calendar/feed/${TOKEN}.ics`);
@@ -133,8 +129,9 @@ describe("index.ts still routes both sinks through the redactor", () => {
     expect(source).toContain('app.use("*"');
   });
 
-  it("wraps the hono/logger callback", () => {
-    expect(source).toMatch(/logger\(\s*\(message[\s\S]{0,120}redactSecretPath/);
+  it("mounts the access log, which redacts (reachability above)", () => {
+    expect(source).toMatch(/app\.use\("\*",\s*accessLog\(\)\)/);
+    expect(source).not.toMatch(/from "hono\/logger"/);
   });
 
   it("redacts the path in the global error handler", () => {

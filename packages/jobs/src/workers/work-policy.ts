@@ -37,6 +37,8 @@ export const DRAINED_QUEUES: ReadonlySet<string> = new Set([
   "webhook-delivery",
   // A hold whose thing moved or whose date came (sent on demand + 10-min cron).
   "hold-resume",
+  // A fact's Waits, one job each (sent on demand + the minute tick).
+  "waits",
   // The automation walk. Still one walk at a time: a long walk holds the queue
   // as before; running walks side by side is a separate decision.
   "automation-execute",

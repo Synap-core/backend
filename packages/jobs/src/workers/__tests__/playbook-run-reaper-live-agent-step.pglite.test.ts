@@ -1,8 +1,11 @@
 /**
  * A run whose step is HANDED to an agent on a computer is not failed by the
- * 2-hour window while that agent shows as LIVE (a hub key of it used within
- * 15 minutes, the hand-off roster's `live`; finding 58b10b9a). Silent for
- * longer, the window applies; a run with no agent step fails at 2 hours.
+ * 2-hour window while a run of that agent is LIVE on its session (THE runner
+ * rule, `runnerLiveSql`: a `session_runners` row seen within the window and
+ * not `ended`; finding 58b10b9a). A key of the agent used a minute ago is NOT
+ * that (an interactive conversation on the same identity kept a dead run
+ * "live" for hours: audit of 10 Dec 2026); a runner gone quiet or ended is
+ * not either. A run with no agent step fails at 2 hours.
  *
  * The REAL `handlePlaybookRunReaper` against PGlite.
  */
@@ -36,6 +39,9 @@ import {
   automationRuns,
   lifecycleTransitionOutbox,
   sessionStageRuns,
+  sessionRunners,
+  links,
+  tools,
   apiKeys,
 } from "@synap/database/schema";
 import { handlePlaybookRunReaper } from "../playbook-run-reaper.js";
@@ -61,11 +67,17 @@ const closed: string[] = [];
 
 /**
  * An IS run started 3 hours ago, its session quiet as long. `agent`: its step
- * is handed to an agent on a computer whose key was last used `agent.keyAgeMin`
- * minutes ago (null = no agent step).
+ * is handed to an agent on a computer; `keyAgeMin` = its key was last used
+ * that many minutes ago; `runner` = its runner row on the session, last seen
+ * `ageMin` minutes ago, in `state`; `dispatch` = it is bound for dispatch to
+ * an external-agent tool in that `status` (null = no agent step).
  */
 async function isRun(
-  agent: { keyAgeMin: number } | null
+  agent: {
+    keyAgeMin?: number;
+    runner?: { ageMin: number; state: string | null };
+    dispatch?: { toolStatus: string };
+  } | null
 ): Promise<{ run: string; sess: string }> {
   const sess = randomUUID();
   await q(
@@ -79,11 +91,38 @@ async function isRun(
      values ($1, $2, 'enrich', 1, $3, $4, 'stage', 'running', now() - interval '3 hours')`,
     [randomUUID(), sess, agent ? agentId : null, agent ? "computer-1" : null]
   );
-  if (agent) {
+  if (agent?.keyAgeMin !== undefined) {
     await q(
       `insert into api_keys (id, user_id, key_type, last_used_at)
        values ($1, $2, 'hub_inbound', now() - ($3::int * interval '1 minute'))`,
       [randomUUID(), agentId, agent.keyAgeMin]
+    );
+  }
+  if (agent?.dispatch) {
+    const tool = randomUUID();
+    await q(
+      `insert into tools (id, name, kind, executor, status, config)
+       values ($1, 'provider', 'external', 'external-agent', $2, '{}'::jsonb)`,
+      [tool, agent.dispatch.toolStatus]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type)
+       values ($1, 'participant', $2, 'tool', $3, 'dispatched_via')`,
+      [randomUUID(), agentId, tool]
+    );
+  }
+  if (agent?.runner) {
+    await q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, harness, conversation_id, process_key, state, first_seen_at, last_seen_at)
+       values ($1, $2, 'u1', $3, 'claude-code', $4, 'host:1:1', $5, now() - interval '3 hours', now() - ($6::int * interval '1 minute'))`,
+      [
+        sess,
+        `key:${randomUUID()}|conv:claude-code:x`,
+        agentId,
+        randomUUID(),
+        agent.runner.state,
+        agent.runner.ageMin,
+      ]
     );
   }
   const run = randomUUID();
@@ -115,6 +154,9 @@ beforeAll(async () => {
     automationRuns,
     lifecycleTransitionOutbox,
     sessionStageRuns,
+    sessionRunners,
+    links,
+    tools,
     apiKeys,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
@@ -131,19 +173,39 @@ beforeAll(async () => {
 beforeEach(async () => {
   closed.length = 0;
   await h.client!.exec(
-    "delete from focus_sessions; delete from playbook_runs; delete from session_stage_runs; delete from lifecycle_transition_outbox; delete from api_keys;"
+    "delete from focus_sessions; delete from playbook_runs; delete from session_stage_runs; delete from lifecycle_transition_outbox; delete from api_keys; delete from session_runners; delete from links; delete from tools;"
   );
 });
 
 describe("a step handed to a computer agent", () => {
-  it("is exempt from the 2-hour window while the agent is live, and fails once it is silent; a run with no agent step fails", async () => {
-    const live = await isRun({ keyAgeMin: 5 });
-    const silent = await isRun({ keyAgeMin: 45 });
+  it("is exempt from the 2-hour window while a run of the agent is live there, never for a key's use; quiet, ended or no agent step fails", async () => {
+    const live = await isRun({ runner: { ageMin: 1, state: "busy" } });
+    // The defect: a key used a minute ago by another conversation of the
+    // agent kept a run nobody works "live".
+    const keyOnly = await isRun({ keyAgeMin: 1 });
+    const quiet = await isRun({
+      keyAgeMin: 1,
+      runner: { ageMin: 10, state: "busy" },
+    });
+    const ended = await isRun({ runner: { ageMin: 1, state: "ended" } });
     const noAgent = await isRun(null);
     await handlePlaybookRunReaper();
     expect(await statusOf(live.run)).toBe("running");
-    expect(await statusOf(silent.run)).toBe("failed");
+    expect(await statusOf(keyOnly.run)).toBe("failed");
+    expect(await statusOf(quiet.run)).toBe("failed");
+    expect(await statusOf(ended.run)).toBe("failed");
     expect(await statusOf(noAgent.run)).toBe("failed");
-    expect(closed.sort()).toEqual([silent.sess, noAgent.sess].sort());
+    expect(closed.sort()).toEqual(
+      [keyOnly.sess, quiet.sess, ended.sess, noAgent.sess].sort()
+    );
+  });
+
+  it("a step handed to an agent reached by dispatch through a binding that works is exempt; an inactive binding is not", async () => {
+    // Its provider works the step and writes no runner row (review of #1805).
+    const bound = await isRun({ dispatch: { toolStatus: "active" } });
+    const broken = await isRun({ dispatch: { toolStatus: "inactive" } });
+    await handlePlaybookRunReaper();
+    expect(await statusOf(bound.run)).toBe("running");
+    expect(await statusOf(broken.run)).toBe("failed");
   });
 });

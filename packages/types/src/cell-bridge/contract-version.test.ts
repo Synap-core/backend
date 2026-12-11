@@ -59,7 +59,8 @@ import {
  * twelve-layer cap. 27 changes `engine.map`'s answer (a trigger's `label`),
  * not the tables: its shape is 26's;
  * 28 adds `pod.health`.
- * 29 adds the block actions the host knows (`blockActions`: `answer-ask`,
+ * 29 adds the count door (`entities.count`) and its list params.
+ * 30 adds the block actions the host knows (`blockActions`: `answer-ask`,
  * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
  * `set-space-icon` needs a pod that has it.
  */
@@ -91,7 +92,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   26: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
   27: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
   28: "236270d64813ddc7b18027d8604618a677908cb5612d8beff4c5debea7efbe7e",
-  29: "056357e9641340ddf94f600141ce1b09a032237821f006050a74fca4302ef0dc",
+  29: "63868b6d12d47a6016944362183eb0a6a18781d6cb5486ebef203d397c90c8cf",
+  30: "TODO",
 };
 
 describe("the frame contract's version", () => {
@@ -163,6 +165,22 @@ describe("the frame contract's version", () => {
     ]);
   });
 
+  it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(29);
+    expect(CELL_BRIDGE_READ_OPS["entities.count"]).toEqual([
+      "profileSlug",
+      "facetSlug",
+      "includeDescendants",
+      "createdAfter",
+      "statuses",
+      "statusCategories",
+    ]);
+    // A count reads no page: it carries no limit and no offset.
+    expect(CELL_BRIDGE_READ_OPS["entities.count"]).not.toContain("limit");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statusCategories")).toBe(true);
+  });
+
   it("is at least 23 from the block action on (act, and one question of a session)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(23);
     expect(CELL_BRIDGE_WRITE_OPS.act).toEqual({
@@ -188,7 +206,9 @@ describe("the frame contract's version", () => {
     // project filter").
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
+    // `entities.count` (frame contract 29) is the list's own WHERE, counted.
     expect(narrowed.sort()).toEqual([
+      "entities.count",
       "entities.list",
       "entities.recent",
       "graph.skeleton",
