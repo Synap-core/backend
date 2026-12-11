@@ -291,7 +291,7 @@ describe("views.execute — one page of a saved view", () => {
     expect(ends).not.toContain(X);
     expect((res.relations ?? []).map((r) => r.id)).toContain(between);
     // Every end of every relation is a row of the page.
-    const page = new Set(ROWS);
+    const page = new Set<string>(ROWS);
     expect(ends.every((id) => id !== null && page.has(id))).toBe(true);
   });
 
