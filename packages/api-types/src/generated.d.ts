@@ -7882,6 +7882,14 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "engine.map": readonly [
 	];
+	readonly "entities.count": readonly [
+		"profileSlug",
+		"facetSlug",
+		"includeDescendants",
+		"createdAfter",
+		"statuses",
+		"statusCategories"
+	];
 	readonly "entities.get": readonly [
 		"id"
 	];
@@ -72996,19 +73004,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				filters?: unknown[] | undefined;
 				id: string;
+				includeRelations?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				projectId?: string | undefined;
 			};
 			meta: object;
 			output: {
-				columns?: undefined;
-				config?: undefined;
 				content: {};
-				droppedFilters?: undefined;
 				entities: never[];
-				hasMore?: undefined;
-				query?: undefined;
 				relations: never[];
 				view: {
 					category: string;
@@ -73072,7 +73076,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 				hasMore: boolean;
 				query: EntityQuery;
-				relations: {
+				relations?: {
 					agentUserId: string | null;
 					correlationId: string | null;
 					createdAt: Date;
@@ -73090,7 +73094,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					userId: string;
 					workspaceId: string | null;
-				}[];
+				}[] | undefined;
 				view: {
 					category: string;
 					columns: unknown;

@@ -153,5 +153,11 @@
  *      mark strip and metrics, the same read as `synap_diagnose
  *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
  *      pod-wide read.
+ *  29  the count door: `entities.count` (`profileSlug`, `facetSlug`,
+ *      `includeDescendants`, `createdAfter`, the list params `statuses` and
+ *      `statusCategories`), how many things `entities.list` would page
+ *      through, with no row read (`{ total }`); it narrows under a project
+ *      filter as the list does. A stat card counts through it, never by the
+ *      length of a capped page.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 28;
+export const CELL_BRIDGE_CONTRACT_VERSION = 29;
