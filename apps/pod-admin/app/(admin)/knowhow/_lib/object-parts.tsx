@@ -27,7 +27,7 @@
  */
 
 import { Button } from "@heroui/react";
-import { ChevronRight, Zap } from "lucide-react";
+import { Bot, ChevronRight, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -42,10 +42,8 @@ import {
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import type { Fact } from "../../../_lib/object/facts-grid";
-import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
 import { SegmentedChoice } from "../../components/segmented-choice";
-import { StatusPill, type StatusKind } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS, knowhowT } from "./copy";
@@ -634,41 +632,34 @@ export function ReachesNow({ skillId }: { skillId: string }) {
         <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {rows.map((a) => {
-            const name = a.name?.trim() || t("personality.unnamedAgent");
-            const mark: { kind: StatusKind; label: string } | null = a.notPushed
-              ? { kind: "unknown", label: t("mark.notPushed") }
-              : a.skipped === "too-long"
-                ? { kind: "stale", label: t("mark.tooLong") }
-                : a.skipped === "no-room"
-                  ? { kind: "stale", label: t("mark.noRoom") }
-                  : null;
-            return (
-              <ResourceRow
-                key={a.agentUserId}
-                leading={
-                  <AgentMark name={name} size="sm" ai={Boolean(a.synapAi)} />
-                }
-                primary={name}
-                // The rail is narrow: an exception takes the subline's place
-                // (it says more than "Always"), so the name is never cut.
-                secondary={
-                  mark ? (
-                    <StatusPill kind={mark.kind} label={mark.label} />
-                  ) : a.reaches === "always" ? (
-                    t("reaches.always")
-                  ) : (
-                    t("reaches.fits")
-                  )
-                }
-                onSelect={
-                  role === "admin"
-                    ? () => router.push(agentHref(a.agentUserId))
-                    : undefined
-                }
-              />
-            );
-          })}
+          {rows.map((a) => (
+            <ResourceRow
+              key={a.agentUserId}
+              Icon={Bot}
+              primary={a.name?.trim() || t("personality.unnamedAgent")}
+              secondary={
+                a.notPushed
+                  ? undefined
+                  : a.reaches === "always"
+                    ? t("reaches.always")
+                    : t("reaches.fits")
+              }
+              status={
+                a.notPushed
+                  ? { kind: "unknown", label: t("mark.notPushed") }
+                  : a.skipped === "too-long"
+                    ? { kind: "stale", label: t("mark.tooLong") }
+                    : a.skipped === "no-room"
+                      ? { kind: "stale", label: t("mark.noRoom") }
+                      : undefined
+              }
+              onSelect={
+                role === "admin"
+                  ? () => router.push(agentHref(a.agentUserId))
+                  : undefined
+              }
+            />
+          ))}
         </div>
       )}
       {data.capped && (

@@ -303,18 +303,8 @@ function audit(
 
 export interface PersonalityUsage {
   slug: string;
-  /**
-   * The agents that hold it: as their default, or as one they can also be.
-   * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
-   * tile the way the Agents list draws it (one object, one look); absent for
-   * any other agent.
-   */
-  agents: {
-    agentUserId: string;
-    name: string | null;
-    synapAi?: true;
-    isDefault: boolean;
-  }[];
+  /** The agents that hold it: as their default, or as one they can also be. */
+  agents: { agentUserId: string; name: string | null; isDefault: boolean }[];
   /**
    * The playbooks whose runner names it (`runner: { role: <slug> }`): the
    * playbook's own runner (`stageKey` null) or one step's.
@@ -360,7 +350,6 @@ export async function personalityUsage(
       agentRole: users.agentRole,
       agentType: users.agentType,
       createdByUserId: users.createdByUserId,
-      isPersonalAgent: users.isPersonalAgent,
     })
     .from(users)
     .where(
@@ -416,7 +405,6 @@ export async function personalityUsage(
       return {
         agentUserId: a.id,
         name: a.name,
-        ...(a.isPersonalAgent ? { synapAi: true as const } : {}),
         isDefault,
         held: heldIds.has(a.id),
       };
