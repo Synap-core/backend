@@ -15,6 +15,8 @@ export const en = {
   "connected.title": "Connected agents",
   "connected.hint": "Agents people brought to this pod",
   "connected.failed": "Couldn't load agents.",
+  "connected.none":
+    "No agent is connected yet. Run this once on a computer: it connects it and sets it up to start its agents.",
   "own.title": "The pod's own agents",
   "own.hint": "The twin, capture agents and Intelligence personas",
   "synapAi.title": "Your Synap AI",
@@ -32,6 +34,8 @@ export const fr: Catalog<typeof en> = {
   "connected.title": "Agents connectés",
   "connected.hint": "Les agents que des personnes ont apportés à ce pod",
   "connected.failed": "Impossible de charger les agents.",
+  "connected.none":
+    "Aucun agent n’est encore connecté. Exécutez ceci une fois sur un ordinateur : cela le connecte et le configure pour démarrer ses agents.",
   "own.title": "Les agents du pod",
   "own.hint": "Le jumeau, les agents de capture et les personas d’Intelligence",
   "synapAi.title": "Votre Synap AI",

@@ -495,6 +495,28 @@ export interface AgentAddJobSpec {
   seat: string | null;
 }
 
+/**
+ * Why `machines.addAgent` refused a click, typed (`data.reasonCode`), so a
+ * person's surface words it and names its fix, never the pod's sentence:
+ *   not_signed_in   a key, not a signed-in person (an AI asks through `agent/connect`)
+ *   installs_off    no live key of the computer may install from the pod
+ *   several_users   the computer runs its installs as more than one user
+ *   no_template     the template is not installed on this pod
+ *   already_here    that agent already works on this computer
+ *   other_template  that agent follows another template
+ *   on_no_computer  the person's agent of this program is on no computer (move it)
+ */
+export const AGENT_ADD_REFUSALS = [
+  "not_signed_in",
+  "installs_off",
+  "several_users",
+  "no_template",
+  "already_here",
+  "other_template",
+  "on_no_computer",
+] as const;
+export type AgentAddRefusal = (typeof AGENT_ADD_REFUSALS)[number];
+
 /** A leased `agent_add` job: no installation, its spec says what to add. */
 export interface LeasedAgentAddJob {
   id: string;

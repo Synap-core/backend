@@ -54,6 +54,8 @@ import {
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./_lib/copy";
+import { CommandLine } from "../../_lib/command-line";
+import { SETUP_COMMAND } from "../devices/_lib/computer-model";
 import {
   yourAiView,
   type SynapAiStatusLike,
@@ -193,20 +195,20 @@ function AgentsInner() {
               message={t("connected.failed")}
               onRetry={() => void list.refetch()}
             />
-          ) : connected.length === 0 ? (
+          ) : connected.length === 0 && search.query ? (
             <ResourceRowEmpty
-              message={
-                search.query ? (
-                  ts("listSearch.none", { query: search.query })
-                ) : (
-                  <>
-                    No agent has been connected yet. Run{" "}
-                    <code className="font-mono">npx @synap-core/cli init</code>{" "}
-                    on a computer to connect one.
-                  </>
-                )
-              }
+              message={ts("listSearch.none", { query: search.query })}
             />
+          ) : connected.length === 0 ? (
+            // The one command a new computer runs: it connects it and sets
+            // it up to start its agents (`SETUP_COMMAND`, the computers'
+            // empty list says the same).
+            <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
+              <p className="text-[12.5px] text-foreground/65">
+                {t("connected.none")}
+              </p>
+              <CommandLine command={SETUP_COMMAND} />
+            </div>
           ) : (
             <AgentRows views={connected} wakes={wakes} onSelect={openAgent} />
           )}
