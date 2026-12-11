@@ -240,7 +240,8 @@ export const BOOT_REINDEX_WINDOW_S = 15 * 60;
  * rows written after the deploy. A collection whose documents the index
  * refused (`searchIndexRejected`) is retried once per boot too: a deploy is
  * what can fix it, and the catch-up stopped retrying it. Returns the
- * collections it queued.
+ * collections it queued: none when the window already holds this reindex
+ * (`send` answers null).
  */
 export async function enqueueSearchReindexIfBehind(
   boss: Pick<PgBoss, "send">
@@ -252,7 +253,7 @@ export async function enqueueSearchReindexIfBehind(
     ]),
   ];
   if (behind.length === 0) return [];
-  await boss.send(
+  const jobId = await boss.send(
     "search-reindex",
     { collections: behind },
     {
@@ -260,8 +261,16 @@ export async function enqueueSearchReindexIfBehind(
       singletonSeconds: BOOT_REINDEX_WINDOW_S,
     }
   );
+  if (!jobId) {
+    // Another process of this deploy queued it inside the window.
+    logger.info(
+      { collections: behind },
+      "Search index is behind the indexer — reindex already queued in this window"
+    );
+    return [];
+  }
   logger.info(
-    { collections: behind },
+    { collections: behind, jobId },
     "Search index is behind the indexer — full reindex queued"
   );
   return behind;

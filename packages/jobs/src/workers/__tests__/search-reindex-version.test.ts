@@ -133,6 +133,14 @@ describe("search index version at boot", () => {
     );
   });
 
+  it("reports nothing queued when the window already holds the reindex (send answers null)", async () => {
+    // A second booting process inside BOOT_REINDEX_WINDOW_S: pg-boss's
+    // job_i4 refuses the insert and `send` answers null.
+    const send = vi.fn(async () => null);
+    expect(await enqueueSearchReindexIfBehind({ send } as never)).toEqual([]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("queues nothing when the pod is stamped at the current version", async () => {
     h.stamped = { entities: 2 };
     const send = vi.fn();
