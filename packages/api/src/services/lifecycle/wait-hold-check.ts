@@ -15,6 +15,7 @@ import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   HOLD_RESUME_QUEUE,
+  holdResumeOnce,
   type HoldResumeJobData,
 } from "@synap/jobs/workers/hold-resume.js";
 import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
@@ -30,7 +31,7 @@ export async function sendWaitHoldCheck(
     await getBoss().send(
       HOLD_RESUME_QUEUE,
       { waits } satisfies HoldResumeJobData,
-      { singletonKey: `hold-resume:wait:${singletonKey}` }
+      holdResumeOnce(`hold-resume:wait:${singletonKey}`)
     );
   } catch (err) {
     logger.warn(

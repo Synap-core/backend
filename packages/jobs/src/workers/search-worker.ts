@@ -223,6 +223,15 @@ export async function handleFullReindex(
 
 /** The singleton key of the boot reindex, so several booting workers queue one. */
 export const SEARCH_INDEX_VERSION_SINGLETON = "search-index-version";
+/**
+ * ...and its window: on this standard-policy queue the key alone dedups
+ * nothing (pg-boss 10.4.2: only `singletonSeconds` sets `singleton_on`, which
+ * `job_i4` indexes). 15 minutes, as the missed-writes catch-up
+ * (`MISSED_REINDEX_WINDOW_S`): the processes of one deploy boot within it.
+ * Residual, stated: a second deploy that moves the indexer again inside the
+ * same clock-aligned window queues no second reindex; its next boot does.
+ */
+export const BOOT_REINDEX_WINDOW_S = 15 * 60;
 
 /**
  * At boot: when this pod's search index predates the indexer (a collection's
@@ -246,7 +255,10 @@ export async function enqueueSearchReindexIfBehind(
   await boss.send(
     "search-reindex",
     { collections: behind },
-    { singletonKey: SEARCH_INDEX_VERSION_SINGLETON }
+    {
+      singletonKey: SEARCH_INDEX_VERSION_SINGLETON,
+      singletonSeconds: BOOT_REINDEX_WINDOW_S,
+    }
   );
   logger.info(
     { collections: behind },
