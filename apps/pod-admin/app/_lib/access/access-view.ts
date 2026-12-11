@@ -229,8 +229,10 @@ export function panelView(
       shared !== null || a.level === "none"
         ? null
         : whereText(t, a.places, names),
+    // The holder's own key is where every row comes from (the default, so
+    // never a chip: polish rules 1 and 3); only another source is named.
     source:
-      a.source && !a.clippedBy
+      a.source && !a.clippedBy && a.source.kind !== "key"
         ? { label: sourceLabel(t, a.source), href: sourceHref(a.source) }
         : null,
     clipped: a.clippedBy
