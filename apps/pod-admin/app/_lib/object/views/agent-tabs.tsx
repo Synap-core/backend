@@ -32,7 +32,7 @@ import {
 } from "@synap-core/types/grants";
 import { resolveAgentRunsOnLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, navSection } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { personModelWords } from "../../../(admin)/intelligence/_lib/overrides-model";
 import { KeyPermissionsModal } from "../../../(admin)/keys/_lib/key-permissions-modal";
@@ -179,6 +179,9 @@ export function ManagedModelLine({
 
 // ─── Knows ──────────────────────────────────────────────────────────
 
+/** Know-how, the section (its page lists skills, rules and personalities). */
+const KNOWHOW_HREF = navSection("knowhow").href;
+
 /** How many skills or rules the tab lists before the door to Know-how. */
 const KNOWS_SHOWN = 8;
 
@@ -204,10 +207,18 @@ export function AgentKnowsTab() {
     { limit: 50 },
     { staleTime: 60_000, retry: false }
   );
-  const skillRows: KnowRow[] = (skills.data?.skills ?? [])
+  // A prose rule is an instruction skill too: it is listed once, as a rule.
+  const skillList: ReadonlyArray<{
+    id: string;
+    name: string;
+    category?: string | null;
+  }> = skills.data?.skills ?? [];
+  const skillRows: KnowRow[] = skillList
     .filter((s) => s.category !== "rule")
     .map((s) => ({ id: s.id, name: s.name }));
-  const ruleRows: KnowRow[] = (rules.data?.rules ?? []).map((r) => ({
+  const ruleList: ReadonlyArray<{ id: string; name: string }> =
+    rules.data?.rules ?? [];
+  const ruleRows: KnowRow[] = ruleList.map((r) => ({
     id: r.id,
     name: r.name,
   }));
@@ -222,7 +233,7 @@ export function AgentKnowsTab() {
         <p className="text-[12.5px] text-foreground/65">
           {t("agent.knows.none")}
         </p>
-        <TabDoor href={navHref("knowhow")} label={t("agent.knows.open")} />
+        <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
       </div>
     );
   return (
@@ -230,10 +241,7 @@ export function AgentKnowsTab() {
       <KnowList
         title={t("agent.knows.skills")}
         door={
-          <TabDoor
-            href={navHref("knowhow")}
-            label={t("agent.knows.skillsDoor")}
-          />
+          <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.skillsDoor")} />
         }
         read={skills}
         rows={skillRows}

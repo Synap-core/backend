@@ -190,18 +190,21 @@ function AgentsInner() {
       const k = agentOwnerKey(v.row);
       if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
     }
-    const label = (k: string) =>
+    const label = (k: string): string | null =>
       k === "pod"
         ? t("owner.pod")
         : k === viewerId
           ? t("owner.you")
-          : (ownerName(k) ?? null);
-    return [...counts.entries()]
-      .map(([id, count]) => ({ id, label: label(id), count }))
-      .filter((o): o is FilterOption & { label: string } => o.label !== null)
-      .sort(
-        (a, b) => order(a.id) - order(b.id) || a.label.localeCompare(b.label)
-      );
+          : ownerName(k);
+    const options: FilterOption[] = [];
+    for (const [id, count] of counts) {
+      const name = label(id);
+      // A person the pod's members do not name is never offered as an id.
+      if (name !== null) options.push({ id, label: name, count });
+    }
+    return options.sort(
+      (a, b) => order(a.id) - order(b.id) || a.label.localeCompare(b.label)
+    );
     function order(k: string) {
       return k === viewerId ? 0 : k === "pod" ? 2 : 1;
     }

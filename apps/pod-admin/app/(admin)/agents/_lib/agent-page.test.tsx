@@ -508,7 +508,9 @@ describe("/agents/[id] — an agent that can't start", () => {
       html = renderToStaticMarkup(<AgentPage />);
       page = text(html);
       expect(page).toContain("To start it");
-      expect(page).not.toMatch(/\bResume\b/);
+      // The fix still says what resumes it; no button does it for them.
+      expect(text(header(html))).not.toMatch(/\bResume\b/);
+      expect(page).not.toContain("Resume Build worker");
     } finally {
       h.answers.delete("agentUsers.roster");
     }

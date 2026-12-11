@@ -357,10 +357,34 @@ describe("Agents: grouped by how they run", () => {
   });
 
   it("one control row: search, Works for, Status and the one primary, Add agent", () => {
-    const page = grouped();
-    expect(page).toContain("Works for");
-    expect(page).toContain("Status");
-    expect(page).toContain("Add agent");
+    answer();
+    const rows = h.answers.get("agentUsers.list") as Array<
+      Record<string, unknown>
+    >;
+    rows.push({
+      id: CURSOR,
+      name: "Cursor",
+      activeKeys: 1,
+      pendingKeys: 1,
+      revokedKeys: 0,
+      origin: "cli",
+      createdByUserId: null,
+      hostComputer: null,
+    });
+    rows.push({
+      id: TWIN,
+      name: "Capture agent",
+      builtIn: true,
+      origin: "system",
+      direction: "house",
+      createdByUserId: null,
+      hostComputer: null,
+    });
+    const html = renderToStaticMarkup(<AgentsPage />);
+    // One chip per filter, its name its accessible name (page grammar §9).
+    expect(html).toContain('aria-label="Works for: All');
+    expect(html).toContain('aria-label="Status: All');
+    expect(text(html)).toContain("Add agent");
   });
 });
 
@@ -386,9 +410,14 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     const page = text(html);
     expect(page).toContain("Choose its role");
     expect(page).toContain("Default for AI");
-    expect(html).toMatch(
-      /role="radio" aria-checked="true"[^>]*>[\s\S]*?AI — read &amp; propose/
-    );
+    // The ONE checked choice is the AI default (never the first listed).
+    const checked = [
+      ...html.matchAll(
+        /role="radio" aria-checked="true"[^>]*>((?:(?!<\/button>)[\s\S])*)<\/button>/g
+      ),
+    ].map((m) => text(m[1]!));
+    expect(checked).toHaveLength(1);
+    expect(checked[0]).toContain("AI — read & propose");
     expect(page).toContain("Read-only site");
     expect(page).not.toContain("Full access");
     expect(page).toMatch(/\bConnect\b/);
