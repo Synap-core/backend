@@ -52,7 +52,9 @@ export type NavIconName =
   | "LockKeyhole"
   | "LayoutDashboard"
   | "Cog"
-  | "BookOpen";
+  | "BookOpen"
+  | "GraduationCap"
+  | "VenetianMask";
 
 /**
  * A URL that used to be this page. Emitted as a temporary (307) redirect: 308s
@@ -192,18 +194,53 @@ export const NAV_PAGES = [
     audience: "member",
   },
   {
+    // Skills: the INSTRUCTION skills, know-how an agent loads when the work
+    // calls for it (founder, 10–11 Dec 2026: they move out of Tools, which
+    // keeps capabilities and code). Each opens its page here,
+    // `/knowhow/skills/<id>`. Not a kind's plural: the registry's `skill`
+    // noun is the umbrella "Tool".
+    id: "skills",
+    href: "/knowhow/skills",
+    label: "Skills",
+    // The registry's mark for a skill (`kindIcon("skill")`), as its rows draw.
+    icon: "GraduationCap",
+    legacy: [
+      // Tools' old Instructions filter: those tools live here now.
+      { source: "/tools", query: { key: "type", value: "instructions" } },
+    ],
+    // Read-only for a member: the reads Tools makes (route-policy
+    // MEMBER_CONSOLE_PATHS); a member's row opens `/open/skill/<id>`.
+    audience: "member",
+  },
+  {
     // Rules: the guidelines (always / never) pushed into every piece of
     // work in their scope; the agent cannot skip one (founder, 19 Nov
     // 2026, document b387ca45 §9). Listed under Know-how (founder, 10–11
-    // Dec 2026), beside the instruction skills.
+    // Dec 2026), beside the instruction skills. At `/knowhow/rules`, not
+    // `/rules`: `/rules/<id>` still answers Automations' old links (its
+    // `legacy` above), so a rule's own page could not live there.
     id: "rules",
-    href: "/rules",
+    href: "/knowhow/rules",
     label: "Rules",
     icon: "ListChecks",
     kind: "rule",
+    // The bare `/rules` was this page until 11 Dec 2026. Automations'
+    // narrower `/rules?filter=` and `?process=` rules are emitted first.
+    legacy: [{ source: "/rules" }],
     // Read-only for a member: the rules that apply to their work (decision
     // 8ec6b558; its reads are floored, route-policy MEMBER_CONSOLE_PATHS).
     audience: "member",
+  },
+  {
+    // Personalities: ways of working any agent can take on (founder, 10
+    // Dec 2026): instructions, skills, rules, what it reads first, the
+    // tools it prefers. It never changes access. Today's `personalities`
+    // table; each opens `/knowhow/personalities/<slug>`.
+    id: "personalities",
+    href: "/knowhow/personalities",
+    label: "Personalities",
+    icon: "VenetianMask",
+    audience: "admin",
   },
   {
     id: "spaces",
@@ -562,13 +599,14 @@ export function navHref(
  * console's own page (`adminHref`: `/workspaces/<id>`, `/processes/<id>`…,
  * pod admin pages), a member the signed-in `/open/<kind>/<id>` host, which
  * re-checks the object against them (a space opens on its map, a project on
- * its Home, a playbook and an automation on their pages). One door, so a
- * member list never links a member to a page that bounces them.
+ * its Home, a playbook, an automation, a skill or a rule on their pages).
+ * One door, so a member list never links a member to a page that bounces
+ * them.
  */
 export function objectHrefFor(
   role: NavAudience,
   adminHref: string,
-  kind: "workspace" | "project" | "playbook" | "automation",
+  kind: "workspace" | "project" | "playbook" | "automation" | "skill",
   id: string
 ): string {
   return role === "admin"
@@ -765,13 +803,13 @@ export const NAV_GROUPS = [
       },
       {
         // What the work is told: the instruction skills, the rules and the
-        // personalities (founder, 10–11 Dec 2026). Its own page; its rows
-        // come as their pages land.
+        // personalities (founder, 10–11 Dec 2026). Its own page (their
+        // three sections, capped), then one row per part.
         id: "knowhow",
         label: "Know-how",
         icon: "BookOpen",
         href: "/knowhow",
-        pages: ["rules"],
+        pages: ["skills", "rules", "personalities"],
       },
       {
         id: "display",

@@ -1,13 +1,24 @@
 /**
  * The Rules page's rules (founder, 19 Nov 2026, document b387ca45 §9), pure:
- * which skills are rules (`isRuleSkill`, the one predicate Tools reads too),
- * where each one is pushed (its scope), and how the one filter row narrows
+ * which skills are rules (`isRuleSkill`, the one predicate Tools and
+ * Know-how › Skills read too), where each one is pushed (its scope, the
+ * Where derivation of `knowhow-model.ts`), and how the one filter row narrows
  * them. A rule is a guideline pushed into every piece of work in its scope;
  * its "when" is that scope, never an event. A rule that came with an
  * automation (the rule loop) shows the automation as a second, linked object.
+ *
+ * Marks name the exception only (founder, 10 Dec 2026): Off (not approved),
+ * Draft (it cannot fire), a review date. A rule with none of them draws none.
  */
 
 import { isRuleSkill, type RuleSkillLike } from "@synap-core/types/skill-rule";
+import {
+  matchesKnowhowSearch,
+  ruleFactsOf,
+  scopeOf,
+  whereKeyOf,
+  type WhereScope,
+} from "../../_lib/knowhow-model";
 
 /** The `skills.list` fields this page reads (structural). */
 export interface RuleSourceLike extends RuleSkillLike {
@@ -27,14 +38,15 @@ export interface RuleRow {
   /** The ref agents load it by (`rules/ui-rules`), when it has one. */
   slug: string | null;
   description: string | null;
-  scope: "pod" | "user" | "workspace";
+  scope: WhereScope;
   workspaceId: string | null;
   approved: boolean;
-}
-
-function scopeOf(s: RuleSourceLike): RuleRow["scope"] {
-  if (s.scope === "user" || s.scope === "workspace") return s.scope;
-  return s.workspaceId ? "workspace" : "pod";
+  /** It exists with holes and cannot fire. */
+  draft: boolean;
+  /** When it stops applying unless renewed (ISO), or null. */
+  reviewBy: string | null;
+  /** The skill it joins, or null. */
+  factSkillId: string | null;
 }
 
 /** Every rule among the skills, in the read's order (newest first). */
@@ -47,23 +59,18 @@ export function rulesOf(skills: readonly RuleSourceLike[]): RuleRow[] {
     scope: scopeOf(s),
     workspaceId: s.workspaceId ?? null,
     approved: s.approved,
+    ...ruleFactsOf(s.metadata),
   }));
 }
 
 /** The scope filter's value of a row: "pod", "user", or the space's id. */
 export function ruleScopeKey(row: Pick<RuleRow, "scope" | "workspaceId">) {
-  if (row.scope === "workspace" && row.workspaceId) return row.workspaceId;
-  return row.scope === "user" ? "user" : "pod";
+  return whereKeyOf(row);
 }
 
 /** Does the row match the search? Every word in its name, slug or description. */
 export function ruleMatchesSearch(row: RuleRow, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const text = [row.name, row.slug ?? "", row.description ?? ""]
-    .join("\n")
-    .toLowerCase();
-  return words.every((w) => text.includes(w));
+  return matchesKnowhowSearch(row, query);
 }
 
 /**
@@ -78,4 +85,14 @@ export function automationsByRule(
     if (r.automationIds && r.automationIds.length > 0)
       out.set(r.id, r.automationIds);
   return out;
+}
+
+/** A rule's one mark, the exception it is: Off, then Draft. None when it is neither. */
+export type RuleMark = "off" | "draft";
+
+export function ruleMarkOf(
+  row: Pick<RuleRow, "approved" | "draft">
+): RuleMark | null {
+  if (!row.approved) return "off";
+  return row.draft ? "draft" : null;
 }

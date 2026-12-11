@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * Tools — the one list (contract a0f787b7): a search box, type chips with
+ * Tools — the one list (contract a0f787b7): a search box, ONE type chip with
  * counts (`?type=`), a list / gallery switch (`?view=`, kept per viewer), and
  * every row opens its tool's page. Shaping and every rule in `tools-model.ts`;
  * the one status mark in `tool-status.ts`.
  *
  * Four reads, all user-floored: `capabilities.compositions` (the installed
  * capabilities and their run health), `capabilities.catalog` (their state and
- * actions), `skills.list` in every space (instructions and code, drained in
+ * actions), `skills.list` in every space (its code skills, drained in
  * `useAllSkills`), and `workspaces.list` (space names). The list waits for all
  * of them to answer or fail; a failed read says so above the list and its
  * tools are absent, never shown as "none".
@@ -146,11 +146,6 @@ export function ToolsList() {
       count: settled && capsKnown ? counts.capabilities : null,
     },
     {
-      id: "instructions",
-      label: t("type.instructions"),
-      count: settled && skillsKnown ? skillCount(counts.instructions) : null,
-    },
-    {
       id: "code",
       label: t("type.code"),
       count: settled && skillsKnown ? skillCount(counts.code) : null,
@@ -283,11 +278,7 @@ export function ToolsList() {
 function ToolCard({ item, where }: { item: ToolItem; where: string }) {
   const t = useT(TOOLS_CATALOGS);
   const chip =
-    item.type === "capability"
-      ? t("chip.capability")
-      : item.type === "instruction"
-        ? t("chip.instruction")
-        : t("chip.code");
+    item.type === "capability" ? t("chip.capability") : t("chip.code");
   return (
     <GalleryCard
       href={item.href}

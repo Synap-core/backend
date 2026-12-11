@@ -1,0 +1,377 @@
+/**
+ * Know-how — what the work is told (founder, 10–11 Dec 2026): the INSTRUCTION
+ * skills, the rules and the personalities. PURE: the pages read, this shapes;
+ * every rule here is tested at the seam (`knowhow-model.test.ts`).
+ *
+ * One object, one home: a skill or a rule is a `skills` row and opens its own
+ * page under Know-how (`/knowhow/skills/<id>`, `/knowhow/rules/<id>`, the
+ * body `SkillObject` draws); a personality is a `personalities` row
+ * (`/knowhow/personalities/<slug>`). A member's row opens the signed-in
+ * `/open/skill/<id>` receiver instead (`objectHrefFor`), which re-checks.
+ *
+ * Which skill is which, decided once:
+ *   • a RULE is `isRuleSkill` (`@synap-core/types/skill-rule`, the predicate
+ *     Tools and the proposal titles read);
+ *   • a SKILL here is any other row of kind `instruction`: know-how an agent
+ *     reads, which runs nothing. Code, declarative and builtin skills run:
+ *     their home stays Tools.
+ *
+ * How a skill reaches an agent ("Always" / "When it fits") is read from what
+ * the pod stores today: the skill's own `alwaysOn`, else the declaration of
+ * the space it belongs to (`settings.onboarding.skills`, a `{ slug, mode,
+ * when }` ref, `@synap-core/types/space-brief`). Nothing else is guessed.
+ */
+
+import { isRuleSkill } from "@synap-core/types/skill-rule";
+import {
+  isSpaceSkillMode,
+  spaceSkillSlugCandidates,
+  type SpaceBriefSkillRef,
+} from "@synap-core/types/space-brief";
+import { objectHrefFor, type NavAudience } from "../../../../lib/console-nav";
+
+/** The `skills.list` fields Know-how reads (structural). */
+export interface KnowhowSkillSource {
+  id: string;
+  name: string;
+  slug?: string | null;
+  kind: string;
+  description?: string | null;
+  approved: boolean;
+  /** `pod` (everyone's) · `user` (one person's) · `workspace` (one space's). */
+  scope?: string | null;
+  workspaceId?: string | null;
+  /** Injected into every agent turn, not loaded when it fits. */
+  alwaysOn?: boolean | null;
+  /** The agent types it applies to; null = every agent. */
+  agentTypes?: readonly string[] | null;
+  metadata?: unknown;
+  category?: string | null;
+}
+
+/** The `workspaces.list` fields Know-how reads (structural). */
+export interface KnowhowSpaceLike {
+  id: string;
+  name: string;
+  settings?: unknown;
+}
+
+// ─── Where ──────────────────────────────────────────────────────────────────
+
+export type WhereScope = "pod" | "user" | "workspace";
+
+/** The scope as the pod stores it; a space id without a scope is the space's. */
+export function scopeOf(row: {
+  scope?: string | null;
+  workspaceId?: string | null;
+}): WhereScope {
+  if (row.scope === "user" || row.scope === "workspace") return row.scope;
+  return row.workspaceId ? "workspace" : "pod";
+}
+
+/**
+ * The Where filter's value of a row: `"pod"`, `"user"`, or the space's id.
+ * The ONE derivation, read by the Skills and Rules lists alike.
+ */
+export function whereKeyOf(row: {
+  scope?: string | null;
+  workspaceId?: string | null;
+}): string {
+  const scope = scopeOf(row);
+  if (scope === "workspace" && row.workspaceId) return row.workspaceId;
+  return scope === "user" ? "user" : "pod";
+}
+
+/** The words of each Where (the page's catalog supplies them). */
+export interface WhereWords {
+  everywhere: string;
+  onlyYou: string;
+  aSpace: string;
+}
+
+/** A Where key in words: Everywhere, Only you, or the space's name. */
+export function whereLabel(
+  key: string,
+  spaceName: (id: string) => string | undefined,
+  words: WhereWords
+): string {
+  if (key === "pod") return words.everywhere;
+  if (key === "user") return words.onlyYou;
+  return spaceName(key) ?? words.aSpace;
+}
+
+/** The Where chip's values: the scopes the rows are in, never a fixed list. */
+export function whereOptions(
+  rows: ReadonlyArray<{ where: string }>,
+  label: (key: string) => string
+): Array<{ id: string; label: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.where, (counts.get(r.where) ?? 0) + 1);
+  return [...counts].map(([id, count]) => ({ id, label: label(id), count }));
+}
+
+// ─── Skills ─────────────────────────────────────────────────────────────────
+
+/** How a skill reaches an agent: on every turn, or when the work calls for it. */
+export interface SkillReach {
+  how: "always" | "fits";
+  /** The space's "when" line for it, verbatim (content), when one is declared. */
+  when: string | null;
+}
+
+/**
+ * The skill refs a space declares (`settings.onboarding.skills`). Stored JSON
+ * is data: a ref without a slug or with an unknown mode is dropped.
+ */
+export function declaredSkillRefs(settings: unknown): SpaceBriefSkillRef[] {
+  if (!settings || typeof settings !== "object") return [];
+  const brief = (settings as { onboarding?: unknown }).onboarding;
+  if (!brief || typeof brief !== "object") return [];
+  const skills = (brief as { skills?: unknown }).skills;
+  if (!Array.isArray(skills)) return [];
+  return skills.flatMap((raw): SpaceBriefSkillRef[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const r = raw as Record<string, unknown>;
+    if (typeof r.slug !== "string" || !r.slug.trim()) return [];
+    if (!isSpaceSkillMode(r.mode)) return [];
+    const when = typeof r.when === "string" && r.when.trim() ? r.when : null;
+    return [{ slug: r.slug, mode: r.mode, ...(when ? { when } : {}) }];
+  });
+}
+
+/** Does a declared ref name this skill (`spaceSkillSlugCandidates`, the one expansion)? */
+export function refNamesSkill(refSlug: string, skillSlug: string): boolean {
+  return spaceSkillSlugCandidates(refSlug).includes(skillSlug);
+}
+
+/**
+ * How the skill reaches an agent. Its own `alwaysOn` wins ("Always" is then
+ * its own setting); else the declaration of ITS space, when the space lists
+ * it (`always` or `on-demand`, with its `when`); else "When it fits", the
+ * pod's default for an instruction (loaded when the work calls for it).
+ */
+export function skillReach(
+  skill: Pick<
+    KnowhowSkillSource,
+    "alwaysOn" | "slug" | "scope" | "workspaceId"
+  >,
+  spaces: readonly KnowhowSpaceLike[]
+): SkillReach {
+  if (skill.alwaysOn) return { how: "always", when: null };
+  const slug = skill.slug?.trim();
+  const own =
+    scopeOf(skill) === "workspace" && skill.workspaceId
+      ? spaces.find((s) => s.id === skill.workspaceId)
+      : undefined;
+  const ref =
+    slug && own
+      ? declaredSkillRefs(own.settings).find((r) => refNamesSkill(r.slug, slug))
+      : undefined;
+  if (!ref) return { how: "fits", when: null };
+  return {
+    how: ref.mode === "always" ? "always" : "fits",
+    when: ref.when ?? null,
+  };
+}
+
+/** One row of Know-how › Skills. */
+export interface KnowhowSkillRow {
+  id: string;
+  name: string;
+  slug: string | null;
+  description: string | null;
+  /** `whereKeyOf`. */
+  where: string;
+  on: boolean;
+  reach: SkillReach;
+  /** The agent types it is limited to; null = every agent. */
+  agentTypes: string[] | null;
+}
+
+/** Is this row an instruction skill (Know-how's), not a rule and not code? */
+export function isKnowhowSkill(
+  s: Pick<KnowhowSkillSource, "kind" | "category" | "metadata" | "slug">
+): boolean {
+  return s.kind === "instruction" && !isRuleSkill(s);
+}
+
+/** Every instruction skill among the rows, in the read's order (newest first). */
+export function knowhowSkillsOf(
+  skills: readonly KnowhowSkillSource[],
+  spaces: readonly KnowhowSpaceLike[]
+): KnowhowSkillRow[] {
+  return skills.filter(isKnowhowSkill).map((s) => ({
+    id: s.id,
+    name: s.name,
+    slug: s.slug?.trim() || null,
+    description: s.description?.trim() || null,
+    where: whereKeyOf(s),
+    on: s.approved,
+    reach: skillReach(s, spaces),
+    agentTypes:
+      s.agentTypes && s.agentTypes.length > 0 ? [...s.agentTypes] : null,
+  }));
+}
+
+/** Every word of the query in the row's name, slug or description (any case). */
+export function matchesKnowhowSearch(
+  row: { name: string; slug?: string | null; description?: string | null },
+  query: string
+): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const text = [row.name, row.slug ?? "", row.description ?? ""]
+    .join("\n")
+    .toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
+// ─── Rules (the rule half lives in `rules/_lib/rules-model.ts`) ─────────────
+
+/**
+ * A rule's own facts from its row's `metadata.rule` (the rule loop's blob;
+ * a prose rule has none). Stored JSON is data: a field of the wrong type
+ * reads as absent, never as a value.
+ */
+export interface RuleFacts {
+  /** It exists with holes and cannot fire (`metadata.rule.draft === true`). */
+  draft: boolean;
+  /** When it stops applying unless renewed (ISO), or null. */
+  reviewBy: string | null;
+  /** The skill it joins (its fact half), or null. The JSONB copy of the edge. */
+  factSkillId: string | null;
+}
+
+export function ruleFactsOf(metadata: unknown): RuleFacts {
+  const rule =
+    metadata && typeof metadata === "object"
+      ? (metadata as { rule?: unknown }).rule
+      : undefined;
+  if (!rule || typeof rule !== "object")
+    return { draft: false, reviewBy: null, factSkillId: null };
+  const r = rule as Record<string, unknown>;
+  const reviewBy =
+    typeof r.expiresAt === "string" && !Number.isNaN(Date.parse(r.expiresAt))
+      ? r.expiresAt
+      : null;
+  return {
+    draft: r.draft === true,
+    reviewBy,
+    factSkillId:
+      typeof r.factSkillId === "string" && r.factSkillId ? r.factSkillId : null,
+  };
+}
+
+/** The rules that join this skill (their fact half is it). */
+export function rulesUsingSkill<T extends { factSkillId: string | null }>(
+  rules: readonly T[],
+  skillId: string
+): T[] {
+  return rules.filter((r) => r.factSkillId === skillId);
+}
+
+// ─── Personalities ──────────────────────────────────────────────────────────
+
+/** The `personalities.list` fields Know-how reads (structural). */
+export interface PersonalityLike {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  instructions: string;
+  skills: readonly string[];
+  contextRefs: ReadonlyArray<{ kind: string; id: string }>;
+  toolEmphasis: readonly string[];
+  modelTier: string | null;
+  scope: "pod" | "person";
+  archived: boolean;
+}
+
+/** A skill slug a personality names, resolved to the row it loads. */
+export interface PersonalityPart {
+  id: string;
+  name: string;
+  on: boolean;
+}
+
+/**
+ * What a personality carries, by kind: the skills it loads and the rules it
+ * follows (both are skill slugs on the row; a rule is `isRuleSkill`), and
+ * the slugs no row the reader can see answers (`unknown`: drawn as a count,
+ * never dropped silently). A slug resolves the way a space ref does
+ * (`spaceSkillSlugCandidates`).
+ */
+export function personalityParts(
+  personality: Pick<PersonalityLike, "skills">,
+  skills: readonly KnowhowSkillSource[]
+): { skills: PersonalityPart[]; rules: PersonalityPart[]; unknown: string[] } {
+  const out = {
+    skills: [] as PersonalityPart[],
+    rules: [] as PersonalityPart[],
+    unknown: [] as string[],
+  };
+  for (const ref of personality.skills) {
+    const candidates = spaceSkillSlugCandidates(ref.trim());
+    const row = skills.find(
+      (s) => !!s.slug && candidates.includes(s.slug.trim())
+    );
+    if (!row) {
+      out.unknown.push(ref);
+      continue;
+    }
+    const part = { id: row.id, name: row.name, on: row.approved };
+    (isRuleSkill(row) ? out.rules : out.skills).push(part);
+  }
+  return out;
+}
+
+/** The personalities that load this skill (by its slug). */
+export function personalitiesLoading<T extends Pick<PersonalityLike, "skills">>(
+  personalities: readonly T[],
+  skillSlug: string | null
+): T[] {
+  const slug = skillSlug?.trim();
+  if (!slug) return [];
+  return personalities.filter((p) =>
+    p.skills.some((ref) => refNamesSkill(ref.trim(), slug))
+  );
+}
+
+/** The personalities a list shows: archived ones are never worn, never listed. */
+export function livePersonalities<T extends Pick<PersonalityLike, "archived">>(
+  personalities: readonly T[]
+): T[] {
+  return personalities.filter((p) => !p.archived);
+}
+
+// ─── Caps and doors ─────────────────────────────────────────────────────────
+
+/** A capped section (`rules/ui-composition` §4): the first `cap`, and how many in all. */
+export function capped<T>(
+  rows: readonly T[],
+  cap: number
+): { shown: T[]; total: number; more: boolean } {
+  return {
+    shown: rows.slice(0, cap),
+    total: rows.length,
+    more: rows.length > cap,
+  };
+}
+
+/** Where a Know-how object opens for this viewer: its home, or the receiver. */
+export function knowhowHref(
+  role: NavAudience,
+  kind: "skill" | "rule",
+  id: string
+): string {
+  const home =
+    kind === "rule"
+      ? `/knowhow/rules/${encodeURIComponent(id)}`
+      : `/knowhow/skills/${encodeURIComponent(id)}`;
+  return objectHrefFor(role, home, "skill", id);
+}
+
+/** A personality's home (an admin page, keyed by its slug). */
+export function personalityHref(slug: string): string {
+  return `/knowhow/personalities/${encodeURIComponent(slug)}`;
+}

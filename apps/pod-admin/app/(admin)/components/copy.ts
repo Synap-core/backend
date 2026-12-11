@@ -54,6 +54,8 @@ export const en = {
   "nav.page.intelligence": "AI providers",
   "nav.page.errors": "Server errors",
   "nav.page.audit": "Audit log",
+  "nav.page.skills": "Skills",
+  "nav.page.personalities": "Personalities",
   "nav.label": "Console",
   "nav.memberPreview": "Preview member menu",
   "nav.memberPreview.hint":
@@ -157,6 +159,8 @@ export const fr: Catalog<typeof en> = {
   "nav.page.intelligence": "Fournisseurs d’IA",
   "nav.page.errors": "Erreurs du serveur",
   "nav.page.audit": "Journal d’audit",
+  "nav.page.skills": "Compétences",
+  "nav.page.personalities": "Personnalités",
   "nav.label": "Console",
   "nav.memberPreview": "Aperçu du menu membre",
   "nav.memberPreview.hint":

@@ -100,7 +100,22 @@ vi.mock("../../../../lib/trpc", async () => ({
     }),
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     useQueries: () => [],
+    personalities: {
+      list: { useQuery: () => loaded({ personalities: [] }) },
+    },
     skills: {
+      // Know-how's rule body (`object-parts.tsx`): what the rule joins and runs.
+      getRule: {
+        useQuery: () =>
+          loaded({
+            rule: {
+              id: ids.SKILL,
+              form: "prose",
+              rule: { intent: "x", behaviours: [] },
+            },
+            divergence: { diverged: false, behaviours: [] },
+          }),
+      },
       get: {
         useQuery: () =>
           loaded({
@@ -354,5 +369,22 @@ describe("the request on the rule's page, said once", () => {
     expect(top).not.toContain("data-start-work");
     expect(top).not.toContain("AFTER-BODY");
     expect(html).not.toContain("data-review-decision");
+  });
+});
+
+describe("Know-how's parts on a rule's page (founder, 10–11 Dec 2026)", () => {
+  it("says which of today's forms the rule is, after its words", () => {
+    const out = text(render());
+    expect(out).toContain("LIVE-BODY");
+    expect(out).toContain("Written in plain words");
+    // Its words come first, the form line after them.
+    expect(out.indexOf("LIVE-BODY")).toBeLessThan(
+      out.indexOf("Written in plain words")
+    );
+  });
+
+  it("offers an admin the door to make the pod stop it (Exceptions)", () => {
+    const html = render();
+    expect(html).toContain('href="/approvals"');
   });
 });

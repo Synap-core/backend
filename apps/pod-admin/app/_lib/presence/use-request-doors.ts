@@ -158,6 +158,26 @@ export function useSetSkillApproved(
   );
 }
 
+/**
+ * `skills.create` from Know-how's New (an instruction skill a person writes):
+ * asked with NO proof, so the pod creates it off when its presence mode asks
+ * for one (`personSkillBornOn`; in report mode it is born on). Turning it on
+ * is its page's "Read and turn on" (`useSetSkillApproved`, with the proof),
+ * after its words are read whole: never at the moment it is typed.
+ */
+export function useCreateSkillUnproved(
+  defaults: DoorHandlers<
+    Resolves<typeof trpc.skills.create.useMutation>,
+    InputFor<typeof trpc.skills.create.useMutation>
+  > = {}
+) {
+  return usePresenceDoor(
+    trpc.skills.create.useMutation(),
+    () => null,
+    defaults
+  );
+}
+
 /** `capabilities.setToolEnabled`: turning a verb ON (off needs no proof). */
 export function useSetToolEnabled(
   label?: DoorLabel<{ skillId: string }>,
