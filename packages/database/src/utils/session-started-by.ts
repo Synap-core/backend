@@ -133,8 +133,14 @@ export function markHandedAtSql(agentUserIds: readonly string[]): SQL {
  * transaction: the trace of a hand made before the mark existed; a room
  * member row is kept when the agent leaves, so it never moves on a re-add)
  * and the session's start (a session it was put on when it began).
+ * `agentUserId` may be SQL text (parenthesised) naming a different agent per
+ * row, as nobody-running reads each session's named agent in one select.
+ * Read by orient's `handedToYou` (the worker) and nobody-running (the
+ * person): one clock for both.
  */
-export function sessionHandedAtSql(agentUserId: string): SQL<Date | string> {
+export function sessionHandedAtSql(
+  agentUserId: string | SQL<string>
+): SQL<Date | string> {
   return drizzleSql<Date | string>`greatest(
     (${focusSessionColumnSql(focusSessions.metadata)} -> ${SESSION_HANDED_AT_KEY}::text ->> ${agentUserId}::text)::timestamptz,
     (SELECT max(cm.created_at) FROM channel_members cm
