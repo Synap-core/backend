@@ -11,6 +11,8 @@
  *     row another writer owns (an activator's, a hand-composed member) for
  *     the same automation is kept, role and all;
  *   - an update that leaves the flow out touches nothing;
+ *   - a stale (unlocked) read of the stored flow never skips the heal: the
+ *     by-table delete runs whatever the previous flow was;
  *   - delete removes the automation's starter rows (no FK on the soft link),
  *     never another role's.
  *   - a by-name node is stamped with its id at save, then filed like an id;
@@ -225,6 +227,51 @@ describe("the automation write door keeps its starter rows", () => {
     // A flow that starts no playbook any more takes every starter row away.
     await caller().update({ id, flowDefinition: runs() });
     expect(await joinRows(id)).toEqual({});
+  });
+
+  // The door reads the stored flow WITHOUT a lock, so "neither flow starts a
+  // playbook" can be a stale read: a concurrent save may have added a starter
+  // row after it. The by-table delete must still run in every case.
+  describe("a stale `previous` still heals (review of #1746)", () => {
+    const stray = (id: string) =>
+      q(
+        `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'starter')`,
+        [P4, id]
+      );
+
+    it("the sync deletes a stray row when neither the new nor the previous flow starts a playbook", async () => {
+      const id = await create(runs());
+      await stray(id);
+      await database.syncPlaybookRunStarters(
+        await database.getDb(),
+        id,
+        runs(),
+        runs()
+      );
+      expect(await joinRows(id)).toEqual({});
+    });
+
+    it("delete removes a stray starter row though the stored flow starts no playbook", async () => {
+      const id = await create(runs());
+      await stray(id);
+      await caller().delete({ id });
+      expect(await joinRows(id)).toEqual({});
+    });
+
+    it("an update of a flow that starts no playbook removes a stray starter row", async () => {
+      const id = await create(runs());
+      await stray(id);
+      await caller().update({
+        id,
+        // A different flow that still starts no playbook (an extra key the
+        // door keeps), so the update writes the flow.
+        flowDefinition: {
+          ...runs(),
+          viewport: { x: 1, y: 1 },
+        } as unknown as ReturnType<typeof runs>,
+      });
+      expect(await joinRows(id)).toEqual({});
+    });
   });
 
   it("a retry on a stable id whose name is taken writes no row on the OTHER automation", async () => {

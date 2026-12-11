@@ -110,7 +110,6 @@ import {
   automationDefinitionHash,
   setAutomationStatus,
   withCronTimezone,
-  playbookRunTargets,
   syncPlaybookRunStarters,
 } from "@synap/database";
 import type {
@@ -3091,13 +3090,10 @@ export const automationsRouter = router({
       // The `starter` rows follow the flow (`syncPlaybookRunStarters`), in
       // the same transaction as the flow's write: the automation row's lock
       // orders two concurrent saves, so the rows end as the last flow says.
-      // A flow change where neither flow starts a playbook writes no row and
-      // needs no transaction.
-      const flowStartsPlaybooks =
-        updates.flowDefinition !== undefined &&
-        (playbookRunTargets(updates.flowDefinition).length > 0 ||
-          playbookRunTargets(existing.flowDefinition).length > 0);
-      if (flowStartsPlaybooks) {
+      // Every flow change takes the transaction: `existing` was read without
+      // a lock, so "neither flow starts a playbook" can be stale, and the
+      // sync's by-table delete must still run.
+      if (updates.flowDefinition !== undefined) {
         await database.transaction(async (tx) => {
           await persist(tx as unknown as typeof database);
           await syncPlaybookRunStarters(
@@ -3156,15 +3152,18 @@ export const automationsRouter = router({
       const proposed = await gateAgentAutomationChange(ctx, existing, "delete");
       if (proposed) return proposed;
 
-      await database.delete(automations).where(eq(automations.id, input.id));
       // No FK on the soft link: its `starter` rows go with it (other roles'
-      // rows are their writers', unchanged).
-      await syncPlaybookRunStarters(
-        database,
-        input.id,
-        null,
-        existing.flowDefinition
-      );
+      // rows are their writers', unchanged), in the same transaction so a
+      // concurrent save cannot leave one behind.
+      await database.transaction(async (tx) => {
+        await tx.delete(automations).where(eq(automations.id, input.id));
+        await syncPlaybookRunStarters(
+          tx,
+          input.id,
+          null,
+          existing.flowDefinition
+        );
+      });
 
       return { status: "deleted" };
     }),
