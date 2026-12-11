@@ -70,7 +70,10 @@ export interface OutboxStore<T extends PgTable> {
   readonly leaseSeconds: number;
   readonly maxBackoffSeconds: number;
   readonly sweepGraceSeconds: number;
-  /** Attempts after which the sweeper stops listing the row; null = never. */
+  /**
+   * Attempts after which the sweeper stops listing the row (a store with
+   * `parkedAt` parks it instead); null = never.
+   */
   readonly maxAttempts: number | null;
   /**
    * `least-tried-first`: a row that keeps failing queues BEHIND every row
@@ -79,6 +82,19 @@ export interface OutboxStore<T extends PgTable> {
    * every slot). `oldest-first`: by `owedAt` alone.
    */
   readonly order: "least-tried-first" | "oldest-first";
+  /**
+   * Set = a row that fails its `maxAttempts`-th try is PARKED (stamped here):
+   * never claimed or listed again until a person deals with it, and it no
+   * longer holds back the rows owed after it (`inTurn`). Unset = the row
+   * stays owed (the sweeper may still stop listing it at `maxAttempts`).
+   */
+  readonly parkedAt?: ColumnKey<T>;
+  /**
+   * Extra condition for a row to be claimed or listed: its turn has come
+   * (the event outbox: no earlier row of the same subject still owed, so
+   * one subject's facts are delivered in order). Unset = any row.
+   */
+  readonly inTurn?: SQL;
 }
 
 /** Declare a store; the defaults are the engine's constants. */
@@ -111,10 +127,18 @@ function col<T extends PgTable>(
   return c;
 }
 
-/** Due now: no lease, or a lease (or backoff) that has lapsed. */
-function leaseLapsed<T extends PgTable>(store: OutboxStore<T>): SQL {
+/**
+ * Due now: not settled, not parked, no lease (or a lease or backoff that has
+ * lapsed), and its turn has come.
+ */
+function claimable<T extends PgTable>(store: OutboxStore<T>): SQL {
   const claimedUntil = col(store, store.claimedUntil);
-  return or(isNull(claimedUntil), lt(claimedUntil, sql`now()`)) as SQL;
+  return and(
+    isNull(col(store, store.settledAt)),
+    store.parkedAt ? isNull(col(store, store.parkedAt)) : undefined,
+    or(isNull(claimedUntil), lt(claimedUntil, sql`now()`)),
+    store.inTurn
+  ) as SQL;
 }
 
 /**
@@ -141,13 +165,7 @@ export async function claimOutboxRow<T extends PgTable>(
   const rows = (await db
     .update(store.table)
     .set(set)
-    .where(
-      and(
-        eq(col(store, store.id), id),
-        isNull(col(store, store.settledAt)),
-        leaseLapsed(store)
-      )
-    )
+    .where(and(eq(col(store, store.id), id), claimable(store)))
     .returning()) as T["$inferSelect"][];
   return rows[0] ?? null;
 }
@@ -157,6 +175,8 @@ export async function claimOutboxRow<T extends PgTable>(
  * dispatch advances (delivered keys, the log row's id); an incomplete settle
  * backs off, keeping that progress. `lastError` = `error`, else "incomplete"
  * for an incomplete settle (a complete one may still say why nothing fired).
+ * A store with `parkedAt` parks a row whose incomplete settle ends its
+ * `maxAttempts`-th try; `parked: true` then says so.
  */
 export async function settleOutboxRow<T extends PgTable>(
   store: OutboxStore<T>,
@@ -167,18 +187,32 @@ export async function settleOutboxRow<T extends PgTable>(
     error?: string | null;
     progress?: Partial<T["$inferInsert"]>;
   }
-): Promise<void> {
+): Promise<{ parked: boolean }> {
+  const parks =
+    !outcome.complete && store.parkedAt && store.maxAttempts !== null
+      ? sql`CASE WHEN ${col(store, store.attempts)} >= ${store.maxAttempts} THEN now() END`
+      : null;
   const set = {
     ...(outcome.progress ?? {}),
     [store.lastError]:
       outcome.error ?? (outcome.complete ? null : "incomplete"),
     [store.settledAt]: outcome.complete ? sql`now()` : null,
     [store.claimedUntil]: outcome.complete ? null : outboxBackoffSql(store),
+    ...(parks && store.parkedAt ? { [store.parkedAt]: parks } : {}),
   } as unknown as PgUpdateSetSource<T>;
-  await db
+  const query = db
     .update(store.table)
     .set(set)
     .where(eq(col(store, store.id), id));
+  if (!parks || !store.parkedAt) {
+    await query;
+    return { parked: false };
+  }
+  const parkedAt = col(store, store.parkedAt);
+  const rows = (await query.returning({ parkedAt })) as Array<{
+    parkedAt: Date | null;
+  }>;
+  return { parked: rows[0]?.parkedAt != null };
 }
 
 /**
@@ -198,11 +232,14 @@ export async function listDueOutboxRows<T extends PgTable>(
     .from(store.table as PgTable)
     .where(
       and(
-        isNull(col(store, store.settledAt)),
-        store.maxAttempts === null
+        claimable(store),
+        // A store that PARKS lists a row at its ceiling too: a last try that
+        // never settled (a crash, a settle that threw) is claimed once more
+        // and parked by that settle, never left unlisted and unparked, which
+        // would hold its subject's later rows back forever (`inTurn`).
+        store.maxAttempts === null || store.parkedAt
           ? undefined
           : lt(attempts, store.maxAttempts),
-        leaseLapsed(store),
         lt(
           owedAt,
           sql`now() - make_interval(secs => ${store.sweepGraceSeconds})`

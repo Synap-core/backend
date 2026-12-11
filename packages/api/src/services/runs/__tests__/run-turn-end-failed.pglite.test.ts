@@ -301,6 +301,7 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       schema.tools,
       schema.notifications,
       schema.notificationPreferences,
+      schema.eventOutbox,
       schema.lifecycleTransitionOutbox,
       // What a turn did (`turn-effect.ts`): its writes and its room posts.
       schema.events,

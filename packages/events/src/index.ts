@@ -103,6 +103,16 @@ export {
   type StoredInboundDelivery,
 } from "./inbound-delivery.js";
 
+// THE door of a durable event (0502, durable-events plan E2): owe in the
+// caller's transaction, dispatch after commit, the sweeper for the rest.
+export {
+  oweEvent,
+  dispatchOwed,
+  dispatchDueOwedEvents,
+  type OwedFact,
+  type OwedEvent,
+} from "./owed-events.js";
+
 // Reactor registry — a new reaction = registerReactor(...), never an edit to
 // emitSideEffects. getReactors() is exposed for tests/introspection.
 export {

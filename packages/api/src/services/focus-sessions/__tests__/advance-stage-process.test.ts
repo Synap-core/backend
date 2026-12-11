@@ -42,6 +42,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       return { rows: [{ id: "sess-1" }], transitions: [] };
     },
     db: {
+      // The advance's stage write and its owed event share one transaction
+      // (plan E2): the same fake, as the transaction handle.
+      transaction: async (fn: (tx: unknown) => unknown) =>
+        fn((await import("@synap/database")).db),
       select: () => ({
         from: () => ({
           where: () => ({ limit: async () => [{ status: h.sessionStatus }] }),
@@ -66,6 +70,15 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: vi.fn(async (e: Record<string, unknown>) => {
     h.emits.push(e);
   }),
+  // The durable event door (plan E2): owed in the advance's transaction,
+  // dispatched after it. Faked: this suite reads the older emit.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(0),
+    type: "focus_session.stage_changed.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
 }));
 vi.mock("../../playbooks/stage-gate.js", () => ({
   applyStageGateOnAdvance: async () => h.gates.shift() ?? null,

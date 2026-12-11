@@ -55,7 +55,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, db: dbStub };
 });
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  emitSideEffects: vi.fn(),
+}));
 vi.mock("../../../lib/event-helpers.js", () => ({
   logEvent: vi.fn(async () => "event-id"),
 }));

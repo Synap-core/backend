@@ -500,6 +500,19 @@ export {
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
+  EVENT_OUTBOX_MAX_ATTEMPTS,
+  insertEventOutbox,
+  claimOwedEvent,
+  settleOwedEvent,
+  listDueOwedEvents,
+  orderOwedEvents,
+  pruneOwedEvents,
+  countParkedEvents,
+  owedEventLogged,
+  type EventOutboxInsert,
+  type OwedEventRow,
+} from "./services/event-outbox.js";
+export {
   recordInboundDelivery,
   claimInboundDelivery,
   settleInboundDelivery,

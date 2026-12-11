@@ -64,6 +64,7 @@ import {
   resourceShares,
   events,
   waits,
+  eventOutbox,
 } from "@synap/database/schema";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { registerVisibility } from "./visibility.js";
@@ -592,6 +593,19 @@ registerVisibility({
     kind: "workspaceOwned",
     workspaceColumn: waits.workspaceId,
     userColumn: waits.userId,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// An owed event (0502, durable-events plan E2) is its PERSON's: the fact's
+// events row has the same owner. A NULL workspace stays owner-private. Every
+// write goes through `oweEvent` (@synap/events) and the outbox engine.
+registerVisibility({
+  table: eventOutbox,
+  query: () => db.query.eventOutbox,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: eventOutbox.workspaceId,
+    userColumn: eventOutbox.userId,
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
