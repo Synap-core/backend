@@ -211,12 +211,15 @@ const EDITABLE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
  *     with the local pack's slug): the local pack's cell, keyed
  *     `local:<slug>:<key>`, keeping the answer's props.
  *
- * `podBundleSlug` is the pod's own pack (`renderers.status.bundle.slug`).
+ * `podBundleSlug` is the pod's default pack (`renderers.status.bundle.slug`);
+ * `podPackSlugs` every pack installed on the pod (decision d69849d3): a cell
+ * of any of them is a pack's cell the local pack may replace.
  */
 export function overlayLocalPack(input: {
   resolution: RendererResolution;
   subject: RendererSubject;
   podBundleSlug: string | null;
+  podPackSlugs?: readonly string[];
   overlay: LocalPackOverlay | null;
 }): { resolution: RendererResolution; local: boolean } {
   const { resolution, subject, overlay } = input;
@@ -242,6 +245,9 @@ export function overlayLocalPack(input: {
     const packCell =
       (input.podBundleSlug !== null &&
         key.startsWith(`cell:${input.podBundleSlug}:`)) ||
+      (input.podPackSlugs ?? []).some((slug) =>
+        key.startsWith(`cell:${slug}:`)
+      ) ||
       key.startsWith(`cell:${overlay.slug}:`) ||
       readLocalPackCellKey(key) !== null;
     if (!packCell) return keep;

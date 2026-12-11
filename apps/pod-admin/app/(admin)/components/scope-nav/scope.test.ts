@@ -189,7 +189,6 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
     expect(space(ws, "engine")).toEqual({
       processes: WS,
       automations: null,
-      tools: null,
     });
     // Views and boards keeps its own Space chip, never read from the
     // address: it opens whole; Pages, Looks and Building blocks filter.

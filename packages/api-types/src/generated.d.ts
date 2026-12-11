@@ -24854,6 +24854,36 @@ declare const OperationalEventTypes: {
 		readonly type: "relation.update.completed";
 		readonly waitable: true;
 	};
+	readonly RENDERER_PACK_CHOICES_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A person changed which renderer pack draws each content type, pod-wide.";
+		readonly domain: "Packages";
+		readonly label: "Renderer packs chosen";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the pod's pack choices";
+			readonly type: "renderer_pack";
+		};
+		readonly type: "renderer_pack.update.completed";
+		readonly waitable: false;
+	};
+	readonly RENDERER_PACK_REMOVED: {
+		readonly class: "fact";
+		readonly description: "A person removed an installed renderer pack from the pod.";
+		readonly domain: "Packages";
+		readonly label: "Renderer pack removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the removed pack's slug";
+			readonly type: "renderer_pack";
+		};
+		readonly type: "renderer_pack.delete.completed";
+		readonly waitable: false;
+	};
 	readonly ROLE_CREATED: {
 		readonly class: "fact";
 		readonly description: "A custom access role was created.";
@@ -76371,6 +76401,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				clear?: boolean | undefined;
 				key: string;
 				reason?: string | undefined;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
+		setIdentityIcon: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				icon: string | null;
 				reasoning?: string | undefined;
 				workspaceId: string;
 			};
