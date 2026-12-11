@@ -59,10 +59,10 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
-  PULL_LIVE_WINDOW_MS,
   readAgentsForHandoff,
   type HandoffAgent,
 } from "../agents-for-handoff.js";
+import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
 import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";

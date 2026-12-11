@@ -126,11 +126,18 @@ describe("tripwire: handing a session to an agent asks the route", () => {
     );
     expect(refusal).toMatch(/^export async function handOffRefusal/);
     expect(refusal).toMatch(/await route\(\{[^}]*accept: HAND_OFF_ACCEPT/);
+    // The gate asks the session's refusal, which is `handOffRefusalOf`
+    // (the route above) with the session's work shape: one rule per door.
+    const session = gate.slice(
+      gate.indexOf("export async function sessionHandOffRefusal")
+    );
+    expect(session).toMatch(/^export async function sessionHandOffRefusal/);
+    expect(session.indexOf("handOffRefusalOf(")).toBeGreaterThan(-1);
     const body = gate.slice(
       gate.indexOf("export async function gateAgentHandOff")
     );
     expect(body).toMatch(/^export async function gateAgentHandOff/);
-    const asked = body.indexOf("handOffRefusal(");
+    const asked = body.indexOf("sessionHandOffRefusal(");
     expect(asked).toBeGreaterThan(-1);
     expect(asked).toBeLessThan(body.indexOf("checkPermissionOrPropose("));
   });
