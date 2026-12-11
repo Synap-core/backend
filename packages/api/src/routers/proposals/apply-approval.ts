@@ -8,6 +8,7 @@
  * before the privileged `governance_rules` insert (see the comment inline).
  */
 
+import { isImportGraphProposalType } from "../../services/import/import-graph-proposal-types.js";
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { settleGenerateRunOnDecision } from "../../services/playbooks/generate-run-decision.js";
 import { TRPCError } from "@trpc/server";
@@ -843,28 +844,26 @@ export async function completeProposalApproval(
   }
 
   // AN IMPORT RUN REACHES ITS LAST STAGE when its graph applies (the Import
-  // playbook's `commit`). Only a run the import door minted moves
+  // playbook's `commit`), and its `items-accounted` criterion is graded from
+  // the run's own counts. Only a run the import door minted moves
   // (`run-stage.ts` checks the session); never throws.
   if (
     result.success &&
     !result.queued &&
     args.proposal.sessionId &&
-    IMPORT_GRAPH_PROPOSAL_TYPES.has(args.proposal.proposalType)
+    isImportGraphProposalType(args.proposal.proposalType)
   ) {
-    const { moveImportRunStage } =
-      await import("../../services/import/run-stage.js");
-    await moveImportRunStage({
+    const { commitImportRun } =
+      await import("../../services/import/run-commit.js");
+    await commitImportRun({
       sessionId: args.proposal.sessionId,
-      userId: null,
-      toStage: "commit",
+      proposalId: args.proposal.id,
+      dispositions: args.input.dispositions ?? null,
     });
   }
 
   return result;
 }
-
-/** The import graph's proposal types: today's name and the one it replaced. */
-const IMPORT_GRAPH_PROPOSAL_TYPES = new Set(["capture.graph", "import.graph"]);
 
 /**
  * Refuse, before anything runs, an approval of a proposal the transition table

@@ -52,11 +52,13 @@ vi.mock("@synap/jobs", () => ({
 }));
 
 // The run's progress as its session records it (owner-floored read).
-const readProgressMock = vi.fn(async () => null as unknown);
+const readProgressMock = vi.fn(
+  async (_sessionId: string, _userId: string) => null as unknown
+);
 vi.mock("../../../services/import/corpus-job-read.js", () => ({
   readCorpusJob: (...args: unknown[]) => readJobMock(...args),
-  readCorpusRunProgress: (...args: unknown[]) =>
-    (readProgressMock as (...a: unknown[]) => Promise<unknown>)(...args),
+  readCorpusRunProgress: (sessionId: string, userId: string) =>
+    readProgressMock(sessionId, userId),
 }));
 
 // The REAL queue name and send options: the options are under test.

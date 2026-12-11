@@ -155,7 +155,7 @@ describe("a pre-allocated proposal id is inserted before it is stamped onto FK r
     "routers/capture.ts":
       "text-lane capture receipt — pre-allocates the id and inserts the row before building the materialize ctx (the lexical case enforces that).",
     "services/import-orchestrator.ts":
-      "import apply / applyLarge — stamps `input.proposalId`, the analyze-time proposal `resolveApplyOperations` just loaded as PENDING, so the FK target exists.",
+      "import apply — stamps `input.proposalId`, the analyze-time proposal `resolveApplyOperations` just loaded as PENDING, so the FK target exists.",
     "routers/proposals/executors/playbook.ts":
       "playbook/run and playbook/run-choice approval replays — each stamps `proposal.id`, a row loaded from the DB, so the FK target already exists; the run replay also tells `playbooks.run` to gate on the approver, not the agent.",
     "services/proposals/redecide-graph-revision.ts":
@@ -218,9 +218,10 @@ describe("a pre-allocated proposal id is inserted before it is stamped onto FK r
       )
     ).toBe(true);
 
-    // The import producer stamps the id of a proposal it READ, never a minted one.
+    // The import producer stamps the id of a proposal it READ, never a minted
+    // one: `apply` (its second producer, `applyLarge`, was removed in intake
+    // waves 3+6).
     expect(found.get("services/import-orchestrator.ts")).toEqual([
-      "input.proposalId",
       "input.proposalId",
     ]);
 

@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
     gated: false,
     paused: false,
   })),
+  recheck: vi.fn(async (_input: unknown) => ({ status: "no_criteria" })),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -55,6 +56,11 @@ vi.mock("../../capabilities/pod-owner.js", () => ({
 vi.mock("../../focus-sessions/advance-stage.js", () => ({
   advanceSessionStage: h.advance,
 }));
+// The one event re-check (its grading is pinned in its own suite): here only
+// that the run posts its items-accounted evidence.
+vi.mock("../../dev-loop/recheck-criteria.js", () => ({
+  recheckCriteriaForOutcome: h.recheck,
+}));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { playbookStageSchema } from "../../../schemas/playbook-stage.js";
@@ -66,7 +72,12 @@ import {
 } from "../import-playbook.js";
 import { ensureIntakeSession } from "../../intake/ensure-intake-session.js";
 import { writeImportCuration } from "../../imports/session.js";
-import { importStageForPhase, moveImportRunStage } from "../run-stage.js";
+import {
+  followCurationPhase,
+  importStageForPhase,
+  moveImportRunStage,
+} from "../run-stage.js";
+import { accountImportItems, commitImportRun } from "../run-commit.js";
 import type { ImportSessionCuration } from "@synap-core/types/imports";
 
 const USER = "owner-1";
@@ -81,10 +92,11 @@ beforeAll(async () => {
 beforeEach(async () => {
   // Several statements: `exec`, never a prepared `query`.
   await h.client!.exec(
-    `delete from playbook_versions; delete from playbooks; delete from focus_sessions;`
+    `delete from playbook_versions; delete from playbooks; delete from focus_sessions; delete from proposals;`
   );
   h.owner = USER;
   h.advance.mockClear();
+  h.recheck.mockClear();
 });
 
 async function playbookRows() {
@@ -249,56 +261,59 @@ const curation = (
 });
 
 describe("the curate phase and the run's stage never disagree", () => {
-  it("the stage follows the phase, in the same write, with its ledger entry", async () => {
+  it("the stage follows the phase through the stage door, after the write", async () => {
     await ensureImportPlaybook();
     const id = await mintImport();
-    for (const phase of ["curating", "building", "done", "curating"] as const) {
+    for (const phase of ["curating", "building", "done"] as const) {
       await writeImportCuration({
         userId: USER,
         sessionId: id,
         curation: curation(phase),
       });
-      const row = await session(id);
-      expect(row.current_stage, phase).toBe(importStageForPhase(phase));
-      expect(row.metadata).toMatchObject({ importCuration: { phase } });
+      expect(
+        await followCurationPhase({ sessionId: id, userId: USER, phase })
+      ).toBe("moved");
     }
-    const row = await session(id);
-    expect(row.stage_history.map((e) => e.stageKey)).toEqual([
-      "structure",
-      "review",
-      "commit",
-      "structure",
-    ]);
-    // A write that does not move the stage adds no ledger entry.
-    await writeImportCuration({
-      userId: USER,
-      sessionId: id,
-      curation: curation("curating"),
-    });
-    expect((await session(id)).stage_history).toHaveLength(4);
+    expect(
+      h.advance.mock.calls.map((c) => (c[0] as { toStage: string }).toStage)
+    ).toEqual(["structure", "review", "review"]);
+    expect(h.advance.mock.calls[0]![0]).toMatchObject({ stageWrite: "door" });
   });
 
-  it("a run minted before the playbook keeps its stage: still readable as it was", async () => {
-    const id = await mintImport(); // no playbook on the pod: unbound
+  it("the curate write itself never writes the stage (the door does)", async () => {
+    await ensureImportPlaybook();
+    const id = await mintImport();
     await writeImportCuration({
       userId: USER,
       sessionId: id,
       curation: curation("building"),
     });
     const row = await session(id);
-    expect(row.current_stage).toBeNull();
+    expect(row.current_stage).toBe("collect");
     expect(row.stage_history).toEqual([]);
     expect(row.metadata).toMatchObject({
       importCuration: { phase: "building" },
     });
   });
 
-  it("maps every curate phase onto a declared stage", () => {
+  it("a run minted before the playbook is not moved: still readable as it was", async () => {
+    const id = await mintImport(); // no playbook on the pod: unbound
+    expect(
+      await followCurationPhase({
+        sessionId: id,
+        userId: USER,
+        phase: "building",
+      })
+    ).toBe("undeclared");
+    expect(h.advance).not.toHaveBeenCalled();
+  });
+
+  it("done means every bundle was FILED: review, never commit (only an approval commits)", () => {
     expect(
       (["collecting", "curating", "building", "done"] as const).map(
         importStageForPhase
       )
-    ).toEqual([...IMPORT_STAGE_KEYS]);
+    ).toEqual(["collect", "structure", "review", "review"]);
   });
 });
 
@@ -390,5 +405,120 @@ describe("moveImportRunStage — only an import run, only a declared stage", () 
         toStage: "review",
       })
     ).toBe("not_import_run");
+  });
+});
+
+describe("an applied import reaches commit and grades items-accounted", () => {
+  async function fileProposal(sessionId: string, data: unknown) {
+    const { rows } = await q<{ id: string }>(
+      `insert into proposals (session_id, proposal_type, status, target_type, target_id, data)
+       values ($1, 'capture.graph', 'approved', 'entity', gen_random_uuid()::text, $2::jsonb) returning id`,
+      [sessionId, JSON.stringify(data)]
+    );
+    return rows[0]!.id;
+  }
+  const ops = [
+    { op: "create_entity", ref: "a", profileSlug: "note", title: "A" },
+    { op: "create_entity", ref: "b", profileSlug: "note", title: "B" },
+    {
+      op: "create_relation",
+      sourceRef: "a",
+      targetRef: "b",
+      type: "relates_to",
+    },
+  ];
+
+  it("every item built or skipped in review: moved to commit, evidence passed", async () => {
+    await ensureImportPlaybook();
+    const id = await mintImport();
+    const proposalId = await fileProposal(id, {
+      operations: ops,
+      materialized: { byOp: { a: { op: "create_entity", entityId: "e1" } } },
+      quality: { counts: { filesFailed: 1 } },
+    });
+    await commitImportRun({
+      sessionId: id,
+      proposalId,
+      dispositions: { b: { status: "reject" } },
+    });
+    expect(h.advance.mock.calls[0]![0]).toMatchObject({ toStage: "commit" });
+    expect(h.recheck).toHaveBeenCalledTimes(1);
+    expect(h.recheck.mock.calls[0]![0]).toMatchObject({
+      sessionId: id,
+      userId: USER,
+      outcomeKey: "items-accounted",
+      evidence: { passed: true },
+    });
+  });
+
+  it("an item neither built nor skipped fails the criterion", async () => {
+    await ensureImportPlaybook();
+    const id = await mintImport();
+    const proposalId = await fileProposal(id, {
+      operations: ops,
+      materialized: { byOp: { a: { op: "create_entity", entityId: "e1" } } },
+    });
+    await commitImportRun({ sessionId: id, proposalId });
+    expect(h.recheck.mock.calls[0]![0]).toMatchObject({
+      evidence: { passed: false },
+    });
+  });
+
+  it("a capture run's approval grades nothing and moves nothing", async () => {
+    await ensureImportPlaybook();
+    const capture = await ensureIntakeSession({
+      userId: USER,
+      door: "capture",
+      goal: "Capture · x",
+    });
+    const proposalId = await fileProposal(capture.sessionId!, {
+      operations: ops,
+    });
+    await commitImportRun({ sessionId: capture.sessionId!, proposalId });
+    expect(h.advance).not.toHaveBeenCalled();
+    expect(h.recheck).not.toHaveBeenCalled();
+  });
+});
+
+describe("accountImportItems", () => {
+  it("counts built (created or linked), skipped in review, and the rest", () => {
+    const a = accountImportItems({
+      operations: [
+        { op: "create_entity", ref: "a" },
+        { op: "create_entity" }, // ref-less: keyed $op1
+        { op: "create_entity", ref: "c" },
+        { op: "create_relation", sourceRef: "a", targetRef: "c" },
+      ],
+      materialized: {
+        byOp: {
+          a: { op: "create_entity", linked: true },
+          $op1: { op: "create_entity" },
+        },
+      },
+      dispositions: { c: { status: "reject" } },
+      filesFailed: 2,
+    });
+    expect(a).toMatchObject({
+      items: 3,
+      built: 2,
+      skipped: 1,
+      unaccounted: 0,
+      filesFailed: 2,
+      passed: true,
+    });
+    expect(a.detail).toContain("2 source files could not be read");
+  });
+
+  it("a graph with no materialized record leaves every item unaccounted", () => {
+    const a = accountImportItems({
+      operations: [{ op: "create_entity", ref: "a" }],
+      materialized: undefined,
+    });
+    expect(a).toMatchObject({
+      items: 1,
+      built: 0,
+      unaccounted: 1,
+      passed: false,
+    });
   });
 });

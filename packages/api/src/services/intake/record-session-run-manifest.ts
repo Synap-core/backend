@@ -89,12 +89,7 @@ export interface SessionRunManifest {
   updatedAt: string;
 }
 
-export const RUN_PROGRESS_STATES = [
-  "queued",
-  "running",
-  "finished",
-  "failed",
-] as const;
+export const RUN_PROGRESS_STATES = ["running", "finished", "failed"] as const;
 export type RunProgressState = (typeof RUN_PROGRESS_STATES)[number];
 
 export interface RunProgress {

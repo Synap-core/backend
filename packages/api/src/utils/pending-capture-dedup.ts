@@ -30,6 +30,7 @@
  * Scope: CREATE-GRAPH proposal types (`import.graph` / `capture.graph`).
  */
 
+import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../services/import/import-graph-proposal-types.js";
 import { createHash } from "crypto";
 import {
   authoredByUser,
@@ -56,7 +57,7 @@ import { tokenize } from "../services/retrieval/understand-query.js";
 import { openLink } from "./deep-links.js";
 
 /** The create-graph proposal types whose operations[] we can scan in v1. */
-const CAPTURE_GRAPH_PROPOSAL_TYPES = ["import.graph", "capture.graph"] as const;
+const CAPTURE_GRAPH_PROPOSAL_TYPES = IMPORT_GRAPH_PROPOSAL_TYPES;
 
 // ── RECALL half (Wave 3): text-match the caller's OWN pending queue ──────────
 //
@@ -521,10 +522,7 @@ export async function findPriorCaptureGraphProposal(
           ProposalStatus.PENDING,
           ProposalStatus.AUTO_APPROVED,
         ]),
-        inArray(
-          proposals.proposalType,
-          CAPTURE_GRAPH_PROPOSAL_TYPES as unknown as string[]
-        ),
+        inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
         drizzleSql`${proposals.data} ->> 'idempotencyKey' = ${params.idempotencyKey}`
       )
     )
@@ -561,10 +559,7 @@ export async function findRejectedConnectionSyncImport(
       and(
         authoredByUser(params.userId),
         eq(proposals.status, ProposalStatus.REJECTED),
-        inArray(
-          proposals.proposalType,
-          CAPTURE_GRAPH_PROPOSAL_TYPES as unknown as string[]
-        ),
+        inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
         drizzleSql`${proposals.data} ->> 'idempotencyKey' = ${params.idempotencyKey}`,
         drizzleSql`${proposals.data} -> 'connectionSync' ->> 'connectionId' = ${params.connectionId}`,
         drizzleSql`${proposals.data} -> 'connectionSync' -> 'kinds' = ${JSON.stringify(params.kinds)}::jsonb`

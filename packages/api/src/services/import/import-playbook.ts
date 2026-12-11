@@ -48,7 +48,6 @@ const logger = createLogger({ module: "import/import-playbook" });
 
 /** `playbooks.metadata.systemPlaybook` of the seeded row: how it is found. */
 export const IMPORT_PLAYBOOK_MARKER = "import";
-/** Spelled once more, literally, in {@link markerWhere}'s SQL. */
 const MARKER_KEY = "systemPlaybook";
 
 /** The stage keys the import door moves a run through, in order. */
@@ -91,13 +90,16 @@ const STAGES: PlaybookStage[] = [
   },
 ];
 
+/** The Import playbook's criterion and its evidence key (`run-commit.ts` grades it). */
+export const ITEMS_ACCOUNTED_KEY = "items-accounted";
+
 const CRITERIA: SessionCriterion[] = [
   {
-    key: "items-accounted",
+    key: ITEMS_ACCOUNTED_KEY,
     statement: "Every item is built or named as skipped, with its reason.",
     check: {
       kind: "evidence",
-      evidenceKey: "items-accounted",
+      evidenceKey: ITEMS_ACCOUNTED_KEY,
       hint: "The run's counts: items in the source equal items built plus items skipped.",
     },
     checkKind: "measured",
@@ -126,7 +128,7 @@ type Reader = typeof db;
 const markerWhere = () =>
   and(
     isNull(playbooks.workspaceId),
-    drizzleSql`${playbooks.metadata} ->> 'systemPlaybook' = ${IMPORT_PLAYBOOK_MARKER}`
+    drizzleSql`${playbooks.metadata} ->> ${MARKER_KEY}::text = ${IMPORT_PLAYBOOK_MARKER}`
   );
 
 /**
@@ -140,53 +142,55 @@ export async function ensureImportPlaybook(
   const ownerUserId = await resolvePodOwnerUserId();
   if (!ownerUserId) return { status: "no_owner" };
 
-  return database.transaction(async (tx) => {
-    await tx.execute(
-      drizzleSql`SELECT pg_advisory_xact_lock(hashtext('synap:import-playbook'))`
-    );
-    // ANY status: an archived marker row means a person removed it.
-    const [marked] = await tx
-      .select({ id: playbooks.id, status: playbooks.status })
-      .from(playbooks)
-      .where(markerWhere())
-      .limit(1);
-    if (marked) {
-      return marked.status === "archived"
-        ? { status: "archived" as const, playbookId: marked.id }
-        : { status: "present" as const, playbookId: marked.id };
-    }
-    const [taken] = await tx
-      .select({ id: playbooks.id })
-      .from(playbooks)
-      .where(
-        and(
-          isNull(playbooks.workspaceId),
-          drizzleSql`lower(${playbooks.name}) = lower(${IMPORT_PLAYBOOK_DEFINITION.name})`,
-          ne(playbooks.status, "archived")
+  return database.transaction(
+    async (tx): Promise<EnsureImportPlaybookResult> => {
+      await tx.execute(
+        drizzleSql`SELECT pg_advisory_xact_lock(hashtext('synap:import-playbook'))`
+      );
+      // ANY status: an archived marker row means a person removed it.
+      const [marked] = await tx
+        .select({ id: playbooks.id, status: playbooks.status })
+        .from(playbooks)
+        .where(markerWhere())
+        .limit(1);
+      if (marked) {
+        return marked.status === "archived"
+          ? { status: "archived", playbookId: marked.id }
+          : { status: "present", playbookId: marked.id };
+      }
+      const [taken] = await tx
+        .select({ id: playbooks.id })
+        .from(playbooks)
+        .where(
+          and(
+            isNull(playbooks.workspaceId),
+            drizzleSql`lower(${playbooks.name}) = lower(${IMPORT_PLAYBOOK_DEFINITION.name})`,
+            ne(playbooks.status, "archived")
+          )
         )
-      )
-      .limit(1);
-    if (taken) return { status: "name_taken" as const, playbookId: taken.id };
+        .limit(1);
+      if (taken) return { status: "name_taken", playbookId: taken.id };
 
-    const [row] = await tx
-      .insert(playbooks)
-      .values({
-        workspaceId: null,
-        createdBy: ownerUserId,
-        agentUserId: null,
-        name: IMPORT_PLAYBOOK_DEFINITION.name,
-        description: IMPORT_PLAYBOOK_DEFINITION.description,
-        goalTemplate: IMPORT_PLAYBOOK_DEFINITION.goalTemplate,
-        stages: IMPORT_PLAYBOOK_DEFINITION.stages as unknown as never[],
-        criteria: IMPORT_PLAYBOOK_DEFINITION.criteria as unknown as never[],
-        status: "active",
-        metadata: { [MARKER_KEY]: IMPORT_PLAYBOOK_MARKER },
-      })
-      .returning();
-    // Version 1 is kept with the row (0416): a step may pin it.
-    await recordPlaybookVersion(tx, row as never, ownerUserId);
-    return { status: "created" as const, playbookId: row!.id };
-  });
+      const [row] = await tx
+        .insert(playbooks)
+        .values({
+          workspaceId: null,
+          createdBy: ownerUserId,
+          agentUserId: null,
+          name: IMPORT_PLAYBOOK_DEFINITION.name,
+          description: IMPORT_PLAYBOOK_DEFINITION.description,
+          goalTemplate: IMPORT_PLAYBOOK_DEFINITION.goalTemplate,
+          stages: IMPORT_PLAYBOOK_DEFINITION.stages,
+          criteria: IMPORT_PLAYBOOK_DEFINITION.criteria,
+          status: "active",
+          metadata: { [MARKER_KEY]: IMPORT_PLAYBOOK_MARKER },
+        })
+        .returning();
+      // Version 1 is kept with the row (0416): a step may pin it.
+      await recordPlaybookVersion(tx, row!, ownerUserId);
+      return { status: "created", playbookId: row!.id };
+    }
+  );
 }
 
 /** What a run session snapshots from the playbook at birth. */

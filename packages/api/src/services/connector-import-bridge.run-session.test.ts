@@ -12,10 +12,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
-  ensure: vi.fn(),
-  move: vi.fn(async () => "moved"),
-  create: vi.fn(async () => ({ proposal: { id: "prop-1" } })),
-  prior: vi.fn(async () => null as { id: string } | null),
+  ensure: vi.fn(async (_input: unknown): Promise<unknown> => undefined),
+  move: vi.fn(async (_input: unknown) => "moved"),
+  create: vi.fn(async (_input: unknown) => ({ proposal: { id: "prop-1" } })),
+  prior: vi.fn(async (_input: unknown) => null as { id: string } | null),
 }));
 
 vi.mock("./intake/ensure-intake-session.js", () => ({

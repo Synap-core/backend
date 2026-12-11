@@ -16,8 +16,10 @@
  * done), which its pure machine derives from the groups (`deriveImportPhase`).
  * Moving that machine onto stages would mean rewriting every curate read; so
  * the phase stays the curate sub-state and the stage is DERIVED from it here
- * ({@link importStageForPhase}), written in the same UPDATE as the phase
- * (`imports/session.ts` `writeImportCuration`): the two cannot disagree.
+ * ({@link importStageForPhase}) and moved through the stage door once the
+ * curate transaction committed ({@link followCurationPhase}). `done` means
+ * every group's bundle was FILED (`builtAt`), not applied: it maps to
+ * `review`; only an applied import proposal reaches `commit`.
  *
  * A session that does not declare the stage (a run minted before the Import
  * playbook existed, a run minted unbound, a person's own session that received
@@ -40,9 +42,8 @@ export function importStageForPhase(phase: ImportPhase): ImportStageKey {
     case "curating":
       return "structure";
     case "building":
-      return "review";
     case "done":
-      return "commit";
+      return "review";
   }
 }
 
@@ -116,7 +117,14 @@ export async function moveImportRunStage(args: {
       )
       .limit(1);
     if (!row || !isImportRunMetadata(row.metadata)) return "not_import_run";
-    if (!sessionDeclaresStage(row.stages, args.toStage)) return "undeclared";
+    if (!sessionDeclaresStage(row.stages, args.toStage)) {
+      // A run minted before the Import playbook, or unbound: said, not moved.
+      logger.info(
+        { sessionId: args.sessionId, toStage: args.toStage },
+        "import run: stage not declared by the session, not moved"
+      );
+      return "undeclared";
+    }
     if (row.currentStage === args.toStage) return "unchanged";
     const { advanceSessionStage } =
       await import("../focus-sessions/advance-stage.js");
@@ -148,4 +156,20 @@ export async function moveImportRunStage(args: {
     );
     return "failed";
   }
+}
+
+/**
+ * The curate path's stage, after its transaction committed: the stage its
+ * phase maps to (`importStageForPhase`), through the stage door. Never throws.
+ */
+export function followCurationPhase(args: {
+  sessionId: string;
+  userId: string;
+  phase: ImportPhase;
+}): Promise<MoveImportRunStageResult> {
+  return moveImportRunStage({
+    sessionId: args.sessionId,
+    userId: args.userId,
+    toStage: importStageForPhase(args.phase),
+  });
 }

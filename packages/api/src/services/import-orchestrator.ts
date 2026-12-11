@@ -53,10 +53,7 @@ import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { searchService } from "@synap/search";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { createEventBackedProposal } from "../utils/event-backed-proposal.js";
-import {
-  materializeCompositeGraph,
-  type MaterializeRelationFailure,
-} from "../utils/materialize-composite.js";
+import { materializeCompositeGraph } from "../utils/materialize-composite.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { makeExternalLinkIdempotency } from "../utils/entity-link-idempotency.js";
 import { entitiesRouter as regularEntitiesRouter } from "../routers/entities.js";
@@ -79,11 +76,7 @@ import {
   stampProjectMembership,
   closeImportProposalOnApply,
 } from "./import/session.js";
-import {
-  buildMaterializedRecord,
-  mergeMaterializedRecords,
-  type CompleteMaterializedRecord,
-} from "./proposals/stamp-materialized.js";
+import { buildMaterializedRecord } from "./proposals/stamp-materialized.js";
 import {
   resolveProfileHints,
   linkExistingImportTargets,
@@ -213,8 +206,6 @@ export type ImportApplyInput = {
 export type LargeImportOpts = {
   /** Items per analyze chunk (default 750). */
   analyzeChunkSize?: number;
-  /** Operations per apply chunk (default 4000, under the 8000 schema max). */
-  applyChunkSize?: number;
   /**
    * Called after each analyze chunk is structured (the deep path only): the
    * corpus job writes it into its run session's progress. Awaited; a throw
@@ -229,7 +220,6 @@ export type LargeImportOpts = {
 };
 
 const ANALYZE_CHUNK_SIZE = 750;
-const APPLY_CHUNK_SIZE = 4000;
 
 /**
  * Always resolve a stable idempotency namespace for import materialize.
@@ -276,7 +266,7 @@ export function resolveImportIdempotencyKey(
 }
 
 /**
- * Resolve materialize ops for apply / applyLarge.
+ * Resolve materialize ops for apply.
  *
  * HITL SSOT: when `proposalId` is set, load the analyze-time proposal and use
  * `proposal.data.operations` (buildImportGraphProposalData shape) so what was
@@ -1222,9 +1212,6 @@ export class ImportOrchestrator {
    * stored proposal carries no operations (back-compat: the direct path then
    * uses the client-echoed ops). The session is the PROPOSAL's (verified when
    * analyze filed it) — never the request's raw `sessionId`.
-   *
-   * Not used by `applyLarge`: that door materializes in chunks with a
-   * cumulative ref map, which one approval call does not do.
    */
   private async applyThroughApproval(
     proposalId: string,
@@ -1809,174 +1796,6 @@ export class ImportOrchestrator {
       aiTyped: entityCount,
       homes,
       quality,
-    };
-  }
-
-  /**
-   * No-cap apply. Mirrors `apply()` (materialize exact operations,
-   * workspace-scoped) but CHUNKS the operations so an arbitrarily large graph
-   * stays under the per-call ceiling. A cumulative `refToRealId` is carried
-   * across chunks (seeded into each `materializeCompositeGraph` call) so a
-   * relation whose endpoints were created in an EARLIER chunk still resolves.
-   *
-   * Safe because the analyze path always emits an entity op BEFORE any relation
-   * that references it (no forward references), so chunking in operation order +
-   * the cumulative seed never strands a relation.
-   */
-  async applyLarge(input: ImportApplyInput, opts?: LargeImportOpts) {
-    const { workspaceId, userId, trpcCtx } = this.ctx;
-    const chunkSize = Math.max(1, opts?.applyChunkSize ?? APPLY_CHUNK_SIZE);
-
-    // HITL SSOT: prefer proposal.data.operations over client-supplied ops.
-    const operations = await resolveApplyOperations(input);
-
-    // Same session threading as apply() — see note there. The large/chunked
-    // path materializes through the identical entityCaller, so it needs the
-    // session on ctx for produced-links + automation-firing too.
-    const callerCtx = {
-      ...trpcCtx,
-      workspaceId,
-      userId,
-      sessionId: this.ctx.sessionId ?? null,
-      // LINEAGE — same as apply(): the analyze-time proposal authorizes the rows.
-      ...(input.proposalId ? { governanceProposalId: input.proposalId } : {}),
-    };
-    const entityCaller = regularEntitiesRouter.createCaller(callerCtx as never);
-    const relationCaller = relationsRouter.createCaller(callerCtx as never);
-
-    const batchId = randomUUID();
-    const refToRealId: Record<string, string> = {};
-    let created = 0;
-    let linked = 0;
-    // What every chunk materialized, folded into ONE record for the proposal.
-    let record: CompleteMaterializedRecord = {};
-
-    // U1: always build idempotency hooks (stable namespace) once for all chunks.
-    // Chunk refs are re-namespaced (c0_e0, c1_e0, …) so per-op keys stay distinct.
-    const idempotencyKey = resolveImportIdempotencyKey({
-      ...input,
-      operations,
-    });
-    const idempotency = makeExternalLinkIdempotency(db, {
-      // userId-scoped (see apply()) — global index, no cross-tenant collision.
-      namespace: `${this.ctx.userId}:${idempotencyKey}`,
-      provider: "import",
-      userId: this.ctx.userId,
-      ...(input.proposalId ? { sourceProposalId: input.proposalId } : {}),
-    });
-    // One dedup guard shared across all chunks of THIS apply, so a duplicate
-    // op.ref split across two chunks can't merge two distinct entities (the
-    // per-call Set would otherwise reset each chunk). Fresh per apply → retries
-    // (a new applyLarge call) still link correctly via the registered keys.
-    const idemSeen = new Set<string>();
-    // Accumulated across chunks — a chunk's failed edges must survive the loop.
-    const relationsFailed: MaterializeRelationFailure[] = [];
-
-    const totalChunks = Math.max(1, Math.ceil(operations.length / chunkSize));
-    for (let c = 0; c < totalChunks; c++) {
-      const chunk = operations.slice(c * chunkSize, (c + 1) * chunkSize);
-      if (chunk.length === 0) continue;
-      void emitImportFileProgress(
-        {
-          batchId,
-          path: `chunk ${c + 1}/${totalChunks}`,
-          index: c,
-          total: totalChunks,
-          status: "processing",
-        },
-        userId
-      ).catch(() => {});
-
-      // Scope-aware stamp each chunk (same rule as apply / capture).
-      if (workspaceId) {
-        const scopeService = new ProfileResolutionService(db);
-        await stampScopeAwareHomesOnOps(chunk, workspaceId, (slug) =>
-          scopeService.getEntityScope(slug, workspaceId)
-        );
-      }
-
-      const res = await materializeCompositeGraph(
-        chunk,
-        entityCaller,
-        relationCaller,
-        (err, type) =>
-          logger.warn(
-            { err, type },
-            "import.applyLarge: relation create failed"
-          ),
-        {
-          // Rule Loop callers — same rule as apply() above; a chunk carrying a
-          // config op must materialize it, not drop it.
-          ...buildRuleLoopCallers({
-            database: db,
-            userId,
-            workspaceId: workspaceId ?? null,
-            auditSource: "rule_loop_import_apply",
-            // Same rule as apply() above.
-            skillAuthor: {
-              agentUserId: agentUserIdOf(trpcCtx),
-              personApproved: false,
-            },
-          }),
-          // Per-op pins only — never blanket workspaceScoped (folder prison).
-          seedRefToRealId: refToRealId,
-          idempotency,
-          idemSeen,
-        }
-      );
-      // Carry this chunk's ref→id mappings forward for cross-chunk relations.
-      Object.assign(refToRealId, res.refToRealId);
-      created += res.created;
-      linked += res.linked;
-      relationsFailed.push(...res.relationsFailed);
-      record = mergeMaterializedRecords(record, buildMaterializedRecord(res));
-      // Project membership (lens-context) per chunk — same as apply().
-      // Skips entities materialize already filed via op.projectId.
-      await stampProjectMembership(this.ctx, res.entities);
-
-      void emitImportFileProgress(
-        {
-          batchId,
-          path: `chunk ${c + 1}/${totalChunks}`,
-          index: c,
-          total: totalChunks,
-          status: "done",
-        },
-        userId
-      ).catch(() => {});
-    }
-
-    // Close the analyze-time proposal row (PENDING → APPROVED). Best-effort —
-    // materialize already succeeded; a close failure must never fail the import.
-    await closeImportProposalOnApply(input.proposalId, userId, record);
-
-    // HITL: suggest useful views — skip when created=0 (no inbox spam on retry).
-    const viewProposalIds = await suggestViewsFromImportGraph(
-      this.ctx,
-      operations,
-      { createdCount: created }
-    );
-
-    logger.info(
-      {
-        userId,
-        workspaceId,
-        source: input.source,
-        created,
-        linked,
-        chunks: totalChunks,
-        viewProposalIds,
-      },
-      "import.applyLarge materialized"
-    );
-    return {
-      workspaceId,
-      source: input.source,
-      created,
-      linked,
-      chunks: totalChunks,
-      ...(relationsFailed.length > 0 ? { relationsFailed } : {}),
-      ...(viewProposalIds.length > 0 ? { viewProposalIds } : {}),
     };
   }
 

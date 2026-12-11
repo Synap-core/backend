@@ -70,6 +70,7 @@ import {
   readCorpusJob,
   readCorpusRunProgress,
 } from "../../../services/import/corpus-job-read.js";
+import { RUN_PROGRESS_STATES } from "../../../services/intake/record-session-run-manifest.js";
 import { refuseCorpusPlacementAtEnqueue } from "../../../services/import/item-homes.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
@@ -167,7 +168,7 @@ const CorpusJobStatusSchema = z.object({
   sessionId: z.string().nullable().optional(),
   progress: z
     .object({
-      state: z.enum(["queued", "running", "finished", "failed"]),
+      state: z.enum(RUN_PROGRESS_STATES),
       jobId: z.string().nullable(),
       filesTotal: z.number(),
       filesProcessed: z.number().nullable(),
