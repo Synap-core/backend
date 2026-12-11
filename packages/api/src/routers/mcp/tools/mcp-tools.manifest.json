@@ -7641,7 +7641,7 @@
           },
           "key": {
             "type": "string",
-            "description": "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck, produced-vs-declared, outputs-undeclared)."
+            "description": "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck, produced-vs-declared, outputs-undeclared, surface-over-budget)."
           },
           "reason": {
             "description": "Why it is accepted. Required, unless clear is true.",

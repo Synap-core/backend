@@ -33042,6 +33042,32 @@ export interface SurfaceReads {
 	declaredUnused: string[];
 	/** Ops it asked for that the declaration does not name (all, when it declares nothing). */
 	usedUndeclared: string[];
+	/** Its reads per frame LOAD, the last {@link LOAD_WINDOW_DAYS} days. */
+	loads: SurfaceLoads;
+}
+/** How many reads one frame load of a surface makes, and how deep (observe only). */
+export interface SurfaceLoads {
+	days: number;
+	since: string;
+	/** Frame loads seen (distinct load ids). A read logged without one is not a load. */
+	loads: number;
+	/** Reads logged without a load id in the window (a host older than the load measure). */
+	readsWithoutLoad: number;
+	/** Calls per load; null when there is no load. */
+	calls: {
+		max: number;
+		p50: number;
+	} | null;
+	/** Depth per load (its deepest read); null when no load carried a depth. */
+	depth: {
+		max: number;
+		p50: number;
+	} | null;
+	/** What these are compared with: the default read budget of one load. */
+	budget: {
+		calls: number;
+		depth: number;
+	};
 }
 export interface ReadsReport {
 	days: number;
@@ -70507,6 +70533,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				depth?: unknown;
+				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
 				projectFilter?: string | null | undefined;

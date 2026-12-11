@@ -57105,7 +57105,9 @@
                     "type": ["string", "null"],
                     "format": "uuid"
                   },
-                  "withMyData": { "type": "boolean" }
+                  "withMyData": { "type": "boolean" },
+                  "loadId": {},
+                  "depth": {}
                 },
                 "required": ["surface", "op"]
               }

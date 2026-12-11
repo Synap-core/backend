@@ -106,6 +106,13 @@
  *      approved never reads a person's data on an agent's say-so. A
  *      person's own session (tRPC) or own key (a PAT, the CLI) may opt in.
  *      Principled default, named so it can be overridden.
+ *  13. THE LOAD (design aa6166ee, observe only): the host may send the
+ *      frame load a read belongs to (`loadId`) and its depth in it
+ *      (`depth`, `@synap-core/types/cell-bridge` `read-load.ts`). The door
+ *      logs them as sent, each kept only when valid
+ *      (`sanitizeFrameReadLoad`: else null, never an error), and never uses
+ *      them for access or the budget. The surface inspect and the
+ *      `surface-over-budget` space health check read them per load.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -151,6 +158,7 @@ import {
   isCellBridgeReadOp,
   isReadDeclared,
   pickBridgeParams,
+  sanitizeFrameReadLoad,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
   isWholeGraphCellKey,
@@ -820,6 +828,13 @@ export async function frameRead(
      * it a review frame reads no real row.
      */
     withMyData?: boolean;
+    /**
+     * The frame load this read belongs to, and its depth in it, as the host
+     * sent them (13): logged when valid, dropped otherwise, never used for
+     * access.
+     */
+    loadId?: unknown;
+    depth?: unknown;
   }
 ): Promise<unknown> {
   const userId = ctx.userId;
@@ -1003,6 +1018,8 @@ export async function frameRead(
 
   // Logged before anything is answered: a refused read is a fact too.
   // A read across a project names the project and how many spaces it reads.
+  // The load and depth are the host's, kept only when valid (13).
+  const load = sanitizeFrameReadLoad(input.loadId, input.depth);
   await db.insert(frameReadLog).values({
     userId,
     workspaceId: surface.workspaceId,
@@ -1023,6 +1040,8 @@ export async function frameRead(
     ),
     allowed,
     declared,
+    loadId: load.loadId,
+    depth: load.depth,
   });
 
   if (notYours) {

@@ -209,6 +209,10 @@ export function createPageFrameHost(options: {
   const review = options.review;
   return createCellBridgeHost({
     frameWindow: options.frameWindow,
+    // Named in the leaf's read-budget warning (observe only).
+    ...(options.surface
+      ? { surfaceLabel: frameSurfaceKey(options.surface) }
+      : {}),
     read: frameReadFor(options.client, options.surface, {
       workspaceId: options.workspaceId,
       ...reviewLens(review),

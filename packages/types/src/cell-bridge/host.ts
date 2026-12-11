@@ -29,6 +29,13 @@
  * A read the page asks again while it runs (the SDK's retry) is read and
  * counted once, and answered once (`cellBridgeReadKey`).
  *
+ * LOADS (`read-load.ts`, observe only): one host is one load of its page. It
+ * mints a load id, gives every read it hands to `read` its depth, and passes
+ * both as `read`'s third argument (`CellBridgeReadLoad`) for the host's door
+ * to log. A review's sample read reaches no door and is not measured. Past
+ * `CELL_BRIDGE_DEFAULT_READ_BUDGET` it warns once per load, naming
+ * `surfaceLabel`; it never refuses a read for it.
+ *
  * REVIEW MODE (`review`, `review-mode.ts`): a page that is not approved yet.
  * A page writes nothing anyway; it reads only `review.sample`, never `read`,
  * unless it is this pod's and the person chose "Run with my data"
@@ -53,7 +60,12 @@ import {
   type CellBridgeReadOp,
 } from "./read-ops.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
-import { cellFrameReviewRead, type CellFrameReview } from "./review-mode.js";
+import {
+  cellFrameReviewRead,
+  type CellFrameReview,
+  type CellFrameSampleRead,
+} from "./review-mode.js";
+import { createFrameLoadMeter, type CellBridgeReadLoad } from "./read-load.js";
 
 /** What the host posts to: the frame's `contentWindow`. */
 export interface CellBridgeTarget {
@@ -72,11 +84,21 @@ export interface CellBridgeEventLike {
 export interface CellBridgeHostOptions {
   /** The running frame's window, or null when there is none. Read per message. */
   frameWindow: () => CellBridgeTarget | null;
-  /** One allowed read, as the viewer. Throws on a failed read. */
+  /**
+   * One allowed read, as the viewer. Throws on a failed read. `load` is this
+   * page load's id and the read's depth (`read-load.ts`): the host's door
+   * sends them on to the frame read door, which logs them.
+   */
   read: (
     op: CellBridgeReadOp,
-    params: Record<string, CellBridgeParamValue>
+    params: Record<string, CellBridgeParamValue>,
+    load: CellBridgeReadLoad
   ) => Promise<unknown>;
+  /**
+   * The surface the page draws, as the host names it (pod admin's
+   * `frameSurfaceKey`): named in the read-budget warning. Absent: "a frame".
+   */
+  surfaceLabel?: string;
   /**
    * What the page is about (`window.synap.context()`): the anchor, its space,
    * project and goal, the host's filters and the project's brand. Absent: the
@@ -193,6 +215,10 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
   const running = new Set<string>();
   // In review, sample data unless the person chose "Run with my data".
   const read = cellFrameReviewRead(options.review, options.read);
+  // A sample read reaches no door: it is not a pod read, and not measured.
+  const sample = read === options.read ? null : (read as CellFrameSampleRead);
+  // This host is one load of its page: its id, each read's depth.
+  const meter = createFrameLoadMeter(options.surfaceLabel);
   return async function onMessage(event: CellBridgeEventLike): Promise<void> {
     const frame = options.frameWindow();
     if (!frame || event.source !== frame) return;
@@ -244,8 +270,11 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
     }
     inFlight += 1;
     running.add(key);
+    const measured = sample ? null : meter.begin();
     try {
-      const data = await read(msg.operation, params);
+      const data = measured
+        ? await options.read(msg.operation, params, measured.load)
+        : await sample!(msg.operation, params);
       reply(cellBridgeAnswer(msg.id, data));
     } catch (err) {
       reply({
@@ -254,6 +283,7 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
         error: cellBridgeErrorText(err),
       });
     } finally {
+      measured?.end();
       inFlight -= 1;
       running.delete(key);
     }

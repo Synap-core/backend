@@ -126,6 +126,8 @@ describe("a cell version in review: what it reads", () => {
           op: "entities.get",
           params: { id: ENTITY },
           withMyData: true,
+          loadId: expect.any(String),
+          depth: 1,
         },
       ],
     ]);
@@ -271,6 +273,8 @@ describe("an HTML-page cell version in review: what it reads", () => {
           op: "entities.get",
           params: { id: ENTITY },
           withMyData: true,
+          loadId: expect.any(String),
+          depth: 1,
         },
       ],
     ]);

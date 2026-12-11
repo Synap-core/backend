@@ -10,7 +10,10 @@
  *   - the frame's own `workspaceId` never reaches the door;
  *   - a refusal of the door (403 FRAME_READ_UNDECLARED) reaches the page as
  *     an ERROR, never as an empty answer;
- *   - a frame whose surface the host cannot name reads nothing.
+ *   - a frame whose surface the host cannot name reads nothing;
+ *   - every read carries the frame LOAD the leaf host stamped (`loadId`,
+ *     `depth`): one id per host, depth 2 for a read asked after another
+ *     answered (rules out "the host measures, the door never hears it").
  *
  * The module frame's twin rows live in `module-frame.test.tsx`.
  */
@@ -110,6 +113,8 @@ describe("a page frame reads through THE frame read door", () => {
           surface: { kind: "document", id: DOC },
           op: "entities.list",
           params: { profileSlug: "deal" },
+          loadId: expect.any(String),
+          depth: 1,
         },
       ],
     ]);
@@ -133,6 +138,8 @@ describe("a page frame reads through THE frame read door", () => {
           op: "entities.list",
           params: { profileSlug: "deal" },
           workspaceId: "ws-1",
+          loadId: expect.any(String),
+          depth: 1,
         },
       ],
     ]);
@@ -153,6 +160,22 @@ describe("a page frame reads through THE frame read door", () => {
     expect(h.posted).toEqual([
       { type: "synap:query:result", id: "q1", error: CELL_FRAME_NO_READS },
     ]);
+  });
+
+  it("every read carries its frame load: one id per host, depth 2 once a read answered, a new host a new load", async () => {
+    const h = harness({ kind: "document", id: DOC });
+    await h.read();
+    await h.read();
+    const again = harness({ kind: "document", id: DOC });
+    await again.read();
+    const loads = [...h.calls, ...again.calls].map(([, input]) => {
+      const { loadId, depth } = input as { loadId: string; depth: number };
+      return { loadId, depth };
+    });
+    expect(loads.map((l) => l.depth)).toEqual([1, 2, 1]);
+    expect(loads[0]!.loadId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(loads[1]!.loadId).toBe(loads[0]!.loadId);
+    expect(loads[2]!.loadId).not.toBe(loads[0]!.loadId);
   });
 });
 
