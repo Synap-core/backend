@@ -408,9 +408,9 @@ describe("what can be requested", () => {
 
   it("a person's own role with uses is a template; one without uses is not", async () => {
     const { rows } = await h.client!.query<{ id: string }>(
-      `insert into grant_roles (user_id, name, description, permissions, uses, never_expires)
-       values ('${PERSON}', 'My reader', '', '{document.read}', '{mcp}', false),
-              ('${PERSON}', 'No door', '', '{document.read}', null, false)
+      `insert into grant_roles (scope, user_id, created_by, name, description, permissions, uses, never_expires)
+       values ('person', '${PERSON}', '${PERSON}', 'My reader', '', '{document.read}', '{mcp}', false),
+              ('person', '${PERSON}', '${PERSON}', 'No door', '', '{document.read}', null, false)
        returning id`
     );
     const ids = (await listKeyTemplates(PERSON)).map((x) => x.id);
@@ -428,6 +428,30 @@ describe("what can be requested", () => {
     await expect(
       request({ templateId: rows[0]!.id, personUserId: OTHER_PERSON })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("a pod role with uses is a template for every person (0505)", async () => {
+    const { rows } = await h.client!.query<{ id: string }>(
+      `insert into grant_roles (scope, user_id, created_by, name, description, permissions, uses, never_expires)
+       values ('pod', null, '${PERSON}', 'Pod reader', '', '{document.read}', '{mcp}', false)
+       returning id`
+    );
+    expect((await listKeyTemplates(OTHER_PERSON)).map((x) => x.id)).toContain(
+      rows[0]!.id
+    );
+    const req = await request({
+      requesterUserId: OTHER_COMPUTER,
+      templateId: rows[0]!.id,
+      personUserId: OTHER_PERSON,
+    });
+    expect(
+      (
+        await getKeyRequest({
+          requestId: req.request_id,
+          personUserId: OTHER_PERSON,
+        })
+      ).draft
+    ).toMatchObject({ grant: { permissions: ["document.read"] } });
   });
 
   // ── K2 (decision 68d37853, answers 25 and 26) ────────────────────────────

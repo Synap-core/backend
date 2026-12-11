@@ -678,9 +678,41 @@ export async function runFrameReadOp(
     // frame never receives a flow definition, a trigger's settings, a run's
     // payload or a surface's address.
     case "automations.list": {
+      const status = str(p.status);
+      // Inside a space: only what the space USES (`reactionUsedIn`), and how
+      // many pod-level automations it does not (`hiddenPodLevel`, a door to
+      // the pod view). Outside any space: the pod view, every automation.
+      if (workspaceId) {
+        const { listAutomationsUsedInSpace } =
+          await import("../automations/space-relevance.js");
+        if (!ctx.userId) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+        }
+        // The statuses `automations.list` accepts, refused the same way.
+        if (
+          status !== undefined &&
+          !["draft", "active", "paused", "error"].includes(status)
+        ) {
+          throw badRequest(`"${status}" is not an automation status.`);
+        }
+        return automationsListAnswer(
+          await listAutomationsUsedInSpace(
+            {
+              userId: ctx.userId,
+              agentUserId: ctx.agentUserId ?? null,
+              isHubProtocol: ctx.isHubProtocol,
+            },
+            defined({
+              workspaceId,
+              status: status as never,
+              limit: int(p.limit, 1, 100) ?? 50,
+              offset: int(p.offset, 0, 100_000),
+            })
+          )
+        );
+      }
       const { automationsRouter } =
         await import("../../routers/automations.js");
-      const status = str(p.status);
       return automationsListAnswer(
         await automationsRouter.createCaller(ctx).list(
           defined({
