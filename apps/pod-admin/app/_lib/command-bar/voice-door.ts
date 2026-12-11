@@ -10,7 +10,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { POD_URL } from "../../../lib/trpc";
+import { podUrl } from "../../../lib/pod-address";
 import { micShown, voiceDoorStatus, type VoiceDoorStatus } from "./voice-model";
 
 export function useVoiceDoor(): { shown: boolean; status: VoiceDoorStatus } {
@@ -26,7 +26,7 @@ export function useVoiceDoor(): { shown: boolean; status: VoiceDoorStatus } {
     queryKey: ["media-transcribe-status"],
     queryFn: async () => {
       const res = await fetch(
-        `${POD_URL.replace(/\/$/, "")}/api/media/transcribe`,
+        `${podUrl().replace(/\/$/, "")}/api/media/transcribe`,
         { credentials: "include" }
       );
       const status = voiceDoorStatus(

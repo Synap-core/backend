@@ -7,11 +7,16 @@
  * read for another set are unusable, never a mix.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setPodAddress } from "../../../../lib/pod-address";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`); in the
+// browser from the store, in a node test from the environment.
+setPodAddress("https://pod.example.test");
+process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import { FRAME_MODULE_TYPE } from "@synap-core/types/cell-bridge";
 
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {},
-  POD_URL: "https://pod.example.test",
 }));
 
 import {

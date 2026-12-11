@@ -72,7 +72,8 @@ import {
   type AskCardAsker,
   type AskSettleKind,
 } from "@synap-core/types/ask";
-import { POD_URL, trpc } from "../../../../lib/trpc";
+import { trpc } from "../../../../lib/trpc";
+import { podUrl } from "../../../../lib/pod-address";
 import {
   redirectToLogin,
   redirectToLoginIfUnauthorized,
@@ -1889,7 +1890,7 @@ function FileProvide({
     setUploading(true);
     setProblem(null);
     const result = await uploadProvidedFile({
-      podUrl: POD_URL,
+      podUrl: podUrl(),
       file,
       landing,
     });

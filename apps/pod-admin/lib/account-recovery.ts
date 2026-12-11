@@ -16,10 +16,8 @@ import type {
   RecoveryDoors,
   RedeemRecoveryCodeSuccess,
 } from "@synap-core/types/account-recovery";
-import {
-  POD_PUBLIC_URL_CONFIGURATION_ERROR,
-  publicPodUrl,
-} from "./public-pod-url";
+import { POD_PUBLIC_URL_CONFIGURATION_ERROR } from "./public-pod-url";
+import { podUrlOrNull } from "./pod-address";
 
 export type RecoveryCall<T> =
   | { ok: true; data: T }
@@ -36,7 +34,7 @@ async function call<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<RecoveryCall<T>> {
-  const pod = publicPodUrl();
+  const pod = podUrlOrNull();
   if (!pod) {
     return {
       ok: false,

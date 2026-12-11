@@ -14,7 +14,6 @@ const loading = () => ({
 /** The changes waiting on the document (`proposals.list`, pending). */
 let waiting: unknown[] = [];
 vi.mock("../../../lib/trpc", () => ({
-  POD_URL: "",
   trpc: {
     proposals: {
       list: {
