@@ -263,7 +263,12 @@ describe("the automation write door keeps its starter rows", () => {
       await stray(id);
       await caller().update({
         id,
-        flowDefinition: { ...runs(), edges: [], viewport: { x: 1, y: 1 } },
+        // A different flow that still starts no playbook (an extra key the
+        // door keeps), so the update writes the flow.
+        flowDefinition: {
+          ...runs(),
+          viewport: { x: 1, y: 1 },
+        } as unknown as ReturnType<typeof runs>,
       });
       expect(await joinRows(id)).toEqual({});
     });
