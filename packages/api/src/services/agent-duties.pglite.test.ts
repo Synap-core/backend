@@ -1,7 +1,7 @@
 /**
  * The duty catalog door (founder decisions of 30 Nov 2026 on proposal
  * 76e083c6) on PGlite with every @synap/database table and the official
- * catalog — pod-wide personalities since 0504 (duties and personalities are
+ * catalog — pod-wide personalities since 0506 (duties and personalities are
  * one object; a duty row below is a `personalities` row):
  *
  *   - the pod's duties: the official ones in catalog order, then this pod's;

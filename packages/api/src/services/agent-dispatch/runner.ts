@@ -7,7 +7,7 @@
  * (`PlaybookRunner`, `@synap/playbooks`). Each choice is EXPANDED into
  * candidates from the roster the hand-off doors already read
  * (`readAgentsForHandoff`): an agent by id; a role — a PERSONALITY's slug
- * (0504): the agent's default (`users.agent_role`), one it can also be
+ * (0506): the agent's default (`users.agent_role`), one it can also be
  * (`agent_personalities`), or one of its preset keys; an engine
  * (`users.agent_type`); narrowed to a
  * computer by name or id (`matchComputer`, the installations door's rule).
@@ -115,7 +115,7 @@ async function loadRoles(agentIds: readonly string[]): Promise<{
       .select({ id: users.id, role: users.agentRole })
       .from(users)
       .where(inArray(users.id, [...agentIds])),
-    // What each can also be (0504): live personalities only.
+    // What each can also be (0506): live personalities only.
     db
       .select({
         userId: agentPersonalities.agentUserId,
@@ -304,7 +304,7 @@ export async function resolveRunner(p: {
         candidates = [{ choice: index, agent, preset: choice.preset ?? null }];
       }
     } else if ("role" in choice) {
-      // The role is a personality's slug (0504): its default, one it can
+      // The role is a personality's slug (0506): its default, one it can
       // also be, or a preset key.
       const fits = theirs.filter(
         (a) =>

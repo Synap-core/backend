@@ -13,7 +13,7 @@
  * WHICH ONE A TURN WEARS (`resolveTurnPersonality`): the turn's pick › the
  * channel's (`channels.agent_config.personality`) › the space's
  * (`workspaces.settings.agentPersonality`, the default the send path already
- * reads) › the DEFAULT of the agent the turn acts as (0504: every chat turn
+ * reads) › the DEFAULT of the agent the turn acts as (0506: every chat turn
  * acts as the person's ONE personal AI, decision 6b45c6c3; its default is its
  * `users.agent_role`) › none. A slug both the person and the pod hold resolves to the
  * person's own. An unknown or archived PICK is refused with a plain sentence
@@ -28,7 +28,7 @@
  * payload (`PersonalityWritePayload`) is already the shape a later proposal
  * would store and replay, when an AI write door arrives.
  *
- * ONE OBJECT (0504): agent duties merged in. A duty is a pod-wide personality
+ * ONE OBJECT (0506): agent duties merged in. A duty is a pod-wide personality
  * (same slug, its `writeMode` and `worker` kept); the duty doors
  * (`services/agent-duties.ts`) read and add personalities through this file
  * (`wearablePersonalityRows`, `insertPodPersonality`). An agent's default is
@@ -99,11 +99,11 @@ export const PersonalityUpsertInputSchema = z.object({
     .default([]),
   modelTier: z.enum(PERSONALITY_MODEL_TIERS).nullable().default(null),
   /**
-   * The write mode it suggests when its agent is approved (a duty's, 0504).
+   * The write mode it suggests when its agent is approved (a duty's, 0506).
    * Left out: kept as it is (null on a new row). Never a grant.
    */
   writeMode: z.enum(PERSONALITY_WRITE_MODES).nullable().optional(),
-  /** Meant to run headless (a duty's, 0504). Left out: kept as it is. */
+  /** Meant to run headless (a duty's, 0506). Left out: kept as it is. */
   worker: z.boolean().optional(),
   /** `person` (yours) unless said; `pod` needs a pod admin. */
   scope: z.enum(["person", "pod"]).default("person"),
@@ -365,7 +365,7 @@ export async function resolveTurnPersonality(opts: {
 /**
  * The default personality of the agent a chat turn acts as: the person's ONE
  * personal AI (decision 6b45c6c3; "Your AI" on the agent page), whose default
- * is its `users.agent_role` (0504). Read only: a person with no personal AI
+ * is its `users.agent_role` (0506). Read only: a person with no personal AI
  * yet, no default, or a default they can no longer wear (archived) wears none.
  */
 async function agentDefaultFor(
@@ -530,7 +530,7 @@ export async function applyPersonalityUpsert(
     contextRefs: p.contextRefs,
     toolEmphasis: [...new Set(p.toolEmphasis)],
     modelTier: p.modelTier,
-    // A duty's fields (0504): only when the write names them, so an edit
+    // A duty's fields (0506): only when the write names them, so an edit
     // from a form that does not show them never clears them.
     ...(p.writeMode !== undefined ? { writeMode: p.writeMode } : {}),
     ...(p.worker !== undefined ? { worker: p.worker } : {}),
@@ -600,7 +600,7 @@ export async function applyPersonalityArchive(
 }
 
 /**
- * Add a POD-WIDE personality that does not exist yet (0504: a duty a person
+ * Add a POD-WIDE personality that does not exist yet (0506: a duty a person
  * adds, signed in, or an agent's `agentDuty/create` proposal its person
  * approved; `services/agent-duties.ts` is its one caller, tripwire
  * `personality-writes-person-only`). Never overwrites: a slug a pod-wide row

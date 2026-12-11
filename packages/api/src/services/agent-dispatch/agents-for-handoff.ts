@@ -297,7 +297,7 @@ export async function readAgentsForHandoff(
     installedRead,
     loadWakerSeenAt(machineIds),
     // The duty catalog names each agent's duty — its default personality,
-    // a pod-wide one or its person's own (0504); a failed read never costs
+    // a pod-wide one or its person's own (0506); a failed read never costs
     // the roster (the slug still shows).
     agentRows.some((r) => kindOf.get(r.id)?.role)
       ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
