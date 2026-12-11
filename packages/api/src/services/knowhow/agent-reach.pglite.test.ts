@@ -98,6 +98,11 @@ import { skills } from "@synap/database/schema";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { readAgentReach, readReachesNow } = await import("./agent-reach.js");
+// The read imports the hub skills router on first use (the whole skills
+// router behind it): load it at collection, so a cold import under a busy
+// runner never spends the first test's 30 s (measured: 5 s idle, 30 s on a
+// loaded devbox).
+await import("../../routers/hub-protocol/skills.js");
 
 const PERSON = "person-1";
 const OTHER = "person-2";
