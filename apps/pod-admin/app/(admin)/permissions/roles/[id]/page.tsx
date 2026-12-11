@@ -474,7 +474,11 @@ function BoundLine({
   );
 }
 
-/** Each holder, a door to its own page, with what it is (agent, key…). */
+/**
+ * Each holder, a door to its own page. Only a computer or an app says what
+ * it is: an agent is the default holder (polish rule 1: mark the exception),
+ * and "key" is a system word, never on the face (rule 3).
+ */
 function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
   const t = useT(PERMISSIONS_CATALOGS);
   const tr = useT(ROLES_CATALOGS);
@@ -488,9 +492,11 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
           <>
             <AgentMark name={h.name ?? ""} />
             <span className="flex-1 truncate">{h.name}</span>
-            <span className="text-[12px] text-foreground/55">
-              {tr(`role.holderKind.${h.kind}`)}
-            </span>
+            {h.kind === "computer" || h.kind === "app" ? (
+              <span className="text-[12px] text-foreground/55">
+                {tr(`role.holderKind.${h.kind}`)}
+              </span>
+            ) : null}
           </>
         );
         return href ? (
