@@ -31,6 +31,7 @@ import {
 import { entityPropertyIndex } from "@synap/database/schema";
 // PropertySlugConflictError not used, removed
 import { TRPCError } from "@trpc/server";
+import { choiceOptionToneRefusal } from "@synap-core/types/property-render";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
@@ -214,6 +215,16 @@ export const propertyDefsRouter = router({
         });
       }
 
+      // A choice option's colour is a palette tone name (decision 2a): a word
+      // no surface can draw is refused here, never stored.
+      const createToneRefusal = choiceOptionToneRefusal(input.constraints);
+      if (createToneRefusal) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: createToneRefusal,
+        });
+      }
+
       // A def naming a profile is written for THAT profile — gate on its owner
       // (read from the loaded row) before anything exists, including the
       // slug-conflict lookup below. A def alone attaches nothing to existing
@@ -368,6 +379,13 @@ export const propertyDefsRouter = router({
       // A def that IS a declared lifecycle: append-only through this door
       // (the hub door and the proposal executor both land here). A refusal
       // names the lifecycle door; a plain property keeps the legacy path.
+      const updateToneRefusal = choiceOptionToneRefusal(input.constraints);
+      if (updateToneRefusal) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: updateToneRefusal,
+        });
+      }
       const lifecycleProfiles = await lifecycleProfilesOfDef(db, existing.id);
       let constraints = input.constraints;
       let optionsChanged = false;

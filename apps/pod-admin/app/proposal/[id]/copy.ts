@@ -102,7 +102,6 @@ export const en = {
   "html.noBefore":
     "The previous page isn’t kept for this change, so only the new page is shown.",
   "html.unchanged": "The page is the same before and after.",
-  openInDesktop: "Open in the Synap desktop app",
   "decide.pickFirst": "Pick the record for each item first.",
   // An irreversible approve asks once more, in place (feedback-and-forms §3):
   // the verb on the button, named, and Cancel focused beside it.
@@ -153,7 +152,6 @@ export const en = {
   "fix.shareKind": "Make {kind} usable in {space}",
   "fix.fileElsewhere": "File it in {space} instead",
   "fix.createKind": "Create the kind {kind}",
-  "fix.connect": "Connect {service}",
   "fix.sent":
     "Sent for approval. Approve this request again once it’s allowed.",
   "fix.failed": "Couldn’t fix this item",
@@ -261,9 +259,6 @@ export const en = {
   "live.previewNote": "The change as it was asked. It reads none of your data.",
   // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
   // the matching process, else a job about it, opened where work is done.
-  "start.process": "Start: {name}",
-  "start.blank": "Start a job about it",
-  "start.failed": "What you can start from this couldn’t be read.",
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
@@ -386,7 +381,6 @@ export const fr: Catalog<typeof en> = {
   "html.noBefore":
     "La page précédente n’est pas conservée pour ce changement : seule la nouvelle page est affichée.",
   "html.unchanged": "La page est identique avant et après.",
-  openInDesktop: "Ouvrir dans l’application Synap pour ordinateur",
   "decide.pickFirst": "Choisissez d’abord la fiche de chaque élément.",
   "decide.confirmIrreversible": "{verb} · irréversible",
   "decide.confirmCancel": "Annuler",
@@ -430,7 +424,6 @@ export const fr: Catalog<typeof en> = {
   "fix.shareKind": "Rendre {kind} utilisable dans {space}",
   "fix.fileElsewhere": "Le classer plutôt dans {space}",
   "fix.createKind": "Créer le type {kind}",
-  "fix.connect": "Connecter {service}",
   "fix.sent":
     "Envoyé pour approbation. Approuvez de nouveau cette demande une fois autorisé.",
   "fix.failed": "Impossible de corriger cet élément",
@@ -531,10 +524,6 @@ export const fr: Catalog<typeof en> = {
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",
-  "start.process": "Démarrer : {name}",
-  "start.blank": "Lancer un travail à ce sujet",
-  "start.failed":
-    "Ce que vous pouvez lancer à partir d’ici n’a pas pu être lu.",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":

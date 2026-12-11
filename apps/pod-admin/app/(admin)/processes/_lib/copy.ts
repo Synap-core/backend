@@ -17,11 +17,9 @@ export const en = {
   "list.filter.anyHealth": "Any health",
   "list.filter.attention": "Needs attention",
   "list.hint": "Archived processes are left out.",
-  "list.empty":
-    "No processes yet. A space template brings its processes, or make one in the Synap app.",
+  "list.empty": "No processes yet. A space template brings its processes.",
   "list.noMatch": "No process matches these filters.",
   "list.failed": "Couldn’t load processes.",
-  "list.create": "Create in app",
   "list.steps": "{n, plural, one {# step} other {# steps}}",
   "list.allAutomations": "All automations",
   "list.outside":
@@ -44,7 +42,6 @@ export const en = {
   "installed.package": "{name} · v{version}",
   "installed.packageOnly": "{name}",
   "action.reviewUpdate": "Review the update",
-  "action.openInApp": "Open in app",
   "action.proposed": "Sent for review: it changes once someone approves it.",
   "action.failed": "That didn’t work",
   "block.checks": "Done when",
@@ -99,10 +96,9 @@ export const fr: Catalog<typeof en> = {
   "list.filter.attention": "À regarder",
   "list.hint": "Les processus archivés sont exclus.",
   "list.empty":
-    "Aucun processus pour l’instant. Un modèle d’espace apporte ses processus, ou créez-en un dans l’app Synap.",
+    "Aucun processus pour l’instant. Un modèle d’espace apporte ses processus.",
   "list.noMatch": "Aucun processus ne correspond à ces filtres.",
   "list.failed": "Impossible de charger les processus.",
-  "list.create": "Créer dans l’app",
   "list.steps": "{n, plural, one {# étape} other {# étapes}}",
   "list.allAutomations": "Toutes les automatisations",
   "list.outside":
@@ -128,7 +124,6 @@ export const fr: Catalog<typeof en> = {
   "installed.package": "{name} · v{version}",
   "installed.packageOnly": "{name}",
   "action.reviewUpdate": "Examiner la mise à jour",
-  "action.openInApp": "Ouvrir dans l’app",
   "action.proposed":
     "Envoyé pour validation : le changement s’applique une fois approuvé.",
   "action.failed": "Cela n’a pas fonctionné",

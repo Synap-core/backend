@@ -214,6 +214,25 @@ describe("views.execute — one page of a saved view", () => {
     expect(pages.map((p) => p.hasMore)).toEqual([true, true, false]);
   });
 
+  it("the lean page (a frame's tile) reads no relations and says so by leaving them out", async () => {
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,$5,'relates_to')`,
+      [randomUUID(), A, WA, ROWS[0], ROWS[1]]
+    );
+    const view = await insertList({});
+    const full = (await caller().execute({ id: view })) as {
+      relations?: unknown[];
+    };
+    expect(full.relations).toHaveLength(1);
+    const lean = (await caller().execute({
+      id: view,
+      includeRelations: false,
+    })) as Record<string, unknown>;
+    // Not read is not empty: no `relations` key at all, never `[]`.
+    expect("relations" in lean).toBe(false);
+    expect((lean.entities as unknown[]).length).toBe(ROWS.length);
+  });
+
   it("refuses a page over the cap or below one row", async () => {
     const view = await insertList({});
     await expect(page(view, { limit: 501 })).rejects.toThrow();

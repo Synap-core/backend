@@ -13,10 +13,10 @@
  *   3. [Give for this job] [Refuse…], then one quiet line: who can read
  *      it for how long, and that it stays on the pod.
  *
- * What the agent declared (For · Used by · On) and where a new secret is
- * added sit behind "More about this request" (`SecretFacts`, drawn by the
- * story's depth). One of the person's EXISTING secrets only: a new one is
- * added in the app (founder default B2 covers proposal cards only).
+ * What the agent declared (For · Used by · On) sits behind "More about this
+ * request" (`SecretFacts`, drawn by the story's depth). One of the person's
+ * EXISTING secrets only: pod admin has no way to add a new one yet (founder
+ * default B2 covers proposal cards only).
  */
 
 import { useState, type ReactNode } from "react";
@@ -27,11 +27,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS, jobNoun } from "../../../_lib/request/copy";
 import { InDecisionBar } from "../../../_lib/request/decision-footer";
 import { SegmentedChoice } from "../../components/segmented-choice";
-import {
-  OpenInAppLink,
-  SECTION_LABEL,
-  type ProvideControlProps,
-} from "./ask-kit";
+import { SECTION_LABEL, type ProvideControlProps } from "./ask-kit";
 import {
   secretCard,
   type SecretCardView,
@@ -230,16 +226,10 @@ export function SecretProvide({
 }
 
 /**
- * What the agent declared (For · Used by · On) and where a new secret is
- * added: the depth of a secret ask, behind "More about this request".
+ * What the agent declared (For · Used by · On): the depth of a secret ask,
+ * behind "More about this request". Nothing when it declared no purpose.
  */
-export function SecretFacts({
-  sheet,
-  sessionId,
-}: {
-  sheet: SecretSheet;
-  sessionId: string;
-}) {
+export function SecretFacts({ sheet }: { sheet: SecretSheet }) {
   const t = useT(REQUEST_CATALOGS);
   const p = sheet.purpose;
   const facts: Array<[string, string]> = p
@@ -249,24 +239,17 @@ export function SecretFacts({
         ...(p.on ? ([[t("secret.on"), p.on]] as Array<[string, string]>) : []),
       ]
     : [];
+  if (facts.length === 0) return null;
   return (
     <div data-secret-facts="" className="flex flex-col gap-3">
-      {facts.length > 0 && (
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
-          {facts.map(([label, value]) => (
-            <div key={label} className="flex min-w-0 flex-col gap-0.5">
-              <dt className="text-[12.5px] text-foreground/75">{label}</dt>
-              <dd className="break-words text-[14px] text-foreground">
-                {value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-foreground/80">
-        {ASK_COPY.provideAddSecretInApp}
-        <OpenInAppLink sessionId={sessionId} />
-      </p>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
+        {facts.map(([label, value]) => (
+          <div key={label} className="flex min-w-0 flex-col gap-0.5">
+            <dt className="text-[12.5px] text-foreground/75">{label}</dt>
+            <dd className="break-words text-[14px] text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

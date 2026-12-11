@@ -5,7 +5,7 @@
  *     not give it (the Board renderer opened bare "was opened without
  *     anything to show" and read as "Couldn't draw this");
  *   - couldn't read it (explain + Try again);
- *   - drawn by the app only (reassure + Open in app).
+ *   - not drawn here (reassure, no door to another app).
  * And the console's "Open as its own page" is one small named icon in the
  * canvas's switch row, never a ⋯ item.
  */
@@ -28,9 +28,6 @@ vi.mock("../../../../open/_views/cell-view", () => ({
   CellRun: ({ typeKey }: { typeKey: string }) => <i data-cell-run={typeKey} />,
   cellRunsHere: (data: unknown) =>
     (data as { source?: string } | null)?.source === "module",
-}));
-vi.mock("../../../../_lib/object/open-in-app-link", () => ({
-  OpenInAppLink: () => <a data-open-in-app="">Open in app</a>,
 }));
 vi.mock("../../../../../lib/use-media-query", () => ({
   LG_UP: "(min-width: 1024px)",
@@ -102,7 +99,7 @@ describe("a cell's preview states", () => {
     expect(out).not.toContain(en["state.app.title"]);
   });
 
-  it("reassures for a cell the app draws, with the door to the app", () => {
+  it("reassures for a cell pod admin cannot draw, with no door to another app", () => {
     // A built-in: no stored row.
     h.get.data = null;
     const out = renderToStaticMarkup(
@@ -110,7 +107,8 @@ describe("a cell's preview states", () => {
     );
     expect(state(out)).toEqual(['data-preview-state="app"']);
     expect(out).toContain(en["state.app.title"]);
-    expect(out).toContain("data-open-in-app");
+    expect(out).not.toContain("synap://");
+    expect(out).not.toContain("<a ");
     expect(out).not.toContain(en["state.empty.title"]);
   });
 });

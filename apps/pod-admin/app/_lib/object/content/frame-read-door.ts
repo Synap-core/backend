@@ -14,9 +14,10 @@
  * never a `workspaceId` or `projectId` among them.
  *
  * A cell may instead carry the host's project FILTER (`projectFilter`, frame
- * contract 16): the read stays in the one space and answers only what is
+ * contract 18): the read stays in the one space and answers only what is
  * filed in that project. The host stamps it, never the cell's params; it is
- * never sent with a project lens.
+ * never sent with a project lens (a read that names both is refused, not
+ * narrowed).
  *
  * A refusal (403 `FRAME_READ_UNDECLARED` / `FRAME_SPACE_FORBIDDEN`, 400
  * `FRAME_READ_UNKNOWN_OP`, 404) throws: the frame host answers the frame with
@@ -56,11 +57,19 @@ export interface FrameReadLens {
 export type FrameSurface =
   | { kind: "cell"; typeKey: string }
   | { kind: "document"; id: string }
-  | { kind: "cell-version"; cellId: string; version: number };
+  | { kind: "cell-version"; cellId: string; version: number }
+  /**
+   * A local pack's cell (`local-pack/`): code from the person's own
+   * computer that the pod never stored, read as THEIR unsaved draft (the
+   * door's preview surface: it reads with their access, in the host's lens,
+   * logged as a preview). One draft id per tab (a uuid the door claims for
+   * them on first read).
+   */
+  | { kind: "draft"; draftId: string };
 
 /**
  * A surface by value, as ONE string (`cell:<typeKey>`, `document:<id>`,
- * `cell-version:<cellId>@<version>`): what a frame keys its bridge on (a
+ * `cell-version:<cellId>@<version>`, `draft:<draftId>`): what a frame keys its bridge on (a
  * caller's new but equal object keeps it) and marks itself with. Both frames
  * (page and module) key on it; {@link frameSurfaceOfKey} reads it back.
  */
@@ -72,6 +81,8 @@ export function frameSurfaceKey(surface: FrameSurface): string {
       return `document:${surface.id}`;
     case "cell-version":
       return `cell-version:${surface.cellId}@${surface.version}`;
+    case "draft":
+      return `draft:${surface.draftId}`;
   }
 }
 
@@ -83,6 +94,7 @@ export function frameSurfaceOfKey(key: string): FrameSurface | null {
   if (colon <= 0 || rest === "") return null;
   if (kind === "cell") return { kind: "cell", typeKey: rest };
   if (kind === "document") return { kind: "document", id: rest };
+  if (kind === "draft") return { kind: "draft", draftId: rest };
   if (kind !== "cell-version") return null;
   const at = rest.lastIndexOf("@");
   const version = Number(rest.slice(at + 1));
@@ -153,19 +165,26 @@ export function readThroughFrameDoor(
   params: Record<string, CellBridgeParamValue>,
   lens: FrameReadLens
 ): Promise<unknown> {
+  // The door answers 400 to a project lens with a project filter: refuse here
+  // too, loudly, never by quietly reading the whole space.
+  if (surface.kind === "cell" && lens.projectId && lens.projectFilter) {
+    return Promise.reject(
+      new Error(
+        "A frame cannot carry a project lens (projectId) and a project filter (projectFilter) together."
+      )
+    );
+  }
   return client.surfaces.frameRead.query({
     surface,
     op,
     params,
     // A cell reads in the host's lens; a page and a cell version read in
     // their own space.
-    ...(surface.kind === "cell"
+    ...(surface.kind === "cell" || surface.kind === "draft"
       ? {
           workspaceId: lens.workspaceId,
           ...(lens.projectId ? { projectId: lens.projectId } : {}),
-          ...(lens.projectFilter && !lens.projectId
-            ? { projectFilter: lens.projectFilter }
-            : {}),
+          ...(lens.projectFilter ? { projectFilter: lens.projectFilter } : {}),
         }
       : {}),
     // Only a review surface carries the person's opt-in, and only when given.

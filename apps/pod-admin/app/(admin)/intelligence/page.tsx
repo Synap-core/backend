@@ -11,15 +11,12 @@
  *   Service  — the AI service that answers, and the others registered
  *              (`_lib/service-tab.tsx`)
  *
- * The desktop shows providers and routing through the same doors (founder,
- * 28 Nov 2026). Failed AI turns are read in the desktop app's Work ›
- * Activity, Failed; the line under the header points there.
+ * Providers and routing are read and written through the shared doors
+ * (founder, 28 Nov 2026).
  */
 
 import { Sparkles } from "lucide-react";
 import { Suspense } from "react";
-import { ExitLink } from "../../../lib/exit-link";
-import { WORK_EXIT } from "../../../lib/open-in";
 import { UrlTabs, type UrlTab } from "../components/url-tabs";
 import { PageShell } from "../components/page-header";
 import {
@@ -65,12 +62,6 @@ export default function IntelligencePage() {
           </h1>
           <p className="text-[13px] text-foreground/65">
             Your AI, the models it may use, and the service that runs it.
-          </p>
-          <p className="text-[12.5px] text-foreground/65">
-            <ExitLink
-              exit={WORK_EXIT.failed}
-              label="Failed AI turns → Work, in the desktop app"
-            />
           </p>
         </div>
       </header>

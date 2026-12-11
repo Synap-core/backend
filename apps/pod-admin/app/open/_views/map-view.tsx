@@ -22,7 +22,6 @@ import { mapOpenTarget, type MapOpenType } from "../open-model";
 import { labelForOpenType } from "../open-params";
 import { OpenLoading, OpenObject } from "../open-shell";
 import { BounceView } from "./bounce-view";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { SpaceMap } from "../../_lib/space-map/space-map";
@@ -47,14 +46,12 @@ export function MapView({
 
   if (resolved.isLoading) return <OpenLoading />;
 
-  const appLink = <OpenInAppLink type={type} id={id} />;
   if (resolved.error) {
     return (
       <OpenObject
         header={{
           kind: type,
           title: labelForOpenType(type),
-          secondaryActions: appLink,
         }}
       >
         <ResourceRowError
@@ -77,7 +74,6 @@ export function MapView({
       header={{
         kind: type,
         title: target.name,
-        secondaryActions: appLink,
       }}
     >
       <SpaceMap
@@ -85,7 +81,6 @@ export function MapView({
         workspaceId={target.workspaceId}
         name={target.name}
         layer={layer}
-        door={appLink}
       />
     </OpenObject>
   );

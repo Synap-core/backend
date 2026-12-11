@@ -5,19 +5,18 @@
  * view's own bound cell, else the installed bundle's default for its type,
  * picked by the one resolution in `RenderedObject`), the view itself runs in
  * the full-window reader (`OpenReader`, View template: fill): a slim bar with
- * its title, Copy link, "Open in app" and ⋯ (its facts and Advanced), and the
+ * its title, Copy link and ⋯ (its facts and Advanced), and the
  * module frame filling the rest of the window. Otherwise this
- * page says which view it is and hands it to the app in ONE card; a pod
- * admin also reads there, in one line, that the renderers are not on this
- * pod. `views.get` re-checks access server-side; the frame reads through
+ * page says which view it is, and that it is not drawn here, in ONE card; a
+ * pod admin also reads there, in one line, that the renderers are not on
+ * this pod. `views.get` re-checks access server-side; the frame reads through
  * the same floored doors.
  *
  * A drawing that fails (its code, the shared parts, a frame that never
  * starts or stops) stays in the reader: `drawn` is what the resolution
  * picked, so the layout does not jump when a frame fails late. The failure
- * names its step, and the hand-off card sits under it, so the way to the app
- * is on the page at every width (finding 43a76bdd). A cell that declines
- * this view draws the hand-off card alone, never a failure.
+ * names its step, and the card that names the view sits under it. A cell that
+ * declines this view draws that card alone, never a failure.
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -29,8 +28,7 @@ import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
-import { HandoffCard } from "../../(admin)/components/handoff-card";
-import { openIn } from "../../../lib/open-in";
+import { StopNote } from "../../(admin)/components/stop-note";
 import { openT } from "../copy";
 import { describeView, viewKind } from "./view-summary";
 import { ViewPipelineSnapshot } from "./view-pipeline-snapshot";
@@ -40,7 +38,6 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { frameT } from "../../_lib/object/content/frame-copy";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { readerLayout } from "../reader-model";
 
@@ -106,7 +103,7 @@ export function ViewView({
   // what the view is from its own layout and config (never an empty card).
   const written = canvas ? null : shortDescription(view.description);
   // Only a pipeline gets a snapshot: its content is a kind's declared flow,
-  // which `flow.of` reads. Every other layout is handed over, never half-drawn.
+  // which `flow.of` reads. Every other layout is named, never half-drawn.
   const snapshotKind = lens === "pipeline" ? viewKind(view.config) : null;
   const title = view.name?.trim() || t("view.untitled");
   const identity = (notInstalled: boolean) => (
@@ -117,13 +114,11 @@ export function ViewView({
           workspaceId={view.workspaceId ?? null}
         />
       )}
-      <HandoffCard
+      <StopNote
         title={t("view.handoff.title")}
         body={
           snapshotKind ? t("view.handoff.bodySnapshot") : t("view.handoff.body")
         }
-        exit={openIn({ kind: "objectInApp", objectKind: "view", id })}
-        cta={t("view.handoff.cta")}
         {...(notInstalled && isPodAdmin
           ? { note: frameT()("renderer.notInstalled") }
           : {})}
@@ -134,7 +129,7 @@ export function ViewView({
     <OpenObject
       width="auto"
       // Drawn by a renderer: the view reads in the whole window, full width
-      // (`readerLayout`); handed to the app, it keeps its card.
+      // (`readerLayout`); not drawn, it keeps its card.
       reader={readerLayout("view", { drawn })}
       header={{
         kind: "view",
@@ -144,14 +139,11 @@ export function ViewView({
         // The renderer drawing it, and the door to pick another (absent
         // when nothing can draw it here).
         secondaryActions: (
-          <>
-            <RendererSwitch
-              subject={subject}
-              workspaceId={view.workspaceId ?? null}
-              viewConfig={view.config}
-            />
-            {drawn && <OpenInAppLink type="view" id={id} />}
-          </>
+          <RendererSwitch
+            subject={subject}
+            workspaceId={view.workspaceId ?? null}
+            viewConfig={view.config}
+          />
         ),
       }}
       facts={[

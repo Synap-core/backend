@@ -10,7 +10,6 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  "exit.create": "Create in app",
   "filter.show": "Show",
   "callout.review": "Review never-ran automations",
   loadFailed: "Couldn't load automations.",
@@ -56,7 +55,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "exit.create": "Créer dans l’app",
   "filter.show": "Afficher",
   "callout.review": "Examiner les automatisations jamais exécutées",
   loadFailed: "Impossible de charger les automatisations.",

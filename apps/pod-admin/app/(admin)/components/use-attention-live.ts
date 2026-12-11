@@ -13,17 +13,29 @@
  */
 
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { POD_URL, trpc } from "../../../lib/trpc";
-import { startAttentionLive, type AttentionSocket } from "./attention-live";
+import {
+  ATTENTION_READ_PATHS,
+  startAttentionLive,
+  type AttentionSocket,
+} from "./attention-live";
 
 export function useAttentionLive(): void {
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!POD_URL) return;
     return startAttentionLive({
       askTicket: () => utils.client.realtime.presenceTicket.mutate(),
       caches: utils,
+      // tRPC keys start with the procedure path: one of the three reads in
+      // flight holds the refresh (an invalidation would restart it).
+      busy: () =>
+        ATTENTION_READ_PATHS.some(
+          (path) => queryClient.isFetching({ queryKey: [path] }) > 0
+        ),
       open: async (auth) => {
         const { io } = await import("socket.io-client");
         const socket = io(`${POD_URL.replace(/\/+$/, "")}/presence`, {
@@ -45,5 +57,5 @@ export function useAttentionLive(): void {
         return adapter;
       },
     });
-  }, [utils]);
+  }, [utils, queryClient]);
 }

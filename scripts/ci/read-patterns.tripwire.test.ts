@@ -1,5 +1,6 @@
 /**
- * TRIPWIRE (per-file ratchet) — four slow read patterns are never written again.
+ * TRIPWIRE (per-file ratchet) — four slow read patterns and one wrong one are
+ * never written again.
  *
  * The pod-latency wave (founder, 27 Nov 2026) fixed each one by hand on a
  * live pod; this makes a NEW occurrence fail CI. The detector is the one
@@ -15,6 +16,10 @@
  * - `document-working-state`: a read loads the whole `documents` row, with
  *   `working_state` (the live room's base64 Y.Doc, megabytes) in it; name the
  *   columns (`documentReadColumns`) or `columns: { workingState: false }`.
+ * - `subquery-unqualified-column`: in a single-table select drizzle prints a
+ *   selected template's columns bare, so `${outer.id}` inside a subquery over
+ *   a table reads the INNER table's `id` (finding 6046b8d0, backend#1791;
+ *   spell it `${outer}.${drizzleSql.identifier(outer.id.name)}`).
  *
  * Scanned set: DERIVED, every `.ts`/`.tsx` under `packages/<pkg>/src` and
  * `apps/<app>/src` minus tests, declarations and build output.
@@ -521,6 +526,129 @@ const doc = await db.query.documents.findFirst({ where: w });`
     });
   });
 
+  describe("subquery-unqualified-column", () => {
+    // backend#1791's handedAt, as it was: a const used as a field of a
+    // single-table select of focus_sessions.
+    const BEFORE_1791 = `${IMPORTS}
+const handedAt = drizzleSql<Date | string | null>\`greatest(
+  (SELECT (pr.holder ->> 'assignedAt')::timestamptz FROM playbook_runs pr
+    WHERE pr.session_id = \${focusSessions.id}
+    ORDER BY pr.started_at DESC NULLS LAST LIMIT 1),
+  (SELECT max(cm.created_at) FROM channel_members cm
+    WHERE cm.channel_id = \${focusSessions.channelId}),
+  coalesce(\${focusSessions.startedAt}, \${focusSessions.createdAt}))\`;
+const rows = await database
+  .select({ id: focusSessions.id, handedAt })
+  .from(focusSessions)
+  .where(inArray(focusSessions.id, ids));`;
+
+    it("flags backend#1791's handedAt (the code it replaced), not the column outside a subquery", () => {
+      const sites = sitesIn(BEFORE_1791, "subquery-unqualified-column");
+      expect(sites.map((s) => s.what)).toEqual([
+        expect.stringContaining("${focusSessions.id}"),
+        expect.stringContaining("${focusSessions.channelId}"),
+      ]);
+      // Reported on the line the template starts on, where a marker can sit.
+      expect(new Set(sites.map((s) => s.line))).toEqual(new Set([5]));
+    });
+
+    it("passes backend#1791's qualified spellings (the fix)", () => {
+      const outerFn = BEFORE_1791.replace(
+        "const handedAt",
+        "const outer = (c: { name: string }) => drizzleSql`${focusSessions}.${drizzleSql.identifier(c.name)}`;\nconst handedAt"
+      )
+        .replace("= ${focusSessions.id}", "= ${outer(focusSessions.id)}")
+        .replace(
+          "= ${focusSessions.channelId}",
+          "= ${outer(focusSessions.channelId)}"
+        );
+      expect(outerFn).not.toBe(BEFORE_1791);
+      expect(sitesIn(outerFn, "subquery-unqualified-column")).toHaveLength(0);
+      const inline = `${IMPORTS}
+await db.select({
+  onThings: drizzleSql<string[]>\`ARRAY(SELECT x FROM unnest(\${ids}::text[]) AS x
+    WHERE EXISTS (SELECT 1 FROM \${links} bl
+      WHERE bl.from_id = \${focusSessions}.\${drizzleSql.identifier(focusSessions.id.name)}::text
+        AND bl.to_id = "focus_sessions"."subject_entity_id"))\`,
+}).from(focusSessions);`;
+      expect(sitesIn(inline, "subquery-unqualified-column")).toHaveLength(0);
+      // The same read with the bare placeholder is the owed-outputs bug.
+      const bare = inline.replace(
+        "${focusSessions}.${drizzleSql.identifier(focusSessions.id.name)}",
+        "${focusSessions.id}"
+      );
+      expect(bare).not.toBe(inline);
+      expect(sitesIn(bare, "subquery-unqualified-column")).toHaveLength(1);
+    });
+
+    it("a join keeps columns qualified; a nested template keeps its own columns qualified", () => {
+      const joined = BEFORE_1791.replace(
+        ".from(focusSessions)",
+        ".from(focusSessions).leftJoin(projects, eq(projects.id, focusSessions.projectId))"
+      );
+      expect(joined).not.toBe(BEFORE_1791);
+      expect(sitesIn(joined, "subquery-unqualified-column")).toHaveLength(0);
+      const nested = `${IMPORTS}
+const cond = drizzleSql\`pr.session_id = \${focusSessions.id}\`;
+await db.select({
+  run: drizzleSql\`(SELECT pr.id FROM playbook_runs pr WHERE \${cond} LIMIT 1)\`,
+}).from(focusSessions);`;
+      expect(sitesIn(nested, "subquery-unqualified-column")).toHaveLength(0);
+    });
+
+    it("a subquery over a function or a derived table names its own columns: not reported", () => {
+      const fn = `${IMPORTS}
+await db.select({
+  stage: drizzleSql<string>\`(select s ->> 'name' from jsonb_array_elements(\${focusSessions.stages}) s
+    where s ->> 'key' = \${focusSessions.currentStage} limit 1)\`,
+  move: drizzleSql\`(select m from (select \${focusSessions.metadata} -> 'move' as m) as mv)\`,
+}).from(focusSessions);`;
+      expect(sitesIn(fn, "subquery-unqualified-column")).toHaveLength(0);
+      // The same column over a TABLE is reported.
+      const table = fn.replace(
+        "from jsonb_array_elements(${focusSessions.stages}) s",
+        "from playbooks s"
+      );
+      expect(table).not.toBe(fn);
+      expect(sitesIn(table, "subquery-unqualified-column")).toHaveLength(1);
+    });
+
+    it("sees .as(), .mapWith(), a const field object and a write's returning", () => {
+      const sub =
+        "(SELECT count(*) FROM ${links} l WHERE l.from_id = ${focusSessions.id}::text)";
+      const forms = [
+        `await db.select({ n: drizzleSql<number>\`${sub}\`.mapWith(Number) }).from(focusSessions);`,
+        `await db.select({ n: drizzleSql\`${sub}\`.as("n") }).from(focusSessions);`,
+        `const fields = { n: drizzleSql\`${sub}\` } as const;\nawait db.select(fields).from(focusSessions);`,
+        `await db.update(focusSessions).set({ title: t }).where(eq(focusSessions.id, id)).returning({ n: drizzleSql\`${sub}\` });`,
+      ];
+      for (const f of forms)
+        expect(
+          sitesIn(`${IMPORTS}${f}`, "subquery-unqualified-column"),
+          f
+        ).toHaveLength(1);
+      // An update with a FROM is multi-table: drizzle keeps the qualifier.
+      expect(
+        sitesIn(
+          `${IMPORTS}await db.update(focusSessions).set({ title: t }).from(projects).returning({ n: drizzleSql\`${sub}\` });`,
+          "subquery-unqualified-column"
+        )
+      ).toHaveLength(0);
+    });
+
+    it("a marker above the template justifies it", () => {
+      const marked = BEFORE_1791.replace(
+        "const handedAt",
+        "// read-guard: neither inner table has these columns\nconst handedAt"
+      );
+      const r = findReadPatternSites("fixture.ts", marked);
+      expect(
+        r.sites.filter((s) => s.pattern === "subquery-unqualified-column")
+      ).toMatchObject([{ justified: true }, { justified: true }]);
+      expect(r.unusedMarkers).toHaveLength(0);
+    });
+  });
+
   describe("the read-guard marker", () => {
     it("justifies the site it sits on or above; an empty or orphan marker is reported", () => {
       const src = `${IMPORTS}
@@ -641,6 +769,19 @@ const FIXED: Array<{
     fixed: "columns: { workingState: false },",
     regressed: "",
   },
+  {
+    pattern: "subquery-unqualified-column",
+    file: "packages/api/src/services/agent-dispatch/nobody-running.ts",
+    fixed: "WHERE pr.session_id = ${outer(focusSessions.id)}",
+    regressed: "WHERE pr.session_id = ${focusSessions.id}",
+  },
+  {
+    pattern: "subquery-unqualified-column",
+    file: "packages/api/src/services/focus-sessions/owed-outputs.ts",
+    fixed:
+      "bl.from_id = ${focusSessions}.${drizzleSql.identifier(focusSessions.id.name)}::text",
+    regressed: "bl.from_id = ${focusSessions.id}::text",
+  },
 ];
 
 /** One real offender per pattern the scan must keep seeing (fix it: pin another). */
@@ -653,6 +794,9 @@ const KNOWN_POSITIVE: Record<ReadPattern, string> = {
     "packages/database/src/repositories/proposal-repository.ts",
   // The room load is the one justified reader of `working_state` (a marker).
   "document-working-state": "packages/realtime/src/yjs-server.ts",
+  // Correct by luck: proposal_snoozes has no `id` (allowlisted with why).
+  "subquery-unqualified-column":
+    "packages/api/src/services/proposals/expire-lapsed-proposals.ts",
 };
 
 describe("read-patterns: the scan reaches the tree (non-vacuity)", () => {

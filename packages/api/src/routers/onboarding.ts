@@ -27,6 +27,8 @@ import type {
   OnboardingJourneyProgressRecord,
   WorkspaceSettings,
 } from "@synap/database";
+import { AccessContext } from "../access/context.js";
+import { readScopeHome } from "../services/surfaces/scope-home.js";
 import { podAdminProcedure, podProcedure, router } from "../trpc.js";
 import { startFirstSession } from "../services/focus-sessions/first-session.js";
 import { proposeSetup, undoSetup } from "../services/onboarding/setup.js";
@@ -917,14 +919,26 @@ export const onboardingRouter = router({
           .filter((slug) => collectionSlugs.has(slug))
       ).size;
       const readiness = resolveReadiness(meaningfulEntityCount);
-      const hasPrimarySurface =
-        workspaceContext?.settings.layout?.primarySurface != null;
+      // The space's Home is the surface attached to it (the one store), never
+      // the retired `settings.layout.primarySurface` mirror. A website or an
+      // app is a link-document row (`body: "app"`, with `appId` for an app).
+      const lens = input.lens;
+      const homeAnchor =
+        lens.kind === "workspace" || lens.kind === "project_workspace"
+          ? ({ kind: "workspace", id: lens.workspaceId } as const)
+          : lens.kind === "project"
+            ? ({ kind: "project", id: lens.projectId } as const)
+            : null; // the pod lens has no scope to hold a Home
+      const home = homeAnchor
+        ? await readScopeHome(AccessContext.from(ctx), homeAnchor)
+        : null;
+      const hasPrimarySurface = home != null;
       const primarySurfaceKind = (() => {
-        const surface = workspaceContext?.settings.layout?.primarySurface;
-        if (!surface) return undefined;
-        if (surface.kind === "app" || surface.kind === "url") {
-          return surface.kind;
-        }
+        if (!home) return undefined;
+        // `as const`: the answer's type stays the literal union the shared
+        // hook reads ("app" | "url" | "other"), never widened to string.
+        if (home.body === "app")
+          return home.appId ? ("app" as const) : ("url" as const);
         return "other" as const;
       })();
       const signals = {

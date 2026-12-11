@@ -11,7 +11,6 @@
 #          API e2e job), or the code area (api, database, jobs, types, …).
 # cause  — live-service | sibling-repo | native-addon | stale-mock | db-fixture |
 #          pg-boss | tripwire | product-bug | assertion-drift | flaky | unknown
-apps/pod-admin/__tripwires__/cross-repo-parity.test.ts | infra | sibling-repo | browser checkout absent in CI
 apps/pod-admin/__tripwires__/exit-door.test.ts | infra | sibling-repo | landing checkout absent in CI
 packages/api/src/__tripwires__/property-label-mirror-drift.test.ts | infra | sibling-repo | synap-app checked out but its deps do not resolve (@synap-core/types/vocabulary)
 packages/api/src/notifications/__tests__/push-tap-target.test.ts | infra | sibling-repo | relay-app checkout absent in CI

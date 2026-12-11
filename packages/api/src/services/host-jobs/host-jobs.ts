@@ -588,8 +588,10 @@ const RUNNER_ID = /^[0-9a-f-]{8,64}$/i;
  * came back: a new process id, a gap longer than
  * {@link HOST_RUNNER_GAP_SECONDS}, or the first lease ever. A runner that
  * sends no id (an older CLI) is judged by the gap alone. Written only when
- * the id changed or the last write is older than a few minutes, never on
- * every 30 s poll.
+ * the id changed, the last write is older than a few minutes, or a refused
+ * call (`hostRunner.refused`, {@link noteHostRunnerRefused}) is newer than
+ * the last one; never on every 30 s poll. The write replaces `hostRunner`,
+ * so a lease that works clears the refusal before it.
  */
 export async function noteHostRunner(
   runner: HostRunner,
@@ -609,7 +611,9 @@ export async function noteHostRunner(
     .limit(1);
   if (!row) return false;
   const prev = (row.agentMetadata as { hostRunner?: unknown } | null)
-    ?.hostRunner as { id?: unknown; seenAt?: unknown } | undefined;
+    ?.hostRunner as
+    | { id?: unknown; seenAt?: unknown; refused?: { at?: unknown } | null }
+    | undefined;
   const prevId = typeof prev?.id === "string" ? prev.id : null;
   const prevSeen =
     typeof prev?.seenAt === "string" ? new Date(prev.seenAt) : null;
@@ -621,7 +625,19 @@ export async function noteHostRunner(
     ageSeconds === null ||
     ageSeconds > HOST_RUNNER_GAP_SECONDS ||
     (id !== null && id !== prevId);
-  if (cameBack || ageSeconds! > HOST_RUNNER_SEEN_WRITE_SECONDS) {
+  // A refusal newer than the last seen time would read "refused" until the
+  // next timed write: this lease worked, so it is written now.
+  const refusedAt =
+    typeof prev?.refused?.at === "string" ? new Date(prev.refused.at) : null;
+  const refusedSinceSeen =
+    !!refusedAt &&
+    !Number.isNaN(refusedAt.getTime()) &&
+    (!prevSeen || refusedAt >= prevSeen);
+  if (
+    cameBack ||
+    refusedSinceSeen ||
+    ageSeconds! > HOST_RUNNER_SEEN_WRITE_SECONDS
+  ) {
     const hostRunner = { id: id ?? prevId, seenAt: now.toISOString() };
     await db
       .update(users)
@@ -631,6 +647,52 @@ export async function noteHostRunner(
       .where(eq(users.id, runner.machineUserId));
   }
   return cameBack;
+}
+
+/**
+ * Note a host-job call refused because its key lacks `host.runner`
+ * (`resolveHostRunner`), on the computer that sent it:
+ * `users.agent_metadata.hostRunner.refused = {at, apiKeyId}`. Without it the
+ * pod only sees a runner that stopped asking and tells the person "quiet";
+ * with it, why its installs wait names the refused key (`KEY_REFUSED`).
+ * Only on a computer of the request's own person (`created_by_user_id`), and
+ * written at most once every {@link HOST_RUNNER_SEEN_WRITE_SECONDS} per
+ * computer, in ONE statement whose WHERE is the interval (the times are ISO
+ * strings in UTC, which compare in time order), never on every 30 s poll.
+ * Keeps the rest of `hostRunner` (`id`, `seenAt`). Answers whether it wrote.
+ */
+export async function noteHostRunnerRefused(
+  input: {
+    machineUserId: string;
+    ownerUserId: string;
+    apiKeyId: string | null;
+  },
+  now: Date = new Date()
+): Promise<boolean> {
+  const refused = { at: now.toISOString(), apiKeyId: input.apiKeyId };
+  const cutoff = new Date(
+    now.getTime() - HOST_RUNNER_SEEN_WRITE_SECONDS * 1000
+  ).toISOString();
+  const hostRunner = drizzleSql`CASE WHEN jsonb_typeof(${users.agentMetadata} -> 'hostRunner') = 'object' THEN ${users.agentMetadata} -> 'hostRunner' ELSE '{}'::jsonb END`;
+  const lastRefused = drizzleSql`(${users.agentMetadata} #>> '{hostRunner,refused,at}')`;
+  const written = await db
+    .update(users)
+    .set({
+      agentMetadata: drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('hostRunner', ${hostRunner} || jsonb_build_object('refused', ${JSON.stringify(refused)}::jsonb))`,
+    })
+    .where(
+      and(
+        eq(users.id, input.machineUserId),
+        eq(users.agentType, MACHINE_AGENT_TYPE),
+        eq(users.createdByUserId, input.ownerUserId),
+        or(
+          drizzleSql`${lastRefused} IS NULL`,
+          drizzleSql`${lastRefused} < ${cutoff}`
+        )
+      )
+    )
+    .returning({ id: users.id });
+  return written.length > 0;
 }
 
 // ── Lease ───────────────────────────────────────────────────────────────────

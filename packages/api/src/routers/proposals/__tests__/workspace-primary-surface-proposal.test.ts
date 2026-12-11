@@ -39,7 +39,7 @@ describe("workspace primary-surface proposal", () => {
     expect(createBlock).not.toContain('operation === "set_primary_surface"');
     expect(updateBlock).toContain('operation === "set_primary_surface"');
     // Both doors write the start page through ONE write: the workspace's
-    // home binding, then its `primarySurface` mirror.
+    // Home (the attached surface); no `primarySurface` mirror.
     expect(updateBlock).toContain("applyWorkspaceStartPage(");
     expect(mutation).toContain("applyWorkspaceStartPage(");
     // An approved agent's Home is stamped as the agent's act (lane H3).

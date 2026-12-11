@@ -195,7 +195,7 @@ beforeAll(async () => {
       }),
       JSON.stringify({
         nodes: [
-          { id: "t", type: "trigger", data: { label: "When" } },
+          { id: "t", type: "trigger", data: { label: "A lead arrives" } },
           {
             id: "c",
             type: "condition",
@@ -324,6 +324,8 @@ describe("engine.map", () => {
       type: "event",
       event: "entity.create.completed",
       kind: "lead",
+      // The trigger step's own words, read on the server (contract 27).
+      label: "A lead arrives",
     });
     expect(ev.condition).toBe("Has an owner");
     expect(ev.steps.map((s) => s.label)).toEqual([

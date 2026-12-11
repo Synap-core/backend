@@ -4,7 +4,8 @@ export type ReadPattern =
   | "events-unbounded"
   | "key-cast-to-text"
   | "proposal-data-whole"
-  | "document-working-state";
+  | "document-working-state"
+  | "subquery-unqualified-column";
 
 export const PATTERNS: readonly ReadPattern[];
 export const MARKER: string;
