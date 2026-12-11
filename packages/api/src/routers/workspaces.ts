@@ -921,7 +921,10 @@ const coreProcedures = {
         return {
           status: "proposed" as const,
           proposalId: perm.proposalId,
-          message: "Changing the icon requires approval.",
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Changing the icon requires approval."
+          ),
         };
       }
 
