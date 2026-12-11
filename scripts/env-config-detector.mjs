@@ -228,6 +228,9 @@ export const ALLOW_CLASSES = {
       "LOCAL_STORAGE_DIR",
       "LOOP_TEMPLATES_DIR",
       "POD_ID",
+      // What the host does about automatic updates (state/auto-update.json,
+      // written by heal). Founder, 11 Dec 2026.
+      "SYNAP_AUTO_UPDATE_STATUS_PATH",
       // The folder the root backup loop and the backend share for the backup
       // plan (state/backup-plan: plan.json, base.json; W2a).
       "SYNAP_BACKUP_PLAN_DIR",
@@ -240,6 +243,9 @@ export const ALLOW_CLASSES = {
       "SYNAP_POD_IDENTITY_KEY_FILE",
       "SYNAP_POD_STATE_DIR",
       "SYNAP_RESOURCES_PATH",
+      // The folder the backend writes the pod's update setting to, which the
+      // host's update policy reads (state/update-setting/updates.json).
+      "SYNAP_UPDATE_SETTING_DIR",
     ],
   },
   topology: {

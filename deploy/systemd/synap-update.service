@@ -1,7 +1,8 @@
 # Synap unattended update (D2): the ONE unit that runs the update engine
 # without a person. Started by synap-update.path (a request in
-# state/requests/update.json) or synap-update.timer (the owner's policy,
-# state/update-policy.json). `--unattended` enforces the release signature
+# state/requests/update.json) or synap-update.timer (the auto-update policy:
+# state/update-policy.json, then the pod's own setting in
+# state/update-setting/updates.json when its owner chose it). `--unattended` enforces the release signature
 # (D3). A hung run is stopped after 90 min: SIGTERM makes the engine roll
 # back, and the rollback (which may restore the database) gets 30 min.
 # Template: synap units install.

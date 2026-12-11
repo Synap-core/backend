@@ -4,8 +4,13 @@
  * file read are wired in `pod-updates-deps.ts`, so the tests drive the real
  * routes with fake dependencies.
  *
- *   GET /           session            → { settings, lastUpdate, canEdit }
+ *   GET /           session            → { settings, lastUpdate, host, canEdit }
  *   PUT /settings   session, pod admin → { auto?, channel? } → same shape
+ *
+ * A saved setting is also written to the host's setting file
+ * (`state/update-setting/updates.json`), which the host's update timer
+ * follows. The DB stays the truth: a failed file write is logged and the save
+ * still succeeds (the 10-minute reconcile writes it again).
  *
  * The CP reads the same facts, without a session, from the `updates` section
  * of `GET /api/provision/status` (see `pod-updates/index.ts`).
@@ -16,6 +21,7 @@ import {
   buildPodUpdatesStatus,
   parseUpdateSettingsPatch,
   resolvePodUpdateSettings,
+  type HostAutoUpdateRead,
   type LastUpdateRead,
   type PodUpdateSettings,
 } from "../pod-updates/index.js";
@@ -30,6 +36,13 @@ export interface PodUpdatesDeps {
   /** Persists the FULL effective setting (never a partial). */
   writeSettings(next: PodUpdateSettings): Promise<void>;
   readLastUpdate(): Promise<LastUpdateRead>;
+  /** `state/auto-update.json`: what the host does about it. */
+  readHostAutoUpdate(): Promise<HostAutoUpdateRead>;
+  /** Writes the host's setting file. Throws on failure. */
+  writeHostSetting(
+    setting: PodUpdateSettings & { explicit: boolean }
+  ): Promise<void>;
+  warn(obj: Record<string, unknown>, msg: string): void;
   audit(entry: {
     userId: string;
     change: string;
@@ -87,6 +100,16 @@ export function createPodUpdatesRouter(deps: PodUpdatesDeps) {
       channel: patch.channel ?? previous.channel,
     };
     await deps.writeSettings(next);
+    // The host follows the stored value, so the file is written from it
+    // (explicit: the owner just chose). Never fails the save.
+    try {
+      await deps.writeHostSetting(resolvePodUpdateSettings(next));
+    } catch (err) {
+      deps.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Pod update setting saved, but the host's setting file could not be written (the reconcile retries within 10 min)"
+      );
+    }
     await deps.audit({
       userId,
       change: "pod_updates.settings_changed",

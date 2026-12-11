@@ -31,6 +31,8 @@ mkdir -p "$TMP/bin" "$DEPLOY/state" "$DEPLOY/backups/postgres"
 cp "$HERE/synap" "$REPO/synap"
 cp "$HERE/deploy/ensure-ory-databases.sh" "$HERE/deploy/pgdata-safety.sh" "$HERE/deploy/update-lock.sh" \
    "$HERE/deploy/env-config.sh" "$HERE/deploy/env.schema" "$HERE/deploy/docker-compose.yml" "$DEPLOY/"
+# the unit templates (section 13 installs them into a fake systemd)
+cp "$HERE/deploy/archive-limits.sh" "$DEPLOY/"; cp -R "$HERE/deploy/systemd" "$DEPLOY/systemd"
 printf 'deploy/.env\ndeploy/.env.bak.*\ndeploy/state/\ndeploy/backups/\n' > "$REPO/.gitignore"
 git -C "$REPO" init -q && git -C "$REPO" add -A && git -C "$REPO" -c user.email=t@t -c user.name=t commit -qm init
 
@@ -120,7 +122,7 @@ export FAKE_LOG="$TMP/log" FAKE_DEPLOY="$DEPLOY" FAKE_STAMP="$SHA"
 doctor() { # <healthy|drifted> [args]
   local pod="$1"; shift
   : > "$FAKE_LOG"
-  ( cd "$TMP"; PATH="$TMP/bin:$PATH" SYNAP_SYSTEMD_RUN_DIR="${SYSD_RUN:-$TMP/no-systemd}" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_DOCTOR_PROBE=0 SYNAP_PROC_LOCKS="${PROC_LOCKS:-$TMP/no-proc-locks}" SYNAP_DOCTOR_MIN_FREE_PCT="${MIN_FREE:-0}" FAKE_POD="$pod" bash "$REPO/synap" doctor "$@" ) >"$TMP/out" 2>"$TMP/err"
+  ( cd "$TMP"; PATH="$TMP/bin:$PATH" SYNAP_SYSTEMD_RUN_DIR="${SYSD_RUN:-$TMP/no-systemd}" SYNAP_SYSTEMD_DIR="$TMP/units" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_DOCTOR_PROBE=0 SYNAP_PROC_LOCKS="${PROC_LOCKS:-$TMP/no-proc-locks}" SYNAP_DOCTOR_MIN_FREE_PCT="${MIN_FREE:-0}" FAKE_POD="$pod" bash "$REPO/synap" doctor "$@" ) >"$TMP/out" 2>"$TMP/err"
 }
 finding() { jq -e --arg c "$1" --arg re "$2" '[.findings[] | select(.check == $c and (.message | test($re)))] | length > 0' "$TMP/out" >/dev/null 2>&1; }
 state_sum() { (cd "$DEPLOY" && find . -type f ! -path './state/update.lock*' -exec cksum {} + | sort; cd "$REPO" && git status --porcelain) | cksum; }
@@ -290,4 +292,41 @@ FAKE_PG_SB_MB=15872 FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" doctor healthy --j
 [ "$rc" != 0 ] && finding postgres-size "shared_buffers is 15872MB.*synap tune-postgres" && ok "postgres-size: 15.5 GB on an 8 GB share is a finding naming synap tune-postgres" || bad "postgres-size oversized (rc=$rc): $(jq -c '[.checks[] | select(.check == "postgres-size")]' "$TMP/out")"
 FAKE_PG_SB_MB=unreadable FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" doctor healthy --json; rc=$?
 [ "$rc" != 0 ] && finding postgres-size "could not compare" && ok "postgres-size: an unreadable size is a finding (never 'ok')" || bad "postgres-size unreadable (rc=$rc): $(jq -c '[.checks[] | select(.check == "postgres-size")]' "$TMP/out")"
+# ── 14. automatic updates: the units line names who decided; auto on with the
+# timer off is a finding (founder, 11 Dec 2026, options A+C) ────────────────
+healthy_env
+mkdir -p "$TMP/run-systemd" "$TMP/units" "$TMP/sysd"
+cat > "$TMP/bin/systemctl" <<'S'
+#!/usr/bin/env bash
+case "$1" in
+  is-enabled) s="$(cat "$FAKE_SYSD/unit-$2" 2>/dev/null || echo enabled)"; echo "$s"; [ "$s" = enabled ] ;;
+  is-active) echo active ;;
+  *) exit 0 ;;
+esac
+S
+chmod +x "$TMP/bin/systemctl"; export FAKE_SYSD="$TMP/sysd"
+( cd "$TMP"; PATH="$TMP/bin:$PATH" SYNAP_SYSTEMD_RUN_DIR="$TMP/run-systemd" SYNAP_SYSTEMD_DIR="$TMP/units" SYNAP_DEPLOY_DIR="$DEPLOY" bash "$REPO/synap" units install ) >"$TMP/units.out" 2>&1 \
+  || bad "doctor units: install failed: $(tail -2 "$TMP/units.out")"
+units_line() { jq -r '[.checks[] | select(.check == "units" and .severity == "ok")][0].message // ""' "$TMP/out"; }
+echo disabled > "$TMP/sysd/unit-synap-update.timer"; rm -f "$DEPLOY/state/update-policy.json" "$DEPLOY/state/update-setting/updates.json"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json
+units_line | grep -q "automatic updates off (timer disabled)" && units_line | grep -q "nobody chose" \
+  && ! finding units "automatic updates are on" \
+  && ok "units: an untouched pod (no setting chosen), timer off: says nobody chose, no finding" || bad "units untouched: $(units_line) $(jq -c .findings "$TMP/out")"
+mkdir -p "$DEPLOY/state/update-setting"
+echo '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding units "automatic updates are on .*pod's update setting.* but synap-update.timer is disabled" \
+  && units_line | grep -q "channel fast (from: pod)" \
+  && ok "units: the owner chose auto on but the timer is off: a finding naming the pod setting; the line names the channel's source" || bad "units pod on/timer off: rc=$rc $(units_line) $(jq -c .findings "$TMP/out")"
+echo enabled > "$TMP/sysd/unit-synap-update.timer"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json
+units_line | grep -q "automatic updates on, channel fast (from: pod); auto true from the pod's update setting" && ! finding units "automatic updates are on" \
+  && ok "units: timer on as the pod chose: the line says on and where it came from, no finding" || bad "units pod on/timer on: $(units_line) $(jq -c .findings "$TMP/out")"
+echo '{"auto": false, "channel": "stable"}' > "$DEPLOY/state/update-policy.json"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json
+units_line | grep -q "auto false from the operator's state/update-policy.json" && units_line | grep -q "channel stable (from: operator)" \
+  && ok "units: the operator's file wins and the line says so" || bad "units operator: $(units_line)"
+rm -rf "$DEPLOY/state/update-policy.json" "$DEPLOY/state/update-setting" "$TMP/units"
+
 exit $fail
