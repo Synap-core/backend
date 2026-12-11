@@ -21,13 +21,10 @@
  *   - `logEvent(userId, <type>, …)`: its second argument;
  *   - `createSynapEvent`, `emitMessageEvent`, `<event…>.append({ type })`,
  *     `.insert(events).values({ type })`: their `type`;
- *   - `oweEvent(tx, fact)` / `oweEvents(tx, [fact, …])` (THE durable door,
- *     durable-events plan E2): each fact's `${subjectType}.${action}.completed`.
- *     An owed fact is delivered through the fan-out, so it counts as a
- *     fan-out door. The door's own file (`OWED_EVENT_DOOR`) is exempt by
- *     name: its dispatcher appends and fans out the type of the row a door
- *     OWED, already resolved here at the owe site, and `oweEvent` calls
- *     `oweEvents` with a variable list.
+ *   - the DURABLE door, `oweEvent(tx, fact)` / `oweEvents(tx, [fact, …])`
+ *     (events `owed-events.ts`): each fact's
+ *     `${subjectType}.${action}.completed`. An owed fact is delivered through
+ *     the fan-out after commit, so it is a fan-out door (`oweEvent` below).
  * A value is resolved when it is a string literal, a ternary of literals, an
  * `UPPER_CASE` constant declared anywhere scanned (`const X = "…"`, or a
  * template of such constants: `focus_session.closed.completed` is built that
@@ -53,6 +50,11 @@
  *     function parameter, a local `const action = …`), each
  *     listed in the failure message when the count grows (55 today). The ceiling may
  *     only go down; a new door with a variable type should take a constant.
+ *   - the sites named in `EXEMPT_SITES`, by file AND enclosing function,
+ *     whose variable type is resolved at another door: the durable event
+ *     dispatcher (`emitOwedEvent`) appends the type of the row a door OWED,
+ *     and every owe site is read at the `oweEvent` door. A second variable
+ *     site in the same function still counts; a case below sees each one;
  *   - the `BaseRepository.emitCompleted` echo (`${config.subjectType}…`,
  *     plural subjects): KNOWN DEBT, not catalogued. Its `append(synapEvent)`
  *     is one of the unresolved `event.append` sites the ceiling counts, and
@@ -63,7 +65,10 @@
  *
  * Negative control: delete one entry from `event-types.ts` (e.g.
  * `FOCUS_SESSION_CLOSED`) and the catalogued case for that type goes red;
- * flip a fan-out entry to `reach: "log"` and the reach case goes red.
+ * flip a fan-out entry to `reach: "log"` and the reach case goes red; owe a
+ * fact of an uncatalogued verb (`advance-stage.ts`'s `action`) and its
+ * catalogued case goes red; give an owe site a variable `action` and the
+ * ceiling case goes red (`oweEvent: 0`).
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -94,19 +99,10 @@ const FAN_OUT_DOORS = new Set([
   // A payload BUILDER fanned out by `fanOutSideEffects(build(…))` (an outbox
   // fans out from a stored row: `events/inbound-delivery.ts`).
   "fanOutSideEffects",
-  // THE durable door (`events/owed-events.ts`): an owed fact is appended and
-  // fanned out by its dispatcher.
+  // The durable door (`oweEvent` / `oweEvents`): its row is delivered by
+  // `fanOutSideEffects` after commit (events `owed-events.ts`).
   "oweEvent",
 ]);
-
-/**
- * The durable door's own file: its dispatcher appends (and fans out) the type
- * of the row a door owed, a variable by construction, resolved at the owe
- * site instead; and `oweEvent` hands its one fact to `oweEvents` as a
- * variable list. Exempt BY NAME, as the BaseRepository echo is counted by
- * name: a case below goes red if the file stops holding those sites.
- */
-const OWED_EVENT_DOOR = "packages/events/src/owed-events.ts";
 
 /**
  * The types the automation matcher takes WITHOUT a workspace
@@ -136,7 +132,37 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   emitMessageEvent: 1,
   "event.append": 16,
   "insert(events)": 3,
+  // Every owe site names its subject and verb (a literal or a constant): the
+  // door's own delegation (`oweEvent` → `oweEvents`) is in `EXEMPT_SITES`.
+  oweEvent: 0,
 };
+
+/**
+ * Sites whose type is a variable here because it is resolved at ANOTHER door,
+ * named by file and enclosing function (never by file alone). Each must be
+ * seen exactly once (a case below): when one takes a constant, delete it.
+ */
+const EXEMPT_SITES: ReadonlyArray<{
+  door: string;
+  file: string;
+  fn: string;
+}> = [
+  // The durable event dispatcher appends the type of the row a door OWED;
+  // each owe site is read at the `oweEvent` door (durable-events plan E2).
+  {
+    door: "event.append",
+    file: "packages/events/src/owed-events.ts",
+    fn: "emitOwedEvent",
+  },
+  // The one-fact door hands its own argument to `oweEvents`.
+  {
+    door: "oweEvent",
+    file: "packages/events/src/owed-events.ts",
+    fn: "oweEvent",
+  },
+];
+type ExemptSite = (typeof EXEMPT_SITES)[number];
+const exemptKey = (e: ExemptSite) => `${e.door} ${e.file}#${e.fn}`;
 
 /** Rows of the proposal spine, not facts (`EVENT_PHASES` minus `completed`). */
 const GOVERNANCE_PHASES = new Set<string>(
@@ -185,6 +211,20 @@ function matchingClose(src: string, open: number): number {
     }
   }
   return src.length;
+}
+
+/**
+ * `[start, end)` of `function <name>(…) {…}`'s body in `src`, or null. (A
+ * return type holding `{` would end the signature early: none of the named
+ * functions has one.)
+ */
+function functionBody(src: string, name: string): [number, number] | null {
+  const m = new RegExp(`\\bfunction\\s+${name}\\s*\\(`).exec(src);
+  if (!m) return null;
+  const params = matchingClose(src, m.index + m[0].length - 1);
+  const open = src.indexOf("{", params);
+  if (open < 0) return null;
+  return [open, matchingClose(src, open)];
 }
 
 /** The top-level parts of a bracketed list `src[open..close)`, split at commas. */
@@ -318,8 +358,8 @@ interface Scan {
   workspaced: Map<string, { with: number; without: number }>;
   /** See `unresolvedActionSubjects` in `scan`. */
   unresolvedActionSubjects: Set<string>;
-  /** Door sites inside `OWED_EVENT_DOOR`, exempt by name: `door@file:line`. */
-  doorInternal: string[];
+  /** `exemptKey` → the unresolved sites it exempted. */
+  exempted: Map<string, string[]>;
 }
 
 function scan(): Scan {
@@ -339,7 +379,6 @@ function scan(): Scan {
    * subject is ever judged "emitted with no workspace anywhere".
    */
   const unresolvedActionSubjects = new Set<string>();
-  const doorInternal: string[] = [];
   /** Does the payload object pass a workspace (a key that is not a literal null)? */
   const noteWorkspace = (
     values: string[] | null,
@@ -356,8 +395,20 @@ function scan(): Scan {
     }
   };
 
-  const found = (door: string, values: string[] | null, where: string) => {
+  const exempted = new Map<string, string[]>();
+
+  const found = (
+    door: string,
+    values: string[] | null,
+    where: string,
+    exemption: ExemptSite | null = null
+  ) => {
     sites.set(door, (sites.get(door) ?? 0) + 1);
+    if ((!values || values.length === 0) && exemption) {
+      const key = exemptKey(exemption);
+      exempted.set(key, [...(exempted.get(key) ?? []), where]);
+      return;
+    }
     if (!values || values.length === 0) {
       if (!unresolved.has(door)) unresolved.set(door, []);
       unresolved.get(door)!.push(where);
@@ -379,6 +430,15 @@ function scan(): Scan {
     };
     const isDefinition = (i: number) =>
       /function\s*$|\.\s*$/.test(src.slice(Math.max(0, i - 30), i));
+    /** The `EXEMPT_SITES` entry naming the site at `i` of this door, if any. */
+    const exemptionAt = (door: string, i: number): ExemptSite | null => {
+      for (const e of EXEMPT_SITES) {
+        if (e.door !== door || e.file !== rel) continue;
+        const body = functionBody(src, e.fn);
+        if (body && i >= body[0] && i < body[1]) return e;
+      }
+      return null;
+    };
 
     const builderNames = [
       ...src.matchAll(
@@ -462,65 +522,14 @@ function scan(): Scan {
       }
     }
 
-    // THE durable door: `oweEvent(tx, { subjectType, action, … })` and
-    // `oweEvents(tx, [{ … }, …])`. Each fact resolves to
-    // `${subjectType}.${action}.completed`; a fact that is not an object
-    // literal (a variable, a spread) is an unresolved site.
-    for (const m of src.matchAll(/\b(oweEvents?)\(/g)) {
-      if (isDefinition(m.index!)) continue;
-      if (rel === OWED_EVENT_DOOR) {
-        doorInternal.push(`${m[1]}@${at(m.index!)}`);
-        continue;
-      }
-      const open = m.index! + m[1]!.length;
-      const close = matchingClose(src, open);
-      const args = topLevelParts(src, open, close);
-      // The fact (or the list) is the second argument: locate it in `src`.
-      let factsAt: number[] | null = null;
-      const second = args[1];
-      if (second !== undefined) {
-        const from = src.indexOf(second, open);
-        if (m[1] === "oweEvent" && second.startsWith("{")) factsAt = [from];
-        if (m[1] === "oweEvents" && second.startsWith("[")) {
-          const listClose = matchingClose(src, from);
-          const items = topLevelParts(src, from, listClose);
-          factsAt = items.every((i) => i.startsWith("{"))
-            ? items.map((i) => src.indexOf(i, from))
-            : null;
-        }
-      }
-      if (!factsAt || factsAt.length === 0) {
-        found("oweEvent", null, at(m.index!));
-        continue;
-      }
-      for (const objAt of factsAt) {
-        const keys = objectKeys(src, objAt);
-        const subjects = resolve(keys.get("subjectType"));
-        const actions = resolve(keys.get("action"));
-        if (subjects && !actions)
-          for (const sub of subjects) unresolvedActionSubjects.add(sub);
-        const values =
-          subjects && actions
-            ? subjects.flatMap((s2) =>
-                actions.map((a) => `${s2}.${a}.completed`)
-              )
-            : null;
-        found("oweEvent", values, at(m.index!));
-        noteWorkspace(values, keys);
-      }
-    }
-
     // `eventRepository.append({ type })`, `eventRepo.append(…)`, `this.eventRepo…`
     for (const m of src.matchAll(/\b[eE]vent\w*\.append\(/g)) {
-      if (rel === OWED_EVENT_DOOR) {
-        doorInternal.push(`event.append@${at(m.index!)}`);
-        continue;
-      }
       const obj = firstObject(m.index! + m[0].length - 1);
       found(
         "event.append",
         obj === null ? null : resolve(objectKeys(src, obj).get("type")),
-        at(m.index!)
+        at(m.index!),
+        exemptionAt("event.append", m.index!)
       );
     }
 
@@ -539,6 +548,39 @@ function scan(): Scan {
       const args = topLevelParts(src, open, matchingClose(src, open));
       found("logEvent", resolve(args[1]), at(m.index!));
     }
+
+    // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
+    // `oweEvents(tx, [{ … }, …])`, one site per fact. A fact that is not an
+    // object literal (a variable, a mapped array) is unresolved.
+    for (const m of src.matchAll(/\boweEvents?\(/g)) {
+      if (isDefinition(m.index!)) continue;
+      const open = m.index! + m[0].length - 1;
+      const arg = topLevelParts(src, open, matchingClose(src, open))[1];
+      const facts =
+        arg === undefined
+          ? [undefined]
+          : arg.startsWith("[")
+            ? topLevelParts(arg, 0, matchingClose(arg, 0))
+            : [arg];
+      for (const fact of facts) {
+        const keys = fact?.startsWith("{") ? objectKeys(fact, 0) : null;
+        const subjects = keys ? resolve(keys.get("subjectType")) : null;
+        const actions = keys ? resolve(keys.get("action")) : null;
+        if (subjects && !actions)
+          for (const sub of subjects) unresolvedActionSubjects.add(sub);
+        const values =
+          subjects && actions
+            ? subjects.flatMap((s) => actions.map((a) => `${s}.${a}.completed`))
+            : null;
+        found(
+          "oweEvent",
+          values,
+          at(m.index!),
+          exemptionAt("oweEvent", m.index!)
+        );
+        noteWorkspace(values, keys);
+      }
+    }
   });
 
   return {
@@ -547,7 +589,7 @@ function scan(): Scan {
     types,
     workspaced,
     unresolvedActionSubjects,
-    doorInternal,
+    exempted,
   };
 }
 
@@ -565,8 +607,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
     expect(result.sites.get("logEvent") ?? 0).toBeGreaterThan(30);
     expect(result.sites.get("event.append") ?? 0).toBeGreaterThan(15);
-    // The durable door: today the close, the answer and the stage move.
-    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(3);
+    // The durable door: 3 owe sites today (answer, stage, close) + its own
+    // delegation.
+    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(4);
     expect(required.length).toBeGreaterThan(100);
   });
 
@@ -598,10 +641,12 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // A member of a constants object (`WAIT_EVENT_TYPES.fired`) at an
     // `insert(events)` (the Wait door, one literal type per insert).
     expect(at("wait.fired")).toContain("insert(events)");
-    // The durable door (`oweEvent`): a literal pair (`advance-stage.ts`) and
-    // a pair of constants (`complete-session.ts`), each owing with a space.
+    // A literal pair at the durable door (`advance-stage.ts`)...
     expect(at("focus_session.stage_changed.completed")).toContain("oweEvent");
+    // ...and constants (`complete-session.ts`, `answer-slot.ts`).
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
+    expect(at("focus_session.slot_answered.completed")).toContain("oweEvent");
+    // ...each owed with its space (the matcher's reach is counted there too).
     expect(
       result.workspaced.get("focus_session.stage_changed.completed")?.with
     ).toBeGreaterThan(0);
@@ -706,26 +751,28 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     ).toBe(true);
   });
 
-  it("exempts the durable door's own file by name, and only its own sites", () => {
-    // `OWED_EVENT_DOOR`: the dispatcher's append (the owed row's type) and
-    // `oweEvent`'s inner `oweEvents` call. When the door moves or stops
-    // relaying, this goes red: update OWED_EVENT_DOOR or delete the exemption.
-    const internal = result.doorInternal.map((d) => d.split("@")[0]);
-    expect(internal).toContain("event.append");
-    expect(internal).toContain("oweEvents");
-    for (const d of result.doorInternal)
-      expect(d.split("@")[1]!.startsWith(`${OWED_EVENT_DOOR}:`)).toBe(true);
-    // ...and no owe site outside it is unresolved.
-    expect(result.unresolved.get("oweEvent") ?? []).toEqual([]);
-  });
+  it.each(EXEMPT_SITES.map((e) => [exemptKey(e)]))(
+    "exempts %s, its one named site and nothing else",
+    (key) => {
+      // None: its type took a constant, or the function moved; delete the
+      // entry. Two: the second is a variable type this entry must not hide.
+      expect(
+        result.exempted.get(key) ?? [],
+        `${key}: an EXEMPT_SITES entry names exactly one unresolved site. None: delete the entry. More: give the new site a literal or a constant.`
+      ).toHaveLength(1);
+    }
+  );
 
   it("unresolved call sites do not grow (ceiling per door)", () => {
+    // Soft: every door over its ceiling is reported, not only the first.
     for (const [door, list] of result.unresolved) {
       const ceiling = UNRESOLVED_CEILING[door] ?? 0;
-      expect(
-        list.length,
-        `${door}: ${list.length} call sites pass a type this scan cannot resolve (ceiling ${ceiling}). Use a literal or an UPPER_CASE constant at a new site, or catalogue its types and raise the ceiling with the reason. Sites:\n${list.join("\n")}`
-      ).toBeLessThanOrEqual(ceiling);
+      expect
+        .soft(
+          list.length,
+          `${door}: ${list.length} call sites pass a type this scan cannot resolve (ceiling ${ceiling}). Use a literal or an UPPER_CASE constant at a new site, or catalogue its types and raise the ceiling with the reason. Sites:\n${list.join("\n")}`
+        )
+        .toBeLessThanOrEqual(ceiling);
     }
   });
 });
