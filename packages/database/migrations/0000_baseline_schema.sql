@@ -3647,7 +3647,10 @@ CREATE TABLE IF NOT EXISTS "frame_read_log" (
   "at"           timestamp with time zone NOT NULL DEFAULT now(),
   -- 0473: the project lens and how many of its spaces the read ran in.
   "project_id"   uuid,
-  "spaces_read"  integer
+  "spaces_read"  integer,
+  -- 0513: the frame load the read belongs to, and its depth in that load.
+  "load_id"      text,
+  "depth"        smallint
 );
 CREATE INDEX IF NOT EXISTS "frame_read_log_surface_idx"
   ON "frame_read_log" ("surface_kind", "surface_key", "at");

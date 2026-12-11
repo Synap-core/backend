@@ -31,9 +31,18 @@
  *   automations a few of the space's own automations (not archived), floored
  *               like every automation read; a key whose grant does not read
  *               them whole is told so, never "none".
+ *   frameLoads  the frames logged in this space per LOAD (`frame_read_log`
+ *               rows of this space with a load id, a constant
+ *               {@link FRAME_LOAD_WINDOW_DAYS}-day bound): ONE grouped read,
+ *               (surface, load) then per surface the p90 calls and depth,
+ *               heaviest first, capped. The space's rows, whoever read: the
+ *               reader reads the space (the contract read refused it
+ *               otherwise); a key whose grant does not read the space's
+ *               events (the surface inspect's rule for the same log) is told
+ *               they are withheld, never "none".
  *
- * Playbooks, the contract and the ignores start together, then the properties
- * and the outputs together; one failing is a named `unavailable` check, never
+ * Playbooks, the contract, the ignores and the frame loads start together,
+ * then the properties and the outputs together; one failing is a named `unavailable` check, never
  * a silent empty list.
  */
 import {
@@ -44,6 +53,7 @@ import {
   entities,
   eq,
   focusSessions,
+  frameReadLog,
   getRequestGrant,
   inArray,
   isNull,
@@ -58,7 +68,11 @@ import {
   uuidFromTextSql,
   workspaces,
 } from "@synap/database";
-import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
+import {
+  CELL_BRIDGE_DEFAULT_READ_BUDGET,
+  playbookOutputKinds,
+} from "@synap-core/types/cell-bridge";
+import { rowsOf } from "../../utils/execute-rows.js";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import {
@@ -77,11 +91,13 @@ import {
 } from "./space-contract-sources.js";
 import {
   DEFAULT_SINCE_DAYS,
+  FRAME_LOAD_WINDOW_DAYS,
   OUTPUT_WINDOW_DAYS,
   OUTPUT_WINDOW_RUNS,
   assembleSpaceHealth,
   fitSpaceHealth,
   type HealthAutomationsRead,
+  type HealthFrameLoadsRead,
   type HealthOutputsRead,
   type HealthPlaybook,
   type HealthPlaybookOutputs,
@@ -96,6 +112,8 @@ const PROPERTY_READ_CAP = 10 * CONTRACT_LIST_CAP;
 const AUTOMATION_READ_CAP = 5;
 /** Rows of the grouped outputs read: one per playbook plus one per (playbook, kind). */
 const OUTPUT_ROW_CAP = 10 * PLAYBOOK_READ_CAP;
+/** Surfaces of the frame loads read, heaviest first. */
+const FRAME_SURFACE_READ_CAP = 200;
 
 const errorText = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
@@ -126,6 +144,8 @@ export interface SpaceHealthSources {
   /** What the declaring playbooks' closed runs in the window made. */
   outputs: (playbooks: HealthPlaybook[]) => Promise<HealthOutputsRead>;
   automations: () => Promise<HealthAutomationsRead>;
+  /** The frames logged in this space, per load (`surface-over-budget`). */
+  frameLoads: () => Promise<HealthFrameLoadsRead>;
 }
 
 export function spaceHealthSources(
@@ -309,6 +329,64 @@ export function spaceHealthSources(
       };
     },
 
+    frameLoads: async () => {
+      const budget = { ...CELL_BRIDGE_DEFAULT_READ_BUDGET };
+      if (!requestGrantReadsWhole(workspaceId, "event"))
+        return {
+          rows: [],
+          truncated: false,
+          withheld:
+            "this key's grant does not read this space's events, where its frame read log is read",
+          budget,
+        };
+      const since = new Date(Date.now() - FRAME_LOAD_WINDOW_DAYS * 86_400_000);
+      const result = await db.execute(drizzleSql`
+        with per_load as (
+          select
+            ${frameReadLog.surfaceKind} as surface_kind,
+            ${frameReadLog.surfaceKey} as surface_key,
+            count(*)::int as calls,
+            max(${frameReadLog.depth})::int as depth
+          from ${frameReadLog}
+          where ${frameReadLog.workspaceId} = ${workspaceId}
+            and ${frameReadLog.at} >= ${since.toISOString()}::timestamptz
+            and ${frameReadLog.loadId} is not null
+          group by ${frameReadLog.surfaceKind}, ${frameReadLog.surfaceKey}, ${frameReadLog.loadId}
+        )
+        select
+          surface_kind,
+          surface_key,
+          count(*)::int as loads,
+          percentile_disc(0.9) within group (order by calls) as p90_calls,
+          percentile_disc(0.9) within group (order by depth) as p90_depth
+        from per_load
+        group by surface_kind, surface_key
+        order by p90_calls desc, surface_kind, surface_key
+        limit ${FRAME_SURFACE_READ_CAP + 1}`);
+      const rows = rowsOf<{
+        surface_kind: string;
+        surface_key: string;
+        loads: number;
+        p90_calls: unknown;
+        p90_depth: unknown;
+      }>(result);
+      return {
+        rows: rows.slice(0, FRAME_SURFACE_READ_CAP).map((r) => ({
+          surfaceKind: r.surface_kind,
+          surfaceKey: r.surface_key,
+          loads: Number(r.loads),
+          p90Calls: Number(r.p90_calls),
+          p90Depth:
+            r.p90_depth === null || r.p90_depth === undefined
+              ? null
+              : Number(r.p90_depth),
+        })),
+        truncated: rows.length > FRAME_SURFACE_READ_CAP,
+        withheld: null,
+        budget,
+      };
+    },
+
     outputs: async (rows) => {
       const declaring = rows.filter((p) => p.outputKinds.length > 0);
       if (declaring.length === 0)
@@ -463,14 +541,14 @@ export async function readSpaceHealthFrom(
   // The contract throws only when the space is not there for the reader: that
   // is the caller's "not found", never a health report.
   const contractRead = src.contract();
-  const [contract, playbooksRead, ignores, automationsRead] = await Promise.all(
-    [
+  const [contract, playbooksRead, ignores, automationsRead, frameLoads] =
+    await Promise.all([
       contractRead,
       settle(src.playbooks),
       settle(src.ignores),
       settle(src.automations),
-    ]
-  );
+      settle(src.frameLoads),
+    ]);
   const kinds =
     contract.objects.status === "derived"
       ? contract.objects.value.map((k) => k.profileSlug)
@@ -494,6 +572,7 @@ export async function readSpaceHealthFrom(
       ignores,
       outputs,
       automations: automationsRead,
+      frameLoads,
       playbooksWithheld: src.playbooksWithheld ?? null,
     })
   );

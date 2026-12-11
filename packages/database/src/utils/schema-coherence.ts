@@ -806,6 +806,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "spaces_read",
     addedBy: "0473_frame_read_log_project.sql",
   },
+  // The door writes the frame load and the read's depth on every line; a
+  // missing column fails every frame read.
+  {
+    table: "frame_read_log",
+    column: "depth",
+    addedBy: "0513_frame_read_log_load_depth.sql",
+  },
   // The frame read door claims a draft id here before it answers a draft's
   // read; a missing table fails every draft read.
   {
