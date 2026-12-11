@@ -1296,8 +1296,12 @@ export const MAP_SELECTION_META_KEY = "mapSelection" as const;
 
 /**
  * What a map node is: a kind of the data map, a part of the engine (an
- * event from frame contract 25: `when:<key>`, `engineMapEventId`), or a
- * thing of the whole graph (`graph.skeleton`, its entity id).
+ * event from frame contract 25: `when:<key>`, `engineMapEventId`), a thing
+ * of the whole graph (`graph.skeleton`, its entity id), or ONE STEP of the
+ * engine object a flow frame draws (a process page, an automation page:
+ * founder, 9 Dec 2026). A step is named inside its object, which the host
+ * already knows (the page's own): a process's step by its stage `key`, an
+ * automation's by its flow node `id`.
  */
 export const MAP_SELECTION_TYPES = [
   "kind",
@@ -1306,12 +1310,17 @@ export const MAP_SELECTION_TYPES = [
   "automation",
   "tool",
   "entity",
+  "step",
 ] as const;
 export type MapSelectionType = (typeof MAP_SELECTION_TYPES)[number];
 
 export interface MapSelection {
   type: MapSelectionType;
-  /** A kind's slug, the engine part's id as `engine.map` names it, or a thing's id. */
+  /**
+   * A kind's slug, the engine part's id as `engine.map` names it, a thing's
+   * id, or a step's name inside the page's object (a stage `key`, a flow
+   * node `id`).
+   */
   id: string;
 }
 

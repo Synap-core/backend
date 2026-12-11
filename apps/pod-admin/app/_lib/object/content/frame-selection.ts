@@ -16,6 +16,12 @@
  * Anything else (another frame's message, an entity's open, a link) is not
  * the door's: the link door does what it always did.
  *
+ * An OBJECT page that shows one of its own steps beside its flow (a process,
+ * an automation: `opens: "pass"`) keeps every open an open: a step that runs
+ * another process opens that process, as before the page had a panel. The
+ * open drops the selected step first, so the page never holds its panel and
+ * an object opened beside it at once (one side per screen).
+ *
  * Pure of React and of `window` but for the context: tests drive
  * `handleFrameSelection` with fakes.
  */
@@ -30,6 +36,12 @@ import {
 export interface FrameSelectionDoor {
   /** The person selected `selection` on the map, or cleared it (null). */
   select: (selection: MapSelection | null) => void;
+  /**
+   * What an object's open from the frame does. Absent: a map page, where a
+   * process's open selects it. `"pass"`: an object page with a step panel,
+   * where an open stays the link door's and only clears the selection.
+   */
+  opens?: "pass";
 }
 
 const FrameSelectionContext = createContext<FrameSelectionDoor | null>(null);
@@ -61,6 +73,10 @@ export function handleFrameSelection(
     return true;
   }
   const open = parseFrameOpen(data);
+  if (open && door.opens === "pass") {
+    door.select(null);
+    return false;
+  }
   if (open && open.surface.objectKind === "playbook") {
     door.select({ type: "playbook", id: open.surface.objectId });
     return true;

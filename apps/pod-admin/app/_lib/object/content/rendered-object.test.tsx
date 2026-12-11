@@ -14,6 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   CELL_FRAME_SANDBOX,
   CELL_MODULE_FRAME_SANDBOX,
+  hostShowsMapSelection,
   proposedDocumentCreate,
 } from "@synap-core/types/cell-bridge";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
@@ -61,6 +62,7 @@ import {
   ModuleCell,
   RenderedObject,
   RendererNotice,
+  frameAnchorIdentity,
   type AttachedLookToDraw,
   type FallbackContext,
 } from "./rendered-object";
@@ -657,6 +659,25 @@ describe("ModuleCell — refused and not installed", () => {
     );
     expect(out).toContain("Synap’s renderers aren’t on this pod.");
     expect(out).toContain("DOOR");
+  });
+});
+
+describe("the page that shows the selected step asks its frame for it", () => {
+  const ANCHOR = { kind: "playbook" as const, id: "p-1" };
+
+  it("says so in the frame's filters, the host filter a map frame reads", () => {
+    expect(frameAnchorIdentity(ANCHOR, true)).toEqual({
+      anchor: ANCHOR,
+      filters: { selection: "host" },
+    });
+    expect(
+      hostShowsMapSelection(frameAnchorIdentity(ANCHOR, true).filters)
+    ).toBe(true);
+  });
+
+  it("any other page's frame carries no filter: it draws as it always did", () => {
+    expect(frameAnchorIdentity(ANCHOR)).toEqual({ anchor: ANCHOR });
+    expect(frameAnchorIdentity(null)).toEqual({});
   });
 });
 
