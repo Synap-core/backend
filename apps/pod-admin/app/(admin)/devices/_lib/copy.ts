@@ -56,7 +56,7 @@ export const en = {
   "list.showThem": "Show them",
   "list.loadFailed": "Couldn’t load computers.",
   "list.empty":
-    "A computer appears here the first time an agent connects from it. To add one, run this on that machine:",
+    "A computer appears here once it is connected. To add one, run this once on it: it connects it and sets it up to start its agents.",
   "list.moreAgents": "{n, plural, one {# more agent} other {# more agents}}",
   "model.runsAgents": "Runs {n, plural, one {# agent} other {# agents}}",
   "model.roster":
@@ -93,13 +93,45 @@ export const en = {
   "start.mark.notRunning": "Not running",
   "start.mark.notSetUp": "Not set up",
   "start.ready": "{computer} starts its agents when work is handed to them.",
-  "start.readyOff": "{computer} can start its agents. Turn this on to let it.",
   "start.notRunning":
     "{computer} can’t start agents right now. Check it on {computer}:",
-  "start.setUp":
-    "Let {computer} start its agents when work is handed to them, without a terminal open. Set it up on {computer}:",
-  "start.setUpOn":
-    "{computer} starts its agents once it is set up. Set it up on {computer}:",
+  "setup.title": "Set up this computer",
+  "setup.run": "Run this once on {computer}:",
+  "setup.ran": "Set up on {computer}",
+  "setup.allowLine":
+    "It starts them when work is handed to them, with no terminal open.",
+  "setup.allowed": "Allowed to start its agents",
+  "add.button": "Add agent",
+  "add.menu": "Add an agent to {computer}",
+  "add.loadFailed": "Couldn’t load the agents you can add.",
+  "add.none": "Every agent the pod has is already on {computer}.",
+  "add.more": "Get more agents",
+  "add.move": "Move {agent} here",
+  "add.moveWhy": "It is not on any computer yet: move it here from its page.",
+  "add.installsFirst": "Turn on “{setting}” first",
+  "add.installsWhy": "{computer} picks up a new agent through it.",
+  "add.waiting": "Waiting for {computer}…",
+  "add.waitingOffline":
+    "Waiting for {computer}: it isn’t answering, so nothing picks it up yet.",
+  "add.details": "Details",
+  "add.failed": "Couldn’t add it on {computer}",
+  "add.notAdded": "Not added",
+  "add.retry": "Try again",
+  "add.refusedTitle": "Couldn’t add {agent}",
+  "add.anAgent": "an agent",
+  "add.fix.installs": "Open its settings",
+  "add.fix.agents": "Open Agents",
+  "add.refused.notSignedIn": "Only a person signed in can add an agent.",
+  "add.refused.installsOff":
+    "{computer} doesn’t install from the pod yet. Turn on “{setting}” in its settings, then add it again.",
+  "add.refused.severalUsers":
+    "{computer} has several users. Add {agent} on {computer} itself, from the user it is for.",
+  "add.refused.noTemplate": "{agent} is no longer installed on the pod.",
+  "add.refused.alreadyHere": "{agent} is already on {computer}.",
+  "add.refused.otherTemplate":
+    "{agent} is already on {computer}, from another template.",
+  "add.refused.onNoComputer":
+    "You already have {agent}, not on any computer. Move it onto {computer} from its page instead.",
   "start.note.linux":
     "It stops when you log out. To keep it running on a server, run this once:",
   "start.note.noService":
@@ -140,6 +172,10 @@ export const en = {
     "Let {computer} install, update and remove the tools {who, select, you {you approve} named {{owner} approves} other {its owner approves}} for it.",
   "installs.keyMissing":
     "The switch is on, but {computer}’s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect {computer}.",
+  "installs.keyRefused":
+    "{computer}’s worker was refused at {at} with key …{hint}: that key does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:",
+  "installs.keyRefusedNoHint":
+    "{computer}’s worker was refused at {at} with a key that does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:",
   "whose.title": "Whose computer it is",
   "keys.title": "Keys on this computer",
   "keys.count": "{n, plural, one {# key} other {# keys}}",
@@ -221,7 +257,7 @@ export const fr: Catalog<typeof en> = {
   "list.showThem": "Les afficher",
   "list.loadFailed": "Impossible de charger les ordinateurs.",
   "list.empty":
-    "Un ordinateur apparaît ici dès qu’un agent s’y connecte pour la première fois. Pour en ajouter un, exécutez ceci sur cette machine :",
+    "Un ordinateur apparaît ici une fois connecté. Pour en ajouter un, exécutez ceci une fois dessus : cela le connecte et le configure pour démarrer ses agents.",
   "list.moreAgents":
     "{n, plural, one {# agent de plus} other {# agents de plus}}",
   "model.runsAgents":
@@ -261,14 +297,47 @@ export const fr: Catalog<typeof en> = {
   "start.mark.notSetUp": "Pas configuré",
   "start.ready":
     "{computer} démarre ses agents quand du travail leur est confié.",
-  "start.readyOff":
-    "{computer} peut démarrer ses agents. Activez ceci pour le laisser faire.",
   "start.notRunning":
     "{computer} ne peut pas démarrer d’agents pour le moment. Vérifiez sur {computer} :",
-  "start.setUp":
-    "Laissez {computer} démarrer ses agents quand du travail leur est confié, sans terminal ouvert. Configurez-le sur {computer} :",
-  "start.setUpOn":
-    "{computer} démarre ses agents une fois configuré. Configurez-le sur {computer} :",
+  "setup.title": "Configurer cet ordinateur",
+  "setup.run": "Exécutez ceci une fois sur {computer} :",
+  "setup.ran": "Configuré sur {computer}",
+  "setup.allowLine":
+    "Il les démarre quand du travail leur est confié, sans terminal ouvert.",
+  "setup.allowed": "Autorisé à démarrer ses agents",
+  "add.button": "Ajouter un agent",
+  "add.menu": "Ajouter un agent à {computer}",
+  "add.loadFailed": "Impossible de charger les agents à ajouter.",
+  "add.none": "Chaque agent du pod est déjà sur {computer}.",
+  "add.more": "Obtenir d’autres agents",
+  "add.move": "Déplacer {agent} ici",
+  "add.moveWhy":
+    "Il n’est encore sur aucun ordinateur : déplacez-le ici depuis sa page.",
+  "add.installsFirst": "Activez d’abord « {setting} »",
+  "add.installsWhy": "{computer} reçoit un nouvel agent par là.",
+  "add.waiting": "En attente de {computer}…",
+  "add.waitingOffline":
+    "En attente de {computer} : il ne répond pas, donc rien ne le prend en charge pour l’instant.",
+  "add.details": "Détails",
+  "add.failed": "Impossible de l’ajouter sur {computer}",
+  "add.notAdded": "Pas ajouté",
+  "add.retry": "Réessayer",
+  "add.refusedTitle": "Impossible d’ajouter {agent}",
+  "add.anAgent": "un agent",
+  "add.fix.installs": "Ouvrir ses réglages",
+  "add.fix.agents": "Ouvrir Agents",
+  "add.refused.notSignedIn":
+    "Seule une personne connectée peut ajouter un agent.",
+  "add.refused.installsOff":
+    "{computer} n’installe pas encore depuis le pod. Activez « {setting} » dans ses réglages, puis ajoutez-le de nouveau.",
+  "add.refused.severalUsers":
+    "{computer} a plusieurs utilisateurs. Ajoutez {agent} sur {computer} même, depuis l’utilisateur concerné.",
+  "add.refused.noTemplate": "{agent} n’est plus installé sur le pod.",
+  "add.refused.alreadyHere": "{agent} est déjà sur {computer}.",
+  "add.refused.otherTemplate":
+    "{agent} est déjà sur {computer}, depuis un autre modèle.",
+  "add.refused.onNoComputer":
+    "Vous avez déjà {agent}, sur aucun ordinateur. Déplacez-le sur {computer} depuis sa page.",
   "start.note.linux":
     "Il s’arrête quand vous vous déconnectez. Pour qu’il continue sur un serveur, exécutez ceci une fois :",
   "start.note.noService":
@@ -309,6 +378,10 @@ export const fr: Catalog<typeof en> = {
     "Laissez {computer} installer, mettre à jour et retirer les outils {who, select, you {que vous approuvez} named {que {owner} approuve} other {que son propriétaire approuve}} pour lui.",
   "installs.keyMissing":
     "L’interrupteur est activé, mais la clé de {computer} n’a pas encore la permission d’installer : ses installations attendent. Réparer lui redonne la permission ; si elles attendent encore, reconnectez {computer}.",
+  "installs.keyRefused":
+    "Le service de {computer} a été refusé le {at} avec la clé …{hint} : cette clé n’a pas la permission d’installer. Réparer donne la permission aux clés de l’ordinateur ; s’il est encore refusé, reconnectez-le avec cette commande :",
+  "installs.keyRefusedNoHint":
+    "Le service de {computer} a été refusé le {at} avec une clé qui n’a pas la permission d’installer. Réparer donne la permission aux clés de l’ordinateur ; s’il est encore refusé, reconnectez-le avec cette commande :",
   "whose.title": "À qui est cet ordinateur",
   "keys.title": "Clés sur cet ordinateur",
   "keys.count": "{n, plural, one {# clé} other {# clés}}",

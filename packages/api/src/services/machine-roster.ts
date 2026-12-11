@@ -40,8 +40,10 @@ import {
   apiKeys,
   devices,
   grants,
+  hostJobs,
   users,
   type AgentMetadata,
+  type HostJobStatus,
 } from "@synap/database/schema";
 import {
   MACHINE_AGENT_TYPE,
@@ -119,6 +121,20 @@ export interface HostedAgentView {
   displayName: string;
   lastSeenAt: Date | null;
   key: MachineKeyView | null;
+  /**
+   * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
+   * job's status, when it was queued, the template it adds and, when it
+   * failed, what the computer said (its words, a detail); null = it
+   * was never added there. An open one (queued, leased, running) means the
+   * computer has not made it yet. Optional on the type so a reader built
+   * against an older pod (or a sample world) need not set it.
+   */
+  lastAdd?: {
+    status: HostJobStatus;
+    queuedAt: Date;
+    templateSlug: string | null;
+    error: string | null;
+  } | null;
 }
 
 export interface MachineView {
@@ -165,6 +181,14 @@ export interface MachineView {
   hostRunnerKey: boolean;
   /** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
   hostRunnerSeenAt: Date | null;
+  /**
+   * When its worker was last refused at the host-job door because the key it
+   * sent lacks `host.runner` (`hostRunnerRefused`); null = never. Newer than
+   * `hostRunnerSeenAt`: its installs wait on that key (`KEY_REFUSED`).
+   */
+  hostRunnerRefusedAt: Date | null;
+  /** The last 4 characters of that refused key's id; null when unknown. */
+  hostRunnerRefusedKeyHint: string | null;
   /** Whose computer it is (0388). Null only on a row written before it. */
   belongsTo: ComputerBelongsTo | null;
   agents: HostedAgentView[];
@@ -281,6 +305,33 @@ export function hostRunnerSeenAt(agentMetadata: unknown): Date | null {
   if (typeof seen !== "string") return null;
   const d = new Date(seen);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * The computer's last call refused at the host-job door for its key's scope,
+ * as `noteHostRunnerRefused` notes it (`agentMetadata.hostRunner.refused`):
+ * when, and the last 4 characters of the refused key's id (a hint the person
+ * matches against the key list; the whole id is never needed). Null when it
+ * was never refused, or since a lease that worked.
+ */
+export function hostRunnerRefused(
+  agentMetadata: unknown
+): { at: Date; keyHint: string | null } | null {
+  const refused = (
+    (agentMetadata ?? {}) as {
+      hostRunner?: {
+        refused?: { at?: unknown; apiKeyId?: unknown } | null;
+      } | null;
+    }
+  ).hostRunner?.refused;
+  if (typeof refused?.at !== "string") return null;
+  const at = new Date(refused.at);
+  if (Number.isNaN(at.getTime())) return null;
+  const keyId = refused.apiKeyId;
+  return {
+    at,
+    keyHint: typeof keyId === "string" && keyId ? keyId.slice(-4) : null,
+  };
 }
 
 const keyView = (k: KeyRow | null, now: number): MachineKeyView | null =>
@@ -420,7 +471,50 @@ async function loadMachineViews(
     .from(users)
     .where(inArray(users.hostUserId, machineIds));
 
-  const principalIds = [...machineIds, ...hosted.map((a) => a.id)];
+  const hostedIds = hosted.map((a) => a.id);
+  // Each hosted agent's newest add from pod admin (`agent_add`): one read,
+  // bounded by these agents.
+  const adds = hostedIds.length
+    ? await db
+        .selectDistinctOn([drizzleSql`${hostJobs.spec} ->> 'agentUserId'`], {
+          agentUserId: drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
+          status: hostJobs.status,
+          queuedAt: hostJobs.queuedAt,
+          templateSlug: drizzleSql<
+            string | null
+          >`${hostJobs.spec} ->> 'templateSlug'`,
+          error: hostJobs.error,
+        })
+        .from(hostJobs)
+        .where(
+          and(
+            // The computers' own jobs first: the queue index's lead column.
+            inArray(hostJobs.machineUserId, machineIds),
+            eq(hostJobs.kind, "agent_add"),
+            inArray(
+              drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
+              hostedIds
+            )
+          )
+        )
+        .orderBy(
+          drizzleSql`${hostJobs.spec} ->> 'agentUserId'`,
+          desc(hostJobs.queuedAt)
+        )
+    : [];
+  const lastAddOf = new Map(
+    adds.map((r) => [
+      r.agentUserId,
+      {
+        status: r.status,
+        queuedAt: r.queuedAt,
+        templateSlug: r.templateSlug,
+        error: r.error,
+      },
+    ])
+  );
+
+  const principalIds = [...machineIds, ...hostedIds];
   const keys: KeyRow[] = await db
     .select({
       id: apiKeys.id,
@@ -457,6 +551,7 @@ async function loadMachineViews(
       const name = machineName({ name: m.name, agentMetadata: m.meta });
       const own = keysOf(m.id);
       const key = pickKey(own, now);
+      const refused = hostRunnerRefused(m.meta);
       const labels = key
         ? grantRows
             .filter((g) => g.apiKeyId === key.id && g.label)
@@ -490,6 +585,8 @@ async function loadMachineViews(
         hostsServices: meta.hostsServices === true,
         hostRunnerKey: liveKeyCarriesHostRunner(own, now),
         hostRunnerSeenAt: hostRunnerSeenAt(m.meta),
+        hostRunnerRefusedAt: refused?.at ?? null,
+        hostRunnerRefusedKeyHint: refused?.keyHint ?? null,
         belongsTo: m.belongsTo ?? null,
         agents: hosted
           .filter((a) => a.hostUserId === m.id)
@@ -507,6 +604,7 @@ async function loadMachineViews(
               }),
               lastSeenAt: newest(agentKeys.map((k) => k.lastUsedAt)),
               key: keyView(pickKey(agentKeys, now), now),
+              lastAdd: lastAddOf.get(a.id) ?? null,
             };
           })
           .sort((a, b) => a.displayName.localeCompare(b.displayName)),

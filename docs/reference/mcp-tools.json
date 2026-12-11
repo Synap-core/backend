@@ -7041,6 +7041,13 @@
           "description": "Who runs it (shapes: load_skill system/synap/processes)."
         },
         { "name": "requires", "type": "array<string>", "required": false },
+        {
+          "name": "work",
+          "type": "enum",
+          "required": false,
+          "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder.",
+          "enum": ["code", "work-folder"]
+        },
         { "name": "tools", "type": "array<string>", "required": false },
         {
           "name": "triggers",
@@ -7550,6 +7557,11 @@
             "description": "Who runs it (shapes: load_skill system/synap/processes)."
           },
           "requires": { "type": "array", "items": { "type": "string" } },
+          "work": {
+            "type": "string",
+            "enum": ["code", "work-folder"],
+            "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+          },
           "tools": { "type": "array", "items": { "type": "string" } },
           "triggers": {
             "type": "array",
@@ -7643,6 +7655,13 @@
           "description": "Who runs it (shapes: load_skill system/synap/processes)."
         },
         { "name": "requires", "type": "array<string>", "required": false },
+        {
+          "name": "work",
+          "type": "enum",
+          "required": false,
+          "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder.",
+          "enum": ["code", "work-folder"]
+        },
         { "name": "tools", "type": "array<string>", "required": false },
         {
           "name": "triggers",
@@ -8022,6 +8041,11 @@
             "description": "Who runs it (shapes: load_skill system/synap/processes)."
           },
           "requires": { "type": "array", "items": { "type": "string" } },
+          "work": {
+            "type": "string",
+            "enum": ["code", "work-folder"],
+            "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+          },
           "tools": { "type": "array", "items": { "type": "string" } },
           "triggers": {
             "type": "array",
@@ -13771,7 +13795,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What is installed on the person's computers: one row per capability on a computer (a `tool` such as media-transcribe, or a `service`). Each row: the computer, the capability key, its kind, its `status` (planned, installing, installed, updating, removing, failed), what was asked (`desiredState`, `desiredVersion`, `approvedAt`), what the computer observed (`observedVersion`, `observedOs`, `observedArch`, `verifiedAt`) and `health`, derived at read: ok, degraded (a service reported unhealthy), drifted (not the approved version), stale (a check is due), unknown (not checked yet, or the computer has not reported: offline, not broken) or failed. A planned row that has not started says why in `waiting` (`reason` INSTALLS_OFF, INSTALLS_KEY_MISSING, PREREQUISITE, NOT_QUEUED, RUNNER_NEVER_SEEN, RUNNER_QUIET or QUEUED, and a `text` to tell the person). Filter with `computerId` or `capabilityKey`. `installationId` reads ONE row with its approved snapshot (`manifest`, `digests`), the pod's `current` definition and `drift` (same: an update is a repair; changed: an update asks again). Read-only; to install, update, check or remove, ask with synap_request_installation.",
+      "description": "What is installed on the person's computers: one row per capability on a computer (a `tool` such as media-transcribe, or a `service`). Each row: the computer, the capability key, its kind, its `status` (planned, installing, installed, updating, removing, failed), what was asked (`desiredState`, `desiredVersion`, `approvedAt`), what the computer observed (`observedVersion`, `observedOs`, `observedArch`, `verifiedAt`) and `health`, derived at read: ok, degraded (a service reported unhealthy), drifted (not the approved version), stale (a check is due), unknown (not checked yet, or the computer has not reported: offline, not broken) or failed. A planned row that has not started says why in `waiting` (`reason` INSTALLS_OFF, INSTALLS_KEY_MISSING, KEY_REFUSED, PREREQUISITE, NOT_QUEUED, RUNNER_NEVER_SEEN, RUNNER_QUIET or QUEUED, and a `text` to tell the person). Filter with `computerId` or `capabilityKey`. `installationId` reads ONE row with its approved snapshot (`manifest`, `digests`), the pod's `current` definition and `drift` (same: an update is a repair; changed: an update asks again). Read-only; to install, update, check or remove, ask with synap_request_installation.",
       "parameters": [
         {
           "name": "computerId",

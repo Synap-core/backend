@@ -48,6 +48,7 @@ import {
   lifecycleTransitionOutbox,
   playbookRuns,
   proposals,
+  waits,
 } from "@synap/database/schema";
 import { db, setRunStatus } from "@synap/database";
 import {
@@ -168,6 +169,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     playbookRuns,
     proposals,
   ]) {

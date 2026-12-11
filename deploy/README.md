@@ -123,8 +123,7 @@ after the merge; the nightly publishes the newest such commit if none did, and
 release applies that release instead of building (pull first,
 `SYNAP_SOURCE_PULL_FIRST=0` to always build); without one it says so and
 builds, each image bounded by `SYNAP_BUILD_TIMEOUT_SEC` (default 2400) and by
-disk: the build is stopped when less than `SYNAP_BUILD_MIN_FREE_MB` (default
-3072) stays free where the pod writes, so a build never fills the disk the
+disk: the build is stopped when less than `SYNAP_BUILD_MIN_FREE_MB` (default 3072) stays free where the pod writes, so a build never fills the disk the
 database and search live on.
 
 A build is refused, before anything is built or changed, when the host cannot

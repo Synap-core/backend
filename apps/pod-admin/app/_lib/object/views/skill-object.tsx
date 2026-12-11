@@ -131,23 +131,21 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const spaceName = (wsId: string) =>
     (spaces.data ?? []).find((s) => s.id === wsId)?.name;
   const turnOn = resolveActionLabel("turn_on");
-  const appExit = openIn({ kind: "objectInApp", objectKind: "skill", id });
 
-  const primaryAction = skill.approved ? undefined : row.turnOn === "here" ? (
-    <Button
-      size="sm"
-      color="primary"
-      radius="md"
-      onPress={() => {
-        setRefusal(null);
-        setConfirming(true);
-      }}
-    >
-      {t("skill.readAndTurnOn")}
-    </Button>
-  ) : (
-    <ExitLink exit={appExit} label={t("skill.turnOnInApp")} />
-  );
+  const primaryAction =
+    !skill.approved && row.turnOn === "here" ? (
+      <Button
+        size="sm"
+        color="primary"
+        radius="md"
+        onPress={() => {
+          setRefusal(null);
+          setConfirming(true);
+        }}
+      >
+        {t("skill.readAndTurnOn")}
+      </Button>
+    ) : undefined;
 
   const body = skill.body?.trim();
   const instructionsSection = instruction && (
@@ -185,9 +183,6 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           status: approvedStatus(skill),
           breadcrumb: frame.breadcrumb?.(skill.name),
           primaryAction,
-          secondaryActions: skill.approved ? (
-            <ExitLink exit={appExit} label={t("openInApp")} />
-          ) : undefined,
         },
         facts: [
           { label: t("fact.space"), value: toolWhere(row, spaceName) },

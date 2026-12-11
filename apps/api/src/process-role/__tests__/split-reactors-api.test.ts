@@ -50,6 +50,7 @@ vi.mock("../../status/heal-events.js", async (importOriginal) => ({
 
 import { HOLD_RESUME_QUEUE } from "@synap/jobs/workers/hold-resume.js";
 import { REACTIONS_QUEUE } from "@synap/jobs/workers/reactions.js";
+import { WAITS_QUEUE } from "@synap/jobs/workers/waits-wake.js";
 import {
   JOBS_REACTORS,
   bootListening,
@@ -81,7 +82,7 @@ describe("SYNAP_PROCESS_ROLE=api", () => {
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 
-  it("an entity moved in this process sends its hold-resume and reactions jobs", async () => {
+  it("an entity moved in this process sends its hold-resume, reactions and waits jobs", async () => {
     fake.send.mockClear();
     const result = await moveEntityInThisProcess();
     expect(result.delivered).toEqual(
@@ -91,5 +92,7 @@ describe("SYNAP_PROCESS_ROLE=api", () => {
     const queues = fake.send.mock.calls.map((c) => c[0]);
     expect(queues).toContain(HOLD_RESUME_QUEUE);
     expect(queues).toContain(REACTIONS_QUEUE);
+    // Its fact keys, for the Waits that wait on it (Waits plan W2).
+    expect(queues).toContain(WAITS_QUEUE);
   });
 });

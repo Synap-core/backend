@@ -8,11 +8,11 @@ mutates a Synap pod.
 Every governed mutation (`entities.create`, `entities.update`, `relations.create`, …)
 has one of three outcomes, decided **by the pod**, not by your app:
 
-| Outcome | How it arrives | What your code should do |
-|---|---|---|
-| applied | resolves with the procedure's own status (`"created"`, `"updated"`, …) | proceed |
+| Outcome  | How it arrives                                                                                                           | What your code should do                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| applied  | resolves with the procedure's own status (`"created"`, `"updated"`, …)                                                   | proceed                                                        |
 | proposed | resolves with `status: "proposed"`, `proposalId`, `reviewUrl`, `message` — queued for the pod owner's review (like a PR) | **surface the review — do NOT treat as failure, do NOT retry** |
-| denied | **rejects** with a tRPC `FORBIDDEN` error whose message is the reason | show why; do not retry blindly |
+| denied   | **rejects** with a tRPC `FORBIDDEN` error whose message is the reason                                                    | show why; do not retry blindly                                 |
 
 ## Why it matters for your code
 

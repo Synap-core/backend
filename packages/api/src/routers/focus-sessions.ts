@@ -10,6 +10,7 @@ import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
+import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import {
   and,
   assertGrantScoped,
@@ -1868,8 +1869,15 @@ export const focusSessionsRouter = router({
           reason: "When an agent last acted here could not be read.",
         };
       }
+      // How the session is worked (code | work-folder): what its playbook
+      // DECLARES (decision 6b4012f0), the ONE read the hand-off and a
+      // computer's worker use too (`work-fit.ts`).
+      const { readSessionWork } =
+        await import("../services/agent-dispatch/work-fit.js");
+      const work = await readSessionWork(row.id);
       return withParentSessionId({
         ...staffed,
+        work,
         liveness,
         // `owner` | `member` — a member reads, never writes (decision C).
         viewerRole: withViewerRole(row, requireUserId(ctx.userId)).viewerRole,
@@ -2382,6 +2390,37 @@ export const focusSessionsRouter = router({
             removed: detached.removed,
           }
         : { agentIds: result.agentIds, added: result.added, removed: false };
+    }),
+
+  /**
+   * Take ONE agent off a session you own, through the ONE detach door
+   * (`detachSessionAgent`), the others left as they are: what undoes a
+   * hand-over that replaced no one (pod admin's "Hand it to an agent").
+   * Idempotent: an agent not on it changes nothing (`removed: false`). A
+   * person's act, signed in: an agent taking another off a session asks its
+   * own door (`focus_session/remove_agent`, `gateAgentRemoval`).
+   */
+  detachAgent: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), agentId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Taking an agent off a session here is a person's act, signed in. An agent asks through synap_update_session removeAgentId."
+      );
+      const userId = requireUserId(ctx.userId);
+      const { detachSessionAgent } =
+        await import("../services/focus-sessions/attach-session-agent.js");
+      const detached = await detachSessionAgent({
+        sessionId: input.id,
+        agentId: input.agentId,
+        userId,
+      });
+      if (detached.status === "not_found")
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.id} not found`,
+        });
+      return { agentIds: detached.agentIds, removed: detached.removed };
     }),
 
   /**

@@ -34,8 +34,6 @@ import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { formatRelative } from "@synap-core/types/value-format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
-import { openIn } from "../../../../lib/open-in";
-import { ExitLink } from "../../../../lib/exit-link";
 import { OverviewTab } from "./_lib/overview-tab";
 import { MembersTab } from "./_lib/members-tab";
 import { ApiKeysTab } from "./_lib/api-keys-tab";
@@ -92,23 +90,6 @@ type Workspace = {
   updatedAt: Date | string;
   archivedAt?: Date | string | null;
 };
-
-/* The workspace's contents live in the desktop app. `ExitLink` carries the
-   download fallback, because a `synap://` that does not resolve fails in
-   total silence. */
-function DesktopExit({ workspaceId }: { workspaceId: string }) {
-  const t = useT(SPACE_MAP_CATALOGS);
-  return (
-    <ExitLink
-      exit={openIn({
-        kind: "object",
-        objectKind: "workspace",
-        id: workspaceId,
-      })}
-      label={t("space.openInApp")}
-    />
-  );
-}
 
 // ─── Helpers (same as list page) ──────────────────────────────────────
 
@@ -235,7 +216,6 @@ function WorkspaceDetailInner() {
                 workspaceId={ws.id}
                 name={ws.name}
                 layer={layer}
-                door={<DesktopExit workspaceId={ws.id} />}
               />
             </section>
           </div>
@@ -337,10 +317,6 @@ function WorkspaceDetailInner() {
                 when: formatRelative(ws.updatedAt, Date.now(), { locale }),
               })}
             </span>
-            {/* This page owns the space's admin surfaces; its CONTENTS
-                live in the app. That is a `synap://` link, which does
-                nothing at all when the app is not installed — so the download
-                fallback sits right beside it. */}
             {filterOn && (
               <ProjectFilterMenu
                 read={projects}
@@ -351,7 +327,6 @@ function WorkspaceDetailInner() {
             {homeIsSet && (
               <ChangeHomeButton scope={homeScope} control={homeControl} />
             )}
-            <DesktopExit workspaceId={ws.id} />
           </div>
         ) : null}
       </header>

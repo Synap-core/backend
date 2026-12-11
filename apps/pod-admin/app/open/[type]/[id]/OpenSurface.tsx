@@ -69,8 +69,8 @@ interface SurfaceProps {
 }
 
 /**
- * The role is provided too, so every exit on the page offers a phone only the
- * console pages this viewer may open (`usePlacedExit`).
+ * The role is provided too, so every door on the page offers only the
+ * console pages this viewer may open.
  */
 export function OpenSurface({
   podHost,

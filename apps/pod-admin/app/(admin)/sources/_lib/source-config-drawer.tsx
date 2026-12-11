@@ -11,13 +11,12 @@ import { Button } from "@heroui/react";
 import { AlertTriangle, CheckCircle2, Plug } from "lucide-react";
 import { useEffect, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { openIn } from "../../../../lib/open-in";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { DetailDrawer } from "../../components/detail-drawer";
-import { HandoffCard } from "../../components/handoff-card";
+import { StopNote } from "../../components/stop-note";
 import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
 import { SOURCE_CATALOGS } from "./copy";
@@ -148,13 +147,7 @@ export function SourceConfigDrawer({
             </div>
           </SectionCard>
 
-          <HandoffCard
-            icon={Plug}
-            title={t("edit.title")}
-            body={t("edit.body")}
-            exit={openIn({ kind: "settings", section: "connectors" })}
-            cta={t("edit.cta")}
-          />
+          <StopNote icon={Plug} title={t("edit.title")} body={t("edit.body")} />
         </div>
       ) : null}
     </DetailDrawer>

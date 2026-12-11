@@ -111,6 +111,7 @@ import {
   userResourceState,
   views,
   waits,
+  eventOutbox,
   widgetDefinitions,
 } from "@synap/database/schema";
 import { and, eq, exists, sql, type SQL } from "drizzle-orm";
@@ -363,6 +364,10 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   // reads it (space-restricted: the Waits of the granted spaces). Its own id is
   // not an event's, so an id-restricted grant reads none. Owner floor: registry.ts.
   [waits, spec("event", { workspaceId: waits.workspaceId })],
+  // An owed event (0502): the fact before (and after) its events row, whose
+  // id it shares, so a grant on EVENTS reads it, an id-restricted one the
+  // same facts. Owner floor: registry.ts.
+  [eventOutbox, spec("event", eventOutbox)],
   [automations, spec("automation", automations)],
   [automationRuns, spec("automation", automationRuns)],
   [playbooks, spec("playbook", playbooks)],

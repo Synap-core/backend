@@ -89,6 +89,7 @@ export * from "./utils/session-started-by.js";
 export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
+export * from "./utils/runner-live.js";
 export * from "./utils/stage-run-waiting.js";
 export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
@@ -496,11 +497,21 @@ export {
   claimTransitionOutbox,
   settleTransitionOutbox,
   listDueTransitions,
-  TRANSITION_OUTBOX_LEASE_SECONDS,
-  TRANSITION_OUTBOX_MAX_BACKOFF_SECONDS,
-  TRANSITION_OUTBOX_SWEEP_GRACE_SECONDS,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
+export {
+  EVENT_OUTBOX_MAX_ATTEMPTS,
+  insertEventOutbox,
+  claimOwedEvent,
+  settleOwedEvent,
+  listDueOwedEvents,
+  orderOwedEvents,
+  pruneOwedEvents,
+  countParkedEvents,
+  owedEventLogged,
+  type EventOutboxInsert,
+  type OwedEventRow,
+} from "./services/event-outbox.js";
 export {
   recordInboundDelivery,
   claimInboundDelivery,
@@ -600,6 +611,17 @@ export {
   type SettleWaitResult,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
+// A hold's condition is a Wait (Waits plan W2): bound by every pause door
+// (in-package); what @synap/jobs' evaluator and backfill read.
+export {
+  HOLD_RESUME_SAFETY_LAPSE_DAYS,
+  HOLD_WAIT_ORIGIN,
+  backfillHoldWaits,
+  currentHoldOf,
+  holdStillWaits,
+  isCheckGateHold,
+  lockHeldSubject,
+} from "./services/waits/hold-waits.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

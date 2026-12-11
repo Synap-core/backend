@@ -57,11 +57,19 @@ export interface FrameReadLens {
 export type FrameSurface =
   | { kind: "cell"; typeKey: string }
   | { kind: "document"; id: string }
-  | { kind: "cell-version"; cellId: string; version: number };
+  | { kind: "cell-version"; cellId: string; version: number }
+  /**
+   * A local pack's cell (`local-pack/`): code from the person's own
+   * computer that the pod never stored, read as THEIR unsaved draft (the
+   * door's preview surface: it reads with their access, in the host's lens,
+   * logged as a preview). One draft id per tab (a uuid the door claims for
+   * them on first read).
+   */
+  | { kind: "draft"; draftId: string };
 
 /**
  * A surface by value, as ONE string (`cell:<typeKey>`, `document:<id>`,
- * `cell-version:<cellId>@<version>`): what a frame keys its bridge on (a
+ * `cell-version:<cellId>@<version>`, `draft:<draftId>`): what a frame keys its bridge on (a
  * caller's new but equal object keeps it) and marks itself with. Both frames
  * (page and module) key on it; {@link frameSurfaceOfKey} reads it back.
  */
@@ -73,6 +81,8 @@ export function frameSurfaceKey(surface: FrameSurface): string {
       return `document:${surface.id}`;
     case "cell-version":
       return `cell-version:${surface.cellId}@${surface.version}`;
+    case "draft":
+      return `draft:${surface.draftId}`;
   }
 }
 
@@ -84,6 +94,7 @@ export function frameSurfaceOfKey(key: string): FrameSurface | null {
   if (colon <= 0 || rest === "") return null;
   if (kind === "cell") return { kind: "cell", typeKey: rest };
   if (kind === "document") return { kind: "document", id: rest };
+  if (kind === "draft") return { kind: "draft", draftId: rest };
   if (kind !== "cell-version") return null;
   const at = rest.lastIndexOf("@");
   const version = Number(rest.slice(at + 1));
@@ -169,7 +180,7 @@ export function readThroughFrameDoor(
     params,
     // A cell reads in the host's lens; a page and a cell version read in
     // their own space.
-    ...(surface.kind === "cell"
+    ...(surface.kind === "cell" || surface.kind === "draft"
       ? {
           workspaceId: lens.workspaceId,
           ...(lens.projectId ? { projectId: lens.projectId } : {}),

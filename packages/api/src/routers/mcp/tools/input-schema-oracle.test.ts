@@ -55,6 +55,9 @@ const ASK_URGENCY_NOW =
 const WORK_FIT =
   "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
 
+const DECLARED_WORK =
+  "a playbook declares its work type (`work`, code or work-folder; decision 6b4012f0, migration 0501), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -98,6 +101,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
+  "synap_create_playbook.properties.work": DECLARED_WORK,
+  "synap_update_playbook.properties.work": DECLARED_WORK,
   // backend#1484 (main, after this fixture was frozen): update's criteria
   // replace the WHOLE stored list, the playbook's criteria and the session's
   // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.

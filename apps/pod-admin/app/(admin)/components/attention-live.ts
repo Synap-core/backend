@@ -19,10 +19,11 @@
  *     space goes to that space's room, which this socket never joins: the
  *     poll, or the page's own act, carries those).
  * Each, and every reconnect (what happened while the socket was down), asks
- * ONE refresh of the three reads, throttled to at most one a second (leading
- * and trailing: the first push refreshes at once, a burst folds into one
- * trailing refresh, the last state is never dropped). The shape is the
- * browser's (`useProposalStream.ts`, `attentionCache.ts`).
+ * ONE refresh of the three reads through THE coalesced refresh
+ * (`@synap-core/types/live`): at most one a second, leading and trailing (the
+ * first push refreshes at once, a burst folds into one trailing refresh, the
+ * last state is never dropped), and never while one of the three reads is in
+ * flight (`busy`: an invalidation would cancel and restart it).
  *
  * A socket that cannot connect is not an error on any page: the reads keep
  * their own state and the poll carries them. A refused handshake (no ticket,
@@ -40,11 +41,16 @@
  * a pod that keeps closing it is never asked in a loop.
  */
 
+import {
+  LIVE_REFRESH_WINDOW_MS,
+  createCoalescedRefresh,
+} from "@synap-core/types/live";
+
 /** The fallback poll of every needs-you read (was 60 s before 9e1e17fb). */
 export const NEEDS_YOU_POLL_MS = 300_000;
 
 /** The fastest a burst of pushes may refresh the reads. */
-export const ATTENTION_REFRESH_WINDOW_MS = 1_000;
+export const ATTENTION_REFRESH_WINDOW_MS = LIVE_REFRESH_WINDOW_MS;
 
 /** What the pod emits to the person's room when a needs-you count moves. */
 export const ATTENTION_EVENTS = [
@@ -99,6 +105,13 @@ export interface AttentionCaches {
   proposals: { list: { invalidate: () => Promise<void> | void } };
 }
 
+/** The tRPC paths of the three reads (`AttentionCaches`), for the in-flight check. */
+export const ATTENTION_READ_PATHS: readonly (readonly [string, string])[] = [
+  ["signals", "count"],
+  ["signals", "list"],
+  ["proposals", "list"],
+];
+
 /** Refresh every needs-you read once (fire and forget: a stale cache is the honest failure). */
 export function invalidateAttention(caches: AttentionCaches): void {
   void caches.signals.count.invalidate();
@@ -112,44 +125,6 @@ type ClearTimer = (handle: unknown) => void;
 const defaultSetTimer: SetTimer = (fn, ms) => setTimeout(fn, ms);
 const defaultClearTimer: ClearTimer = (h) =>
   clearTimeout(h as ReturnType<typeof setTimeout>);
-
-/** At most one `refresh` per window, leading and trailing. */
-export function throttledRefresh(
-  refresh: () => void,
-  opts: { windowMs?: number; setTimer?: SetTimer; clearTimer?: ClearTimer } = {}
-): { settle(): void; stop(): void } {
-  const windowMs = opts.windowMs ?? ATTENTION_REFRESH_WINDOW_MS;
-  const setTimer = opts.setTimer ?? defaultSetTimer;
-  const clearTimer = opts.clearTimer ?? defaultClearTimer;
-  let timer: unknown = null;
-  let pending = false;
-  let stopped = false;
-  const open = () => {
-    timer = setTimer(() => {
-      timer = null;
-      if (stopped || !pending) return;
-      pending = false;
-      refresh();
-      open();
-    }, windowMs);
-  };
-  return {
-    settle() {
-      if (stopped) return;
-      if (timer !== null) {
-        pending = true;
-        return;
-      }
-      refresh();
-      open();
-    },
-    stop() {
-      stopped = true;
-      if (timer !== null) clearTimer(timer);
-      timer = null;
-    },
-  };
-}
 
 /** What socket.io hands `auth` on each connect attempt. */
 type AuthCallback = (data: Record<string, unknown>) => void;
@@ -192,6 +167,8 @@ export function startAttentionLive(options: {
   askTicket(): Promise<unknown>;
   caches: AttentionCaches;
   windowMs?: number;
+  /** Is one of the three reads in flight? The refresh waits for it. */
+  busy?: () => boolean;
   setTimer?: SetTimer;
   clearTimer?: ClearTimer;
   /** The jitter draw (tests); `Math.random` otherwise. */
@@ -200,10 +177,11 @@ export function startAttentionLive(options: {
   const setTimer = options.setTimer ?? defaultSetTimer;
   const clearTimer = options.clearTimer ?? defaultClearTimer;
   const random = options.random ?? Math.random;
-  const refresher = throttledRefresh(
+  const refresher = createCoalescedRefresh(
     () => invalidateAttention(options.caches),
     {
-      windowMs: options.windowMs,
+      windowMs: options.windowMs ?? ATTENTION_REFRESH_WINDOW_MS,
+      busy: options.busy,
       setTimer,
       clearTimer,
     }
@@ -240,14 +218,14 @@ export function startAttentionLive(options: {
   const wire = (s: AttentionSocket) => {
     for (const event of ATTENTION_EVENTS) {
       s.on(event, () => {
-        if (!gone) refresher.settle();
+        if (!gone) refresher.request();
       });
     }
     s.on("connect", () => {
       if (gone) return;
       connectedAt = Date.now();
       // A reconnect: what changed while the socket was down is unknown.
-      if (connectedBefore) refresher.settle();
+      if (connectedBefore) refresher.request();
       connectedBefore = true;
     });
     s.on("disconnect", (reason: unknown) => {
@@ -292,7 +270,7 @@ export function startAttentionLive(options: {
 
   return () => {
     gone = true;
-    refresher.stop();
+    refresher.dispose();
     if (retry !== null) clearTimer(retry);
     retry = null;
     socket?.disconnect();

@@ -16,7 +16,6 @@
 import { Box } from "lucide-react";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../lib/trpc";
-import { OpenInAppLink } from "../../../../_lib/object/open-in-app-link";
 import { CellRun, cellRunsHere } from "../../../../open/_views/cell-view";
 import { CATALOGS } from "../copy";
 import { cellSubjectOf } from "./cell-subject";
@@ -37,7 +36,6 @@ export function CellPreview({
     { typeKey: cellKey },
     { retry: false, staleTime: 60_000 }
   );
-  const door = <OpenInAppLink type="cell" id={cellKey} />;
   if (query.isLoading) {
     return (
       <div className="h-40 rounded-xl bg-foreground/[0.04] shimmer-pulse" />
@@ -69,9 +67,7 @@ export function CellPreview({
         />
       );
     }
-    return (
-      <CellRun typeKey={cellKey} data={query.data} title={title} door={door} />
-    );
+    return <CellRun typeKey={cellKey} data={query.data} title={title} />;
   }
   return (
     <PreviewState
@@ -79,7 +75,6 @@ export function CellPreview({
       Icon={Box}
       title={t("state.app.title")}
       body={t("state.app.body")}
-      door={door}
     />
   );
 }

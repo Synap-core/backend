@@ -23,12 +23,11 @@
  *
  * 2. It never reveals a plaintext value. `secretsVault.reveal` exists and
  *    works, but this is a browser surface a user may reach from a shared or
- *    borrowed machine. Adding a second plaintext-exposure door here buys
- *    nothing the desktop app does not already own, and widens the blast radius
- *    of a left-open tab. `reveal` is not imported, not called, not linked.
+ *    borrowed machine. A plaintext-exposure door here would widen the blast
+ *    radius of a left-open tab. `reveal` is not imported, not called, not linked.
  *
- * 3. It does not author. Creating and editing a secret is the desktop app's
- *    job — the `HandoffCard` below says so rather than rendering a dead
+ * 3. It does not author. Pod admin has no way to create or edit a secret
+ *    yet: the `StopNote` below says so rather than rendering a dead
  *    "New secret" button.
  *
  * What is left is the thing the web is genuinely good for: seeing what you
@@ -42,7 +41,7 @@ import { KeyRound, ShieldAlert, Trash2 } from "lucide-react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { PageHeader } from "../(admin)/components/page-header";
 import { ConfirmModal } from "../(admin)/components/confirm-modal";
-import { HandoffCard } from "../(admin)/components/handoff-card";
+import { StopNote } from "../(admin)/components/stop-note";
 import { SectionCard } from "../(admin)/components/section-card";
 import {
   ResourceRow,
@@ -50,7 +49,6 @@ import {
   ResourceRowError,
 } from "../(admin)/components/resource-row";
 import { formatRelative } from "../../lib/format";
-import { openIn } from "../../lib/open-in";
 import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
 
@@ -187,9 +185,9 @@ export default function MyVaultPage() {
             <ResourceRowEmpty
               message={
                 hasVault.data === false
-                  ? "You haven't set up a vault yet. The desktop app creates one the first time you save a secret."
+                  ? "You haven't set up a vault yet."
                   : hasVault.data === true
-                    ? "Your vault is set up and empty. Save your first secret from the desktop app."
+                    ? "Your vault is set up and empty."
                     : "Nothing stored yet."
               }
             />
@@ -255,12 +253,10 @@ export default function MyVaultPage() {
           </SectionCard>
         )}
 
-        <SectionCard title="Adding and editing" hint="Owned by the desktop app">
-          <HandoffCard
-            title="Secrets are created and edited in the desktop app"
-            body="This page is an inventory: it shows what you hold and lets you delete any of it from anywhere. Saving a new secret, changing a stored value, or reading one back happens in the desktop app, where the vault lives."
-            exit={openIn({ kind: "settings", section: "vault" })}
-            cta="Open Settings → Vault"
+        <SectionCard title="Adding and editing">
+          <StopNote
+            title="This page is an inventory"
+            body="It shows what you hold and lets you delete any of it from anywhere. It does not save a new secret, change a stored value or read one back."
           />
         </SectionCard>
       </div>

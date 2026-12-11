@@ -26,6 +26,8 @@ import {
   registerIdentitySignals,
   IDENTITY_SIGNAL_PROPERTY_KEYS,
   ProfileResolutionService,
+  assertNoUnfiledAskDefinition,
+  getActingAgentUserId,
 } from "@synap/database";
 import {
   moveStatus,
@@ -291,6 +293,29 @@ export const mutateProcs = {
       const homeChange =
         input.homeWorkspaceId !== undefined &&
         input.homeWorkspaceId !== (existing.homeWorkspaceId ?? null);
+      // `properties.content` is the entity's inline body, and no update files
+      // a question: an agent's new inline body holding a question DEFINITION
+      // is refused here, before the gate, so no proposal carries it raw (at
+      // approval, one filed before this is refused the same way). The same
+      // guard as create (`ask-definition-guard.ts`); the body door's sentence
+      // names the doors that file it. Only a body that CHANGES is the
+      // agent's: one sent back as it already is (the whole `properties`
+      // object returned to change another key) keeps what a person wrote.
+      const inlineBody = (input.properties as { content?: unknown } | undefined)
+        ?.content;
+      const storedBody = (existing.properties as { content?: unknown } | null)
+        ?.content;
+      if (typeof inlineBody === "string" && inlineBody !== storedBody) {
+        assertNoUnfiledAskDefinition(
+          [inlineBody],
+          input.agentUserId ??
+            ctx.agentUserId ??
+            getActingAgentUserId() ??
+            null,
+          ctx.governanceProposalId ? "approval" : "write",
+          "body"
+        );
+      }
       // Repointing the body is validated BEFORE the permission check, so a
       // proposal can never carry an unchecked document id either.
       let attachedDocumentAuthor: string | null = null;

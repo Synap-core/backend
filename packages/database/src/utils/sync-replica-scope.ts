@@ -14,9 +14,11 @@
  *   2. SPACES: a peer whose `sync_peers.workspace_ids` is set writes only into
  *      those spaces (and never into personal or pod-wide, space-less rows). No
  *      scope (null or empty) is a whole-pod peer, the same reading `/pull`
- *      makes. Every receive lane screens through `screenForPeer` below: the
- *      file door, the event lane (`/receive`) and the supplementary tables
- *      (`/receive-supplementary`, finding eb7f77eb).
+ *      makes. Every lane screens through `screenForPeer` below, BOTH ways
+ *      (founder, 9 Dec 2026): what a scoped peer may write here (the file
+ *      door, `/receive`, `/receive-supplementary`, finding eb7f77eb) is what
+ *      this pod ships to it (`/pull`, the event, realtime, supplementary and
+ *      file pushes).
  */
 
 /** Characters a peer's own key may hold (unchanged from the old door). */

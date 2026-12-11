@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openIn } from "../../../../lib/open-in";
 import {
-  kindAppTarget,
   kindPill,
   kindRows,
   recordsLine,
@@ -185,9 +183,9 @@ describe("tidyItems", () => {
       profileId: "p-empty",
       workspaceId: "w1",
     });
-    // A shared kind has no space to file in — the app, never a guessed one.
+    // A shared kind has no space to file in: no act, never a guessed one.
     expect(items.find((i) => i.key === "zero:p-shared-empty")!.action).toEqual({
-      kind: "app",
+      kind: "none",
     });
   });
 
@@ -196,7 +194,8 @@ describe("tidyItems", () => {
     expect(twin.sentence).toContain(
       "2 kinds are named “project” (Builder, CRM)"
     );
-    expect(twin.action.kind).toBe("app");
+    expect(twin.action.kind).toBe("none");
+    expect(twin.sentence).not.toMatch(/in the app/);
     expect(twin.focusId).toBe("p-proj-a");
     const link = items.find((i) => i.key === "link:task:legacy_due")!;
     expect(link.title).toBe("Task");
@@ -236,19 +235,6 @@ describe("retireOutcome", () => {
         noMergeReason: "Only a pod admin can merge kinds.",
       }).message
     ).toBe("Only a pod admin can merge kinds.");
-  });
-});
-
-describe("kindAppTarget", () => {
-  it("opens the desktop Data app on the Kinds tab, filtered to the slug", () => {
-    expect(openIn(kindAppTarget("contact")).href).toBe(
-      "synap://open/app/data?tab=profiles&kindSlugs=contact"
-    );
-  });
-
-  it("keeps a slug with a separator in ONE param, never a second one", () => {
-    const href = openIn(kindAppTarget("a&b=c,d")).href;
-    expect(new URL(href).searchParams.getAll("kindSlugs")).toEqual(["a&b=c,d"]);
   });
 });
 

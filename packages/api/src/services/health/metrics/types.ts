@@ -152,5 +152,13 @@ export interface HealthSectionReport {
    * one had no stored reading yet (a fresh pod) and was read now.
    */
   source: "stored" | "live";
+  /** How many metrics have a value (non-null). 0 = nothing measured: never ok. */
+  measured: number;
+  /**
+   * The section's mark on each of the last `TREND_DAYS` UTC days, oldest
+   * first, by the same rule as `status` (`sectionTrend`); null on a day with
+   * no reading.
+   */
+  trend: Array<{ day: string; mark: HealthStatus | null }>;
   metrics: Array<MetricReading & { trend: MetricTrendPoint[] }>;
 }

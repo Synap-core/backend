@@ -41,7 +41,6 @@ import {
   type LensNeedsYouSignal,
   type LensRow,
 } from "@synap-core/types/lens";
-import { isObjectNavView } from "@synap-core/types/navigation";
 import { needsYouRows } from "@synap-core/types/needs-you";
 import { askTextRestates, type Ask } from "@synap-core/types/ask";
 import {
@@ -142,6 +141,8 @@ export interface ReviewSignal extends LensNeedsYouSignal {
    * then classified here, through the same function.
    */
   package?: string | null;
+  /** `agent_not_running`: the agent the session was handed to that nobody runs. */
+  notRunningAgent?: { agentUserId: string; name: string | null } | null;
 }
 
 /**
@@ -189,19 +190,14 @@ export type ReviewDetail =
   | { kind: "open"; door: LensDoor };
 
 /**
- * An ask's door, resolved through the one exit door. The door's `view` rides
- * along: a capture's door is its session's Intake Room (`view: "room"`), and
- * dropping it opened the plain session page — not the thread the ask is in.
- * An unknown view is dropped (the allowlist is `OBJECT_NAV_VIEWS`).
+ * An ask's door, resolved through the one exit door: the object's page here.
+ * A door's `view` (a capture's `room`) names a reading the session page does
+ * not draw apart: the page opens on the session, whose latest messages it
+ * shows.
  */
 export function exitOf(detail: Extract<ReviewDetail, { kind: "open" }>): Exit {
-  const { kind, id, view } = detail.door;
-  return openIn({
-    kind: "object",
-    objectKind: kind,
-    id,
-    ...(isObjectNavView(view) ? { view } : {}),
-  });
+  const { kind, id } = detail.door;
+  return openIn({ kind: "object", objectKind: kind, id });
 }
 
 export interface ReviewRow {
@@ -263,6 +259,11 @@ export interface ReviewRow {
   ids: string[];
   /** Waited past the Review later age (the shared fold's mark); still listed. */
   reviewLater: boolean;
+  /**
+   * A session handed to an agent nobody runs (`agent_not_running`): that
+   * agent, so the row says why it can't start and offers its fix. Else null.
+   */
+  notRunningAgent: { agentUserId: string; name: string | null } | null;
 }
 
 /**
@@ -350,6 +351,7 @@ type RowShape = Omit<
   | "count"
   | "reviewLater"
   | "expired"
+  | "notRunningAgent"
 > & { title?: string };
 
 function proposalRow(
@@ -517,6 +519,10 @@ export function reviewRows(
       expired,
       count: Math.max(1, s.count),
       reviewLater: later.has(s.id),
+      notRunningAgent:
+        s.kind === "session-permission" && s.waitKind === "agent_not_running"
+          ? (s.notRunningAgent ?? null)
+          : null,
     };
   });
 }

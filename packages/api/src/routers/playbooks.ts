@@ -102,6 +102,7 @@ import {
 } from "../schemas/playbook-schedule.js";
 import {
   playbookDefinitionSchema,
+  playbookWorkSchema,
   playbookParamsInputSchema,
   playbookExecutorSchema,
   playbookStatusSchema,
@@ -638,6 +639,8 @@ export const updateInputSchema = z.object({
   runner: playbookRunnerSchema.nullable().optional(),
   /** See `playbookDefinitionSchema.requires` — REPLACES the set. */
   requires: requiresSchema.optional(),
+  /** See `playbookDefinitionSchema.work` — REPLACES it. */
+  work: playbookWorkSchema.optional(),
   /**
    * A PATCH shallow-merged onto the row's `metadata` bag (keys not named are
    * kept) — the same contract views/skills/automations `.update` honour. It is
@@ -2353,6 +2356,7 @@ export const playbooksRouter = router({
           scope: input.scope,
           runner: input.runner,
           requires: input.requires,
+          work: input.work,
           contextSkill: input.contextSkill,
         },
       };
@@ -2506,6 +2510,8 @@ export const playbooksRouter = router({
               scope: input.scope ?? null,
               runner: input.runner ?? null,
               requires: input.requires ?? [],
+              // Absent ⇒ the column default (`work-folder`).
+              work: input.work,
             })
             .returning();
           // Version 1 is kept with the row (0416): a step may pin it.
@@ -2862,6 +2868,7 @@ export const playbooksRouter = router({
           ...(input.scope !== undefined ? { scope: input.scope } : {}),
           ...(input.runner !== undefined ? { runner: input.runner } : {}),
           ...(input.requires !== undefined ? { requires: input.requires } : {}),
+          ...(input.work !== undefined ? { work: input.work } : {}),
           ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
           // Replayed as `null`: the approval clears the retired column too.
           ...(clearsRetiredSchedule ? { schedule: null } : {}),
@@ -2909,6 +2916,7 @@ export const playbooksRouter = router({
       if (input.scope !== undefined) set.scope = input.scope;
       if (input.runner !== undefined) set.runner = input.runner;
       if (input.requires !== undefined) set.requires = input.requires;
+      if (input.work !== undefined) set.work = input.work;
       if (input.metadata !== undefined)
         set.metadata = {
           ...((existing.metadata as Record<string, unknown> | null) ?? {}),

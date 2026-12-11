@@ -16,7 +16,7 @@ export const en = {
   "list.title": "Every rule",
   "list.failed": "Couldn’t load the rules.",
   "list.empty":
-    "No rules yet. A rule is written in the Synap app or by an agent you ask: “always…” or “never…”.",
+    "No rules yet. A rule is written by an agent you ask: “always…” or “never…”.",
   "list.none": "No rule matches “{query}”.",
   "list.noneHere": "No rule applies here.",
   "list.partial":
@@ -39,7 +39,7 @@ export const fr: Catalog<typeof en> = {
   "list.title": "Toutes les règles",
   "list.failed": "Impossible de charger les règles.",
   "list.empty":
-    "Aucune règle pour l’instant. Une règle s’écrit dans l’app Synap ou par un agent à qui vous la demandez : « toujours… » ou « jamais… ».",
+    "Aucune règle pour l’instant. Une règle s’écrit par un agent à qui vous la demandez : « toujours… » ou « jamais… ».",
   "list.none": "Aucune règle ne correspond à « {query} ».",
   "list.noneHere": "Aucune règle ne s’applique ici.",
   "list.partial":

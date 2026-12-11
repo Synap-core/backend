@@ -710,6 +710,13 @@ export const ImportRequestSchema = z
           /** Source-relative path, e.g. "Projects/Launch.md". */
           path: z.string().min(1).max(1024),
           content: z.string().max(200_000),
+          /**
+           * The space this item goes to (the CLI's `--home-map`). Wins over
+           * the AI's pick and a folder match; refused (403) when it is not a
+           * space the caller may import into with this key. Omitted: the item
+           * follows the request's `workspaceId`, else its folder's space.
+           */
+          workspaceId: z.string().uuid().optional(),
         })
       )
       .min(1)

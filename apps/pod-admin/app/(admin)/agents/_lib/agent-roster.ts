@@ -267,7 +267,7 @@ export function keyCountsLine(row: AgentRosterRowLike): string {
 
 const ORIGIN_LINE: Record<string, string> = {
   cli: "Connected from a terminal (synap init)",
-  ui: "Made or added in the app",
+  ui: "Made or added by a person",
   device: "Came with an approved computer",
   system: "Made by the pod for itself",
   "intelligence-service": "An Intelligence persona the pod runs",

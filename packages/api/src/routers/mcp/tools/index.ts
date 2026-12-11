@@ -38,6 +38,7 @@ import {
   SESSION_POST_INTENTS,
   SESSION_POST_REF_KINDS,
   SESSION_POST_REFS_MAX,
+  WORK_PROTOCOLS,
 } from "@synap-core/types/agents";
 import {
   PROPOSAL_REJECTION_REASONS,
@@ -436,6 +437,13 @@ const PLAYBOOK_PROCESS_INPUT = {
     .unknown()
     .describe("Who runs it (shapes: load_skill system/synap/processes)."),
   requires: z.array(z.string()),
+  // How a run is worked, declared (decision 6b4012f0): an agent is handed
+  // only the work it takes. Kept short (token budget).
+  work: z
+    .enum(WORK_PROTOCOLS)
+    .describe(
+      "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+    ),
   // What a run may use beyond its class floor, ONLY these (shapes taught in
   // `system/synap/processes`; validated by `playbookToolsSchema`).
   tools: z.array(z.string()),
@@ -4667,6 +4675,7 @@ export function toolDefinitions() {
         guidance: PLAYBOOK_GUIDANCE_INPUT.optional(),
         runner: PLAYBOOK_PROCESS_INPUT.runner.optional(),
         requires: PLAYBOOK_PROCESS_INPUT.requires.optional(),
+        work: PLAYBOOK_PROCESS_INPUT.work.optional(),
         tools: PLAYBOOK_PROCESS_INPUT.tools.optional(),
         triggers: PLAYBOOK_TRIGGERS_INPUT.optional(),
         sessionId: z
@@ -4723,6 +4732,7 @@ export function toolDefinitions() {
         guidance: PLAYBOOK_GUIDANCE_INPUT.optional(),
         runner: PLAYBOOK_PROCESS_INPUT.runner.optional(),
         requires: PLAYBOOK_PROCESS_INPUT.requires.optional(),
+        work: PLAYBOOK_PROCESS_INPUT.work.optional(),
         tools: PLAYBOOK_PROCESS_INPUT.tools.optional(),
         triggers: PLAYBOOK_TRIGGERS_INPUT.optional(),
         subjectProfileSlug: z
@@ -7498,7 +7508,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What is installed on the person's computers: one row per capability on a computer (a `tool` such as media-transcribe, or a `service`). Each row: the computer, the capability key, its kind, its `status` (planned, installing, installed, updating, removing, failed), what was asked (`desiredState`, `desiredVersion`, `approvedAt`), what the computer observed (`observedVersion`, `observedOs`, `observedArch`, `verifiedAt`) and `health`, derived at read: ok, degraded (a service reported unhealthy), drifted (not the approved version), stale (a check is due), unknown (not checked yet, or the computer has not reported: offline, not broken) or failed. A planned row that has not started says why in `waiting` (`reason` INSTALLS_OFF, INSTALLS_KEY_MISSING, PREREQUISITE, NOT_QUEUED, RUNNER_NEVER_SEEN, RUNNER_QUIET or QUEUED, and a `text` to tell the person). Filter with `computerId` or `capabilityKey`. `installationId` reads ONE row with its approved snapshot (`manifest`, `digests`), the pod's `current` definition and `drift` (same: an update is a repair; changed: an update asks again). Read-only; to install, update, check or remove, ask with synap_request_installation.",
+        "What is installed on the person's computers: one row per capability on a computer (a `tool` such as media-transcribe, or a `service`). Each row: the computer, the capability key, its kind, its `status` (planned, installing, installed, updating, removing, failed), what was asked (`desiredState`, `desiredVersion`, `approvedAt`), what the computer observed (`observedVersion`, `observedOs`, `observedArch`, `verifiedAt`) and `health`, derived at read: ok, degraded (a service reported unhealthy), drifted (not the approved version), stale (a check is due), unknown (not checked yet, or the computer has not reported: offline, not broken) or failed. A planned row that has not started says why in `waiting` (`reason` INSTALLS_OFF, INSTALLS_KEY_MISSING, KEY_REFUSED, PREREQUISITE, NOT_QUEUED, RUNNER_NEVER_SEEN, RUNNER_QUIET or QUEUED, and a `text` to tell the person). Filter with `computerId` or `capabilityKey`. `installationId` reads ONE row with its approved snapshot (`manifest`, `digests`), the pod's `current` definition and `drift` (same: an update is a repair; changed: an update asks again). Read-only; to install, update, check or remove, ask with synap_request_installation.",
       input: z.object({
         computerId: z
           .string()
