@@ -2,7 +2,13 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 
 /**
  * TRIPWIRE: an operator CLI is SHIPPED in the image.
@@ -77,12 +83,16 @@ describe("tripwire: operator CLIs are shipped in the image", () => {
   });
 
   it("the built backfill CLI loads and answers (no 'Dynamic require' at load)", () => {
-    // Beside apps/api's node_modules, not /tmp and not packages/api: the
-    // bundle's external imports (dotenv, zod, @synap/*) must resolve as they do
-    // from /app/api/dist in the image, where the `api` deploy holds them.
-    // packages/api does not list dotenv.
-    const out = mkdtempSync(join(APP_API, ".provision-tripwire-"));
+    // Built inside packages/api so the bundle's externals (zod, @synap/*) resolve
+    // as they do from /app/api/dist in the image. `dotenv` is a dependency of the
+    // api deploy (apps/api), not of packages/api: link it beside the output.
+    const out = mkdtempSync(join(API, ".provision-tripwire-"));
     try {
+      mkdirSync(join(out, "node_modules"));
+      symlinkSync(
+        realpathSync(join(APP_API, "node_modules", "dotenv")),
+        join(out, "node_modules", "dotenv")
+      );
       execFileSync(
         "npx",
         ["tsup", "--config", "tsup.provision.config.ts", "--out-dir", out],
