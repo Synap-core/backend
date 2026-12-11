@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   AI_READ_PROPOSE_ROLE_ID,
   GRANT_PRESETS,
-  aiDefaultCapabilities,
   setAreaLevels,
   type GrantRole,
 } from "@synap-core/types/grants";
@@ -11,6 +10,8 @@ import { ACCESS_CATALOGS } from "./copy";
 import { andList, areaWord } from "./access-view";
 import { ROLES_CATALOGS } from "./roles-copy";
 import {
+  heldRoleLabel,
+  heldRoles,
   holdersByRole,
   holdersCountLabel,
   builtInRoles,
@@ -126,21 +127,47 @@ describe("what a role allows and never allows", () => {
 describe("who holds a role", () => {
   const roles = orderedRoles([stored({ id: "r1" })]);
 
-  it("an agent's role is the role its limits equal; one changed away holds none", () => {
-    expect(roleOfAgent(aiDefaultCapabilities(), roles)?.id).toBe(
-      AI_READ_PROPOSE_ROLE_ID
-    );
-    expect(roleOfAgent(["document.update", "document.read"], roles)?.id).toBe(
-      "r1"
-    );
-    // No stored limits: unrestricted, which is Full access.
-    expect(roleOfAgent([], roles)?.id).toBe("full-access");
-    expect(roleOfAgent(["entity.note.create"], roles)).toBeUndefined();
+  const READ = [
+    {
+      roleId: AI_READ_PROPOSE_ROLE_ID,
+      match: "value" as const,
+      holders: [
+        { kind: "agent" as const, id: "a1", name: "Claude Code" },
+        { kind: "key" as const, id: "k1", name: "CI" },
+      ],
+    },
+    {
+      roleId: "r1",
+      match: "lineage" as const,
+      holders: [
+        { kind: "agent" as const, id: "a2", name: "Muse" },
+        // Listed twice: the first role read (built-in first) is kept.
+        { kind: "agent" as const, id: "a1", name: "Claude Code" },
+      ],
+    },
+  ];
+
+  it("an agent's role is the pod's answer, never a match made here", () => {
+    expect(roleOfAgent(READ, "a1")).toEqual({
+      roleId: AI_READ_PROPOSE_ROLE_ID,
+      match: "value",
+    });
+    expect(roleOfAgent(READ, "a2")).toEqual({ roleId: "r1", match: "lineage" });
+    // An agent the read does not list holds no role (custom).
+    expect(roleOfAgent(READ, "a9")).toBeUndefined();
+    // A key with the same id is not the agent.
+    expect(heldRoles(READ).get("key:k1")?.roleId).toBe(AI_READ_PROPOSE_ROLE_ID);
+    expect(roleOfAgent(READ, "k1")).toBeUndefined();
   });
 
-  it("matches by value, whatever the order the limits were stored in", () => {
-    expect(roleOfAgent([...aiDefaultCapabilities()].reverse(), roles)?.id).toBe(
-      AI_READ_PROPOSE_ROLE_ID
+  it("says Same access as for a built-in role matched by value, the name when made from it", () => {
+    const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
+      "Same access as Standard"
+    );
+    const writer = roles.find((r) => r.id === "r1")!;
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(
+      "Content writer"
     );
   });
 

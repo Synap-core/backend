@@ -3,8 +3,8 @@
  * Dec 2026, variant A: roles first). A role is the shared `GrantRole`
  * (`@synap-core/types/grants`): the built-in ones are `GRANT_PRESETS`, a
  * custom one is stored (`grantRoles.*`). Every rule about what a role allows
- * is the shared model's (`areaLevelsOfPermissions`, `matchGrantRole`,
- * `agentCapabilitiesToDraft`, `memberRolePermissions`); this file only names
+ * is the shared model's (`areaLevelsOfPermissions`, `memberRolePermissions`);
+ * this file only names
  * and orders them for the console, and says who holds each one where
  * today's data proves it.
  *
@@ -13,8 +13,9 @@
  * whose live grant came from it, by lineage for a custom role ("made from")
  * or by equal permissions for a built-in one ("same access as", never "made
  * from": a built-in role leaves no trace on what it was given to). Each
- * holder opens its own page. `roleOfAgent` answers the same question for one
- * agent from its limits, for an agent's role chip.
+ * holder opens its own page. `roleOfAgent` / `heldRoles` read the same
+ * answer for one agent (its role chip): the console never matches
+ * permissions itself, so it cannot drift from the pod.
  * People's roles come from their space memberships (`listPodMembers`'
  * `primaryRole`): a separate system, shown read-only.
  */
@@ -24,10 +25,8 @@ import {
   AI_READ_PROPOSE_ROLE_ID,
   GRANT_PRESETS,
   MEMBER_ROLES,
-  agentCapabilitiesToDraft,
   areaLevelsOfPermissions,
   levelAbove,
-  matchGrantRole,
   memberRolePermissions,
   type AccessAreaId,
   type AreaLevel,
@@ -166,30 +165,6 @@ export function roleNever(
   return out;
 }
 
-/** The role an agent's limits equal, by value; undefined = none (custom). */
-export function roleOfAgent(
-  capabilities: readonly string[] | null | undefined,
-  roles: readonly GrantRole[]
-): GrantRole | undefined {
-  return matchGrantRole(agentCapabilitiesToDraft(capabilities), roles);
-}
-
-/** The slice of an `agentUsers.list` row this file reads. */
-export interface RoleAgentLike {
-  readonly id: string;
-  readonly name: string | null;
-  readonly agentMetadata?: unknown;
-}
-
-/** An agent's stored limits (`agent_metadata.capabilities`), or null. */
-export function agentCapabilities(agent: RoleAgentLike): string[] | null {
-  const meta = agent.agentMetadata as { capabilities?: unknown } | null;
-  const caps = meta?.capabilities;
-  return Array.isArray(caps)
-    ? caps.filter((c): c is string => typeof c === "string")
-    : null;
-}
-
 /** One holder of a role, as `grantRoles.holders` returns it. */
 export interface RoleHolderLike {
   readonly kind: "agent" | "computer" | "app" | "key";
@@ -203,6 +178,56 @@ export interface RoleHoldersLike<H extends RoleHolderLike = RoleHolderLike> {
   /** `lineage`: made from the role; `value`: the same access as it. */
   readonly match: "lineage" | "value";
   readonly holders: readonly H[];
+}
+
+/** The role one holder holds, as the pod derives it. */
+export interface HeldRole {
+  readonly roleId: string;
+  /** `lineage`: made from the role; `value`: the same access as it ("Same access as"). */
+  readonly match: "lineage" | "value";
+}
+
+/**
+ * Each holder's role, by `<kind>:<id>`, read from `grantRoles.holders`: the
+ * ONE derivation, the pod's (a custom role by lineage first, then equal
+ * access with a built-in one, else none). The console never matches
+ * permissions itself. A holder the read lists under two roles keeps the
+ * first (the read lists built-in roles first).
+ */
+export function heldRoles(
+  roles: readonly RoleHoldersLike[]
+): Map<string, HeldRole> {
+  const out = new Map<string, HeldRole>();
+  for (const r of roles)
+    for (const h of r.holders) {
+      const key = `${h.kind}:${h.id}`;
+      if (!out.has(key)) out.set(key, { roleId: r.roleId, match: r.match });
+    }
+  return out;
+}
+
+/** An agent's role from the pod's holders read; undefined = none (custom). */
+export function roleOfAgent(
+  roles: readonly RoleHoldersLike[],
+  agentId: string
+): HeldRole | undefined {
+  return heldRoles(roles).get(`agent:${agentId}`);
+}
+
+/**
+ * What a holder's role chip says: the role's name when it was made from it,
+ * "Same access as <role>" when it only has the same access as a built-in
+ * one (never named as if it were made from it).
+ */
+export function heldRoleLabel(
+  t: RolesT,
+  held: HeldRole,
+  role: Pick<GrantRole, "id" | "name" | "stored">
+): string {
+  const name = roleName(t, role);
+  return held.match === "value"
+    ? t("role.holders.sameAccess", { role: name })
+    : name;
 }
 
 /** The holders read, by role id; a role the read does not name holds none. */
