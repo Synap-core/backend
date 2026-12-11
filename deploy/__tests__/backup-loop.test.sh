@@ -290,8 +290,8 @@ grep -q "'backup', 'ok'" "$RUNS_LOG" && [ ! -e "$T/backups/.paused" ] \
     && ok "plan: on, every 6 h → a dump, .paused cleared, the loop waits 21600 (in 30 s steps, W2b) and the healthcheck's .interval says so" \
     || { bad "plan 6 h: sleep=$(cat "$SLEEP_LOG") interval=$(cat "$T/backups/.interval" 2>&1) runs=$(cat "$RUNS_LOG")"; cat "$T/out"; }
 : > "$SLEEP_LOG"; echo '{"version":1,"enabled":"yes"}' > "$PLAN"; run 6 143
-[ "$(cat "$T/backups/.interval")" = 3600 ] && grep -q "'backup', 'ok'" "$RUNS_LOG" \
-    && ok "plan: not a valid version 1 → .env rules (BACKUP_INTERVAL_SECONDS, a dump)" || bad "invalid plan: sleep=$(cat "$SLEEP_LOG")"
+[ "$(cat "$T/backups/.interval")" = 21600 ] && grep -q "'backup', 'ok'" "$RUNS_LOG" \
+    && ok "plan: not a valid version 1 → .env rules: compose's default, every 6 h (decision D7), a dump" || bad "invalid plan: sleep=$(cat "$SLEEP_LOG")"
 # base.json: what this host can copy to. No repository → no places.
 [ "$(python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); print(b["version"], b["destinations"])' "$T/state/backup-plan/base.json" 2>&1)" = "1 []" ] \
     && ok "base.json: no repository in .env → no off-host places" || bad "base.json: $(cat "$T/state/backup-plan/base.json" 2>&1)"
@@ -318,7 +318,7 @@ grep -q "local only — the backup plan keeps copies on this server" "$RUNS_LOG"
 # cfb51850) is never "off": the plan stays valid and .env decides (a push is
 # tried here: the repository is set, so not "local only").
 plan true true 3600 null true; : > "$RUNS_LOG"; : > "$SLEEP_LOG"; run 6 145
-! grep -q "the backup plan keeps copies on this server" "$RUNS_LOG" && grep -q "'backup'" "$RUNS_LOG" && [ "$(cat "$T/backups/.interval")" = 3600 ] \
+! grep -q "the backup plan keeps copies on this server" "$RUNS_LOG" && grep -q "'backup'" "$RUNS_LOG" && [ "$(cat "$T/backups/.interval")" = 21600 ] \
     && ok "plan: off-host unknown (null) → the plan holds and .env decides, never local only" || { bad "offsite null: $(cat "$RUNS_LOG")"; cat "$T/out"; }
 # The backend owns state/backup-plan/ (finding d40fbb18): a symlink it plants
 # at the old temp path, or at base.json itself, is never written through.
