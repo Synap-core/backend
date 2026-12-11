@@ -71,9 +71,12 @@ export function AddAgentButton() {
             size="sm"
             radius="md"
             color="primary"
+            aria-label={t("add.button")}
             startContent={<Plus aria-hidden className="h-3.5 w-3.5" />}
+            // On a phone the + alone, so the one control row fits.
+            className="min-w-0 px-2.5 sm:px-3"
           >
-            {t("add.button")}
+            <span className="hidden sm:inline">{t("add.button")}</span>
           </Button>
         </DropdownTrigger>
         <DropdownMenu

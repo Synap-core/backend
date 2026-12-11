@@ -1103,7 +1103,9 @@ export function AgentObject({
   const roleFace =
     synapAi && !synapAi.connected
       ? ({ kind: "none" } as const)
-      : agentRoleFace(row.id, roles);
+      : agentRoleFace(row.id, roles, {
+          noOwnAccess: !!row.builtIn || (!!row.isPersonalAgent && !synapAi),
+        });
   const unset = !!synapAi && !synapAi.connected;
   const facts = agentFacts(
     view,
@@ -1261,15 +1263,18 @@ export function AgentObject({
                 {accessSection}
               </>
             )}
-            <AgentGovernance
-              agentUserId={row.id}
-              mayChange={mayChangeWrites({
-                viewerId,
-                creatorId: row.createdByUserId,
-                viewerIsPodAdmin,
-              })}
-              viewerIsPodAdmin={viewerIsPodAdmin}
-            />
+            {/* Its exceptions apply once it has a role to hold them. */}
+            {!unset && (
+              <AgentGovernance
+                agentUserId={row.id}
+                mayChange={mayChangeWrites({
+                  viewerId,
+                  creatorId: row.createdByUserId,
+                  viewerIsPodAdmin,
+                })}
+                viewerIsPodAdmin={viewerIsPodAdmin}
+              />
+            )}
           </div>
         ),
       },

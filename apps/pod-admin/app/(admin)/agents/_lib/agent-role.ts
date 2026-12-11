@@ -40,14 +40,22 @@ export type AgentRoleFace =
 
 export function agentRoleFace(
   agentId: string,
-  read: AgentRolesRead | null
+  read: AgentRolesRead | null,
+  /**
+   * It holds no key access of its own to name: the pod's own built-in agent
+   * (no key), or a person's Synap AI with no grant yet. Absent from the
+   * holders, it says nothing, never "Custom".
+   */
+  opts: { noOwnAccess?: boolean } = {}
 ): AgentRoleFace {
   // Not read yet (or failed): say nothing rather than "custom".
   if (!read) return { kind: "none" };
   const held = roleOfAgent(read.holders, agentId);
   if (!held) {
     // A member's read lists only what acts for them: absence proves nothing.
-    return read.scope === "pod" ? { kind: "custom" } : { kind: "none" };
+    return read.scope === "pod" && !opts.noOwnAccess
+      ? { kind: "custom" }
+      : { kind: "none" };
   }
   const role = read.roles.find((r) => r.id === held.roleId);
   // A role the viewer cannot see is never named.

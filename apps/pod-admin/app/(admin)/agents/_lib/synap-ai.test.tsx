@@ -400,8 +400,8 @@ describe("Agents: grouped by how they run", () => {
     });
     const html = renderToStaticMarkup(<AgentsPage />);
     // One chip per filter, its name its accessible name (page grammar §9).
-    expect(html).toContain('aria-label="Works for: All');
-    expect(html).toContain('aria-label="Status: All');
+    expect(html).toContain('aria-label="Works for: Works for anyone');
+    expect(html).toContain('aria-label="Status: Any status');
     expect(text(html)).toContain("Add agent");
   });
 });

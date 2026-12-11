@@ -256,7 +256,14 @@ function AgentsInner() {
               personality={personalityOf(v.row.agentRole)}
               sub={v.row.hostComputer?.name ?? null}
               owner={ownerFace(v)}
-              role={<AgentRoleChip face={agentRoleFace(v.row.id, roles)} />}
+              role={
+                <AgentRoleChip
+                  face={agentRoleFace(v.row.id, roles, {
+                    noOwnAccess: !!v.row.builtIn || !!v.row.isPersonalAgent,
+                  })}
+                  className="hidden sm:inline-flex"
+                />
+              }
               mark={mark}
               markHref={v.needsReview ? agentReviewHref(v.row) : null}
               synapAi={!!v.row.isPersonalAgent}
@@ -286,6 +293,7 @@ function AgentsInner() {
             {worksForOptions.length > 1 && (
               <FilterChip
                 label={t("filter.worksFor")}
+                allLabel={t("filter.worksFor.all")}
                 options={worksForOptions}
                 value={worksFor}
                 onChange={setWorksFor}
@@ -294,6 +302,7 @@ function AgentsInner() {
             {statusOptions.length > 0 && (
               <FilterChip
                 label={t("filter.status")}
+                allLabel={t("filter.status.all")}
                 options={statusOptions}
                 value={status}
                 onChange={setStatus}
@@ -440,7 +449,10 @@ function YourAi({
             }
             role={
               s.connected ? (
-                <AgentRoleChip face={agentRoleFace(s.agentUserId, roles)} />
+                <AgentRoleChip
+                  face={agentRoleFace(s.agentUserId, roles)}
+                  className="hidden sm:inline-flex"
+                />
               ) : null
             }
             mark={yourAiMark(s)}

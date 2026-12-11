@@ -36,7 +36,14 @@ export function useAgentRoles(): AgentRolesRead | null {
   return { roles, holders: held.data.roles, scope: held.data.scope };
 }
 
-export function AgentRoleChip({ face }: { face: AgentRoleFace }) {
+export function AgentRoleChip({
+  face,
+  className = "inline-flex",
+}: {
+  face: AgentRoleFace;
+  /** Its display (a list row hides it on a phone: `hidden sm:inline-flex`). */
+  className?: string;
+}) {
   const t = useT(CATALOGS);
   const tr = useT(ROLES_CATALOGS);
   if (face.kind === "none") return null;
@@ -50,7 +57,7 @@ export function AgentRoleChip({ face }: { face: AgentRoleFace }) {
     <Link
       href={href}
       aria-label={t("role.open", { role: word })}
-      className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className={`${className} h-6 items-center gap-1 rounded-md px-2 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
     >
       <LockKeyhole aria-hidden className="h-3 w-3 text-foreground/50" />
       {word}
