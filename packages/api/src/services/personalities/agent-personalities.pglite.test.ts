@@ -327,7 +327,13 @@ describe("who uses a personality", () => {
     });
   });
 
-  it("an agent can be set back to no default", async () => {
+  it("its default may be its person's own, and can be set back to none", async () => {
+    const own = await as(P).setAgentDefault({
+      agentUserId: AGENT,
+      slug: "my-closer",
+    });
+    expect(own.default).toMatchObject({ slug: "my-closer", scope: "person" });
+    expect(await agentRole(AGENT)).toBe("my-closer");
     const view = await as(P).setAgentDefault({
       agentUserId: AGENT,
       slug: null,
