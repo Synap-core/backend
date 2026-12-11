@@ -131,7 +131,7 @@ export function isSelfService(path: string): boolean {
 
 /**
  * The console pages a non-admin member may open: Home, Requests (Review),
- * History, Settings › Review, Tools and Rules, plus
+ * History, Settings › Review, Tools, Know-how's Skills and Rules, plus
  * `/`, which only redirects to Home. Their data is user-floored server-side
  * (`diagnose.global`, `signals`, each line below says how), so opening them
  * grants no reach — the role only decides which nav the viewer is shown.
@@ -162,12 +162,19 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // memberships. The page makes no write; a row opens `/open/<kind>/<id>`,
   // which re-checks. So it grants no reach.
   "/tools",
-  // Rules, read-only: the rules that apply to their work. `skills.list
-  // {allSpaces}` and `skills.listRules` are floored by `visibleSkillsWhere`
-  // (pod rules, their own, their spaces'), `workspaces.list` by membership.
-  // The page makes no write; a row opens `/open/skill/<id>`, which re-checks.
-  // So it grants no reach.
-  "/rules",
+  // Know-how › Skills, read-only: the instruction skills they can see, the
+  // reads Tools makes (`skills.list {allSpaces}`, floored by
+  // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
+  // makes no write; a member's row opens `/open/skill/<id>`, which
+  // re-checks. So it grants no reach.
+  "/knowhow/skills",
+  // Know-how › Rules, read-only: the rules that apply to their work.
+  // `skills.list {allSpaces}` is floored by `visibleSkillsWhere` (pod rules,
+  // their own, their spaces'), `skills.listRules` the same way,
+  // `workspaces.list` by membership. The page makes no write; a member's
+  // row opens `/open/skill/<id>`, which re-checks. So it grants no reach.
+  // (It was `/rules` until 11 Dec 2026, which now redirects here.)
+  "/knowhow/rules",
   // Spaces, as a member's grid (Lane M audit, decision 8ec6b558): the page
   // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
   // spaces, entities they may read, projects they may see), never the pod

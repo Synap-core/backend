@@ -26,7 +26,10 @@ describe("activeNavId", () => {
     expect(activeNavId("/workspaces/ws-1")).toBe("spaces");
     expect(activeNavId("/marketplace/some-pack")).toBe("marketplace");
     expect(activeNavId("/approvals")).toBe("approvals");
-    expect(activeNavId("/rules")).toBe("rules");
+    expect(activeNavId("/knowhow/rules")).toBe("rules");
+    expect(activeNavId("/knowhow/rules/r1")).toBe("rules");
+    expect(activeNavId("/knowhow/skills/s1")).toBe("skills");
+    expect(activeNavId("/knowhow/personalities/critic")).toBe("personalities");
   });
 
   it("matches on segment boundaries only", () => {
@@ -108,9 +111,10 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       "automations",
     ]);
     expect(row("tools")?.href).toBe("/tools");
-    // Know-how's own page is an admin page: a member's row opens Rules.
-    expect(row("knowhow")?.href).toBe("/rules");
-    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["rules"]);
+    // Know-how's own page is an admin page: a member's row opens Skills,
+    // and Personalities (an admin page) is not listed for them.
+    expect(row("knowhow")?.href).toBe("/knowhow/skills");
+    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["skills", "rules"]);
     expect(row("people")?.href).toBe("/members");
     expect(row("people")?.pages).toEqual([]);
     expect(row("marketplace")?.href).toBe("/marketplace");
@@ -159,7 +163,9 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/kinds")).toBe("data");
     expect(activeSectionId("/data")).toBe("data");
     expect(activeSectionId("/automations/a1")).toBe("engine");
-    expect(activeSectionId("/rules")).toBe("knowhow");
+    expect(activeSectionId("/knowhow/rules")).toBe("knowhow");
+    expect(activeSectionId("/knowhow/skills/s1")).toBe("knowhow");
+    expect(activeSectionId("/knowhow/personalities")).toBe("knowhow");
     expect(activeSectionId("/knowhow")).toBe("knowhow");
     expect(activeSectionId("/approvals/limits")).toBe("permissions");
     expect(activeSectionId("/health")).toBe("status");
@@ -213,7 +219,7 @@ describe("folded pages", () => {
     );
   });
 
-  it("sends Automations' old /rules links to /automations, and keeps /rules for Rules", () => {
+  it("sends Automations' old /rules links to /automations, and the bare /rules to Rules", () => {
     const redirects = consoleRedirects();
     expect(redirects).toContainEqual({
       source: "/rules/:id",
@@ -231,11 +237,48 @@ describe("folded pages", () => {
         key
       ).toBe(true);
     }
-    // The bare page is Rules now, never redirected away.
-    expect(redirects.filter((r) => r.source === "/rules" && !r.has)).toEqual(
-      []
+    // The bare page moved under Know-how (11 Dec 2026): it lands there,
+    // after the narrower Automations rules above (emitted first).
+    expect(redirects.filter((r) => r.source === "/rules" && !r.has)).toEqual([
+      { source: "/rules", destination: "/knowhow/rules", permanent: false },
+    ]);
+    const bare = redirects.findIndex((r) => r.source === "/rules" && !r.has);
+    const narrow = redirects.findIndex((r) => r.source === "/rules" && r.has);
+    expect(narrow).toBeGreaterThanOrEqual(0);
+    expect(narrow).toBeLessThan(bare);
+    expect(navHref("rules")).toBe("/knowhow/rules");
+    // A rule's old focused link keeps its focus on the new page (its row is
+    // `useFocusRow`'s), and is matched before the bare rule.
+    const focused = redirects.findIndex(
+      (r) => r.source === "/rules" && r.has?.[0]?.key === "focus"
     );
-    expect(navHref("rules")).toBe("/rules");
+    expect(redirects[focused]).toEqual({
+      source: "/rules",
+      destination: "/knowhow/rules?focus=:focus",
+      permanent: false,
+      has: [
+        { type: "query", key: "focus", value: "(?<focus>[A-Za-z0-9_-]{1,64})" },
+      ],
+    });
+    expect(focused).toBeLessThan(bare);
+    const id = "0b2c6c1e-4d1a-4f7e-9a3b-2c1d0e9f8a7b";
+    expect(
+      new RegExp(`^${redirects[focused]!.has![0]!.value}$`).exec(id)?.groups
+        ?.focus
+    ).toBe(id);
+  });
+
+  it("sends Tools' old Instructions filter to Know-how › Skills", () => {
+    expect(consoleRedirects()).toContainEqual({
+      source: "/tools",
+      destination: "/knowhow/skills",
+      permanent: false,
+      has: [{ type: "query", key: "type", value: "instructions" }],
+    });
+    // Tools itself and its other filters stay where they are.
+    expect(
+      consoleRedirects().filter((r) => r.source === "/tools" && !r.has)
+    ).toEqual([]);
   });
 
   it("keeps Agents & work's old link on the grid", () => {
@@ -275,6 +318,13 @@ describe("consoleRedirects", () => {
       ["/audit", "section=proposals", "/review", false],
       ["/rules", "filter=(?<filter>.+)", "/automations", false],
       ["/rules", "process=(?<process>.+)", "/automations", false],
+      ["/tools", "type=instructions", "/knowhow/skills", false],
+      [
+        "/rules",
+        "focus=(?<focus>[A-Za-z0-9_-]{1,64})",
+        "/knowhow/rules?focus=:focus",
+        false,
+      ],
       ["/trust-keys", "section=api-keys", "/keys", false],
       ["/marketplace", "tab=installed", "/tools?type=capabilities", false],
       ["/marketplace", "tab=tools", "/tools?type=capabilities", false],
@@ -290,6 +340,7 @@ describe("consoleRedirects", () => {
       ["/templates", null, "/processes", false],
       ["/templates/:id", null, "/processes/:id", false],
       ["/rules/:id", null, "/automations/:id", false],
+      ["/rules", null, "/knowhow/rules", false],
       ["/governance/agents", null, "/approvals?view=work", false],
       ["/computers", null, "/devices", false],
       ["/computers/:id", null, "/devices/:id", false],
@@ -299,7 +350,7 @@ describe("consoleRedirects", () => {
       ["/connectors", null, "/sources", false],
       ["/trust-keys", null, "/security", false],
       ["/people", null, "/members", false],
-      ["/governance", null, "/access", false],
+      ["/governance", null, "/permissions", false],
       ["/pod", null, "/status", false],
       ["/sessions/:id", null, "/open/session/:id", false],
       ["/sessions", null, "/home", false],
@@ -457,23 +508,49 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
       .flatMap((g) => g.sections)
       .find((s) => s.section.id === id);
 
-  it("puts People, Agents and Permissions in Team; Permissions lands on the grid and lists Exceptions", () => {
+  it("puts People, Agents and Permissions in Team; Permissions lands on its roles-first home and lists Roles and Exceptions", () => {
     expect(row("people")?.href).toBe("/members");
     expect(navLabel("members")).toBe("People");
     expect(row("agents")?.href).toBe("/agents");
-    expect(row("permissions")?.href).toBe("/access");
-    expect(navSection("permissions").landing).toBe("whoCan");
-    expect(row("permissions")?.pages.map((p) => p.id)).toEqual(["approvals"]);
+    expect(row("permissions")?.href).toBe("/permissions");
+    expect(navSection("permissions").landing).toBe("permissions");
+    expect(row("permissions")?.pages.map((p) => p.id)).toEqual([
+      "permRoles",
+      "approvals",
+    ]);
+    expect(navLabel("permRoles")).toBe("Roles");
     expect(navLabel("approvals")).toBe("Exceptions");
-    // Limits and Calibration stay folded under Exceptions.
+    // Limits and Calibration stay folded under Exceptions (its tabs).
     expect(navItem("writeLimits").within).toBe("approvals");
     expect(navItem("calibration").within).toBe("approvals");
   });
 
-  it("moves Rules out of Rules and access into Know-how, a section with its own page", () => {
+  it("keeps Who can do what one click down: its own address, lit as Permissions, never a row", () => {
+    expect(navHref("whoCan")).toBe("/access");
+    expect(navItem("whoCan").within).toBe("permissions");
+    expect(NAV_SECTIONS.flatMap((s) => s.pages)).not.toContain("whoCan");
+    expect(activeNavId("/access")).toBe("permissions");
+    expect(activeSectionId("/access")).toBe("permissions");
+    // A role's page lights Roles, not the home.
+    expect(activeNavId("/permissions/roles/agent-read-propose")).toBe(
+      "permRoles"
+    );
+    expect(activeNavId("/permissions")).toBe("permissions");
+  });
+
+  it("lists Skills, Rules and Personalities under Know-how, a section with its own page", () => {
     expect(row("knowhow")?.href).toBe("/knowhow");
     expect(navSection("knowhow").landing).toBeUndefined();
-    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["rules"]);
+    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual([
+      "skills",
+      "rules",
+      "personalities",
+    ]);
+    // Every Know-how page lives under its own address, so the section
+    // lights up on each of them and on their objects' pages.
+    for (const id of ["skills", "rules", "personalities"] as const) {
+      expect(navHref(id).startsWith("/knowhow/"), id).toBe(true);
+    }
     expect(NAV_SECTIONS.map((s) => s.id)).not.toContain("governance");
   });
 
@@ -528,6 +605,9 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
         "projects",
         "review",
         "rules",
+        // The instruction skills a member already saw under Tools (the same
+        // floored `skills.list` read), moved to Know-how: no wider reach.
+        "skills",
         "spaces",
         "tools",
       ].sort()

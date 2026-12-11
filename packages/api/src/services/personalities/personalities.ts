@@ -13,7 +13,9 @@
  * WHICH ONE A TURN WEARS (`resolveTurnPersonality`): the turn's pick › the
  * channel's (`channels.agent_config.personality`) › the space's
  * (`workspaces.settings.agentPersonality`, the default the send path already
- * reads) › none. A slug both the person and the pod hold resolves to the
+ * reads) › the DEFAULT of the agent the turn acts as (0504: every chat turn
+ * acts as the person's ONE personal AI, decision 6b45c6c3; its default is its
+ * `users.agent_role`) › none. A slug both the person and the pod hold resolves to the
  * person's own. An unknown or archived PICK is refused with a plain sentence
  * (the caller answers 400); a channel or space value that names no stored
  * personality is NOT an error: it may be free text the IS still renders
@@ -25,17 +27,35 @@
  * write which: a person their own; a pod admin the pod-wide ones. The write
  * payload (`PersonalityWritePayload`) is already the shape a later proposal
  * would store and replay, when an AI write door arrives.
+ *
+ * ONE OBJECT (0504): agent duties merged in. A duty is a pod-wide personality
+ * (same slug, its `writeMode` and `worker` kept); the duty doors
+ * (`services/agent-duties.ts`) read and add personalities through this file
+ * (`wearablePersonalityRows`, `insertPodPersonality`). An agent's default is
+ * `users.agent_role`, what it can also be `agent_personalities`
+ * (`agent-personalities.ts`). A personality NEVER grants access.
  */
 
 import { z } from "zod";
-import { and, db, eq, isNull, asc } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  findPersonalAgentUserId,
+  inArray,
+  isNull,
+  asc,
+} from "@synap/database";
 import {
   channels,
   personalities,
+  users,
   workspaces,
   PERSONALITY_CONTEXT_KINDS,
   PERSONALITY_MODEL_TIERS,
+  PERSONALITY_WRITE_MODES,
   type PersonalityRow,
+  type PersonalityWriteMode,
 } from "@synap/database/schema";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import { personalityVisibleWhere } from "../../access/personality-visibility.js";
@@ -78,6 +98,13 @@ export const PersonalityUpsertInputSchema = z.object({
     .max(PERSONALITY_MAX_LIST)
     .default([]),
   modelTier: z.enum(PERSONALITY_MODEL_TIERS).nullable().default(null),
+  /**
+   * The write mode it suggests when its agent is approved (a duty's, 0504).
+   * Left out: kept as it is (null on a new row). Never a grant.
+   */
+  writeMode: z.enum(PERSONALITY_WRITE_MODES).nullable().optional(),
+  /** Meant to run headless (a duty's, 0504). Left out: kept as it is. */
+  worker: z.boolean().optional(),
   /** `person` (yours) unless said; `pod` needs a pod admin. */
   scope: z.enum(["person", "pod"]).default("person"),
 });
@@ -116,6 +143,10 @@ export interface PersonalityView {
   contextRefs: { kind: string; id: string }[];
   toolEmphasis: string[];
   modelTier: string | null;
+  /** The write mode it suggests when its agent is approved; null = none. Never a grant. */
+  writeMode: PersonalityWriteMode | null;
+  /** Meant to run headless, as a worker. */
+  worker: boolean;
   scope: "pod" | "person";
   /** True when the reader may edit it (their own, or a pod admin on a pod row). */
   mine: boolean;
@@ -131,7 +162,7 @@ export interface PersonalityView {
  */
 export type TurnPersonality = TurnPersonalityBody;
 
-function toView(
+export function toPersonalityView(
   row: PersonalityRow,
   readerId: string,
   readerIsAdmin: boolean
@@ -147,6 +178,8 @@ function toView(
     contextRefs: row.contextRefs,
     toolEmphasis: row.toolEmphasis,
     modelTier: row.modelTier ?? null,
+    writeMode: row.writeMode ?? null,
+    worker: row.worker === true,
     scope: row.scope,
     mine: row.scope === "person" ? row.ownerUserId === readerId : readerIsAdmin,
     origin: row.origin,
@@ -171,7 +204,7 @@ export function toTurnPersonality(row: PersonalityRow): TurnPersonality {
  * Of several rows sharing a slug, the reader's own beats the pod-wide one;
  * then by name. One row per slug.
  */
-function oneRowPerSlug(rows: PersonalityRow[]): PersonalityRow[] {
+export function oneRowPerSlug(rows: PersonalityRow[]): PersonalityRow[] {
   const bySlug = new Map<string, PersonalityRow>();
   for (const row of rows) {
     const held = bySlug.get(row.slug);
@@ -201,7 +234,9 @@ export async function listPersonalities(
     }),
     isPodAdmin(access.userId),
   ]);
-  return oneRowPerSlug(rows).map((r) => toView(r, access.userId, admin));
+  return oneRowPerSlug(rows).map((r) =>
+    toPersonalityView(r, access.userId, admin)
+  );
 }
 
 /** One personality by slug, as the reader resolves it; null when none. */
@@ -216,7 +251,7 @@ export async function getPersonality(
     isPodAdmin(access.userId),
   ]);
   const row = oneRowPerSlug(rows)[0];
-  return row ? toView(row, access.userId, admin) : null;
+  return row ? toPersonalityView(row, access.userId, admin) : null;
 }
 
 /**
@@ -242,6 +277,34 @@ async function liveRowFor(
   return oneRowPerSlug(rows)[0] ?? null;
 }
 
+/**
+ * The live personalities `userId` can wear (pod-wide and their own), one per
+ * slug, theirs first; only `slugs` when given. Read with the PERSON's floor
+ * (`personalityVisibleWhere`): the duty doors (`agent-duties.ts`) and an
+ * agent's personalities (`agent-personalities.ts`, read for the agent's
+ * person) use it. `userId` null = the pod-wide ones only.
+ */
+export async function wearablePersonalityRows(
+  userId: string | null,
+  opts: { slugs?: readonly string[]; executor?: Pick<typeof db, "select"> } = {}
+): Promise<PersonalityRow[]> {
+  if (opts.slugs && opts.slugs.length === 0) return [];
+  const executor = opts.executor ?? db;
+  const rows = await executor
+    .select()
+    .from(personalities)
+    .where(
+      and(
+        isNull(personalities.archivedAt),
+        userId
+          ? personalityVisibleWhere(userId)
+          : eq(personalities.scope, "pod"),
+        opts.slugs ? inArray(personalities.slug, [...opts.slugs]) : undefined
+      )
+    );
+  return oneRowPerSlug(rows);
+}
+
 export type TurnPersonalityResolution =
   | { ok: true; personality: TurnPersonality | null }
   | { ok: false; error: string };
@@ -253,8 +316,13 @@ export function unknownPersonalitySentence(slug: string): string {
 
 /**
  * THE resolution of the personality a chat turn wears: the turn's pick ›
- * the channel's › the space's › none. Only a PICK can be refused. A failed
+ * the channel's › the space's › the default of the person's Synap AI (the
+ * agent every chat turn acts as) › none. Only a PICK can be refused. A failed
  * read throws (the caller decides; never read as "no personality").
+ *
+ * The agent's default applies only when neither the channel nor the space
+ * SETS a value: a channel's free text (the IS's legacy catalog) is never
+ * overridden by it.
  *
  * The channel's and the space's values are read here from `channelId` /
  * `workspaceId`, unless the caller already holds them and passes the first
@@ -286,10 +354,34 @@ export async function resolveTurnPersonality(opts: {
       : await readInheritedSlug(opts);
   // A value that names no stored personality (free text the IS still renders
   // through its legacy catalog) resolves to none here, never to an error.
-  if (!inherited || !PersonalitySlugSchema.safeParse(inherited).success)
+  if (!inherited)
+    return { ok: true, personality: await agentDefaultFor(userId) };
+  if (!PersonalitySlugSchema.safeParse(inherited).success)
     return { ok: true, personality: null };
   const row = await liveRowFor(userId, inherited);
   return { ok: true, personality: row ? toTurnPersonality(row) : null };
+}
+
+/**
+ * The default personality of the agent a chat turn acts as: the person's ONE
+ * personal AI (decision 6b45c6c3; "Your AI" on the agent page), whose default
+ * is its `users.agent_role` (0504). Read only: a person with no personal AI
+ * yet, no default, or a default they can no longer wear (archived) wears none.
+ */
+async function agentDefaultFor(
+  userId: string
+): Promise<TurnPersonality | null> {
+  const agentId = await findPersonalAgentUserId(db, userId);
+  if (!agentId) return null;
+  const [agent] = await db
+    .select({ role: users.agentRole })
+    .from(users)
+    .where(eq(users.id, agentId))
+    .limit(1);
+  const slug = agent?.role?.trim();
+  if (!slug || !PersonalitySlugSchema.safeParse(slug).success) return null;
+  const row = await liveRowFor(userId, slug);
+  return row ? toTurnPersonality(row) : null;
 }
 
 /**
@@ -438,6 +530,10 @@ export async function applyPersonalityUpsert(
     contextRefs: p.contextRefs,
     toolEmphasis: [...new Set(p.toolEmphasis)],
     modelTier: p.modelTier,
+    // A duty's fields (0504): only when the write names them, so an edit
+    // from a form that does not show them never clears them.
+    ...(p.writeMode !== undefined ? { writeMode: p.writeMode } : {}),
+    ...(p.worker !== undefined ? { worker: p.worker } : {}),
     updatedByUserId: actorUserId,
     archivedAt: null,
     updatedAt: new Date(),
@@ -501,4 +597,43 @@ export async function applyPersonalityArchive(
       updatedAt: new Date(),
     })
     .where(eq(personalities.id, row.id));
+}
+
+/**
+ * Add a POD-WIDE personality that does not exist yet (0504: a duty a person
+ * adds, signed in, or an agent's `agentDuty/create` proposal its person
+ * approved; `services/agent-duties.ts` is its one caller, tripwire
+ * `personality-writes-person-only`). Never overwrites: a slug a pod-wide row
+ * already holds, live or archived, answers null.
+ */
+export async function insertPodPersonality(input: {
+  slug: string;
+  name: string;
+  description: string | null;
+  skills: readonly string[];
+  writeMode: PersonalityWriteMode | null;
+  worker: boolean;
+  actorUserId: string;
+  metadata: Record<string, unknown>;
+}): Promise<PersonalityRow | null> {
+  const slug = PersonalitySlugSchema.parse(input.slug);
+  const [row] = await db
+    .insert(personalities)
+    .values({
+      slug,
+      name: input.name,
+      description: input.description,
+      skills: [...new Set(input.skills)],
+      writeMode: input.writeMode,
+      worker: input.worker,
+      scope: "pod",
+      ownerUserId: null,
+      origin: "person",
+      updatedByUserId: input.actorUserId,
+      metadata: input.metadata,
+    })
+    // Any conflict: the pod-wide slug index is partial, so no target is named.
+    .onConflictDoNothing()
+    .returning();
+  return row ?? null;
 }

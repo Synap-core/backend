@@ -28,6 +28,7 @@ import { MOVE_ANCHOR } from "../agent-runs";
 import { FixAnchor } from "../fix-anchor";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectViewsT } from "./copy";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const LINK =
   "self-start rounded-sm text-small text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
@@ -35,10 +36,13 @@ const LINK =
 export function AgentMove({
   agentUserId,
   mayGiveJob,
+  showCurrent = true,
 }: {
   agentUserId: string;
   /** Its owner, signed in: the Duty door's rule (`setJob` is owner-only). */
   mayGiveJob: boolean;
+  /** Say where it runs now; off where the page already names its computer. */
+  showCurrent?: boolean;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -95,7 +99,7 @@ export function AgentMove({
         <h2 className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
           {t("move.title")}
         </h2>
-        {!targets.error && (
+        {!targets.error && showCurrent && (
           <p className="text-small text-foreground/85">
             {!targets.data
               ? t("move.reading")
@@ -105,18 +109,10 @@ export function AgentMove({
           </p>
         )}
         {targets.error ? (
-          <div className="flex items-center gap-2">
-            <p role="alert" className="text-small text-danger">
-              {t("move.failed")}
-            </p>
-            <Button
-              size="sm"
-              variant="light"
-              onPress={() => void targets.refetch()}
-            >
-              {t("move.retry")}
-            </Button>
-          </div>
+          <ResourceRowError
+            message={t("move.failed")}
+            onRetry={() => void targets.refetch()}
+          />
         ) : targets.data && computers.length === 0 ? (
           <p className="text-small text-foreground/65">{t("move.none")}</p>
         ) : targets.data ? (

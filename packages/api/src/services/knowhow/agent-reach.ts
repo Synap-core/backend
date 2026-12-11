@@ -549,6 +549,12 @@ export interface ReachesNow {
   agents: Array<{
     agentUserId: string;
     name: string | null;
+    /**
+     * A person's own Synap AI (`isPersonalAgent`), drawn as the AI tile,
+     * the way the Agents list draws it (one object, one look). Absent: any
+     * other agent.
+     */
+    synapAi?: true;
     delivery: ReachDelivery;
     reaches: "always" | "when-it-fits";
     skipped?: "too-long" | "no-room";
@@ -640,6 +646,7 @@ export async function readReachesNow(input: {
         agents.push({
           agentUserId: agent.id,
           name: agent.name,
+          ...(agent.isPersonalAgent ? { synapAi: true as const } : {}),
           delivery: reach.agent.delivery,
           reaches: hit.reaches,
           ...(hit.skipped ? { skipped: hit.skipped } : {}),

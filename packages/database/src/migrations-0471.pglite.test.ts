@@ -46,13 +46,21 @@ const insert = (
   );
 
 describe("migration 0471 — personalities", () => {
-  it("creates the table with the drizzle columns", async () => {
+  it("creates the table with the drizzle columns (but 0504's)", async () => {
     const { rows } = await pg.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'personalities'`
     );
+    // 0504 (personalities, one object) adds what a duty carried.
+    const by0504 = REQUIRED_COLUMNS.filter(
+      (c) =>
+        c.addedBy === "0504_personalities_one_object.sql" &&
+        c.table === "personalities"
+    ).map((c) => c.column);
+    expect(by0504.length).toBeGreaterThan(0);
     expect(rows.map((r) => r.column_name).sort()).toEqual(
       getTableConfig(personalities)
         .columns.map((c) => c.name)
+        .filter((n) => !by0504.includes(n))
         .sort()
     );
   });

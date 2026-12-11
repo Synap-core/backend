@@ -14,7 +14,7 @@ export const en = {
   "about.engine":
     "What runs by itself: the event, the automation that reacts, the process it starts, and the tools they use.",
   "about.knowhow":
-    "What the work is told: the rules every piece of work follows.",
+    "What the work is told: skills when it calls for them, rules every time, personalities any agent can take on.",
   "about.status":
     "How your pod is doing: its machine, its disk and its server errors.",
   "about.safety":
@@ -26,13 +26,16 @@ export const en = {
     "Playbooks seen whole: their steps, what they need, who may run them.",
   "page.automations":
     "What runs on its own when something happens or at a set time.",
-  "page.tools": "The capabilities and skills on your pod.",
+  "page.tools": "The capabilities and code skills on your pod.",
   "page.members": "The people of your pod, their roles and their keys.",
   "page.agents": "The agents working for your people, and what each may do.",
+  "page.skills": "Know-how an agent loads when the work calls for it.",
   "page.rules":
     "The always and never guidelines pushed into every piece of work.",
+  "page.personalities": "Ways of working any agent can take on.",
   "page.whoCan": "Every person and agent against every area: who can do what.",
-  "page.approvals": "What runs on its own, what asks first, what never runs.",
+  "page.approvals":
+    "Where a role is not enough: what asks first, what goes ahead, what never happens.",
   "page.health": "Memory, disks and database connections against their limits.",
   "page.security": "Trusted issuers, secrets and how people sign in.",
   "page.keys": "Every key that opens your pod, for a security sweep.",
@@ -86,7 +89,7 @@ export const fr: Catalog<typeof en> = {
   "about.engine":
     "Ce qui tourne tout seul : l’évènement, l’automatisation qui réagit, le processus qu’elle lance et les outils qu’ils utilisent.",
   "about.knowhow":
-    "Ce qui guide le travail : les règles que suit chaque travail.",
+    "Ce qui guide le travail : les compétences quand il en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
   "about.status":
     "Comment va votre pod : sa machine, son disque et ses erreurs du serveur.",
   "about.safety":
@@ -98,15 +101,18 @@ export const fr: Catalog<typeof en> = {
     "Les playbooks vus en entier : leurs étapes, leurs besoins, qui peut les lancer.",
   "page.automations":
     "Ce qui s’exécute seul quand quelque chose arrive ou à heure fixe.",
-  "page.tools": "Les capacités et compétences de votre pod.",
+  "page.tools": "Les capacités et compétences en code de votre pod.",
   "page.members": "Les personnes de votre pod, leurs rôles et leurs clés.",
   "page.agents":
     "Les agents qui travaillent pour vos personnes, et ce que chacun peut faire.",
+  "page.skills":
+    "Le savoir-faire qu’un agent charge quand le travail le demande.",
   "page.rules": "Les consignes toujours / jamais appliquées à chaque travail.",
+  "page.personalities": "Des façons de travailler que tout agent peut adopter.",
   "page.whoCan":
     "Chaque personne et chaque agent face à chaque domaine : qui peut faire quoi.",
   "page.approvals":
-    "Ce qui s’exécute seul, ce qui demande d’abord, ce qui ne s’exécute jamais.",
+    "Là où un rôle ne suffit pas : ce qui demande d’abord, ce qui agit sans demander, ce qui n’arrive jamais.",
   "page.health":
     "Mémoire, disques et connexions à la base face à leurs limites.",
   "page.security": "Émetteurs de confiance, secrets et façons de se connecter.",

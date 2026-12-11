@@ -1023,9 +1023,7 @@ const OBJECT_NOUN_ROWS = {
   // The D3 nouns of making and connecting (founder, 2026-10-31, decision
   // 985a59a8, plan appendix dd15a7b0 M5). None is a registry kind: each names
   // an object the registry has no row for, so each is a backend-only noun.
-  // A skill rule, the standing instruction a person writes for agents (D2).
-  // "Automation" is the `automation` kind; the two never share a word.
-  rule: "Rule",
+  // (A skill rule, "Rule", became a registry kind with Know-how, 11 Dec 2026.)
   // Something you open IN Synap (a built-in surface, a space's own front end:
   // CRM, Calendar). The outside software holding a grant is the `application`
   // kind, "Connected app" (N4).
@@ -1129,7 +1127,6 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   "ui-design": "UI designs",
   okr: "OKRs",
   verb: "Actions",
-  rule: "Rules",
   app: "Apps",
   connection: "Accounts",
   profile: "Kinds",
@@ -1848,6 +1845,9 @@ const STATUS_LABEL_ROWS = {
   // owing the person an open slot (automation_runs / playbook_runs). Not
   // failed, not running — waiting on the human.
   waiting_on_you: "Waiting on you",
+  // An agent whose key or connect request waits on a person (the Agents
+  // list's one word for it: words only where the reader is needed).
+  needs_your_ok: "Needs your OK",
   // connection sync phases (K2 `SyncPhase`, `connection-sync.ts`). `failed` is
   // shared with the run lifecycle above. `mapping` is what the user sees happen
   // — records matched against what is already in Synap — not the mapper's name.
@@ -4180,6 +4180,32 @@ export function resolveJobsStartedHereLabel(
   });
 }
 
+/** A person's role in a space (`workspace_members.role`, `@synap-core/types/grants` `MEMBER_ROLES`). */
+export type MemberRoleWord = "owner" | "admin" | "editor" | "viewer";
+
+const MEMBER_ROLE_WORDS: readonly MemberRoleWord[] = [
+  "owner",
+  "admin",
+  "editor",
+  "viewer",
+];
+
+/**
+ * A person's role, in ONE word on every screen (Permissions › Roles, People):
+ * Owner · Admin · Editor · Viewer. A role the vocabulary does not know
+ * humanizes rather than leaks.
+ */
+export function resolveMemberRoleLabel(
+  role: MemberRoleWord | (string & {}),
+  locale?: Locale
+): string {
+  if (!(MEMBER_ROLE_WORDS as readonly string[]).includes(role))
+    return humanizeToken(role);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.memberRole.${role as MemberRoleWord}`
+  );
+}
+
 /** The four levels of access a holder has in one area (`@synap-core/types/grants`). */
 export type AccessLevelWord = "none" | "see" | "change" | "full";
 
@@ -4343,7 +4369,9 @@ export function resolveNextRungOutcomeLabel(
  * `MatrixMark`, so a new mark is a BUILD error here until it is named.
  */
 export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
-  auto: "Acts",
+  // One word with the run modes (founder, 10–11 Dec 2026: Asks first · Goes
+  // ahead · Never), so the By work view and the list never disagree.
+  auto: "Goes ahead",
   ask: "Asks first",
   off: "Off",
   mixed: "Mixed",
@@ -4351,22 +4379,26 @@ export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
 
 /**
  * How one tool action runs (`@synap-core/types/governance-rules`
- * `ActionRunMode`): the words of the choice on a tool's page and of "Approve
- * always". Keyed by the mode, so a new mode is a BUILD error until it is named.
+ * `ActionRunMode`): the words of the choice on a tool's page, of "Approve
+ * always" and of every exception. ONE vocabulary (founder, 10–11 Dec 2026):
+ * Asks first · Goes ahead · Never. Keyed by the mode, so a new mode is a
+ * BUILD error until it is named. English; `resolveActionRunModeLabel` takes
+ * a locale (the catalog's `vocabulary.actionRunMode.*`).
  */
 export const ACTION_RUN_MODE_LABELS: Readonly<Record<ActionRunMode, string>> = {
-  auto: "Runs on its own",
+  auto: "Goes ahead",
   ask: "Asks first",
   never: "Never",
 };
 
 /** An action run mode's words; an unknown mode humanizes rather than leaks. */
 export function resolveActionRunModeLabel(
-  mode: ActionRunMode | (string & {})
+  mode: ActionRunMode | (string & {}),
+  locale?: Locale
 ): string {
-  return (
-    (ACTION_RUN_MODE_LABELS as Readonly<Record<string, string>>)[mode] ??
-    humanizeToken(mode)
+  if (!Object.hasOwn(ACTION_RUN_MODE_LABELS, mode)) return humanizeToken(mode);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.actionRunMode.${mode as ActionRunMode}`
   );
 }
 
@@ -4655,6 +4687,38 @@ export function resolveAgentWakeRefusalFix(
 }
 
 /**
+ * How an agent runs (`AgentRunsOn`, `@synap-core/types/agents`): the three
+ * groups of the Agents list (founder, 10–11 Dec 2026). Never "internal" or
+ * "external". `agents/runs-on.ts` is the rule; a new value ships with its
+ * words (`agentRunsOn.<value>`).
+ */
+export const AGENT_RUNS_ON_LABELS = {
+  managed: "Managed by Synap",
+  computer: "On a computer",
+  self: "Connects by itself",
+} as const;
+
+/** The runs-on rows, exactly typed: the keys of `agentRunsOn.*`. */
+export type AgentRunsOnLabelRows = typeof AGENT_RUNS_ON_LABELS;
+
+/**
+ * How an agent runs, in `locale` (else the ambient catalog locale), through
+ * `agentRunsOn.<value>`; an unknown value humanizes rather than leaks.
+ */
+export function resolveAgentRunsOnLabel(
+  runsOn: string | null | undefined,
+  locale?: Locale
+): string {
+  if (!runsOn) return "";
+  if (!Object.hasOwn(AGENT_RUNS_ON_LABELS, runsOn))
+    return humanizeToken(runsOn);
+  return (
+    translatedWord(`agentRunsOn.${runsOn}`, catalogLocaleOf(locale)) ??
+    AGENT_RUNS_ON_LABELS[runsOn as keyof AgentRunsOnLabelRows]
+  );
+}
+
+/**
  * The pod's own AI, as a person picks it from "who runs this" (a run choice of
  * `is-agent`, `@synap-core/types/agents` run-choice). ONE name everywhere a
  * surface offers it beside the person's agents.
@@ -4820,6 +4884,7 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeStates: AGENT_WAKE_STATE_LABELS,
   agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
+  agentRunsOn: AGENT_RUNS_ON_LABELS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

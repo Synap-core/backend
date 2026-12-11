@@ -77,20 +77,21 @@ function skill(over: Partial<SkillLike> = {}): SkillLike {
 
 describe("skillToolType — which type a skill is listed as", () => {
   const none = new Set<string>();
-  it("an instruction is Instructions; code, declarative and builtin are Code", () => {
-    expect(skillToolType(skill(), none)).toBe("instruction");
+  it("code, declarative and builtin are Code; an instruction is Know-how's, never a Tool", () => {
     for (const kind of ["code", "declarative", "builtin"])
       expect(skillToolType(skill({ kind }), none)).toBe("code");
+    // Founder, 10–11 Dec 2026: instruction skills moved to Know-how › Skills.
+    expect(skillToolType(skill(), none)).toBeNull();
   });
 
-  it("a rule is left out: it has its own page (wrong rule: every instruction is listed)", () => {
-    const rule = skill({ metadata: { rule: { intent: "x" } } });
+  it("a rule is left out, even a code-kind one (wrong rule: every code skill is listed)", () => {
+    const rule = skill({ kind: "code", metadata: { rule: { intent: "x" } } });
     expect(isRuleSkill(rule)).toBe(true);
     expect(skillToolType(rule, none)).toBeNull();
-    // A skill with metadata but no rule is still listed.
-    expect(skillToolType(skill({ metadata: { other: 1 } }), none)).toBe(
-      "instruction"
-    );
+    // A code skill with metadata but no rule is still listed.
+    expect(
+      skillToolType(skill({ kind: "code", metadata: { other: 1 } }), none)
+    ).toBe("code");
   });
 
   it("a skill that backs a capability action is not Code (wrong rule: every code skill is Code)", () => {
@@ -113,7 +114,7 @@ describe("toolItems — the one list", () => {
     skill({ id: "s-rule", name: "A rule", metadata: { rule: {} } }),
   ];
 
-  it("capabilities, instructions and standalone code; actions and rules left out", () => {
+  it("capabilities and standalone code; instructions, actions and rules left out", () => {
     const items = toolItems({
       compositions: [
         comp({
@@ -127,7 +128,7 @@ describe("toolItems — the one list", () => {
       skills,
     });
     expect(items.map((i) => i.key).sort()).toEqual(
-      ["capability:" + CAP, "code:s-code", "instruction:s-instr"].sort()
+      ["capability:" + CAP, "code:s-code"].sort()
     );
   });
 
@@ -144,12 +145,12 @@ describe("toolItems — the one list", () => {
     const items = toolItems({
       compositions: [comp()],
       cards: [card()],
-      skills: [skill()],
+      skills: [skill({ kind: "code" })],
     });
     expect(items.find((i) => i.type === "capability")!.href).toBe(
       `/open/capability/${CAP}`
     );
-    expect(items.find((i) => i.type === "instruction")!.href).toBe(
+    expect(items.find((i) => i.type === "code")!.href).toBe(
       "/open/skill/s-instr"
     );
   });
@@ -165,8 +166,8 @@ describe("toolItems — the one list", () => {
         card({ id: CAP_OFF, name: "Beta", status: "draft" }),
       ],
       skills: [
-        skill({ name: "Alpha", approved: false }),
-        skill({ id: "x", name: "Aardvark" }),
+        skill({ name: "Alpha", kind: "code", approved: false }),
+        skill({ id: "x", name: "Aardvark", kind: "code" }),
       ],
     });
     expect(items.map((i) => i.name)).toEqual([
@@ -183,7 +184,9 @@ describe("search, filter and counts", () => {
     compositions: [comp()],
     cards: [card()],
     skills: [
+      // An instruction: Know-how's, so never drawn or counted here.
       skill(),
+      skill({ id: "s-journal", kind: "code" }),
       skill({
         id: "s-code",
         name: "CSV chart",
@@ -201,19 +204,21 @@ describe("search, filter and counts", () => {
     expect(matchesToolSearch(gmail, "gmail_send")).toBe(true); // verb id
     expect(matchesToolSearch(gmail, "mail read")).toBe(true); // description words
     expect(matchesToolSearch(gmail, "csv")).toBe(false);
-    const journal = items.find((i) => i.type === "instruction")!;
+    const journal = items.find((i) => i.id === "s-journal")!;
     expect(matchesToolSearch(journal, "house/dogfood")).toBe(true); // slug
   });
 
   it("filters by type and search together", () => {
     expect(filterTools(items, "all", "").length).toBe(3);
+    expect(items.map((i) => i.id)).not.toContain("s-instr");
     expect(filterTools(items, "capabilities", "").map((i) => i.type)).toEqual([
       "capability",
     ]);
-    expect(filterTools(items, "instructions", "").map((i) => i.id)).toEqual([
-      "s-instr",
-    ]);
-    expect(filterTools(items, "code", "").map((i) => i.id)).toEqual(["s-code"]);
+    expect(
+      filterTools(items, "code", "")
+        .map((i) => i.id)
+        .sort()
+    ).toEqual(["s-code", "s-journal"]);
     expect(filterTools(items, "code", "gmail")).toEqual([]);
   });
 
@@ -221,29 +226,30 @@ describe("search, filter and counts", () => {
     expect(toolCounts(items, "")).toEqual({
       all: 3,
       capabilities: 1,
-      instructions: 1,
-      code: 1,
+      code: 2,
     });
     expect(toolCounts(items, "gmail")).toEqual({
       all: 1,
       capabilities: 1,
-      instructions: 0,
       code: 0,
     });
   });
 
-  it("?type= reads its four values, anything else is All", () => {
-    expect(toolFilterOf("instructions")).toBe("instructions");
+  it("?type= reads its three values, anything else is All", () => {
+    expect(toolFilterOf("code")).toBe("code");
+    // The old Instructions filter left with them (Know-how › Skills; the
+    // address itself redirects there, console-nav).
+    expect(toolFilterOf("instructions")).toBe("all");
     expect(toolFilterOf("actions")).toBe("all");
     expect(toolFilterOf(null)).toBe("all");
   });
 });
 
 describe("where and the second line", () => {
-  it("names the whole pod, one person, or the space", () => {
+  it('names the whole pod ("Everywhere", the one word), one person, or the space', () => {
     const names = (id: string) => (id === "w1" ? "Sales" : undefined);
     expect(toolWhere({ scope: "pod", workspaceId: null }, names)).toBe(
-      "Whole pod"
+      "Everywhere"
     );
     expect(toolWhere({ scope: "user", workspaceId: null }, names)).toBe(
       "Only you"

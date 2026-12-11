@@ -1073,6 +1073,8 @@ export * from "./server-owned-message-meta.js";
 export * from "./session-post.js";
 // Can the pod get an agent working now (the roster's `wake`), and its template.
 export * from "./wake.js";
+// How an agent runs (Managed by Synap · On a computer · Connects by itself).
+export * from "./runs-on.js";
 // The catalog kind `agent`: the pod's reading of `definition.agent` (D8). The
 // rule is the `@synap-core/types/agent-template` leaf; these are the names
 // this subpath exported before it.

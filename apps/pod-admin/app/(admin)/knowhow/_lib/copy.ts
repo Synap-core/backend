@@ -1,0 +1,380 @@
+/**
+ * Know-how's words (the home `/knowhow`, Skills, Personalities, the parts a
+ * skill's and a rule's page add, and the New picker), as catalogs
+ * (`@synap-core/types/i18n`): English is the source and the type. The Rules
+ * list keeps its own catalog (`rules/_lib/copy.ts`). One word per idea
+ * (founder, 10 Dec 2026): "Everywhere", "Always" / "When it fits", "On" /
+ * "Off". DRAFT French ("vous"), awaiting the founder's review.
+ */
+import {
+  ambientCatalogLocale,
+  createT,
+  type Catalog,
+} from "@synap-core/types/i18n";
+
+export const en = {
+  title: "Know-how",
+  description:
+    "Skills when the work calls for them, rules every time, personalities any agent can take on.",
+  processes: "Processes live in Engine",
+  new: "New",
+  "new.aria": "Add to Know-how",
+  "new.skill": "Skill",
+  "new.skill.hint": "Know-how loaded when the work calls for it.",
+  "new.rule": "Rule",
+  "new.rule.hint": "Always or never, every time.",
+  "section.skills": "Skills",
+  "section.rules": "Rules",
+  "section.personalities": "Personalities",
+  showAll: "Show all {n}",
+  "skills.description": "Know-how an agent loads when the work calls for it.",
+  "skills.search": "Search skills",
+  "skills.empty": "No skills yet",
+  "skills.empty.hint": "Write down one thing you explain to every agent.",
+  "skills.empty.member":
+    "Know-how an agent loads when the work calls for it appears here once it is written.",
+  "skills.write": "Write a skill",
+  "skills.none": "No skill matches “{query}”.",
+  "skills.noneHere": "No skill applies here.",
+  "skills.failed": "Couldn’t load the skills.",
+  "skills.partial":
+    "Only the first {count} skills were read, so some may be missing.",
+  "skills.list": "Every skill",
+  "skills.offOne": "is off.",
+  "skills.offMany":
+    "{name} and {n, plural, one {# other skill} other {# other skills}} are off.",
+  "skills.offWhy":
+    "No agent gets a skill that is off until its space’s owner or a pod admin turns it on.",
+  readAndTurnOn: "Read and turn on",
+  "rules.failed": "Couldn’t load the rules.",
+  "rules.empty": "No rules yet",
+  "rules.empty.hint":
+    "A rule is an always or a never every agent is held to wherever it applies.",
+  "rules.write": "Write a rule",
+  "personalities.description":
+    "Ways of working any agent can take on. Never a change of access.",
+  "personalities.empty":
+    "No personalities yet. A personality is a way of working any agent can take on.",
+  "personalities.failed": "Couldn’t load the personalities.",
+  "filter.where": "Where",
+  "filter.anywhere": "All",
+  "where.everywhere": "Everywhere",
+  "where.onlyYou": "Only you",
+  "where.space": "A space",
+  "reach.always": "Always",
+  "reach.fits": "When it fits",
+  "mark.off": "Off",
+  "mark.draft": "Draft",
+  "mark.must": "Must",
+  "mark.notPushed": "Not sent to this agent",
+  "mark.tooLong": "Too long to send",
+  "mark.noRoom": "No room left",
+  "fact.strength": "Strength",
+  "strength.guidance": "Guidance",
+  "strength.must": "Must",
+  "strength.failed": "The pod didn’t change its strength.",
+  "strength.proposed": "Filed for approval.",
+  "rule.mustWhy":
+    "A Must is still only read by the agent: the pod does not stop it.",
+  "rule.turnIntoException": "Turn into an exception",
+  "reaches.title": "Reaches now",
+  "reaches.count": "{n, plural, one {# agent} other {# agents}}",
+  "reaches.none": "No agent gets it now.",
+  "reaches.failed": "Couldn’t read which agents it reaches.",
+  "reaches.capped": "More agents than shown here.",
+  "reaches.unread":
+    "{n, plural, one {# agent couldn’t be read} other {# agents couldn’t be read}}",
+  "reaches.always": "Always",
+  "reaches.fits": "When it fits",
+  "mark.reviewBy": "Review by {date}",
+  "mark.skillOff": "Its skill is off",
+  retry: "Try again",
+  // A skill's page (the parts Know-how adds to `SkillObject`)
+  "object.words": "Its words",
+  "loading.skill": "Loading skill…",
+  "loading.rule": "Loading rule…",
+  "id.loadsBy": "Loads by",
+  "fact.where": "Where",
+  "fact.reaches": "Reaches an agent",
+  "fact.agents": "Which agents",
+  "skill.rules": "Rules that use it",
+  "skill.personalities": "Personalities that load it",
+  "skill.rulesFailed": "Couldn’t read which rules use it.",
+  "skill.personalitiesFailed": "Couldn’t read which personalities load it.",
+  // A rule's page
+  "fact.reviewBy": "Review by",
+  "rule.joins": "Agents know",
+  "rule.runs": "Runs",
+  "rule.automationGone": "An automation that was removed",
+  "rule.automationFailed": "Couldn’t read this automation.",
+  "rule.failed": "Couldn’t read what this rule joins and runs.",
+  "rule.draftWhy":
+    "A draft cannot run: it stays words until its holes are filled.",
+  "rule.skillOffLead": "Agents read the rule, not the skill it links.",
+  "rule.skillOffDetail":
+    "{name} stays off until its space’s owner or a pod admin turns it on.",
+  "rule.exception":
+    "To have the pod stop it, not only the agent, use an exception.",
+  "rule.exceptionDoor": "Exceptions",
+  // A personality's page
+  "personality.lock": "Never changes access",
+  "personality.roles": "Roles",
+  "personality.words": "Its words",
+  "personality.noWords": "It has no words yet.",
+  "personality.skills": "Skills",
+  "personality.rules": "Rules",
+  "personality.readsFirst": "Reads first",
+  "personality.prefers": "Prefers",
+  "personality.thinking": "Thinking",
+  "personality.unknown":
+    "{n, plural, one {# skill it names is not on this pod} other {# skills it names are not on this pod}}",
+  "personality.onlyYou": "Only you",
+  "personality.notFound": "No such personality",
+  "personality.notFound.hint": "It was archived, or it is someone else’s own.",
+  "personality.loading": "Loading personality…",
+  "personality.context.document": "A document",
+  "personality.context.entity": "A record",
+  "personality.context.space": "A space",
+  "tier.free": "Quick",
+  "tier.balanced": "Balanced",
+  "tier.advanced": "Deep",
+  "tier.complex": "Deepest",
+  "personality.marks.skills": "{n, plural, one {# skill} other {# skills}}",
+  "personality.marks.rules": "{n, plural, one {# rule} other {# rules}}",
+  "personality.marks.agents":
+    "{n, plural, one {# agent holds it} other {# agents hold it}}",
+  "personality.usedBy": "Agents that hold it",
+  "personality.usedBy.how":
+    "An agent wears it in chat when a turn, a channel or a space picks it, or as the default of a person’s Synap AI.",
+  "personality.steps": "Playbook steps",
+  "personality.steps.how": "An agent wears it when a step that names it runs.",
+  "personality.default": "Default",
+  "personality.unnamedAgent": "An agent with no name",
+  "personality.usageFailed": "Couldn’t read who uses it.",
+  // The New forms
+  "create.skill.title": "New skill",
+  "create.rule.title": "New rule",
+  "create.name": "Name",
+  "create.skill.words": "Its words",
+  "create.skill.wordsHint": "What an agent should know, in your words.",
+  "create.rule.words": "The rule, in your words",
+  "create.rule.wordsHint": "“Always…” or “Never…”",
+  "create.where": "Where",
+  "create.where.space": "Which space",
+  "create.save": "Create",
+  "create.cancel": "Cancel",
+  "create.failed": "The pod didn’t create it.",
+  "create.spacesFailed": "Couldn’t load your spaces.",
+  "create.proposed": "Filed for approval. It appears here once it is approved.",
+  "create.openRequests": "Open Requests",
+  // Editing on a skill's and a rule's page
+  "edit.edit": "Edit",
+  "edit.change": "Change",
+  "edit.more": "More for {name}",
+  "edit.skill.title": "Edit skill",
+  "edit.rule.title": "Edit rule",
+  "edit.save": "Save",
+  "edit.failed": "The pod didn’t save it.",
+  "edit.proposed": "Filed for approval. The page shows it once it is approved.",
+  "edit.whereFixed":
+    "It stays in its space: a space’s own know-how moves only with the space.",
+  "edit.turnOff": "Turn off",
+  "edit.turnOffTitle": "Turn off {name}?",
+  "edit.turnOffSkill": "No agent gets it until it is turned on again.",
+  "edit.turnOffRule": "No agent is held to it until it is turned on again.",
+  "edit.deleteTitle": "Delete {name}?",
+  "edit.deleteSkill":
+    "It is gone for every agent, and the rules that link it lose it.",
+  "edit.deleteRule": "No agent is held to it any more.",
+  "edit.deleteProposed": "Filed for approval: it is deleted once approved.",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  title: "Savoir-faire",
+  description:
+    "Les compétences quand le travail en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
+  processes: "Les processus sont dans Moteur",
+  new: "Nouveau",
+  "new.aria": "Ajouter au savoir-faire",
+  "new.skill": "Compétence",
+  "new.skill.hint": "Un savoir-faire chargé quand le travail le demande.",
+  "new.rule": "Règle",
+  "new.rule.hint": "Toujours ou jamais, à chaque fois.",
+  "section.skills": "Compétences",
+  "section.rules": "Règles",
+  "section.personalities": "Personnalités",
+  showAll: "Tout afficher ({n})",
+  "skills.description":
+    "Le savoir-faire qu’un agent charge quand le travail le demande.",
+  "skills.search": "Rechercher des compétences",
+  "skills.empty": "Aucune compétence pour l’instant",
+  "skills.empty.hint": "Notez une chose que vous expliquez à chaque agent.",
+  "skills.empty.member":
+    "Le savoir-faire qu’un agent charge quand le travail le demande apparaîtra ici une fois écrit.",
+  "skills.write": "Écrire une compétence",
+  "skills.none": "Aucune compétence ne correspond à « {query} ».",
+  "skills.noneHere": "Aucune compétence ne s’applique ici.",
+  "skills.failed": "Impossible de charger les compétences.",
+  "skills.partial":
+    "Seules les {count} premières compétences ont été lues : certaines peuvent manquer.",
+  "skills.list": "Toutes les compétences",
+  "skills.offOne": "est désactivée.",
+  "skills.offMany":
+    "{name} et {n, plural, one {# autre compétence sont désactivées} other {# autres compétences sont désactivées}}.",
+  "skills.offWhy":
+    "Aucun agent ne reçoit une compétence désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
+  readAndTurnOn: "Lire et activer",
+  "rules.failed": "Impossible de charger les règles.",
+  "rules.empty": "Aucune règle pour l’instant",
+  "rules.empty.hint":
+    "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
+  "rules.write": "Écrire une règle",
+  "personalities.description":
+    "Des façons de travailler que tout agent peut adopter. Jamais un changement d’accès.",
+  "personalities.empty":
+    "Aucune personnalité pour l’instant. Une personnalité est une façon de travailler que tout agent peut adopter.",
+  "personalities.failed": "Impossible de charger les personnalités.",
+  "filter.where": "Où",
+  "filter.anywhere": "Tous",
+  "where.everywhere": "Partout",
+  "where.onlyYou": "Vous seul",
+  "where.space": "Un espace",
+  "reach.always": "Toujours",
+  "reach.fits": "Quand c’est utile",
+  "mark.off": "Désactivée",
+  "mark.draft": "Brouillon",
+  "mark.must": "Impérative",
+  "mark.notPushed": "Pas envoyée à cet agent",
+  "mark.tooLong": "Trop longue pour être envoyée",
+  "mark.noRoom": "Plus de place",
+  "fact.strength": "Force",
+  "strength.guidance": "Conseil",
+  "strength.must": "Impérative",
+  "strength.failed": "Le pod n’a pas changé sa force.",
+  "strength.proposed": "Envoyée pour validation.",
+  "rule.mustWhy":
+    "Une règle impérative n’est que lue par l’agent : le pod ne l’arrête pas.",
+  "rule.turnIntoException": "En faire une exception",
+  "reaches.title": "Atteint maintenant",
+  "reaches.count": "{n, plural, one {# agent} other {# agents}}",
+  "reaches.none": "Aucun agent ne la reçoit maintenant.",
+  "reaches.failed": "Impossible de lire quels agents elle atteint.",
+  "reaches.capped": "Plus d’agents que ceux affichés ici.",
+  "reaches.unread":
+    "{n, plural, one {# agent n’a pas pu être lu} other {# agents n’ont pas pu être lus}}",
+  "reaches.always": "Toujours",
+  "reaches.fits": "Quand c’est utile",
+  "mark.reviewBy": "À revoir le {date}",
+  "mark.skillOff": "Sa compétence est désactivée",
+  retry: "Réessayer",
+  "object.words": "Ses mots",
+  "loading.skill": "Chargement de la compétence…",
+  "loading.rule": "Chargement de la règle…",
+  "id.loadsBy": "Chargée par",
+  "fact.where": "Où",
+  "fact.reaches": "Atteint un agent",
+  "fact.agents": "Quels agents",
+  "skill.rules": "Règles qui l’utilisent",
+  "skill.personalities": "Personnalités qui la chargent",
+  "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",
+  "skill.personalitiesFailed":
+    "Impossible de lire quelles personnalités la chargent.",
+  "fact.reviewBy": "À revoir le",
+  "rule.joins": "Les agents savent",
+  "rule.runs": "Lance",
+  "rule.automationGone": "Une automatisation supprimée",
+  "rule.automationFailed": "Impossible de lire cette automatisation.",
+  "rule.failed": "Impossible de lire ce que cette règle rejoint et lance.",
+  "rule.draftWhy":
+    "Un brouillon ne peut pas s’exécuter : il reste des mots tant que ses trous ne sont pas comblés.",
+  "rule.skillOffLead":
+    "Les agents lisent la règle, pas la compétence qu’elle relie.",
+  "rule.skillOffDetail":
+    "{name} reste désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
+  "rule.exception":
+    "Pour que le pod l’arrête, et pas seulement l’agent, utilisez une exception.",
+  "rule.exceptionDoor": "Exceptions",
+  "personality.lock": "Ne change jamais l’accès",
+  "personality.roles": "Rôles",
+  "personality.words": "Ses mots",
+  "personality.noWords": "Elle n’a pas encore de mots.",
+  "personality.skills": "Compétences",
+  "personality.rules": "Règles",
+  "personality.readsFirst": "Lit d’abord",
+  "personality.prefers": "Préfère",
+  "personality.thinking": "Réflexion",
+  "personality.unknown":
+    "{n, plural, one {# compétence qu’elle nomme n’est pas sur ce pod} other {# compétences qu’elle nomme ne sont pas sur ce pod}}",
+  "personality.onlyYou": "Vous seul",
+  "personality.notFound": "Personnalité introuvable",
+  "personality.notFound.hint":
+    "Elle a été archivée, ou elle appartient à quelqu’un d’autre.",
+  "personality.loading": "Chargement de la personnalité…",
+  "personality.context.document": "Un document",
+  "personality.context.entity": "Une fiche",
+  "personality.context.space": "Un espace",
+  "tier.free": "Rapide",
+  "tier.balanced": "Équilibrée",
+  "tier.advanced": "Approfondie",
+  "tier.complex": "La plus approfondie",
+  "personality.marks.skills":
+    "{n, plural, one {# compétence} other {# compétences}}",
+  "personality.marks.rules": "{n, plural, one {# règle} other {# règles}}",
+  "personality.marks.agents":
+    "{n, plural, one {# agent l’adopte} other {# agents l’adoptent}}",
+  "personality.usedBy": "Agents qui l’ont",
+  "personality.usedBy.how":
+    "Un agent l’adopte dans le chat quand un tour, un canal ou un espace la choisit, ou comme personnalité par défaut du Synap AI d’une personne.",
+  "personality.steps": "Étapes de playbook",
+  "personality.steps.how":
+    "Un agent l’adopte quand une étape qui la nomme s’exécute.",
+  "personality.default": "Par défaut",
+  "personality.unnamedAgent": "Un agent sans nom",
+  "personality.usageFailed": "Impossible de lire qui l’utilise.",
+  "create.skill.title": "Nouvelle compétence",
+  "create.rule.title": "Nouvelle règle",
+  "create.name": "Nom",
+  "create.skill.words": "Ses mots",
+  "create.skill.wordsHint": "Ce qu’un agent doit savoir, avec vos mots.",
+  "create.rule.words": "La règle, avec vos mots",
+  "create.rule.wordsHint": "« Toujours… » ou « Jamais… »",
+  "create.where": "Où",
+  "create.where.space": "Quel espace",
+  "create.save": "Créer",
+  "create.cancel": "Annuler",
+  "create.failed": "Le pod ne l’a pas créée.",
+  "create.spacesFailed": "Impossible de charger vos espaces.",
+  "create.proposed":
+    "Envoyée pour validation. Elle apparaîtra ici une fois validée.",
+  "create.openRequests": "Ouvrir les demandes",
+  "edit.edit": "Modifier",
+  "edit.change": "Changer",
+  "edit.more": "Plus pour {name}",
+  "edit.skill.title": "Modifier la compétence",
+  "edit.rule.title": "Modifier la règle",
+  "edit.save": "Enregistrer",
+  "edit.failed": "Le pod ne l’a pas enregistrée.",
+  "edit.proposed":
+    "Envoyée pour validation. La page l’affiche une fois validée.",
+  "edit.whereFixed":
+    "Elle reste dans son espace : le savoir-faire d’un espace ne bouge qu’avec l’espace.",
+  "edit.turnOff": "Désactiver",
+  "edit.turnOffTitle": "Désactiver {name} ?",
+  "edit.turnOffSkill":
+    "Aucun agent ne la reçoit tant qu’elle n’est pas réactivée.",
+  "edit.turnOffRule":
+    "Aucun agent n’y est tenu tant qu’elle n’est pas réactivée.",
+  "edit.deleteTitle": "Supprimer {name} ?",
+  "edit.deleteSkill":
+    "Elle disparaît pour tous les agents, et les règles qui la relient la perdent.",
+  "edit.deleteRule": "Plus aucun agent n’y est tenu.",
+  "edit.deleteProposed":
+    "Envoyée pour validation : elle est supprimée une fois validée.",
+};
+
+export const KNOWHOW_CATALOGS = { en, fr };
+
+/** Know-how's translator in the ambient catalog locale, for the pure parts. */
+export function knowhowT() {
+  return createT(ambientCatalogLocale(), KNOWHOW_CATALOGS);
+}

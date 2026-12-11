@@ -1,0 +1,528 @@
+"use client";
+
+/**
+ * A role's page (preview `pm-role`, `pm-role-new`): what it allows area by
+ * area, the two lines that bound it (writes still ask first unless an
+ * exception says otherwise; a personality never changes access), what it
+ * never allows, and who holds it.
+ *
+ *   built-in   fixed: the levels as marks, one primary, Duplicate, which
+ *              makes "<name> (copy)", a custom role, and opens it
+ *   custom     the role made here: its name and line edit in place, each
+ *              area's level is the level control and saves on change
+ *              (`grantRoles.update`, through `setAreaLevel`: the shared
+ *              model narrows or widens exactly one area); Duplicate; Delete
+ *              (`grantRoles.archive`), which never changes what was already
+ *              given (a role is copied when it is given)
+ *
+ * Who holds it: the agents whose limits equal it today (`roles.ts`); a
+ * failed read says so. The id is a preset id or a stored role's uuid; one
+ * that is neither is "No such role" (gone), never an empty page.
+ */
+
+import { addToast, Button, Input } from "@heroui/react";
+import { ArrowLeft, ChevronRight, Lock, X } from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ACCESS_AREAS,
+  AREA_LEVELS,
+  areaLevelLabel,
+  setAreaLevel,
+  toGrantRoleInput,
+  type AccessAreaId,
+  type AreaLevel,
+  type GrantRole,
+} from "@synap-core/types/grants";
+import { navHref, navSection } from "../../../../../lib/console-nav";
+import { readableError } from "../../../../../lib/format";
+import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
+import { trpc } from "../../../../../lib/trpc";
+import { ACCESS_CATALOGS } from "../../../../_lib/access/copy";
+import { andList, areaWord } from "../../../../_lib/access/access-view";
+import { AgentMark } from "../../../../_lib/object/provenance-chips";
+import { AccessLevelMark } from "../../../../_lib/access/level-mark";
+import { SegmentedLevelControl } from "../../../../_lib/access/level-control";
+import { ROLES_CATALOGS } from "../../../../_lib/access/roles-copy";
+import { holderHref } from "../../../access/_lib/who-can-model";
+import {
+  builtInRoles,
+  isBuiltInRole,
+  type RoleHolderLike,
+  roleLevels,
+  roleLine,
+  roleName,
+  roleNever,
+} from "../../../../_lib/access/roles";
+import { ConfirmModal } from "../../../components/confirm-modal";
+import {
+  PageHeader,
+  PageShell,
+  PageSkeleton,
+} from "../../../components/page-header";
+import { ResourceRowError } from "../../../components/resource-row";
+import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
+import { useCreateRole } from "../../_lib/use-create-role";
+import { useRolesData } from "../../_lib/use-roles";
+
+/** Holders listed before "Show all N" (lists are capped). */
+const HOLDERS_SHOWN = 5;
+
+export default function RolePage() {
+  const t = useT(PERMISSIONS_CATALOGS);
+  const params = useParams<{ id: string }>();
+  const id = decodeURIComponent(params.id ?? "");
+  const data = useRolesData({ people: false });
+  const preset = builtInRoles().find((r) => r.id === id) ?? null;
+  const role: GrantRole | null =
+    preset ?? data.custom.find((r) => r.id === id) ?? null;
+
+  if (!role) {
+    if (data.stored.isLoading)
+      return (
+        <PageShell>
+          <PageSkeleton rows={7} />
+        </PageShell>
+      );
+    if (data.stored.isError)
+      return (
+        <PageShell>
+          <BackToRoles />
+          <ResourceRowError
+            message={t("role.failed")}
+            onRetry={() => void data.stored.refetch()}
+          />
+        </PageShell>
+      );
+    return (
+      <PageShell>
+        <BackToRoles />
+        <PageHeader
+          title={t("role.notFound.title")}
+          description={t("role.notFound.body")}
+        />
+      </PageShell>
+    );
+  }
+  return <RoleBody key={role.id} role={role} data={data} />;
+}
+
+function BackToRoles() {
+  const t = useT(PERMISSIONS_CATALOGS);
+  return (
+    <Link
+      href={navHref("permRoles")}
+      className="mb-5 flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/65 transition-colors hover:text-foreground"
+    >
+      <ArrowLeft className="h-3.5 w-3.5" />
+      {t("roles.title")}
+    </Link>
+  );
+}
+
+function RoleBody({
+  role,
+  data,
+}: {
+  role: GrantRole;
+  data: ReturnType<typeof useRolesData>;
+}) {
+  const t = useT(PERMISSIONS_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
+  const locale = useConsoleLocale();
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const words = useMemo(
+    () => ({
+      area: (id: AccessAreaId) => areaWord(ta, id),
+      and: (items: string[]) => andList(ta, items),
+    }),
+    [ta]
+  );
+  const fixed = isBuiltInRole(role);
+  // Only a pod admin edits a custom role and makes new ones (`canManage`);
+  // anyone else reads it as they read a built-in role.
+  const editable = !fixed && data.canManage;
+  const madeBy = fixed ? null : (data.meta.get(role.id)?.madeBy ?? null);
+  const levels = roleLevels(role);
+  const never = roleNever(tr, levels, words);
+  const duplicate = useCreateRole(data.roles);
+
+  // A custom role edits in place; each change saves the whole role (the
+  // update door takes it whole), keeping what this page does not edit.
+  const [name, setName] = useState(role.name);
+  const [description, setDescription] = useState(role.description);
+  useEffect(() => setName(role.name), [role.name]);
+  useEffect(() => setDescription(role.description), [role.description]);
+  const update = trpc.grantRoles.update.useMutation({
+    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onError: (e) => {
+      if (redirectToLoginIfUnauthorized(e)) return;
+      addToast({
+        title: t("role.saveFailed"),
+        description: readableError(e.message),
+        color: "danger",
+      });
+      setName(role.name);
+      setDescription(role.description);
+    },
+  });
+  const save = (next: {
+    name?: string;
+    description?: string;
+    permissions?: string[];
+  }) => {
+    const permissions = next.permissions ?? [...role.grant.permissions];
+    if (permissions.length === 0) {
+      addToast({ title: t("role.atLeastOne"), color: "warning" });
+      return;
+    }
+    const input = toGrantRoleInput(
+      (next.name ?? name).trim() || role.name,
+      next.description ?? description,
+      { ...role.grant, permissions }
+    );
+    update.mutate({
+      id: role.id,
+      ...input,
+      ...(role.uses ? { uses: [...role.uses] } : {}),
+    });
+  };
+
+  const [deleting, setDeleting] = useState(false);
+  const archive = trpc.grantRoles.archive.useMutation({
+    onSuccess: () => {
+      addToast({ title: t("role.archived"), color: "default" });
+      void utils.grantRoles.list.invalidate();
+      router.push(navHref("permRoles"));
+    },
+    onError: (e) => {
+      if (redirectToLoginIfUnauthorized(e)) return;
+      setDeleting(false);
+      addToast({
+        title: t("role.saveFailed"),
+        description: readableError(e.message),
+        color: "danger",
+      });
+    },
+  });
+
+  const levelWords = Object.fromEntries(
+    AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
+  ) as Record<AreaLevel, string>;
+  const shownName = roleName(tr, role);
+  const entry = data.holders.get(role.id);
+  const holders = entry?.holders ?? [];
+
+  return (
+    <PageShell>
+      <BackToRoles />
+      {!editable ? (
+        <PageHeader
+          title={shownName}
+          description={
+            <>
+              {roleLine(tr, role, words)}
+              {madeBy ? (
+                <span className="block text-[12px] text-foreground/55">
+                  {tr("role.madeBy", { name: madeBy })}
+                </span>
+              ) : null}
+            </>
+          }
+          actions={
+            data.canManage ? (
+              <Button
+                size="md"
+                color="primary"
+                radius="md"
+                isLoading={duplicate.isPending}
+                onPress={() => duplicate.run(role)}
+              >
+                {t("role.duplicate")}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <Input
+              aria-label={t("role.name")}
+              value={name}
+              onValueChange={setName}
+              onBlur={() => {
+                if (name.trim() && name.trim() !== role.name) save({ name });
+                else setName(role.name);
+              }}
+              variant="underlined"
+              classNames={{
+                input:
+                  "font-heading text-[22px] font-medium tracking-tight text-foreground",
+              }}
+            />
+            <Input
+              aria-label={t("role.description")}
+              placeholder={t("role.description.placeholder")}
+              value={description}
+              onValueChange={setDescription}
+              onBlur={() => {
+                if (description.trim() !== role.description.trim())
+                  save({ description });
+              }}
+              variant="underlined"
+              size="sm"
+              classNames={{ input: "text-[13px] text-foreground/70" }}
+            />
+            <span className="text-[11.5px] text-foreground/55">
+              {tr("role.origin.custom")}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              isLoading={duplicate.isPending}
+              onPress={() => duplicate.run(role)}
+            >
+              {t("role.duplicate")}
+            </Button>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              color="danger"
+              onPress={() => setDeleting(true)}
+            >
+              {t("role.archive")}
+            </Button>
+          </div>
+        </header>
+      )}
+
+      <section
+        aria-label={t("role.allows")}
+        className="mb-8 flex flex-col gap-3"
+      >
+        <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+          {t("role.allows")}
+        </h2>
+        <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
+          {ACCESS_AREAS.map((a) => (
+            <div
+              key={a.id}
+              className="flex min-h-12 flex-wrap items-center gap-3 px-4 py-2"
+            >
+              <span className="min-w-[9rem] flex-1 text-[13px] text-foreground">
+                {areaWord(ta, a.id)}
+              </span>
+              {!editable ? (
+                <AccessLevelMark level={levels[a.id]} locale={locale} />
+              ) : (
+                <SegmentedLevelControl
+                  label={t("role.levelAria", {
+                    area: areaWord(ta, a.id),
+                    role: shownName,
+                  })}
+                  levels={AREA_LEVELS}
+                  level={levels[a.id]}
+                  words={levelWords}
+                  quiet="none"
+                  isDisabled={update.isPending}
+                  onChange={(l) =>
+                    save({
+                      permissions: setAreaLevel(
+                        role.grant.permissions,
+                        a.id,
+                        l
+                      ),
+                    })
+                  }
+                />
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl ring-1 ring-inset ring-foreground/10">
+          <BoundLine
+            text={t("role.exceptions")}
+            door={t("role.exceptions.door")}
+            href={navHref("approvals")}
+          />
+          <BoundLine
+            text={t("role.personalities")}
+            door={t("role.personalities.door")}
+            // Know-how is the personalities' home (their own page lands
+            // with lane W5a; its section page lists them).
+            href={navSection("knowhow").href}
+            lock
+          />
+        </div>
+      </section>
+
+      {never.length > 0 ? (
+        <section
+          aria-label={t("role.never")}
+          className="mb-8 flex flex-col gap-3"
+        >
+          <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+            {t("role.never")}
+          </h2>
+          <ul className="flex flex-wrap gap-2">
+            {never.map((n) => (
+              <li
+                key={n}
+                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80"
+              >
+                <X aria-hidden className="h-3 w-3 text-foreground/50" />
+                {n}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <section
+        aria-label={t("role.holders")}
+        className="mb-8 flex flex-col gap-3"
+      >
+        <h2 className="flex items-baseline gap-1.5 text-[14px] font-medium tracking-tight text-foreground">
+          {t("role.holders")}
+          {data.held.isSuccess && holders.length > 0 ? (
+            <span className="text-[13px] tabular-nums text-foreground/45">
+              {holders.length}
+            </span>
+          ) : null}
+        </h2>
+        {entry?.match === "value" && holders.length > 0 ? (
+          // A built-in role leaves no trace: these hold the same access.
+          <p className="-mt-1 text-[12.5px] text-foreground/60">
+            {tr("role.holders.sameAccess", { role: shownName })}
+          </p>
+        ) : null}
+        {data.held.isLoading ? (
+          <PageSkeleton rows={2} />
+        ) : data.held.isError ? (
+          <ResourceRowError
+            message={t("home.holdersFailed")}
+            onRetry={() => void data.held.refetch()}
+          />
+        ) : holders.length === 0 ? (
+          // INVITE: a role is given from an agent's page.
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+            <span className="flex-1 text-[12.5px] text-foreground/70">
+              {t("role.holders.empty")}
+            </span>
+            <Button
+              as={Link}
+              href={navHref("agents")}
+              size="sm"
+              variant="flat"
+              radius="md"
+            >
+              {t("role.holders.toAgents")}
+            </Button>
+          </div>
+        ) : (
+          <HolderList holders={holders} />
+        )}
+      </section>
+
+      <ConfirmModal
+        isOpen={deleting}
+        onClose={() => setDeleting(false)}
+        onConfirm={() => archive.mutate({ id: role.id })}
+        title={t("role.archive.title", { name: shownName })}
+        consequence={t("role.archive.body")}
+        confirmLabel={t("role.archive.confirm")}
+        isPending={archive.isPending}
+      />
+    </PageShell>
+  );
+}
+
+function BoundLine({
+  text,
+  door,
+  href,
+  lock = false,
+}: {
+  text: string;
+  door: string;
+  href: string;
+  lock?: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[12.5px] transition-colors hover:bg-foreground/[0.03]"
+    >
+      {lock ? (
+        <Lock aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground/55" />
+      ) : null}
+      <span className="flex-1 text-foreground/80">{text}</span>
+      <span className="text-foreground/55">{door}</span>
+      <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
+    </Link>
+  );
+}
+
+/** Each holder, a door to its own page, with what it is (agent, key…). */
+function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
+  const t = useT(PERMISSIONS_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
+  const [all, setAll] = useState(false);
+  const shown = all ? holders : holders.slice(0, HOLDERS_SHOWN);
+  return (
+    <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
+      {shown.map((h) => {
+        const href = holderHref(h);
+        const body = (
+          <>
+            <AgentMark name={h.name ?? ""} />
+            <span className="flex-1 truncate">{h.name}</span>
+            <span className="text-[12px] text-foreground/55">
+              {tr(`role.holderKind.${h.kind}`)}
+            </span>
+          </>
+        );
+        return href ? (
+          <Link
+            key={`${h.kind}:${h.id}`}
+            href={href}
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.03]"
+          >
+            {body}
+            <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
+          </Link>
+        ) : (
+          <div
+            key={`${h.kind}:${h.id}`}
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground"
+          >
+            {body}
+          </div>
+        );
+      })}
+      {!all && holders.length > HOLDERS_SHOWN ? (
+        <div className="px-2 py-1.5">
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setAll(true)}
+          >
+            {t("role.holders.showAll", { n: holders.length })}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

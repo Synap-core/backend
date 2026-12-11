@@ -1,0 +1,431 @@
+"use client";
+
+/**
+ * Editing a skill or a rule on its own page (founder, 10–11 Dec 2026: one
+ * object, one home): the header's Edit, the ⋯ menu (Turn off, Delete) and
+ * the facts' "Change" doors, which open the SAME form on the field they
+ * name. A pod admin's doors; anyone else reads the page.
+ *
+ * Which door the pod takes each edit through, decided by the row:
+ *   • an instruction skill, or a rule written as plain words (`form:
+ *     "prose"`, `skills.getRule`): `skills.update` (its words are its body;
+ *     a prose rule whose name IS its words keeps the two in step);
+ *   • a rule the rule loop wrote (`form: "loop"`): `skills.updateRule`, sent
+ *     back as the pod read it (draft, what it joins and runs) with only the
+ *     words and where changed.
+ *
+ * Where: a rule the loop wrote moves anywhere (its door takes a space); a
+ * skill or a prose rule moves between Everywhere and Only you, and a space's
+ * own stays in its space (`skills.update` takes no space). Each answer is
+ * the pod's: updated, filed for approval, or its refusal in its own words.
+ */
+
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  Input,
+  Select,
+  SelectItem,
+  Textarea,
+} from "@heroui/react";
+import { MoreHorizontal, Pencil } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { navHref } from "../../../../lib/console-nav";
+import { readableError } from "../../../../lib/format";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { trpc } from "../../../../lib/trpc";
+import { useSetSkillApproved } from "../../../_lib/presence/use-request-doors";
+import { ConfirmModal } from "../../components/confirm-modal";
+import { FormModal } from "../../components/form-modal";
+import { SegmentedChoice } from "../../components/segmented-choice";
+import { KNOWHOW_CATALOGS } from "./copy";
+import { editPlanOf, sameWords, type EditableRow } from "./edit-model";
+import { scopeOf } from "./knowhow-model";
+
+type WhereChoice = "pod" | "workspace" | "user";
+
+/** Which field a door opened the form on (it takes the focus). */
+export type EditField = "words" | "where";
+
+/** A "Change" door beside a fact: it opens the page's one edit form. */
+export function ChangeDoor({
+  value,
+  onPress,
+}: {
+  value: string;
+  onPress: () => void;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  return (
+    <span className="flex flex-wrap items-center gap-x-2">
+      <span>{value}</span>
+      <button
+        type="button"
+        onClick={onPress}
+        className="rounded-sm text-[12px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        {t("edit.change")}
+      </button>
+    </span>
+  );
+}
+
+export function KnowhowEditForm({
+  kind,
+  row,
+  focus,
+  onClose,
+}: {
+  kind: "skill" | "rule";
+  row: EditableRow;
+  focus: EditField;
+  onClose: () => void;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
+  // The same read `RuleBody` makes: which form the rule is, and what to send
+  // back unchanged. NOT_FOUND = a rule known by its slug only: plain words.
+  const rule = trpc.skills.getRule.useQuery(
+    {
+      id: row.id,
+      ...(row.workspaceId ? { workspaceId: row.workspaceId } : {}),
+    },
+    { enabled: kind === "rule", retry: false }
+  );
+  const ruleRead =
+    kind !== "rule"
+      ? null
+      : rule.data
+        ? {
+            form: rule.data.rule.form,
+            intent: rule.data.rule.rule.intent,
+            draft: rule.data.rule.rule.draft === true,
+            factSkillId: rule.data.rule.rule.factSkillId ?? null,
+            automationIds: rule.data.divergence.behaviours
+              .filter((b) => b.status !== "missing")
+              .map((b) => b.automationId),
+          }
+        : rule.error?.data?.code === "NOT_FOUND"
+          ? "words-only"
+          : null;
+  const plan = editPlanOf(kind, row, ruleRead);
+
+  const [name, setName] = useState(row.name);
+  const [words, setWords] = useState<string | null>(null);
+  const [where, setWhere] = useState<WhereChoice>(scopeOf(row));
+  const [spaceId, setSpaceId] = useState<string | null>(row.workspaceId);
+  const [error, setError] = useState<string | null>(null);
+  const [proposed, setProposed] = useState(false);
+  const shownWords = words ?? plan?.words ?? "";
+
+  const done = async (result: { status: string; reason?: string }) => {
+    if (result.status === "updated") {
+      await Promise.all([
+        utils.skills.get.invalidate({ id: row.id }),
+        utils.skills.getRule.invalidate(),
+        utils.skills.list.invalidate(),
+        utils.knowhow.reachesNow.invalidate({ skillId: row.id }),
+      ]);
+      onClose();
+    } else if (result.status === "proposed") setProposed(true);
+    else setError(result.reason || t("edit.failed"));
+  };
+  const fail = (err: { message: string }) =>
+    setError(readableError(err.message) ?? t("edit.failed"));
+  const update = trpc.skills.update.useMutation({
+    onSuccess: done,
+    onError: fail,
+  });
+  const updateRule = trpc.skills.updateRule.useMutation({
+    onSuccess: done,
+    onError: fail,
+  });
+
+  const pending = update.isPending || updateRule.isPending;
+  const canSubmit =
+    plan !== null &&
+    shownWords.trim().length > 0 &&
+    (kind === "rule" || name.trim().length > 0) &&
+    (where !== "workspace" || spaceId !== null);
+
+  const submit = () => {
+    if (!plan) return;
+    setError(null);
+    const nextWords = shownWords.trim();
+    if (plan.door === "rule") {
+      updateRule.mutate({
+        id: row.id,
+        intent: nextWords,
+        scope:
+          where === "workspace" && spaceId
+            ? { kind: "workspace" as const, workspaceId: spaceId }
+            : { kind: where === "user" ? ("user" as const) : ("pod" as const) },
+        draft: plan.draft,
+        ...(plan.factSkillId ? { factSkillId: plan.factSkillId } : {}),
+        automationIds: [...plan.automationIds],
+      });
+      return;
+    }
+    update.mutate({
+      id: row.id,
+      body: nextWords,
+      // A skill's name is its own field; a prose rule whose name is its
+      // words keeps the two in step (its title IS the rule).
+      ...(kind === "skill"
+        ? { name: name.trim() }
+        : sameWords(row.name, plan.words)
+          ? { name: nextWords.slice(0, 255) }
+          : {}),
+      ...(plan.whereChoices.length > 1 && where !== row.scope
+        ? { scope: where === "user" ? ("user" as const) : ("pod" as const) }
+        : {}),
+    });
+  };
+
+  const title = kind === "skill" ? t("edit.skill.title") : t("edit.rule.title");
+  if (proposed) {
+    return (
+      <FormModal
+        title={title}
+        submitLabel={t("create.openRequests")}
+        isPending={false}
+        canSubmit
+        error={null}
+        onSubmit={() => router.push(navHref("review"))}
+        onClose={onClose}
+      >
+        <p className="text-[13px] text-foreground/80" role="status">
+          {t("edit.proposed")}
+        </p>
+      </FormModal>
+    );
+  }
+
+  const choices = plan?.whereChoices ?? [];
+  const whereLabel: Record<WhereChoice, string> = {
+    pod: t("where.everywhere"),
+    workspace: t("where.space"),
+    user: t("where.onlyYou"),
+  };
+  return (
+    <FormModal
+      title={title}
+      submitLabel={t("edit.save")}
+      isPending={pending}
+      canSubmit={canSubmit}
+      error={
+        error ??
+        (kind === "rule" && rule.isError && ruleRead === null
+          ? t("rule.failed")
+          : null)
+      }
+      onSubmit={submit}
+      onClose={onClose}
+    >
+      {kind === "skill" && (
+        <Input
+          label={t("create.name")}
+          labelPlacement="outside"
+          value={name}
+          onValueChange={setName}
+          size="sm"
+          radius="md"
+          variant="bordered"
+          maxLength={255}
+        />
+      )}
+      <Textarea
+        label={
+          kind === "skill" ? t("create.skill.words") : t("create.rule.words")
+        }
+        labelPlacement="outside"
+        value={shownWords}
+        onValueChange={setWords}
+        minRows={kind === "skill" ? 6 : 2}
+        size="sm"
+        radius="md"
+        variant="bordered"
+        isDisabled={plan === null}
+        autoFocus={focus === "words"}
+      />
+      {choices.length > 1 ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12.5px] text-foreground">
+            {t("create.where")}
+          </span>
+          <SegmentedChoice
+            radio
+            ariaLabel={t("create.where")}
+            active={where}
+            onSelect={setWhere}
+            options={choices.map((key) => ({ key, label: whereLabel[key] }))}
+          />
+        </div>
+      ) : (
+        // A space's own skill stays in its space: said, never a dead control.
+        focus === "where" &&
+        row.scope === "workspace" && (
+          <p className="text-[12px] text-foreground/65">
+            {t("edit.whereFixed")}
+          </p>
+        )
+      )}
+      {where === "workspace" && choices.includes("workspace") && (
+        <Select
+          label={t("create.where.space")}
+          labelPlacement="outside"
+          size="sm"
+          radius="md"
+          variant="bordered"
+          isLoading={spaces.isLoading}
+          errorMessage={spaces.isError ? t("create.spacesFailed") : undefined}
+          isInvalid={spaces.isError}
+          selectedKeys={spaceId ? [spaceId] : []}
+          onSelectionChange={(keys) => {
+            const first = [...(keys as Set<string>)][0];
+            setSpaceId(first ?? null);
+          }}
+        >
+          {(spaces.data ?? []).map((s) => (
+            <SelectItem key={s.id}>{s.name}</SelectItem>
+          ))}
+        </Select>
+      )}
+    </FormModal>
+  );
+}
+
+/**
+ * The header's doors for a pod admin: Edit, and the ⋯ menu (Turn off when it
+ * is on, Delete), each confirmed. Turning off asks no proof (the pod gates
+ * only the yes); Delete is the pod's call (deleted, or filed for approval).
+ */
+export function KnowhowHeaderDoors({
+  kind,
+  id,
+  name,
+  approved,
+  onEdit,
+}: {
+  kind: "skill" | "rule";
+  id: string;
+  name: string;
+  approved: boolean;
+  onEdit: () => void;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const [dialog, setDialog] = useState<"off" | "delete" | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const close = () => {
+    setDialog(null);
+    setNote(null);
+  };
+  const turnOff = useSetSkillApproved(undefined, {
+    onSuccess: async () => {
+      close();
+      await Promise.all([
+        utils.skills.get.invalidate({ id }),
+        utils.skills.list.invalidate(),
+      ]);
+    },
+    onError: (err) => setNote(readableError(err.message) ?? t("edit.failed")),
+  });
+  const remove = trpc.skills.delete.useMutation({
+    onSuccess: async (result) => {
+      if (result.status === "proposed") {
+        setNote(t("edit.deleteProposed"));
+        return;
+      }
+      await utils.skills.list.invalidate();
+      router.push(navHref(kind === "rule" ? "rules" : "skills"));
+    },
+    onError: (err) => setNote(readableError(err.message) ?? t("edit.failed")),
+  });
+  const more = t("edit.more", { name });
+  const del = resolveActionLabel("delete");
+  return (
+    <>
+      <Button
+        size="sm"
+        radius="md"
+        variant="flat"
+        startContent={<Pencil className="h-3.5 w-3.5" aria-hidden />}
+        onPress={onEdit}
+      >
+        {t("edit.edit")}
+      </Button>
+      <Dropdown placement="bottom-end">
+        <DropdownTrigger>
+          <Button
+            size="sm"
+            radius="md"
+            variant="light"
+            isIconOnly
+            aria-label={more}
+          >
+            <MoreHorizontal className="h-4 w-4" aria-hidden />
+          </Button>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={more}
+          onAction={(key) => setDialog(key === "off" ? "off" : "delete")}
+        >
+          {[
+            ...(approved
+              ? [<DropdownItem key="off">{t("edit.turnOff")}</DropdownItem>]
+              : []),
+            <DropdownItem key="delete" className="text-danger" color="danger">
+              {del}
+            </DropdownItem>,
+          ]}
+        </DropdownMenu>
+      </Dropdown>
+      <ConfirmModal
+        isOpen={dialog === "off"}
+        onClose={close}
+        onConfirm={() => turnOff.mutate({ id, approved: false })}
+        title={t("edit.turnOffTitle", { name })}
+        consequence={
+          kind === "rule" ? t("edit.turnOffRule") : t("edit.turnOffSkill")
+        }
+        confirmLabel={t("edit.turnOff")}
+        confirmColor="warning"
+        isPending={turnOff.isPending}
+      >
+        {note && <p className="text-[12.5px] text-status-down">{note}</p>}
+      </ConfirmModal>
+      <ConfirmModal
+        isOpen={dialog === "delete"}
+        onClose={close}
+        onConfirm={() => remove.mutate({ id })}
+        title={t("edit.deleteTitle", { name })}
+        consequence={
+          kind === "rule" ? t("edit.deleteRule") : t("edit.deleteSkill")
+        }
+        confirmLabel={del}
+        confirmColor="danger"
+        isPending={remove.isPending}
+      >
+        {note && (
+          <p
+            className={`text-[12.5px] ${remove.data?.status === "proposed" ? "text-foreground/80" : "text-status-down"}`}
+          >
+            {note}
+          </p>
+        )}
+      </ConfirmModal>
+    </>
+  );
+}
