@@ -650,6 +650,15 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "stepRunner.person": "Vous",
   "stepRunner.ai": "Un agent",
   "stepRunner.automatic": "S’exécute tout seul",
+  // ── Step fields: `stepField.<field>` (the step panel's labels) ──
+  "stepField.goal": "Consigne",
+  "stepField.runner": "Réalisé par",
+  "stepField.tools": "Utilise",
+  "stepField.expectedOutputs": "Produit",
+  "stepField.subjectStatus": "Le fait passer à",
+  "stepField.onApproved": "Une fois approuvé",
+  "stepField.expression": "Examine",
+  "stepField.cases": "Branches",
   // ── Agent wake: `agentWake.state.<state>`, `agentWake.refusal.<why>` and its fix ──
   "agentWake.state.awake": "Prêt",
   "agentWake.state.can_wake": "Peut démarrer",

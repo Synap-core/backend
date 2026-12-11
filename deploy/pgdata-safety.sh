@@ -20,7 +20,7 @@
 #      ("legacy" layout) and moves it into the volume — with a pre-move dump
 #      and a `docker commit` rescue image — then verifies row counts match.
 #   4. compose: the `postgres-backup` service runs `backup_loop` below: it
-#      dumps every database hourly to deploy/backups/postgres on the HOST
+#      dumps every database (every 6 h by default, decision D7) to deploy/backups/postgres on the HOST
 #      (outside Docker's volume store, so `prune --volumes` / `down -v` cannot
 #      reach it) and, once `synap backup init` ran, pushes an ENCRYPTED restic
 #      snapshot off the host (see "Off-host backups" further down).
@@ -1756,7 +1756,7 @@ backup_loop() {
         _bk_kit_layout || true
         _bk_plan_base_write || true
         if _bk_auto_init_due; then backup_init --non-interactive || true; fi
-        every="$(_bk_plan database.everySeconds)"; every="${every:-${BACKUP_INTERVAL_SECONDS:-3600}}"
+        every="$(_bk_plan database.everySeconds)"; every="${every:-${BACKUP_INTERVAL_SECONDS:-21600}}"
         # The healthcheck's clock: two of these without a dump is unhealthy.
         printf '%s\n' "$every" > "$(_bk_backups_dir)/.interval" 2>/dev/null || true
         if why="$(_bk_plan_paused)"; then

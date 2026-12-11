@@ -125,4 +125,44 @@ describe("handleFrameSelection", () => {
     expect(handleFrameSelection({ source: FRAME, data }, null, d)).toBe(false);
     expect(calls).toEqual([]);
   });
+
+  // An object page with a step panel (a process, an automation): the rows
+  // rule out a step's open swallowed as a selection (a step that runs
+  // another process must still open it), and the panel staying open beside
+  // the object that open shows.
+  it("an object page's door takes a step, and leaves every open to the link door", () => {
+    const calls: Array<MapSelection | null> = [];
+    const d = {
+      select: (s: MapSelection | null) => calls.push(s),
+      opens: "pass" as const,
+    };
+    expect(
+      handleFrameSelection(
+        {
+          source: FRAME,
+          data: {
+            type: "synap:context-update",
+            meta: { mapSelection: { type: "step", id: "file-pack" } },
+          },
+        },
+        FRAME,
+        d
+      )
+    ).toBe(true);
+    expect(
+      handleFrameSelection(
+        {
+          source: FRAME,
+          data: {
+            type: "synap:surface:open",
+            surface: { kind: "object", objectKind: "playbook", objectId: UUID },
+          },
+        },
+        FRAME,
+        d
+      )
+    ).toBe(false);
+    // The step, then cleared by the open: never a `playbook` selection.
+    expect(calls).toEqual([{ type: "step", id: "file-pack" }, null]);
+  });
 });

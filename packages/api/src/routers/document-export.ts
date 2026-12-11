@@ -4,10 +4,16 @@
  * `documentsRouter`; kept in their own module so the document read and edit
  * doors stay as they are.
  *
- *   exportStatus  whether the pod's PDF engine can take work now (`off`: not
- *                 turned on on this pod; `down`: on but not answering). The
- *                 page disables "PDF on the pod" WITH this reason, never
- *                 silently; printing from the browser needs no engine.
+ *   exportStatus  for one document: whether the pod's PDF engine can take
+ *                 work now (`off`: not turned on on this pod; `down`: on but
+ *                 not answering), and whether its PDF would be KEPT for this
+ *                 person (`keep`: `read_only` = they read the document but
+ *                 may not add to the space it is kept in; `unread` = that
+ *                 read failed, which is not a "no"; the run's own step 3,
+ *                 `pdfOfDocumentKeep`). The two reads are independent: one
+ *                 failing never hides the other. The page disables "PDF on
+ *                 the pod" WITH its reason, never silently; printing from the
+ *                 browser needs no engine and no write.
  *   exportPdf     runs `pdf.from_document` through the ONE governed capability
  *                 door (`executeCapability`), as the signed-in person: the
  *                 verb reads the document on its own floor, homes the new file
@@ -17,9 +23,17 @@
  *                 reason it was not.
  */
 import { z } from "zod";
+import { createLogger } from "@synap-core/core";
 import { protectedProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { loadReadableDocument } from "../utils/document-edit-access.js";
+import type { PdfEngineState } from "../services/pdf/stirling-client.js";
+import {
+  isPdfRefusalCode,
+  type PdfRefusalCode,
+} from "../services/pdf/refusal-codes.js";
+
+const logger = createLogger({ module: "document-export" });
 
 /** The verb a document's "PDF on the pod" runs. */
 export const DOCUMENT_PDF_VERB = "pdf.from_document";
@@ -31,23 +45,15 @@ export type DocumentPdfExportAnswer =
   | {
       status: "failed";
       /**
-       * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
-       * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
-       * failure carried none.
+       * The PDF verb's refusal code (`PDF_ENGINE_OFF`, `PDF_RESULT_NOT_KEPT`,
+       * …) for the page's own words; `null` when the failure carried none of
+       * them. Typed as the one list (`refusal-codes.ts`), so a page's table of
+       * words per code is complete or does not compile.
        */
-      code: string | null;
+      code: PdfRefusalCode | null;
       /** The door's own sentence: a detail, never the headline. */
       detail: string;
     };
-
-/**
- * The code a PDF refusal carries in its sentence (`refuse` in
- * `services/pdf/stirling-client.ts` ends every message with `[CODE]`, because
- * the capability result drops `VerbRefusal.code`).
- */
-export function refusalCodeOf(message: string): string | null {
-  return /\[([A-Z][A-Z0-9_]*)\]\s*$/.exec(message)?.[1] ?? null;
-}
 
 /** Narrow the capability door's answer to what the page shows. */
 export function documentPdfAnswer(outcome: {
@@ -93,22 +99,64 @@ export function documentPdfAnswer(outcome: {
     case "deny":
       return {
         status: "failed",
-        code: outcome.reasonCode ?? null,
+        code: pdfCodeOf(outcome.reasonCode),
         detail: outcome.reason ?? "",
       };
-    default: {
-      const detail = outcome.message ?? "";
-      return { status: "failed", code: refusalCodeOf(detail), detail };
-    }
+    default:
+      // A verb's refusal carries its code as a field (`reasonCode`, from
+      // `VerbRefusal.code`); the sentence is only words.
+      return {
+        status: "failed",
+        code: pdfCodeOf(outcome.reasonCode),
+        detail: outcome.message ?? "",
+      };
   }
 }
 
+/** What a page reads before offering "PDF on the pod". */
+export interface DocumentExportStatus {
+  pdfEngine: PdfEngineState;
+  /**
+   * Would this document's PDF be kept for this person? `read_only` = they
+   * read the document but may not add to the space it is kept in, so the run
+   * would be refused before the engine (`PDF_RESULT_NOT_KEPT`); `unread` =
+   * the read failed (a failed read, never a "no").
+   */
+  keep: "ok" | "read_only" | "unread";
+}
+
+function pdfCodeOf(code: string | undefined): PdfRefusalCode | null {
+  return isPdfRefusalCode(code) ? code : null;
+}
+
 export const documentExportProcedures = {
-  exportStatus: protectedProcedure.query(async () => {
-    const { probePdfEngine } =
-      await import("../services/pdf/stirling-client.js");
-    return { pdfEngine: await probePdfEngine() };
-  }),
+  exportStatus: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }): Promise<DocumentExportStatus> => {
+      const userId = requireUserId(ctx.userId);
+      const [{ probePdfEngine }, { pdfOfDocumentKeep }] = await Promise.all([
+        import("../services/pdf/stirling-client.js"),
+        import("../services/pdf/run-pdf-verb.js"),
+      ]);
+      // Independent reads, together (read-performance), each failing on its
+      // own: a failed keep read never hides the engine's answer.
+      const [engine, keep] = await Promise.allSettled([
+        probePdfEngine(),
+        pdfOfDocumentKeep(userId, input.documentId),
+      ]);
+      // The probe answers `down` for a failed probe; a throw here is a fault.
+      if (engine.status === "rejected") throw engine.reason;
+      if (keep.status === "rejected") {
+        logger.warn(
+          { err: keep.reason, documentId: input.documentId },
+          "documents.exportStatus: the keep read failed"
+        );
+      }
+      return {
+        pdfEngine: engine.value,
+        keep: keep.status === "fulfilled" ? keep.value : "unread",
+      };
+    }),
 
   exportPdf: protectedProcedure
     .input(z.object({ documentId: z.string().uuid() }))

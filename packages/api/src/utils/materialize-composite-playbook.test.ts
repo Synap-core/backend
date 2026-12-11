@@ -46,6 +46,10 @@ import { validatePlanOperations } from "../services/capture-agent/capture-plan.j
 import { buildMaterializedRecord } from "../services/proposals/stamp-materialized.js";
 import { buildProposalGraph } from "../routers/proposals/display.js";
 import { buildDraftProcessOp } from "../services/capture-agent/draft-process.js";
+import {
+  ACTIVATORS_NEED_SUBJECT_MESSAGE,
+  foldProcessIntoSubjectProfile,
+} from "../schemas/playbook-process.js";
 
 const draft = buildDraftProcessOp({
   profileSlug: "track",
@@ -260,5 +264,133 @@ describe("create_playbook — review render", () => {
         bornStatus: "draft",
       }),
     ]);
+  });
+});
+
+/**
+ * The plan lane carries the playbook door's WHOLE body (stages, outputs,
+ * activators, criteria...), not a cut-down copy, and takes a playbook on no
+ * subject when a schedule starts it (a collector), refusing it otherwise with
+ * the activator door's own words. Rows where a cut-down lane DISAGREES: a
+ * staged process whose stages must reach `playbooks.create`; a collector with
+ * no `subjectProfile` at all; a bad stage refused at propose time.
+ */
+describe("create_playbook — the whole definition rides the op", () => {
+  const stages = [
+    { key: "collect", name: "Collect", category: "started" },
+    {
+      key: "review",
+      name: "Review",
+      category: "started",
+      gate: { kind: "human" },
+    },
+  ];
+  const expectedOutputs = [{ kind: "document", label: "Digest" }];
+  const schedule = {
+    on: "schedule",
+    cron: "0 7 * * 1-5",
+    timezone: "Europe/Paris",
+  };
+  const staged = { ...op, stages, expectedOutputs, criteria: [] };
+  const collector = {
+    op: "create_playbook" as const,
+    ref: "digest",
+    name: "Morning digest",
+    goalTemplate: "Collect what changed overnight",
+    activators: [schedule],
+    expectedOutputs,
+    tools: ["web_search"],
+  };
+
+  it("validates a staged process and a collector on a schedule", () => {
+    expect(
+      validatePlanOperations([staged, collector] as never, {
+        workspaceId: "ws-1",
+      })
+    ).toEqual([]);
+  });
+
+  it("takes a playbook on no subject a person starts, and refuses an event start in the door's words", () => {
+    const byHand = { ...collector, ref: "by-hand", activators: undefined };
+    expect(
+      validatePlanOperations([byHand] as never, { workspaceId: "ws-1" })
+    ).toEqual([]);
+    const onEvent = {
+      ...collector,
+      activators: [schedule, { on: "enters_status", status: "Idea" }],
+    };
+    const problems = validatePlanOperations([onEvent] as never, {
+      workspaceId: "ws-1",
+    });
+    expect(problems.map((p) => p.message)).toEqual([
+      ACTIVATORS_NEED_SUBJECT_MESSAGE,
+    ]);
+    // The create door refuses the same playbook with the same words.
+    expect(() =>
+      foldProcessIntoSubjectProfile({ activators: onEvent.activators })
+    ).toThrow(ACTIVATORS_NEED_SUBJECT_MESSAGE);
+  });
+
+  it("refuses a bad stage at propose time with the door's own schema", () => {
+    const problems = validatePlanOperations(
+      [{ ...staged, stages: [{ key: "x", name: "X" }] }] as never,
+      { workspaceId: "ws-1" }
+    );
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.every((p) => p.opIndex === 0)).toBe(true);
+    expect(problems.map((p) => p.message).join("\n")).toMatch(
+      /stages\.0\.category/
+    );
+  });
+
+  it("hands every definition field to the door, and no subject when none is named", async () => {
+    const playbookCaller: PlaybookCreateCaller = {
+      create: vi.fn().mockResolvedValue({ id: "pb-1", status: "draft" }),
+    };
+    await materializeCompositeGraph(
+      [staged, { ...collector, workspaceId: "ws-2" }] as never,
+      { create: vi.fn() },
+      { create: vi.fn() },
+      undefined,
+      { playbookCaller }
+    );
+    const [first, second] = vi
+      .mocked(playbookCaller.create)
+      .mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(first).toMatchObject({ stages, expectedOutputs, criteria: [] });
+    expect(second).toMatchObject({
+      activators: [schedule],
+      expectedOutputs,
+      tools: ["web_search"],
+      workspaceId: "ws-2",
+    });
+    expect(second).not.toHaveProperty("subjectProfile");
+    expect(second).not.toHaveProperty("ref");
+  });
+
+  it("the executor caller passes the body to playbooks.create, minus the plan's keys", async () => {
+    h.create.mockResolvedValue({ status: "created", playbook: { id: "pb-9" } });
+    const { playbookCaller } = buildRuleLoopCallers({
+      database: {} as never,
+      userId: "user-1",
+      workspaceId: "ws-1",
+      auditSource: "test",
+      skillAuthor: { agentUserId: null, personApproved: true },
+    });
+    await playbookCaller.create({
+      ...collector,
+      workspaceId: "ws-1",
+    } as never);
+    const body = h.create.mock.calls.at(-1)![0] as Record<string, unknown>;
+    expect(body).toMatchObject({
+      name: "Morning digest",
+      activators: [schedule],
+      expectedOutputs,
+      tools: ["web_search"],
+      status: "active",
+    });
+    expect(body).not.toHaveProperty("ref");
+    expect(body).not.toHaveProperty("op");
+    expect(body).not.toHaveProperty("workspaceId");
   });
 });

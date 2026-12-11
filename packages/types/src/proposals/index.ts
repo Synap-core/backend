@@ -10,6 +10,7 @@ import type { ProposalPartReach } from "./reach.js";
 import type { ProposalToolRun } from "./capability-run.js";
 import type { ProposalOutbound } from "./readings/outbound.js";
 import type { CompositeViewType } from "../renderables/views.js";
+import type { RuleSentenceValue } from "../automations/sentence.js";
 export { isLikelyUUID };
 
 /**
@@ -669,6 +670,11 @@ export interface ProposalReviewGraph {
        * Absent = not measured (draw nothing, never "nothing").
        */
       reach?: ProposalPartReach;
+      /**
+       * Its "Gets data / Stores in Synap / Reacts & sends" contract, as the op
+       * declares it (`metadata.dataContract`). Absent = none declared.
+       */
+      dataContract?: Record<string, unknown>;
     }
   >;
   rules?: Array<{
@@ -691,9 +697,23 @@ export interface ProposalReviewGraph {
       name: string;
       description?: string;
       goalTemplate: string;
+      /** "" when it runs on no subject (`noSubject`). */
       subjectProfileSlug: string;
       statusProperty?: string;
       bornStatus: "draft" | "active";
+      /** It runs on no subject: a collector a schedule starts. */
+      noSubject?: true;
+      /**
+       * What starts it once it is active: each activator compiles into a live
+       * rule on approval, so the reviewer reads each one. Absent = none.
+       */
+      activators?: ReviewPlaybookActivator[];
+      /** Who runs it by default, as declared (`PlaybookRunner`). */
+      runner?: unknown;
+      /** What a run of it may use beyond its class floor, as declared. */
+      tools?: string[];
+      /** How many stages it declares. Absent = none. */
+      stageCount?: number;
     }
   >;
   /**
@@ -1062,6 +1082,28 @@ export interface CompositeCreateRelationOp {
 }
 
 /**
+ * One activator of a plan's playbook, as the review card reads it: the facts
+ * declared (`mode` with its default applied), and for a clock the rule it
+ * compiles to (`playbookActivatorSentence`). `problem`: the activator does not
+ * parse (the playbook step will be refused at apply).
+ */
+export interface ReviewPlaybookActivator {
+  on: string;
+  mode?: string;
+  cron?: string;
+  /** Absent on a clock: read in the playbook owner's zone. */
+  timezone?: string;
+  status?: string | string[];
+  size?: string;
+  /** The agent each run is handed to. */
+  handToAgentId?: string;
+  /** A `run_ended` link: the playbook whose run ending starts this one. */
+  playbook?: string;
+  sentence?: RuleSentenceValue;
+  problem?: string;
+}
+
+/**
  * ── Rule Loop ops (NS1) ─────────────────────────────────────────────────────
  *
  * A user-stated RULE resolves into concrete objects filed as ONE governed
@@ -1115,6 +1157,15 @@ export interface CompositeCreateAutomationOp {
   /** The space it runs in: a `create_workspace` op of this batch, or an id. */
   workspaceRef?: string;
   workspaceId?: string;
+  /**
+   * The rest of the `automations.create` body, passed to the automation door
+   * unchanged: `metadata` (its `dataContract` included; the door strips the
+   * server-owned keys), `state`, and `triggerConfig` (the door's own place
+   * for it; `flowDefinition.triggerConfig` is read when it is absent).
+   */
+  triggerConfig?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  state?: Record<string, unknown>;
 }
 
 export interface CompositeCreateRuleOp {
@@ -1143,6 +1194,15 @@ export interface CompositeCreateRuleOp {
  *
  * Per-op RESILIENT (like the Rule Loop config ops): a draft that fails does
  * not discard the entities captured beside it.
+ *
+ * The op carries the WHOLE playbook definition, the body `playbooks.create`
+ * takes (`playbookDefinitionSchema`, @synap/api
+ * `schemas/playbook-definition.ts`): besides the fields named below, its
+ * `stages`, `expectedOutputs`, `activators`, `criteria`, `params`,
+ * `guidance`, `tools`, `runner`, `metadata` and the rest ride on the op and
+ * reach the door unchanged; the plan lane checks them with that schema
+ * before filing. They are not re-typed here: the one schema lives in
+ * @synap/api, and a copy here is the cut-down list this replaced.
  */
 export interface CompositeCreatePlaybookOp {
   op: "create_playbook";
@@ -1155,8 +1215,13 @@ export interface CompositeCreatePlaybookOp {
   /**
    * The kind the process runs on, and the property that holds its lifecycle.
    * `profileSlug` may be left out when `subjectProfileRef` names the kind.
+   * Absent (no `subjectProfileRef` either): a playbook on no subject, which
+   * runs only on a schedule activator (a collector).
    */
-  subjectProfile: { profileSlug?: string; statusProperty?: string };
+  subjectProfile?: {
+    profileSlug?: string;
+    statusProperty?: string;
+  } & Record<string, unknown>;
   /** A `define_kind` op of this batch: the process runs on the kind it defines. */
   subjectProfileRef?: string;
   /** The space it lives in: a `create_workspace` op of this batch, or an id. */

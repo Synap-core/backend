@@ -463,7 +463,10 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
       create: async (automationOp) => {
         const { materializeAutomationForPrincipal } =
           await import("../routers/automations.js");
-        // The op carries its trigger config INSIDE the flow
+        const { withoutServerOwnedAutomationMetadata } =
+          await import("../services/automations/server-metadata.js");
+        // The trigger config is the op's own (`triggerConfig`, the door's
+        // place for it), else the one INSIDE the flow
         // (`flowDefinition.triggerConfig`). The preflight
         // (`validatePlanOperations`) refuses an EVENT automation without
         // `triggerConfig.eventPattern`, so `{}` here is only ever a cron /
@@ -486,11 +489,23 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
               ? { description: automationOp.description }
               : {}),
             triggerType: automationOp.triggerType,
-            triggerConfig: flow?.triggerConfig ?? {},
+            triggerConfig:
+              automationOp.triggerConfig ?? flow?.triggerConfig ?? {},
             flowDefinition: automationOp.flowDefinition as {
               nodes: Array<Record<string, unknown>>;
               edges: Array<Record<string, unknown>>;
             },
+            // The rest of the door's body, as the op wrote it: its
+            // `dataContract` and other metadata (server-owned keys are never
+            // the caller's, as at `automations.create`), its state.
+            ...(automationOp.metadata
+              ? {
+                  metadata: withoutServerOwnedAutomationMetadata(
+                    automationOp.metadata
+                  ),
+                }
+              : {}),
+            ...(automationOp.state ? { state: automationOp.state } : {}),
             // A batch no person reviewed (a direct capture, an import) writes
             // drafts: its ops may be structured from pasted content.
             status: !skillAuthor.personApproved
@@ -571,13 +586,20 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           workspaceId: playbookWorkspaceId,
           workspaceRole: membership.role,
         } as unknown as Parameters<typeof playbooksRouter.createCaller>[0]);
+        // The whole definition, passed through: the door parses it with its
+        // own schema (stages, outputs, activators, criteria...). The plan's
+        // own keys (`op`, `ref`, `subjectProfileRef`, `workspaceRef`,
+        // `workspaceId`) never reach it; the status is this caller's.
+        const { planPlaybookDefinition } =
+          await import("../services/capture-agent/capture-plan.js");
+        const { status: _asked, ...body } = planPlaybookDefinition(playbookOp);
         const created = await caller.create({
+          ...(body as Omit<
+            Parameters<typeof caller.create>[0],
+            "status" | "name" | "goalTemplate"
+          >),
           name: playbookOp.name,
-          ...(playbookOp.description
-            ? { description: playbookOp.description }
-            : {}),
           goalTemplate: playbookOp.goalTemplate,
-          subjectProfile: playbookOp.subjectProfile,
           status,
         });
         if (created.status !== "created" || !created.playbook) {

@@ -22,8 +22,9 @@
  *     facts onto another fails it, which one-row reads never could;
  *   - the bound: ~500 rows cost the same number of queries as 5.
  * Nobody running it (0497) adds: a claim hides it unless the runner ledger
- * says its run died (bug 0b982dee), and the header names the agent the
- * Inbox names when the session reads agent_not_running.
+ * says its run died (bug 0b982dee), the header names the agent the Inbox
+ * names when the session reads agent_not_running, and the rule reads the
+ * wake of the handed agents only, never the person's whole roster.
  *
  * Only `getEffectiveLifecycle` is stubbed (no lifecycle is under test).
  */
@@ -587,19 +588,24 @@ describe("nobody is running it (0497)", () => {
   });
 });
 
-/** Run `fn`, counting the SQL statements it sends (and keeping their text). */
+/**
+ * Run `fn`, counting the SQL statements it sends (and keeping their text and
+ * their parameters, as JSON).
+ */
 async function counting<T>(
   fn: () => Promise<T>
-): Promise<{ out: T; n: number; sqls: string[] }> {
+): Promise<{ out: T; n: number; sqls: string[]; params: string[] }> {
   const original = client.query.bind(client);
   const sqls: string[] = [];
+  const params: string[] = [];
   client.query = ((...args: Parameters<typeof original>) => {
     sqls.push(String(args[0]));
+    params.push(JSON.stringify(args[1] ?? []));
     return original(...args);
   }) as typeof client.query;
   try {
     const out = await fn();
-    return { out, n: sqls.length, sqls };
+    return { out, n: sqls.length, sqls, params };
   } finally {
     client.query = original;
   }
@@ -683,6 +689,30 @@ describe("nobody is running it: the review round of #1753", () => {
       [S_NOBODY_RUNS, S_NOBODY_RUNS_2].sort()
     );
     expect(factsReads).toHaveLength(1);
+  });
+
+  it("NARROW: it reads the wake of the candidates' handed agents only, never the person's whole roster", async () => {
+    const roster = await counting(() => readAgentsForHandoff(OWNER));
+    const two = await counting(() =>
+      listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_NOBODY_RUNS, S_NOBODY_RUNS_2],
+      })
+    );
+    // The same answer: each session names the agent it was handed to.
+    expect(
+      Object.fromEntries(two.out.sessions.map((s) => [s.id, s.agentUserId]))
+    ).toEqual({ [S_NOBODY_RUNS]: STALE, [S_NOBODY_RUNS_2]: STALE_2 });
+    // WORKER is the owner's agent too, handed neither session. The scan can
+    // see it (the whole roster names it); the narrow read never does.
+    expect(roster.params.some((p) => p.includes(WORKER))).toBe(true);
+    expect(two.params.filter((p) => p.includes(WORKER))).toEqual([]);
+    // The candidates, the handed agents' rows and one facts read: cheaper
+    // than the whole roster alone plus those two reads.
+    expect(two.n).toBeLessThan(roster.n + 2);
+    console.info(
+      `[nobody-running narrow] roster ${roster.n} queries; two handed ${two.n} queries`
+    );
   });
 
   it("GRACE: a late hand of an old session counts from the agent's entry in its room, not from the session's start", async () => {

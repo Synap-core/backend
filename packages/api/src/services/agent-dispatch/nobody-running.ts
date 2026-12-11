@@ -32,9 +32,10 @@
  * `attachSessionAgent`) and the session's start.
  *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
- * hand-off roster `readAgentsForHandoff`); nothing here re-derives it. The
- * roster is read only for the person whose sessions are asked about, and the
- * sessions only for the agents that could be waiting. A failed read THROWS:
+ * hand-off roster's derivation, `readAgentWakes`); nothing here re-derives
+ * it. Only the candidates' handed agents are read, for the person whose
+ * sessions are asked about, and the sessions only for the agents that could
+ * be waiting. A failed read THROWS:
  * "nobody waits" and "could not tell" are different answers.
  *
  * SESSION-KIND-LENS-EXEMPT: returns needs-you `session-permission` signal inputs and holder facts (id, title, goal, since, agent), never a session row; lens `all` + kind `all` on purpose, as `permission-sessions.ts`.
@@ -197,14 +198,17 @@ export async function listSessionsNobodyRuns(q: {
   const truncatedScan = candidates.length > NOBODY_RUNNING_SCAN_LIMIT;
   const scanned = candidates.slice(0, NOBODY_RUNNING_SCAN_LIMIT);
 
-  // 2. The agents that could be waiting on, by THE wake rule. Imported at
-  // call time: the roster reads the agent-users router, which a static
-  // import from here would close into a module cycle. No smaller read
-  // derives an agent's wake: the roster is THE door for it.
-  const { readAgentsForHandoff } = await import("./agents-for-handoff.js");
-  const roster = await readAgentsForHandoff(q.userId);
+  // 2. The agents that could be waiting on, by THE wake rule: the roster's
+  // own derivation, read for the handed agents of these candidates only
+  // (`readAgentWakes`), never the person's whole roster. Imported at call
+  // time: the roster reads the agent-users router, which a static import
+  // from here would close into a module cycle.
+  const { readAgentWakes } = await import("./agents-for-handoff.js");
+  const agentRows = await readAgentWakes(q.userId, [
+    ...new Set(scanned.flatMap((c) => c.handedTo ?? [])),
+  ]);
   const waiting = new Map(
-    roster.agents
+    [...agentRows.values()]
       .filter(
         (a) =>
           a.reach === "pull" &&

@@ -30,6 +30,7 @@ import {
   type ProposalPartReach,
   type ProposalReviewGraph,
   type ProposalTurnsOn,
+  type ReviewPlaybookActivator,
 } from "@synap-core/types/proposals";
 import {
   formatFieldLabel,
@@ -51,6 +52,7 @@ import {
   type RecordField,
   type RecordValue,
 } from "./proposal-record-model";
+import { proposalPageT } from "./copy";
 
 /** The keys of the pod's projection that list a proposal's parts. */
 export type GraphItemKey = {
@@ -124,6 +126,44 @@ function tags(items: readonly string[] | null | undefined): RecordValue | null {
  */
 function reach(value: ProposalPartReach | undefined): RecordValue | null {
   return value ? text(partReachWords(value)) : null;
+}
+
+/** One start of a plan's playbook, in words: when, and what it then does. */
+function activatorWords(a: ReviewPlaybookActivator): string {
+  const t = proposalPageT();
+  const when =
+    a.on === "schedule" && a.cron
+      ? ruleWhenWords("cron", {
+          expression: a.cron,
+          ...(a.timezone ? { timezone: a.timezone } : {}),
+        }).text
+      : [
+          humanizeToken(a.on),
+          ...(Array.isArray(a.status) ? a.status : a.status ? [a.status] : []),
+        ].join(" ");
+  if (a.problem) return t("playbook.start.invalid", { when });
+  if (a.handToAgentId) return t("playbook.start.handedTo", { when });
+  if (a.mode === "run") return t("playbook.start.run", { when });
+  if (a.mode === "appointment")
+    return t("playbook.start.appointment", { when });
+  return t("playbook.start.propose", { when });
+}
+
+/** Who runs a playbook, as declared (`PlaybookRunner`): a name, never an id. */
+function runnerWords(runner: unknown): string | null {
+  const one = (r: unknown): string | null => {
+    if (typeof r === "string") return humanizeToken(r);
+    if (!r || typeof r !== "object") return null;
+    const o = r as Record<string, unknown>;
+    if (o.synapAi !== undefined) return humanizeToken("synap_ai");
+    if (typeof o.role === "string") return humanizeToken(o.role);
+    if (typeof o.engine === "string") return humanizeToken(o.engine);
+    if (typeof o.agentId === "string") return resolveObjectNoun("agent");
+    return null;
+  };
+  const list = Array.isArray(runner) ? runner : [runner];
+  const words = list.map(one).filter((w): w is string => !!w);
+  return words.length ? words.join(", ") : null;
 }
 
 function status(raw: string): RecordValue {
@@ -356,7 +396,24 @@ const DRAWERS = {
       record("playbooks", p.ref, "playbook", p.name, [
         ...field("status", status(p.bornStatus)),
         ...field("goalTemplate", text(p.goalTemplate)),
-        ...field("subject", text(resolveObjectNoun(p.subjectProfileSlug))),
+        ...field(
+          "subject",
+          text(
+            p.noSubject
+              ? proposalPageT()("playbook.noSubject")
+              : resolveObjectNoun(p.subjectProfileSlug)
+          )
+        ),
+        // Each start becomes a live rule once approved: read them all.
+        ...field("startsOn", tags((p.activators ?? []).map(activatorWords))),
+        ...field("runner", text(runnerWords(p.runner))),
+        ...field("tools", tags(p.tools)),
+        ...field(
+          "stages",
+          p.stageCount
+            ? text(proposalPageT()("playbook.steps", { n: p.stageCount }))
+            : null
+        ),
         ...field("workspace", space(graph, p)),
         ...field("description", text(p.description)),
       ])

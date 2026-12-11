@@ -31,7 +31,10 @@
  *     waker leaves its agents `no_waker`, and a waker holding the lease with
  *     "Wakes agents" on makes them `can_wake` (plan v2 slice 4);
  *   - PARITY: for every row, `canTakeYourWork` is exactly what the real
- *     `route()` answers when a hand-off NAMES that agent for this person.
+ *     `route()` answers when a hand-off NAMES that agent for this person;
+ *   - the narrow read (`readAgentWakes`) is the same floor: the rows it
+ *     returns equal the full roster's, and an agent outside the floor or a
+ *     computer is never returned, whatever ids it is asked for.
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -59,10 +62,11 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
-  PULL_LIVE_WINDOW_MS,
+  readAgentWakes,
   readAgentsForHandoff,
   type HandoffAgent,
 } from "../agents-for-handoff.js";
+import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
 import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
@@ -719,6 +723,59 @@ describe("readAgentsForHandoff — parity with the route", () => {
         admitted: a.canTakeYourWork,
       });
       expect(r.kind === "refused" ? r.reason : null).toBe(a.whyNot);
+    }
+  });
+});
+
+// Rules out: a narrow read that widens past the floor (an id asked is an id
+// read), or that derives a row its own way.
+describe("readAgentWakes — the roster's rows for a few agents, on its floor", () => {
+  it("visible agents read exactly as the full roster reads them; an agent outside the floor and a computer are absent", async () => {
+    // A third person in a space the owner cannot see, with their own agent:
+    // outside the owner's floor (tied to a membership the owner cannot see).
+    const outsider = randomUUID();
+    const space = randomUUID();
+    const foreign = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 'out@x.test', 'Outsider', 'human')`,
+      [outsider]
+    );
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id) values ($1, 'f@x.test', 'Foreign Claude', 'agent', 'claude-code', $2)`,
+      [foreign, outsider]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), space, outsider]
+    );
+    try {
+      const full = await readAgentsForHandoff(OWNER, { now: NOW });
+      // Non-vacuity: the floor really leaves the foreign agent out, and
+      // DEVBOX is a computer, not an agent row.
+      expect(full.agents.map((a) => a.agentUserId)).not.toContain(foreign);
+      expect(full.computers.map((c) => c.agentUserId)).toContain(DEVBOX);
+      // Own agents of every kind of row, and a teammate's visible one.
+      const visible = [ON_DEVBOX, ON_LABEL, PAUSED, BOUND, NEVER, THEIRS];
+      const wakes = await readAgentWakes(OWNER, [...visible, foreign, DEVBOX], {
+        now: NOW,
+      });
+      expect([...wakes.keys()].sort()).toEqual([...visible].sort());
+      for (const id of visible) {
+        const {
+          duty: _duty,
+          open: _open,
+          allowedWork: _work,
+          handOff: _handOff,
+          handOffReason: _reason,
+          ...rest
+        } = full.agents.find((a) => a.agentUserId === id)!;
+        expect(wakes.get(id)).toEqual(rest);
+      }
+    } finally {
+      await q(`delete from workspace_members where user_id = $1`, [outsider]);
+      await q(`delete from users where id = any($1::text[])`, [
+        [outsider, foreign],
+      ]);
     }
   });
 });
