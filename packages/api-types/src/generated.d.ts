@@ -28032,12 +28032,6 @@ export interface SessionRunner {
 	agentUserId: string | null;
 	/** The computer hosting the agent (`users.id` of a `machine` agent user). */
 	machineUserId: string | null;
-	/**
-	 * Where it runs, as a person reads it: its computer's name, else the host
-	 * its process named (`computerOf`, the run fence's one reading); null =
-	 * unknown. Absent on a row not built by the loader.
-	 */
-	computer?: string | null;
 	/** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
 	processId: string;
 	/** That process's host and start time, as it named itself. */
@@ -28166,10 +28160,10 @@ export interface HolderRunner {
 	tookOver?: {
 		epoch: number | null;
 		from: {
-			/** Its computer's name, else the host it named (`computerOf`); null = unknown. */
-			computer: string | null;
 			/** When the replaced run last called the pod. */
 			lastSeenAt: string;
+			machineUserId: string | null;
+			processHost: string | null;
 		};
 	};
 }

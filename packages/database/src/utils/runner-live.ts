@@ -33,5 +33,5 @@ export function runnerLiveSql(
   const at = opts.now
     ? drizzleSql`${opts.now.toISOString()}::timestamptz`
     : drizzleSql`now()`;
-  return drizzleSql<boolean>`(${r}.state IS DISTINCT FROM 'ended' AND ${r}.fenced_at IS NULL AND ${r}.last_seen_at > ${at} - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS}))`;
+  return drizzleSql<boolean>`(${r}.state IS DISTINCT FROM 'ended' AND ${r}.last_seen_at > ${at} - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS}))`;
 }

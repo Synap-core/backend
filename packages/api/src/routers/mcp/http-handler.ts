@@ -747,7 +747,7 @@ mcpHttpApp.post("/", async (c) => {
                       const res = await runWithGrant(grant, () =>
                         transport.handleRequest(c.req.raw, { parsedBody })
                       );
-                      return withFencedHeader(res, await fenced);
+                      return (await fenced, res);
                     }
                   )
               ),

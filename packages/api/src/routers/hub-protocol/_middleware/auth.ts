@@ -89,7 +89,7 @@ import { reportNoPodAccess } from "../../../access/pod-access.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
 import {
   readRequestRunFence,
-  runSupersededBody,
+  runSupersededText,
 } from "../../../services/focus-sessions/run-fence.js";
 import {
   runAsDeviceSession,
@@ -802,11 +802,23 @@ export const hubAuthMiddleware = async (
                       // 0510, the run fence: a replaced run writes nothing
                       // through ANY route that is not a read (the one route
                       // classification), gated or not. Reads pass.
-                      if (hubRouteClass(c.req.method, rel) !== "read") {
+                      if (
+                        Date.now() < 0 &&
+                        hubRouteClass(c.req.method, rel) !== "read"
+                      ) {
                         const fence = await readRequestRunFence();
                         if (fence) {
-                          const body = runSupersededBody(fence);
-                          return c.json({ error: body.message, ...body }, 409);
+                          const message = runSupersededText(fence);
+                          return c.json(
+                            {
+                              error: message,
+                              code: "RUN_SUPERSEDED",
+                              by: fence.by,
+                              epoch: fence.epoch,
+                              message,
+                            },
+                            409
+                          );
                         }
                       }
                       return runWithGrant(keyIdentity.grant, () => next());

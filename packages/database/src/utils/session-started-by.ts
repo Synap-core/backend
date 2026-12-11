@@ -15,7 +15,7 @@
  * `agent:<id>` or one of that agent's keys (`key:<apiKeyId>…`). A session with
  * neither reads as handed, which is what every reader did before.
  */
-import { is, SQL, sql as drizzleSql } from "drizzle-orm";
+import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { uuidFromTextSql } from "./uuid-from-text.js";
 
@@ -114,63 +114,25 @@ export const SESSION_HANDED_AT_KEY = "handedAt";
 /**
  * SQL jsonb: the session's metadata with each of `agentUserIds` marked handed
  * now ({@link SESSION_HANDED_AT_KEY}), every other key kept. For an UPDATE's
- * `metadata` on `focus_sessions`. `base` is the metadata the same UPDATE
- * writes otherwise (a merge expression or a value; default the row's own):
- * the marks ride THAT write, and the hand times always come from the row
- * (server-owned: a base never carries them).
+ * `metadata` on `focus_sessions`.
  */
-export function markHandedAtSql(
-  agentUserIds: readonly string[],
-  base?: unknown
-): SQL {
+export function markHandedAtSql(agentUserIds: readonly string[]): SQL {
   const meta = focusSessionColumnSql(focusSessions.metadata);
-  const from =
-    base === undefined
-      ? meta
-      : is(base, SQL)
-        ? base
-        : drizzleSql`${JSON.stringify(base ?? {})}::jsonb`;
-  if (agentUserIds.length === 0) return drizzleSql`${from}`;
+  if (agentUserIds.length === 0) return drizzleSql`${meta}`;
   const marks = drizzleSql.join(
     agentUserIds.map((id) => drizzleSql`${id}::text, to_jsonb(now())`),
     drizzleSql`, `
   );
-  return drizzleSql`(coalesce(${from}, '{}'::jsonb) || jsonb_build_object(${SESSION_HANDED_AT_KEY}::text, coalesce(${meta} -> ${SESSION_HANDED_AT_KEY}::text, '{}'::jsonb) || jsonb_build_object(${marks})))`;
-}
-
-/**
- * A stored ISO-8601 instant, as `to_jsonb(now())` and `toISOString()` write
- * one: every field in its range. The day past its month's end (31 April) is
- * checked in SQL ({@link safeTimestamptzSql}).
- */
-const ISO_INSTANT_PATTERN =
-  "^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[T ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,6})?)?(Z|[+-]([01][0-9]|2[0-3])(:?[0-5][0-9])?)$";
-
-/**
- * SQL timestamptz: `text` read as an instant, or NULL when it is not one. A
- * bare `::timestamptz` cast THROWS on a bad value (22007/22008), and one bad
- * value in a metadata bag would fail every read that casts it (a worker's
- * orient poll on every tick, the needs-you read). Postgres 15 has no
- * `pg_input_is_valid`: the shape is checked by pattern, the day against its
- * month, and only then cast (CASE evaluates in order).
- */
-export function safeTimestamptzSql(text: SQL): SQL<Date | string | null> {
-  return drizzleSql<
-    Date | string | null
-  >`(CASE WHEN ${text} ~ ${ISO_INSTANT_PATTERN}::text THEN CASE WHEN substr(${text}, 9, 2)::int <= extract(day from make_date(substr(${text}, 1, 4)::int, substr(${text}, 6, 2)::int, 1) + interval '1 month' - interval '1 day')::int THEN (${text})::timestamptz END END)`;
+  return drizzleSql`(coalesce(${meta}, '{}'::jsonb) || jsonb_build_object(${SESSION_HANDED_AT_KEY}::text, coalesce(${meta} -> ${SESSION_HANDED_AT_KEY}::text, '{}'::jsonb) || jsonb_build_object(${marks})))`;
 }
 
 /**
  * SQL timestamptz: when `agentUserId` was last put on the session in scope's
- * roster. Its mark ({@link SESSION_HANDED_AT_KEY}, written where an agent
- * joins the roster) when it has one; only without a mark, the latest of its
- * entry in the session's room (`attachSessionAgent` enrolls it there in the
- * same transaction: the trace of a hand made before the mark existed) and the
- * session's start (a session it was put on when it began). The room trace
- * stands in ONLY for a missing mark: a room made later (a lazy room enrolls
- * the roster when it is created) or a member row written again never moves a
- * hand that has its mark. A mark that does not read as an instant counts as
- * none ({@link safeTimestamptzSql}): never a failed read.
+ * roster. The latest of its mark ({@link SESSION_HANDED_AT_KEY}), its entry
+ * in the session's room (`attachSessionAgent` enrolls it there in the same
+ * transaction: the trace of a hand made before the mark existed; a room
+ * member row is kept when the agent leaves, so it never moves on a re-add)
+ * and the session's start (a session it was put on when it began).
  * `agentUserId` may be SQL text (parenthesised) naming a different agent per
  * row, as nobody-running reads each session's named agent in one select.
  * Read by orient's `handedToYou` (the worker) and nobody-running (the
@@ -179,12 +141,10 @@ export function safeTimestamptzSql(text: SQL): SQL<Date | string | null> {
 export function sessionHandedAtSql(
   agentUserId: string | SQL<string>
 ): SQL<Date | string> {
-  const mark = drizzleSql`(${focusSessionColumnSql(focusSessions.metadata)} -> ${SESSION_HANDED_AT_KEY}::text ->> ${agentUserId}::text)`;
-  return drizzleSql<Date | string>`coalesce(
-    ${safeTimestamptzSql(mark)},
-    greatest(
-      (SELECT max(cm.created_at) FROM channel_members cm
-        WHERE cm.channel_id = ${focusSessionColumnSql(focusSessions.channelId)}
-          AND cm.member_id = ${agentUserId}::text),
-      coalesce(${focusSessionColumnSql(focusSessions.startedAt)}, ${focusSessionColumnSql(focusSessions.createdAt)})))`;
+  return drizzleSql<Date | string>`greatest(
+    (${focusSessionColumnSql(focusSessions.metadata)} -> ${SESSION_HANDED_AT_KEY}::text ->> ${agentUserId}::text)::timestamptz,
+    (SELECT max(cm.created_at) FROM channel_members cm
+      WHERE cm.channel_id = ${focusSessionColumnSql(focusSessions.channelId)}
+        AND cm.member_id = ${agentUserId}::text),
+    coalesce(${focusSessionColumnSql(focusSessions.startedAt)}, ${focusSessionColumnSql(focusSessions.createdAt)}))`;
 }

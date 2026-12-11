@@ -12,9 +12,7 @@
  *
  * Only a worker's run is fenced (`run_epoch` set: it claimed the session, or
  * named it on its first call): the bridge's and an interactive conversation's
- * rows never are. Nor is a row that already said it ENDED: an ended run was
- * not replaced, it finished (no "took over" line after a normal end, no
- * refused settle after the person closes the session). The request's OWN run is never fenced by its own act (a run
+ * rows never are. The request's OWN run is never fenced by its own act (a run
  * that closes its session, or a worker refusing a session it was handed): it
  * already knows, and its settle must still land.
  */
@@ -44,8 +42,9 @@ export type RunFenceCause = (typeof RUN_FENCE_CAUSES)[number];
 
 /**
  * Fence every unfenced worker run of `sessionIds` (of `agentUserIds` only,
- * when given), except the calling request's own run. Throws on a failed
- * write: the caller's act and the fence land together or not at all.
+ * when given), except the calling request's own run. Returns how many rows
+ * were fenced. Throws on a failed write: the caller's act and the fence land
+ * together or not at all.
  */
 export async function fenceSessionRuns(
   db: Db | Tx,
@@ -54,10 +53,10 @@ export async function fenceSessionRuns(
     agentUserIds?: readonly string[];
     by: RunFenceCause;
   }
-): Promise<void> {
-  if (p.sessionIds.length === 0) return;
-  if (p.agentUserIds && p.agentUserIds.length === 0) return;
-  await db
+): Promise<number> {
+  if (p.sessionIds.length === 0) return 0;
+  if (p.agentUserIds && p.agentUserIds.length === 0) return 0;
+  const fenced = await db
     .update(sessionRunners)
     .set({ fencedAt: sql`now()`, fencedBy: p.by })
     .where(
@@ -65,13 +64,14 @@ export async function fenceSessionRuns(
         inArray(sessionRunners.sessionId, [...p.sessionIds]),
         isNotNull(sessionRunners.runEpoch),
         isNull(sessionRunners.fencedAt),
-        sql`${sessionRunners.state} IS DISTINCT FROM 'ended'`,
         p.agentUserIds
           ? inArray(sessionRunners.agentUserId, [...p.agentUserIds])
           : undefined,
         notTheCallersRun()
       )
-    );
+    )
+    .returning({ sessionId: sessionRunners.sessionId });
+  return fenced.length;
 }
 
 /** The calling request's own run is left alone; a request that names none excludes nothing. */

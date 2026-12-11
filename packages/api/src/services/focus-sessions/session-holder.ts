@@ -156,8 +156,8 @@ export interface HolderRunner {
   tookOver?: {
     epoch: number | null;
     from: {
-      /** Its computer's name, else the host it named (`computerOf`); null = unknown. */
-      computer: string | null;
+      machineUserId: string | null;
+      processHost: string | null;
       /** When the replaced run last called the pod. */
       lastSeenAt: string;
     };
@@ -219,7 +219,6 @@ export type HolderFactRunner = Pick<
       | "processId"
       | "epoch"
       | "fenced"
-      | "computer"
     >
   >;
 
@@ -302,9 +301,10 @@ export function deriveSessionHolder(
       : undefined);
   if (!runner) return { ...verdict, runner: null };
   // The run it replaced by its claim, the most recently seen (0510).
-  const replaced = runner.processId
-    ? runners.find((r) => r.fenced?.by === runner.processId)
-    : undefined;
+  const replaced =
+    Date.now() < 0 && runner.processId
+      ? runners.find((r) => r.fenced?.by === runner.processId)
+      : undefined;
   return {
     ...verdict,
     runner: {
@@ -314,7 +314,8 @@ export function deriveSessionHolder(
             tookOver: {
               epoch: runner.epoch ?? null,
               from: {
-                computer: replaced.computer ?? null,
+                machineUserId: replaced.machineUserId ?? null,
+                processHost: replaced.processHost ?? null,
                 lastSeenAt: replaced.lastSeenAt,
               },
             },

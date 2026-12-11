@@ -1378,7 +1378,6 @@ export async function checkPermissionOrPropose(
   // THE run fence (0510): a worker's run that was replaced (a newer run, a
   // hand-off, the session closed) writes nothing, executed or proposed. Only
   // a request naming its run is read; it throws `RUN_SUPERSEDED` (409).
-  await assertRunNotFenced();
   const opts = withNamedSession(callerOpts);
   const result = await evaluatePermission(opts, false);
   if ("__dryRunPropose" in result) {

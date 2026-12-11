@@ -27,12 +27,9 @@
  *       it) plus the live claim window (a started run calls the pod within
  *       it). Principled default, named so it can be overridden;
  *     - never while a runner serves the agent (`awake`): that runner takes it.
- * Handed at: when the NAMED agent was last put on the roster,
- * `sessionHandedAtSql`, the very clock orient's `handedToYou` gives the
- * worker. Never the run's `holder.assignedAt`: that is when the RUN's holder
- * was named (its claim window; the holder may be the person or Synap AI, and
- * a run born on a session already handed hands nothing new), a fact about
- * the run, not about the hand.
+ * Handed at: the latest of the run's `holder.assignedAt`, a handed agent's
+ * entry in the session's room (written by the one roster-append door,
+ * `attachSessionAgent`) and the session's start.
  *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
  * hand-off roster's derivation, `readAgentWakes`); nothing here re-derives
@@ -55,7 +52,6 @@ import {
   inArray,
   runnerLiveSql,
   sessionHandedAgentsSql,
-  sessionHandedAtSql,
   sessionHandedToAgentSql,
 } from "@synap/database";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
@@ -232,15 +228,20 @@ export async function listSessionsNobodyRuns(q: {
   });
   if (handed.length === 0) return { sessions: [], truncated: truncatedScan };
 
-  // When it was handed: when the NAMED agent was last put on the roster,
-  // THE clock the worker reads (`sessionHandedAtSql`, orient's handedToYou),
-  // each session's own agent read from one map, so the facts stay ONE read.
-  // The session id is qualified: inside the rule's room subquery a bare
-  // `"id"` would be `cm.id`.
-  const namedAgent = drizzleSql<string>`(${JSON.stringify(
-    Object.fromEntries(handed.map((c) => [c.id, c.agentUserId]))
-  )}::jsonb ->> ${outer(focusSessions.id)}::text)`;
-  const handedAt = sessionHandedAtSql(namedAgent);
+  // When it was handed: the LATEST trace of a hand. Its run's assignment
+  // (`holder.assignedAt`), a handed agent's entry in the session's room —
+  // which the one roster-append door (`attachSessionAgent`, behind
+  // `addAgentId` and the hand-off approval) writes in the same transaction,
+  // so a late hand of an old session counts from then, not from the
+  // session's start — else the session's start.
+  const handedAt = drizzleSql<Date | string | null>`greatest(
+    (SELECT (pr.holder ->> 'assignedAt')::timestamptz FROM playbook_runs pr
+      WHERE pr.session_id = ${outer(focusSessions.id)}
+      ORDER BY pr.started_at DESC NULLS LAST LIMIT 1),
+    (SELECT max(cm.created_at) FROM channel_members cm
+      WHERE cm.channel_id = ${outer(focusSessions.channelId)}
+        AND cm.member_id = ANY(${handedAgents})),
+    coalesce(${outer(focusSessions.startedAt)}, ${outer(focusSessions.createdAt)}))`;
 
   // 3. The handed candidates' facts, in ONE read.
   const rows = await database

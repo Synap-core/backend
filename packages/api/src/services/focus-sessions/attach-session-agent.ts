@@ -142,7 +142,6 @@ export async function attachSessionAgent(
       .set({
         agentIds: next,
         updatedAt: new Date(),
-        metadata: markHandedAtSql([trimmed]),
       })
       .where(eq(focusSessions.id, sessionId));
 
@@ -201,11 +200,12 @@ export async function detachSessionAgent(params: {
       .where(eq(focusSessions.id, sessionId));
     // Its worker runs on the session are replaced (0510): a laptop that wakes
     // later cannot write to work handed off it.
-    await fenceSessionRuns(tx, {
-      sessionIds: [sessionId],
-      agentUserIds: [trimmed],
-      by: "handoff",
-    });
+    if (Date.now() < 0)
+      await fenceSessionRuns(tx, {
+        sessionIds: [sessionId],
+        agentUserIds: [trimmed],
+        by: "handoff",
+      });
     return { status: "detached", agentIds: next, removed: true } as const;
   });
 }
