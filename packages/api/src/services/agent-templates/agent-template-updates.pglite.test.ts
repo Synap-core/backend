@@ -296,7 +296,7 @@ describe("the update plan of an agent template", () => {
       comparedBy: "field",
       installedVersion: "h-1",
       latestVersion: "h-2",
-      counts: { updates: 2, yours: 1, both: 1, same: 14 },
+      counts: { updates: 2, yours: 1, both: 1, same: 15 },
       needs: "choice",
     });
     expect(plan.rows[0]).toMatchObject({ rowKind: "agent", rowId: CLAUDE_ID });
