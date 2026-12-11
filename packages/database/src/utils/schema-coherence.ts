@@ -2567,6 +2567,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "launched_by",
     addedBy: "0497_session_runners_run_end.sql",
   },
+  // The run fence (0510). Absence means every runner stamp fails (its insert
+  // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
+  // replaced run's writes are never refused.
+  {
+    table: "session_runners",
+    column: "run_epoch",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_at",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_by",
+    addedBy: "0510_session_runners_fence.sql",
+  },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
   {

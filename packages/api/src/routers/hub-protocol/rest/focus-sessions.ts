@@ -48,9 +48,19 @@ import {
   drizzleSql,
   liveRunStatusWhere,
   getRequestGrant,
+  getRequestApiKeyId,
+  getRequestClientKey,
+  getRequestRunReport,
+  parseProcessIdentity,
   workUnitActorOf,
   writeSessionPatch,
 } from "@synap/database";
+import {
+  claimRun,
+  readRequestRunFence,
+  runSupersededText,
+} from "../../../services/focus-sessions/run-fence.js";
+import { parseRunnerClientKey } from "../../../services/focus-sessions/session-runners.js";
 import { sessionReadableWhere } from "../../../access/session-visibility.js";
 import {
   sessionHolderReadable,
@@ -829,6 +839,9 @@ const AnswerOutputBodySchema = z
 const RelayAnswerBodySchema = RelaySessionAnswerInputSchema;
 
 /** The long-poll's query: the poll cursor, plus a bounded wait (V1 G4). */
+/** `POST /focus-sessions/:id/run-claim` (0510): the run's process, as its X-Synap-Process. */
+const RunClaimBodySchema = z.object({ process: z.string().min(1).max(300) });
+
 const SessionAnswersWaitQuerySchema = z.object({
   since: z
     .string()
@@ -1597,7 +1610,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "reading agent's next turn (an answer, the owner's words, a decided " +
       "proposal, a merged or closed PR, finished checks, an ended blocker, a " +
       "signal, a pause the pod resumed); never for what the reading agent " +
-      "caused itself (an answer it relayed, a proposal it decided).",
+      "caused itself (an answer it relayed, a proposal it decided). A worker " +
+      "run that was replaced (it names its run with `X-Synap-Session` + " +
+      "`X-Synap-Process`; the run fence, 0510) is answered at once " +
+      "`{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       query: SessionAnswersWaitQuerySchema,
@@ -1625,6 +1641,52 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/focus-sessions/:id/run-claim",
+    tags: ["FocusSessions"],
+    summary: "Claim the session for a worker run about to launch",
+    description:
+      "The run fence (0510): a worker calls it with its key BEFORE it launches " +
+      "a run, naming the run's process (its `X-Synap-Process`). Answers the " +
+      "run's `epoch` (the same one again for the same process) and replaces " +
+      "every other worker run of the session: their writes are then refused " +
+      "`409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the " +
+      "session is live: do not launch. 409 `RUN_SUPERSEDED` when this process " +
+      "was already replaced. A 404 from an older pod: launch without a claim.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: RunClaimBodySchema,
+    },
+    responses: {
+      200: {
+        description: "Claimed",
+        schema: z.object({ epoch: z.number().int() }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      409: {
+        description:
+          "RUN_HELD (another run is live: `heldBy {process, computer, since}`) or RUN_SUPERSEDED (`by`, `epoch`, `message`)",
+        schema: z.object({
+          code: z.enum(["RUN_HELD", "RUN_SUPERSEDED"]),
+          heldBy: z
+            .object({
+              process: z.string(),
+              computer: z.string().nullable(),
+              since: z.string(),
+            })
+            .optional(),
+          by: z.string().optional(),
+          epoch: z.number().int().nullable().optional(),
+          message: z.string().optional(),
+        }),
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -4976,6 +5038,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // A replaced run (0510, the run fence) waits for nothing: told at once.
+      const fence = await readRequestRunFence();
+      if (fence) {
+        return c.json({
+          superseded: true,
+          code: "RUN_SUPERSEDED",
+          by: fence.by,
+          epoch: fence.epoch,
+          message: runSupersededText(fence),
+        });
+      }
       const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
       const common = {
         sessionId: id,
@@ -5007,6 +5080,88 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
+  /**
+   * POST /focus-sessions/:id/run-claim  `{process: "<host>:<pid>:<launchedAtMs>"}`
+   *
+   * THE run claim (0510, plan d8d386c6 item 1, `run-fence.ts` `claimRun`):
+   * the worker's key claims the session for the run it is about to launch,
+   * BEFORE launching it. 200 `{epoch}` (the same epoch again for the same
+   * process); 409 `{code: "RUN_HELD", heldBy: {process, computer, since}}`
+   * when another worker run of the session is live and not replaced (do not
+   * launch); 409 `{code: "RUN_SUPERSEDED", by, epoch, message}` when this
+   * process was already replaced; 404 when the session is not the key's
+   * person's. Every other worker run of the session is fenced by a claim.
+   */
+  app.post("/focus-sessions/:id/run-claim", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const id = c.req.param("id");
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} not found` }, 404);
+    }
+    const apiKeyId = getRequestApiKeyId();
+    if (!apiKeyId) {
+      return c.json({ error: "A run is claimed with a key." }, 403);
+    }
+    const body = RunClaimBodySchema.safeParse(
+      await c.req.json().catch(() => null)
+    );
+    const proc = body.success ? parseProcessIdentity(body.data.process) : null;
+    if (!proc) {
+      return c.json(
+        {
+          error:
+            'process must be the run\'s "<host>:<pid>:<launchedAtMs>" (its X-Synap-Process).',
+        },
+        400
+      );
+    }
+    try {
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // The row's client: the request's named conversation, else the key's.
+      const requestKey = getRequestClientKey();
+      const named = parseRunnerClientKey(requestKey);
+      const result = await claimRun({
+        sessionId: id,
+        ownerId: acting.userId,
+        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+        apiKeyId,
+        processKey: proc.key,
+        clientKey:
+          named && requestKey ? requestKey : `key:${apiKeyId.toLowerCase()}`,
+        harness: named?.harness ?? "",
+        conversationId: named?.conversationId ?? "",
+        launchedBy: getRequestRunReport()?.launchedBy,
+      });
+      switch (result.status) {
+        case "claimed":
+          return c.json({ epoch: result.epoch });
+        case "held":
+          return c.json({ code: "RUN_HELD", heldBy: result.heldBy }, 409);
+        case "superseded":
+          return c.json(
+            {
+              code: "RUN_SUPERSEDED",
+              by: result.fence.by,
+              epoch: result.fence.epoch,
+              message: runSupersededText(result.fence),
+            },
+            409
+          );
+        case "not_found":
+          return c.json({ error: `Focus session ${id} not found` }, 404);
+      }
+    } catch (err) {
+      logger.error({ err, id }, "focus-sessions.run-claim failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        500
       );
     }
   });

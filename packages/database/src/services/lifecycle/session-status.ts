@@ -51,6 +51,7 @@ import { bindHoldWaits } from "../waits/hold-waits.js";
 import { RUN_HOLDER_CLAIMED_SQL, setRunStatus } from "./run-status.js";
 import { playbookRuns } from "../../schema/playbook-runs.js";
 import { expirePendingStageGatesOfEndedSessions } from "../../utils/stage-gate-wait.js";
+import { fenceSessionRuns } from "../../utils/run-fence.js";
 import type { ProposalStatusWriter } from "../../utils/proposal-transition.js";
 import {
   HoldRefusedError,
@@ -291,6 +292,9 @@ export async function setSessionStatus(
         tx as unknown as ProposalStatusWriter,
         { sessionIds: ended, endedAs: input.to }
       );
+      // ...and every worker run still on it is replaced (0510): a laptop that
+      // wakes later cannot write to a session that ended.
+      await fenceSessionRuns(tx, { sessionIds: ended, by: "closed" });
     }
     return { rows, transitions };
   });
@@ -360,6 +364,16 @@ export async function writeSessionPatch(
   }
 ): Promise<FocusSession[]> {
   const { status, ...rest } = input.set;
+  // A wholesale roster replace (`agentIds`) hands the session OFF the agents
+  // it drops: their worker runs are fenced after the write (0510).
+  const before =
+    rest.agentIds === undefined
+      ? null
+      : await db
+          .select({ agentIds: focusSessions.agentIds })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, input.sessionId))
+          .then(([row]) => (Array.isArray(row?.agentIds) ? row.agentIds : []));
   const stageWhere =
     input.expectedStage === undefined
       ? undefined
@@ -414,6 +428,19 @@ export async function writeSessionPatch(
     }
     if (now && input.expectedStatus) {
       throw new LifecycleConflictError(input.expectedStatus, now.status);
+    }
+  }
+  if (before && rows.length > 0) {
+    const kept = new Set(
+      Array.isArray(rows[0]!.agentIds) ? rows[0]!.agentIds : []
+    );
+    const dropped = before.filter((id) => !kept.has(id));
+    if (dropped.length > 0) {
+      await fenceSessionRuns(db, {
+        sessionIds: [input.sessionId],
+        agentUserIds: dropped,
+        by: "handoff",
+      });
     }
   }
   return rows;

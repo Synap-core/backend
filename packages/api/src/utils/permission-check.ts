@@ -154,6 +154,7 @@ import {
 import { reviveSessionForWrite } from "../services/focus-sessions/revive-stale-session.js";
 import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fields.js";
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
+import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
 import { logEvent } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
@@ -1374,6 +1375,10 @@ export type PermissionCheckOpts = PermissionCheckBaseOpts & GovernedWritePair;
 export async function checkPermissionOrPropose(
   callerOpts: PermissionCheckOpts
 ): Promise<PermissionResult> {
+  // THE run fence (0510): a worker's run that was replaced (a newer run, a
+  // hand-off, the session closed) writes nothing, executed or proposed. Only
+  // a request naming its run is read; it throws `RUN_SUPERSEDED` (409).
+  await assertRunNotFenced();
   const opts = withNamedSession(callerOpts);
   const result = await evaluatePermission(opts, false);
   if ("__dryRunPropose" in result) {
