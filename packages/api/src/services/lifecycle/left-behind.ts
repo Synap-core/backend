@@ -155,7 +155,7 @@ export async function readLeftBehind(
   const facetGrant = grantReadPredicate(entityFacets);
 
   const res = await db.execute(drizzleSql`
-    WITH ended AS (
+    WITH ended AS MATERIALIZED (
       SELECT DISTINCT ON (u.thing_id) u.*
         FROM (
           SELECT ${focusSessions.subjectEntityId}::text AS thing_id,
@@ -205,10 +205,11 @@ export async function readLeftBehind(
              ended.session_id, ended.session_title, ended.session_goal,
              ended.session_status, ended.ended_at
         FROM ended
-        -- The ended things are few, the entities many: probe the primary key
-        -- with the thing id as a uuid. Casting the key to text hid it and
-        -- scanned every entity through the visibility floor (5.4 to 6.6 s
-        -- of each agent orient on the founder pod, 10 Dec 2026).
+        -- The ended things are few (read once: MATERIALIZED), the entities
+        -- many: probe the primary key with the thing id as a uuid. Casting
+        -- the key to text hid it and scanned every entity through the
+        -- visibility floor (5.4 to 6.6 s of each agent orient on the founder
+        -- pod, 10 Dec 2026).
         JOIN ${entities} ON ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
         LEFT JOIN LATERAL (
           SELECT profiles.slug AS slug,
