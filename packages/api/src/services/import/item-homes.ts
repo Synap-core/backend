@@ -24,7 +24,9 @@ import { TRPCError } from "@trpc/server";
 import {
   eq,
   getRequestGrant,
+  inArray,
   isFullAccessGrant,
+  membershipHolderIds,
   resolveKindWritePin,
   workspaceMembers,
   workspaces,
@@ -90,8 +92,12 @@ export async function reachableImportWorkspaces(
       workspaceMembers,
       eq(workspaceMembers.workspaceId, workspaces.id)
     )
-    .where(eq(workspaceMembers.userId, userId));
+    // An agent's membership is its person's (agents hold no seat).
+    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
+  // The person and their agent can both hold a row for one space: once each.
+  const seen = new Set<string>();
   return rows
+    .filter((w) => !seen.has(w.id) && (seen.add(w.id), true))
     .filter((w) => writable === null || writable.has(w.id))
     .map((w) => ({
       id: w.id,
