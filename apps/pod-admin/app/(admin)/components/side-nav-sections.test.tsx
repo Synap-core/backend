@@ -46,37 +46,49 @@ describe("the side nav's sections", () => {
     for (const key of [
       "nav.group.work",
       "nav.group.pod",
+      "nav.group.team",
       "nav.group.network",
       "nav.group.running",
     ] as const) {
       expect(html, key).toContain(en[key]);
     }
-    for (const href of ["/data", "/engine", "/people", "/governance", "/pod"]) {
+    for (const href of [
+      "/data",
+      "/engine",
+      "/knowhow",
+      "/status",
+      "/safety",
+      "/members",
+      "/access",
+      "/tools",
+      "/intelligence",
+      "/updates",
+    ]) {
       expect(link(html, href), href).not.toBeNull();
     }
     expect(html).not.toContain("All tools");
   });
 
   it("opens the list of the section you are in, its page current and its row not", () => {
-    const html = draw("admin", "/members");
-    expect(link(html, "/members")).toContain('aria-current="page"');
-    expect(link(html, "/people")).not.toContain("aria-current");
-    // The arrow of People says its list is open; Pod's list is closed.
+    const html = draw("admin", "/approvals");
+    expect(link(html, "/approvals")).toContain('aria-current="page"');
+    expect(link(html, "/access")).not.toContain("aria-current");
+    // The arrow of Permissions says its list is open; Safety's is closed.
     expect(html).toMatch(
-      /aria-expanded="true" aria-controls="nav-list-people"/
+      /aria-expanded="true" aria-controls="nav-list-permissions"/
     );
     // A closed list is not in the page: its arrow names no element.
-    const podArrow = html.match(
-      /<button[^>]*aria-label="Show the pages in Pod"[^>]*>/
+    const safetyArrow = html.match(
+      /<button[^>]*aria-label="Show the pages in Safety"[^>]*>/
     )?.[0];
-    expect(podArrow).toContain('aria-expanded="false"');
-    expect(podArrow).not.toContain("aria-controls");
+    expect(safetyArrow).toContain('aria-expanded="false"');
+    expect(safetyArrow).not.toContain("aria-controls");
     expect(link(html, "/audit"), "a closed list draws no rows").toBeNull();
   });
 
   it("marks a section's own page current on its row", () => {
-    const html = draw("admin", "/pod");
-    expect(link(html, "/pod")).toContain('aria-current="page"');
+    const html = draw("admin", "/status");
+    expect(link(html, "/status")).toContain('aria-current="page"');
   });
 
   it("badges a section with its landing page's badge", () => {
@@ -95,6 +107,7 @@ describe("the side nav's sections", () => {
       "/workspaces",
       "/projects",
       "/processes",
+      "/tools",
       "/rules",
       "/members",
       "/marketplace",
@@ -102,15 +115,19 @@ describe("the side nav's sections", () => {
       expect(link(html, href), href).not.toBeNull();
     }
     for (const href of [
-      "/pod",
+      "/status",
+      "/safety",
+      "/updates",
       "/data",
       "/display",
       "/devices",
       "/applications",
       "/sources",
+      "/intelligence",
       "/engine",
-      "/people",
-      "/governance",
+      "/knowhow",
+      "/access",
+      "/approvals",
       "/agents",
     ]) {
       expect(link(html, href), href).toBeNull();
@@ -137,23 +154,23 @@ describe("the side nav's sections", () => {
 
 describe("which section lists are open", () => {
   it("opens the section you are in, and only it, until an arrow is pressed", () => {
-    expect(isSectionOpen({}, "people", "people")).toBe(true);
-    expect(isSectionOpen({}, "pod", "people")).toBe(false);
-    expect(isSectionOpen({}, "pod", null)).toBe(false);
+    expect(isSectionOpen({}, "permissions", "permissions")).toBe(true);
+    expect(isSectionOpen({}, "safety", "permissions")).toBe(false);
+    expect(isSectionOpen({}, "safety", null)).toBe(false);
   });
 
   it("remembers only what the arrows chose: visiting a section never pins it open", () => {
-    // Open Pod by its arrow while on People, then move to Data.
-    const choices = toggleSectionChoice({}, "pod", "people");
-    expect(choices).toEqual({ pod: true });
-    expect(isSectionOpen(choices, "pod", "data")).toBe(true);
-    // People was open only because you were in it.
-    expect(isSectionOpen(choices, "people", "data")).toBe(false);
+    // Open Safety by its arrow while on Permissions, then move to Data.
+    const choices = toggleSectionChoice({}, "safety", "permissions");
+    expect(choices).toEqual({ safety: true });
+    expect(isSectionOpen(choices, "safety", "data")).toBe(true);
+    // Permissions was open only because you were in it.
+    expect(isSectionOpen(choices, "permissions", "data")).toBe(false);
   });
 
   it("closes the section you are in when its arrow says so, and keeps it closed", () => {
-    const choices = toggleSectionChoice({}, "people", "people");
-    expect(choices).toEqual({ people: false });
-    expect(isSectionOpen(choices, "people", "people")).toBe(false);
+    const choices = toggleSectionChoice({}, "permissions", "permissions");
+    expect(choices).toEqual({ permissions: false });
+    expect(isSectionOpen(choices, "permissions", "permissions")).toBe(false);
   });
 });
