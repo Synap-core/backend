@@ -250,10 +250,7 @@ import {
   scrubGuestPayloads,
 } from "../services/forms/guest-retention.js";
 import { wakeAgentOnDevDecision } from "../services/agent-dispatch/wake-external-agent.js";
-import type {
-  DocumentEditRecord,
-  DocumentEditSkip,
-} from "../services/document-patch/document-edit-undo.js";
+import { undoBodyEdits } from "../services/proposals/undo-body-edits.js";
 import {
   loadApprovedStartWorkOffers,
   loadProposalStartWorkOffers,
@@ -924,25 +921,6 @@ async function approveOneOfMany(args: {
       ...pageOnlyFailureFields(error),
     };
   }
-}
-
-/**
- * Put back the entity bodies a composite's `update_entity` ops rewrote
- * (`documentEdits`): each only while the body still holds what the write
- * left (decision 6c5e9642, `undoDocumentEdit`). Returns what was left alone.
- */
-async function undoBodyEdits(
-  edits: DocumentEditRecord[] | undefined,
-  userId: string
-): Promise<DocumentEditSkip[]> {
-  if (!edits || edits.length === 0) return [];
-  const { undoDocumentEdit } =
-    await import("../services/document-patch/undo-document-edit.js");
-  const skipped: DocumentEditSkip[] = [];
-  for (const edit of edits) {
-    skipped.push(...(await undoDocumentEdit({ edit, userId })).skipped);
-  }
-  return skipped;
 }
 
 export const proposalsRouter = router({

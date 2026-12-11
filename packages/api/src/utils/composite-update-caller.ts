@@ -25,6 +25,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   automations,
   entities,
@@ -40,6 +41,8 @@ import type { CompositeUpdateCaller } from "./materialize-composite.js";
 import type { RuleLoopCallerContext } from "./rule-loop-callers.js";
 
 type Database = RuleLoopCallerContext["database"];
+
+const logger = createLogger({ module: "composite-update-caller" });
 
 /** A door that answered "proposed" did NOT write — never counted as applied. */
 function assertWritten(result: unknown, what: string): void {
@@ -309,10 +312,11 @@ export function buildCompositeUpdateCaller(
               after: before as unknown as Record<string, unknown>,
             };
           }
-          // The BODY first: a new version of the entity's own body document
-          // through the document door, compare-and-set on the revision the
-          // change was planned on. A body edited since is refused here, before
-          // any field moves. Recorded so the proposal's undo puts it back.
+          // The BODY first: a new version of the entity's own body document,
+          // compare-and-set on the revision the change was planned on. A body
+          // edited since is refused here, before any field moves. Recorded so
+          // the proposal's undo puts it back; if the fields then fail, the
+          // body is put back too and the op fails whole.
           const documentEdit = op.patch.body
             ? await rewriteEntityBody(
                 database,
@@ -330,26 +334,39 @@ export function buildCompositeUpdateCaller(
             };
           }
           const { entitiesRouter } = await import("../routers/entities.js");
-          const [row] = await database
-            .select({ workspaceId: entities.workspaceId })
-            .from(entities)
-            .where(eq(entities.id, op.entityId))
-            .limit(1);
-          const caller = entitiesRouter.createCaller(
-            (await callerCtx(
-              row?.workspaceId ?? null
-            )) as unknown as Parameters<typeof entitiesRouter.createCaller>[0]
-          );
-          const result = await caller.update({
-            id: op.entityId,
-            ...(op.patch.title !== undefined ? { title: op.patch.title } : {}),
-            ...(op.patch.description !== undefined
-              ? { description: op.patch.description }
-              : {}),
-            ...(op.patch.properties ? { properties: op.patch.properties } : {}),
-            source: "system",
-          });
-          assertWritten(result, "update_entity");
+          let result: unknown;
+          try {
+            const [row] = await database
+              .select({ workspaceId: entities.workspaceId })
+              .from(entities)
+              .where(eq(entities.id, op.entityId))
+              .limit(1);
+            const caller = entitiesRouter.createCaller(
+              (await callerCtx(
+                row?.workspaceId ?? null
+              )) as unknown as Parameters<typeof entitiesRouter.createCaller>[0]
+            );
+            result = await caller.update({
+              id: op.entityId,
+              ...(op.patch.title !== undefined
+                ? { title: op.patch.title }
+                : {}),
+              ...(op.patch.description !== undefined
+                ? { description: op.patch.description }
+                : {}),
+              ...(op.patch.properties
+                ? { properties: op.patch.properties }
+                : {}),
+              source: "system",
+            });
+            assertWritten(result, "update_entity");
+          } catch (err) {
+            // The fields did not land: the body this op wrote goes back, so
+            // a failed op leaves nothing of itself behind (and nothing its
+            // record would have to name).
+            if (documentEdit) await putBodyBack(documentEdit, userId);
+            throw err;
+          }
           const written =
             (result as { written?: Record<string, unknown> }).written ??
             ((await readEntityUndoSnapshot(
@@ -374,10 +391,13 @@ export function buildCompositeUpdateCaller(
 }
 
 /**
- * Write an entity's body as a new version of its body document (one
- * `replace_all` through `applyDocumentPatch`, as the approving person,
- * compare-and-set on `baseRevision`) and return what it changed, for undo
- * (`buildDocumentEditRecord`: put back only while the body still holds it).
+ * Write an entity's body as a new version of its own body document. The
+ * proposal carrying it was already approved, so this is the approved write,
+ * not a new request: straight through the one content door (`writePatch`, as
+ * `undoDocumentEdit` writes), authored by the approving person, compare-and-set
+ * on `baseRevision` (a body edited since the change was planned is refused).
+ * The record of what it changed is built from exactly the text read and the
+ * text written, for undo (put back only while the body still holds it).
  */
 async function rewriteEntityBody(
   database: Database,
@@ -402,29 +422,70 @@ async function rewriteEntityBody(
       message: `update_entity: entity ${entityId} has no body document to rewrite`,
     });
   }
-  const { applyDocumentPatch, loadPatchDocument, readPatchDocumentContent } =
-    await import("../services/document-patch/apply-document-patch.js");
-  const before = await readPatchDocumentContent(
-    await loadPatchDocument(documentId)
-  );
-  const written = await applyDocumentPatch({
-    userId,
-    documentId,
-    baseRevision: body.baseRevision,
-    ops: [{ op: "replace_all", content: body.content }],
-    reasoning: "The file it was imported from changed",
-  });
-  if (written.status !== "applied") {
+  const { loadEditableDocument } = await import("./document-edit-access.js");
+  const {
+    diagnoseForDocument,
+    loadPatchDocument,
+    readPatchDocumentContent,
+    writePatch,
+  } = await import("../services/document-patch/apply-document-patch.js");
+  const { DocumentRevisionConflictError } = await import("@synap/database");
+  // The approver must be able to edit the body: the write is theirs.
+  await loadEditableDocument(userId, documentId);
+  const doc = await loadPatchDocument(documentId);
+  if (doc.contentRevision !== body.baseRevision) {
     throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
+      code: "CONFLICT",
       message:
-        "update_entity: the body rewrite was routed to a proposal instead of being applied; it was NOT changed.",
+        "update_entity: the body was edited since this change was planned; it was NOT changed (import again to see the difference)",
     });
   }
-  const after = await readPatchDocumentContent(
-    await loadPatchDocument(documentId)
-  );
+  const before = await readPatchDocumentContent(doc);
+  try {
+    await writePatch({
+      doc,
+      base: { revision: body.baseRevision },
+      baseContent: before,
+      newContent: body.content,
+      author: { kind: "user", id: userId },
+      message: "Re-import: the file changed",
+      diagnostics: await diagnoseForDocument(body.content, doc, userId),
+      rename: null,
+    });
+  } catch (err) {
+    if (err instanceof DocumentRevisionConflictError) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "update_entity: the body changed while it was being rewritten; it was NOT changed",
+      });
+    }
+    throw err;
+  }
   const { buildDocumentEditRecord } =
     await import("../services/document-patch/document-edit-undo.js");
-  return buildDocumentEditRecord({ documentId, before, after, rename: null });
+  return buildDocumentEditRecord({
+    documentId,
+    before,
+    after: body.content,
+    rename: null,
+  });
+}
+
+/** Put a body back after the op's fields failed (best effort, logged). */
+async function putBodyBack(
+  edit: DocumentEditRecord,
+  userId: string
+): Promise<void> {
+  try {
+    const { undoDocumentEdit } =
+      await import("../services/document-patch/undo-document-edit.js");
+    await undoDocumentEdit({ edit, userId });
+  } catch (err) {
+    // The op still fails with its own error; this one is said in the log.
+    logger.error(
+      { err, documentId: edit.documentId },
+      "update_entity: the fields failed and the body could not be put back"
+    );
+  }
 }

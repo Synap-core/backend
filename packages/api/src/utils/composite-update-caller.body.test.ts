@@ -1,43 +1,60 @@
 /**
- * `update_entity` with `patch.body` (a re-import of a changed file): the body
- * is written as a new version of the entity's OWN body document through the
- * document door, compare-and-set on the planned revision, before any field
- * moves; what it changed comes back for undo. A door that answers
- * "proposed" did not write: the op fails, named.
+ * `update_entity` with `patch.body` (a re-import of a changed file): the
+ * proposal was already approved, so the body is written straight through the
+ * one content door (`writePatch`), as the approving person, compare-and-set on
+ * the revision the change was planned on; what it changed comes back for
+ * undo. A body edited since is refused, never overwritten. When the fields
+ * then fail, the body is put back and the op fails whole.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+type WriteArgs = {
+  base: { revision?: number };
+  baseContent: string;
+  newContent: string;
+  author: { kind: string; id: string };
+};
+
 const h = vi.hoisted(() => ({
-  status: "applied" as "applied" | "proposed",
-  texts: [] as string[],
-  apply: vi.fn(
-    async (_input: {
-      userId: string;
-      documentId: string;
-      baseRevision?: number;
-      ops: Array<{ op: string; content?: string }>;
-    }) => ({ status: "applied" as const })
-  ),
+  revision: 3,
+  stored: "old body",
+  writes: [] as WriteArgs[],
+  undone: [] as Array<{ documentId: string }>,
+  updateFails: false,
 }));
 
 vi.mock("../services/document-patch/apply-document-patch.js", () => ({
-  applyDocumentPatch: async (input: {
-    userId: string;
-    documentId: string;
-    baseRevision?: number;
-    ops: Array<{ op: string; content?: string }>;
-  }) => {
-    await h.apply(input);
-    return h.status === "applied"
-      ? { status: "applied" }
-      : { status: "proposed", proposalId: "p" };
-  },
   loadPatchDocument: async (id: string) => ({
     id,
     storageKey: "k",
-    contentRevision: 3,
+    contentRevision: h.revision,
+    workspaceId: null,
   }),
-  readPatchDocumentContent: async () => h.texts.shift() ?? "",
+  readPatchDocumentContent: async () => h.stored,
+  diagnoseForDocument: async () => ({ ok: true }),
+  writePatch: async (args: WriteArgs) => {
+    h.writes.push(args);
+    return { revision: h.revision + 1, version: 2, undoVersionId: "v" };
+  },
+}));
+vi.mock("./document-edit-access.js", () => ({
+  loadEditableDocument: async () => ({}),
+}));
+vi.mock("../services/document-patch/undo-document-edit.js", () => ({
+  undoDocumentEdit: async (args: { edit: { documentId: string } }) => {
+    h.undone.push({ documentId: args.edit.documentId });
+    return { restored: 1, skipped: [] };
+  },
+}));
+vi.mock("../routers/entities.js", () => ({
+  entitiesRouter: {
+    createCaller: () => ({
+      update: async () => {
+        if (h.updateFails) throw new Error("the field door said no");
+        return { written: { title: "Long", properties: { a: 1 } } };
+      },
+    }),
+  },
 }));
 
 import { buildCompositeUpdateCaller } from "./composite-update-caller.js";
@@ -60,7 +77,9 @@ const database = {
   select: () => ({
     from: () => ({
       where: () => ({
-        limit: async () => [{ documentId: DOC, properties: {} }],
+        limit: async () => [
+          { documentId: DOC, properties: {}, workspaceId: null },
+        ],
       }),
     }),
   }),
@@ -75,29 +94,28 @@ const caller = () =>
   } as never);
 
 beforeEach(() => {
-  h.status = "applied";
-  h.texts = ["old body", "new body"];
-  h.apply.mockClear();
+  h.revision = 3;
+  h.stored = "old body";
+  h.writes = [];
+  h.undone = [];
+  h.updateFails = false;
 });
 
 describe("update_entity with a body", () => {
-  it("writes the body through the document door, pinned to the planned revision, and returns its undo record", async () => {
+  it("writes a new version of the same body document, pinned to the planned revision, and returns its undo record", async () => {
     const out = await caller().apply({
       op: "update_entity",
       ref: "t1",
       entityId: ENTITY,
       patch: { body: { content: "new body", baseRevision: 3 } },
     });
-    expect(h.apply.mock.calls).toEqual([
-      [
-        {
-          userId: "user-1",
-          documentId: DOC,
-          baseRevision: 3,
-          ops: [{ op: "replace_all", content: "new body" }],
-          reasoning: "The file it was imported from changed",
-        },
-      ],
+    expect(h.writes).toEqual([
+      expect.objectContaining({
+        base: { revision: 3 },
+        baseContent: "old body",
+        newContent: "new body",
+        author: { kind: "user", id: "user-1" },
+      }),
     ]);
     expect(out.documentEdit).toEqual({
       documentId: DOC,
@@ -108,8 +126,8 @@ describe("update_entity with a body", () => {
     });
   });
 
-  it("fails, named, when the door files a proposal instead of writing", async () => {
-    h.status = "proposed";
+  it("refuses, writing nothing, when the body was edited since the change was planned", async () => {
+    h.revision = 4;
     await expect(
       caller().apply({
         op: "update_entity",
@@ -117,6 +135,24 @@ describe("update_entity with a body", () => {
         entityId: ENTITY,
         patch: { body: { content: "new body", baseRevision: 3 } },
       })
-    ).rejects.toThrow(/routed to a proposal/);
+    ).rejects.toThrow(/edited since/);
+    expect(h.writes).toEqual([]);
+  });
+
+  it("puts the body back and fails whole when the fields then fail", async () => {
+    h.updateFails = true;
+    await expect(
+      caller().apply({
+        op: "update_entity",
+        ref: "t1",
+        entityId: ENTITY,
+        patch: {
+          body: { content: "new body", baseRevision: 3 },
+          properties: { sourcePath: "a.md" },
+        },
+      })
+    ).rejects.toThrow(/field door said no/);
+    expect(h.writes).toHaveLength(1);
+    expect(h.undone).toEqual([{ documentId: DOC }]);
   });
 });

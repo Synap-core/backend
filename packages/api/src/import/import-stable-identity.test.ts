@@ -498,6 +498,52 @@ describe("a changed body that lives in a document", () => {
     expect(p.summary.conflicts).toBe(1);
   });
 
+  it("an immediate re-import of the file it just wrote reads unchanged, not a conflict", () => {
+    const update = plan("## One\n\nfirst draft").operations[0] as {
+      patch: {
+        body: { content: string };
+        properties: Record<string, unknown>;
+      };
+    };
+    // What the pod holds after the write: the text written, the baseline and
+    // the hash the update stamped.
+    const again = planReimport({
+      operations: [note("t1", "Plan", {}, LONG_V2)],
+      provider: PROVIDER,
+      files: [{ path: "plan.md", contentHash: "h2", ref: "t1" }],
+      known: indexImportSourceLinks([
+        link("plan.md", "e-plan", "h2", { hasBodyDocument: true }),
+      ]),
+      currentByEntityId: new Map(),
+    });
+    expect(again.summary).toMatchObject({ unchanged: 1, changed: 0 });
+    // And when the hash had not been stamped, the field-level read agrees.
+    const byFields = planReimport({
+      operations: [note("t1", "Plan", {}, LONG_V2)],
+      provider: PROVIDER,
+      files: [{ path: "plan.md", contentHash: "h3", ref: "t1" }],
+      known,
+      currentByEntityId: new Map([
+        [
+          "e-plan",
+          {
+            title: "Plan",
+            properties: {
+              importFieldHashes: update.patch.properties.importFieldHashes,
+            },
+            body: {
+              documentId: "doc-plan",
+              revision: 8,
+              content: update.patch.body.content,
+            },
+          },
+        ],
+      ]),
+    });
+    expect(byFields.operations).toEqual([]);
+    expect(byFields.summary).toMatchObject({ unchanged: 1, conflicts: 0 });
+  });
+
   it("compares the body as stored: a title heading and line endings do not count", () => {
     expect(importBodyHash("# Plan\r\n\r\nbody\r\n", "Plan")).toBe(
       importBodyHash("body", "Plan")
