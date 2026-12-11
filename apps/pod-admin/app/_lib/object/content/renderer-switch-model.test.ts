@@ -30,6 +30,11 @@ const DOC = "cell:synap-renderers:document";
 const CARD = "cell:synap-renderers:entity-card";
 const DEAL_PAGE = "cell:mine:deal-page";
 
+const DEFAULTS = {
+  views: { kanban: "board" },
+  document: "document",
+  "entity-card": "entity-card",
+};
 const STATUS: RenderersStatus = {
   bundle: {
     slug: "synap-renderers",
@@ -37,11 +42,19 @@ const STATUS: RenderersStatus = {
     setSha256: "s",
     reactVersion: "19",
   },
-  defaults: {
-    views: { kanban: "board" },
-    document: "document",
-    "entity-card": "entity-card",
-  },
+  defaults: DEFAULTS,
+  // One pack and no choice: it draws, as every pod before packs.
+  packs: [
+    {
+      slug: "synap-renderers",
+      version: "1",
+      setSha256: "s",
+      source: "synap",
+      defaults: DEFAULTS,
+      cells: [],
+    },
+  ],
+  choices: { default: null, types: {} },
   installed: [
     {
       key: BOARD,

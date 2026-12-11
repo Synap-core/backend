@@ -36,6 +36,10 @@ function recording(answer: unknown | (() => never)) {
     focusSessions: {
       answerOutput: { mutate: door("focusSessions.answerOutput") },
     },
+    projects: { update: { mutate: door("projects.update") } },
+    workspaces: {
+      setIdentityIcon: { mutate: door("workspaces.setIdentityIcon") },
+    },
   } as unknown as BridgeClient;
   return { client, calls };
 }
@@ -396,5 +400,76 @@ describe("act: a block's action reaches the ONE door its action names (frame con
     expect(
       await writeForFrame(refusing("INTERNAL_SERVER_ERROR", "boom"), act(input))
     ).toMatchObject({ status: "denied", data: { result: "failed" } });
+  });
+});
+
+describe("act: the icon picker's choice reaches the project or space door, only the icon", () => {
+  const SUBJECT = "55555555-5555-4555-8555-555555555555";
+  const act = (action: string, input: Record<string, unknown>) =>
+    req("act", {
+      action,
+      subjectId: SUBJECT,
+      fingerprint: "icon",
+      input,
+    });
+
+  it("set-project-icon → projects.update with the id and the icon alone; updated is applied", async () => {
+    const { client, calls } = recording({ status: "updated" });
+    const result = await writeForFrame(
+      client,
+      act("set-project-icon", { icon: "glyph:rocket", colorSlot: 3 })
+    );
+    expect(result).toEqual({ status: "approved", data: { result: "applied" } });
+    expect(calls).toEqual([
+      ["projects.update", { id: SUBJECT, icon: "glyph:rocket" }, undefined],
+    ]);
+  });
+
+  it("set-space-icon → workspaces.setIdentityIcon (never workspaces.update, which replaces every setting); null clears", async () => {
+    const { client, calls } = recording({ status: "updated" });
+    await writeForFrame(client, act("set-space-icon", { icon: null }));
+    expect(calls).toEqual([
+      [
+        "workspaces.setIdentityIcon",
+        { workspaceId: SUBJECT, icon: null },
+        undefined,
+      ],
+    ]);
+  });
+
+  it("a proposal is proposed with its id; an answer it does not know is failed, never applied", async () => {
+    expect(
+      await writeForFrame(
+        recording({ status: "proposed", proposalId: A }).client,
+        act("set-space-icon", { icon: "🚀" })
+      )
+    ).toEqual({
+      status: "proposed",
+      data: { result: "proposed" },
+      proposalId: A,
+    });
+    expect(
+      await writeForFrame(
+        recording({ ok: true }).client,
+        act("set-project-icon", { icon: "🚀" })
+      )
+    ).toMatchObject({ status: "denied", data: { result: "failed" } });
+  });
+
+  it("a refused or failing door is denied or failed; an input outside the rule reaches no door", async () => {
+    const forbidden = () => {
+      throw Object.assign(new Error("No."), { data: { code: "FORBIDDEN" } });
+    };
+    expect(
+      await writeForFrame(
+        recording(forbidden).client,
+        act("set-project-icon", { icon: "🚀" })
+      )
+    ).toMatchObject({ status: "denied", data: { result: "denied" } });
+    const { client, calls } = recording({ status: "updated" });
+    expect(
+      await writeForFrame(client, act("set-space-icon", {}))
+    ).toMatchObject({ status: "denied" });
+    expect(calls).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import {
   isForbidden,
   readRenderersUpdates,
   renderersAttention,
+  SYNAP_RENDERERS_SLUG,
   type RenderersLine,
   type RenderersStatusRead,
   type RenderersUpdatesRead,
@@ -24,9 +25,11 @@ const CATALOGS = { en, fr };
 export function useRenderersAttention(): AttentionItem[] {
   const t = useT(CATALOGS);
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
-  const updatesRead = trpc.renderers.updates.useQuery(undefined, {
-    retry: false,
-  });
+  // The same read as the card: Synap's own pack's updates.
+  const updatesRead = trpc.renderers.updates.useQuery(
+    { bundleSlug: SYNAP_RENDERERS_SLUG },
+    { retry: false }
+  );
   const parsed = readRenderersStatus(status.data);
   const statusRead: RenderersStatusRead = status.isLoading
     ? { read: "loading" }

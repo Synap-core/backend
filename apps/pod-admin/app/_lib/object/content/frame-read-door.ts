@@ -31,6 +31,11 @@ import {
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
 import type { BridgeClient } from "./html-bridge-reads";
+import {
+  cachedFrameRead,
+  type FrameReadCache,
+  type FrameReadInput,
+} from "./frame-read-cache";
 
 /** The host's lens: its space, and the project a cell on a project reads across. */
 export interface FrameReadLens {
@@ -157,13 +162,18 @@ export function isProjectFilterRefusal(err: unknown): boolean {
   );
 }
 
-/** One frame read, through the door. */
+/**
+ * One frame read, through the door. `cache`: the console's query cache, which
+ * keeps a map's answer between visits (`frame-read-cache.ts`); absent, every
+ * read goes to the pod.
+ */
 export function readThroughFrameDoor(
   client: BridgeClient,
   surface: FrameSurface,
   op: CellBridgeReadOp,
   params: Record<string, CellBridgeParamValue>,
-  lens: FrameReadLens
+  lens: FrameReadLens,
+  cache?: FrameReadCache | null
 ): Promise<unknown> {
   // The door answers 400 to a project lens with a project filter: refuse here
   // too, loudly, never by quietly reading the whole space.
@@ -174,7 +184,7 @@ export function readThroughFrameDoor(
       )
     );
   }
-  return client.surfaces.frameRead.query({
+  const input = {
     surface,
     op,
     params,
@@ -191,7 +201,10 @@ export function readThroughFrameDoor(
     ...(surface.kind === "cell-version" && lens.withMyData === true
       ? { withMyData: true }
       : {}),
-  });
+  };
+  return cachedFrameRead(cache, input as FrameReadInput, (asked) =>
+    client.surfaces.frameRead.query(asked as typeof input)
+  );
 }
 
 /**
@@ -202,7 +215,8 @@ export function readThroughFrameDoor(
 export function frameReadFor(
   client: BridgeClient,
   surface: FrameSurface | null | undefined,
-  lens: FrameReadLens
+  lens: FrameReadLens,
+  cache?: FrameReadCache | null
 ): FrameRead {
   if (!surface) {
     return async () => {
@@ -210,5 +224,5 @@ export function frameReadFor(
     };
   }
   return (op, params) =>
-    readThroughFrameDoor(client, surface, op, params, lens);
+    readThroughFrameDoor(client, surface, op, params, lens, cache);
 }
