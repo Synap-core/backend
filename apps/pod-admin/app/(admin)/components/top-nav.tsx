@@ -25,6 +25,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  addToast,
 } from "@heroui/react";
 import {
   ArrowUpRight,
@@ -36,8 +37,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { publicPodUrl } from "../../../lib/public-pod-url";
-import { clearPersistedQueryCache } from "../../../lib/query-persist";
+import { signOutOfConsole } from "../../../lib/kratos-flow";
 import { openIn, type AccountPage } from "../../../lib/open-in";
 import { useSecurityNudge } from "./recovery-codes-nudge";
 import { nudgeMarks } from "../../_lib/presence/ways-in/ways-in-model";
@@ -68,8 +68,6 @@ const PERSONAL_LINKS: { href: string; label: ShellKey }[] = [
   { href: "/settings/review", label: "user.review" },
 ];
 
-const POD_URL = publicPodUrl();
-
 interface TopNavProps {
   /** Operator email (from middleware-injected header on first paint). */
   operatorEmail?: string;
@@ -98,27 +96,17 @@ export function TopNav({
   const marked = nudgeMarks(nudge);
 
   const handleSignOut = async () => {
-    // What this browser kept of the pod leaves with the session.
-    await clearPersistedQueryCache();
     try {
-      const res = await fetch(
-        `${POD_URL}/.ory/kratos/public/self-service/logout/browser`,
-        {
-          credentials: "include",
-          headers: { Accept: "application/json" },
-        }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as { logout_url?: string };
-        if (data.logout_url) {
-          window.location.assign(data.logout_url);
-          return;
-        }
-      }
+      await signOutOfConsole();
     } catch {
-      // Fall through.
+      // The pod did not confirm: stay signed in and say so (never a silent
+      // reload that looks like nothing happened).
+      addToast({
+        title: t("user.signOutFailed.title"),
+        description: t("user.signOutFailed.hint"),
+        color: "danger",
+      });
     }
-    window.location.reload();
   };
 
   return (

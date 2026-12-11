@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   assessMarketRisks,
+  connectionsAsTheyStand,
   INCOMPLETE_RISK_NOTICE,
   missingAcknowledgements,
   requiredAcknowledgements,
@@ -183,5 +184,74 @@ describe("existing connections", () => {
     });
     expect(own.connections).toEqual([]);
     expect(requiredAcknowledgements(own).connectors).toBe(false);
+  });
+});
+
+describe("a capability with ways to connect (founder dogfood of B1, 10 Dec 2026)", () => {
+  // The catalog's `github`: one tool, Synap's App through the broker.
+  const github = {
+    key: "github",
+    name: "GitHub",
+    tools: [
+      {
+        name: "github",
+        kind: "provider",
+        methods: [
+          {
+            key: "synap_app",
+            credentialRef: "nango://github",
+            acts: "bot",
+            config: { providerConfigKey: "github" },
+          },
+        ],
+      },
+    ],
+  };
+  const risks = assessMarketRisks(github);
+
+  it("never shows an internal ref: the broker ref is the existing-connection list's", () => {
+    expect(risks.connectors).toEqual([]);
+    expect(risks.connections).toEqual(["GitHub"]);
+    expect(riskNotices(risks).join(" ")).not.toContain("nango://");
+  });
+
+  it("says Connect GitHub after install when no GitHub connection exists, never 'your existing'", () => {
+    expect(connectionsAsTheyStand(github, risks, new Set())).toEqual({
+      connections: [],
+      notice: "Connect GitHub after install: it is not connected yet.",
+    });
+  });
+
+  it("keeps 'your existing GitHub connection' when it is connected", () => {
+    expect(connectionsAsTheyStand(github, risks, new Set(["github"]))).toEqual({
+      connections: ["GitHub"],
+      notice: null,
+    });
+  });
+
+  it("an unread connection list changes nothing (could not tell is not 'not connected')", () => {
+    expect(connectionsAsTheyStand(github, risks, null)).toEqual({
+      connections: ["GitHub"],
+      notice: null,
+    });
+  });
+
+  it("a vault or MCP ref is said in words, a package's own key ref not at all", () => {
+    const r = assessMarketRisks({
+      vault: [{ ref: "token", name: "Acme key" }],
+      tools: [
+        { name: "a", credentialRef: "token" },
+        {
+          name: "b",
+          credentialRef: "vault://0b1e2c3d-0000-4000-8000-000000000000",
+        },
+        { name: "c", credentialRef: "mcp://datagouv" },
+      ],
+    });
+    expect(r.connectors).toEqual([
+      "MCP server: datagouv",
+      "a key already in your vault",
+      "secret: Acme key",
+    ]);
   });
 });

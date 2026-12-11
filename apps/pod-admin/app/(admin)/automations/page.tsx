@@ -16,8 +16,8 @@
  * draws at once; the counts say "…" until both reads are drained, and a pill
  * waits for its health rather than guessing. Each row is identity + one line +
  * one act (`rule-rows.ts` decides which), drawn by the shared
- * `ResponsiveTable`; the row opens `/automations/[id]`. Authoring stays in the
- * desktop app.
+ * `ResponsiveTable`; the row opens `/automations/[id]`. Authoring is not on
+ * this page.
  *
  * Receivers: `?filter=` (active · failing · never-ran · paused · drafts) and
  * `?focus=<automationId>` — Home's "rule never ran" links send both.
@@ -48,8 +48,6 @@ import { ListSearch, useDebouncedQuery } from "../components/list-search-box";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { automationsT } from "./_lib/copy";
 import { en, fr } from "../components/copy";
-import { openIn } from "../../../lib/open-in";
-import { ExitLink } from "../../../lib/exit-link";
 import { ConfirmModal } from "../components/confirm-modal";
 import { StatusPill, type StatusKind } from "../components/status-pill";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
@@ -310,8 +308,6 @@ function RulesInner() {
     }
   }
 
-  const appExit = openIn({ kind: "app", appId: "rules" });
-
   /** One rule's cells, shared by the table and the stacked row. */
   function rowOf(rule: RuleRow): RuleRowView {
     const health = healthOf(rule.id);
@@ -358,11 +354,7 @@ function RulesInner() {
 
   return (
     <PageShell>
-      <PageHeader
-        title={TITLE}
-        description={DESCRIPTION}
-        actions={<ExitLink exit={appExit} label={ta("exit.create")} />}
-      />
+      <PageHeader title={TITLE} description={DESCRIPTION} />
 
       <FilterRow
         filters={
@@ -704,7 +696,7 @@ function emptyMessage(
   total: number
 ): string {
   if (total === 0) {
-    return "No automations yet. Automations are made in the Synap app: “when this happens, do that”.";
+    return "No automations yet. An automation runs by itself: “when this happens, do that”.";
   }
   switch (filter) {
     case "active":

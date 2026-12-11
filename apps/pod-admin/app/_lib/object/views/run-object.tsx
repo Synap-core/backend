@@ -50,7 +50,6 @@ import {
 } from "../../../(admin)/runs/_lib/run-board";
 import { runFlowTypeOf, type RunFlowType } from "../../../open/open-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
-import { OpenInAppLink } from "../open-in-app-link";
 import { ContentBody } from "../content/content-block";
 import { objectPage, prepareContent } from "../content/markdown-model";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -469,7 +468,7 @@ export function RunObject({
       failure: loadFailure(resolved.error, "Run") ?? {
         title: "This run can’t be told apart",
         message:
-          "The link doesn’t say what kind of run this is, and the pod couldn’t tell. Open it in the Synap app, or open it from Runs.",
+          "The link doesn’t say what kind of run this is, and the pod couldn’t tell. Open it from the page that lists it.",
         chip: "Unknown run",
       },
     });
@@ -510,9 +509,6 @@ function RunPage({ id, flowType, frame }: RunAddress & { frame: ObjectFrame }) {
           status: pill,
           breadcrumb: frame.breadcrumb?.(title),
           primaryAction: <RunActButtons state={state} />,
-          secondaryActions: (
-            <OpenInAppLink type="run" id={id} params={{ flowType }} />
-          ),
         },
         facts: runFacts(state, flowType),
         children: (

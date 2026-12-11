@@ -8,60 +8,37 @@
  */
 
 import { addToast, Avatar, Button, Chip, Tooltip } from "@heroui/react";
-import { ArrowUpRight, Ban, KeyRound, Trash2 } from "lucide-react";
+import { ArrowRight, Ban, KeyRound, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative } from "../../../../lib/format";
-import { openIn } from "../../../../lib/open-in";
-import {
-  ExitFallback,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../../lib/exit-link";
+import { consolePath } from "@synap-core/types/console";
 import { useOperatorEmail } from "../../components/admin-shell";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { DetailDrawer } from "../../components/detail-drawer";
 import type { PodMember } from "./helpers";
 
 /**
- * The exit from a membership row to that space in the app.
- *
- * The row carries only the LINK. The download is offered beside it only once
- * a click on it did not open the app (`useAppOpenAttempt`) — someone in six
- * spaces should not be told to install the app six times. 40px target,
+ * The door from a membership row to that space's page here. 40px target,
  * because 24px was not a real one.
  */
 function WorkspaceExit({ workspaceId }: { workspaceId: string }) {
-  const exit = openIn({
-    kind: "object",
-    objectKind: "workspace",
-    id: workspaceId,
-  });
-  // On a phone the mobile app has no space screen: the arrow opens the
-  // space's console page instead.
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
+  const href = consolePath({ page: "space", id: workspaceId });
   if (href === null) return null;
   return (
-    <>
-      <Button
-        as="a"
-        href={href}
-        onPress={open.onOpen}
-        isIconOnly
-        size="sm"
-        radius="full"
-        variant="light"
-        aria-label="Open this space in app"
-        className="h-10 w-10 min-w-10 text-foreground/65 hover:text-foreground"
-      >
-        <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-      </Button>
-      {open.offer}
-    </>
+    <Button
+      as="a"
+      href={href}
+      isIconOnly
+      size="sm"
+      radius="full"
+      variant="light"
+      aria-label="Open this space"
+      className="h-10 w-10 min-w-10 text-foreground/65 hover:text-foreground"
+    >
+      <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+    </Button>
   );
 }
 
@@ -218,19 +195,6 @@ export function MemberDrawer({
                 </div>
               ))}
             </div>
-            {member.workspaces.length > 0 && (
-              <p className="mt-2 text-[12px] text-foreground/70">
-                Spaces open in the app.{" "}
-                <ExitFallback
-                  exit={openIn({
-                    kind: "object",
-                    objectKind: "workspace",
-                    id: member.workspaces[0]!.id,
-                  })}
-                  showWeb={false}
-                />
-              </p>
-            )}
           </div>
 
           {/* Actions */}

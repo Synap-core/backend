@@ -16,7 +16,7 @@
  * looking — no identity, no judge verb), `projects.get` (the project's name),
  * `focusSessions.list({ trackId })`. Writes: `tracks.acceptCriterion`,
  * `tracks.setStatus` (with `expectedStatus`), `tracks.reopen`. Editing the
- * goal, staffing it and its loop stay in the app ("Open in app").
+ * goal, staffing it and its loop are not on this page.
  *
  * Where it sits (founder, 9 Dec 2026; `goal-standing.tsx`): the goal it is
  * part of and its pillars as doors, its KPI ("stated by <who>, not
@@ -42,7 +42,7 @@ import {
 import { MessageSquare } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import {
   goalViewFor,
   goalWriteFailure,
@@ -60,7 +60,6 @@ import {
 import type { TrackVerdict } from "@synap-core/types/units";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
-import { ExitLink } from "../../../../lib/exit-link";
 import {
   ResourceRow,
   ResourceRowEmpty,
@@ -210,12 +209,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     (m): m is Extract<GoalStatusMove, { kind: "move" }> => m.kind === "move"
   );
   const reopenMove = view.moves.find((m) => m.kind === "reopen");
-  const appExit = (
-    <ExitLink
-      exit={openIn({ kind: "objectInApp", objectKind: "track", id })}
-      label="Open in app"
-    />
-  );
   const moving = setStatus.isPending;
   // The goal's sessions as a list: the page before the map, drawn when the
   // pod's bundle has no `work-map` cell and under a failed renderer read.
@@ -230,7 +223,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     <GoalSessions
       rows={goalSessionRows(sessions.data ?? [])}
       onOpen={openSession}
-      appExit={appExit}
     />
   );
   const reopening = reopen.isPending;
@@ -254,9 +246,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             >
               {view.declare.label}
             </Button>
-          ) : (
-            appExit
-          ),
+          ) : undefined,
           secondaryActions: (
             <>
               {plainMoves.map((m) => (
@@ -282,7 +272,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   {reopenMove.label}
                 </Button>
               )}
-              {view.declare && appExit}
             </>
           ),
         },
@@ -458,7 +447,7 @@ function DoneWhen({
           {doneWhen.lasting.title}
           {doneWhen.lasting.tone === "explain"
             ? ` ${doneWhen.lasting.description}`
-            : " Add them in the app."}
+            : null}
         </p>
       )}
       {criteria.length > 0 && (
@@ -679,11 +668,9 @@ function WhoIsOnIt({ view }: { view: GoalView }) {
 function GoalSessions({
   rows,
   onOpen,
-  appExit,
 }: {
   rows: ReturnType<typeof goalSessionRows>;
   onOpen: (id: string) => void;
-  appExit: ReactNode;
 }) {
   if (rows.length === 0) {
     return <ResourceRowEmpty message="No session is filed in this goal yet." />;
@@ -704,8 +691,9 @@ function GoalSessions({
         ))}
       </div>
       {rows.length > GOAL_SESSIONS_CAP && (
-        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65">
-          More sessions in this goal. {appExit}
+        <p className="text-[12.5px] text-foreground/65">
+          This goal holds more sessions than the {GOAL_SESSIONS_CAP} listed
+          here.
         </p>
       )}
     </div>
@@ -780,7 +768,7 @@ function DeclareDone({
               )}
               {bar.ask?.kind === "goal" && (
                 <p className="text-[12.5px] text-foreground/65">
-                  {bar.ask.label} Pick it in the app.
+                  {bar.ask.label} It can’t be picked here yet.
                 </p>
               )}
               {bar.switchLabel && (

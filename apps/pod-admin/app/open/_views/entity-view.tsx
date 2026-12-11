@@ -9,8 +9,7 @@
  * approved request that landed on it draws too.
  *
  * Its header (page grammar §5, §7): ONE status chip (`entityHeaderStatus`:
- * the lifecycle status, else the next step's mark), its one "Open in app",
- * and the ⋯ menu, which holds the renderer choice (`RendererSwitch`
+ * the lifecycle status, else the next step's mark) and the ⋯ menu, which holds the renderer choice (`RendererSwitch`
  * `placement="menu"`), never a header chip.
  *
  * The changes waiting on it (wave 7 slice 4): the history line's chip opens
@@ -29,7 +28,6 @@ import { redactSecretProperties } from "../open-model";
 import { OPEN_FRAME, OpenObject } from "../open-shell";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { HistoryLine } from "../../_lib/object/history/history-line";
 import {
   ProposedChangesDoor,
@@ -97,14 +95,11 @@ export function EntityView({
       title,
       summary: summaryShownBelow ? null : summary.text,
       status: entityHeaderStatus(plan, id, next),
-      // A door out, not a next step: a record has no header primary. Then
-      // Export, when it has a text body to export (its "Content").
-      secondaryActions: (
-        <>
-          <OpenInAppLink type="entity" id={id} />
-          {bodyDocumentId && <ExportMenu documentId={bodyDocumentId} />}
-        </>
-      ),
+      // A record has no header primary. Export, when it has a text body to
+      // export (its "Content").
+      secondaryActions: bodyDocumentId ? (
+        <ExportMenu documentId={bodyDocumentId} />
+      ) : undefined,
       // The renderer drawing its page, and the door to pick another or
       // its fields, as the ⋯ menu (absent when no renderer can draw it).
       overflow: (

@@ -56,6 +56,10 @@ import {
 } from "../pod-health/clean-request.js";
 import type { Evaluation } from "../pod-health/evaluate.js";
 import type { HostReadingsRead } from "../pod-health/host-readings.js";
+import {
+  readStorageUsage,
+  type StorageUsage,
+} from "../pod-health/storage-usage.js";
 import { podCareText, type PodCareCopyKey } from "./copy.js";
 import {
   cardSignature,
@@ -206,6 +210,8 @@ export interface PodCareDeps {
     | { ok: false; reason: HostActionRefusal }
   >;
   readHost(): Promise<HostActionsStatus>;
+  /** Storage › What uses the disk's figures (`readStorageUsage`). */
+  readStorage(): Promise<StorageUsage | null>;
 }
 
 export const defaultPodCareDeps: PodCareDeps = {
@@ -213,6 +219,7 @@ export const defaultPodCareDeps: PodCareDeps = {
   owner: resolvePodOwnerUserId,
   request: (input) => requestHostAction(input),
   readHost: () => readHostActionsStatus(),
+  readStorage: () => readStorageUsage(),
 };
 
 // ── Session and lock ───────────────────────────────────────────────────────
@@ -419,7 +426,7 @@ function retryCard(
   );
   const offered =
     condition && seen?.facts
-      ? offeredRemedies(condition, seen.facts, decl)
+      ? offeredRemedies(condition, seen.facts, decl, now)
       : decl.remedies
           .filter((r) => !previous || said.has(r.key))
           .map((remedy) => ({
@@ -598,7 +605,7 @@ export async function runPodCare(
     const needsCard = (c: DiskCondition) =>
       facts !== null &&
       c.level !== "ok" &&
-      offeredRemedies(c, facts, declarationFor(c.metric)!).length > 0;
+      offeredRemedies(c, facts, declarationFor(c.metric)!, now).length > 0;
 
     let sessionId = await openCareSession(owner);
     if (!sessionId) {
@@ -607,6 +614,9 @@ export async function runPodCare(
     }
     report.sessionId = sessionId;
     const host = await deps.readHost();
+    // What uses each disk (Storage's figures): the why names the biggest. A
+    // failed read says "not measured", never stops the pass.
+    const storage = facts ? await deps.readStorage().catch(() => null) : null;
 
     const ops = await withCareLock(sessionId, async (s) => {
       const state = s.state;
@@ -663,8 +673,8 @@ export async function runPodCare(
             continue;
           }
           const decl = declarationFor(cond.metric)!;
-          const offered = offeredRemedies(cond, facts, decl);
-          const why = c?.failure ?? diskWhy(cond);
+          const offered = offeredRemedies(cond, facts, decl, now);
+          const why = c?.failure ?? diskWhy(cond, storage);
           if (open) {
             const signature = cardSignature(level, offered);
             if (offered.length === 0) {
@@ -701,7 +711,7 @@ export async function runPodCare(
             op: "file",
             slot: cardSlot({
               label,
-              why: diskWhy(cond),
+              why: diskWhy(cond, storage),
               ask: diskAsk(offered),
               now,
             }),

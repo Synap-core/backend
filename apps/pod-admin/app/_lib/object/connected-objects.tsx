@@ -33,7 +33,6 @@ import { objectPage } from "./content/markdown-model";
 import { HtmlPagePreview } from "./content/html-preview";
 import { DocumentContentSection } from "./content/content-block";
 import { useDocumentContent } from "./content/use-document-content";
-import { OpenInAppLink } from "./open-in-app-link";
 import {
   GROUP_CAP,
   collapsedItems,
@@ -371,7 +370,6 @@ export function ConnectedObjects({
               {s.label}
             </Chip>
           ))}
-          <OpenInAppLink type="entity" id={entityId} />
         </div>
       </SectionCard>
     );

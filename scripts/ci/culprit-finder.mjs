@@ -1071,10 +1071,16 @@ export function podClient(env, fetchImpl = globalThis.fetch) {
           `the session list is not a list (${JSON.stringify(rows)?.slice(0, 120)})`
         );
       return rows.map((s) => ({
+        id: s.id,
+        userId: s.userId,
         title: s.title ?? s.goal ?? "",
         status: s.status,
         startedAt: s.startedAt,
       }));
+    },
+    /** Start a session (POST /focus-sessions; the door dedupes an open one with the same goal). */
+    async createSession(body) {
+      return req("POST", "/focus-sessions", body);
     },
   };
 }

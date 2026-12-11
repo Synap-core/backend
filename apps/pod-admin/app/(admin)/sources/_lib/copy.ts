@@ -36,10 +36,9 @@ export const en = {
   "test.error": "The source did not answer: {why}",
   "test.errorNoReason": "The source did not answer, and gave no reason.",
   "test.couldNotRun": "Couldn’t run the test: {why}",
-  "edit.title": "Source settings live in the app",
+  "edit.title": "This page does not edit a source",
   "edit.body":
-    "Changing where a source reads from, or its credentials, happens in the app. Pod Console shows the source and tests it; it does not edit it.",
-  "edit.cta": "Open Connectors settings",
+    "Pod admin shows the source and tests it. It cannot change where a source reads from, or its credentials, yet.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -69,10 +68,9 @@ export const fr: Catalog<typeof en> = {
   "test.error": "La source n’a pas répondu : {why}",
   "test.errorNoReason": "La source n’a pas répondu, sans donner de raison.",
   "test.couldNotRun": "Impossible de lancer le test : {why}",
-  "edit.title": "Les réglages d’une source se trouvent dans l’application",
+  "edit.title": "Cette page ne modifie pas une source",
   "edit.body":
-    "Changer l’origine d’une source ou ses identifiants se fait dans l’application. La console du serveur affiche la source et la teste ; elle ne la modifie pas.",
-  "edit.cta": "Ouvrir les réglages des connecteurs",
+    "Pod admin affiche la source et la teste. Il ne peut pas encore changer l’origine d’une source ni ses identifiants.",
 };
 
 export const SOURCE_CATALOGS = { en, fr };

@@ -86,7 +86,7 @@ vi.mock("../../../lib/trpc", async () => ({
           isPending: false,
         }),
       },
-      // What work can start once it applied (`StartWorkExit`): none here.
+      // What work can start once it applied: none here.
       offers: {
         useQuery: () => ({
           data: undefined,

@@ -102,7 +102,7 @@ export function ProactiveDefaultsSection() {
   return (
     <SectionCard
       title="Proactive AI defaults"
-      hint="Apply to new spaces — overridable in the app"
+      hint="Apply to new spaces"
       actions={
         dirty && draft ? (
           <div className="flex items-center gap-2">

@@ -11,6 +11,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { formatBytes } from "@synap-core/types/value-format";
 
 vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 vi.mock("next/navigation", () => ({
@@ -60,10 +61,29 @@ describe("DiskUseSection", () => {
     expect(out).toContain("What uses the disk");
     expect(out).toContain("Data disk");
     expect(out).toContain("Local backup copies");
-    expect(out).toContain("Database copies 13");
+    expect(out).toContain(`Database copies ${formatBytes(13 * GB)}`);
     expect(out).toContain("System and other");
     expect(out).toContain('data-testid="disk-use-row-other"');
     expect(out).not.toContain("Not measured yet");
+  });
+
+  // Catches (finding 4f60c3a3, live 10 Dec 2026): one disk read "69 GB used
+  // of 139 GB" here and "68.8 GB of 132 GB" in the forecast. One total (used
+  // + free, df's Use% basis, never df's total with its reserved blocks) and
+  // ONE formatter (@synap-core/types/value-format), the forecast cell's too.
+  it("one disk, one size: used + free as the total, the shared byte formatter", () => {
+    const out = html({
+      kind: "ready",
+      usage: usage({
+        totalBytes: 88 * GB,
+        usedBytes: 62 * GB,
+        availBytes: 18 * GB,
+      }),
+    });
+    expect(out).toContain(
+      `${formatBytes(62 * GB)} used of ${formatBytes(80 * GB)} · ${formatBytes(18 * GB)} free`
+    );
+    expect(out).not.toContain(formatBytes(88 * GB));
   });
 
   it("a category not measured: said, never 0, and the rest waits", () => {

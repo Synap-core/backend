@@ -32,8 +32,6 @@ import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { readableError } from "../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { ExitLink } from "../../../lib/exit-link";
-import { openIn } from "../../../lib/open-in";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
 import {
   StatusPill,
@@ -441,12 +439,6 @@ function SectionBody({
             {t("noBroker.why", { service })}{" "}
             {!viewerIsPodAdmin && t("noBroker.who")}
           </p>
-          {viewerIsPodAdmin && (
-            <ExitLink
-              exit={openIn({ kind: "settings", section: "connectors" })}
-              label={t("noBroker.door")}
-            />
-          )}
         </>
       );
     case "not_offered":

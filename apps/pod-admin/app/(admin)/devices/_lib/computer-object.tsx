@@ -15,6 +15,14 @@
  *
  * Rotation is not a button: a computer's new key can only reach the computer
  * through the device flow, so the page hands over the one line to run there.
+ *
+ * One focus (rule surfaces "One focus per screen"): the Overview is its
+ * agents, whether it can start them, and its keys; the header's one primary
+ * is the next move its state names (`computerNextMove`: Reconnect, Set it
+ * up, or none). Configuration (rename, key lifetime, scripts, installs,
+ * whose it is, what its agents may do) is one step away: the ⋯ menu and the
+ * Settings tab. A switch's state is its mark; a refused change stays on its
+ * card (`WriteRefusal`), never a toast that folds.
  */
 
 import {
@@ -25,12 +33,13 @@ import {
   DropdownTrigger,
   Radio,
   RadioGroup,
+  Switch,
   addToast,
 } from "@heroui/react";
-import { ArrowRight, Bot, KeyRound } from "lucide-react";
+import { ArrowRight, Bot, KeyRound, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
 import {
   isComputerBelongsTo,
   seenLine,
@@ -44,7 +53,7 @@ import { trpc } from "../../../../lib/trpc";
 import {
   formatDate,
   formatRelative,
-  readableError,
+  formatTimestamp,
   shortId,
 } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -53,11 +62,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { CommandLine } from "../../../_lib/command-line";
 import type { DangerAction } from "../../../_lib/object/danger-zone";
-import {
-  loadFailure,
-  notFound,
-  type FailureWording,
-} from "../../../_lib/object/load-failure";
+import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { SubjectActivity } from "../../../_lib/object/subject-activity";
 import {
   useSetMachineBelongsTo,
@@ -68,11 +73,18 @@ import {
 } from "../../../_lib/presence/use-sensitive-actions";
 import {
   TAKES_ANCHOR,
-  WAKES_AGENTS_ANCHOR,
+  START_AGENTS_ANCHOR,
   runningByAgent,
   type LiveRun,
 } from "../../../_lib/object/agent-runs";
 import { RunMark } from "../../../_lib/object/views/session-run";
+import { FixAnchor, focusAnchor } from "../../../_lib/object/fix-anchor";
+import {
+  WriteRefusal,
+  writeRefusalDetail,
+} from "../../../_lib/receipt/write-refusal";
+import { failureReceipt } from "../../../_lib/receipt/decision-receipt";
+import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
 import {
@@ -81,6 +93,7 @@ import {
   ResourceRowError,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import { StatusPill, type StatusKind } from "../../components/status-pill";
 import { ConfirmModal } from "../../components/confirm-modal";
 import {
   ComputerKeyLifetimeModal,
@@ -92,42 +105,41 @@ import { InstalledHere } from "../../../_lib/tool-install/installed-here";
 import { agentModeOnComputer } from "./computer-writes";
 import { computersT, en, fr } from "./copy";
 import {
+  INSTALLS_ANCHOR,
+  RECONNECT_ANCHOR,
   RECONNECT_COMMAND,
   activityLine,
   belongsToChangeNeedsConfirm,
   belongsToChoices,
   belongsToMark,
+  computerNextMove,
   computerSummary,
-  days,
+  installsKeyRefused,
   keyLifetimeLine,
   keyStatus,
   keysOnComputer,
   leaveAgentsConfirm,
+  ownerSelect,
   ownerWords,
   platformLabel,
   revokeImpact,
   revokeLine,
   scriptsOwnerWords,
   seedsRevokedLine,
+  startAgentsCard,
   takesChoice,
   takesChoices,
   takesInput,
   takesLine,
   takesSavedLine,
-  wakerWords,
   type ComputerLike,
+  type StartAgentsMark,
 } from "./computer-model";
 
 const CATALOGS = { en, fr };
 
 /** Agents the Overview previews before "Show all N agents". */
 const AGENTS_PREVIEW = 3;
-
-/**
- * A computer has no page in the Synap app — this one is the only one — so a
- * failed read never offers to open it there.
- */
-const NOT_IN_APP: FailureWording = { inApp: false };
 
 /** What the viewer may follow from this page (admin pages link out more). */
 export interface ComputerLinks {
@@ -170,6 +182,7 @@ export function ComputerObject({
   accessView?: ComputerAccessView;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const tc = computersT();
   const utils = trpc.useUtils();
   const [dialog, setDialog] = useState<null | "rename" | "lifetime">(null);
@@ -178,40 +191,27 @@ export function ComputerObject({
   const [leaveAgents, setLeaveAgents] = useState<ComputerBelongsTo | null>(
     null
   );
-  const scripts = computer ? scriptsOwnerWords(computer, viewerId) : null;
-  // "Wakes agents" (plan v2 slice 4): a sensitive action, like Runs scripts.
+  // The switches (Starts its agents, Runs scripts, Installs from the pod)
+  // are sensitive actions. The switch is the mark: an applied change says
+  // nothing more; a proposed one says it waits, with its review door; a
+  // refused one stays on the card (`WriteRefusal`), never a folding toast.
+  const onSwitched = async () => {
+    await utils.machines.invalidate();
+  };
+  const onSwitchFailed = (err: { data?: { code?: string | null } | null }) => {
+    redirectToLoginIfUnauthorized(err);
+  };
   const wakesAgents = useSetMachineWakesAgents({
-    onSuccess: async (out) => {
-      addToast({
-        title:
-          out.status === "proposed"
-            ? "Waiting for review. Nothing changed yet."
-            : out.wakesAgents
-              ? computer?.waker?.online
-                ? "This computer now wakes its agents"
-                : "Waking is on. Start its waker so it can start agents."
-              : "This computer no longer wakes its agents",
-        color: "default",
-      });
-      await utils.machines.invalidate();
-    },
-    onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't change this",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
-    },
+    onSuccess: onSwitched,
+    onError: onSwitchFailed,
   });
-  // "Takes" (decision a47cab7b): a sensitive action, like Wakes agents.
+  // "Takes" (decision a47cab7b): a sensitive action, like the switches.
   // A proposed change waits for review: said on the card, with its door.
   const [takesProposalId, setTakesProposalId] = useState<string | null>(null);
   const takes = useSetMachineTakes({
     onSuccess: async (out) => {
       if (out.status === "proposed") {
         setTakesProposalId(out.proposalId);
-        addToast({ title: tc("takes.proposed"), color: "default" });
       } else {
         setTakesProposalId(null);
         addToast({
@@ -222,94 +222,39 @@ export function ComputerObject({
       await utils.machines.invalidate();
     },
     onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: tc("takes.failed"),
-        description: readableError(err.message) ?? tc("takes.failedHint"),
-        color: "danger",
-      });
+      onSwitchFailed(err);
+      // Its Change button was busy (disabled): put the reader back on the
+      // card where the refusal is said.
+      focusAnchor(TAKES_ANCHOR);
     },
   });
   // With the proof of presence (W3 slice 3): a sensitive action.
   const runsScripts = useSetMachineRunsScripts({
-    onSuccess: async (out) => {
-      const whose = scripts?.whose ?? "its owner's";
-      addToast({
-        title:
-          out.status === "proposed"
-            ? "Waiting for review. Nothing changed yet."
-            : out.runsScripts
-              ? `This computer now runs ${whose} scripts`
-              : `This computer no longer runs ${whose} scripts`,
-        color: "default",
-      });
-      await utils.machines.invalidate();
-    },
-    onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't change this",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
-    },
+    onSuccess: onSwitched,
+    onError: onSwitchFailed,
   });
   // "Installs from the pod" (backend#779): a sensitive action, like Runs scripts.
   const hostsServices = useSetMachineHostsServices({
-    onSuccess: async (out) => {
-      addToast({
-        title:
-          out.status === "proposed"
-            ? "Waiting for review. Nothing changed yet."
-            : out.hostsServices
-              ? "This computer now installs from the pod"
-              : "This computer no longer installs from the pod",
-        color: "default",
-      });
-      await utils.machines.invalidate();
-    },
-    onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't change this",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
-    },
+    onSuccess: onSwitched,
+    onError: onSwitchFailed,
   });
   const belongsTo = useSetMachineBelongsTo({
     onSuccess: async (out) => {
-      addToast(
-        out.status === "proposed"
-          ? {
-              title: "Waiting for review. Nothing changed yet.",
-              color: "default",
-            }
-          : {
-              title: `${computer?.name ?? "This computer"}: ${belongsToMark(out) ?? ""}`,
-              description: seedsRevokedLine(out.seedsRevoked) ?? undefined,
-              color: "default",
-            }
-      );
+      if (out.status !== "proposed")
+        addToast({
+          title: `${computer?.name ?? "This computer"}: ${belongsToMark(out) ?? ""}`,
+          description: seedsRevokedLine(out.seedsRevoked) ?? undefined,
+          color: "default",
+        });
       await utils.machines.invalidate();
     },
-    onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't change this",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
-    },
+    onError: onSwitchFailed,
   });
   const revoke = trpc.machines.revoke.useMutation({
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't revoke this computer",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
+      // A failure never folds by itself (feedback-and-forms §1).
+      showReceipt(failureReceipt("Couldn’t revoke this computer", err));
     },
   });
 
@@ -319,24 +264,44 @@ export function ComputerObject({
     return frame.failure({
       kind: "machine",
       id,
-      failure:
-        loadFailure(error, "Computer", NOT_IN_APP) ??
-        notFound("Computer", NOT_IN_APP),
-      openIn: false,
+      failure: loadFailure(error, "Computer") ?? notFound("Computer"),
     });
   }
 
   const c = computer;
   const owner = ownerWords(c, viewerId);
   const words = scriptsOwnerWords(c, viewerId);
-  const waker = wakerWords(c);
+  const who = ownerSelect(c, viewerId);
+  const revoked = c.key?.state === "revoked";
+  const start = startAgentsCard(c);
+  // The header's one primary: the next move its state names, else none.
+  const next = computerNextMove(c);
   const impact = revokeImpact(c);
   const revoking = revoke.isPending;
-  const revoked = c.key?.state === "revoked";
   // The switch is on but no live key carries it (backend MachineView
   // hostRunnerKey): its installs wait, said here with the one-click repair
   // (turning the switch on again applies it to the computer's keys).
   const keyMissing = c.hostsServices === true && c.hostRunnerKey === false;
+  // Its worker asked with a key the door refused, since it last leased
+  // (backend hostRunnerRefusedAt): which key, when, and the way out, never
+  // a switch that reads "on" while every install waits.
+  const keyRefused = keyMissing ? null : installsKeyRefused(c);
+  const repairInstalls = (
+    <Button
+      size="sm"
+      radius="md"
+      color="primary"
+      isLoading={hostsServices.isPending}
+      onPress={() =>
+        hostsServices.mutate({
+          machineId: c.id,
+          enabled: true,
+        })
+      }
+    >
+      {tc("installs.repair")}
+    </Button>
+  );
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
 
@@ -345,30 +310,24 @@ export function ComputerObject({
     : [
         {
           key: "revoke",
-          label: "Revoke this computer",
+          label: tc("revoke.label"),
           description: revokeLine(c),
-          confirmLabel: "Revoke computer",
+          confirmLabel: tc("revoke.confirm"),
           isPending: revoking,
           consequence: (
             <>
               <p>
-                {impact.liveKeys > 0
-                  ? `Every key on ${c.name} stops working now — ${impact.liveKeys} live (its own and its agents'),`
-                  : `${c.name} holds no live key, so nothing stops working now,`}{" "}
-                and{" "}
-                {impact.agents > 0
-                  ? `${impact.agents} agent${impact.agents === 1 ? "" : "s"} running on it ${impact.agents === 1 ? "is" : "are"} disconnected.`
-                  : "no agent on it is connected."}
+                {tc("revoke.impact", {
+                  computer: c.name,
+                  keys: impact.liveKeys,
+                  agents: impact.agents,
+                })}
               </p>
-              <p className="mt-2">
-                The computer and its agents stay listed with their history.
-                Running <code className="font-mono">{RECONNECT_COMMAND}</code>{" "}
-                on it connects it again.
-              </p>
-              <p className="mt-2">
-                If revoking needs a review on this pod, it waits for one and
-                nothing is revoked until it is approved.
-              </p>
+              <p className="mt-2">{tc("revoke.stays")}</p>
+              <div className="mt-1">
+                <CommandLine command={RECONNECT_COMMAND} />
+              </div>
+              <p className="mt-2">{tc("revoke.review")}</p>
             </>
           ),
           onConfirm: async () => {
@@ -382,20 +341,63 @@ export function ComputerObject({
             if (res.status === "proposed") {
               setProposalId(res.proposalId);
               addToast({
-                title: "Sent for review",
-                description: "Nothing is revoked until it is approved.",
+                title: tc("revoke.proposed"),
+                description: tc("revoke.proposedHint"),
                 color: "default",
               });
               return;
             }
             addToast({
-              title: "Computer revoked",
-              description: `${res.revokedKeys} key${res.revokedKeys === 1 ? "" : "s"} stopped working.`,
+              title: tc("revoke.done"),
+              description: tc("revoke.doneKeys", { n: res.revokedKeys }),
               color: "default",
             });
           },
         },
       ];
+
+  // The next move lands on its card, focused: on this tab at once, else the
+  // tab that holds it opens on the anchor and `FixAnchor` focuses it there.
+  const goTo = (anchor: string, tab: "settings" | null) => {
+    if (focusAnchor(anchor)) return;
+    router.push(`${pathname}${tab ? `?tab=${tab}` : ""}#${anchor}`);
+  };
+  const nextDoor =
+    next === "reconnect"
+      ? { anchor: RECONNECT_ANCHOR, tab: null, label: tc("obj.reconnect") }
+      : next === "set_up"
+        ? { anchor: START_AGENTS_ANCHOR, tab: null, label: tc("obj.setUp") }
+        : next === "check"
+          ? { anchor: START_AGENTS_ANCHOR, tab: null, label: tc("obj.check") }
+          : next === "repair_installs"
+            ? {
+                anchor: INSTALLS_ANCHOR,
+                tab: "settings" as const,
+                label: tc("obj.repairInstalls"),
+              }
+            : null;
+
+  // Reconnect sits on the Overview when it is the next move, else it is a
+  // setting (rotate the keys) one step away.
+  const reconnectCard = (
+    <FixAnchor id={RECONNECT_ANCHOR}>
+      <SectionCard
+        title={tc(revoked ? "reconnect.titleRevoked" : "reconnect.title")}
+      >
+        <div className="flex flex-col gap-2">
+          <p className="text-[12.5px] leading-relaxed text-foreground/65">
+            {tc(revoked ? "reconnect.revoked" : "reconnect.rotate", {
+              computer: c.name,
+            })}
+          </p>
+          <CommandLine command={RECONNECT_COMMAND} />
+          <p className="text-[12px] text-foreground/65">
+            {tc("reconnect.lifetime", { n: c.effectiveKeyTtlDays })}
+          </p>
+        </div>
+      </SectionCard>
+    </FixAnchor>
+  );
 
   return (
     <>
@@ -406,39 +408,66 @@ export function ComputerObject({
           summary: computerSummary(c, viewerId, (d) => formatRelative(d)),
           status: keyStatus(c.key, Date.now(), { withDetail: true }),
           breadcrumb: frame.breadcrumb?.(c.name),
-          primaryAction: (
+          primaryAction: nextDoor ? (
             <Button
               size="sm"
               radius="md"
-              variant="flat"
               color="primary"
-              onPress={() => setDialog("rename")}
+              onPress={() => goTo(nextDoor.anchor, nextDoor.tab)}
             >
-              {tc("obj.rename")}
+              {nextDoor.label}
             </Button>
-          ),
-          secondaryActions: revoked ? undefined : (
-            <Button
-              size="sm"
-              radius="md"
-              variant="flat"
-              onPress={() => setDialog("lifetime")}
-            >
-              {tc("obj.lifetime")}
-            </Button>
+          ) : undefined,
+          // Configuration is one step away: Rename and the key lifetime.
+          overflow: (
+            <Dropdown>
+              <DropdownTrigger>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="light"
+                  isIconOnly
+                  aria-label={tc("obj.more", { computer: c.name })}
+                >
+                  <MoreHorizontal className="h-4 w-4" aria-hidden />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu
+                aria-label={tc("obj.more", { computer: c.name })}
+                onAction={(key) =>
+                  setDialog(key === "lifetime" ? "lifetime" : "rename")
+                }
+              >
+                {[
+                  <DropdownItem key="rename">{tc("obj.rename")}</DropdownItem>,
+                  ...(revoked
+                    ? []
+                    : [
+                        <DropdownItem key="lifetime">
+                          {tc("obj.lifetime")}
+                        </DropdownItem>,
+                      ]),
+                ]}
+              </DropdownMenu>
+            </Dropdown>
           ),
         },
         facts: [
           ...(c.hostname
-            ? [{ label: "Hostname", value: c.hostname, mono: true }]
+            ? [{ label: tc("fact.hostname"), value: c.hostname, mono: true }]
             : []),
           ...(platformLabel(c.platform)
-            ? [{ label: "Platform", value: platformLabel(c.platform) }]
+            ? [
+                {
+                  label: tc("fact.platform"),
+                  value: platformLabel(c.platform),
+                },
+              ]
             : []),
           ...(owner
             ? [
                 {
-                  label: "Owner",
+                  label: tc("fact.owner"),
                   value:
                     c.owner && links.ownerHref ? (
                       <Link
@@ -453,32 +482,21 @@ export function ComputerObject({
                 },
               ]
             : []),
-          ...(whose ? [{ label: "Whose it is", value: whose }] : []),
-          { label: "Created", value: formatDate(c.createdAt) },
-          { label: "Key lifetime", value: keyLifetimeLine(c) },
+          ...(whose ? [{ label: tc("fact.whose"), value: whose }] : []),
+          { label: tc("fact.created"), value: formatDate(c.createdAt) },
+          { label: tc("fact.keyLifetime"), value: keyLifetimeLine(c) },
         ],
         factColumns: 3,
         children: proposalId ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2.5 ring-1 ring-inset ring-status-stale/30">
-            <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
-              {tc("obj.revokingWaiting", { name: c.name })}
-            </p>
-            <Button
-              as={Link}
-              href={navHref("review", { focus: proposalId })}
-              size="sm"
-              variant="flat"
-              radius="md"
-              endContent={<ArrowRight className="h-3.5 w-3.5" />}
-            >
-              {tc("obj.openReview")}
-            </Button>
-          </div>
+          <ReviewWaiting
+            line={tc("obj.revokingWaiting", { name: c.name })}
+            proposalId={proposalId}
+          />
         ) : undefined,
         tabs: [
           {
             key: "overview",
-            label: "Overview",
+            label: tc("tab.overview"),
             content: (
               <div className="flex flex-col gap-5">
                 <SectionCard
@@ -508,6 +526,7 @@ export function ComputerObject({
                       computer={c}
                       pending={takes.isPending}
                       proposalId={takesProposalId}
+                      error={takes.error}
                       onChoose={(choice) =>
                         takes.mutate({
                           machineId: c.id,
@@ -517,151 +536,201 @@ export function ComputerObject({
                     />
                   )}
                 </SectionCard>
-                {accessView === "keys" && (
-                  <ComputerAccessSection computer={c} />
-                )}
-                {!revoked && <ComputerWrites computer={c} />}
                 {!revoked && (
-                  <SectionCard title="Runs scripts">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
-                        {c.runsScripts
-                          ? `${c.name} picks up the scripts ${words.approves} and runs each one in a fresh box, with no access to the pod. Their logs and files come back on the run.`
-                          : `Let ${c.name} run the scripts ${words.approves} (Python or Node with packages), each in a fresh box with no access to the pod. Its runner must be installed on it.`}
-                      </p>
-                      <Button
-                        size="sm"
-                        radius="md"
-                        variant="flat"
-                        isLoading={runsScripts.isPending}
-                        onPress={() =>
-                          runsScripts.mutate({
-                            machineId: c.id,
-                            enabled: !c.runsScripts,
-                          })
-                        }
-                      >
-                        {c.runsScripts
-                          ? "Stop running scripts"
-                          : words.whose === "your"
-                            ? "Run my scripts here"
-                            : `Run ${words.whose} scripts here`}
-                      </Button>
-                    </div>
-                  </SectionCard>
-                )}
-                {!revoked && (
-                  <SectionCard title="Installs from the pod">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      {keyMissing ? (
-                        <p
-                          role="status"
-                          className="min-w-0 flex-1 text-[12.5px] text-status-down"
-                        >
-                          {`The switch is on, but ${c.name}'s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect ${c.name}.`}
-                        </p>
-                      ) : (
-                        <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
-                          {c.hostsServices
-                            ? `${c.name} installs, updates and removes the tools ${words.approves} for it.`
-                            : `Let ${c.name} install, update and remove the tools ${words.approves} for it.`}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        {keyMissing && (
-                          <Button
-                            size="sm"
-                            radius="md"
-                            color="primary"
-                            isLoading={hostsServices.isPending}
-                            onPress={() =>
-                              hostsServices.mutate({
-                                machineId: c.id,
-                                enabled: true,
-                              })
+                  <FixAnchor id={START_AGENTS_ANCHOR}>
+                    <SwitchCard
+                      title={tc("start.title")}
+                      // Off says itself on the switch: no second mark.
+                      mark={
+                        start.mark === "off"
+                          ? undefined
+                          : {
+                              kind: START_MARK_PILL[start.mark],
+                              label: start.markLabel,
                             }
-                          >
-                            Repair
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          radius="md"
-                          variant="flat"
-                          isLoading={hostsServices.isPending}
-                          onPress={() =>
-                            hostsServices.mutate({
-                              machineId: c.id,
-                              enabled: !c.hostsServices,
-                            })
-                          }
-                        >
-                          {c.hostsServices
-                            ? "Stop installing from the pod"
-                            : "Install from the pod here"}
-                        </Button>
-                      </div>
-                    </div>
-                  </SectionCard>
+                      }
+                      switchLabel={tc("start.switch", { computer: c.name })}
+                      on={c.wakesAgents === true}
+                      mutation={wakesAgents}
+                      onChange={(enabled) =>
+                        wakesAgents.mutate({ machineId: c.id, enabled })
+                      }
+                    >
+                      <p className="text-[12.5px] text-foreground/75">
+                        {start.line}
+                      </p>
+                      {start.setup && (
+                        <>
+                          <CommandLine command={start.setup.command} />
+                          {start.setup.note && (
+                            <p className="text-[12px] text-foreground/65">
+                              {start.setup.note}
+                            </p>
+                          )}
+                          {start.setup.noteCommand && (
+                            <CommandLine command={start.setup.noteCommand} />
+                          )}
+                        </>
+                      )}
+                    </SwitchCard>
+                  </FixAnchor>
                 )}
+                {/* What is installed on it: what it holds, not a setting. */}
                 {!revoked && (
                   <InstalledHere
                     computer={c}
                     isOwn={ownerWords(c, viewerId) === "you"}
                   />
                 )}
-                {!revoked && (
-                  <FixAnchor id={WAKES_AGENTS_ANCHOR}>
-                    <SectionCard title="Wakes agents">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex min-w-0 flex-1 flex-col gap-2">
-                          <p className="text-[12.5px] text-foreground/75">
-                            {waker.line}
-                          </p>
-                          {waker.command && (
-                            <CommandLine command={waker.command} />
-                          )}
-                          {waker.note && (
-                            <p className="text-[12px] text-foreground/65">
-                              {waker.note}
-                            </p>
-                          )}
-                        </div>
-                        <Button
-                          size="sm"
-                          radius="md"
-                          variant="flat"
-                          isLoading={wakesAgents.isPending}
-                          onPress={() =>
-                            wakesAgents.mutate({
-                              machineId: c.id,
-                              enabled: !c.wakesAgents,
-                            })
+                <SectionCard
+                  title={tc("keys.title")}
+                  hint={
+                    keys.length > 0
+                      ? tc("keys.count", { n: keys.length })
+                      : undefined
+                  }
+                >
+                  {keys.length === 0 ? (
+                    <ResourceRowEmpty message={tc("keys.none")} />
+                  ) : (
+                    <div className="-mx-2 divide-y divide-foreground/[0.05]">
+                      {keys.map((k) => (
+                        <ResourceRow
+                          key={k.key.id}
+                          Icon={KeyRound}
+                          primary={k.own ? tc("keys.own") : k.holderName}
+                          secondary={[
+                            shortId(k.key.id),
+                            k.key.expiresAt
+                              ? tc("keys.expires", {
+                                  date: formatDate(k.key.expiresAt),
+                                })
+                              : tc("keys.noExpiry"),
+                          ].join(" · ")}
+                          status={keyStatus(k.key)}
+                          onSelect={
+                            links.keyHref
+                              ? () => router.push(links.keyHref!(k.key.id))
+                              : undefined
                           }
-                        >
-                          {c.wakesAgents
-                            ? "Stop waking agents"
-                            : "Wake agents here"}
-                        </Button>
-                      </div>
-                    </SectionCard>
+                        />
+                      ))}
+                    </div>
+                  )}
+                </SectionCard>
+                {next === "reconnect" && reconnectCard}
+              </div>
+            ),
+          },
+          {
+            key: "agents",
+            label: tc("tab.agents", { n: c.agents.length }),
+            content: (
+              <SectionCard title={tc("obj.agentsTitle")}>
+                <AgentRows computer={c} agentHref={links.agentHref} />
+              </SectionCard>
+            ),
+          },
+          {
+            key: "settings",
+            label: tc("tab.settings"),
+            content: (
+              <div className="flex flex-col gap-5">
+                {accessView === "keys" && (
+                  <ComputerAccessSection computer={c} />
+                )}
+                {!revoked && <ComputerWrites computer={c} />}
+                {!revoked && (
+                  <SwitchCard
+                    title={tc("scripts.title")}
+                    switchLabel={tc("scripts.switch")}
+                    on={c.runsScripts === true}
+                    mutation={runsScripts}
+                    onChange={(enabled) =>
+                      runsScripts.mutate({ machineId: c.id, enabled })
+                    }
+                  >
+                    <p className="text-[12.5px] text-foreground/75">
+                      {tc(c.runsScripts ? "scripts.on" : "scripts.off", {
+                        computer: c.name,
+                        ...who,
+                      })}
+                    </p>
+                  </SwitchCard>
+                )}
+                {!revoked && (
+                  <FixAnchor id={INSTALLS_ANCHOR}>
+                    <SwitchCard
+                      title={tc("installs.title")}
+                      switchLabel={tc("installs.switch")}
+                      on={c.hostsServices === true}
+                      mutation={hostsServices}
+                      onChange={(enabled) =>
+                        hostsServices.mutate({ machineId: c.id, enabled })
+                      }
+                    >
+                      {keyMissing ? (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <p
+                            role="status"
+                            className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                          >
+                            {tc("installs.keyMissing", { computer: c.name })}
+                          </p>
+                          {repairInstalls}
+                        </div>
+                      ) : keyRefused ? (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <p
+                              role="status"
+                              className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                            >
+                              {keyRefused.keyHint
+                                ? tc("installs.keyRefused", {
+                                    computer: c.name,
+                                    at: formatTimestamp(keyRefused.at),
+                                    hint: keyRefused.keyHint,
+                                  })
+                                : tc("installs.keyRefusedNoHint", {
+                                    computer: c.name,
+                                    at: formatTimestamp(keyRefused.at),
+                                  })}
+                            </p>
+                            {repairInstalls}
+                          </div>
+                          <CommandLine command={RECONNECT_COMMAND} />
+                        </div>
+                      ) : (
+                        <p className="text-[12.5px] text-foreground/75">
+                          {tc(
+                            c.hostsServices ? "installs.on" : "installs.off",
+                            {
+                              computer: c.name,
+                              ...who,
+                            }
+                          )}
+                        </p>
+                      )}
+                    </SwitchCard>
                   </FixAnchor>
                 )}
                 {/* 0388: set at approval, changed only here. A row from
                     before it (no `belongsTo`) shows the choices with none
                     selected: never a guessed answer, never a hidden door. */}
                 {!revoked && (
-                  <SectionCard title="Whose computer it is">
+                  <SectionCard title={tc("whose.title")}>
                     {!c.belongsTo && (
                       <p className="mb-2 text-[12.5px] text-foreground/65">
                         {tc("obj.belongsUnset")}
                       </p>
                     )}
                     <RadioGroup
-                      aria-label="Whose computer it is"
+                      aria-label={tc("whose.title")}
                       size="sm"
                       value={c.belongsTo ?? null}
-                      isDisabled={belongsTo.isPending}
+                      // Read-only while it saves, never disabled: focus stays.
+                      isReadOnly={belongsTo.isPending}
                       onValueChange={(v) => {
                         if (!isComputerBelongsTo(v) || v === c.belongsTo)
                           return;
@@ -681,6 +750,7 @@ export function ComputerObject({
                         </Radio>
                       ))}
                     </RadioGroup>
+                    <ChangeAnswer mutation={belongsTo} />
                     {leaveAgents && (
                       <ConfirmModal
                         isOpen
@@ -698,72 +768,13 @@ export function ComputerObject({
                     )}
                   </SectionCard>
                 )}
-                <SectionCard
-                  title="Keys on this computer"
-                  hint={
-                    keys.length > 0
-                      ? `${keys.length} key${keys.length === 1 ? "" : "s"}`
-                      : undefined
-                  }
-                >
-                  {keys.length === 0 ? (
-                    <ResourceRowEmpty message="It holds no key." />
-                  ) : (
-                    <div className="-mx-2 divide-y divide-foreground/[0.05]">
-                      {keys.map((k) => (
-                        <ResourceRow
-                          key={k.key.id}
-                          Icon={KeyRound}
-                          primary={k.own ? "Computer key" : k.holderName}
-                          secondary={[
-                            shortId(k.key.id),
-                            k.key.expiresAt
-                              ? `expires ${formatDate(k.key.expiresAt)}`
-                              : "no expiry",
-                          ].join(" · ")}
-                          status={keyStatus(k.key)}
-                          onSelect={
-                            links.keyHref
-                              ? () => router.push(links.keyHref!(k.key.id))
-                              : undefined
-                          }
-                        />
-                      ))}
-                    </div>
-                  )}
-                </SectionCard>
-                <SectionCard
-                  title={
-                    revoked ? "Connect it again" : "Reconnect or rotate keys"
-                  }
-                >
-                  <div className="flex flex-col gap-2">
-                    <p className="text-[12.5px] leading-relaxed text-foreground/65">
-                      {revoked
-                        ? `Run this on ${c.name} to connect it again. You approve it in the browser.`
-                        : `Run this on ${c.name} to replace its keys. Its agents keep running; the old keys stop working once the new ones are in use.`}
-                    </p>
-                    <CommandLine command={RECONNECT_COMMAND} />
-                    <p className="text-[12px] text-foreground/65">
-                      New keys last {days(c.effectiveKeyTtlDays)}.
-                    </p>
-                  </div>
-                </SectionCard>
+                {next !== "reconnect" && reconnectCard}
               </div>
             ),
           },
           {
-            key: "agents",
-            label: `Agents (${c.agents.length})`,
-            content: (
-              <SectionCard title={tc("obj.agentsTitle")}>
-                <AgentRows computer={c} agentHref={links.agentHref} />
-              </SectionCard>
-            ),
-          },
-          {
             key: "activity",
-            label: "Activity",
+            label: tc("tab.activity"),
             content: (
               <SubjectActivity
                 subjectIds={[c.id]}
@@ -795,6 +806,124 @@ export function ComputerObject({
   );
 }
 
+/** The "Starts its agents" mark's pill, per state. */
+const START_MARK_PILL: Record<StartAgentsMark, StatusKind> = {
+  ready: "healthy",
+  off: "unknown",
+  not_running: "stale",
+  not_set_up: "stale",
+};
+
+/** A sensitive write's state as the cards read it (`useSensitiveAction`). */
+interface ChangeLike {
+  isPending: boolean;
+  error: { message?: string; data?: { code?: string | null } | null } | null;
+  data?: { status: string; proposalId?: string } | undefined;
+}
+
+/**
+ * What the pod answered a change on this card, kept on the card: a proposed
+ * change waits for review (with its door); a refused or failed one says so
+ * until the person acts again. An applied change says nothing: the control
+ * already shows it.
+ */
+function ChangeAnswer({ mutation }: { mutation: ChangeLike }) {
+  const tc = computersT();
+  if (mutation.error)
+    return (
+      <div className="mt-2">
+        <WriteRefusal
+          title={tc("change.failed")}
+          detail={writeRefusalDetail(mutation.error)}
+        />
+      </div>
+    );
+  if (mutation.data?.status === "proposed" && mutation.data.proposalId)
+    return (
+      <div className="mt-2">
+        <ReviewWaiting
+          line={tc("change.proposed")}
+          proposalId={mutation.data.proposalId}
+        />
+      </div>
+    );
+  return null;
+}
+
+/** "Waiting for review", with the one door to it. */
+function ReviewWaiting({
+  line,
+  proposalId,
+}: {
+  line: string;
+  proposalId: string;
+}) {
+  const tc = computersT();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2.5 ring-1 ring-inset ring-status-stale/30">
+      <p className="min-w-0 flex-1 text-[12.5px] text-foreground">{line}</p>
+      <Button
+        as={Link}
+        href={navHref("review", { focus: proposalId })}
+        size="sm"
+        variant="flat"
+        radius="md"
+        endContent={<ArrowRight className="h-3.5 w-3.5" />}
+      >
+        {tc("obj.openReview")}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * A setting that is on or off: its switch IS the state (a mark, never a
+ * sentence button), named by what it lets the computer do; the card's own
+ * readiness mark beside the title when it has one; what the pod answered
+ * the last change (`ChangeAnswer`).
+ */
+function SwitchCard({
+  title,
+  mark,
+  switchLabel,
+  on,
+  mutation,
+  onChange,
+  children,
+}: {
+  title: string;
+  mark?: { kind: StatusKind; label: string };
+  switchLabel: string;
+  on: boolean;
+  mutation: ChangeLike;
+  onChange: (enabled: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <SectionCard
+      title={title}
+      actions={
+        mark ? <StatusPill kind={mark.kind} label={mark.label} /> : undefined
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <Switch
+          size="sm"
+          isSelected={on}
+          // Read-only while it saves, never disabled: a disabled control
+          // drops focus, and a refusal then lands with the reader lost.
+          isReadOnly={mutation.isPending}
+          onValueChange={onChange}
+        >
+          <span className="text-[12.5px] text-foreground">{switchLabel}</span>
+        </Switch>
+        {children}
+        <ChangeAnswer mutation={mutation} />
+      </div>
+    </SectionCard>
+  );
+}
+
 function AgentRows({
   computer,
   limit,
@@ -823,9 +952,7 @@ function AgentRows({
         : t("agent.mode.podDefault", { mode: label });
   };
   if (computer.agents.length === 0)
-    return (
-      <ResourceRowEmpty message="No agent runs on it. Agents set up with this computer appear here." />
-    );
+    return <ResourceRowEmpty message={t("agents.none")} />;
   const shown =
     limit === undefined ? computer.agents : computer.agents.slice(0, limit);
   return (
@@ -929,39 +1056,19 @@ function serviceOf(a: ComputerLike["agents"][number]): string | null {
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/**
- * A card a fix lands on (`wakeFixDoor`, `noTakerDoor`: `#wakes-agents`,
- * `#takes`): an anchor that takes focus when the page opens on it, so the
- * reader is put where the fix is made, not only scrolled near it.
- */
-function FixAnchor({ id, children }: { id: string; children: ReactNode }) {
-  useEffect(() => {
-    if (window.location.hash !== `#${id}`) return;
-    const el = document.getElementById(id);
-    el?.scrollIntoView({ block: "center" });
-    el?.focus();
-  }, [id]);
-  return (
-    <div
-      id={id}
-      tabIndex={-1}
-      className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-    >
-      {children}
-    </div>
-  );
-}
-
 /** "Work it takes": what its agents may be handed, and one door to change it. */
 function TakesRow({
   computer,
   pending,
   proposalId,
+  error,
   onChoose,
 }: {
   computer: ComputerLike;
   pending: boolean;
   proposalId: string | null;
+  /** The last change's refusal: said here until the next one. */
+  error: ChangeLike["error"];
   onChoose: (choice: "all" | WorkProtocol) => void;
 }) {
   const tc = computersT();
@@ -1005,22 +1112,18 @@ function TakesRow({
             </DropdownMenu>
           </Dropdown>
         </div>
-        {proposalId && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2.5 ring-1 ring-inset ring-status-stale/30">
-            <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
-              {tc("takes.proposed")}
-            </p>
-            <Button
-              as={Link}
-              href={navHref("review", { focus: proposalId })}
-              size="sm"
-              variant="flat"
-              radius="md"
-              endContent={<ArrowRight className="h-3.5 w-3.5" />}
-            >
-              {tc("obj.openReview")}
-            </Button>
-          </div>
+        {error ? (
+          <WriteRefusal
+            title={tc("takes.failed")}
+            detail={writeRefusalDetail(error)}
+          />
+        ) : (
+          proposalId && (
+            <ReviewWaiting
+              line={tc("takes.proposed")}
+              proposalId={proposalId}
+            />
+          )
         )}
       </div>
     </FixAnchor>

@@ -8,6 +8,8 @@ import {
   installBlockedHint,
   tabLabel,
 } from "./catalog-model";
+import { createT } from "@synap-core/types/i18n";
+import { en, fr } from "./install-copy";
 
 afterEach(() => vi.useRealTimers());
 
@@ -26,6 +28,10 @@ describe("countNoun", () => {
     expect(countNoun("automation", 1)).toBe("1 automation");
     expect(countNoun("automation", 3)).toBe("3 automations");
     expect(countNoun("view", 2)).toBe("2 views");
+    // A capability's actions (its verbs) are not a registry kind: their
+    // curated plural, never the singular (founder dogfood of B1: "9 action").
+    expect(countNoun("verb", 1)).toBe("1 action");
+    expect(countNoun("verb", 9)).toBe("9 actions");
   });
 });
 
@@ -169,26 +175,42 @@ describe("describeInstall", () => {
 });
 
 describe("installBlockedHint", () => {
-  it("says why Install is disabled — first unmet condition wins", () => {
+  const t = createT("en", { en, fr });
+
+  it("says why Add is disabled — first unmet condition wins", () => {
     expect(
-      installBlockedHint({ ok: false, missing: ["Token"], unconfirmed: true })
-    ).toBe("It can't install until the problems listed above are fixed.");
+      installBlockedHint(t, {
+        ok: false,
+        missing: ["Token"],
+        unconfirmed: true,
+      })
+    ).toBe("It can't be added until the problems above are fixed.");
     expect(
-      installBlockedHint({
+      installBlockedHint(t, {
         ok: true,
         missing: ["Token", "Region"],
         unconfirmed: true,
       })
     ).toBe("Fill in Token, Region first.");
     expect(
-      installBlockedHint({ ok: true, missing: [], unconfirmed: true })
-    ).toBe("Tick each box above to confirm, then install.");
+      installBlockedHint(t, { ok: true, missing: [], unconfirmed: true })
+    ).toBe("Tick each box above, then add it.");
   });
 
-  it("is null when Install can be pressed", () => {
+  it("is null when Add can be pressed", () => {
     expect(
-      installBlockedHint({ ok: true, missing: [], unconfirmed: false })
+      installBlockedHint(t, { ok: true, missing: [], unconfirmed: false })
     ).toBeNull();
+  });
+
+  it("speaks the console's language", () => {
+    expect(
+      installBlockedHint(createT("fr", { en, fr }), {
+        ok: true,
+        missing: ["Jeton"],
+        unconfirmed: false,
+      })
+    ).toBe("Remplissez d’abord Jeton.");
   });
 });
 

@@ -21,7 +21,6 @@ export const en = {
   "project.notFound": "This project couldn’t be found.",
   "project.notFoundHint": "It may have been deleted, or the link is stale.",
   "project.loadFailed": "This project couldn’t be loaded.",
-  "project.openInApp": "Open in app",
   // The space page (/workspaces/<id>). Its way back is the sidebar's
   // "Your pod" (scope nav), not a button of the page.
   "space.tabs.label": "Space sections",
@@ -36,7 +35,6 @@ export const en = {
   "space.mark.active": "Active",
   "space.mark.idle": "Idle",
   "space.updated": "updated {when}",
-  "space.openInApp": "Open in app",
   "space.notFound": "This space couldn’t be found.",
   "space.notFoundHint": "It may have been deleted, or the link is stale.",
   "space.loadFailed": "This space couldn’t be loaded.",
@@ -57,7 +55,6 @@ export const fr: Catalog<typeof en> = {
   "project.notFoundHint":
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",
   "project.loadFailed": "Ce projet n’a pas pu être chargé.",
-  "project.openInApp": "Ouvrir dans l’app",
   "space.tabs.label": "Sections de l’espace",
   "space.tab.overview": "Vue d’ensemble",
   "space.tab.members": "Membres",
@@ -68,7 +65,6 @@ export const fr: Catalog<typeof en> = {
   "space.mark.active": "Actif",
   "space.mark.idle": "Inactif",
   "space.updated": "mis à jour {when}",
-  "space.openInApp": "Ouvrir dans l’app",
   "space.notFound": "Cet espace est introuvable.",
   "space.notFoundHint":
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",

@@ -101,14 +101,15 @@ describe("/open/cell/<key>", () => {
     expect(frames(out)[0]).toContain(`sandbox="${CELL_FRAME_SANDBOX}"`);
   });
 
-  it("a cell only the app draws is named and handed to the app", () => {
+  it("a cell pod admin does not draw is named, and says so without a door to another app", () => {
     reads.cell = {
       data: { typeKey: KEY, name: "Deal list", rendererType: "builtin" },
     };
     const out = draw();
     expect(frames(out)).toHaveLength(0);
     expect(out).toContain("Deal list");
-    expect(out).toContain("Open it in the Synap app.");
+    expect(out).toContain("This cell is not drawn here yet.");
+    expect(out).not.toContain("synap://");
   });
 
   it("not visible (the pod answers null) is not found", () => {
@@ -151,7 +152,7 @@ describe("/open/cell/<key>", () => {
     expect(out).toContain(builtIn.name);
     expect(out).toContain("Built into Synap");
     expect(out).toContain("What it can read");
-    expect(out).toContain("Open in");
+    expect(out).not.toContain("Open in app");
   });
 
   it("says what a cell may read and change, from what it declared", () => {

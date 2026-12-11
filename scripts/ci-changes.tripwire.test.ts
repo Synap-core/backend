@@ -90,16 +90,20 @@ const everyTest = (graph.imports.files as string[]).filter((f) =>
 );
 // The production wrappers (ci-changes.mjs queueFull and withPlan), not a
 // copy of them; a queue entry asks with `{ queue: true }` (tierOfCheckout).
-const tier = (files: string[], { queue = false } = {}) => {
-  const t = selectTier(files, graph);
-  return withPlan(queue ? queueFull(t) : t, {
-    everyTest,
-    suiteDirs: SUITES,
-    plan: shardPlan,
-    countByDir,
-    ...(queue ? { maxShards: QUEUE_MAX_SHARDS } : {}),
-  });
-};
+const tierAt =
+  (budgetSeconds?: number) =>
+  (files: string[], { queue = false } = {}) => {
+    const t = selectTier(files, graph);
+    return withPlan(queue ? queueFull(t) : t, {
+      everyTest,
+      suiteDirs: SUITES,
+      plan: shardPlan,
+      countByDir,
+      ...(queue ? { maxShards: QUEUE_MAX_SHARDS } : {}),
+      ...(budgetSeconds ? { budgetSeconds } : {}),
+    });
+  };
+const tier = tierAt();
 const pr = (files: string[] | null, extra = {}) =>
   decide({
     event: "pull_request",
@@ -844,18 +848,30 @@ describe("ci-changes: the PR tier on the real graph", () => {
   });
 
   it("a selection comes with its shard plan: 1 shard when small, more when large, never above the cap", () => {
-    // "Small" = a leaf whose selection is the tripwires plus its own test, so
-    // it stays one shard as the graph grows. A review-page file was the seed
-    // until backend#1532 added one more request-page test and its selection
-    // (514 files) crossed into 2 shards; a leaf near the tripwire floor
-    // (495 files on 3 Dec 2026) does not move when a feature adds tests.
-    const small = pr(["apps/pod-admin/lib/member-console-words.ts"]);
+    // "Small" = a leaf whose selection is the tripwires plus its own tests.
+    // Its one-shard case says so with the budget, never by the tripwire floor
+    // staying under one shard's worth: every PR runs that floor, it grows
+    // with every PR that adds a tripwire, and it sits AT the budget (main on
+    // 10 Dec 2026: this seed's 520 files predicted 359.95 s of 360; backend
+    // #1652's one new tripwire made it 360.4 s, 2 shards). A review-page seed
+    // went the same way with backend#1532. As in
+    // test-ratchet-select.tripwire.test.ts (7 Dec 2026). At the real budget
+    // the small leaf still plans fewer shards than a large change.
+    const SMALL = ["apps/pod-admin/lib/member-console-words.ts"];
+    const small = pr(SMALL, { tier: tierAt(1e9) });
     expect(small.selection?.shards).toBe(1);
+    const smallAtBudget = pr(SMALL);
     const large = pr(["packages/governance-policy/src/index.ts"]);
-    expect(large.selection?.shards).toBeGreaterThan(1);
+    expect(large.selection?.shards).toBeGreaterThan(
+      smallAtBudget.selection!.shards
+    );
     expect(large.selection?.shards).toBeLessThanOrEqual(SELECTION_MAX_SHARDS);
+    // The same files at both budgets: only the shard count differs.
+    expect([...smallAtBudget.selection!.tests].sort()).toEqual(
+      [...small.selection!.tests].sort()
+    );
     // Every planned file in exactly one run; every tripwire planned.
-    for (const d of [small, large]) {
+    for (const d of [small, smallAtBudget, large]) {
       const planned = d.selection!.runs.flatMap(
         (r: { files: string[] }) => r.files
       );
@@ -1985,17 +2001,23 @@ describe("ci-changes: holds never read as passed", () => {
         key
       ).toBe(true);
     expect(ready.out).toEqual(expect.arrayContaining(["draft_hold=false"]));
-    // An empty diff selects every tripwire, in one shard, written to the file
-    // the shards and the judge read; a draft writes none.
+    // An empty diff selects every tripwire, written to the file the shards
+    // and the judge read; a draft writes none. The outputs carry THAT plan's
+    // shard count, whatever it is: the tripwire floor sits at the per-shard
+    // budget (one more tripwire makes it 2 shards), and how many shards a
+    // selection gets is pinned above, at a stated budget ("a selection comes
+    // with its shard plan").
+    const planned = ready.selection?.shards ?? 0;
+    expect(planned).toBeGreaterThanOrEqual(1);
+    const matrix = Array.from({ length: planned }, (_, i) => i + 1);
     expect(ready.out).toEqual(
       expect.arrayContaining([
         "scope=selected",
-        "shards=[1]",
-        "shard_count=1",
+        `shards=${JSON.stringify(matrix)}`,
+        `shard_count=${planned}`,
         "select=true",
       ])
     );
-    expect(ready.selection?.shards).toBe(1);
     expect(selectionProblems(ready.selection, graph.tripwires)).toEqual([]);
     expect(draft.selection).toBeNull();
     // An empty diff touches nothing the image is made of: the image jobs pass

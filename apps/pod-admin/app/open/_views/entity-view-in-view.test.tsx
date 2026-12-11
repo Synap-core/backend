@@ -542,17 +542,13 @@ describe("the record's header (page grammar §5, §7)", () => {
     expect(after(html)).not.toContain(`>${needsYou}<`);
   });
 
-  it("holds the renderer choice in its ⋯ menu, last on the row, and ONE Open in app", () => {
+  it("holds the renderer choice in its ⋯ menu, and no door to another app", () => {
     const html = renderToStaticMarkup(<EntityView id={ids.TASK} />);
     const top = header(html);
     expect(top).toContain('data-switch="menu"');
     expect(top).not.toContain('data-switch="chip"');
-    expect(top.indexOf('data-switch="menu"')).toBeGreaterThan(
-      top.indexOf("Open in app")
-    );
-    // The next step opens its session here, not a second "Open in app".
-    expect(top).toContain("Open in app");
-    expect(after(html)).not.toContain("Open in app");
+    // The next step opens its session here; nothing says "Open in app".
+    expect(html).not.toContain("Open in app");
     expect(after(html)).toContain(`/open/session/${ids.AGENT}`);
   });
 });

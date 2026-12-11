@@ -75,6 +75,14 @@ export {
   type FieldType,
 } from "./field-type.js";
 export {
+  CHOICE_OPTION_TONES,
+  choiceOptionTone,
+  choiceOptionToneRefusal,
+  isChoiceOptionTone,
+  type ChoiceOption,
+  type ChoiceOptionTone,
+} from "./choice-tone.js";
+export {
   getEnumTone,
   getEnumUnitTone,
   unitToneEnum,

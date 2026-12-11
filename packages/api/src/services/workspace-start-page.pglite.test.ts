@@ -7,8 +7,8 @@
  * surface attached to it in its `detail` slot. Every door that sets a Home
  * is an alias onto it, and none writes the home renderer binding:
  *   - `workspaces.setPrimarySurface` (the browser's route; MCP
- *     `synap_set_start_page` goes through it), which still writes its
- *     `primarySurface` mirror for the desktop app;
+ *     `synap_set_start_page` goes through it): a website or an app is a LINK
+ *     DOCUMENT Home, and no `primarySurface` mirror is written;
  *   - `setProfileRenderer` naming the space's Home (`profiles.setRenderer`,
  *     `profiles.setProfileRendererOverride`, a `profile/renderer.set`
  *     approval);
@@ -84,7 +84,10 @@ import { surfacesRouter } from "../routers/surfaces.js";
 import { profilesRouter } from "../routers/profiles.js";
 import { workspacesRouter } from "../routers/workspaces.js";
 import { setProfileRenderer } from "./profiles/set-profile-renderer.js";
-import { applyWorkspaceStartPage } from "./workspace-start-page.js";
+import {
+  applyDeclaredStartPage,
+  applyWorkspaceStartPage,
+} from "./workspace-start-page.js";
 
 const ALICE = randomUUID();
 const W = randomUUID(); // Alice's space
@@ -255,7 +258,7 @@ describe("a space's Home is ONE store: every door is an alias onto its detail sl
     });
   });
 
-  it("setPrimarySurface with a view attaches it as the Home; the mirror says the same; no binding", async () => {
+  it("setPrimarySurface with a view attaches it as the Home; no mirror is written; no binding", async () => {
     const res = await workspacesRouter
       .createCaller(ctx(ALICE))
       .setPrimarySurface({
@@ -270,11 +273,7 @@ describe("a space's Home is ONE store: every door is an alias onto its detail sl
       surface: { type: "view", id: BOARD },
       via: "attached-surface",
     });
-    expect(await primarySurfaceOf(W)).toEqual({
-      kind: "view",
-      viewId: BOARD,
-      title: "Pipeline",
-    });
+    expect(await primarySurfaceOf(W)).toBeUndefined();
     expect(await homeBindings()).toBe(0);
   });
 
@@ -425,15 +424,235 @@ describe("a space's Home is ONE store: every door is an alias onto its detail sl
     expect(bindings).toBe(0);
   });
 
-  it("cleared (no Home), the host's fallback is back and the mirror is null", async () => {
+  it("cleared (no Home), the host's fallback is back and no mirror is written", async () => {
     await workspacesRouter
       .createCaller(ctx(ALICE))
       .setPrimarySurface({ workspaceId: W, primarySurface: null });
     expect(await homeLinks()).toEqual([]);
     const { resolution } = await drawn(home, "workspace", W);
     expect(resolution).toMatchObject({ kind: "cell", via: "host-fallback" });
-    expect(await primarySurfaceOf(W)).toBeNull();
+    expect(await primarySurfaceOf(W)).toBeUndefined();
     expect(await homeBindings()).toBe(0);
+  });
+});
+
+describe("a Home reaches the desktop app through ONE read: surfaces.forObject({workspace}) `home` row", () => {
+  const homeRows = async () => {
+    const out = await surfacesRouter
+      .createCaller(ctx(ALICE))
+      .forObject({ kind: "workspace", id: W });
+    expect(out.unavailable).toEqual([]);
+    return out.rows.filter((r) => r.relation === "home");
+  };
+  const linkDocs = async () =>
+    (
+      await q<{ id: string; storage_url: string; storage_key: string | null }>(
+        `select id, storage_url, storage_key from documents where metadata->>'homeLink' = 'true' and deleted_at is null`
+      )
+    ).rows;
+  const set = (primarySurface: unknown) =>
+    workspacesRouter
+      .createCaller(ctx(ALICE))
+      .setPrimarySurface({ workspaceId: W, primarySurface } as never);
+
+  it("a cell Home keeps body `cell` and its cellKey", async () => {
+    await set({ kind: "cell", cellKey: HOME_CELL });
+    expect(await homeRows()).toEqual([
+      expect.objectContaining({
+        body: "cell",
+        cellKey: HOME_CELL,
+        relation: "home",
+        slot: "detail",
+      }),
+    ]);
+  });
+
+  it("a view Home keeps its view body and id", async () => {
+    await set({ kind: "view", viewId: BOARD });
+    expect(await homeRows()).toEqual([
+      expect.objectContaining({ body: "bento", id: BOARD, relation: "home" }),
+    ]);
+  });
+
+  it("a website Home is a LINK DOCUMENT: body app, url, no appId; nothing else holds it", async () => {
+    const res = await set({
+      kind: "url",
+      url: "https://crm.example.com",
+      title: "CRM",
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    const rows = await homeRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      body: "app",
+      relation: "home",
+      title: "CRM",
+      url: "https://crm.example.com",
+      readOnly: true,
+    });
+    expect(rows[0]!.appId).toBeUndefined();
+    expect(rows[0]!.rendererType).toBeUndefined();
+    // The row is a reference document: its address, no bytes.
+    expect(await linkDocs()).toEqual([
+      {
+        id: rows[0]!.id,
+        storage_url: "https://crm.example.com",
+        storage_key: null,
+      },
+    ]);
+    expect(await homeLinks()).toEqual([
+      { to_type: "document", to_id: rows[0]!.id },
+    ]);
+    expect(await primarySurfaceOf(W)).toBeUndefined();
+    expect(await homeBindings()).toBe(0);
+  });
+
+  it("setting the same website again reuses its link document (idempotent)", async () => {
+    const before = await homeRows();
+    await set({ kind: "url", url: "https://crm.example.com", title: "CRM 2" });
+    const after = await homeRows();
+    expect(after).toHaveLength(1);
+    expect(after[0]!.id).toBe(before[0]!.id);
+    expect(after[0]!.title).toBe("CRM 2");
+    expect(await linkDocs()).toHaveLength(1);
+  });
+
+  it("a pod app website keeps its podAppClientId (the direct door, past the input schema)", async () => {
+    await applyWorkspaceStartPage({
+      workspaceId: W,
+      primarySurface: {
+        kind: "url",
+        url: "https://crm.example.com",
+        podApp: { clientId: "https://crm.example.com/client.json" },
+      },
+      userId: ALICE,
+    });
+    const rows = await homeRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      body: "app",
+      url: "https://crm.example.com",
+      podAppClientId: "https://crm.example.com/client.json",
+    });
+  });
+
+  it("an external app Home keeps appId, rendererType and url; it REPLACES the website (one Home)", async () => {
+    await set({
+      kind: "app",
+      appId: "crm",
+      rendererType: "external",
+      url: "https://crm.synap.live",
+    });
+    const rows = await homeRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      body: "app",
+      appId: "crm",
+      rendererType: "external",
+      url: "https://crm.synap.live",
+    });
+    expect(await homeLinks()).toHaveLength(1);
+  });
+
+  it("a native app Home keeps its appId under the deep link synap://app/<appId>", async () => {
+    await set({ kind: "app", appId: "dashboard", rendererType: "native" });
+    const rows = await homeRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      body: "app",
+      appId: "dashboard",
+      rendererType: "native",
+      url: "synap://app/dashboard",
+    });
+  });
+
+  it("an older version's mirror is DROPPED by the door, and a start page never writes one", async () => {
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{layout}', '{"theme":"dark","primarySurface":{"kind":"url","url":"https://old.example.com"}}'::jsonb) where id=$1`,
+      [W]
+    );
+    expect(await primarySurfaceOf(W)).toBeDefined();
+    await set({ kind: "url", url: "https://new.example.com" });
+    expect(await primarySurfaceOf(W)).toBeUndefined();
+    const [row] = (
+      await q<{ settings: { layout?: Record<string, unknown> } }>(
+        `select settings from workspaces where id=$1`,
+        [W]
+      )
+    ).rows;
+    // Only that key is dropped: the rest of the layout is carried over.
+    expect(row!.settings.layout).toEqual({ theme: "dark" });
+  });
+
+  it("BEHAVIOUR: setPrimarySurface leaves settings.layout.primarySurface absent for every kind of start page", async () => {
+    for (const surface of [
+      { kind: "cell", cellKey: HOME_CELL },
+      { kind: "view", viewId: BOARD },
+      { kind: "url", url: "https://a.example.com" },
+      {
+        kind: "app",
+        appId: "crm",
+        rendererType: "external",
+        url: "https://crm.synap.live",
+      },
+      { kind: "app", appId: "dashboard", rendererType: "native" },
+      null,
+    ]) {
+      await set(surface);
+      expect(
+        await primarySurfaceOf(W),
+        JSON.stringify(surface)
+      ).toBeUndefined();
+    }
+  });
+
+  it("cleared, no Home row is left", async () => {
+    await set(null);
+    expect(await homeRows()).toEqual([]);
+  });
+});
+
+describe("a template install's declared start page becomes the space's Home (applyDeclaredStartPage)", () => {
+  it("a crm-shaped url start page lands as a link-document Home (body app, url) and NO settings.layout.primarySurface", async () => {
+    await workspacesRouter
+      .createCaller(ctx(ALICE))
+      .setPrimarySurface({ workspaceId: W, primarySurface: null } as never);
+    await applyDeclaredStartPage({
+      workspaceId: W,
+      userId: ALICE,
+      startPage: {
+        kind: "url",
+        url: "https://crm.install.example",
+        title: "CRM",
+      },
+    });
+    const out = await surfacesRouter
+      .createCaller(ctx(ALICE))
+      .forObject({ kind: "workspace", id: W });
+    const home = out.rows.filter((r) => r.relation === "home");
+    expect(home).toHaveLength(1);
+    expect(home[0]).toMatchObject({
+      body: "app",
+      url: "https://crm.install.example",
+      title: "CRM",
+      slot: "detail",
+    });
+    expect(await homeLinks()).toHaveLength(1);
+    expect(await primarySurfaceOf(W)).toBeUndefined();
+  });
+
+  it("no declared start page (undefined or null) leaves the Home it has untouched", async () => {
+    await applyDeclaredStartPage({
+      workspaceId: W,
+      userId: ALICE,
+      startPage: undefined,
+    });
+    await applyDeclaredStartPage({
+      workspaceId: W,
+      userId: ALICE,
+      startPage: null,
+    });
+    expect(await homeLinks()).toHaveLength(1);
   });
 });
 

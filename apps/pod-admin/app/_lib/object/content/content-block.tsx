@@ -3,11 +3,11 @@
 /**
  * Content on an object page, read-only: a titled section holding a body drawn
  * by the one renderer (`markdown-view`, loaded on demand), and — when only
- * part of it is drawn — the way to the rest in the app.
+ * part of it is drawn — how much of it is shown.
  */
 
 import dynamic from "next/dynamic";
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import type { DocumentContent } from "./document-model";
@@ -74,43 +74,33 @@ export function ContentBody({
   }
 }
 
-/** "Showing about 40% of this" + the app link, under a cut body. */
-function TruncatedNote({
-  shownPercent,
-  openInApp,
-}: {
-  shownPercent: number;
-  openInApp?: ReactNode;
-}) {
+/** "Showing about 40% of this", under a cut body. */
+function TruncatedNote({ shownPercent }: { shownPercent: number }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-foreground/[0.06] pt-2">
       <p className="text-[12.5px] text-foreground/65">
-        Showing about {shownPercent}% of this. Open in app for the rest.
+        Showing about {shownPercent}% of this.
       </p>
-      {openInApp}
     </div>
   );
 }
 
 /**
- * One titled section of content. `openInApp` is the object's own app link,
- * shown when the body is cut. With no `title` the body stands bare: it IS the
+ * One titled section of content; a cut body says how much is shown. With no
+ * `title` the body stands bare: it IS the
  * page's body (the `/open` document page, whose bar names it).
  */
 export function ContentBlock({
   title,
   prepared,
-  openInApp,
   measure,
 }: {
   title?: string;
   prepared: PreparedContent;
-  openInApp?: ReactNode;
   measure?: ContentMeasure;
 }) {
   // Embeds read a record, a cell or a cell instance, and references look up
-  // what an id names, on the viewer's own floor; embeds offer the object's
-  // own "Open in app" (`embed-view`).
+  // what an id names, on the viewer's own floor.
   const host = useMemo<EmbedHost>(
     () => ({
       useEntity: useEmbedEntity,
@@ -118,9 +108,8 @@ export function ContentBlock({
       useCellInstance,
       useAsk: useEmbedAsk,
       useObjectRef,
-      openInApp,
     }),
-    [openInApp]
+    []
   );
   const body = (
     <>
@@ -128,10 +117,7 @@ export function ContentBlock({
         <ContentBody prepared={prepared} measure={measure} />
       </EmbedHostContext.Provider>
       {prepared.truncated && (
-        <TruncatedNote
-          shownPercent={prepared.shownPercent}
-          openInApp={openInApp}
-        />
+        <TruncatedNote shownPercent={prepared.shownPercent} />
       )}
     </>
   );
@@ -166,19 +152,14 @@ export function documentSource(
 /** A document's stored source, escaped, with the way to the rest when cut. */
 export function DocumentSourceBody({
   prepared,
-  openInApp,
 }: {
   prepared: PreparedContent;
-  openInApp?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-3" data-document-source="">
       <ContentBody prepared={prepared} />
       {prepared.truncated && (
-        <TruncatedNote
-          shownPercent={prepared.shownPercent}
-          openInApp={openInApp}
-        />
+        <TruncatedNote shownPercent={prepared.shownPercent} />
       )}
     </div>
   );
@@ -200,7 +181,6 @@ export function DocumentSourceBody({
 export function DocumentContentSection({
   title,
   content,
-  openInApp,
   measure,
   onRetry,
   onShowSource,
@@ -213,7 +193,6 @@ export function DocumentContentSection({
   frameTitle?: string;
   /** `null` while it loads. */
   content: DocumentContent | null;
-  openInApp?: ReactNode;
   measure?: ContentMeasure;
   /** Read it again — offered in the failed state. */
   onRetry?: () => void;
@@ -268,10 +247,7 @@ export function DocumentContentSection({
         )}
         footer={(view) =>
           view === "source" && content.source.truncated ? (
-            <TruncatedNote
-              shownPercent={content.source.shownPercent}
-              openInApp={openInApp}
-            />
+            <TruncatedNote shownPercent={content.source.shownPercent} />
           ) : null
         }
       />
@@ -282,7 +258,6 @@ export function DocumentContentSection({
       <ContentBlock
         title={title}
         prepared={content.prepared}
-        openInApp={openInApp}
         measure={measure}
       />
     );
@@ -316,7 +291,7 @@ function ContentNote({ content }: { content: DocumentContent }) {
     case "signin":
       return note("Signing you in…");
     case "file":
-      return note("This is a file the Synap app opens.");
+      return note("This is a file. Pod admin does not show its content here.");
     case "empty":
       return note("Nothing written here yet.");
     case "error":

@@ -1,8 +1,8 @@
 /**
  * The session page's Steps, RENDERED (react-dom/server) against a tRPC stub
  * that answers the work graph: each step draws its readiness as a word with a
- * glyph, the one door says "Open the plan in Synap", and a plan with no step
- * draws nothing.
+ * glyph, each step with a page opens it, no door leaves pod admin, and a plan
+ * with no step draws nothing.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -97,9 +97,9 @@ describe("PlanStepsSection", () => {
     }
     expect(html).toContain("Step a");
     expect(html).toContain('href="/open/session/b"');
-    // One door, said in the person's words, to the desktop app.
-    expect(html.match(/Open the plan in Synap/g)).toHaveLength(1);
-    expect(html).toContain(`synap://open/session/${ROOT}`);
+    // No door to another app.
+    expect(html).not.toContain("Open the plan in Synap");
+    expect(html).not.toContain("synap://");
     // A glyph beside every word: no mark is colour alone.
     expect(html.match(/<svg/g)!.length).toBeGreaterThanOrEqual(3);
   });

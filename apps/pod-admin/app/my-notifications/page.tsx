@@ -88,7 +88,7 @@ function MyNotificationsInner() {
       </div>
       <PageHeader
         title="My notifications"
-        description="What can interrupt you on your phone, and which phones get it. Everything else waits for you in the app."
+        description="What can interrupt you on your phone, and which phones get it. Everything else waits for you in pod admin."
       />
       <div className="flex flex-col gap-5">
         <CategoriesSection

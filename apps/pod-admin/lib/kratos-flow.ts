@@ -695,6 +695,18 @@ export async function signOutInPlace(): Promise<void> {
   if (!done.ok) throw new Error(`Could not sign out (${done.status})`);
 }
 
+/**
+ * THE sign-out of the console (top bar, `/forbidden`): end this browser's
+ * session on the pod, then land on sign-in. Throws when the pod did not
+ * confirm, so the caller says so and the person stays where they are,
+ * signed in, instead of a reload that looks like nothing happened. Never
+ * hand-write the logout calls elsewhere (`__tripwires__/one-sign-out-door`).
+ */
+export async function signOutOfConsole(): Promise<void> {
+  await signOutInPlace();
+  window.location.assign("/login");
+}
+
 /** Sign out every OTHER session of yours (Kratos `DELETE /sessions`). Returns how many. */
 export async function revokeOtherSessions(): Promise<number> {
   const res = await fetch(`${kratosPublic()}/sessions`, {
