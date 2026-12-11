@@ -36,6 +36,7 @@ import {
   capabilityPageHref,
 } from "../../../(admin)/tools/_lib/tools-model";
 import { objectViewsT } from "./copy";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 /** Rows drawn before "All its approvals" (lists are capped, ui-composition §4). */
 const FIRST_ROWS = 8;
@@ -95,21 +96,11 @@ export function AgentApprovals({
   let body;
   if (rules.isError) {
     body = (
-      <div
-        data-approvals-failed=""
-        className="flex flex-wrap items-center gap-3"
-      >
-        <p className="text-[12.5px] text-status-down">
-          {t("agent.approvals.failed")}
-        </p>
-        <Button
-          size="sm"
-          variant="flat"
-          radius="md"
-          onPress={() => void rules.refetch()}
-        >
-          {t("agent.approvals.retry")}
-        </Button>
+      <div data-approvals-failed="">
+        <ResourceRowError
+          message={t("agent.approvals.failed")}
+          onRetry={() => void rules.refetch()}
+        />
       </div>
     );
   } else if (!rules.isSuccess) {

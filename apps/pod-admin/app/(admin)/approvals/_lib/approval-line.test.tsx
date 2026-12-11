@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/approvals",
 }));
 
-import { ApprovalLine } from "./approval-line";
+import { APPROVAL_HREFS, ApprovalLine, approvalMenu } from "./approval-line";
 import {
   ORIGIN_KEYS,
   type ApprovalRowLike,
@@ -122,8 +122,66 @@ describe("ApprovalLine", () => {
   });
 
   it("marks the verdict with the vocabulary's words", () => {
-    expect(render(row({ verdict: "auto" }))).toContain("Runs on its own");
+    expect(render(row({ verdict: "auto" }))).toContain("Goes ahead");
     expect(render(row({ verdict: "propose" }))).toContain("Asks first");
     expect(render(row({ verdict: "deny" }))).toContain("Never");
+  });
+});
+
+describe("an exception in its mode's group (Exceptions)", () => {
+  const grouped = (r: ApprovalRowLike) =>
+    renderToStaticMarkup(
+      <ApprovalLine
+        row={r}
+        title="A title"
+        where="A space"
+        onTakeBack={() => {}}
+        grouped
+      />
+    );
+
+  it("draws no mode chip: its group's heading says it once", () => {
+    for (const verdict of ["auto", "propose", "deny"] as const) {
+      const out = grouped(row({ verdict }));
+      expect(out, verdict).not.toMatch(/>Goes ahead<|>Asks first<|>Never</);
+    }
+    // CONTROL: the full line still draws it.
+    expect(render(row({ verdict: "deny" }))).toContain("Never");
+  });
+
+  it("says where it came from in grey words, with no door and no From: label", () => {
+    const out = grouped(ROWS.request);
+    expect(out).toContain("A request you answered");
+    expect(out).not.toContain("From:");
+    expect(out).not.toContain('href="/proposal/pr-1"');
+  });
+
+  it("puts its way back in a row menu, named for the row", () => {
+    const out = grouped(ROWS.person);
+    expect(out).toContain('aria-label="More for A title"');
+    expect(out).not.toMatch(/>Take back</);
+  });
+
+  it("offers a way back on every origin, then the origin's page when it has one", () => {
+    for (const key of ORIGIN_KEYS) {
+      const items = approvalMenu(ROWS[key], APPROVAL_HREFS, true);
+      expect(
+        items.some((i) => i.key !== "open"),
+        `${key}: ${JSON.stringify(items)}`
+      ).toBe(true);
+    }
+    expect(approvalMenu(ROWS.request, APPROVAL_HREFS, true)).toEqual([
+      { key: "takeBack" },
+      { key: "open", href: "/proposal/pr-1" },
+    ]);
+    // A posture row's way back IS its agent's page: listed once.
+    expect(approvalMenu(ROWS.posture, APPROVAL_HREFS, true)).toEqual([
+      { key: "agent", href: "/agents/ag-1" },
+    ]);
+    expect(approvalMenu(ROWS.computer, APPROVAL_HREFS, true)).toEqual([
+      { key: "source", href: "/approvals?focus=rule-9" },
+    ]);
+    // No confirm on the page: no Take back offered.
+    expect(approvalMenu(ROWS.person, APPROVAL_HREFS, false)).toEqual([]);
   });
 });

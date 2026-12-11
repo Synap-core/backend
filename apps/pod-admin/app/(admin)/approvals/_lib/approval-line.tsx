@@ -9,15 +9,23 @@
  * (`approval-line.test.tsx`).
  */
 
-import { Button } from "@heroui/react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+} from "@heroui/react";
 import {
   Ban,
   CheckCircle2,
   Clock,
+  MoreHorizontal,
   ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import {
   humanizePrincipal,
@@ -25,7 +33,6 @@ import {
 } from "@synap-core/types/governance-rules";
 import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { agentHref, navHref } from "../../../../lib/console-nav";
-import { useT } from "../../../../lib/i18n/locale-provider";
 import {
   approvalMode,
   approvalOrigin,
@@ -33,6 +40,7 @@ import {
   type ApprovalHrefs,
   type ApprovalRowLike,
 } from "../../../../lib/governance-rules/approvals-model";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ResourceRow } from "../../components/resource-row";
 import type { StatusKind } from "../../components/status-pill";
 import { en, fr } from "./copy";
@@ -59,6 +67,40 @@ export const MODE_ICON: Record<ActionRunMode, LucideIcon> = {
   never: Ban,
 };
 
+/** One entry of an exception's row menu: a way back, or where it came from. */
+export type ApprovalMenuItem =
+  | { key: "takeBack" }
+  | { key: "settings" | "agent" | "source" | "open"; href: string };
+
+/**
+ * The row menu of an exception on Exceptions (founder, 10–11 Dec 2026: the
+ * way back goes in a row menu): its way back first, then a door to where it
+ * came from when that has a page. Every row has a way back (a guard pins it);
+ * `revoke` is offered only when the page can confirm one.
+ */
+export function approvalMenu(
+  row: ApprovalRowLike,
+  hrefs: ApprovalHrefs,
+  canRevoke: boolean
+): ApprovalMenuItem[] {
+  const back = approvalTakeBack(row, hrefs);
+  const origin = approvalOrigin(row, hrefs);
+  const items: ApprovalMenuItem[] = [];
+  if (back.kind === "revoke") {
+    if (canRevoke) items.push({ key: "takeBack" });
+  } else if (back.kind === "elsewhere")
+    items.push({ key: back.where, href: back.href });
+  else
+    items.push({
+      key: "source",
+      href: `${BASE}?focus=${encodeURIComponent(back.ruleId)}`,
+    });
+  // The origin's page, unless the way back already opens it.
+  if (origin.href && !items.some((i) => "href" in i && i.href === origin.href))
+    items.push({ key: "open", href: origin.href });
+  return items;
+}
+
 /**
  * One approval: its verdict as the mark, who · where, where it came from, and
  * its way back. The same line on Approvals, a tool's page and an agent's page
@@ -77,6 +119,7 @@ export function ApprovalLine({
   readOnly = false,
   byWho = false,
   detail = null,
+  grouped = false,
 }: {
   row: ApprovalRowLike;
   title: string;
@@ -86,8 +129,148 @@ export function ApprovalLine({
   readOnly?: boolean;
   byWho?: boolean;
   detail?: string | null;
+  /**
+   * Exceptions' list, grouped by mode under one heading each: the row draws
+   * no mode chip (its heading says it), its origin as grey words, and its
+   * way back in a row menu (`approvalMenu`).
+   */
+  grouped?: boolean;
+}) {
+  if (grouped && !readOnly)
+    return (
+      <GroupedApprovalLine
+        row={row}
+        title={title}
+        where={where}
+        onTakeBack={onTakeBack}
+      />
+    );
+  return (
+    <FullApprovalLine
+      row={row}
+      title={title}
+      where={where}
+      onTakeBack={onTakeBack}
+      doors={doors}
+      readOnly={readOnly}
+      byWho={byWho}
+      detail={detail}
+    />
+  );
+}
+
+/** An exception in its mode's group: who · where · from, then its menu. */
+function GroupedApprovalLine({
+  row,
+  title,
+  where,
+  onTakeBack,
+}: {
+  row: ApprovalRowLike;
+  title: string;
+  where: string;
+  onTakeBack?: () => void;
 }) {
   const t = useT(CATALOGS);
+  const router = useRouter();
+  const origin = approvalOrigin(row, APPROVAL_HREFS);
+  const who = humanizePrincipal(row);
+  const items = approvalMenu(row, APPROVAL_HREFS, !!onTakeBack);
+  const word = (i: ApprovalMenuItem) =>
+    i.key === "takeBack"
+      ? t("takeBack.label")
+      : i.key === "settings"
+        ? t("takeBack.settings")
+        : i.key === "agent"
+          ? t("takeBack.agent")
+          : i.key === "source"
+            ? t("takeBack.source")
+            : t("row.open");
+  return (
+    <div data-row-id={row.id} className="rounded-md transition-shadow">
+      <ResourceRow
+        Icon={ShieldCheck}
+        primary={title}
+        secondary={
+          <>
+            {row.agentUserId ? (
+              <Link
+                href={agentHref(row.agentUserId)}
+                data-approval-agent=""
+                className="text-foreground/85 underline-offset-2 hover:underline"
+              >
+                {who}
+              </Link>
+            ) : (
+              who
+            )}
+            {" · "}
+            {where} · {t(`origin.${origin.key}`)}
+          </>
+        }
+        wrap
+        actions={
+          items.length > 0 ? (
+            <Dropdown placement="bottom-end">
+              <DropdownTrigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  radius="md"
+                  aria-label={t("row.menu", { what: title })}
+                  className="min-h-9 min-w-9"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu
+                aria-label={t("row.menu", { what: title })}
+                onAction={(key) => {
+                  const item = items.find((i) => i.key === key);
+                  if (!item) return;
+                  if (item.key === "takeBack") onTakeBack?.();
+                  else router.push(item.href);
+                }}
+              >
+                {items.map((i) => (
+                  <DropdownItem
+                    key={i.key}
+                    color={i.key === "takeBack" ? "danger" : "default"}
+                  >
+                    {word(i)}
+                  </DropdownItem>
+                ))}
+              </DropdownMenu>
+            </Dropdown>
+          ) : undefined
+        }
+      />
+    </div>
+  );
+}
+
+function FullApprovalLine({
+  row,
+  title,
+  where,
+  onTakeBack,
+  doors,
+  readOnly,
+  byWho,
+  detail,
+}: {
+  row: ApprovalRowLike;
+  title: string;
+  where: string;
+  onTakeBack?: () => void;
+  doors?: ReactNode;
+  readOnly: boolean;
+  byWho: boolean;
+  detail: string | null;
+}) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
   const mode = approvalMode(row.verdict);
   const origin = approvalOrigin(row, APPROVAL_HREFS);
   const back = approvalTakeBack(row, APPROVAL_HREFS);
@@ -138,7 +321,7 @@ export function ApprovalLine({
         }
         status={{
           kind: MODE_TONE[mode],
-          label: resolveActionRunModeLabel(mode),
+          label: resolveActionRunModeLabel(mode, locale),
         }}
         wrap
         actions={

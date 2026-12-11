@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   editor: [] as Array<Record<string, unknown>>,
   /** Open the Synap AI editor on render (no click in node). */
   choosing: false,
+  /** The agent page's `?tab=` (Runs on when empty). */
+  tab: "" as string,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -65,7 +67,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ id: h.id }),
   useRouter: () => ({ replace() {}, push() {} }),
   usePathname: () => "/agents",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(h.tab ? { tab: h.tab } : {}),
 }));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
@@ -95,6 +97,7 @@ import AgentPage from "../[id]/page";
 import { SynapAiAccess } from "../../../_lib/access/synap-ai-access";
 import { KeySections } from "../../keys/_lib/key-sections";
 import {
+  AI_READ_PROPOSE_ROLE_ID,
   EVERY_KIND_ROW_LABEL,
   GRANT_SUBJECT_CATALOG,
   grantActionLabel,
@@ -111,6 +114,7 @@ function answer() {
   h.reads.length = 0;
   h.editor.length = 0;
   h.choosing = false;
+  h.tab = "";
   h.answers.clear();
   h.answers.set("users.me", { id: ME });
   h.answers.set("workspaces.listPodMembers", [
@@ -173,24 +177,39 @@ describe("Agents: the person's Synap AI comes first, as Synap AI", () => {
   it("names it Synap AI once, never by its generated address, above the others", () => {
     answer();
     const page = text(renderToStaticMarkup(<AgentsPage />));
-    expect(page).toContain("Your Synap AI");
-    expect(page.match(/Synap AI\b/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(page).toContain("Your AI");
+    // Once: its roster row (a generated address) is lifted out of the groups.
+    expect(page.match(/Synap AI\b/g)?.length).toBe(1);
     expect(page).not.toContain(ADDRESS);
-    expect(page.indexOf("Your Synap AI")).toBeLessThan(
-      page.indexOf("Build worker")
-    );
+    expect(page.indexOf("Your AI")).toBeLessThan(page.indexOf("Build worker"));
   });
 
-  it("its row reads its KEY's access (the one grant a turn reads under)", () => {
+  it("its row's role is the pod's answer for its own key, never its limits read here", () => {
     answer();
-    renderToStaticMarkup(<AgentsPage />);
-    expect(holdersRead()).toContainEqual({ kind: "key", id: KEY });
+    h.answers.set("grantRoles.list", []);
+    h.answers.set("grantRoles.holders", {
+      canManage: true,
+      scope: "pod",
+      roles: [
+        {
+          roleId: AI_READ_PROPOSE_ROLE_ID,
+          stored: false,
+          match: "value",
+          holders: [{ kind: "agent", id: h.id, name: null }],
+        },
+      ],
+    });
+    const page = text(renderToStaticMarkup(<AgentsPage />));
+    expect(page).toContain("Same access as Standard");
+    // No per-row access read any more: one roles read answers every row.
+    expect(holdersRead()).toEqual([]);
   });
 });
 
 describe("/agents/[id] for Synap AI: what it may do is its key's grant", () => {
   it("is titled Synap AI, and reads its key, never the agent's limits", () => {
     answer();
+    h.tab = "may";
     const page = text(renderToStaticMarkup(<AgentPage />));
     expect(page).toContain("Synap AI");
     expect(page).not.toContain(ADDRESS);
@@ -207,6 +226,7 @@ describe("/agents/[id] for Synap AI: what it may do is its key's grant", () => {
 
   it("any other agent keeps its own access section (agent holder)", () => {
     answer();
+    h.tab = "may";
     h.id = OTHER;
     try {
       renderToStaticMarkup(<AgentPage />);
@@ -284,5 +304,567 @@ describe("the editor offers every family, and the space limit", () => {
     const page = text(html);
     expect(page).toContain("Spaces");
     expect(page).toContain("Builder");
+  });
+});
+
+// Variant A (founder, 10–11 Dec 2026): grouped by how each agent runs, the
+// person's own AI pinned first. Never the words internal / external.
+describe("Agents: grouped by how they run", () => {
+  const TWIN = "66666666-6666-4666-8666-666666666666";
+  const MAC = "77777777-7777-4777-8777-777777777777";
+  const CURSOR = "88888888-8888-4888-8888-888888888888";
+  const grouped = () => {
+    answer();
+    const rows = h.answers.get("agentUsers.list") as Array<
+      Record<string, unknown>
+    >;
+    rows[1] = {
+      ...rows[1],
+      hostComputer: { id: MAC, name: "Ada’s MacBook" },
+      lastSeenAt: new Date().toISOString(),
+    };
+    rows.push(
+      {
+        id: TWIN,
+        name: "Capture agent",
+        builtIn: true,
+        activeKeys: 0,
+        pendingKeys: 0,
+        revokedKeys: 0,
+        origin: "system",
+        direction: "house",
+        createdByUserId: null,
+        hostComputer: null,
+      },
+      {
+        id: CURSOR,
+        name: "Cursor",
+        activeKeys: 1,
+        pendingKeys: 1,
+        revokedKeys: 0,
+        origin: "cli",
+        createdByUserId: ME,
+        hostComputer: null,
+      }
+    );
+    return text(renderToStaticMarkup(<AgentsPage />));
+  };
+
+  it("draws Your AI, then Managed by Synap, On a computer and Connects by itself, each agent in its own", () => {
+    const page = grouped();
+    const at = (s: string) => page.indexOf(s);
+    expect(at("Your AI")).toBeGreaterThan(-1);
+    expect(at("Your AI")).toBeLessThan(at("Managed by Synap"));
+    expect(at("Managed by Synap")).toBeLessThan(at("Capture agent"));
+    expect(at("Capture agent")).toBeLessThan(at("On a computer"));
+    expect(at("On a computer")).toBeLessThan(at("Build worker"));
+    expect(at("Build worker")).toBeLessThan(at("Connects by itself"));
+    expect(at("Connects by itself")).toBeLessThan(at("Cursor"));
+    expect(page).toContain("Ada’s MacBook");
+    expect(page).not.toMatch(/\b(internal|external)\b/i);
+  });
+
+  it("marks the exception, not the default: a word only where the reader is needed", () => {
+    const page = grouped();
+    // Cursor's key waits on the person: its word, and the banner to Review.
+    expect(page).toContain("Needs your OK");
+    expect(page).toContain("1 agent needs your OK");
+    // A healthy agent never says "Active"; the pod's own says who it is for.
+    expect(page).not.toMatch(/\bActive\b/);
+    expect(page).toContain("The pod");
+  });
+
+  it("one control row: search, Works for, Status and the one primary, Add agent", () => {
+    answer();
+    const rows = h.answers.get("agentUsers.list") as Array<
+      Record<string, unknown>
+    >;
+    rows.push({
+      id: CURSOR,
+      name: "Cursor",
+      activeKeys: 1,
+      pendingKeys: 1,
+      revokedKeys: 0,
+      origin: "cli",
+      createdByUserId: null,
+      hostComputer: null,
+    });
+    rows.push({
+      id: TWIN,
+      name: "Capture agent",
+      builtIn: true,
+      origin: "system",
+      direction: "house",
+      createdByUserId: null,
+      hostComputer: null,
+    });
+    const html = renderToStaticMarkup(<AgentsPage />);
+    // One chip per filter, its name its accessible name (page grammar §9).
+    expect(html).toContain('aria-label="Works for: Works for anyone');
+    expect(html).toContain('aria-label="Status: Any status');
+    expect(text(html)).toContain("Add agent");
+  });
+});
+
+// A person's Synap AI with no role yet (access unset, synap-ai-ceiling.ts):
+// the role picker with the AI default chosen, then Connect; the raw editor
+// one step away, under Customise.
+describe("/agents/[id]: connecting the person's Synap AI", () => {
+  const unset = () => {
+    answer();
+    h.answers.set("synapAi.status", {
+      connected: false,
+      paused: false,
+      keyId: KEY,
+      agentUserId: h.id,
+      grants: [],
+    });
+    h.tab = "may";
+    return renderToStaticMarkup(<AgentPage />);
+  };
+
+  it("offers the roles with the AI default pre-selected, Connect and Customise", () => {
+    const html = unset();
+    const page = text(html);
+    expect(page).toContain("Choose its role");
+    expect(page).toContain("Default for AI");
+    // The ONE checked choice is the AI default (never the first listed).
+    const checked = [
+      ...html.matchAll(
+        /role="radio" aria-checked="true"[^>]*>((?:(?!<\/button>)[\s\S])*)<\/button>/g
+      ),
+    ].map((m) => text(m[1]!));
+    expect(checked).toHaveLength(1);
+    expect(checked[0]).toContain("Standard");
+    // Permissions' name for the preset, never its system name.
+    expect(page).not.toContain("AI — read & propose");
+    expect(page).toContain("Read-only site");
+    expect(page).not.toContain("Full access");
+    expect(page).toMatch(/\bConnect\b/);
+    expect(page).toContain("Customise");
+    // Nothing to know or show yet: only Runs on and May do.
+    expect(page).not.toMatch(/\bKnows\b|\bActivity\b/);
+    // Its header says it is not connected, as the exception's word.
+    expect(text(html.slice(0, html.indexOf("</header>")))).toContain(
+      "Not connected"
+    );
+  });
+
+  it("a connected Synap AI shows what it may do, never the picker", () => {
+    answer();
+    h.tab = "may";
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).not.toContain("Choose its role");
+  });
+
+  it("an ordinary agent never gets the picker (empty limits are full access, never unset)", () => {
+    answer();
+    h.id = OTHER;
+    h.tab = "may";
+    try {
+      const page = text(renderToStaticMarkup(<AgentPage />));
+      expect(page).not.toContain("Choose its role");
+      expect(page).not.toContain("Not connected");
+    } finally {
+      h.id = "11111111-1111-4111-8111-111111111111";
+    }
+  });
+});
+
+describe("/agents/[id]: the four tabs", () => {
+  it("draws Runs on · Knows · May do · Activity, Runs on first, with how it runs", () => {
+    answer();
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    const at = (s: string) => page.indexOf(s);
+    expect(at("Runs on")).toBeGreaterThan(-1);
+    expect(at("Runs on")).toBeLessThan(at("Knows"));
+    expect(at("Knows")).toBeLessThan(at("May do"));
+    expect(at("May do")).toBeLessThan(at("Activity"));
+    // Synap AI is the pod's own: Managed by Synap.
+    expect(page).toContain("Managed by Synap");
+  });
+
+  it("Runs on says the model in words for the pod's own AI, with the door to AI providers", () => {
+    answer();
+    h.answers.set("agentConfigs.modelOverrides", {
+      spaces: [],
+      people: [{ userId: ME, personName: "Ada", email: null, modelId: "m-1" }],
+      agentChoices: [],
+    });
+    h.answers.set("aiProviders.selectable", [
+      {
+        id: "m-1",
+        label: "Claude Sonnet 5.5",
+        providerName: "Anthropic",
+        isDefault: false,
+      },
+      {
+        id: "m-2",
+        label: "Claude Haiku 5.5",
+        providerName: "Anthropic",
+        isDefault: true,
+      },
+    ]);
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(text(html)).toContain("Claude Sonnet 5.5 · Anthropic");
+    // Its own choice, so never "the pod's default".
+    expect(text(html)).not.toContain("the pod’s default");
+    expect(html).toContain('href="/intelligence"');
+  });
+
+  // Phase 2 (W5c #1847): what reaches THIS agent, from the pod's one read.
+  const reach = (over: Record<string, unknown> = {}) => ({
+    agent: {
+      id: h.id,
+      name: null,
+      personUserId: ME,
+      delivery: "turn",
+      agentType: null,
+    },
+    workspaceId: null,
+    personality: null,
+    skills: [
+      {
+        id: "s-1",
+        kind: "skill",
+        name: "Deploy runbook",
+        slug: "deploy",
+        from: { kind: "pod" },
+        fromPersonality: { slug: "developer", name: "Developer" },
+        reaches: "when-it-fits",
+      },
+      {
+        id: "s-3",
+        kind: "skill",
+        name: "Brand checklist",
+        slug: "brand",
+        from: { kind: "person", userId: ME },
+        fromPersonality: null,
+        reaches: "no",
+        notBecause: "agent-type",
+      },
+    ],
+    rules: [
+      {
+        id: "r-1",
+        kind: "rule",
+        name: "Never delete a client file",
+        slug: "never-delete",
+        from: { kind: "pod" },
+        fromPersonality: null,
+        reaches: "always",
+        strength: "must",
+      },
+      {
+        id: "r-2",
+        kind: "rule",
+        name: "Chase an unpaid invoice",
+        slug: "chase",
+        from: { kind: "pod" },
+        fromPersonality: null,
+        reaches: "always",
+        blockedBy: "skill-off",
+        factSkillId: "s-9",
+      },
+    ],
+    hiddenPersonal: 0,
+    unavailable: [],
+    ...over,
+  });
+
+  it("Knows lists what reaches it: where from, how, a rule's strength, each a door", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set("knowhow.agentReach", reach());
+    const html = renderToStaticMarkup(<AgentPage />);
+    const page = text(html);
+    expect(page).toContain("Deploy runbook");
+    expect(page).toContain("When it fits");
+    expect(page).toContain("Everywhere");
+    expect(html).toContain('href="/knowhow/personalities/developer"');
+    // The exception is marked, the default is not: Must, never Guidance;
+    // a rule that always reaches says nothing about it.
+    expect(page).toContain("Must");
+    expect(page).not.toContain("Guidance");
+    expect(page).not.toContain("Always");
+    expect(page).toContain("Not for this kind of agent");
+    expect(page).toContain("Only you");
+    expect(page).toContain("Its skill is off");
+    expect(html).toContain('href="/knowhow"');
+    expect(html).toContain('href="/rules"');
+  });
+
+  it("an agent that connects by itself is told once that no rule is pushed", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set(
+      "knowhow.agentReach",
+      reach({
+        agent: {
+          id: h.id,
+          name: null,
+          personUserId: ME,
+          delivery: "connects",
+          agentType: null,
+        },
+      })
+    );
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page.match(/no rule is pushed to it/g)?.length).toBe(1);
+  });
+
+  it("a part the pod could not read is said, never folded into none", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set(
+      "knowhow.agentReach",
+      reach({ skills: [], rules: [], unavailable: ["space-brief"] })
+    );
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).toContain("something may be missing");
+  });
+});
+
+// The role chip (lead decisions, 11 Dec 2026): ONE derivation, the pod's
+// `grantRoles.holders`, through Permissions' helpers (lane W3); never a match
+// made here.
+describe("Agents: each row's role is the pod's answer, as a door", () => {
+  const holders = (
+    roles: Array<{ roleId: string; match: "lineage" | "value"; ids: string[] }>,
+    scope: "pod" | "mine" = "pod"
+  ) => {
+    answer();
+    h.answers.set("grantRoles.list", []);
+    h.answers.set("grantRoles.holders", {
+      canManage: scope === "pod",
+      scope,
+      roles: roles.map((r) => ({
+        roleId: r.roleId,
+        stored: false,
+        match: r.match,
+        holders: r.ids.map((id) => ({ kind: "agent", id, name: null })),
+      })),
+    });
+    return renderToStaticMarkup(<AgentsPage />);
+  };
+
+  it("the same access as the AI preset says so, opening Standard's page", () => {
+    const html = holders([
+      { roleId: AI_READ_PROPOSE_ROLE_ID, match: "value", ids: [OTHER] },
+    ]);
+    expect(text(html)).toContain("Same access as Standard");
+    expect(html).toContain(
+      `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
+    );
+  });
+
+  it("an agent the pod says holds Full access reads it (empty limits are never unset)", () => {
+    const html = holders([
+      { roleId: "full-access", match: "value", ids: [OTHER] },
+    ]);
+    expect(text(html)).toContain("Same access as Full access");
+    expect(html).toContain('href="/permissions/roles/full-access"');
+  });
+
+  it("in no role: Custom; for a member's read, nothing; roles not read: nothing", () => {
+    expect(text(holders([]))).toContain("Custom");
+    expect(text(holders([], "mine"))).not.toContain("Custom");
+    answer();
+    const page = text(renderToStaticMarkup(<AgentsPage />));
+    expect(page).not.toMatch(/\bCustom\b|\bStandard\b/);
+  });
+});
+
+// Phase 2 (W5a #1848): personalities sit at the top of Knows, "Default ·
+// Change" then "Can also be"; a row shows its default only when it has one.
+describe("personalities: the agent's default and what it can also be", () => {
+  const P = (slug: string, name: string) => ({
+    id: `p-${slug}`,
+    slug,
+    name,
+    icon: null,
+    description: null,
+    archived: false,
+  });
+  const withPersonalities = () => {
+    answer();
+    h.answers.set("personalities.forAgent", {
+      agentUserId: h.id,
+      defaultSlug: "developer",
+      default: P("developer", "Developer"),
+      available: [P("reviewer", "Reviewer")],
+    });
+    h.answers.set("personalities.list", {
+      personalities: [
+        P("developer", "Developer"),
+        P("reviewer", "Reviewer"),
+        P("cto", "CTO"),
+      ],
+    });
+  };
+
+  it("Knows leads with its default and the ones it can also be, each a door to Know-how", () => {
+    withPersonalities();
+    h.tab = "knows";
+    const html = renderToStaticMarkup(<AgentPage />);
+    const page = text(html);
+    expect(page).toContain("Personality");
+    expect(page.indexOf("Default")).toBeLessThan(page.indexOf("Can also be"));
+    expect(html).toContain('href="/knowhow/personalities/developer"');
+    expect(html).toContain('href="/knowhow/personalities/reviewer"');
+    // Its person changes them: Change, Add (CTO is not held yet), remove.
+    expect(page).toContain("Change");
+    expect(page).toContain("Add");
+    expect(html).toContain('aria-label="Stop taking on Reviewer"');
+  });
+
+  it("anyone but its person reads them, with no control", () => {
+    withPersonalities();
+    h.answers.set("users.me", { id: "99999999-9999-4999-8999-999999999999" });
+    h.tab = "knows";
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toContain('href="/knowhow/personalities/developer"');
+    expect(html).not.toContain("Stop taking on Reviewer");
+    expect(text(html)).not.toMatch(/\bChange\b/);
+  });
+
+  it("a default no longer found is shown as it is, never as none", () => {
+    withPersonalities();
+    h.answers.set("personalities.forAgent", {
+      agentUserId: h.id,
+      defaultSlug: "crm-worker",
+      default: null,
+      available: [],
+    });
+    h.tab = "knows";
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).toContain("CRM worker (no longer found)");
+    expect(page).not.toContain("None");
+  });
+
+  it("a list row shows its default personality only when it has one", () => {
+    withPersonalities();
+    const rows = h.answers.get("agentUsers.list") as Array<
+      Record<string, unknown>
+    >;
+    rows[1] = { ...rows[1], agentRole: "cto" };
+    const html = renderToStaticMarkup(<AgentsPage />);
+    expect(html).toContain('href="/knowhow/personalities/cto"');
+    expect(html).not.toContain('href="/knowhow/personalities/reviewer"');
+  });
+});
+
+// The independent UX review of 11 Dec 2026 (round 3): one mark per agent and
+// per person, the Runs on face, Connect before Pause, and Knows' "from".
+describe("Agents, review round 3", () => {
+  it("the viewer's avatar reads their name's initials, 'You' is only the word beside it", () => {
+    answer();
+    const html = renderToStaticMarkup(<AgentsPage />);
+    expect(text(html)).toContain("You");
+    // "Ada Lovelace" → AL, never "YO" (the initials of the word "You").
+    expect(html).toMatch(/>AL</);
+    expect(html).not.toMatch(/>YO</);
+  });
+
+  it("each agent wears its one mark: the AI tile for Synap AI, initials for the rest, never a robot", () => {
+    answer();
+    const list = renderToStaticMarkup(<AgentsPage />);
+    expect(list).toContain('data-agent-mark="ai"');
+    // "Build worker" is no known service: its fixed initials.
+    expect(list).toMatch(/data-agent-mark="initials"[^>]*>BW</);
+    expect(list).not.toContain("lucide-bot");
+    const page = renderToStaticMarkup(<AgentPage />);
+    const head = page.slice(0, page.indexOf("</header>"));
+    expect(head).toContain('data-agent-mark="ai"');
+    expect(head).not.toContain("lucide-bot");
+  });
+
+  it("Runs on's face: no keys there, Disconnect in the ⋯ menu, never a red bar", () => {
+    answer();
+    h.id = OTHER;
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      const head = html.slice(0, html.indexOf("</header>"));
+      expect(head).toContain("data-agent-more");
+      const body = html.slice(html.indexOf("</header>"));
+      // Keys sit in Details (closed), never on the tab's face.
+      const face = body.slice(0, body.indexOf("data-agent-details"));
+      expect(text(face)).not.toMatch(/\bKeys\b|1 live/);
+      expect(text(body)).not.toMatch(/\bActions\b/);
+      expect(body).not.toMatch(/>\s*Disconnect\s*</);
+    } finally {
+      h.id = "11111111-1111-4111-8111-111111111111";
+    }
+  });
+
+  it("a Synap AI not connected yet offers Connect in its header, never Pause", () => {
+    answer();
+    h.answers.set("synapAi.status", {
+      connected: false,
+      paused: false,
+      keyId: KEY,
+      agentUserId: h.id,
+      grants: [],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    const head = text(html.slice(0, html.indexOf("</header>")));
+    expect(head).toMatch(/\bConnect\b/);
+    expect(head).not.toMatch(/\bPause\b/);
+  });
+
+  it("Knows names a space's own skill by its space, never Everywhere", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set("workspaces.list", [{ id: "w-sillage", name: "Sillage" }]);
+    h.answers.set("knowhow.agentReach", {
+      agent: {
+        id: h.id,
+        name: null,
+        personUserId: ME,
+        delivery: "turn",
+        agentType: null,
+      },
+      workspaceId: "w-sillage",
+      personality: null,
+      skills: [
+        {
+          id: "s-6",
+          kind: "skill",
+          name: "Client tone",
+          slug: "client-tone",
+          from: { kind: "space", workspaceId: "w-sillage" },
+          fromPersonality: null,
+          reaches: "always",
+        },
+      ],
+      rules: [],
+      hiddenPersonal: 0,
+      unavailable: [],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toMatch(/data-where="space"[\s\S]*?Sillage/);
+    expect(text(html)).not.toContain("Everywhere");
+  });
+
+  it("the default personality says when it is worn: in chat for a Synap AI, by a playbook step otherwise", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set("personalities.forAgent", {
+      agentUserId: h.id,
+      defaultSlug: null,
+      default: null,
+      available: [],
+    });
+    expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
+      "Used in chat unless a space or channel sets one"
+    );
+    h.id = OTHER;
+    try {
+      expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
+        "Used when a playbook step asks for it"
+      );
+    } finally {
+      h.id = "11111111-1111-4111-8111-111111111111";
+    }
   });
 });
