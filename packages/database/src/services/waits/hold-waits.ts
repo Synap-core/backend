@@ -352,7 +352,10 @@ async function bindOne(
 /** The hold Waits of these things, in any state, in one read (the subject index). */
 async function holdWaitsOf(
   tx: Db | Tx,
-  subjects: ReadonlyArray<{ subjectType: string; subjectId: string }>
+  subjects: ReadonlyArray<{
+    subjectType: TransitionSubjectType;
+    subjectId: string;
+  }>
 ): Promise<WaitRecord[]> {
   if (subjects.length === 0) return [];
   const types = [...new Set(subjects.map((s) => s.subjectType))];
