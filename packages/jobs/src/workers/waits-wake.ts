@@ -22,6 +22,13 @@ const logger = createLogger({ module: "waits-wake" });
 export const WAITS_QUEUE = "waits";
 
 /**
+ * The dedup window of a fact's sends (`singletonSeconds`): on this
+ * standard-policy queue a bare `singletonKey` dedups nothing (pg-boss 10.4.2,
+ * `src/plans.js` `job_i4`); see waits.ts.
+ */
+export const WAIT_FACT_DEDUP_SECONDS = 3600;
+
+/**
  * The fact keys of one recorded fact: Waits whose `until_ref` is one of
  * `refs` (in the one spelling, `waitUntilOf`), or, for a session that ended or
  * was answered, whose ref is an `answer:` on one of its slots.
@@ -69,7 +76,15 @@ export async function wakeWaits(
         eventId: source.eventId,
         cause: source.cause ?? null,
       } satisfies WaitsJobData,
-      singletonKey ? { singletonKey: `waits:fanout:${singletonKey}` } : {}
+      // A bare singletonKey dedups nothing on this standard-policy queue
+      // (pg-boss 10.4.2): the window is what makes it one job per fact
+      // ({@link WAIT_FACT_DEDUP_SECONDS}).
+      singletonKey
+        ? {
+            singletonKey: `waits:fanout:${singletonKey}`,
+            singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+          }
+        : {}
     );
   } catch (err) {
     logger.warn(

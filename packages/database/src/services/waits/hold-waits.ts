@@ -55,6 +55,11 @@ import {
 } from "@synap-core/types/waits";
 import type * as schema from "../../schema/index.js";
 import { waits } from "../../schema/waits.js";
+import { entities } from "../../schema/entities.js";
+import { entityFacets } from "../../schema/entity-facets.js";
+import { focusSessions } from "../../schema/focus-sessions.js";
+import { playbookRuns } from "../../schema/playbook-runs.js";
+import { projectTracks } from "../../schema/project-tracks.js";
 import { listHolds, type CurrentHold } from "../lifecycle/holds.js";
 import {
   cancelWait,
@@ -350,14 +355,85 @@ async function holdWaitsOf(
   subjects: ReadonlyArray<{ subjectType: string; subjectId: string }>
 ): Promise<WaitRecord[]> {
   if (subjects.length === 0) return [];
+  const types = [...new Set(subjects.map((s) => s.subjectType))];
   const ids = [...new Set(subjects.map((s) => s.subjectId))];
+  // Both columns of `idx_waits_subject` (type first), so a pause's read is an
+  // index read inside the person's transaction, never a scan.
   const rows = await (tx as Db)
     .select()
     .from(waits)
     .where(
-      and(inArray(waits.subjectId, ids), eq(waits.origin, HOLD_WAIT_ORIGIN))
+      and(
+        inArray(waits.subjectType, types),
+        inArray(waits.subjectId, ids),
+        eq(waits.origin, HOLD_WAIT_ORIGIN)
+      )
     );
-  return rows.map(waitRecordOf);
+  return rows
+    .map(waitRecordOf)
+    .filter((w) =>
+      subjects.some(
+        (s) => s.subjectType === w.subjectType && s.subjectId === w.subjectId
+      )
+    );
+}
+
+/**
+ * Lock the held thing's own row (`SELECT … FOR UPDATE`) in the caller's
+ * transaction: the row every status door writes, so nothing moves the thing,
+ * or re-holds it, until the caller commits. What the caller then reads of its
+ * hold is what stands. A proposal or a slot never pauses: nothing to lock.
+ */
+export async function lockHeldSubject(
+  tx: Db | Tx,
+  subject: {
+    subjectType: TransitionSubjectType;
+    subjectId: string;
+    facetId?: string | null;
+  }
+): Promise<void> {
+  const t = tx as Db;
+  switch (subject.subjectType) {
+    case "entity":
+      if (subject.facetId) {
+        await t
+          .select({ id: entityFacets.id })
+          .from(entityFacets)
+          .where(eq(entityFacets.id, subject.facetId))
+          .for("update");
+      } else {
+        await t
+          .select({ id: entities.id })
+          .from(entities)
+          .where(eq(entities.id, subject.subjectId))
+          .for("update");
+      }
+      return;
+    case "focus_session":
+      await t
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, subject.subjectId))
+        .for("update");
+      return;
+    case "track":
+      await t
+        .select({ id: projectTracks.id })
+        .from(projectTracks)
+        .where(eq(projectTracks.id, subject.subjectId))
+        .for("update");
+      return;
+    case "playbook_run":
+      await t
+        .select({ id: playbookRuns.id })
+        .from(playbookRuns)
+        .where(eq(playbookRuns.id, subject.subjectId))
+        .for("update");
+      return;
+    case "proposal":
+    case "slot":
+      return;
+  }
 }
 
 /**
@@ -407,13 +483,17 @@ export async function bindHoldWaits(
       ...(bound.waitId ? { waitId: bound.waitId } : {}),
       ...(bound.reviewWaitId ? { reviewWaitId: bound.reviewWaitId } : {}),
     };
-    for (const message of bound.invalid) {
+    if (bound.invalid.length > 0) {
+      // Counted, so the holds a Wait does not carry are visible before
+      // hold-resume is switched off (PR "Before hold-resume is switched off").
       logger.error(
         {
+          event: "hold_wait_invalid",
+          count: bound.invalid.length,
           subjectType: t.subjectType,
           subjectId: t.subjectId,
           transitionId: t.transitionId,
-          message,
+          messages: bound.invalid,
         },
         "hold: a Wait could not be stored — the pause stands, hold-resume resumes it"
       );
@@ -432,6 +512,8 @@ export interface HoldWaitBackfillCounts {
   /** Waits this run made, and Waits that already stood (any state). */
   created: number;
   alreadyBound: number;
+  /** Holds a door re-held, moved or bound since the list was read (left alone). */
+  movedMeanwhile: number;
   /** Waits that could not be stored (logged, each). */
   invalid: number;
 }
@@ -456,7 +538,9 @@ async function countWaitingHoldWaits(db: Db): Promise<number> {
  */
 export async function backfillHoldWaits(
   db: Db,
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** Test seam: runs between the list read and the first bind. */
+  opts: { afterList?: () => Promise<void> } = {}
 ): Promise<HoldWaitBackfillCounts> {
   const waitingBefore = await countWaitingHoldWaits(db);
   const live = await listHolds(db, { current: true }, now);
@@ -464,8 +548,25 @@ export async function backfillHoldWaits(
   let created = 0;
   let alreadyBound = 0;
   let invalid = 0;
+  await opts.afterList?.();
+  let moved = 0;
   for (const h of withUntil) {
     const bound = await db.transaction(async (tx) => {
+      // The list above is a snapshot: a pause door may have re-held or moved
+      // the thing since. Under the thing's own lock, the hold that stands now
+      // is read again; one that is not the listed one, or that a door already
+      // bound, is left alone (binding a stale hold would cancel the live
+      // hold's Waits).
+      await lockHeldSubject(tx, h);
+      const [standing] = await listHolds(tx, { subjects: [h] }, now);
+      if (
+        !standing ||
+        standing.transitionId !== h.transitionId ||
+        standing.hold.waitId ||
+        standing.hold.reviewWaitId
+      ) {
+        return "moved" as const;
+      }
       const known = await holdWaitsOf(tx, [h]);
       return bindOne(
         tx,
@@ -481,6 +582,10 @@ export async function backfillHoldWaits(
         now
       );
     });
+    if (bound === "moved") {
+      moved++;
+      continue;
+    }
     if (!bound) continue;
     created += bound.created;
     alreadyBound += bound.existed;
@@ -504,6 +609,7 @@ export async function backfillHoldWaits(
     waitingAfter: await countWaitingHoldWaits(db),
     created,
     alreadyBound,
+    movedMeanwhile: moved,
     invalid,
   };
   logger.info(counts, "hold backfill: live holds counted against their Waits");

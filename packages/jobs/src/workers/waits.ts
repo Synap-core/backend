@@ -7,8 +7,9 @@
  *      `wakeWaits`).
  *   2. The fan-out looks the waiting Waits up by their `until_ref` (the
  *      partial index `idx_waits_until_ref`) and sends ONE job per Wait
- *      (`singletonKey wait:<waitId>:<eventId>`: a redelivered fact is one
- *      evaluation).
+ *      (`singletonKey wait:<waitId>:<eventId>` with `singletonSeconds`, see
+ *      {@link WAIT_FACT_DEDUP_SECONDS}: a fact delivered twice within the
+ *      window is one job; the handler is idempotent beyond it).
  *   3. The job reads the Wait, judges it against the subject's CURRENT hold
  *      (a pause that ended or a hold replaced ends it `superseded` /
  *      `cancelled`, `holdStillWaits`), reads the one fact its `until` names
@@ -62,7 +63,11 @@ import {
   focusSessions,
   HOLD_WAIT_ORIGIN,
   holdStillWaits,
+  asc,
+  gt,
   inArray,
+  lockHeldSubject,
+  type SQL,
   lapseWait,
   lifecycleTransitionOutbox,
   listSubjectMoves,
@@ -89,6 +94,7 @@ import type { HoldEnded } from "@synap-core/types";
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
 import { readFactRows, resumeHeldThing } from "./hold-resume.js";
 import {
+  WAIT_FACT_DEDUP_SECONDS,
   WAITS_QUEUE,
   type WaitFactKeys,
   type WaitsJobData,
@@ -104,8 +110,27 @@ export const WAITS_TICK_CRON = "* * * * *";
 /** The safety net runs on the tick whose minute is this, modulo 10. */
 export const WAITS_SWEEP_MINUTE = 7;
 
-/** Bound on what one tick or one fan-out sends (logged when reached). */
-const TICK_LIMIT = 1000;
+/** Rows read per page (keyset on `id`). */
+const PAGE = 500;
+/** What one tick sends per kind (due, lapsing, swept); the rest is the next tick's. */
+const TICK_CAP = 2000;
+/** What one fact's fan-out sends at most (logged when reached). */
+const FANOUT_CAP = 20_000;
+
+/**
+ * DEDUP OF THE SENDS (pg-boss 10.4.2, read in its installed `src/plans.js`):
+ * on a STANDARD-policy queue, as `waits` is, a bare `singletonKey` is unique
+ * under no index (`job_i1`..`job_i3` are the short, singleton and stately
+ * policies only), so it dedups nothing. With `singletonSeconds` the job
+ * carries `singleton_on` (its time slot) and `job_i4` makes (name, slot, key)
+ * unique in every state but cancelled: one job per key per window, which is
+ * what each send below wants. The window is bounded by pg-boss's archive
+ * interval (7 days here, `boss.ts`). The handler is idempotent anyway (an
+ * ended Wait is left as it is), so a send across two windows costs one read.
+ */
+export { WAIT_FACT_DEDUP_SECONDS };
+/** The tick's sends: one per Wait per 10 minutes (a Wait left waiting is re-sent then). */
+export const WAIT_TICK_DEDUP_SECONDS = 600;
 
 export type WaitOutcome =
   | "fired"
@@ -119,9 +144,44 @@ export type WaitOutcome =
   | "left_to_hold_resume"
   | "effect_unavailable";
 
+/**
+ * The ids of the waiting Waits matching `where`, ordered by id, read page by
+ * page (keyset), from after `cursor`, up to `cap`. `next` = where to go on
+ * from (the cap was reached), or null (read to the end).
+ */
+async function waitingIds(
+  where: SQL | undefined,
+  cap: number,
+  cursor: string | null = null
+): Promise<{ ids: string[]; next: string | null }> {
+  const ids: string[] = [];
+  let after = cursor;
+  while (ids.length < cap) {
+    const rows = await db
+      .select({ id: waits.id })
+      .from(waits)
+      .where(
+        and(
+          eq(waits.state, "waiting"),
+          where,
+          after ? gt(waits.id, after) : undefined
+        )
+      )
+      .orderBy(asc(waits.id))
+      .limit(Math.min(PAGE, cap - ids.length));
+    ids.push(...rows.map((r) => r.id));
+    if (rows.length < PAGE || ids.length >= cap) {
+      const full = rows.length > 0 && ids.length >= cap;
+      return { ids, next: full ? ids[ids.length - 1]! : null };
+    }
+    after = rows[rows.length - 1]!.id;
+  }
+  return { ids, next: ids.length ? ids[ids.length - 1]! : null };
+}
+
 // ── Fan-out: a fact's keys → one job per waiting Wait ─────────────────────
 
-/** The waiting Waits on these keys (the until-ref index). */
+/** The waiting Waits on these keys (the until-ref index), every page. */
 async function waitsOn(keys: WaitFactKeys): Promise<string[]> {
   const refs = [...new Set(keys.refs ?? [])];
   const answer = keys.answerSessionId?.toLowerCase();
@@ -133,19 +193,19 @@ async function waitsOn(keys: WaitFactKeys): Promise<string[]> {
   const byAnswer = answer
     ? drizzleSql`${waits.untilRef} LIKE ${`answer:${answer}/%`}`
     : undefined;
-  const rows = await db
-    .select({ id: waits.id })
-    .from(waits)
-    .where(
-      and(
-        eq(waits.state, "waiting"),
-        byRef && byAnswer
-          ? drizzleSql`(${byRef} OR ${byAnswer})`
-          : (byRef ?? byAnswer)
-      )
-    )
-    .limit(TICK_LIMIT);
-  return rows.map((r) => r.id);
+  const { ids, next } = await waitingIds(
+    byRef && byAnswer
+      ? drizzleSql`(${byRef} OR ${byAnswer})`
+      : (byRef ?? byAnswer),
+    FANOUT_CAP
+  );
+  if (next) {
+    logger.warn(
+      { keys, cap: FANOUT_CAP },
+      "waits fan-out: reached its cap — the rest is the safety net's"
+    );
+  }
+  return ids;
 }
 
 async function sendEach(
@@ -153,76 +213,67 @@ async function sendEach(
   job: (id: string) => {
     data: Extract<WaitsJobData, { waitId: string }>;
     key: string;
+    seconds: number;
   }
 ): Promise<void> {
   const boss = getBoss();
   for (const id of ids) {
-    const { data, key } = job(id);
-    await boss.send(WAITS_QUEUE, data, { singletonKey: key });
+    const { data, key, seconds } = job(id);
+    await boss.send(WAITS_QUEUE, data, {
+      singletonKey: key,
+      singletonSeconds: seconds,
+    });
   }
 }
 
 // ── The minute tick ───────────────────────────────────────────────────────
 
-async function tick(now: Date): Promise<{ sent: number }> {
-  const [due, lapsing] = await Promise.all([
-    db
-      .select({ id: waits.id })
-      .from(waits)
-      .where(and(eq(waits.state, "waiting"), lte(waits.untilAt, now)))
-      .limit(TICK_LIMIT),
-    db
-      .select({ id: waits.id })
-      .from(waits)
-      .where(and(eq(waits.state, "waiting"), lte(waits.lapsesAt, now)))
-      .limit(TICK_LIMIT),
-  ]);
-  await sendEach(
-    due.map((r) => r.id),
-    (id) => ({
-      data: { waitId: id, eventId: null, why: "due" },
-      key: `wait:${id}:due`,
-    })
-  );
-  await sendEach(
-    lapsing.map((r) => r.id),
-    (id) => ({
-      data: { waitId: id, eventId: null, why: "lapse" },
-      key: `wait:${id}:lapse`,
-    })
-  );
-  let swept = 0;
-  if (now.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
-    // The safety net: every waiting Wait on a fact (a date one is the tick's).
-    const rows = await db
-      .select({ id: waits.id })
-      .from(waits)
-      .where(
-        and(eq(waits.state, "waiting"), drizzleSql`${waits.untilAt} IS NULL`)
-      )
-      .limit(TICK_LIMIT);
-    swept = rows.length;
-    await sendEach(
-      rows.map((r) => r.id),
-      (id) => ({
-        data: { waitId: id, eventId: null, why: "sweep" },
-        key: `wait:${id}:sweep`,
-      })
+/**
+ * Where each kind of the tick goes on from (keyset on `id`): a tick that
+ * reached its cap leaves the rest to the next, which starts after the last id
+ * sent, so a backlog larger than the cap is walked through, never the same
+ * first rows forever. Per process (the tick's job runs on one worker); a
+ * restart starts from the beginning again.
+ */
+const tickCursor: Record<"due" | "lapsing" | "swept", string | null> = {
+  due: null,
+  lapsing: null,
+  swept: null,
+};
+
+async function tickKind(
+  kind: keyof typeof tickCursor,
+  where: SQL,
+  why: "due" | "lapse" | "sweep"
+): Promise<number> {
+  const { ids, next } = await waitingIds(where, TICK_CAP, tickCursor[kind]);
+  tickCursor[kind] = next;
+  if (next) {
+    logger.warn(
+      { kind, cap: TICK_CAP, after: next },
+      "waits tick: reached its cap — the next tick goes on after the last one sent"
     );
   }
-  for (const [name, n] of [
-    ["due", due.length],
-    ["lapsing", lapsing.length],
-    ["swept", swept],
-  ] as const) {
-    if (n >= TICK_LIMIT) {
-      logger.warn(
-        { name, limit: TICK_LIMIT },
-        "waits tick: reached its bound — the rest is sent on the next tick"
-      );
-    }
+  await sendEach(ids, (id) => ({
+    data: { waitId: id, eventId: null, why },
+    key: `wait:${id}:${why}`,
+    seconds: WAIT_TICK_DEDUP_SECONDS,
+  }));
+  return ids.length;
+}
+
+async function tick(now: Date): Promise<{ sent: number }> {
+  let sent = await tickKind("due", lte(waits.untilAt, now), "due");
+  sent += await tickKind("lapsing", lte(waits.lapsesAt, now), "lapse");
+  if (now.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
+    // The safety net: every waiting Wait on a fact (a date one is the tick's).
+    sent += await tickKind(
+      "swept",
+      drizzleSql`${waits.untilAt} IS NULL`,
+      "sweep"
+    );
   }
-  return { sent: due.length + lapsing.length + swept };
+  return { sent };
 }
 
 // ── One Wait ──────────────────────────────────────────────────────────────
@@ -339,7 +390,7 @@ function endedOf(wait: WaitRecord, met: WaitMet): HoldEnded | undefined {
  * THE FIRE'S CAUSE: `by: "wait"`, one link deeper than the fact that met it,
  * in that fact's chain (a fact nothing caused starts one: link 1).
  */
-export function waitFireCause(
+function waitFireCause(
   wait: Pick<WaitRecord, "id">,
   eventId: string | null,
   source: TransitionCause | null | undefined
@@ -391,6 +442,11 @@ class EffectLost extends Error {
     super("the held thing moved first");
   }
 }
+class HoldChanged extends Error {
+  constructor(readonly stands: "same" | "replaced" | "gone") {
+    super(`the hold changed before the fire (${stands})`);
+  }
+}
 class WaitEndedMeanwhile extends Error {
   constructor(readonly state: string) {
     super(`the Wait already ended (${state})`);
@@ -409,7 +465,9 @@ export async function evaluateWait(
     cause?: TransitionCause | null;
     why: Extract<WaitsJobData, { waitId: string }>["why"];
   },
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** Test seam: runs just before the fire's transaction opens. */
+  hooks: { beforeFire?: () => Promise<void> } = {}
 ): Promise<WaitOutcome> {
   const [row] = await db
     .select()
@@ -519,11 +577,20 @@ export async function evaluateWait(
   const cause = waitFireCause(wait, source.eventId, source.cause);
   const settledEventId = settledEventIdOf(met, source.eventId);
 
+  await hooks.beforeFire?.();
   let afterCommit: (() => Promise<void>) | null = null;
   try {
     await db.transaction(async (tx) => {
-      // The effect's compare-and-set first (the subject's lock before the
-      // Wait's, the order every pause door takes), then the Wait's.
+      // The subject's own row first (the lock order every pause door takes,
+      // then the Wait's): under it, the hold that stands is read AGAIN. The
+      // resume's compare-and-set compares the STATUS only, so a thing resumed
+      // and paused again since the read above (on another hold, maybe an
+      // open-ended one) would otherwise be un-paused by this old Wait.
+      await lockHeldSubject(tx, current);
+      const standing = await currentHoldOf(tx, wait);
+      if (standing?.transitionId !== current.transitionId) {
+        throw new HoldChanged(holdStillWaits(standing, wait));
+      }
       const done = await resumeHeldThing(tx, current, resumeReason(wait, met), {
         cause,
         ended: endedOf(wait, met),
@@ -549,6 +616,30 @@ export async function evaluateWait(
     if (err instanceof WaitEndedMeanwhile) {
       return log("ended", { state: err.state });
     }
+    if (err instanceof HoldChanged) {
+      // `same` cannot come back (the transition changed): another hold of
+      // the same pause is a replaced one.
+      const r =
+        err.stands === "gone"
+          ? await supersedeWait(
+              db,
+              { id: wait.id, outcomeCode: "left_pause" },
+              now
+            )
+          : await cancelWait(
+              db,
+              { id: wait.id, outcomeCode: "hold_replaced" },
+              now
+            );
+      return log(
+        r.status !== "settled"
+          ? "ended"
+          : err.stands === "gone"
+            ? "superseded"
+            : "cancelled",
+        { holdChangedBeforeFire: true }
+      );
+    }
     throw err;
   }
   await (afterCommit as (() => Promise<void>) | null)?.();
@@ -573,6 +664,7 @@ export async function handleWaits(
     await sendEach(ids, (id) => ({
       data: { waitId: id, eventId, cause: data.cause ?? null, why: "event" },
       key: `wait:${id}:${occurrence}`,
+      seconds: WAIT_FACT_DEDUP_SECONDS,
     }));
     return { sent: ids.length };
   }
@@ -616,7 +708,12 @@ export const waitsReactor: Reactor = {
         eventId: transitionId,
         cause,
       } satisfies WaitsJobData,
-      transitionId ? { singletonKey: `waits:fanout:${transitionId}` } : {}
+      transitionId
+        ? {
+            singletonKey: `waits:fanout:${transitionId}`,
+            singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+          }
+        : {}
     );
     const waitId = (d.hold as { waitId?: unknown } | null | undefined)?.waitId;
     if (d.category === "paused" && typeof waitId === "string") {
@@ -628,7 +725,10 @@ export const waitsReactor: Reactor = {
           cause,
           why: "birth",
         } satisfies WaitsJobData,
-        { singletonKey: `wait:${waitId}:${transitionId ?? "birth"}` }
+        {
+          singletonKey: `wait:${waitId}:${transitionId ?? "birth"}`,
+          singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+        }
       );
     }
   },

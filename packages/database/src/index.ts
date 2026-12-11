@@ -598,22 +598,16 @@ export {
   type SettleWaitResult,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
-// A hold's condition is a Wait (Waits plan W2): bound by every pause door.
+// A hold's condition is a Wait (Waits plan W2): bound by every pause door
+// (in-package); what @synap/jobs' evaluator and backfill read.
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
-  HOLD_REVIEW_SIGNAL,
-  HOLD_STILL_WAITING_SIGNAL,
   HOLD_WAIT_ORIGIN,
   backfillHoldWaits,
-  bindHoldWaits,
   currentHoldOf,
   holdStillWaits,
-  holdWaitInputs,
-  holdWaitPart,
   isCheckGateHold,
-  type HoldWaitBackfillCounts,
-  type HoldWaitInputs,
-  type HoldWaitSubject,
+  lockHeldSubject,
 } from "./services/waits/hold-waits.js";
 export {
   oweSlotTransitions,

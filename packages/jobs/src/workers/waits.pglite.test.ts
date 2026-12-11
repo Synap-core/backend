@@ -85,6 +85,7 @@ import { handleHoldResume, registerHoldResumeFollowUp } from "./hold-resume.js";
 import {
   WAITS_QUEUE,
   WAITS_SWEEP_MINUTE,
+  evaluateWait,
   handleWaits,
   waitsReactor,
   type WaitsJobData,
@@ -917,5 +918,149 @@ describe("the backfill", () => {
     await deliver(transitions[0]!);
     expect(await drain()).toEqual(["fired"]);
     expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("a pause that lands between the backfill's list read and its bind keeps its Waits (the bind re-reads the hold under the thing's lock)", async () => {
+    const a = await session();
+    const b = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${a}` });
+    // As a pod before this release: the first hold has no Waits.
+    await q(`delete from waits where subject_id = $1`, [waiter]);
+    await q(
+      `update lifecycle_transition_outbox
+          set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId')
+        where transition->>'subjectId' = $1`,
+      [waiter]
+    );
+    let live: string | undefined;
+    const counts = await backfillHoldWaits(db, new Date(), {
+      // A door re-holds the thing on another fact after the list was read.
+      afterList: async () => {
+        await setSessionStatus(db, {
+          sessionId: waiter,
+          from: "paused",
+          to: "stale",
+          actor: AGENT,
+          hold: { on: "thing", until: { moves: `focus_session:${b}` } },
+        });
+        live = (await resumeWaitOf(waiter))!.id;
+      },
+    });
+    expect(counts.movedMeanwhile).toBeGreaterThanOrEqual(1);
+    // The live hold's Wait stands; the stale listed hold got none.
+    expect(await resumeWaitOf(waiter)).toMatchObject({
+      id: live,
+      state: "waiting",
+      until_ref: `focus_session:${b}`,
+    });
+    expect(
+      (await waitsOf(waiter)).filter(
+        (w) => w.until_ref === `focus_session:${a}`
+      )
+    ).toEqual([]);
+  });
+});
+
+describe("the fire re-reads the hold under the thing's lock (ABA)", () => {
+  it("an old Wait never un-pauses a thing that was resumed and paused again, open-ended, before it fired", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    const wait = await resumeWaitOf(waiter);
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    const outcome = await evaluateWait(
+      {
+        waitId: wait!.id,
+        eventId: transitions[0]!.transitionId,
+        cause: null,
+        why: "event",
+      },
+      new Date(),
+      {
+        // Between the evaluator's first read and its fire: the person
+        // resumes the thing, then pauses it again with no `until`.
+        beforeFire: async () => {
+          await setSessionStatus(db, {
+            sessionId: waiter,
+            from: "paused",
+            to: "active",
+            actor: HUMAN,
+          });
+          await setSessionStatus(db, {
+            sessionId: waiter,
+            from: "active",
+            to: "paused",
+            actor: HUMAN,
+          });
+        },
+      }
+    );
+    expect(outcome).toBe("cancelled");
+    // The open-ended pause stands; the old Wait moved nothing.
+    expect(await statusOf(waiter)).toBe("paused");
+    expect((await movesOf(waiter)).at(-1)).toMatchObject({
+      from: "active",
+      to: "paused",
+      actorKind: "human",
+    });
+    expect(await resumeWaitOf(waiter)).toMatchObject({
+      id: wait!.id,
+      state: "cancelled",
+      outcome_code: "hold_replaced",
+    });
+  });
+});
+
+describe("the minute tick reads by pages and goes on where it stopped", () => {
+  it("past its cap, the next tick sends the rest (keyset on id), then starts over; every send carries a dedup window", async () => {
+    // 2,005 due Waits (raw rows: the tick only reads and sends).
+    await q(
+      `insert into waits (user_id, subject_type, subject_id, until_ref, until_at, "then", origin)
+       select 'u-bulk', 'focus_session', 'bulk-' || g, 'date:2026-01-01T00:00:00.000Z',
+              '2026-01-01T00:00:00Z', '{"kind":"resume"}'::jsonb, 'bulk'
+         from generate_series(1, 2005) g`
+    );
+    const now = offSweep(new Date());
+    const dueSends = () =>
+      h.sent.filter(
+        (x) =>
+          x.queue === WAITS_QUEUE && (x.data as { why?: string }).why === "due"
+      );
+    try {
+      h.sent = [];
+      await handleWaits({}, now);
+      const first = dueSends();
+      expect(first).toHaveLength(2000);
+      expect(first[0]!.options).toMatchObject({
+        singletonKey: expect.stringMatching(/^wait:.+:due$/),
+        singletonSeconds: expect.any(Number),
+      });
+      h.sent = [];
+      await handleWaits({}, now);
+      const second = dueSends();
+      // The rest, none of the first page again.
+      expect(second.length).toBeGreaterThanOrEqual(5);
+      const firstIds = new Set(
+        first.map((x) => (x.data as { waitId: string }).waitId)
+      );
+      expect(
+        second.filter((x) =>
+          firstIds.has((x.data as { waitId: string }).waitId)
+        )
+      ).toEqual([]);
+      h.sent = [];
+      await handleWaits({}, now);
+      // Read to the end: it starts over from the first id.
+      expect(dueSends().length).toBeGreaterThan(0);
+    } finally {
+      await q(`delete from waits where origin = 'bulk'`);
+      h.sent = [];
+    }
   });
 });
