@@ -284,8 +284,8 @@ export const en = {
   "playbook.noSubject": "None: it collects on its schedule",
   "playbook.start.run": "{when}: runs on its own",
   "playbook.start.propose": "{when}: asks you before each run",
-  "playbook.start.appointment": "{when}: opens a session for you",
-  "playbook.start.handedTo": "{when}: runs on its own, handed to an agent",
+  "playbook.start.appointment": "{when}: opens a job for you",
+  "playbook.start.handedTo": "{when}: runs on its own, handed to the AI",
   "playbook.start.invalid":
     "{when}: not a valid start, the step will not apply",
   "playbook.steps": "{n, plural, one {# step} other {# steps}}",
@@ -544,8 +544,8 @@ export const fr: Catalog<typeof en> = {
   "playbook.noSubject": "Aucun\u00a0: il collecte selon son calendrier",
   "playbook.start.run": "{when}\u00a0: s’exécute seul",
   "playbook.start.propose": "{when}\u00a0: vous demande avant chaque exécution",
-  "playbook.start.appointment": "{when}\u00a0: ouvre une session pour vous",
-  "playbook.start.handedTo": "{when}\u00a0: s’exécute seul, confié à un agent",
+  "playbook.start.appointment": "{when}\u00a0: ouvre une tâche pour vous",
+  "playbook.start.handedTo": "{when}\u00a0: s’exécute seul, confié à l’IA",
   "playbook.start.invalid":
     "{when}\u00a0: démarrage invalide, l’étape ne s’appliquera pas",
   "playbook.steps": "{n, plural, one {# étape} other {# étapes}}",
