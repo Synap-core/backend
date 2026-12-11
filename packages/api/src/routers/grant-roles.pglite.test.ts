@@ -192,14 +192,29 @@ describe("grantRoles — the pod's roles", () => {
     ]);
   });
 
-  it("every member sees the pod's roles; only a pod admin changes them", async () => {
-    const seen = await roles(BOB).list();
-    expect(seen.map((r) => r.name)).toEqual([
+  it("every member sees the pod's roles", async () => {
+    expect((await roles(BOB).list()).map((r) => r.name)).toEqual([
       "Forever reader",
       "No lifetime",
       "Portfolio site",
     ]);
-    const [first] = seen;
+  });
+
+  it("only a pod admin creates, changes or archives one", async () => {
+    // Read straight from the table: this test must not lean on `list`.
+    const snapshot = async () =>
+      (
+        await h.client!.query<{
+          id: string;
+          name: string;
+          permissions: string[];
+          archived_at: unknown;
+        }>(
+          `select id, name, permissions, archived_at from grant_roles order by id`
+        )
+      ).rows;
+    const before = await snapshot();
+    const first = before[0]!;
     await expect(
       roles(BOB).create({ name: "mine", grant: { permissions: ["*"] } })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -213,7 +228,7 @@ describe("grantRoles — the pod's roles", () => {
     await expect(roles(BOB).archive({ id: first.id })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
-    expect(await roles(BOB).list()).toEqual(seen);
+    expect(await snapshot()).toEqual(before);
   });
 
   it("an agent key reads the roles but writes none, even an admin's agent", async () => {
@@ -362,6 +377,7 @@ describe("grantRoles.holders — who holds each role", () => {
   let cardRoleId: string;
   let bobPresetKey: string;
   let aliceKey: string;
+  let aliceCardKey: string;
 
   beforeAll(async () => {
     cardRoleId = (await roles(ALICE).list()).find(
@@ -381,6 +397,14 @@ describe("grantRoles.holders — who holds each role", () => {
         keyName: "alice site",
         scope: ["hub-protocol.read"],
         grant: { permissions: ["view.read", "document.read", "entity.*.read"] },
+      })
+    ).id;
+    // Alice's own key made from "Card site".
+    aliceCardKey = (
+      await keys(ALICE).create({
+        keyName: "alice card",
+        scope: ["hub-protocol.read"],
+        grant: { permissions: ["entity.person.read"], roleId: cardRoleId },
       })
     ).id;
     // Bob's agent holds "Card site" through its own key (two keys, one holder).
@@ -457,11 +481,15 @@ describe("grantRoles.holders — who holds each role", () => {
   it("a pod admin sees the pod; a member sees only holders acting for them", async () => {
     const admin = await roles(ALICE).holders();
     expect(admin).toMatchObject({ canManage: true, scope: "pod" });
+    expect(
+      holdersOf(admin, cardRoleId).holders.some((x) => x.id === aliceCardKey)
+    ).toBe(true);
     const member = await roles(BOB).holders();
     expect(member).toMatchObject({ canManage: false, scope: "mine" });
-    expect(
-      holdersOf(member, "read-only-site").holders.map((x) => x.id)
-    ).toEqual([bobPresetKey]);
+    // Alice's key holds the role, but Bob does not see it.
+    const bobsCard = holdersOf(member, cardRoleId).holders;
+    expect(bobsCard.length).toBeGreaterThan(0);
+    expect(bobsCard.some((x) => x.id === aliceCardKey)).toBe(false);
     expect(
       member.roles.flatMap((r) => r.holders).every((x) => x.onBehalfOf === BOB)
     ).toBe(true);
