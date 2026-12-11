@@ -313,6 +313,7 @@ describe("the update plan of an agent template", () => {
       toolGroups: "same",
       // 0496: declared by neither version, compared all the same.
       mcp: "same",
+      home: "same",
       accepts: "same",
       run: "same",
       requires: "same",
