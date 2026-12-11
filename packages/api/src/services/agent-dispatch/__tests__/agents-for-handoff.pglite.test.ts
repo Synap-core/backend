@@ -773,7 +773,7 @@ describe("readAgentWakes — the roster's rows for a few agents, on its floor", 
       }
     } finally {
       await q(`delete from workspace_members where user_id = $1`, [outsider]);
-      await q(`delete from users where id = any($1::uuid[])`, [
+      await q(`delete from users where id = any($1::text[])`, [
         [outsider, foreign],
       ]);
     }
