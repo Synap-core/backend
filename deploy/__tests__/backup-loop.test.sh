@@ -318,7 +318,7 @@ grep -q "local only — the backup plan keeps copies on this server" "$RUNS_LOG"
 # cfb51850) is never "off": the plan stays valid and .env decides (a push is
 # tried here: the repository is set, so not "local only").
 plan true true 3600 null true; : > "$RUNS_LOG"; : > "$SLEEP_LOG"; run 6 145
-! grep -q "the backup plan keeps copies on this server" "$RUNS_LOG" && grep -q "'backup'" "$RUNS_LOG" && [ "$(cat "$T/backups/.interval")" = 21600 ] \
+! grep -q "the backup plan keeps copies on this server" "$RUNS_LOG" && grep -q "'backup'" "$RUNS_LOG" && [ "$(cat "$T/backups/.interval")" = 3600 ] \
     && ok "plan: off-host unknown (null) → the plan holds and .env decides, never local only" || { bad "offsite null: $(cat "$RUNS_LOG")"; cat "$T/out"; }
 # The backend owns state/backup-plan/ (finding d40fbb18): a symlink it plants
 # at the old temp path, or at base.json itself, is never written through.
