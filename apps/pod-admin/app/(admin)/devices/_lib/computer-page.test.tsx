@@ -890,7 +890,9 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
     minimum: "1.13.0",
     lastJob,
   });
-  const render = (over: Record<string, unknown>) => {
+  // The viewer is its person (Ada, u-1) unless a test says otherwise.
+  const render = (over: Record<string, unknown>, me = "u-1") => {
+    h.answers.set("users.me", { id: me });
     h.answers.set("machines.adminList", [
       computer({
         wakesAgents: true,
@@ -900,8 +902,12 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
         ...over,
       }),
     ]);
-    const html = renderToStaticMarkup(<ComputerPage />);
-    return { html, page: text(html) };
+    try {
+      const html = renderToStaticMarkup(<ComputerPage />);
+      return { html, page: text(html) };
+    } finally {
+      h.answers.delete("users.me");
+    }
   };
   // HeroUI's filled button is the one whose colour fills it.
   const filled = (html: string) =>
@@ -918,6 +924,17 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
     // The anchor a cli_outdated fix lands on, and it leads the page.
     expect(html).toMatch(/data-update-leads=""[^>]*>\s*<div id="update"/);
     expect(page).not.toContain("synap update");
+    // Its agents card agrees: too old, never "Ready" (the wake rule's order).
+    expect(html).toContain('data-setup="outdated"');
+    expect(page).toContain("Synap out of date");
+  });
+
+  it("a pod admin on another person's computer: the state and the command, never Update now", () => {
+    const { html, page } = render({ cliUpdate: update("needed") }, "u-admin");
+    expect(page).toContain("Update needed (has 1.12.0, needs 1.13.0)");
+    expect(page).toContain("Only Ada can update it from this page");
+    expect(filled(html)).toEqual([]);
+    expect(html).toContain(">synap update</code>");
   });
 
   it("installs off: no button, the command to run on it, and how to update it from here", () => {
@@ -975,9 +992,15 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
 // folders owed a screen; a switch drawn off for a computer set to update
 // itself; folders set and not shown.
 describe("/devices/[id] — Updates and Trusted folders, in its settings", () => {
-  const render = (over: Record<string, unknown>) => {
+  // The viewer is its person (Ada, u-1) unless a test says otherwise.
+  const render = (over: Record<string, unknown>, me = "u-1") => {
+    h.answers.set("users.me", { id: me });
     h.answers.set("machines.adminList", [computer(over)]);
-    return onTab("settings");
+    try {
+      return onTab("settings");
+    } finally {
+      h.answers.delete("users.me");
+    }
   };
 
   it("Update automatically: the switch is its state, through machines.setAutoUpdate", () => {
@@ -1001,5 +1024,23 @@ describe("/devices/[id] — Updates and Trusted folders, in its settings", () =>
     expect(set).toContain(">/srv/work</li>");
     expect(text(set)).toContain("and these folders too");
     expect(h.mutations).toContain("machines.setTrustedFolders");
+  });
+
+  it("a pod admin on another person's computer reads both, with no switch and no Change door", () => {
+    const trustedCard = (html: string) =>
+      text(
+        html.slice(
+          html.indexOf("Trusted folders"),
+          html.indexOf("Whose computer it is")
+        )
+      );
+    const over = { autoUpdate: true, trustedFolders: ["~/code"] };
+    expect(trustedCard(render(over))).toContain("Change");
+    const html = render(over, "u-admin");
+    const page = text(html);
+    expect(page).toContain("installs it and restarts by itself");
+    expect(page).not.toContain("Update Synap on Build box automatically");
+    expect(html).toContain(">~/code</li>");
+    expect(trustedCard(html)).not.toContain("Change");
   });
 });

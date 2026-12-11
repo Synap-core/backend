@@ -19,16 +19,17 @@
  * One focus (rule surfaces "One focus per screen"): the Overview is its
  * agents (and "Add agent" on the person's own computer, `machines.addAgent`:
  * the added agent waits for its computer, a refusal stays on the card), its
- * Synap when it is too old for the pod ("Update now", `machines.updateCli`,
- * plan d8d386c6 §2: drawn only while an update is owed, leading the page),
- * the added agent waits for its computer, a refusal stays on the card),
- * setting it up to start them ("Set up this computer", one guided step that
- * leads until it ends on the ready mark), and its keys; the header's one primary
- * is the next move its state names (`computerNextMove`: Reconnect, Set it
- * up, or none). Configuration (rename, key lifetime, scripts, installs,
- * whose it is, what its agents may do) is one step away: the ⋯ menu and the
- * Settings tab. A switch's state is its mark; a refused change stays on its
- * card (`WriteRefusal`), never a toast that folds.
+ * Synap when it is too old for the pod (drawn only while an update is owed,
+ * leading the page; "Update now", `machines.updateCli`, plan d8d386c6 §2,
+ * only on the person's own computer), setting it up to start them ("Set up
+ * this computer", one guided step that leads until it ends on the ready
+ * mark), and its keys; the header's one primary is the next move its state
+ * names (`computerNextMove`: Reconnect, Set it up, or none). Configuration
+ * (rename, key lifetime, scripts, installs, whose it is, what its agents may
+ * do, and, on the person's own computer, its updates and trusted folders)
+ * is one step away: the ⋯ menu and the Settings tab. A switch's state is
+ * its mark; a refused change stays on its card (`WriteRefusal`), never a
+ * toast that folds.
  */
 
 import {
@@ -398,7 +399,11 @@ export function ComputerObject({
   );
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
-  const update = revoked ? null : cliUpdateCard(c);
+  const update = revoked ? null : cliUpdateCard(c, viewerId);
+  // Its updates and trusted folders are its own person's acts only, a pod
+  // admin included (`machines.setAutoUpdate`, `setTrustedFolders`): anyone
+  // else reads them, with no control.
+  const isOwn = owner === "you";
 
   const danger: DangerAction[] = revoked
     ? []
@@ -864,33 +869,44 @@ export function ComputerObject({
                     </SwitchCard>
                   </FixAnchor>
                 )}
-                {!revoked && (
-                  <SwitchCard
-                    title={tc("autoUpdate.title")}
-                    switchLabel={tc("autoUpdate.switch", { computer: c.name })}
-                    on={c.autoUpdate === true}
-                    mutation={autoUpdate}
-                    onChange={(enabled) =>
-                      autoUpdate.mutate({ machineId: c.id, enabled })
-                    }
-                  >
-                    <p className="text-[12.5px] text-foreground/75">
-                      {autoUpdateLine(c)}
-                    </p>
-                  </SwitchCard>
-                )}
+                {!revoked &&
+                  (isOwn ? (
+                    <SwitchCard
+                      title={tc("autoUpdate.title")}
+                      switchLabel={tc("autoUpdate.switch", {
+                        computer: c.name,
+                      })}
+                      on={c.autoUpdate === true}
+                      mutation={autoUpdate}
+                      onChange={(enabled) =>
+                        autoUpdate.mutate({ machineId: c.id, enabled })
+                      }
+                    >
+                      <p className="text-[12.5px] text-foreground/75">
+                        {autoUpdateLine(c)}
+                      </p>
+                    </SwitchCard>
+                  ) : (
+                    <SectionCard title={tc("autoUpdate.title")}>
+                      <p className="text-[12.5px] text-foreground/75">
+                        {autoUpdateLine(c)}
+                      </p>
+                    </SectionCard>
+                  ))}
                 {!revoked && (
                   <SectionCard
                     title={tc("trusted.title")}
                     actions={
-                      <Button
-                        size="sm"
-                        radius="md"
-                        variant="flat"
-                        onPress={() => setDialog("trusted")}
-                      >
-                        {tc("trusted.change")}
-                      </Button>
+                      isOwn ? (
+                        <Button
+                          size="sm"
+                          radius="md"
+                          variant="flat"
+                          onPress={() => setDialog("trusted")}
+                        >
+                          {tc("trusted.change")}
+                        </Button>
+                      ) : undefined
                     }
                   >
                     <div className="flex flex-col gap-2">
@@ -1026,6 +1042,7 @@ export function ComputerObject({
 const START_MARK_PILL: Record<StartAgentsMark, StatusKind> = {
   ready: "healthy",
   off: "unknown",
+  outdated: "stale",
   not_running: "stale",
   not_set_up: "stale",
 };
@@ -1078,7 +1095,10 @@ function SetupCard({
       }
     >
       {card.step === null ? (
-        <div className="flex flex-col gap-2" data-setup="ready">
+        <div
+          className="flex flex-col gap-2"
+          data-setup={card.mark === "outdated" ? "outdated" : "ready"}
+        >
           {toggle}
           <p className="text-[12.5px] text-foreground/75">{card.line}</p>
           <ChangeAnswer mutation={mutation} />

@@ -192,6 +192,8 @@ export interface MachineView {
     lastJob: {
       status: HostJobStatus;
       queuedAt: Date;
+      /** When its runner took it; null = nobody has yet. */
+      leasedAt: Date | null;
       finishedAt: Date | null;
       error: string | null;
     } | null;
@@ -548,54 +550,59 @@ async function loadMachineViews(
     ])
   );
 
-  // Each computer's newest "Update now" (`cli_update`): one read, bounded by
-  // these computers.
-  const updates = await db
-    .selectDistinctOn([hostJobs.machineUserId], {
-      machineUserId: hostJobs.machineUserId,
-      status: hostJobs.status,
-      queuedAt: hostJobs.queuedAt,
-      finishedAt: hostJobs.finishedAt,
-      error: hostJobs.error,
-    })
-    .from(hostJobs)
-    .where(
-      and(
-        inArray(hostJobs.machineUserId, machineIds),
-        eq(hostJobs.kind, "cli_update")
+  // Each computer's newest "Update now" (`cli_update`), bounded by these
+  // computers, and the keys of the computers and what they host: two
+  // independent reads, run together.
+  const principalIds = [...machineIds, ...hostedIds];
+  const [updates, keys] = await Promise.all([
+    db
+      .selectDistinctOn([hostJobs.machineUserId], {
+        machineUserId: hostJobs.machineUserId,
+        status: hostJobs.status,
+        queuedAt: hostJobs.queuedAt,
+        leasedAt: hostJobs.leasedAt,
+        finishedAt: hostJobs.finishedAt,
+        error: hostJobs.error,
+      })
+      .from(hostJobs)
+      .where(
+        and(
+          inArray(hostJobs.machineUserId, machineIds),
+          eq(hostJobs.kind, "cli_update")
+        )
       )
-    )
-    .orderBy(hostJobs.machineUserId, desc(hostJobs.queuedAt));
+      .orderBy(hostJobs.machineUserId, desc(hostJobs.queuedAt)),
+    db
+      .select({
+        id: apiKeys.id,
+        userId: apiKeys.userId,
+        isActive: apiKeys.isActive,
+        expiresAt: apiKeys.expiresAt,
+        revokedAt: apiKeys.revokedAt,
+        lastUsedAt: apiKeys.lastUsedAt,
+        workerServedAt: apiKeys.workerServedAt,
+        workerServedVersion: apiKeys.workerServedVersion,
+        createdAt: apiKeys.createdAt,
+        scope: apiKeys.scope,
+      })
+      .from(apiKeys)
+      .where(inArray(apiKeys.userId, principalIds)),
+  ]);
   const lastUpdateOf = new Map(
     updates.map((r) => [
       r.machineUserId,
       {
         status: r.status,
         queuedAt: r.queuedAt,
+        leasedAt: r.leasedAt,
         finishedAt: r.finishedAt,
         error: r.error,
       },
     ])
   );
   const minimum = cliMinimumVersion();
-
-  const principalIds = [...machineIds, ...hostedIds];
-  const keys: KeyRow[] = await db
-    .select({
-      id: apiKeys.id,
-      userId: apiKeys.userId,
-      isActive: apiKeys.isActive,
-      expiresAt: apiKeys.expiresAt,
-      revokedAt: apiKeys.revokedAt,
-      lastUsedAt: apiKeys.lastUsedAt,
-      workerServedAt: apiKeys.workerServedAt,
-      workerServedVersion: apiKeys.workerServedVersion,
-      createdAt: apiKeys.createdAt,
-      scope: apiKeys.scope,
-    })
-    .from(apiKeys)
-    .where(inArray(apiKeys.userId, principalIds));
-  const keysOf = (userId: string) => keys.filter((k) => k.userId === userId);
+  const keysOf = (userId: string): KeyRow[] =>
+    keys.filter((k) => k.userId === userId);
 
   const now = Date.now();
   const liveKeyIds = machines
@@ -637,6 +644,9 @@ async function loadMachineViews(
         minimum
       );
       const lastUpdate = lastUpdateOf.get(m.id) ?? null;
+      // A version the waker did not say, or one that is not a version, is
+      // neither outdated nor owed an update: the poll's door lets it work
+      // (`cliOutdatedRefusal`), so the roster never says otherwise.
       const updateState = waker
         ? cliUpdateStateOf({
             version: waker.version,

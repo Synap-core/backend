@@ -92,6 +92,9 @@ export const en = {
   "start.mark.off": "Off",
   "start.mark.notRunning": "Not running",
   "start.mark.notSetUp": "Not set up",
+  "start.mark.outdated": "Synap out of date",
+  "start.outdated":
+    "{computer} can’t start its agents until Synap on it is updated: see “Synap on this computer” above.",
   "start.ready": "{computer} starts its agents when work is handed to them.",
   "start.notRunning":
     "{computer} can’t start agents right now. Check it on {computer}:",
@@ -184,7 +187,9 @@ export const en = {
   "update.needed":
     "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated.",
   "update.neededAuto":
-    "{computer} runs a Synap too old for this pod. It updates itself the next time it asks for work, or update it now.",
+    "{computer} runs a Synap too old for this pod. It updates itself once nothing is running on it, or update it now.",
+  "update.neededOther":
+    "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated. Only {who, select, named {{owner}} other {its owner}} can update it from this page; on {computer}, run:",
   "update.neededByHand":
     "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated. Run this on it:",
   "update.neededInstallsOff":
@@ -212,9 +217,10 @@ export const en = {
   "trusted.modal.intro":
     "Code in a trusted folder’s settings runs with your sign-in when an agent works there. Trust only folders whose content you wrote or checked.",
   "trusted.modal.label": "Also trust these folders, one per line",
-  "trusted.modal.hint": "A full path, starting with / or ~/",
+  "trusted.modal.hint":
+    "A full path, starting with / or ~/, never the whole disk or a home folder itself",
   "trusted.modal.invalid":
-    "{n, plural, one {This line is not a full path: {lines}} other {These lines are not full paths: {lines}}}",
+    "{n, plural, one {This line is not a folder that can be trusted: {lines}} other {These lines are not folders that can be trusted: {lines}}}",
   "trusted.modal.tooMany": "At most {max} folders.",
   "trusted.modal.save": "Save",
   "trusted.saved": "Trusted folders saved",
@@ -337,6 +343,9 @@ export const fr: Catalog<typeof en> = {
   "start.mark.off": "Désactivé",
   "start.mark.notRunning": "Ne tourne pas",
   "start.mark.notSetUp": "Pas configuré",
+  "start.mark.outdated": "Synap n’est plus à jour",
+  "start.outdated":
+    "{computer} ne peut pas démarrer ses agents avant la mise à jour de Synap : voir « Synap sur cet ordinateur » plus haut.",
   "start.ready":
     "{computer} démarre ses agents quand du travail leur est confié.",
   "start.notRunning":
@@ -433,7 +442,9 @@ export const fr: Catalog<typeof en> = {
   "update.needed":
     "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour.",
   "update.neededAuto":
-    "{computer} utilise une version de Synap trop ancienne pour ce pod. Il se met à jour la prochaine fois qu’il demande du travail, ou mettez-le à jour maintenant.",
+    "{computer} utilise une version de Synap trop ancienne pour ce pod. Il se met à jour dès que plus rien ne tourne dessus, ou mettez-le à jour maintenant.",
+  "update.neededOther":
+    "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour. Seul {who, select, named {{owner}} other {son propriétaire}} peut le mettre à jour depuis cette page ; sur {computer}, exécutez :",
   "update.neededByHand":
     "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour. Exécutez ceci dessus :",
   "update.neededInstallsOff":
@@ -461,9 +472,10 @@ export const fr: Catalog<typeof en> = {
   "trusted.modal.intro":
     "Le code des réglages d’un dossier de confiance s’exécute avec votre connexion quand un agent y travaille. Ne faites confiance qu’aux dossiers dont vous avez écrit ou vérifié le contenu.",
   "trusted.modal.label": "Faire aussi confiance à ces dossiers, un par ligne",
-  "trusted.modal.hint": "Un chemin complet, qui commence par / ou ~/",
+  "trusted.modal.hint":
+    "Un chemin complet, qui commence par / ou ~/, jamais le disque entier ni un dossier personnel lui-même",
   "trusted.modal.invalid":
-    "{n, plural, one {Cette ligne n’est pas un chemin complet : {lines}} other {Ces lignes ne sont pas des chemins complets : {lines}}}",
+    "{n, plural, one {Cette ligne n’est pas un dossier qui peut recevoir la confiance : {lines}} other {Ces lignes ne sont pas des dossiers qui peuvent recevoir la confiance : {lines}}}",
   "trusted.modal.tooMany": "{max} dossiers au plus.",
   "trusted.modal.save": "Enregistrer",
   "trusted.saved": "Dossiers de confiance enregistrés",

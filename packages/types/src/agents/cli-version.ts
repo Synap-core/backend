@@ -4,10 +4,10 @@
  * d8d386c6 §2, decision proposal 46730960).
  *
  * ONE minimum, {@link CLI_MIN_VERSION}, bumped by the backend change that
- * starts depending on a CLI behaviour, never above a published CLI (a
- * tripwire pins it to the `synap-cli` sibling pin). A pod may only RAISE it
- * for an emergency (`SYNAP_MIN_CLI_VERSION`, read by the pod's
- * `cliMinimumVersion`).
+ * starts depending on a CLI behaviour, never above a released CLI (a
+ * tripwire holds it at or below npm's `latest` `@synap-core/cli`). A pod
+ * may only RAISE it for an emergency (`SYNAP_MIN_CLI_VERSION`, read by the
+ * pod's `cliMinimumVersion`).
  *
  * Three readers, one rule: the wake rule (`cli_outdated` in
  * `AGENT_WAKE_REFUSALS`), the computer's poll and the run claim (HTTP 426
@@ -18,10 +18,10 @@
  */
 
 /**
- * The oldest CLI that may start work. "1.13.0" = the newest stable published
- * today (the pinned `synap-cli` package.json): the bump to the first stable
- * with the run claim (1.13.1) lands with that release's pin bump, never
- * before (a `next` build, 1.13.1-next.*, sorts below 1.13.1).
+ * The oldest CLI that may start work. "1.13.0" = the newest stable released
+ * today (npm `latest`): the bump to the first stable with the run claim
+ * (1.13.1) lands once 1.13.1 is npm `latest`, never before (a `next` build,
+ * 1.13.1-next.*, sorts below 1.13.1).
  */
 export const CLI_MIN_VERSION = "1.13.0";
 
@@ -85,15 +85,19 @@ export function compareCliVersions(
 }
 
 /**
- * Is a computer's CLI below `minimum`? An unknown version (none stamped, or
- * not a version) reads below: fail closed, the computer is told to update.
+ * Is a computer's CLI below `minimum`? Only a version that reads as one and
+ * sorts below. An unknown version (none said, or not a version) is NOT
+ * below: the doors refuse only what they can read (`cliOutdatedRefusal`
+ * lets a runner that says no version through, wire contract of plan
+ * d8d386c6), and the wake rule and the computer page read this same rule so
+ * they never say "out of date" about a computer the door lets work.
  */
 export function cliVersionBelow(
   version: string | null | undefined,
   minimum: string
 ): boolean {
   const order = compareCliVersions(version, minimum);
-  return order === null || order < 0;
+  return order !== null && order < 0;
 }
 
 /**
@@ -126,8 +130,10 @@ export function computerAutoUpdateOf(meta: unknown): boolean {
 /**
  * needed       — below the minimum, no update asked lately;
  * updating     — an update was asked (`cli_update`): it waits for the
- *                computer's running work ({@link CLI_UPDATE_WAIT_MS} at most),
- *                or it finished less than {@link CLI_UPDATE_TAKES_MS} ago;
+ *                computer's running work ({@link CLI_UPDATE_WAIT_MS} at most,
+ *                counted from when its runner took it, else from when it was
+ *                asked), or it finished less than {@link CLI_UPDATE_TAKES_MS}
+ *                ago;
  * did_not_take — the update failed, or the computer still runs an old
  *                version past those windows.
  */
@@ -157,6 +163,8 @@ export const CLI_UPDATE_COUNTS_MS = 24 * 60 * 60_000;
 export interface CliUpdateJobLike {
   status: string;
   queuedAt: Date | string;
+  /** When the computer's runner took it; null/absent while nobody has. */
+  leasedAt?: Date | string | null;
   /** When it ended; null/absent while it is open. */
   finishedAt?: Date | string | null;
 }
@@ -180,10 +188,16 @@ export function cliUpdateStateOf(p: {
   const queuedAt = job ? new Date(job.queuedAt).getTime() : NaN;
   if (!job || Number.isNaN(queuedAt) || now - queuedAt > CLI_UPDATE_COUNTS_MS)
     return "needed";
-  if (OPEN_JOB.has(job.status))
-    return now - queuedAt < CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS
+  if (OPEN_JOB.has(job.status)) {
+    // The wait cap runs from when the runner took it (it waits there for
+    // the running work), never from the click: an update queued while the
+    // computer slept and taken late is updating for its whole window.
+    const leasedAt = job.leasedAt ? new Date(job.leasedAt).getTime() : NaN;
+    const from = Number.isNaN(leasedAt) ? queuedAt : leasedAt;
+    return now - from < CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS
       ? "updating"
       : "did_not_take";
+  }
   if (job.status !== "done") return "did_not_take";
   const endedAt = job.finishedAt ? new Date(job.finishedAt).getTime() : NaN;
   const since = now - (Number.isNaN(endedAt) ? queuedAt : endedAt);

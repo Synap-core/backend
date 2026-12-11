@@ -47,9 +47,10 @@ describe("cliVersionBelow: the one rule the wake, the poll and the page read", (
     expect(cliVersionBelow("1.14.0", "1.13.1")).toBe(false);
   });
 
-  it("an unknown version reads below: fail closed", () => {
-    expect(cliVersionBelow(null, "1.13.1")).toBe(true);
-    expect(cliVersionBelow("dev", "1.13.1")).toBe(true);
+  it("an unknown version is not below: the door refuses only what it reads", () => {
+    expect(cliVersionBelow(null, "1.13.1")).toBe(false);
+    expect(cliVersionBelow(undefined, "1.13.1")).toBe(false);
+    expect(cliVersionBelow("dev", "1.13.1")).toBe(false);
   });
 
   it("the shipped minimum is a version", () => {
@@ -84,6 +85,7 @@ describe("cliUpdateStateOf: where an update stands", () => {
     lastJob: {
       status: string;
       queuedAt: Date;
+      leasedAt?: Date | null;
       finishedAt?: Date | null;
     } | null
   ) => cliUpdateStateOf({ version, minimum: "1.13.1", lastJob, now });
@@ -95,9 +97,13 @@ describe("cliUpdateStateOf: where an update stands", () => {
     ).toBeNull();
   });
 
+  it("an unknown version: nothing to update (the door lets it work)", () => {
+    expect(state(null, null)).toBeNull();
+    expect(state("dev", null)).toBeNull();
+  });
+
   it("below with no update asked lately: needed", () => {
     expect(state("1.12.0", null)).toBe("needed");
-    expect(state(null, null)).toBe("needed");
     expect(
       state("1.12.0", {
         status: "done",
@@ -116,6 +122,23 @@ describe("cliUpdateStateOf: where an update stands", () => {
       state("1.12.0", {
         status: "running",
         queuedAt: ago(CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS),
+      })
+    ).toBe("did_not_take");
+  });
+
+  it("the wait runs from when the runner took it, not from the click", () => {
+    const late = {
+      status: "leased",
+      queuedAt: ago(CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS + 60_000),
+    };
+    expect(state("1.12.0", late)).toBe("did_not_take");
+    expect(state("1.12.0", { ...late, leasedAt: ago(60_000) })).toBe(
+      "updating"
+    );
+    expect(
+      state("1.12.0", {
+        ...late,
+        leasedAt: ago(CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS),
       })
     ).toBe("did_not_take");
   });
@@ -147,7 +170,12 @@ describe("cliUpdateStateOf: where an update stands", () => {
 
 describe("trusted folders", () => {
   it("accepts absolute and home paths, refuses the rest", () => {
-    for (const ok of ["/", "/Users/me/code", "~", "~/code/synap"])
+    for (const ok of [
+      "/Users/me/code",
+      "/home/me/code/",
+      "/srv/work",
+      "~/code/synap",
+    ])
       expect(isTrustedFolderPath(ok)).toBe(true);
     for (const bad of [
       "",
@@ -161,6 +189,22 @@ describe("trusted folders", () => {
       42,
     ])
       expect(isTrustedFolderPath(bad)).toBe(false);
+  });
+
+  it("never the whole disk or a home folder itself: too wide to trust", () => {
+    for (const wide of [
+      "/",
+      "//",
+      "~",
+      "~/",
+      "/root",
+      "/Users",
+      "/Users/me",
+      "/Users/me/",
+      "/home",
+      "/home/me",
+    ])
+      expect(isTrustedFolderPath(wide), wide).toBe(false);
   });
 
   it("absent is none added (the worker trusts its own folders anyway), a list is cleaned", () => {

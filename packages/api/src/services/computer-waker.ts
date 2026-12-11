@@ -10,9 +10,12 @@
  *                   {@link WAKE_LEASE_MS}. The waker polls every 30 s, so a
  *                   lease is renewed four times before it lapses; the 15-min
  *                   pull window stays the agents' own;
- *   - `version`     the CLI version that poll said (the same stamp); below
- *                   the pod's minimum (`cliMinimumVersion`, an unknown one
- *                   included) it is `outdated` (plan d8d386c6 §2);
+ *   - `version`     the CLI version that poll said (the same stamp); a
+ *                   version below the pod's minimum (`cliMinimumVersion`) is
+ *                   `outdated` (plan d8d386c6 §2). An unknown one is not:
+ *                   the poll's door lets a runner that says no version work
+ *                   (`cliOutdatedRefusal`), so the rule never calls it out
+ *                   of date either (`cliVersionBelow`);
  *   - `wakesAgents` the computer's "Wakes agents" switch, the person's act
  *                   (`machines.setWakesAgents`, `agentMetadata.wakesAgents`).
  * `null` = no waker ever stamped this computer: nothing on it can start agents.

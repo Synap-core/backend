@@ -29754,7 +29754,7 @@ export interface ComputerWaker {
 	wakesAgents: boolean;
 	/** The CLI version its last poll said; `null` = it said none. */
 	version: string | null;
-	/** That version is below the pod's minimum, or unknown (`cliVersionBelow`). */
+	/** That version is below the pod's minimum; an unknown one is not (`cliVersionBelow`). */
 	outdated: boolean;
 }
 /** Where a principal's newest key stands — ONE derivation, server-side. */
@@ -29834,6 +29834,8 @@ export interface MachineView {
 		lastJob: {
 			error: string | null;
 			finishedAt: Date | null;
+			/** When its runner took it; null = nobody has yet. */
+			leasedAt: Date | null;
 			queuedAt: Date;
 			status: HostJobStatus;
 		} | null;

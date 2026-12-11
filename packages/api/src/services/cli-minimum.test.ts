@@ -44,6 +44,11 @@ describe("cliOutdatedRefusal: the one check the poll and the run claim share", (
       expect(cliOutdatedRefusal(h, MIN)).toBeNull();
   });
 
+  it("a version it cannot read is not refused (the roster agrees: not outdated)", () => {
+    for (const h of ["synap-waker/dev", "synap-worker/next"])
+      expect(cliOutdatedRefusal(h, MIN)).toBeNull();
+  });
+
   it("reads the pod's minimum by default", () => {
     expect(cliOutdatedRefusal(`synap-waker/${CLI_MIN_VERSION}`)).toBeNull();
   });

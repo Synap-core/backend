@@ -712,16 +712,22 @@ export async function noteHostRunnerRefused(
 /** Why an open update was ended before a new one was queued. */
 export const CLI_UPDATE_DID_NOT_TAKE =
   "The computer did not pick the update up.";
+/** Why an open update its runner stopped answering on was ended. */
+export const CLI_UPDATE_STOPPED_ANSWERING =
+  "The computer stopped answering while the update ran.";
 
 /**
  * Queue ONE `cli_update` for this computer (the person's "Update now",
  * `machines.updateCli`, plan d8d386c6 §2). A second click while one is open
- * returns it (`uq_host_jobs_one_open_cli_update`); a QUEUED one no runner
+ * returns it (`uq_host_jobs_one_open_cli_update`). A dead open one is ended
+ * first (failed), so "Try again" always sends a new update and a job nobody
+ * serves never pins the computer's one open update: a QUEUED one no runner
  * took within the update's wait cap plus the time to show
- * ({@link CLI_UPDATE_WAIT_MS} + {@link CLI_UPDATE_TAKES_MS}) is ended first
- * (failed), so a click that nobody served never pins the computer's one open
- * update. The job is checked by the version the computer's next poll says,
- * never by its finish.
+ * ({@link CLI_UPDATE_WAIT_MS} + {@link CLI_UPDATE_TAKES_MS}), or a LEASED or
+ * RUNNING one whose lease ran out more than {@link HOST_STALL_GRACE_SECONDS}
+ * ago (its runner stopped heartbeating; the lease's own settling only runs
+ * when that runner leases again). The job is checked by the version the
+ * computer's next poll says, never by its finish.
  */
 export async function queueCliUpdate(p: {
   machineUserId: string;
@@ -736,7 +742,7 @@ export async function queueCliUpdate(p: {
     .update(hostJobs)
     .set({
       status: "failed",
-      error: CLI_UPDATE_DID_NOT_TAKE,
+      error: sql`case when ${hostJobs.status} = 'queued' then ${CLI_UPDATE_DID_NOT_TAKE}::text else ${CLI_UPDATE_STOPPED_ANSWERING}::text end`,
       evidence: {
         verdict: "failed",
         durationMs: null,
@@ -750,11 +756,22 @@ export async function queueCliUpdate(p: {
     .where(
       and(
         open,
-        eq(hostJobs.status, "queued"),
-        lt(
-          hostJobs.queuedAt,
-          sql.raw(
-            `now() - interval '${Math.round((CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS) / 1000)} seconds'`
+        or(
+          and(
+            eq(hostJobs.status, "queued"),
+            lt(
+              hostJobs.queuedAt,
+              sql.raw(
+                `now() - interval '${Math.round((CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS) / 1000)} seconds'`
+              )
+            )
+          ),
+          and(
+            inArray(hostJobs.status, ["leased", "running"]),
+            lt(
+              hostJobs.leaseExpiresAt,
+              sql.raw(`now() - interval '${HOST_STALL_GRACE_SECONDS} seconds'`)
+            )
           )
         )
       )

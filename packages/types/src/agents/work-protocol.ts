@@ -101,9 +101,18 @@ export const TRUSTED_FOLDERS_MAX = 20;
 export const TRUSTED_FOLDER_MAX_LENGTH = 500;
 
 /**
+ * Folders too wide to trust: the whole disk, the folder of every home, and a
+ * home folder itself (`/`, `/Users`, `/home`, `~`, `/Users/<name>`,
+ * `/home/<name>`, `/root`). Trusting one would load the settings of every
+ * project under it. A trailing `/` is ignored.
+ */
+const TOO_WIDE_FOLDER = /^(?:\/|~|\/root|\/(?:Users|home)(?:\/[^/]+)?)$/;
+
+/**
  * A folder a computer may trust: an absolute path (`/…`) or one under its
- * home (`~`, `~/…`), with no `..` segment (a path that climbs out of what
- * it names is never a trust). macOS and Linux first (decision 99fec634).
+ * home (`~/…`), with no `..` segment (a path that climbs out of what it
+ * names is never a trust), and never the whole disk or a home folder itself
+ * ({@link TOO_WIDE_FOLDER}). macOS and Linux first (decision 99fec634).
  */
 export function isTrustedFolderPath(path: unknown): path is string {
   if (typeof path !== "string") return false;
@@ -112,6 +121,7 @@ export function isTrustedFolderPath(path: unknown): path is string {
   if (path !== path.trim() || /[\0\r\n]/.test(path)) return false;
   if (!(path.startsWith("/") || path === "~" || path.startsWith("~/")))
     return false;
+  if (TOO_WIDE_FOLDER.test(path.replace(/(.)\/+$/, "$1"))) return false;
   return !path.split("/").includes("..");
 }
 

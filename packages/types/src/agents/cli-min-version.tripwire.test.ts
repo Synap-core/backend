@@ -1,25 +1,31 @@
 /**
  * TRIPWIRE: the minimum CLI a pod takes (`CLI_MIN_VERSION`) never exceeds
- * the CLI published at the `synap-cli` pin (plan d8d386c6 §2, decision
- * proposal 46730960).
+ * the newest RELEASED Synap CLI (plan d8d386c6 §2, decision proposal
+ * 46730960).
  *
  * The minimum refuses every computer below it at once (the wake rule's
  * `cli_outdated`, HTTP 426 on the poll and the run claim). A minimum above
- * what is published would stop every computer with no update to install. So
- * the constant moves only with a pin bump to a `synap-cli` main whose
- * package.json carries that version (the CLI's release commit).
+ * what is released would stop every computer with no update to install.
  *
- * Reads `../synap-cli/package.json` at the pin backend CI lays it out at
- * (sibling-pins.json, scripts/layout/layout.mjs). Off CI with no checkout it
- * skips with the reason; in CI an absent checkout fails.
+ * What "released" is: npm's `latest` dist-tag of `@synap-core/cli`, the
+ * number synap-cli's own publish job reads as "released last"
+ * (`.github/workflows/publish-cli.yml`, `scripts/release-version.mjs`) and
+ * what `synap update` installs. Not its package.json: the publish job
+ * derives each version and never commits it, so package.json stays put and
+ * a hand edit there would defeat this guard. Not its `v<version>` tags: a
+ * `latest` dispatch pushes one, but 1.13.0 was published by hand and no
+ * release tag is on GitHub (11 Dec 2026), so a tag rule would read nothing.
  *
- * NOT COVERED: that the pinned version is on npm (the pin is a main commit;
- * the CLI's release workflow publishes its package.json version); a pod's
- * raise-only override `SYNAP_MIN_CLI_VERSION` (an operator's emergency act,
- * read at runtime).
+ * Runs wherever synap-cli is laid out beside this checkout (backend CI's
+ * layout, at its pin in sibling-pins.json; the devbox gates), so a bump of
+ * that pin runs it again. Off CI with no checkout it skips with the reason;
+ * in CI an absent checkout fails. When it runs, a registry it cannot read,
+ * or a `latest` that is not a version, FAILS it: it never passes on what it
+ * did not read.
+ *
+ * NOT COVERED: a pod's raise-only override `SYNAP_MIN_CLI_VERSION` (an
+ * operator's emergency act, read at runtime).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   siblingCheckout,
@@ -28,15 +34,19 @@ import {
 } from "../../../../scripts/sibling-checkout.mjs";
 import { CLI_MIN_VERSION, compareCliVersions } from "./cli-version.js";
 
-/** Why `minimum` may not ship against `published`; null = it may. */
-function minimumProblem(minimum: string, published: unknown): string | null {
-  if (typeof published !== "string")
-    return "the pinned synap-cli package.json has no version";
-  const order = compareCliVersions(minimum, published);
+/** Where the released CLI's number is read: the package's npm dist-tags. */
+const DIST_TAGS_URL =
+  "https://registry.npmjs.org/-/package/@synap-core/cli/dist-tags";
+
+/** Why `minimum` may not ship against `released` (npm `latest`); null = it may. */
+function minimumProblem(minimum: string, released: unknown): string | null {
+  if (typeof released !== "string")
+    return "npm has no `latest` for @synap-core/cli";
+  const order = compareCliVersions(minimum, released);
   if (order === null)
-    return `"${minimum}" or the pinned "${published}" is not a version`;
+    return `"${minimum}" or the released "${released}" is not a version`;
   return order > 0
-    ? `CLI_MIN_VERSION ${minimum} is above the CLI published at the pin (${published}): publish it, bump the synap-cli pin, then raise the minimum`
+    ? `CLI_MIN_VERSION ${minimum} is above the newest released CLI (npm latest ${released}): release it, then raise the minimum`
     : null;
 }
 
@@ -45,25 +55,28 @@ const run = CLI !== null || siblingRequired();
 if (!run) console.warn(siblingSkipReason("synap-cli", "cli-min-version"));
 
 describe("the rule refuses what it must", () => {
-  it("a minimum above, below or equal to the published CLI", () => {
-    expect(minimumProblem("1.13.1", "1.13.0")).toMatch(/above the CLI/);
-    expect(minimumProblem("1.13.1", "1.13.1-next.20261211.c226a1d")).toMatch(
-      /above the CLI/
+  it("a minimum above, below or equal to npm latest; nothing read is a failure", () => {
+    expect(minimumProblem("1.13.1", "1.13.0")).toMatch(/above the newest/);
+    // A `next` build is not a release: 1.13.1-next.* sorts below 1.13.1.
+    expect(minimumProblem("1.13.1", "1.13.1-next.20261211.08a882f")).toMatch(
+      /above the newest/
     );
     expect(minimumProblem("1.13.0", "1.13.0")).toBeNull();
     expect(minimumProblem("1.13.0", "1.14.2")).toBeNull();
-    expect(minimumProblem("1.13.0", undefined)).toMatch(/no version/);
-    expect(minimumProblem("1.13.0", "next")).toMatch(/not a version/);
+    expect(minimumProblem("1.13.0", undefined)).toMatch(/no `latest`/);
+    expect(minimumProblem("1.13.0", "soon")).toMatch(/not a version/);
   });
 });
 
-describe.runIf(run)("CLI_MIN_VERSION against the synap-cli pin", () => {
-  it("the minimum is at most the pinned CLI's version", () => {
-    const pkg = join(CLI ?? "<no synap-cli checkout>", "package.json");
-    expect(existsSync(pkg), `${pkg} must exist`).toBe(true);
-    const published = (
-      JSON.parse(readFileSync(pkg, "utf8")) as { version?: unknown }
-    ).version;
-    expect(minimumProblem(CLI_MIN_VERSION, published)).toBeNull();
-  });
+describe.runIf(run)("CLI_MIN_VERSION against the released CLI", () => {
+  it("the minimum is at most npm's latest @synap-core/cli", async () => {
+    // A failed read throws or reads non-ok here: the test is red, never skipped.
+    const res = await fetch(DIST_TAGS_URL, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(30_000),
+    });
+    expect(res.ok, `${DIST_TAGS_URL} answered ${res.status}`).toBe(true);
+    const tags = (await res.json()) as { latest?: unknown };
+    expect(minimumProblem(CLI_MIN_VERSION, tags.latest)).toBeNull();
+  }, 60_000);
 });

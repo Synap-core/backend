@@ -528,6 +528,15 @@ export const AGENT_ADD_REFUSALS = [
 ] as const;
 export type AgentAddRefusal = (typeof AGENT_ADD_REFUSALS)[number];
 
+/**
+ * Why `machines.updateCli` ("Update now") refused a click, typed
+ * (`data.reasonCode`); its words are `resolveCliUpdateRefusalLine`:
+ *   installs_off  no live key of the computer may install from the pod
+ * (A computer that is not the caller's own is not found: owner only.)
+ */
+export const CLI_UPDATE_REFUSALS = ["installs_off"] as const;
+export type CliUpdateRefusal = (typeof CLI_UPDATE_REFUSALS)[number];
+
 /** A leased `agent_add` job: no installation, its spec says what to add. */
 export interface LeasedAgentAddJob {
   id: string;

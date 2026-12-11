@@ -66,11 +66,11 @@ export const SIBLINGS = [
     dir: "synap-cli",
     repo: "Synap-core/synap-cli",
     mirrors: [],
-    // The minimum CLI a pod takes (`CLI_MIN_VERSION`) may never exceed the
-    // CLI published at the pin (plan d8d386c6 §2): a bump of this pin is what
-    // lets the minimum rise.
+    // The minimum-CLI tripwire (`CLI_MIN_VERSION` at most npm's `latest`,
+    // plan d8d386c6 §2) runs where synap-cli is laid out: a bump of this pin
+    // runs it again.
     noMirror:
-      "Read, never mirrored: the minimum-CLI tripwire reads its package.json version at the pin",
+      "Laid out, never mirrored: the minimum-CLI tripwire runs beside it and reads the released version from npm",
   },
 ];
 

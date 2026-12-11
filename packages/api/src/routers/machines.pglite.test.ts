@@ -721,8 +721,8 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     expect(await mine()).toMatchObject({ trustedFolders: [] });
   });
 
-  it("refuses a folder that is not a full path; a stranger and a key are refused", async () => {
-    for (const bad of ["code", "/a/../etc", ""])
+  it("refuses a folder that is not a full path or is too wide; a stranger and a key are refused", async () => {
+    for (const bad of ["code", "/a/../etc", "", "/", "~", "/Users/me"])
       await expect(
         caller(HUMAN).setTrustedFolders({
           machineId: pc,
@@ -739,6 +739,25 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect("trustedFolders" in (await meta())).toBe(false);
+  });
+
+  it("its own person's only: a pod admin who is not its person is refused all three", async () => {
+    // The same admin may still rename it (a pod admin manages any computer).
+    await expect(
+      caller(ADMIN).rename({ machineId: pc, name: "cli-box" })
+    ).resolves.toBeTruthy();
+    await expect(
+      caller(ADMIN).setAutoUpdate({ machineId: pc, enabled: false })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      caller(ADMIN).setTrustedFolders({ machineId: pc, folders: ["~/x"] })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      caller(ADMIN).updateCli({ machineId: pc })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await meta()).autoUpdate).toBe(true);
+    expect("trustedFolders" in (await meta())).toBe(false);
+    expect(await updates()).toEqual([]);
   });
 
   it("Update now: refused installs_off until a key may run installs; then ONE open cli_update for the computer's person", async () => {
@@ -833,5 +852,38 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     });
     expect(done).toMatchObject({ ok: true, installationStatus: null });
     expect((await updates()).map((r) => r.status)).toEqual(["failed", "done"]);
+  });
+
+  it("Try again never does nothing: an update its runner stopped answering on is ended, a new one is sent", async () => {
+    const runner = { machineUserId: pc, ownerUserId: HUMAN, seat: null };
+    const sent = await caller(HUMAN).updateCli({ machineId: pc });
+    expect(sent.status).toBe("queued");
+    const leased = await leaseHostJob(runner, { jobKinds: ["cli_update"] });
+    expect(leased?.id).toBe(sent.jobId);
+    // Its lease still running, or just past it: it is still the open one.
+    await q(
+      `update host_jobs set lease_expires_at = now() - interval '1 minute' where id = $1`,
+      [sent.jobId]
+    );
+    expect(await caller(HUMAN).updateCli({ machineId: pc })).toEqual({
+      status: "already_queued",
+      jobId: sent.jobId,
+    });
+    // Silent past the stall grace: ended, and the click sends a new one.
+    await q(
+      `update host_jobs set lease_expires_at = now() - interval '10 minutes' where id = $1`,
+      [sent.jobId]
+    );
+    const again = await caller(HUMAN).updateCli({ machineId: pc });
+    expect(again.status).toBe("queued");
+    expect(again.jobId).not.toBe(sent.jobId);
+    const [dead] = await q<{ status: string; error: string }>(
+      `select status, error from host_jobs where id = $1`,
+      [sent.jobId]
+    );
+    expect(dead).toEqual({
+      status: "failed",
+      error: "The computer stopped answering while the update ran.",
+    });
   });
 });

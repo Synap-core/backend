@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * The dialogs a computer's page opens: Rename, Change key lifetime, and its
- * trusted folders (plan d8d386c6 §3).
- * Both write through `machines.*`, which let the computer's owner or a pod
- * admin act (`loadManageableMachine`) — the same doors from `/devices` and
- * `/my-devices`, so one dialog serves both.
+ * The three dialogs a computer's page opens: Rename, Change key lifetime,
+ * and its trusted folders (plan d8d386c6 §3). Each writes through
+ * `machines.*`, the same doors from `/devices` and `/my-devices`, so one
+ * dialog serves both: Rename and the key lifetime let the computer's owner
+ * or a pod admin act (`loadManageableMachine`); the trusted folders are the
+ * owner's only, a pod admin included (the page opens that dialog only on
+ * the person's own computer).
  */
 
 import { Input, Radio, RadioGroup, Textarea, addToast } from "@heroui/react";

@@ -835,6 +835,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
+  "vocabulary.refusal.cliUpdate.installs_off":
+    "Activez «\u00a0Installe depuis le pod\u00a0» pour cet ordinateur, ou exécutez `synap update` dessus.",
+  "vocabulary.refusal.trustedFolder":
+    "Un dossier de confiance est un chemin complet\u00a0: il commence par / ou ~/, ne contient pas .., et n’est jamais le disque entier ni un dossier personnel lui-même.",
   "vocabulary.workProtocol.code": "le travail de code",
   "vocabulary.workProtocol.work-folder":
     "les exécutions de playbook sur les données du pod",

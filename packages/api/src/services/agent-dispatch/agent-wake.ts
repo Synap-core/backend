@@ -104,7 +104,7 @@ export interface ComputerWaker {
   wakesAgents: boolean;
   /** The CLI version its last poll said; `null` = it said none. */
   version: string | null;
-  /** That version is below the pod's minimum, or unknown (`cliVersionBelow`). */
+  /** That version is below the pod's minimum; an unknown one is not (`cliVersionBelow`). */
   outdated: boolean;
 }
 

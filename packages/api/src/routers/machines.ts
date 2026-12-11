@@ -15,7 +15,10 @@
  * agent's — never renames, re-times or revokes a computer (the same rule as
  * `apiKeys.setGrants` and the device decision). Ownership is read off the
  * LOADED row (`created_by_user_id`), never off the request; a pod admin may
- * manage any computer.
+ * manage any computer, except what runs software or code on it with its
+ * person's sign-in: adding an agent, updating its Synap and letting it
+ * update itself, and its trusted folders are its own person's acts only, a
+ * pod admin included.
  *
  * Rotation is not a procedure: a computer's new key can only reach the
  * computer through the device flow (`synap pods reconnect` on it), which
@@ -49,7 +52,14 @@ import {
 import { queueCliUpdate } from "../services/host-jobs/host-jobs.js";
 import { addAgentToComputer } from "../services/agent-add.js";
 import { loadInstalledAgentTemplates } from "../services/agent-templates/installed.js";
-import type { AgentAddRefusal } from "@synap-core/types/host-jobs";
+import type {
+  AgentAddRefusal,
+  CliUpdateRefusal,
+} from "@synap-core/types/host-jobs";
+import {
+  resolveCliUpdateRefusalLine,
+  resolveTrustedFolderRefusalLine,
+} from "@synap-core/types/vocabulary";
 import {
   revokeMachine,
   setMachineBelongsTo,
@@ -79,10 +89,6 @@ export const ADD_AGENT_SIGNED_IN =
   "Adding an agent to a computer is a person's act, signed in. An AI asks for one through an agent/connect request (POST /api/hub/setup/agent, `synap agents add`), which the person approves.";
 
 const MachineIdShape = z.string().min(1).max(200);
-
-/** Why `machines.updateCli` refused a click, typed (`cause.reasonCode`). */
-export const CLI_UPDATE_REFUSALS = ["installs_off", "no_owner"] as const;
-export type CliUpdateRefusal = (typeof CLI_UPDATE_REFUSALS)[number];
 
 export const machinesRouter = router({
   /** Your computers, newest first, each with its key's state and its agents. */
@@ -290,7 +296,8 @@ export const machinesRouter = router({
    * "Update automatically" (plan d8d386c6 §2): when the pod says its CLI is
    * below the minimum, the computer updates it itself. A person's act,
    * signed in, governed and audited like "Installs from the pod": turning it
-   * on lets the computer install software on itself unasked.
+   * on lets the computer install software on itself unasked. Its own
+   * person's only, a pod admin included.
    */
   setAutoUpdate: credentialProcedure
     .input(presenceInput)
@@ -300,7 +307,7 @@ export const machinesRouter = router({
       const machine = await loadManageableMachine(
         input.machineId,
         ctx.userId,
-        await isPodAdmin(ctx.userId)
+        false
       );
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -332,7 +339,8 @@ export const machinesRouter = router({
    * folder's project settings (its hooks, its MCP servers); anywhere else it
    * runs isolated from them. `[]` = none added. A person's act, signed in,
    * governed and audited like "Takes": a folder trusted lets code in it run
-   * with the person's sign-in.
+   * with the person's sign-in, so it is its own person's only, a pod admin
+   * included.
    */
   setTrustedFolders: credentialProcedure
     .input(presenceInput)
@@ -342,8 +350,7 @@ export const machinesRouter = router({
         folders: z
           .array(
             z.string().refine(isTrustedFolderPath, {
-              message:
-                "A trusted folder is a full path: it starts with / or ~/, with no ..",
+              message: resolveTrustedFolderRefusalLine(),
             })
           )
           .max(TRUSTED_FOLDERS_MAX),
@@ -354,7 +361,7 @@ export const machinesRouter = router({
       const machine = await loadManageableMachine(
         input.machineId,
         ctx.userId,
-        await isPodAdmin(ctx.userId)
+        false
       );
       const folders = [...new Set(input.folders)];
       const perm = await checkPermissionOrPropose({
@@ -387,7 +394,9 @@ export const machinesRouter = router({
    * the version the computer's next poll says (`cliUpdate` on the roster).
    * A person's act, signed in, governed and audited; it needs a live key
    * that may run host jobs ("Installs from the pod"), else it is refused
-   * `installs_off` and the page shows the command to run by hand.
+   * `installs_off` and the page shows the command to run by hand. Its own
+   * person's only, a pod admin included: the update installs software that
+   * runs with their sign-in.
    */
   updateCli: credentialProcedure
     .input(presenceInput)
@@ -397,22 +406,16 @@ export const machinesRouter = router({
       const machine = await loadManageableMachine(
         input.machineId,
         ctx.userId,
-        await isPodAdmin(ctx.userId)
+        false
       );
-      if (!machine.createdByUserId)
+      if (!(await loadHostRunnerKeyHolders([machine.id])).has(machine.id)) {
+        const reasonCode: CliUpdateRefusal = "installs_off";
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message:
-            "This computer has no person: it cannot be updated from here.",
-          cause: { reasonCode: "no_owner" satisfies CliUpdateRefusal },
+          message: resolveCliUpdateRefusalLine({ reason: reasonCode }),
+          cause: { reasonCode },
         });
-      if (!(await loadHostRunnerKeyHolders([machine.id])).has(machine.id))
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message:
-            'Turn on "Installs from the pod" for this computer, or run `synap update` on it.',
-          cause: { reasonCode: "installs_off" satisfies CliUpdateRefusal },
-        });
+      }
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         subjectType: "apiKey",
@@ -425,7 +428,7 @@ export const machinesRouter = router({
         return { status: "proposed" as const, proposalId: perm.proposalId };
       const queued = await queueCliUpdate({
         machineUserId: machine.id,
-        ownerUserId: machine.createdByUserId,
+        ownerUserId: ctx.userId,
       });
       void auditLog({
         subjectType: "apiKey",

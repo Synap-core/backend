@@ -552,6 +552,35 @@ describe("Starts its agents — the card", () => {
     });
   });
 
+  it("answering with a Synap too old for the pod: never the ready mark, the switch on or off; the line points at the update", () => {
+    for (const wakesAgents of [true, false]) {
+      const card = startAgentsCard(
+        computer({
+          wakesAgents,
+          waker: { online: true, wakesAgents, outdated: true },
+        })
+      );
+      expect(card).toMatchObject({
+        mark: "outdated",
+        markLabel: "Synap out of date",
+        setup: null,
+        step: null,
+      });
+      expect(card.line).toBe(
+        "devbox can’t start its agents until Synap on it is updated: see “Synap on this computer” above."
+      );
+    }
+    // Not answering comes first (the wake rule's order): check it.
+    expect(
+      startAgentsCard(
+        computer({
+          wakesAgents: true,
+          waker: { online: false, wakesAgents: true, outdated: true },
+        })
+      ).mark
+    ).toBe("not_running");
+  });
+
   it("no word a person reads names the machinery", () => {
     for (const c of [
       computer({ waker: null }),
@@ -937,13 +966,15 @@ describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
 
   it("needed, and the update can be sent: Update now, no command", () => {
     const card = model.cliUpdateCard(
-      computer({ ...sendable, cliUpdate: u("needed") })
+      computer({ ...sendable, cliUpdate: u("needed") }),
+      null
     )!;
     expect(card).toMatchObject({ act: "update", command: null, pill: "stale" });
     expect(card.markLabel).toBe("Update needed (has 1.12.0, needs 1.13.0)");
     expect(
       model.cliUpdateCard(
-        computer({ ...sendable, cliUpdate: u("needed", null, null) })
+        computer({ ...sendable, cliUpdate: u("needed", null, null) }),
+        null
       )!.markLabel
     ).toBe("Update needed (needs 1.13.0)");
   });
@@ -956,7 +987,8 @@ describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
       { key: key("expired", new Date(NOW - DAY)) },
     ]) {
       const card = model.cliUpdateCard(
-        computer({ ...sendable, ...over, cliUpdate: u("needed") })
+        computer({ ...sendable, ...over, cliUpdate: u("needed") }),
+        null
       )!;
       expect(card.act).toBeNull();
       expect(card.command).toBe(model.CLI_UPDATE_COMMAND);
@@ -973,7 +1005,8 @@ describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
             queuedAt: new Date(NOW),
             error: null,
           }),
-        })
+        }),
+        null
       )
     ).toMatchObject({ act: null, command: null, detail: null });
     expect(
@@ -985,7 +1018,8 @@ describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
             queuedAt: new Date(NOW),
             error: "npm: EACCES",
           }),
-        })
+        }),
+        null
       )
     ).toMatchObject({
       act: "retry",
@@ -995,15 +1029,52 @@ describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
     });
   });
 
+  it("another person's computer (a pod admin's view): the state and the command, never a button", () => {
+    for (const state of ["needed", "did_not_take"] as const) {
+      const card = model.cliUpdateCard(
+        computer({
+          ...sendable,
+          owner: { id: "m2", name: "Marie" },
+          cliUpdate: u(state),
+        }),
+        "me"
+      )!;
+      expect(card.act).toBeNull();
+      expect(card.command).toBe(model.CLI_UPDATE_COMMAND);
+    }
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          owner: { id: "m2", name: "Marie" },
+          cliUpdate: u("needed"),
+        }),
+        "me"
+      )!.line
+    ).toContain("Only Marie can update it from this page");
+    // The same computer seen by Marie: her button.
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          owner: { id: "m2", name: "Marie" },
+          cliUpdate: u("needed"),
+        }),
+        "m2"
+      )!.act
+    ).toBe("update");
+  });
+
   it("nothing to update, or not answering: no card", () => {
-    expect(model.cliUpdateCard(computer({ ...sendable }))).toBeNull();
+    expect(model.cliUpdateCard(computer({ ...sendable }), null)).toBeNull();
     expect(
       model.cliUpdateCard(
         computer({
           ...sendable,
           waker: { online: false, wakesAgents: true },
           cliUpdate: u("needed"),
-        })
+        }),
+        null
       )
     ).toBeNull();
   });
