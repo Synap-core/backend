@@ -26635,6 +26635,7 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+export type PdfEngineState = "down" | "off" | "ok";
 declare const PDF_REFUSAL_CODES: {
 	readonly badOutput: "PDF_ENGINE_BAD_OUTPUT";
 	readonly documentNotReadable: "DOCUMENT_NOT_READABLE";
@@ -26654,7 +26655,6 @@ declare const PDF_REFUSAL_CODES: {
 	readonly unsupportedType: "UNSUPPORTED_TYPE";
 };
 export type PdfRefusalCode = (typeof PDF_REFUSAL_CODES)[keyof typeof PDF_REFUSAL_CODES];
-export type PdfEngineState = "down" | "off" | "ok";
 /** What a page shows after "PDF on the pod". */
 export type DocumentPdfExportAnswer = {
 	fileEntityId: string;
@@ -26680,12 +26680,12 @@ export type DocumentPdfExportAnswer = {
 export interface DocumentExportStatus {
 	pdfEngine: PdfEngineState;
 	/**
-	 * Given a document: would its PDF be kept for this person? `read_only` =
-	 * they read the document's space but may not add to it, so the run would
-	 * be refused before the engine (`PDF_RESULT_NOT_KEPT`). Absent when no
-	 * document was named.
+	 * Would this document's PDF be kept for this person? `read_only` = they
+	 * read the document but may not add to the space it is kept in, so the run
+	 * would be refused before the engine (`PDF_RESULT_NOT_KEPT`); `unread` =
+	 * the read failed (a failed read, never a "no").
 	 */
-	keep?: "ok" | "read_only";
+	keep: "ok" | "read_only" | "unread";
 }
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
@@ -48348,7 +48348,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
-			} | undefined;
+			};
 			meta: object;
 			output: DocumentExportStatus;
 		}>;
@@ -69413,6 +69413,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				executionTimeMs: number;
 				held?: unknown;
 				providerRef?: string;
+				reasonCode?: string;
 				result?: unknown;
 				success: boolean;
 			} | {
