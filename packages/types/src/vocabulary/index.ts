@@ -59,6 +59,7 @@ import type { NeedsYouFold } from "../needs-you/rule.js";
 import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
+import type { CliUpdateRefusal } from "../host-jobs/index.js";
 import type { ProcessNeed } from "../processes/read.js";
 import { canonicalNeedSlug, parseNeedRef } from "../needs/index.js";
 import type {
@@ -4127,6 +4128,34 @@ export function resolveRouteRefusalLine(p: {
 }
 
 /**
+ * Why "Update now" (`machines.updateCli`) refused a click
+ * ({@link CliUpdateRefusal}), one sentence per reason: the door's message
+ * and any surface that words its `reasonCode` read this one place.
+ */
+export function resolveCliUpdateRefusalLine(p: {
+  reason: CliUpdateRefusal;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  switch (p.reason) {
+    case "installs_off":
+      return t("vocabulary.refusal.cliUpdate.installs_off");
+  }
+}
+
+/**
+ * Why `machines.setTrustedFolders` refused a folder (`isTrustedFolderPath`):
+ * what a trusted folder must be.
+ */
+export function resolveTrustedFolderRefusalLine(
+  opts: { locale?: Locale } = {}
+): string {
+  return sentences(catalogLocaleOf(opts.locale))(
+    "vocabulary.refusal.trustedFolder"
+  );
+}
+
+/**
  * The word for ONE step of "Approve the plan", by the pod's answer for it
  * ({@link PlanStepOutcome}). Only `failed` has a step word: the pod refused
  * the step and it stays pending ("Not approved"), the same word on the desk
@@ -4587,6 +4616,7 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   no_computer: "No computer",
   no_waker: "Nothing can start it yet",
   computer_offline: "Computer offline",
+  cli_outdated: "Synap out of date",
   wakes_off: "Starting agents is off",
 } as const;
 
@@ -4630,6 +4660,8 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
     "Nothing on its computer starts agents yet. Set that computer up to start its agents.",
   computer_offline:
     "Its computer is offline. Turn it on, or start Synap on it.",
+  cli_outdated:
+    "Synap on its computer is too old to start it. Update Synap on that computer.",
   wakes_off:
     "Its computer is set not to start agents. Turn that back on there.",
 } as const;

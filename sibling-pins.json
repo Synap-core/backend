@@ -10,6 +10,11 @@
       "dir": "synap-app",
       "repo": "Synap-core/app-bases",
       "ref": "523d4e4c898a0a83d22d0f502f87e2af794a4e70"
+    },
+    {
+      "dir": "synap-cli",
+      "repo": "Synap-core/synap-cli",
+      "ref": "c226a1d609623498f2cd132b1a2bdd841e2e644f"
     }
   ]
 }

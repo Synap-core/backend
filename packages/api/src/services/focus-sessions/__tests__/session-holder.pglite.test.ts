@@ -65,6 +65,7 @@ import {
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
 import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import {
   attachSessionHolder,
   deriveSessionHolder,
@@ -555,9 +556,9 @@ describe("nobody is running it (0497)", () => {
     // A waker holds DEVBOX's lease with "Wakes agents" on: STALE can_wake.
     const wakerKey = randomUUID();
     await q(
-      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, worker_served_at, created_at)
-       values ($1, $2, 'user_pat', $3, true, now(), now())`,
-      [wakerKey, DEVBOX, OWNER]
+      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, worker_served_at, worker_served_version, created_at)
+       values ($1, $2, 'user_pat', $3, true, now(), $4, now())`,
+      [wakerKey, DEVBOX, OWNER, CLI_MIN_VERSION]
     );
     await q(
       `update users set agent_metadata = '{"wakesAgents": true}'::jsonb where id = $1`,
@@ -615,9 +616,9 @@ async function counting<T>(
 async function withWaker(fn: () => Promise<void>): Promise<void> {
   const wakerKey = randomUUID();
   await q(
-    `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, worker_served_at, created_at)
-     values ($1, $2, 'user_pat', $3, true, now(), now())`,
-    [wakerKey, DEVBOX, OWNER]
+    `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, worker_served_at, worker_served_version, created_at)
+     values ($1, $2, 'user_pat', $3, true, now(), $4, now())`,
+    [wakerKey, DEVBOX, OWNER, CLI_MIN_VERSION]
   );
   await q(
     `update users set agent_metadata = '{"wakesAgents": true}'::jsonb where id = $1`,

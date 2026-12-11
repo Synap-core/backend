@@ -7569,9 +7569,14 @@
             "type": "object",
             "properties": {
               "id": { "type": "string" },
-              "name": { "type": ["string", "null"] }
+              "name": { "type": ["string", "null"] },
+              "autoUpdate": { "type": "boolean" },
+              "trustedFolders": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
             },
-            "required": ["id", "name"]
+            "required": ["id", "name", "autoUpdate", "trustedFolders"]
           },
           "wakesAgents": { "type": "boolean" },
           "takes": {
@@ -7629,6 +7634,29 @@
           "agents",
           "unreadable"
         ]
+      },
+      "CliOutdated": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string", "enum": ["cli_outdated"] },
+          "error": { "type": "string" },
+          "minimum": { "type": "string" },
+          "current": { "type": "string" },
+          "computer": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": ["string", "null"] },
+              "autoUpdate": { "type": "boolean" },
+              "trustedFolders": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "required": ["id", "name", "autoUpdate", "trustedFolders"]
+          }
+        },
+        "required": ["code", "error", "minimum", "current", "computer"]
       },
       "DeviceReportAck": {
         "type": "object",
@@ -60238,6 +60266,14 @@
               }
             }
           },
+          "426": {
+            "description": "Its Synap CLI is older than this pod takes: run `synap update` on it",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
+              }
+            }
+          },
           "503": {
             "description": "The agents could not be read",
             "content": {
@@ -60877,7 +60913,7 @@
       "post": {
         "tags": ["HostJobs"],
         "summary": "Lease the next host job of an installation on this computer",
-        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version; an `agent_add` job (leased only when `jobKinds` names it) has no installation, its `spec` says which agent to add. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version; an `agent_add` or `cli_update` job (leased only when `jobKinds` names it) has no installation: an `agent_add`'s `spec` says which agent to add, a `cli_update` updates the Synap CLI on the computer (`synap update`; its `spec` is empty). Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -61217,7 +61253,7 @@
         },
         "responses": {
           "200": {
-            "description": "Stored (`installationId` null for an `agent_add`)",
+            "description": "Stored (`installationId` null for an `agent_add` or a `cli_update`)",
             "content": {
               "application/json": {
                 "schema": {

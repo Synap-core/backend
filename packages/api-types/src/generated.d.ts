@@ -2973,6 +2973,7 @@ declare const AGENT_WAKE_REFUSALS: readonly [
 	"no_computer",
 	"no_waker",
 	"computer_offline",
+	"cli_outdated",
 	"wakes_off"
 ];
 export type AgentWakeRefusal = (typeof AGENT_WAKE_REFUSALS)[number];
@@ -3164,6 +3165,12 @@ declare const WORK_PROTOCOLS: readonly [
 	"work-folder"
 ];
 export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
+declare const CLI_UPDATE_STATES: readonly [
+	"needed",
+	"updating",
+	"did_not_take"
+];
+export type CliUpdateState = (typeof CLI_UPDATE_STATES)[number];
 export type AgentDirection = "external" | "house";
 /**
  * How one agent's writes land (founder, 2026-09-28: "reversible writes act"):
@@ -3341,6 +3348,21 @@ export interface AgentMetadata {
 	 * here or not in the agent's template `accepts` (`computerTakesOf`).
 	 */
 	takes?: WorkProtocol[];
+	/**
+	 * COMPUTER principals only: the person turned on "Update automatically"
+	 * (plan d8d386c6 §2; `machines.setAutoUpdate`): when the pod says its CLI
+	 * is below the minimum, the computer updates it itself. Absent = off; a
+	 * computer connected from 0511 on starts with it on (`ensureMachineAgent`).
+	 */
+	autoUpdate?: boolean;
+	/**
+	 * COMPUTER principals only: the folders its person added to what it trusts
+	 * (plan d8d386c6 §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`).
+	 * A run started inside a trusted folder loads that folder's project
+	 * settings; anywhere else it runs isolated from them. Its worker always
+	 * trusts the folder it starts in and its work root. Absent = none added.
+	 */
+	trustedFolders?: string[];
 	/**
 	 * How many pushes a day this agent's work may send its person (founder
 	 * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
@@ -29728,12 +29750,17 @@ export interface AskResult {
 	queue?: AskQueueBlock;
 }
 /**
- * What can start agents on a computer: its runner, online or not, and the
- * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
+ * What can start agents on a computer: its runner, online or not, the CLI
+ * version it said and the computer's "Wakes agents" switch. `null` = nothing
+ * on it can start agents.
  */
 export interface ComputerWaker {
 	online: boolean;
 	wakesAgents: boolean;
+	/** The CLI version its last poll said; `null` = it said none. */
+	version: string | null;
+	/** That version is below the pod's minimum; an unknown one is not (`cliVersionBelow`). */
+	outdated: boolean;
 }
 /** Where a principal's newest key stands — ONE derivation, server-side. */
 export type MachineKeyState = "active" | "expired" | "expiring" | "none" | "revoked";
@@ -29797,9 +29824,37 @@ export interface MachineView {
 	takes: WorkProtocol[] | null;
 	/**
 	 * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
-	 * waker ever ran on it; `online` = it polled within the wake lease.
+	 * waker ever ran on it; `online` = it polled within the wake lease;
+	 * `outdated` = the CLI version it said is below the pod's minimum.
 	 */
 	waker: ComputerWaker | null;
+	/**
+	 * Where an update of its CLI stands (`cliUpdateStateOf`, plan d8d386c6 §2):
+	 * `null` = nothing to update (no waker ever ran on it, or it runs the
+	 * minimum or newer). `lastJob` = its newest "Update now" (`cli_update`).
+	 */
+	cliUpdate: {
+		/** The version its waker last said; null = it said none. */
+		current: string | null;
+		lastJob: {
+			error: string | null;
+			finishedAt: Date | null;
+			/** When its runner took it; null = nobody has yet. */
+			leasedAt: Date | null;
+			queuedAt: Date;
+			status: HostJobStatus;
+		} | null;
+		minimum: string;
+		state: CliUpdateState;
+	} | null;
+	/** "Update automatically" is on (`agentMetadata.autoUpdate`). */
+	autoUpdate: boolean;
+	/**
+	 * The folders its person added to what it trusts
+	 * (`computerTrustedFoldersOf`); its worker always trusts the folder it
+	 * starts in and its work root. `[]` = none added.
+	 */
+	trustedFolders: string[];
 	/** "Installs from the pod" is on: the computer installs software on itself. */
 	hostsServices: boolean;
 	/**
@@ -58870,6 +58925,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "revoked";
 			};
 		}>;
+		setAutoUpdate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				autoUpdate?: undefined;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				autoUpdate: boolean;
+				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
 		setBelongsTo: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				belongsTo: "agent" | "person" | "shared";
@@ -59096,6 +59197,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				takes: ("code" | "work-folder")[] | null;
 			};
 		}>;
+		setTrustedFolders: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				folders: string[];
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				proposalId: string;
+				status: "proposed";
+				trustedFolders?: undefined;
+			} | {
+				proposalId?: undefined;
+				status: "updated";
+				trustedFolders: string[];
+			};
+		}>;
 		setWakesAgents: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				enabled: boolean;
@@ -59140,6 +59287,51 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId?: undefined;
 				status: "updated";
 				wakesAgents: boolean;
+			};
+		}>;
+		updateCli: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				jobId?: undefined;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				jobId: string;
+				proposalId?: undefined;
+				status: "already_queued" | "queued";
 			};
 		}>;
 	}>>;
@@ -64459,7 +64651,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {

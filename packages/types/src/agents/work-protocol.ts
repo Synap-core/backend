@@ -92,3 +92,57 @@ export function computerTakesOf(meta: unknown): WorkProtocol[] | null {
   if (!Array.isArray(raw)) return null;
   return WORK_PROTOCOLS.filter((p) => raw.includes(p));
 }
+
+// ─── Trusted folders (plan d8d386c6 §3) ─────────────────────────────────────
+
+/** The most folders a computer trusts. */
+export const TRUSTED_FOLDERS_MAX = 20;
+/** The longest path a trusted folder may have. */
+export const TRUSTED_FOLDER_MAX_LENGTH = 500;
+
+/**
+ * Folders too wide to trust: the whole disk, the folder of every home, and a
+ * home folder itself (`/`, `/Users`, `/home`, `~`, `/Users/<name>`,
+ * `/home/<name>`, `/root`). Trusting one would load the settings of every
+ * project under it. A trailing `/` is ignored.
+ */
+const TOO_WIDE_FOLDER = /^(?:\/|~|\/root|\/(?:Users|home)(?:\/[^/]+)?)$/;
+
+/**
+ * A folder a computer may trust: an absolute path (`/…`) or one under its
+ * home (`~/…`), with no `..` segment (a path that climbs out of what it
+ * names is never a trust), and never the whole disk or a home folder itself
+ * ({@link TOO_WIDE_FOLDER}). macOS and Linux first (decision 99fec634).
+ */
+export function isTrustedFolderPath(path: unknown): path is string {
+  if (typeof path !== "string") return false;
+  if (path.length === 0 || path.length > TRUSTED_FOLDER_MAX_LENGTH)
+    return false;
+  if (path !== path.trim() || /[\0\r\n]/.test(path)) return false;
+  if (!(path.startsWith("/") || path === "~" || path.startsWith("~/")))
+    return false;
+  if (TOO_WIDE_FOLDER.test(path.replace(/(.)\/+$/, "$1"))) return false;
+  return !path.split("/").includes("..");
+}
+
+/**
+ * The folders a computer's person ADDED to what it trusts, read off its
+ * `agentMetadata.trustedFolders` (set with `machines.setTrustedFolders`). A
+ * run started inside a trusted folder loads that folder's project settings
+ * (hooks, its MCP servers); anywhere else it runs isolated from them. The
+ * worker always trusts the folder it was started in (`--cwd`) and its work
+ * root; these are trusted beside them (wire contract of plan d8d386c6). `[]`
+ * = none added. A path that is not a folder path is dropped; duplicates are
+ * kept once, in order.
+ */
+export function computerTrustedFoldersOf(meta: unknown): string[] {
+  const raw =
+    meta && typeof meta === "object"
+      ? (meta as { trustedFolders?: unknown }).trustedFolders
+      : undefined;
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter(isTrustedFolderPath))].slice(
+    0,
+    TRUSTED_FOLDERS_MAX
+  );
+}

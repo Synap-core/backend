@@ -1091,3 +1091,5 @@ export * from "./tool-surface.js";
 export * from "./run-choice.js";
 // How a handed session is worked (code | work-folder), and what fits an agent.
 export * from "./work-protocol.js";
+// The CLI a computer runs: its minimum version and where an update stands.
+export * from "./cli-version.js";

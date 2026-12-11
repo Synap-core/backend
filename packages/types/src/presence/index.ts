@@ -594,6 +594,13 @@ export const SENSITIVE_ACTIONS = {
   // What work the computer takes (decision a47cab7b): which hand-offs to its
   // agents the pod lets through.
   "machines.setTakes": "setup",
+  // The folders whose project settings its runs load (plan d8d386c6 §3): code
+  // in a trusted folder runs with the person's sign-in.
+  "machines.setTrustedFolders": "setup",
+  // Its Synap CLI updated now, or by itself when the pod needs a newer one
+  // (plan d8d386c6 §2): software installed on the computer.
+  "machines.updateCli": "setup",
+  "machines.setAutoUpdate": "setup",
   "machines.setBelongsTo": "setup",
   // An agent added to a computer from pod admin (decision 6d3306dd): the
   // click is the approval and makes the agent's key.
@@ -685,6 +692,9 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setHostsServices": { action: "update", objectKind: "machine" },
   "machines.setWakesAgents": { action: "update", objectKind: "machine" },
   "machines.setTakes": { action: "update", objectKind: "machine" },
+  "machines.setTrustedFolders": { action: "update", objectKind: "machine" },
+  "machines.updateCli": { action: "update", objectKind: "machine" },
+  "machines.setAutoUpdate": { action: "update", objectKind: "machine" },
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
   "machines.addAgent": { action: "add", objectKind: "agent" },
   "installations.request": { action: "install", objectKind: "installation" },

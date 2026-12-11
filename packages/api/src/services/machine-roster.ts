@@ -49,12 +49,17 @@ import {
   MACHINE_AGENT_TYPE,
   agentDisplayName,
   type AgentEffectiveWriteMode,
+  type CliUpdateState,
+  cliUpdateStateOf,
+  computerAutoUpdateOf,
   computerTakesOf,
+  computerTrustedFoldersOf,
   type WorkProtocol,
 } from "@synap-core/types/agents";
 import { readEffectiveAgentWriteMode } from "@synap/database/agent-governance";
 import type { ComputerBelongsTo } from "@synap-core/types/computers";
 import { computerWakerOf, wakesAgentsOf } from "./computer-waker.js";
+import { cliMinimumVersion } from "./cli-minimum.js";
 import type { ComputerWaker } from "./agent-dispatch/agent-wake.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
@@ -85,6 +90,8 @@ interface KeyRow {
   lastUsedAt: Date | null;
   /** On a COMPUTER's key: its waker's last poll (the wake lease, `computer-waker.ts`). */
   workerServedAt: Date | null;
+  /** The CLI version that poll said. */
+  workerServedVersion: string | null;
   createdAt: Date;
   /** What the key may do (`host.runner`, `box.runner`, ...). */
   scope: string[] | null;
@@ -168,9 +175,37 @@ export interface MachineView {
   takes: WorkProtocol[] | null;
   /**
    * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
-   * waker ever ran on it; `online` = it polled within the wake lease.
+   * waker ever ran on it; `online` = it polled within the wake lease;
+   * `outdated` = the CLI version it said is below the pod's minimum.
    */
   waker: ComputerWaker | null;
+  /**
+   * Where an update of its CLI stands (`cliUpdateStateOf`, plan d8d386c6 §2):
+   * `null` = nothing to update (no waker ever ran on it, or it runs the
+   * minimum or newer). `lastJob` = its newest "Update now" (`cli_update`).
+   */
+  cliUpdate: {
+    state: CliUpdateState;
+    /** The version its waker last said; null = it said none. */
+    current: string | null;
+    minimum: string;
+    lastJob: {
+      status: HostJobStatus;
+      queuedAt: Date;
+      /** When its runner took it; null = nobody has yet. */
+      leasedAt: Date | null;
+      finishedAt: Date | null;
+      error: string | null;
+    } | null;
+  } | null;
+  /** "Update automatically" is on (`agentMetadata.autoUpdate`). */
+  autoUpdate: boolean;
+  /**
+   * The folders its person added to what it trusts
+   * (`computerTrustedFoldersOf`); its worker always trusts the folder it
+   * starts in and its work root. `[]` = none added.
+   */
+  trustedFolders: string[];
   /** "Installs from the pod" is on: the computer installs software on itself. */
   hostsServices: boolean;
   /**
@@ -228,6 +263,7 @@ export async function isMachineRevoked(
       revokedAt: apiKeys.revokedAt,
       lastUsedAt: apiKeys.lastUsedAt,
       workerServedAt: apiKeys.workerServedAt,
+      workerServedVersion: apiKeys.workerServedVersion,
       createdAt: apiKeys.createdAt,
       scope: apiKeys.scope,
     })
@@ -514,22 +550,59 @@ async function loadMachineViews(
     ])
   );
 
+  // Each computer's newest "Update now" (`cli_update`), bounded by these
+  // computers, and the keys of the computers and what they host: two
+  // independent reads, run together.
   const principalIds = [...machineIds, ...hostedIds];
-  const keys: KeyRow[] = await db
-    .select({
-      id: apiKeys.id,
-      userId: apiKeys.userId,
-      isActive: apiKeys.isActive,
-      expiresAt: apiKeys.expiresAt,
-      revokedAt: apiKeys.revokedAt,
-      lastUsedAt: apiKeys.lastUsedAt,
-      workerServedAt: apiKeys.workerServedAt,
-      createdAt: apiKeys.createdAt,
-      scope: apiKeys.scope,
-    })
-    .from(apiKeys)
-    .where(inArray(apiKeys.userId, principalIds));
-  const keysOf = (userId: string) => keys.filter((k) => k.userId === userId);
+  const [updates, keys] = await Promise.all([
+    db
+      .selectDistinctOn([hostJobs.machineUserId], {
+        machineUserId: hostJobs.machineUserId,
+        status: hostJobs.status,
+        queuedAt: hostJobs.queuedAt,
+        leasedAt: hostJobs.leasedAt,
+        finishedAt: hostJobs.finishedAt,
+        error: hostJobs.error,
+      })
+      .from(hostJobs)
+      .where(
+        and(
+          inArray(hostJobs.machineUserId, machineIds),
+          eq(hostJobs.kind, "cli_update")
+        )
+      )
+      .orderBy(hostJobs.machineUserId, desc(hostJobs.queuedAt)),
+    db
+      .select({
+        id: apiKeys.id,
+        userId: apiKeys.userId,
+        isActive: apiKeys.isActive,
+        expiresAt: apiKeys.expiresAt,
+        revokedAt: apiKeys.revokedAt,
+        lastUsedAt: apiKeys.lastUsedAt,
+        workerServedAt: apiKeys.workerServedAt,
+        workerServedVersion: apiKeys.workerServedVersion,
+        createdAt: apiKeys.createdAt,
+        scope: apiKeys.scope,
+      })
+      .from(apiKeys)
+      .where(inArray(apiKeys.userId, principalIds)),
+  ]);
+  const lastUpdateOf = new Map(
+    updates.map((r) => [
+      r.machineUserId,
+      {
+        status: r.status,
+        queuedAt: r.queuedAt,
+        leasedAt: r.leasedAt,
+        finishedAt: r.finishedAt,
+        error: r.error,
+      },
+    ])
+  );
+  const minimum = cliMinimumVersion();
+  const keysOf = (userId: string): KeyRow[] =>
+    keys.filter((k) => k.userId === userId);
 
   const now = Date.now();
   const liveKeyIds = machines
@@ -552,6 +625,36 @@ async function loadMachineViews(
       const own = keysOf(m.id);
       const key = pickKey(own, now);
       const refused = hostRunnerRefused(m.meta);
+      const wakerKey = own
+        .filter((k) => k.workerServedAt)
+        .sort(
+          (a, b) => b.workerServedAt!.getTime() - a.workerServedAt!.getTime()
+        )[0];
+      const waker = computerWakerOf(
+        {
+          stamp: wakerKey
+            ? {
+                at: wakerKey.workerServedAt!,
+                version: wakerKey.workerServedVersion,
+              }
+            : null,
+          wakesAgents: wakesAgentsOf(meta),
+        },
+        new Date(now),
+        minimum
+      );
+      const lastUpdate = lastUpdateOf.get(m.id) ?? null;
+      // A version the waker did not say, or one that is not a version, is
+      // neither outdated nor owed an update: the poll's door lets it work
+      // (`cliOutdatedRefusal`), so the roster never says otherwise.
+      const updateState = waker
+        ? cliUpdateStateOf({
+            version: waker.version,
+            minimum,
+            lastJob: lastUpdate,
+            now: new Date(now),
+          })
+        : null;
       const labels = key
         ? grantRows
             .filter((g) => g.apiKeyId === key.id && g.label)
@@ -575,13 +678,17 @@ async function loadMachineViews(
         runsScripts: meta.runsScripts === true,
         wakesAgents: wakesAgentsOf(meta),
         takes: computerTakesOf(meta),
-        waker: computerWakerOf(
-          {
-            wakerSeenAt: newest(own.map((k) => k.workerServedAt)),
-            wakesAgents: wakesAgentsOf(meta),
-          },
-          new Date(now)
-        ),
+        waker,
+        cliUpdate: updateState
+          ? {
+              state: updateState,
+              current: waker!.version,
+              minimum,
+              lastJob: lastUpdate,
+            }
+          : null,
+        autoUpdate: computerAutoUpdateOf(meta),
+        trustedFolders: computerTrustedFoldersOf(meta),
         hostsServices: meta.hostsServices === true,
         hostRunnerKey: liveKeyCarriesHostRunner(own, now),
         hostRunnerSeenAt: hostRunnerSeenAt(m.meta),
@@ -768,6 +875,82 @@ export async function setMachineTakes(
       agentMetadata: takes
         ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('takes', ${JSON.stringify(takes)}::jsonb)`
         : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'takes'`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(users.id, machineUserId), eq(users.agentType, MACHINE_AGENT_TYPE))
+    );
+}
+
+/**
+ * A computer as the doors its Synap CLI calls name it (the waker's poll and
+ * its 426, the run claim's 426): who it is and how its person set it (plan
+ * d8d386c6 §2, §3). Its OpenAPI schema is `ComputerWakeViewSchema`
+ * (`routers/hub-protocol/rest/_codecs/computer.ts`).
+ */
+export interface ComputerWakeView {
+  id: string;
+  name: string | null;
+  /** "Update automatically" (`agentMetadata.autoUpdate`). */
+  autoUpdate: boolean;
+  /** The folders its person added to what it trusts; `[]` = none added. */
+  trustedFolders: string[];
+}
+
+/** THE builder of {@link ComputerWakeView}, from the computer's user row. */
+export function computerWakeView(machine: {
+  id: string;
+  name: string | null;
+  agentMetadata: unknown;
+}): ComputerWakeView {
+  return {
+    id: machine.id,
+    name: machine.name ?? null,
+    autoUpdate: computerAutoUpdateOf(machine.agentMetadata),
+    trustedFolders: computerTrustedFoldersOf(machine.agentMetadata),
+  };
+}
+
+/**
+ * "Update automatically" (plan d8d386c6 §2): when the pod says its CLI is
+ * below the minimum, the computer updates it itself. Recorded on the computer
+ * (`agentMetadata.autoUpdate`, off when absent); its waker's poll carries it
+ * (`computer.autoUpdate`). A switch only: no key changes.
+ */
+export async function setMachineAutoUpdate(
+  machineUserId: string,
+  enabled: boolean
+): Promise<void> {
+  await db
+    .update(users)
+    .set({
+      agentMetadata: drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('autoUpdate', ${enabled}::boolean)`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(users.id, machineUserId), eq(users.agentType, MACHINE_AGENT_TYPE))
+    );
+}
+
+/**
+ * The folders this computer's person adds to what it trusts (plan d8d386c6
+ * §3); none removes the key (its worker still trusts the folder it starts in
+ * and its work root). Recorded on the computer
+ * (`agentMetadata.trustedFolders`); its waker's poll carries them
+ * (`computer.trustedFolders`) and its worker reads them before a run. A
+ * setting only: no key changes.
+ */
+export async function setMachineTrustedFolders(
+  machineUserId: string,
+  folders: readonly string[]
+): Promise<void> {
+  await db
+    .update(users)
+    .set({
+      agentMetadata:
+        folders.length > 0
+          ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('trustedFolders', ${JSON.stringify(folders)}::jsonb)`
+          : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'trustedFolders'`,
       updatedAt: new Date(),
     })
     .where(

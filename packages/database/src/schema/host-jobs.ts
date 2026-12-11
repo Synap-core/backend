@@ -38,7 +38,8 @@ import { skills } from "./skills.js";
 
 /**
  * What a host job does (plan 64072312 U4). `agent_add` (0498) adds an agent
- * from a template to the computer: the one kind with no installation.
+ * from a template to the computer and `cli_update` (0511) updates the Synap
+ * CLI on it: the two kinds with no installation.
  */
 export const HOST_JOB_KINDS = [
   "install",
@@ -48,6 +49,7 @@ export const HOST_JOB_KINDS = [
   "provider_op",
   "verb",
   "agent_add",
+  "cli_update",
 ] as const;
 export type HostJobKind = (typeof HOST_JOB_KINDS)[number];
 
@@ -108,9 +110,10 @@ export const hostJobs = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     kind: text("kind", { enum: HOST_JOB_KINDS }).notNull(),
     /**
-     * The installation the job works on. Null only for `agent_add` (0498,
-     * CHECK `host_jobs_installation_required`): adding an agent installs
-     * nothing the pod tracks as an installation.
+     * The installation the job works on. Null only for `agent_add` (0498)
+     * and `cli_update` (0511), CHECK `host_jobs_installation_required`:
+     * adding an agent or updating the CLI installs nothing the pod tracks as
+     * an installation.
      */
     installationId: uuid("installation_id").references(() => installations.id, {
       onDelete: "cascade",

@@ -872,3 +872,175 @@ describe("/devices/[id] — what each agent runs now, when it cannot be read", (
     }
   });
 });
+
+// Rules out (plan d8d386c6 §2): a computer too old for the pod with no word
+// for it and no way out, two filled buttons in one state, a button that
+// cannot reach the computer (installs off: the command instead), and an
+// update shown for a computer that is not answering.
+describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
+  const ONLINE = {
+    online: true,
+    wakesAgents: true,
+    version: "1.12.0",
+    outdated: true,
+  };
+  const update = (state: string, lastJob: unknown = null) => ({
+    state,
+    current: "1.12.0",
+    minimum: "1.13.0",
+    lastJob,
+  });
+  // The viewer is its person (Ada, u-1) unless a test says otherwise.
+  const render = (over: Record<string, unknown>, me = "u-1") => {
+    h.answers.set("users.me", { id: me });
+    h.answers.set("machines.adminList", [
+      computer({
+        wakesAgents: true,
+        waker: ONLINE,
+        hostsServices: true,
+        hostRunnerKey: true,
+        ...over,
+      }),
+    ]);
+    try {
+      const html = renderToStaticMarkup(<ComputerPage />);
+      return { html, page: text(html) };
+    } finally {
+      h.answers.delete("users.me");
+    }
+  };
+  // HeroUI's filled button is the one whose colour fills it.
+  const filled = (html: string) =>
+    (
+      html.match(/<button[^>]*\bbg-primary\b[^>]*>[\s\S]*?<\/button>/g) ?? []
+    ).map(text);
+
+  it("needed: the mark with both versions and ONE filled button, Update now, through machines.updateCli", () => {
+    const { html, page } = render({ cliUpdate: update("needed") });
+    expect(page).toContain("Synap on this computer");
+    expect(page).toContain("Update needed (has 1.12.0, needs 1.13.0)");
+    expect(filled(html).map((b) => b.trim())).toEqual(["Update now"]);
+    expect(h.mutations).toContain("machines.updateCli");
+    // The anchor a cli_outdated fix lands on, and it leads the page.
+    expect(html).toMatch(/data-update-leads=""[^>]*>\s*<div id="update"/);
+    expect(page).not.toContain("synap update");
+    // Its agents card agrees: too old, never "Ready" (the wake rule's order).
+    expect(html).toContain('data-setup="outdated"');
+    expect(page).toContain("Synap out of date");
+  });
+
+  it("a pod admin on another person's computer: the state and the command, never Update now", () => {
+    const { html, page } = render({ cliUpdate: update("needed") }, "u-admin");
+    expect(page).toContain("Update needed (has 1.12.0, needs 1.13.0)");
+    expect(page).toContain("Only Ada can update it from this page");
+    expect(filled(html)).toEqual([]);
+    expect(html).toContain(">synap update</code>");
+  });
+
+  it("installs off: no button, the command to run on it, and how to update it from here", () => {
+    const { html, page } = render({
+      cliUpdate: update("needed"),
+      hostsServices: false,
+      hostRunnerKey: false,
+    });
+    expect(filled(html)).toEqual([]);
+    expect(html).toContain(">synap update</code>");
+    expect(page).toContain("Installs from the pod");
+  });
+
+  it("updating: the mark, no button, no command", () => {
+    const { html, page } = render({
+      cliUpdate: update("updating", {
+        status: "running",
+        queuedAt: "2026-12-11T12:00:00Z",
+        error: null,
+      }),
+    });
+    expect(page).toContain("Updating");
+    expect(filled(html)).toEqual([]);
+    expect(html).not.toContain(">synap update</code>");
+  });
+
+  it("did not take: says so, what the computer said, the command, and ONE filled Try again", () => {
+    const { html, page } = render({
+      cliUpdate: update("did_not_take", {
+        status: "failed",
+        queuedAt: "2026-12-11T12:00:00Z",
+        error: "npm: EACCES",
+      }),
+    });
+    expect(page).toContain("The update did not take");
+    expect(page).toContain("What it said: npm: EACCES");
+    expect(html).toContain(">synap update</code>");
+    expect(filled(html).map((b) => b.trim())).toEqual(["Try again"]);
+  });
+
+  it("nothing to update, or not answering now: no card", () => {
+    expect(render({ cliUpdate: null }).page).not.toContain(
+      "Synap on this computer"
+    );
+    expect(
+      render({
+        cliUpdate: update("needed"),
+        waker: { ...ONLINE, online: false },
+      }).page
+    ).not.toContain("Synap on this computer");
+  });
+});
+
+// Rules out (plan d8d386c6 §2, §3): "Update automatically" and the trusted
+// folders owed a screen; a switch drawn off for a computer set to update
+// itself; folders set and not shown.
+describe("/devices/[id] — Updates and Trusted folders, in its settings", () => {
+  // The viewer is its person (Ada, u-1) unless a test says otherwise.
+  const render = (over: Record<string, unknown>, me = "u-1") => {
+    h.answers.set("users.me", { id: me });
+    h.answers.set("machines.adminList", [computer(over)]);
+    try {
+      return onTab("settings");
+    } finally {
+      h.answers.delete("users.me");
+    }
+  };
+
+  it("Update automatically: the switch is its state, through machines.setAutoUpdate", () => {
+    const on = render({ autoUpdate: true });
+    expect(text(on)).toContain("Update Synap on Build box automatically");
+    expect(text(on)).toContain("installs it and restarts by itself");
+    expect(h.mutations).toContain("machines.setAutoUpdate");
+    expect(text(render({ autoUpdate: false }))).toContain(
+      "waits to be updated from this page"
+    );
+  });
+
+  it("trusted folders: what it always trusts said, the added ones shown, one Change door through machines.setTrustedFolders", () => {
+    const unset = text(render({ trustedFolders: [] }));
+    expect(unset).toContain("Trusted folders");
+    expect(unset).toContain(
+      "Agents on Build box trust the folder their work starts in and its work folder."
+    );
+    const set = render({ trustedFolders: ["~/code", "/srv/work"] });
+    expect(set).toContain(">~/code</li>");
+    expect(set).toContain(">/srv/work</li>");
+    expect(text(set)).toContain("and these folders too");
+    expect(h.mutations).toContain("machines.setTrustedFolders");
+  });
+
+  it("a pod admin on another person's computer reads both, with no switch and no Change door", () => {
+    const trustedCard = (html: string) =>
+      text(
+        html.slice(
+          html.indexOf("Trusted folders"),
+          html.indexOf("Whose computer it is")
+        )
+      );
+    const over = { autoUpdate: true, trustedFolders: ["~/code"] };
+    expect(trustedCard(render(over))).toContain("Change");
+    const html = render(over, "u-admin");
+    const page = text(html);
+    expect(page).toContain("installs it and restarts by itself");
+    expect(page).not.toContain("Update Synap on Build box automatically");
+    expect(html).toContain(">~/code</li>");
+    expect(trustedCard(html)).not.toContain("Change");
+  });
+});

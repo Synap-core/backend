@@ -138,6 +138,21 @@ export interface AgentMetadata {
    */
   takes?: WorkProtocol[];
   /**
+   * COMPUTER principals only: the person turned on "Update automatically"
+   * (plan d8d386c6 §2; `machines.setAutoUpdate`): when the pod says its CLI
+   * is below the minimum, the computer updates it itself. Absent = off; a
+   * computer connected from 0511 on starts with it on (`ensureMachineAgent`).
+   */
+  autoUpdate?: boolean;
+  /**
+   * COMPUTER principals only: the folders its person added to what it trusts
+   * (plan d8d386c6 §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`).
+   * A run started inside a trusted folder loads that folder's project
+   * settings; anywhere else it runs isolated from them. Its worker always
+   * trusts the folder it starts in and its work root. Absent = none added.
+   */
+  trustedFolders?: string[];
+  /**
    * How many pushes a day this agent's work may send its person (founder
    * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
    * only by `agentUsers.setPushLimit`; read by the push producer

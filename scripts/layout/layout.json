@@ -74,7 +74,7 @@
   "layouts": {
     "backend-ci": {
       "self": "synap-backend",
-      "siblings": ["synap-control-plane-api", "synap-app"]
+      "siblings": ["synap-control-plane-api", "synap-app", "synap-cli"]
     },
     "app-ci": {
       "self": "synap-app",

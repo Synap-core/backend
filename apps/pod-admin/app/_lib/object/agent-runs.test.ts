@@ -477,6 +477,7 @@ describe("wakeFixDoor — THE page each wake refusal's fix names", () => {
       { kind: "computer", href: "/devices/c1#start-agents" },
     ],
     ["wakes_off", { kind: "computer", href: "/devices/c1#start-agents" }],
+    ["cli_outdated", { kind: "computer", href: "/devices/c1#update" }],
     ["binding_broken", null],
     ["no_template_wake", null],
     [null, null],

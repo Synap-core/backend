@@ -552,6 +552,35 @@ describe("Starts its agents — the card", () => {
     });
   });
 
+  it("answering with a Synap too old for the pod: never the ready mark, the switch on or off; the line points at the update", () => {
+    for (const wakesAgents of [true, false]) {
+      const card = startAgentsCard(
+        computer({
+          wakesAgents,
+          waker: { online: true, wakesAgents, outdated: true },
+        })
+      );
+      expect(card).toMatchObject({
+        mark: "outdated",
+        markLabel: "Synap out of date",
+        setup: null,
+        step: null,
+      });
+      expect(card.line).toBe(
+        "devbox can’t start its agents until Synap on it is updated: see “Synap on this computer” above."
+      );
+    }
+    // Not answering comes first (the wake rule's order): check it.
+    expect(
+      startAgentsCard(
+        computer({
+          wakesAgents: true,
+          waker: { online: false, wakesAgents: true, outdated: true },
+        })
+      ).mark
+    ).toBe("not_running");
+  });
+
   it("no word a person reads names the machinery", () => {
     for (const c of [
       computer({ waker: null }),
@@ -920,5 +949,149 @@ describe("Add agent — what it offers, where an add stands, its refusals", () =
     expect(
       addRefusalWords("NOT_FOUND", { computer: "d", agent: "a" })
     ).toBeNull();
+  });
+});
+
+// Rules out (plan d8d386c6 §2): a button that cannot reach the computer, a
+// second filled button beside the page's next move, and a failure the
+// computer reported left unsaid.
+describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
+  const online = { online: true, wakesAgents: true };
+  const u = (
+    state: "needed" | "updating" | "did_not_take",
+    lastJob: NonNullable<ComputerLike["cliUpdate"]>["lastJob"] = null,
+    current: string | null = "1.12.0"
+  ) => ({ state, current, minimum: "1.13.0", lastJob });
+  const sendable = { hostsServices: true, hostRunnerKey: true, waker: online };
+
+  it("needed, and the update can be sent: Update now, no command", () => {
+    const card = model.cliUpdateCard(
+      computer({ ...sendable, cliUpdate: u("needed") }),
+      null
+    )!;
+    expect(card).toMatchObject({ act: "update", command: null, pill: "stale" });
+    expect(card.markLabel).toBe("Update needed (has 1.12.0, needs 1.13.0)");
+    expect(
+      model.cliUpdateCard(
+        computer({ ...sendable, cliUpdate: u("needed", null, null) }),
+        null
+      )!.markLabel
+    ).toBe("Update needed (needs 1.13.0)");
+  });
+
+  it("needed, installs off or the key refused, or another next move: the command, never a button", () => {
+    for (const over of [
+      { hostsServices: false },
+      { hostRunnerKey: false },
+      // A computer whose key expired: reconnecting is the page's next move.
+      { key: key("expired", new Date(NOW - DAY)) },
+    ]) {
+      const card = model.cliUpdateCard(
+        computer({ ...sendable, ...over, cliUpdate: u("needed") }),
+        null
+      )!;
+      expect(card.act).toBeNull();
+      expect(card.command).toBe(model.CLI_UPDATE_COMMAND);
+    }
+  });
+
+  it("updating: no act, no command; did not take: the command, Try again, and what the computer said", () => {
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          cliUpdate: u("updating", {
+            status: "running",
+            queuedAt: new Date(NOW),
+            error: null,
+          }),
+        }),
+        null
+      )
+    ).toMatchObject({ act: null, command: null, detail: null });
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          cliUpdate: u("did_not_take", {
+            status: "failed",
+            queuedAt: new Date(NOW),
+            error: "npm: EACCES",
+          }),
+        }),
+        null
+      )
+    ).toMatchObject({
+      act: "retry",
+      command: model.CLI_UPDATE_COMMAND,
+      detail: "npm: EACCES",
+      pill: "down",
+    });
+  });
+
+  it("another person's computer (a pod admin's view): the state and the command, never a button", () => {
+    for (const state of ["needed", "did_not_take"] as const) {
+      const card = model.cliUpdateCard(
+        computer({
+          ...sendable,
+          owner: { id: "m2", name: "Marie" },
+          cliUpdate: u(state),
+        }),
+        "me"
+      )!;
+      expect(card.act).toBeNull();
+      expect(card.command).toBe(model.CLI_UPDATE_COMMAND);
+    }
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          owner: { id: "m2", name: "Marie" },
+          cliUpdate: u("needed"),
+        }),
+        "me"
+      )!.line
+    ).toContain("Only Marie can update it from this page");
+    // The same computer seen by Marie: her button.
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          owner: { id: "m2", name: "Marie" },
+          cliUpdate: u("needed"),
+        }),
+        "m2"
+      )!.act
+    ).toBe("update");
+  });
+
+  it("nothing to update, or not answering: no card", () => {
+    expect(model.cliUpdateCard(computer({ ...sendable }), null)).toBeNull();
+    expect(
+      model.cliUpdateCard(
+        computer({
+          ...sendable,
+          waker: { online: false, wakesAgents: true },
+          cliUpdate: u("needed"),
+        }),
+        null
+      )
+    ).toBeNull();
+  });
+});
+
+describe("parseTrustedFolders — what the dialog sends", () => {
+  it("one per line, blanks dropped, duplicates once; relative or climbing paths named", () => {
+    expect(
+      model.parseTrustedFolders("~/code\n\n /srv/work \n~/code\nrel/x\n/a/../b")
+    ).toEqual({
+      folders: ["~/code", "/srv/work"],
+      invalid: ["rel/x", "/a/../b"],
+      tooMany: false,
+    });
+  });
+  it("past the limit is said", () => {
+    const many = Array.from({ length: 25 }, (_, i) => `/f${i}`).join("\n");
+    expect(model.parseTrustedFolders(many).tooMany).toBe(true);
   });
 });

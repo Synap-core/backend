@@ -6926,6 +6926,17 @@ ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
   ON "host_jobs" (("spec" ->> 'agentUserId'))
   WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
+-- 0511: the Synap CLI updated from pod admin (`cli_update`) is a host job
+-- with no installation; one open update per computer.
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add', 'cli_update'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" IN ('agent_add', 'cli_update'));
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
+  ON "host_jobs" ("machine_user_id")
+  WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"

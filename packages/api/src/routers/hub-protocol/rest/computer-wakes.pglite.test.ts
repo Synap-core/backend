@@ -10,6 +10,10 @@
  * It says what the computer takes and leaves out each session the agent may
  * not be handed there (decision a47cab7b).
  *
+ * A waker below the minimum CLI is answered 426 `cli_outdated` after its
+ * lease is stamped, with how its person set the computer (`computer`:
+ * autoUpdate, trustedFolders), and the roster is not read (plan d8d386c6).
+ *
  * The roster (with what each agent may be handed), the handed read and the
  * sessions' work protocols are their own doors (tested where they live; the fit in
  * `agent-hand-off.pglite.test.ts`, the poll's real cost in
@@ -79,6 +83,7 @@ vi.mock("../../../services/agent-dispatch/work-fit.js", () => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import { registerComputerWakesRoutes } from "./computer-wakes.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -113,9 +118,9 @@ function appAs(vars: {
   return app;
 }
 
-const get = (app: HubHono) =>
+const get = (app: HubHono, version: string = CLI_MIN_VERSION) =>
   app.request("/computers/me/wakes", {
-    headers: { "x-synap-runner": "synap-waker/0.9.9" },
+    headers: { "x-synap-runner": `synap-waker/${version}` },
   });
 
 const agentRow = (
@@ -285,7 +290,7 @@ describe("GET /computers/me/wakes", () => {
       `select worker_served_version from api_keys where id = $1`,
       [KEY]
     );
-    expect(stamp.rows[0]!.worker_served_version).toBe("0.9.9");
+    expect(stamp.rows[0]!.worker_served_version).toBe(CLI_MIN_VERSION);
   });
 
   it("with the switch off, an empty list that says so, and the roster is not read", async () => {
@@ -293,6 +298,13 @@ describe("GET /computers/me/wakes", () => {
     const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
+      // Nothing set: no auto update, no folder added to what it trusts.
+      computer: {
+        id: MACHINE,
+        name: "devbox",
+        autoUpdate: false,
+        trustedFolders: [],
+      },
       wakesAgents: false,
       // No takes set: every work protocol.
       takes: ["code", "work-folder"],
@@ -355,6 +367,75 @@ describe("GET /computers/me/wakes", () => {
       // the templates the poll read once are handed to the roster.
       expect(h.fitCalls).toBe(0);
       expect(h.rosterOpts).toEqual([{ installedTemplates: expect.any(Array) }]);
+    } finally {
+      await q(
+        `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
+        [MACHINE]
+      );
+    }
+  });
+
+  it("carries the computer's settings: Update automatically and its trusted folders", async () => {
+    await q(
+      `UPDATE users SET agent_metadata = '{"wakesAgents": true, "autoUpdate": true, "trustedFolders": ["~/code", "/srv/work"]}' WHERE id = $1`,
+      [MACHINE]
+    );
+    h.roster = { agents: [], computers: [] };
+    try {
+      const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { computer: unknown }).computer).toEqual({
+        id: MACHINE,
+        name: "devbox",
+        autoUpdate: true,
+        trustedFolders: ["~/code", "/srv/work"],
+      });
+    } finally {
+      await q(
+        `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
+        [MACHINE]
+      );
+    }
+  });
+
+  it("a waker below the minimum CLI: 426 cli_outdated after its lease is stamped, the roster unread", async () => {
+    // Its own key: the per-key stamp throttle of the polls above is not in the way.
+    const OLD_KEY = "00000000-0000-4000-8000-000000000002";
+    await q(`INSERT INTO api_keys (id, user_id) VALUES ($1, $2)`, [
+      OLD_KEY,
+      MACHINE,
+    ]);
+    await q(
+      `UPDATE users SET agent_metadata = '{"wakesAgents": true, "autoUpdate": true}' WHERE id = $1`,
+      [MACHINE]
+    );
+    h.roster = {
+      agents: [agentRow("cc-here", MACHINE, "can_wake")],
+      computers: [],
+    };
+    try {
+      const res = await get(
+        appAs({ userId: PERSON, agentUserId: MACHINE, apiKeyId: OLD_KEY }),
+        "1.12.0"
+      );
+      expect(res.status).toBe(426);
+      expect(await res.json()).toMatchObject({
+        code: "cli_outdated",
+        minimum: CLI_MIN_VERSION,
+        current: "1.12.0",
+        computer: { id: MACHINE, autoUpdate: true, trustedFolders: [] },
+      });
+      // Online and out of date, never offline: the lease holds the old version.
+      const stamp = await q<{
+        worker_served_at: string | null;
+        worker_served_version: string | null;
+      }>(
+        `select worker_served_at, worker_served_version from api_keys where id = $1`,
+        [OLD_KEY]
+      );
+      expect(stamp.rows[0]!.worker_served_at).not.toBeNull();
+      expect(stamp.rows[0]!.worker_served_version).toBe("1.12.0");
+      expect(h.rosterCalls).toHaveLength(0);
     } finally {
       await q(
         `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,

@@ -258,6 +258,39 @@ export function useSetMachineTakes(
   );
 }
 
+/** The folders whose project settings this computer's runs load (plan d8d386c6 §3). */
+export function useSetMachineTrustedFolders(
+  defaults?: ActionHandlers<typeof trpc.machines.setTrustedFolders.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.setTrustedFolders",
+    trpc.machines.setTrustedFolders.useMutation(),
+    defaults
+  );
+}
+
+/** "Update now": update the Synap CLI on this computer (plan d8d386c6 §2). */
+export function useUpdateMachineCli(
+  defaults?: ActionHandlers<typeof trpc.machines.updateCli.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.updateCli",
+    trpc.machines.updateCli.useMutation(),
+    defaults
+  );
+}
+
+/** "Update automatically": the computer updates its CLI when the pod needs a newer one. */
+export function useSetMachineAutoUpdate(
+  defaults?: ActionHandlers<typeof trpc.machines.setAutoUpdate.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.setAutoUpdate",
+    trpc.machines.setAutoUpdate.useMutation(),
+    defaults
+  );
+}
+
 /** Whose computer this is (backend#828), sensitive since W3 slice 3 (#827). */
 export function useSetMachineBelongsTo(
   defaults?: ActionHandlers<typeof trpc.machines.setBelongsTo.useMutation>

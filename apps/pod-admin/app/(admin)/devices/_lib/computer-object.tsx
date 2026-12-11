@@ -18,14 +18,18 @@
  *
  * One focus (rule surfaces "One focus per screen"): the Overview is its
  * agents (and "Add agent" on the person's own computer, `machines.addAgent`:
- * the added agent waits for its computer, a refusal stays on the card),
- * setting it up to start them ("Set up this computer", one guided step that
- * leads until it ends on the ready mark), and its keys; the header's one primary
- * is the next move its state names (`computerNextMove`: Reconnect, Set it
- * up, or none). Configuration (rename, key lifetime, scripts, installs,
- * whose it is, what its agents may do) is one step away: the ⋯ menu and the
- * Settings tab. A switch's state is its mark; a refused change stays on its
- * card (`WriteRefusal`), never a toast that folds.
+ * the added agent waits for its computer, a refusal stays on the card), its
+ * Synap when it is too old for the pod (drawn only while an update is owed,
+ * leading the page; "Update now", `machines.updateCli`, plan d8d386c6 §2,
+ * only on the person's own computer), setting it up to start them ("Set up
+ * this computer", one guided step that leads until it ends on the ready
+ * mark), and its keys; the header's one primary is the next move its state
+ * names (`computerNextMove`: Reconnect, Set it up, or none). Configuration
+ * (rename, key lifetime, scripts, installs, whose it is, what its agents may
+ * do, and, on the person's own computer, its updates and trusted folders)
+ * is one step away: the ⋯ menu and the Settings tab. A switch's state is
+ * its mark; a refused change stays on its card (`WriteRefusal`), never a
+ * toast that folds.
  */
 
 import {
@@ -69,16 +73,20 @@ import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { SubjectActivity } from "../../../_lib/object/subject-activity";
 import {
   useAddAgentToComputer,
+  useSetMachineAutoUpdate,
   useSetMachineBelongsTo,
   useSetMachineHostsServices,
   useSetMachineRunsScripts,
   useSetMachineTakes,
+  useSetMachineTrustedFolders,
   useSetMachineWakesAgents,
+  useUpdateMachineCli,
 } from "../../../_lib/presence/use-sensitive-actions";
 import {
   MOVE_ANCHOR,
   TAKES_ANCHOR,
   START_AGENTS_ANCHOR,
+  UPDATE_ANCHOR,
   runningByAgent,
   runsMove,
   type LiveRun,
@@ -108,6 +116,7 @@ import { ConfirmModal } from "../../components/confirm-modal";
 import {
   ComputerKeyLifetimeModal,
   RenameComputerModal,
+  TrustedFoldersModal,
 } from "./computer-modals";
 import { ComputerWrites, useAgentsOnComputer } from "./computer-writes-section";
 import { ComputerAccessSection } from "./computer-access-section";
@@ -124,9 +133,11 @@ import {
   addRefusalWords,
   addWaitingLine,
   agentAddState,
+  autoUpdateLine,
   belongsToChangeNeedsConfirm,
   belongsToChoices,
   belongsToMark,
+  cliUpdateCard,
   computerNextMove,
   computerSummary,
   installsKeyRefused,
@@ -147,7 +158,9 @@ import {
   takesInput,
   takesLine,
   takesSavedLine,
+  trustedFoldersLine,
   type AddRosterAgentLike,
+  type CliUpdateCard,
   type AgentTemplateLike,
   type ComputerLike,
   type StartAgentsCard,
@@ -203,7 +216,9 @@ export function ComputerObject({
   const pathname = usePathname();
   const tc = computersT();
   const utils = trpc.useUtils();
-  const [dialog, setDialog] = useState<null | "rename" | "lifetime">(null);
+  const [dialog, setDialog] = useState<
+    null | "rename" | "lifetime" | "trusted"
+  >(null);
   const [proposalId, setProposalId] = useState<string | null>(null);
   // Leaving "An agent's" waits here for its confirm (it takes approvals back).
   const [leaveAgents, setLeaveAgents] = useState<ComputerBelongsTo | null>(
@@ -261,6 +276,31 @@ export function ComputerObject({
   // "Installs from the pod" (backend#779): a sensitive action, like Runs scripts.
   const hostsServices = useSetMachineHostsServices({
     onSuccess: onSwitched,
+    onError: onSwitchFailed,
+  });
+  // Its Synap (plan d8d386c6 §2): "Update now" and "Update automatically",
+  // sensitive actions. The card's mark is the pod's (`cliUpdate`); a refused
+  // or proposed change stays on its card (`ChangeAnswer`).
+  const updateCli = useUpdateMachineCli({
+    onSuccess: onSwitched,
+    onError: (err) => {
+      onSwitchFailed(err);
+      // Its button was busy: put the reader on the card where it is said.
+      focusAnchor(UPDATE_ANCHOR);
+    },
+  });
+  const autoUpdate = useSetMachineAutoUpdate({
+    onSuccess: onSwitched,
+    onError: onSwitchFailed,
+  });
+  // Trusted folders (plan d8d386c6 §3): saved from its dialog.
+  const trustedFolders = useSetMachineTrustedFolders({
+    onSuccess: async (out) => {
+      setDialog(null);
+      if (out.status !== "proposed")
+        addToast({ title: tc("trusted.saved"), color: "default" });
+      await utils.machines.invalidate();
+    },
     onError: onSwitchFailed,
   });
   const belongsTo = useSetMachineBelongsTo({
@@ -359,6 +399,11 @@ export function ComputerObject({
   );
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
+  const update = revoked ? null : cliUpdateCard(c, viewerId);
+  // Its updates and trusted folders are its own person's acts only, a pod
+  // admin included (`machines.setAutoUpdate`, `setTrustedFolders`): anyone
+  // else reads them, with no control.
+  const isOwn = owner === "you";
 
   const danger: DangerAction[] = revoked
     ? []
@@ -646,6 +691,19 @@ export function ComputerObject({
                     )}
                   </SectionCard>
                 </FixAnchor>
+                {/* Its Synap is too old for the pod: leads while an update
+                    is owed (omitted otherwise). */}
+                {update && (
+                  <div className="order-first" data-update-leads="">
+                    <FixAnchor id={UPDATE_ANCHOR}>
+                      <UpdateCard
+                        card={update}
+                        mutation={updateCli}
+                        onUpdate={() => updateCli.mutate({ machineId: c.id })}
+                      />
+                    </FixAnchor>
+                  </div>
+                )}
                 {/* ONE place in the tree (a switch toggled never remounts
                     it, so focus stays on it). While setting it up is the
                     next move it leads, by order only; once ready it sits
@@ -811,6 +869,66 @@ export function ComputerObject({
                     </SwitchCard>
                   </FixAnchor>
                 )}
+                {!revoked &&
+                  (isOwn ? (
+                    <SwitchCard
+                      title={tc("autoUpdate.title")}
+                      switchLabel={tc("autoUpdate.switch", {
+                        computer: c.name,
+                      })}
+                      on={c.autoUpdate === true}
+                      mutation={autoUpdate}
+                      onChange={(enabled) =>
+                        autoUpdate.mutate({ machineId: c.id, enabled })
+                      }
+                    >
+                      <p className="text-[12.5px] text-foreground/75">
+                        {autoUpdateLine(c)}
+                      </p>
+                    </SwitchCard>
+                  ) : (
+                    <SectionCard title={tc("autoUpdate.title")}>
+                      <p className="text-[12.5px] text-foreground/75">
+                        {autoUpdateLine(c)}
+                      </p>
+                    </SectionCard>
+                  ))}
+                {!revoked && (
+                  <SectionCard
+                    title={tc("trusted.title")}
+                    actions={
+                      isOwn ? (
+                        <Button
+                          size="sm"
+                          radius="md"
+                          variant="flat"
+                          onPress={() => setDialog("trusted")}
+                        >
+                          {tc("trusted.change")}
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    <div className="flex flex-col gap-2">
+                      <p className="text-[12.5px] text-foreground/75">
+                        {trustedFoldersLine(c)}
+                      </p>
+                      {(c.trustedFolders?.length ?? 0) > 0 && (
+                        <ul className="flex flex-col gap-1">
+                          {c.trustedFolders!.map((f) => (
+                            <li
+                              key={f}
+                              className="font-mono text-[12px] text-foreground"
+                            >
+                              {f}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <ChangeAnswer mutation={trustedFolders} />
+                    </div>
+                  </SectionCard>
+                )}
                 {/* 0388: set at approval, changed only here. A row from
                     before it (no `belongsTo`) shows the choices with none
                     selected: never a guessed answer, never a hidden door. */}
@@ -898,6 +1016,24 @@ export function ComputerObject({
           onClose={() => setDialog(null)}
         />
       )}
+      {dialog === "trusted" && (
+        <TrustedFoldersModal
+          computer={c}
+          isPending={trustedFolders.isPending}
+          error={
+            trustedFolders.error
+              ? writeRefusalDetail(trustedFolders.error)
+              : null
+          }
+          onSave={(folders) =>
+            trustedFolders.mutate({ machineId: c.id, folders })
+          }
+          onClose={() => {
+            trustedFolders.reset();
+            setDialog(null);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -906,6 +1042,7 @@ export function ComputerObject({
 const START_MARK_PILL: Record<StartAgentsMark, StatusKind> = {
   ready: "healthy",
   off: "unknown",
+  outdated: "stale",
   not_running: "stale",
   not_set_up: "stale",
 };
@@ -958,7 +1095,10 @@ function SetupCard({
       }
     >
       {card.step === null ? (
-        <div className="flex flex-col gap-2" data-setup="ready">
+        <div
+          className="flex flex-col gap-2"
+          data-setup={card.mark === "outdated" ? "outdated" : "ready"}
+        >
           {toggle}
           <p className="text-[12.5px] text-foreground/75">{card.line}</p>
           <ChangeAnswer mutation={mutation} />
@@ -997,6 +1137,55 @@ function SetupCard({
           )}
         </ol>
       )}
+    </SectionCard>
+  );
+}
+
+/**
+ * Its Synap is too old for the pod (`cliUpdateCard`): the mark with both
+ * versions, what happens, and ONE act: "Update now" (or "Try again" once it
+ * did not take), else the command to run on the computer by hand.
+ */
+function UpdateCard({
+  card,
+  mutation,
+  onUpdate,
+}: {
+  card: CliUpdateCard;
+  mutation: ChangeLike;
+  onUpdate: () => void;
+}) {
+  const tc = computersT();
+  return (
+    <SectionCard
+      title={tc("update.title")}
+      actions={<StatusPill kind={card.pill} label={card.markLabel} />}
+    >
+      <div className="flex flex-col gap-2" data-update={card.state}>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+            {card.line}
+          </p>
+          {card.act && (
+            <Button
+              size="sm"
+              radius="md"
+              color="primary"
+              isLoading={mutation.isPending}
+              onPress={onUpdate}
+            >
+              {tc(card.act === "retry" ? "update.retry" : "update.now")}
+            </Button>
+          )}
+        </div>
+        {card.detail && (
+          <p className="text-[12px] text-foreground/65">
+            {tc("update.said", { error: card.detail })}
+          </p>
+        )}
+        {card.command && <CommandLine command={card.command} />}
+        <ChangeAnswer mutation={mutation} />
+      </div>
     </SectionCard>
   );
 }
