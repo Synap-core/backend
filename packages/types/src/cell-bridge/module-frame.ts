@@ -152,12 +152,8 @@ export interface CellFrameInitContext {
 const BASE64 =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/**
- * `btoa(unescape(encodeURIComponent(source)))`, without `btoa`: the UTF-8
- * bytes of `source` in base64, decoded in the frame by
- * `decodeURIComponent(escape(atob(b64)))` (`FRAME_BLOB_URLS_SCRIPT`).
- */
-export function utf8ToBase64(source: string): string {
+/** The byte-at-a-time encoder: only where `TextEncoder` or `btoa` is missing. */
+function utf8ToBase64Slow(source: string): string {
   const bytes = unescape(encodeURIComponent(source));
   let out = "";
   for (let i = 0; i < bytes.length; i += 3) {
@@ -168,6 +164,54 @@ export function utf8ToBase64(source: string): string {
     out += BASE64[((a & 3) << 4) | (b < 0 ? 0 : b >> 4)];
     out += b < 0 ? "=" : BASE64[((b & 15) << 2) | (c < 0 ? 0 : c >> 6)];
     out += c < 0 ? "=" : BASE64[c & 63];
+  }
+  return out;
+}
+
+/** Bytes per `String.fromCharCode` call: under every engine's argument cap. */
+const BASE64_CHUNK = 0x8000;
+
+/**
+ * Encoded host modules, by their source: a module is encoded ONCE per page,
+ * whatever the number of frames that embed it (a document with three embeds
+ * encoded the same multi-megabyte kit three times, 236-316 ms each, finding
+ * 9fa5ca3a). Only large sources are kept (a cell's own code is small and
+ * changes), and only the newest few, so a new bundle set replaces the old.
+ */
+const ENCODED = new Map<string, string>();
+const ENCODED_MIN_CHARS = 64 * 1024;
+const ENCODED_MAX_ENTRIES = 24;
+
+/**
+ * The UTF-8 bytes of `source` in base64, decoded in the frame by
+ * `decodeURIComponent(escape(atob(b64)))` (`FRAME_BLOB_URLS_SCRIPT`).
+ * `TextEncoder` plus a chunked `btoa` (34-40 ms for 3.6 MB where the
+ * byte-at-a-time loop took 236-316 ms, measured in Node, finding 9fa5ca3a),
+ * memoised for large sources.
+ */
+export function utf8ToBase64(source: string): string {
+  const kept = ENCODED.get(source);
+  if (kept !== undefined) return kept;
+  let out: string;
+  if (typeof TextEncoder === "function" && typeof btoa === "function") {
+    const bytes = new TextEncoder().encode(source);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += BASE64_CHUNK) {
+      binary += String.fromCharCode.apply(
+        null,
+        bytes.subarray(i, i + BASE64_CHUNK) as unknown as number[]
+      );
+    }
+    out = btoa(binary);
+  } else {
+    out = utf8ToBase64Slow(source);
+  }
+  if (source.length >= ENCODED_MIN_CHARS) {
+    if (ENCODED.size >= ENCODED_MAX_ENTRIES) {
+      const oldest = ENCODED.keys().next().value;
+      if (oldest !== undefined) ENCODED.delete(oldest);
+    }
+    ENCODED.set(source, out);
   }
   return out;
 }
