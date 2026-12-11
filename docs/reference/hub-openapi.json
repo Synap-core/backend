@@ -59032,6 +59032,10 @@
                     },
                     "required": ["trigger", "conditions", "actions"]
                   },
+                  "strength": {
+                    "type": "string",
+                    "enum": ["guidance", "must"]
+                  },
                   "agentUserId": { "type": "string", "format": "uuid" },
                   "userId": { "type": "string", "format": "uuid" }
                 },
@@ -59168,6 +59172,10 @@
                           "form": {
                             "type": "string",
                             "enum": ["loop", "prose"]
+                          },
+                          "strength": {
+                            "type": "string",
+                            "enum": ["guidance", "must"]
                           }
                         },
                         "required": [
@@ -59421,6 +59429,10 @@
                     "required": ["trigger", "conditions", "actions"]
                   },
                   "draft": { "type": "boolean", "default": false },
+                  "strength": {
+                    "type": "string",
+                    "enum": ["guidance", "must"]
+                  },
                   "reasoning": { "type": "string", "maxLength": 2000 },
                   "agentUserId": { "type": "string", "format": "uuid" },
                   "userId": { "type": "string", "format": "uuid" }
