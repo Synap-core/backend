@@ -317,3 +317,8 @@ export * from "./health-snapshots.js";
 // Waits (0499, Waits plan W1): one row per Wait; the one write door is
 // services/waits/waits-service.ts.
 export * from "./waits.js";
+
+// The event outbox (0502, durable-events plan E2): one row per fact a door
+// owes; the door is `oweEvent` (@synap/events), the store
+// services/event-outbox.ts.
+export * from "./event-outbox.js";

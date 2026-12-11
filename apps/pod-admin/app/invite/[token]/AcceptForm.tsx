@@ -45,15 +45,12 @@ import {
 } from "./join-ways";
 import { trpc, POD_URL } from "../../../lib/trpc";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
-import { joinedDoors, type Exit, type JoinedDoor } from "../../../lib/open-in";
 import {
-  ExitLink,
-  externalProps,
-  PlacedFallback,
-  useAppOpenAttempt,
-  useIsPhone,
-  usePlacedExit,
-} from "../../../lib/exit-link";
+  joinedDoors,
+  MOBILE_FALLBACK,
+  type JoinedDoor,
+} from "../../../lib/open-in";
+import { ExitLink, externalProps, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
 import {
   acceptInviteRefusal,
@@ -1156,12 +1153,12 @@ function ExpiredBody() {
 }
 
 /**
- * Joined. Where the work is done leads (`joinedDoors`, decision 94cd8636):
- * "Open in Synap", the Synap app on this device (`pairExit`: it opens THIS
- * pod's sign-in with the email filled in; a hint, never a secret), with the
- * device's install hatch beside it. Then the company's own apps when the
- * reader may list them, the phone off a phone, and last the console. Focus
- * moves to the headline so a screen reader hears the outcome.
+ * Joined (`joinedDoors`). On a phone the mobile app leads (`pairLink`: it
+ * opens THIS pod's sign-in with the email filled in; a hint, never a secret),
+ * with its install page beside it. Then the company's own apps when the
+ * reader may list them, the mobile app's install page off a phone, and last
+ * the console. Focus moves to the headline so a screen reader hears the
+ * outcome.
  */
 function DoneBody({
   subject,
@@ -1195,8 +1192,8 @@ function DoneBody({
     onPhone,
     apps: apps.data ?? [],
   });
-  const synap = doors.find(
-    (d): d is Extract<JoinedDoor, { kind: "synap" }> => d.kind === "synap"
+  const relay = doors.find(
+    (d): d is Extract<JoinedDoor, { kind: "relay" }> => d.kind === "relay"
   );
   const appDoors = doors.filter(
     (d): d is Extract<JoinedDoor, { kind: "app" }> => d.kind === "app"
@@ -1213,7 +1210,6 @@ function DoneBody({
   }, []);
   // How the person signs in next time; the email is drawn in bold.
   const [signInBefore, signInAfter = ""] = t("done.signInAs", {
-    app: synap ? "yes" : "no",
     where: host ?? t("done.yourSynap"),
     email,
     way: way ?? "none",
@@ -1236,7 +1232,23 @@ function DoneBody({
         </p>
       </div>
       {way === "synap_cloud" ? <LinkCloudStep /> : null}
-      {synap ? <OpenInSynap exit={synap.exit} label={t("done.open")} /> : null}
+      {relay ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Button
+            as="a"
+            href={relay.href}
+            color="primary"
+            radius="md"
+            size="md"
+          >
+            {t("done.open")}
+          </Button>
+          <ExitLink
+            exit={{ href: MOBILE_FALLBACK.href }}
+            label={t("done.phoneGet")}
+          />
+        </div>
+      ) : null}
       {appDoors.length > 0 ? (
         <div className="flex flex-col gap-1.5">
           <p className="text-[12.5px] font-medium text-foreground/75">
@@ -1349,15 +1361,15 @@ function AddPasskeyInvite() {
 }
 
 /**
- * The pod's address, to paste where the app asks for it: an installed app
- * that predates `synap://pair` opens without it, and a phone without the app
- * needs it once installed.
+ * The pod's address, to paste where the mobile app asks for it: an installed
+ * one that predates `synap://pair` opens without it, and a phone without the
+ * app needs it once installed.
  */
 function PodAddress({ origin }: { origin: string }) {
   return (
     <div className="flex flex-col gap-1">
       <p className="text-[12.5px] text-foreground/65">
-        If the app asks for this pod&apos;s address:
+        If the mobile app asks for this pod&apos;s address:
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <span className="break-all font-mono text-[12px] leading-5 text-foreground/85">
@@ -1370,30 +1382,6 @@ function PodAddress({ origin }: { origin: string }) {
           ariaLabel="Copy this pod's address"
         />
       </div>
-    </div>
-  );
-}
-
-function OpenInSynap({ exit, label }: { exit: Exit; label: string }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      {placed.href !== null ? (
-        <Button
-          as="a"
-          href={placed.href}
-          {...externalProps(placed.href)}
-          onPress={open.onOpen}
-          color="primary"
-          radius="md"
-          size="md"
-        >
-          {label}
-        </Button>
-      ) : null}
-      <PlacedFallback placed={placed} />
-      {open.offer}
     </div>
   );
 }

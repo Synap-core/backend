@@ -58,7 +58,6 @@ import {
   type CellFrameProposed,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
-import { trpc } from "../../../../lib/trpc";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -80,7 +79,9 @@ import {
   useFocusAfterRetry,
   type ModuleFrameIdentity,
 } from "./module-frame";
-import { useHostModules } from "./use-host-modules";
+import { useHostModules, type HostModuleSource } from "./use-host-modules";
+import { useCellDefinition } from "./local-pack/local-pack-provider";
+import { roomCellKey } from "./local-pack/local-pack-model";
 import {
   BASIC_PICK,
   choosePick,
@@ -194,6 +195,7 @@ export function ModuleCell({
   review,
   readSurface,
   initialHeight,
+  local,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -227,10 +229,21 @@ export function ModuleCell({
   readSurface?: FrameSurface | null;
   /** Its height until the cell says its own (`ModuleFrame`). */
   initialHeight?: number;
+  /**
+   * A local pack's cell (`local-pack/`): its frame runs on the local pack's
+   * own host modules, reads as the person's draft, and writes nothing while
+   * writes are off for the tab. Absent: the pod's set, read as its type.
+   */
+  local?: {
+    modules: HostModuleSource;
+    draftId: string;
+    readOnly: boolean;
+  } | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
-  // kit and layers import: frame contract 10), read on demand.
-  const modules = useHostModules(true, source.code);
+  // kit and layers import: frame contract 10), read on demand; a local
+  // pack's cell from the local pack's own set.
+  const modules = useHostModules(true, source.code, local?.modules ?? null);
   switch (modules.state) {
     case "loading":
       return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
@@ -269,8 +282,12 @@ export function ModuleCell({
           acts={acts}
           proposed={proposed}
           review={review}
-          readSurface={readSurface}
+          readSurface={
+            readSurface ??
+            (local ? { kind: "draft", draftId: local.draftId } : undefined)
+          }
           initialHeight={initialHeight}
+          readOnly={local?.readOnly ?? false}
         />
       );
   }
@@ -349,14 +366,15 @@ export function CellByKey({
    */
   sayTooLarge?: boolean;
 }) {
-  const query = trpc.widgetDefinitions.get.useQuery(
-    { typeKey: cellKey },
-    { retry: false }
-  );
+  // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
+  const query = useCellDefinition(cellKey);
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
+  // A local cell with writes on joins the room under its OWN key, never the
+  // installed cell's (`roomCellKey`); with writes off it declares none.
+  const roomKey = roomCellKey(cellKey);
   const room = useMemo(
-    () => roomTargetFor(query.data, cellKey, roomDocumentId),
-    [query.data, cellKey, roomDocumentId]
+    () => roomTargetFor(query.data, roomKey, roomDocumentId),
+    [query.data, roomKey, roomDocumentId]
   );
   if (query.error) {
     const code = query.error.data?.code;
@@ -441,9 +459,12 @@ export function CellByKey({
         room={proposed ? null : room}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
-        acts={!proposed && cellMayAct(query.data)}
+        // A local pack's cell never acts: its code is not the pod's verified
+        // bundle (`cellMayAct` trusts the INSTALLED row).
+        acts={!proposed && !query.local && cellMayAct(query.data)}
         proposed={proposed ?? null}
         initialHeight={initialHeight}
+        local={query.local}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}

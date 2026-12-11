@@ -1,22 +1,22 @@
 "use client";
 
 /**
- * One rule (an `automation`), the one object page — drawn by `/open/automation/:id`
+ * One automation, the one object page — drawn by `/open/automation/:id`
  * in the receiver card and by `/automations/[id]` in the console (`ObjectFrame`).
  *
  * Read doors are user-floored (`automations.get` / `automations.listRuns`,
  * `protectedProcedure`), so a member who was sent the link reads what the pod
  * would show them anywhere, and an admin reads the same floor (D1a). The
- * header's one act follows its status: a live rule offers PAUSE —
+ * header's one act follows its status: a live automation offers PAUSE —
  * de-escalation, which the pod never sends for review ("stopping a
  * misbehaving automation never waits", `automations.pause`); a draft or a
  * paused one offers TURN ON, through the governed door (`useProcessStatus`:
- * an agent's key proposes). Running it now and authoring live in the app.
+ * an agent's key proposes). Running it now and authoring are not on this page.
  *
  * Its Overview is drawn through the one renderer resolution (wave eb60e1fd,
  * subject `engine` / `automation`, `RenderedObject`): a cell bound to this
- * rule, else the bundle's `defaults.automation` cell, else the hand-drawn
- * description and conditions. The cell is anchored to the rule (its
+ * automation, else the bundle's `defaults.automation` cell, else the hand-drawn
+ * description and conditions. The cell is anchored to the automation (its
  * `synap:init` `anchor`). The header, its acts and the Runs tab stay the
  * host's.
  */
@@ -25,10 +25,13 @@ import { useState } from "react";
 import { Button } from "@heroui/react";
 import { Play } from "lucide-react";
 import { ruleWhenWords } from "@synap-core/types/automations";
+import {
+  buildObjectActionTitle,
+  nounInSentence,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "../../../../lib/format";
-import { openIn } from "../../../../lib/open-in";
-import { ExitLink } from "../../../../lib/exit-link";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import {
   ResourceRow,
@@ -82,7 +85,7 @@ export function AutomationObject({
     { enabled: query.isSuccess, retry: false }
   );
   // A space id is not a space. `list` is the reader's own cached array; a
-  // pod-wide rule (no space) never asks.
+  // pod-wide automation (no space) never asks.
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: Boolean(query.data?.workspaceId),
     retry: false,
@@ -92,7 +95,7 @@ export function AutomationObject({
   const pause = trpc.automations.pause.useMutation({
     onSuccess: async () => {
       setConfirmPause(false);
-      // The rule, the Rules list and the Runs board all read its status.
+      // The automation, the Automations list and the Runs board all read its status.
       await Promise.all([
         utils.automations.invalidate(),
         utils.runs.groups.invalidate(),
@@ -102,14 +105,17 @@ export function AutomationObject({
   useReauthOnUnauthorized(query.error, runs.error, pause.error);
   const steps = useStepSelection();
 
-  if (query.isLoading) return frame.loading("Loading rule…");
+  // The vocabulary names it ("Automation"); "Rule" is the pod's skill rule.
+  const noun = resolveObjectNoun("automation");
+  const nounLower = nounInSentence(noun);
+  if (query.isLoading) return frame.loading(`Loading ${nounLower}…`);
   const rule = query.data;
-  const fail = loadFailure(query.error, "Rule");
+  const fail = loadFailure(query.error, noun);
   if (fail || !rule) {
     return frame.failure({
       kind: "automation",
       id,
-      failure: fail ?? couldNotLoad("Rule"),
+      failure: fail ?? couldNotLoad(noun),
     });
   }
 
@@ -136,7 +142,6 @@ export function AutomationObject({
       {shown.object({
         header: {
           kind: "automation",
-          noun: "Rule",
           title: rule.name,
           summary: automationSummary(rule),
           status: machinePill("automation", rule.status),
@@ -153,16 +158,6 @@ export function AutomationObject({
           ) : rule.status === "draft" || rule.status === "paused" ? (
             <TurnOnButton status={status} target={{ kind: "automation", id }} />
           ) : undefined,
-          secondaryActions: (
-            <ExitLink
-              exit={openIn({
-                kind: "objectInApp",
-                objectKind: "automation",
-                id,
-              })}
-              label="Open in app"
-            />
-          ),
         },
         facts: [
           { label: "Runs on", value: when.text },
@@ -188,8 +183,8 @@ export function AutomationObject({
           <ErrorNote
             message={
               pause.error.data?.code === "FORBIDDEN"
-                ? "You can’t pause this rule. Only the person who made it, or an admin of its space, can."
-                : "The rule couldn’t be paused. Try again."
+                ? `You can’t pause this ${nounLower}. Only the person who made it, or an admin of its space, can.`
+                : `This ${nounLower} couldn’t be paused. Try again.`
             }
             detail={errorDetail(pause.error)}
           />
@@ -249,7 +244,7 @@ export function AutomationObject({
                 onRetry={() => void runs.refetch()}
               />
             ) : runRows.length === 0 ? (
-              <ResourceRowEmpty message="This rule hasn’t run yet." />
+              <ResourceRowEmpty message={`This ${nounLower} hasn’t run yet.`} />
             ) : (
               <div className="-mx-2 divide-y divide-foreground/[0.05]">
                 {runRows.map((run) => {
@@ -285,7 +280,7 @@ export function AutomationObject({
         ],
         advanced: {
           ids: [
-            { label: "Rule id", value: rule.id },
+            { label: `${noun} id`, value: rule.id },
             ...(rule.workspaceId
               ? [{ label: "Space id", value: rule.workspaceId }]
               : []),
@@ -299,11 +294,14 @@ export function AutomationObject({
         title={`Pause “${rule.name}”?`}
         consequence={
           <>
-            It won’t start new runs until someone switches it back on (in the
-            app). Nothing it already did is undone.
+            It won’t start new runs until someone turns it back on. Nothing it
+            already did is undone.
           </>
         }
-        confirmLabel="Pause rule"
+        confirmLabel={buildObjectActionTitle({
+          action: "pause",
+          objectKind: "automation",
+        })}
         confirmColor="warning"
         isPending={pause.isPending}
       />

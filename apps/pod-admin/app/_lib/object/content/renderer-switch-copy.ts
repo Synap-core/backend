@@ -19,7 +19,7 @@ export const en = {
   "switch.basic": "Basic",
   // What Basic is, for each subject: the page's own plain look.
   "switch.basic.desc":
-    "{subject, select, view {A card that opens it in the app} entity {Its fields} document {The text as written} other {The plain look}}",
+    "{subject, select, view {A card that says what the view is} entity {Its fields} document {The text as written} other {The plain look}}",
   "mark.notDefault": "Not your default",
   "mark.sent": "Sent for review",
   "mark.sent.review": "See the request",
@@ -44,7 +44,7 @@ export const fr: Catalog<typeof en> = {
   "switch.default": "Par défaut",
   "switch.basic": "Basique",
   "switch.basic.desc":
-    "{subject, select, view {Une carte qui l’ouvre dans l’app} entity {Ses champs} document {Le texte tel qu’il est écrit} other {L’affichage simple}}",
+    "{subject, select, view {Une carte qui dit ce qu’est la vue} entity {Ses champs} document {Le texte tel qu’il est écrit} other {L’affichage simple}}",
   "mark.notDefault": "Pas votre affichage par défaut",
   "mark.sent": "Envoyé pour validation",
   "mark.sent.review": "Voir la demande",

@@ -1,6 +1,6 @@
 ## Analyze pod health — read the marks, file one cleanup pack
 
-The person asks "what is wrong with my pod", "clean it up", or presses **Analyze** on Pod health (the playbook "Analyze pod health"). You read the pod's health marks, look closer at what they point at, and file ONE cleanup pack the person reviews item by item. **You never apply anything yourself**: no close, no archive, no merge, no pause. The pack is the only write; the person's approval is what acts.
+The person asks "what is wrong with my pod", "clean it up", or presses **Analyze with AI** on Pod health in pod admin (`/health`; the playbook "Analyze pod health"). You read the pod's health marks, look closer at what they point at, and file ONE cleanup pack the person reviews item by item. **You never apply anything yourself**: no close, no archive, no merge, no pause. The pack is the only write; the person's approval is what acts.
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 

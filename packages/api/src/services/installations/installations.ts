@@ -67,6 +67,7 @@ import {
 } from "@synap-core/types/capability-manifest";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
+  hostRunnerRefused,
   hostRunnerSeenAt,
   listMachines,
   loadHostRunnerKeyHolders,
@@ -312,6 +313,7 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 export const INSTALLATION_WAITING_REASONS = [
   "INSTALLS_OFF",
   "INSTALLS_KEY_MISSING",
+  "KEY_REFUSED",
   "PREREQUISITE",
   "NOT_QUEUED",
   "RUNNER_NEVER_SEEN",
@@ -325,7 +327,7 @@ export interface InstallationWaiting {
   reason: InstallationWaitingReason;
   /** One plain sentence for the person. */
   text: string;
-  /** For RUNNER_QUIET: when the computer last asked for work. */
+  /** For RUNNER_QUIET: when the computer last asked for work; for KEY_REFUSED: when its key was refused. */
   since: string | null;
 }
 
@@ -340,6 +342,19 @@ export const HOST_RUNNER_QUIET_SECONDS = 2 * HOST_RUNNER_SEEN_WRITE_SECONDS;
 /** The sentence for "the switch is on, but no live key carries it". */
 export function installsKeyMissingText(computerName: string): string {
   return `"Installs from the pod" is on for ${computerName}, but its key does not have the permission to install yet: press Repair on its page, or reconnect ${computerName}.`;
+}
+
+/**
+ * The sentence for "its worker asked for its installs with a key that lacks
+ * `host.runner`, and was refused". Pure.
+ */
+export function keyRefusedText(
+  computerName: string,
+  at: Date,
+  keyHint: string | null
+): string {
+  const key = keyHint ? ` (key …${keyHint})` : "";
+  return `${computerName} tried to pick up its installs at ${plainMoment(at)} with a key that does not have the permission to install${key}. Press Repair on its page; if it is still refused, reconnect it: run synap pods reconnect on ${computerName}.`;
 }
 
 /** What the waiting derivation reads of the installation's jobs. */
@@ -361,6 +376,13 @@ export interface WaitingComputer {
   hostRunnerKey: boolean;
   /** When its host runner last leased; null = never. */
   hostRunnerSeenAt: Date | null;
+  /**
+   * When its worker was last refused at the host-job door for its key's
+   * scope (`hostRunnerRefused`); null = never.
+   */
+  hostRunnerRefusedAt: Date | null;
+  /** The last 4 characters of that refused key's id; null when unknown. */
+  hostRunnerRefusedKeyHint: string | null;
 }
 
 /** "9 Dec 2026, 14:05 UTC": a moment a person reads, the same on every door. */
@@ -388,7 +410,10 @@ function plainMoment(d: Date): string {
  * Why this installation waits, or null when it does not: only a `planned`
  * one the person still wants, with no job of it leased or running. Checked
  * in order: the switch is off; the switch is on but no live key carries
- * `host.runner` (the lease door refuses the computer); no job of it is
+ * `host.runner` (the lease door refuses the computer); the computer's worker
+ * WAS refused at the lease door since it last leased (the key it sends lacks
+ * `host.runner`, whatever its other keys carry: what "never seen" or "quiet"
+ * would hide); no job of it is
  * queued (it waits for a prerequisite, `nextJobFor`, or nothing queued it);
  * its runner never leased; it has not leased for
  * {@link HOST_RUNNER_QUIET_SECONDS} while nothing else runs there; else it
@@ -413,6 +438,20 @@ export function installationWaiting(
       reason: "INSTALLS_KEY_MISSING",
       text: installsKeyMissingText(computer.name),
       since: null,
+    };
+  const refused = computer.hostRunnerRefusedAt;
+  if (
+    refused &&
+    (!computer.hostRunnerSeenAt || refused > computer.hostRunnerSeenAt)
+  )
+    return {
+      reason: "KEY_REFUSED",
+      text: keyRefusedText(
+        computer.name,
+        refused,
+        computer.hostRunnerRefusedKeyHint
+      ),
+      since: refused.toISOString(),
     };
   if (!jobs.queued)
     return jobs.prerequisites.length > 0
@@ -514,7 +553,8 @@ function toolStateOf(
 
 /**
  * Each computer's name, the system it reported (`agent_metadata.platform`),
- * its switch and when its host runner last leased.
+ * its switch, when its host runner last leased and when its key was last
+ * refused at the lease door.
  */
 async function namesOf(ids: readonly string[]): Promise<
   Map<
@@ -524,6 +564,7 @@ async function namesOf(ids: readonly string[]): Promise<
       os: string | null;
       installsFromPod: boolean;
       hostRunnerSeenAt: Date | null;
+      hostRunnerRefused: { at: Date; keyHint: string | null } | null;
     }
   >
 > {
@@ -550,6 +591,7 @@ async function namesOf(ids: readonly string[]): Promise<
           os: typeof platform === "string" ? platform : null,
           installsFromPod: meta?.hostsServices === true,
           hostRunnerSeenAt: hostRunnerSeenAt(r.agentMetadata),
+          hostRunnerRefused: hostRunnerRefused(r.agentMetadata),
         },
       ];
     })
@@ -720,6 +762,8 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
         installsFromPod: computer.installsFromPod,
         hostRunnerKey: keyHolders.has(r.machineUserId),
         hostRunnerSeenAt: computer.hostRunnerSeenAt ?? null,
+        hostRunnerRefusedAt: computer.hostRunnerRefused?.at ?? null,
+        hostRunnerRefusedKeyHint: computer.hostRunnerRefused?.keyHint ?? null,
       },
       jobs: {
         inFlight: open.inFlight.has(r.id),

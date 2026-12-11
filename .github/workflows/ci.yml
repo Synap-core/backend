@@ -509,6 +509,17 @@ jobs:
           echo "generated.d.ts: $want  /api/hub/health: $got"
           [ -n "$want" ] && [ "$got" = "$want" ] || { echo "::error::/api/hub/health schemaHash ($got) is not the hash of packages/api-types/src/generated.d.ts ($want)"; exit 1; }
 
+      # The console the Build step made (`pnpm build` runs pod-admin's
+      # `next build`; its standalone output is what the image copies) boots
+      # against a stub pod and renders signed-in pages: 200, the runtime
+      # script with the public pod address, no empty error shell, and a
+      # signed-out visit goes to /login. On 10 Dec 2026 every signed-in page
+      # was a 500 in production while /health was green (pod document
+      # 075e5210, H1). Pinned by scripts/ci/pod-admin-smoke.tripwire.test.ts.
+      - name: Pod admin renders signed-in pages (render smoke)
+        timeout-minutes: 5
+        run: node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/.next/standalone/apps/pod-admin/server.js
+
       # The turbo cache this job built (every package's build and typecheck),
       # for the next runs of this ref and, from main, of every PR. Only after
       # a green build: turbo caches only tasks that succeeded anyway. Not from

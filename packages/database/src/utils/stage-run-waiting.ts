@@ -10,6 +10,7 @@
  */
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { runnerLiveSql } from "./runner-live.js";
 
 export const WAITING_STAGE_RUN_STATUSES = [
   "waiting_child",
@@ -31,27 +32,24 @@ export function stageRunWaitsWhere(sessionId: AnyPgColumn | SQL): SQL {
 }
 
 /**
- * A pulling agent counts as LIVE when it called the pod within this window:
- * THE liveness rule of the hand-off roster (`live` in `agents-for-handoff.ts`)
- * and the session holder. `synap worker` polls every 30s and key use is
- * stamped at most once a minute (`api_keys.last_used_at`); its back-off on
- * failed reads caps at 10 minutes. Lives here so the reapers (which cannot
- * import @synap/api) read the same number; `agent-presence.ts` re-exports it.
- */
-export const PULL_LIVE_WINDOW_MS = 15 * 60_000;
-
-/**
  * SQL: the session whose id is `sessionId` has a step HANDED to an agent on a
  * computer (open `session_stage_runs` row, `running`, with `runner_agent_user_id`
- * and `computer_user_id`) AND that agent is LIVE: one of its hub keys was used
- * within {@link PULL_LIVE_WINDOW_MS} (`api_keys.last_used_at`, the signal
- * `loadAgentPresence` reads as `lastSeenAt`). While true the agent is working
- * the step, so the playbook-run reaper does not count the run as quiet. Once
- * the agent goes silent (no key use for that window) this is false and the
- * run's own window applies.
+ * and `computer_user_id`) AND that agent works it:
+ *   - a LIVE runner row of that agent on that session (THE runner rule,
+ *     `runnerLiveSql`); or
+ *   - the agent is reached by DISPATCH through a binding that can be used:
+ *     exactly one `dispatched_via` edge, to a tool that exists, is an
+ *     `external` / `external-agent` tool and is not inactive. Its provider
+ *     works the step and writes no runner row. The SQL reading of
+ *     `resolveAgentBinding`'s health (@synap/api `agent-binding.ts`, which
+ *     the reaper cannot import), except its `malformed` config check. Held
+ *     equal by `agent-binding-reaper-parity.pglite.test.ts` (@synap/api).
+ * While true the playbook-run reaper does not count the run as quiet. A key
+ * used by another conversation on the same identity is not a run working
+ * the step. A run started by a CLI from before 0497 (no run headers, no
+ * heartbeat) has no runner row: its run is judged by the run's own window.
  */
 export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
-  const windowSeconds = Math.round(PULL_LIVE_WINDOW_MS / 1000);
   return drizzleSql`EXISTS (
     SELECT 1 FROM session_stage_runs ssr
     WHERE ssr.session_id = ${sessionId}
@@ -59,11 +57,31 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
       AND ssr.ended_at IS NULL
       AND ssr.runner_agent_user_id IS NOT NULL
       AND ssr.computer_user_id IS NOT NULL
-      AND EXISTS (
-        SELECT 1 FROM api_keys ak
-        WHERE ak.user_id = ssr.runner_agent_user_id
-          AND ak.key_type = 'hub_inbound'
-          AND ak.last_used_at > now() - (${windowSeconds}::int * interval '1 second')
+      AND (
+        EXISTS (
+          SELECT 1 FROM session_runners ssr_runner
+          WHERE ssr_runner.session_id = ssr.session_id
+            AND ssr_runner.agent_user_id = ssr.runner_agent_user_id
+            AND ${runnerLiveSql("ssr_runner")}
+        )
+        OR (
+          (SELECT count(*) FROM links ssr_bind
+            WHERE ssr_bind.from_type = 'participant'
+              AND ssr_bind.from_id = ssr.runner_agent_user_id
+              AND ssr_bind.to_type = 'tool'
+              AND ssr_bind.link_type = 'dispatched_via') = 1
+          AND EXISTS (
+            SELECT 1 FROM links ssr_bind
+            JOIN tools ssr_tool ON ssr_tool.id::text = ssr_bind.to_id
+            WHERE ssr_bind.from_type = 'participant'
+              AND ssr_bind.from_id = ssr.runner_agent_user_id
+              AND ssr_bind.to_type = 'tool'
+              AND ssr_bind.link_type = 'dispatched_via'
+              AND ssr_tool.kind = 'external'
+              AND ssr_tool.executor = 'external-agent'
+              AND coalesce(nullif(ssr_tool.status, ''), 'active') = 'active'
+          )
+        )
       )
   )`;
 }

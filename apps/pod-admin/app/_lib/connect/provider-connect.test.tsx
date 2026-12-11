@@ -138,12 +138,12 @@ describe("the account section, per state", () => {
     expect(html).not.toContain("data-exit-link");
   });
 
-  it("not configured, read by a pod admin: the door to set one up", () => {
+  it("not configured, read by a pod admin: no door to another app", () => {
     h.state.providers = answer([], { configured: false });
     const html = render({ admin: true });
-    expect(html).toContain("data-exit-link");
-    expect(text(html)).toContain("Set it up in the app");
-    expect(text(html)).not.toContain("A pod admin sets it up.");
+    expect(html).toContain('data-provider-connect="no_broker"');
+    expect(html).not.toContain("data-exit-link");
+    expect(text(html)).not.toContain("Set it up in the app");
   });
 
   it("a broker that does not offer it: not offered, no Connect", () => {

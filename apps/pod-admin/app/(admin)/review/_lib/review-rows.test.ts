@@ -685,8 +685,8 @@ describe("isRemoval", () => {
   });
 });
 
-describe("exitOf — an ask's door keeps the view it asks for", () => {
-  it("a capture's Intake Room door opens the room, not the plain session", () => {
+describe("exitOf — an ask's door opens the object's page here", () => {
+  it("a capture's Intake Room door opens the session's page (the row keeps the view it named)", () => {
     const [row] = reviewRows(
       [
         sig({
@@ -707,7 +707,7 @@ describe("exitOf — an ask's door keeps the view it asks for", () => {
         kind: "open",
         door: { kind: "session", id: "s9", view: "room" },
       }).href
-    ).toBe("synap://open/session/s9?view=room");
+    ).toBe("/open/session/s9");
   });
 
   it("a session door with no view stays on the web page", () => {
@@ -951,5 +951,36 @@ describe("a row about one object opens on that object (founder, 7 Dec 2026)", ()
       ])
     )[0]!;
     expect(several.objectHref).toBeNull();
+  });
+});
+
+// Lane U2: a session handed to an agent nobody runs. Its row carries that
+// agent, so the row says why it can't start and offers its fix; a terminal
+// wait (the same signal kind) carries none.
+describe("reviewRows — a session nobody runs names its agent", () => {
+  const SESSION = "5e551011-0000-4000-8000-000000000001";
+  const AGENT = { agentUserId: "a-1", name: "Claude" };
+  it("only on an agent_not_running row", () => {
+    const [nobody, terminal] = reviewRows(
+      [
+        sig({
+          id: "permission:a",
+          kind: "session-permission",
+          waitKind: "agent_not_running",
+          notRunningAgent: AGENT,
+          target: { kind: "session", id: SESSION },
+        }),
+        sig({
+          id: "permission:b",
+          kind: "session-permission",
+          waitKind: "approval",
+          notRunningAgent: AGENT,
+          target: { kind: "session", id: SESSION },
+        }),
+      ],
+      new Map()
+    );
+    expect(nobody?.notRunningAgent).toEqual(AGENT);
+    expect(terminal?.notRunningAgent).toBeNull();
   });
 });

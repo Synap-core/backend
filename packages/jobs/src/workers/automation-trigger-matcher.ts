@@ -196,7 +196,21 @@ export function resolveAutomationEventFingerprintId(input: {
   eventType: string;
   subjectId: string;
   data?: Record<string, unknown>;
+  /**
+   * A DURABLE event's id (`event_outbox`, durable-events plan E2): the
+   * fact's own id, shared by every emit of the fact, so it IS the
+   * fingerprint and wins over every candidate below. Only an emit marked
+   * `durable` passes it: a plain emit's top-level `eventId` is one log row's
+   * id, provenance that must never change dedupe.
+   */
+  durableEventId?: string | null;
 }): string {
+  if (
+    typeof input.durableEventId === "string" &&
+    input.durableEventId.trim().length > 0
+  ) {
+    return `event:${input.durableEventId.trim()}`;
+  }
   const data = input.data ?? {};
   const candidates: unknown[] = [
     data.eventId,
@@ -310,6 +324,13 @@ interface TriggerMatchPayload {
    * fallback provides. Provenance must not change dedupe.
    */
   eventId?: string | null;
+  /**
+   * `eventId` names a DURABLE event (an `event_outbox` row, durable-events
+   * plan E2): the fact's id, shared by every emit of the fact. The claim then
+   * fingerprints the event by it, so a rule fires once per fact whichever
+   * emit arrives first. Unset: `eventId` is provenance only.
+   */
+  durable?: boolean;
   /**
    * CONFUSED-DEPUTY GUARD (the causal-chain producer). The userId of the actor
    * that PRODUCED the triggering event — the agent (or human) whose write/observation
@@ -1338,6 +1359,9 @@ export async function handleAutomationTriggerMatch(job: {
     typeof job.data.eventId === "string" && job.data.eventId.trim().length > 0
       ? job.data.eventId.trim()
       : undefined;
+  // A durable event (`event_outbox`, plan E2): its id is the fact's, and the
+  // claim fingerprint (`resolveAutomationEventFingerprintId`).
+  const durable = job.data.durable === true;
 
   // ── F2 depth floor across the agent boundary ───────────────────────────
   // An agent's Hub writes carry the focus session (sessionId) but NO
@@ -1759,6 +1783,7 @@ export async function handleAutomationTriggerMatch(job: {
       eventType,
       subjectId,
       data,
+      durableEventId: durable ? triggerEventId : null,
     });
     const claimKey = buildAutomationEventClaimKey({
       automationId,
@@ -1766,6 +1791,31 @@ export async function handleAutomationTriggerMatch(job: {
       subjectEntityId: runSubjectEntityId,
       eventFingerprintId,
     });
+
+    // A DURABLE event fires a rule once per fact, for good: the claim above
+    // dedupes two deliveries that race, but the executor releases a claim
+    // when its run ends failed or blocked, and the owed delivery of the same
+    // fact can arrive after that (durable-events plan E2, shadow). A run
+    // already opened by this automation for this fact is the answer: no
+    // second run, and no skipped one either.
+    if (durable && triggerEventId) {
+      const earlier = await db
+        .select({ id: automationRuns.id })
+        .from(automationRuns)
+        .where(
+          and(
+            eq(automationRuns.automationId, automationId),
+            eq(automationRuns.triggerEventId, triggerEventId)
+          )
+        );
+      if (earlier.length > 0) {
+        logger.info(
+          { automationId, eventType, triggerEventId, runId: earlier[0]!.id },
+          "Skipping automation fire — this durable event already opened a run"
+        );
+        return;
+      }
+    }
 
     const [run] = await db
       .insert(automationRuns)

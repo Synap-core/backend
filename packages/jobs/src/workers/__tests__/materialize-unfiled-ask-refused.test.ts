@@ -6,12 +6,33 @@
  * the materializer refuses it ONCE: no throw (a throw makes pg-boss retry it
  * into the dead-letter queue), no entity row, nothing announced as written.
  *
- * The playbook step path (`steps/output.ts`, which turns the same refusal into
- * a non-retryable policy block) is `entity-create-body.test.ts` case (g).
+ * And the person is told: the refusal goes to the shared applied-approval
+ * failure recorder (the IoC slot api fills at boot with
+ * `recordAppliedApprovalFailure`: fault, `approval_failed`, hand-back,
+ * notice; its own PGlite test drives that half), with the PERSON's sentence
+ * (approved, nothing written; no "reject it", no tool names) and a
+ * `validation` class, ONCE. Rows rule out: the agent's approval advice as the
+ * person's words, no recording at all, a second recording.
+ *
+ * The playbook step path (`steps/output.ts`, which re-says the same refusal
+ * in the step's own words and fails once) is `entity-create-body.test.ts`
+ * case (g).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { EntityRepository, EventRepository } from "@synap/database";
+import {
+  EntityRepository,
+  EventRepository,
+  isUnfiledAskDefinitionError,
+  unfiledAskAfterApprovalSentence,
+} from "@synap/database";
 import { handleMaterialize } from "../materializer.js";
+import {
+  registerAppliedApprovalFailureRecorder,
+  type AppliedApprovalFailureInput,
+} from "../../utils/applied-approval-failure.js";
+
+const recorded = vi.fn(async (_input: AppliedApprovalFailureInput) => true);
+registerAppliedApprovalFailureRecorder(recorded);
 
 const append = vi
   .spyOn(EventRepository.prototype, "append")
@@ -34,6 +55,7 @@ vi.mock("@synap/database", async (importOriginal) => {
             status: "approved",
             workspaceId: "ws-1",
             agentUserId: "agent-1",
+            data: { profileSlug: "note", title: "Plan" },
           })),
         },
         entities: { findFirst: vi.fn(async () => undefined) },
@@ -74,6 +96,7 @@ const job = {
 beforeEach(() => {
   append.mockClear();
   create.mockClear();
+  recorded.mockClear();
 });
 
 describe("handleMaterialize: an agent's body holding an unfiled question", () => {
@@ -81,5 +104,17 @@ describe("handleMaterialize: an agent's body holding an unfiled question", () =>
     await expect(handleMaterialize(job)).resolves.toBeUndefined();
     expect(create).not.toHaveBeenCalled();
     expect(append).not.toHaveBeenCalled();
+  });
+
+  it("hands the refusal to the shared failure recorder ONCE, with the person's sentence and a validation class", async () => {
+    await handleMaterialize(job);
+    expect(recorded).toHaveBeenCalledTimes(1);
+    const input = recorded.mock.calls[0]![0];
+    expect(input.proposalId).toBe("p1");
+    expect(input.errorClass).toBe("validation");
+    expect(isUnfiledAskDefinitionError(input.err)).toBe(true);
+    expect(input.sentence).toBe(unfiledAskAfterApprovalSentence());
+    // Said to the person who approved it: never the agent's advice.
+    expect(input.sentence).not.toMatch(/Reject it|synap_|props block/);
   });
 });

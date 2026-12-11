@@ -95,7 +95,6 @@ export const en = {
   "ask.messageSent":
     "Your message is in the conversation, where the AI reads it.",
   "ask.openConversation": "Open the conversation",
-  "ask.openInApp": "Open in app",
   "ask.other": "Something else…",
   "ask.otherHint": "Answer in your own words",
   "ask.answerPlaceholder": "Write your answer for the AI",
@@ -242,7 +241,6 @@ export const fr: Catalog<typeof en> = {
   "ask.handedBack": "Rendu à l’IA",
   "ask.messageSent": "Votre message est dans la conversation, où l’IA le lit.",
   "ask.openConversation": "Ouvrir la conversation",
-  "ask.openInApp": "Ouvrir dans l’app",
   "ask.other": "Autre chose…",
   "ask.otherHint": "Répondez avec vos propres mots",
   "ask.answerPlaceholder": "Écrivez votre réponse pour l’IA",

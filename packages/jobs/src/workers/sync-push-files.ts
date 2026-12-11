@@ -30,6 +30,7 @@ import {
   gt,
   drizzleSql,
   openSyncPeerToken,
+  screenForPeer,
 } from "@synap/database";
 import { documents, documentVersions } from "@synap/database/schema";
 import { storage } from "@synap/storage";
@@ -89,6 +90,7 @@ async function pushFilesToPeer(peer: {
   id: string;
   peerPodUrl: string;
   authToken: string | null;
+  workspaceIds: string[] | null;
 }): Promise<void> {
   // Ensure sync_state row exists for this peer
   let state = await db.query.syncState.findFirst({
@@ -160,7 +162,21 @@ async function pushFilesToPeer(peer: {
     headers["Authorization"] = `Bearer ${authToken}`;
   }
 
+  // The ONE scope rule (sync-replica-scope.ts), as on receive: a scoped peer
+  // never gets a personal (space-less) document or one of a space it was not
+  // granted. A withheld document still moves the cursor, so it is never sent.
+  const docsForPeer = new Set(
+    screenForPeer(docsToSync, peer.workspaceIds, (d) => ({
+      id: d.id,
+      spaces: [d.workspaceId ?? null],
+    })).admitted
+  );
+
   for (const doc of docsToSync) {
+    if (!docsForPeer.has(doc)) {
+      if (doc.updatedAt > latestCursor) latestCursor = doc.updatedAt;
+      continue;
+    }
     try {
       // Skip documents that are too large for Phase 4
       if (doc.size > MAX_FILE_SIZE) {
@@ -274,13 +290,27 @@ async function pushFilesToPeer(peer: {
       authorId: documentVersions.authorId,
       message: documentVersions.message,
       createdAt: documentVersions.createdAt,
+      // A version lives in its document's space (the scope rule below).
+      workspaceId: documents.workspaceId,
     })
     .from(documentVersions)
+    .leftJoin(documents, eq(documents.id, documentVersions.documentId))
     .where(gt(documentVersions.createdAt, fileCursor))
     .orderBy(documentVersions.createdAt)
     .limit(BATCH_SIZE);
 
+  const versionsForPeer = new Set(
+    screenForPeer(versionsToSync, peer.workspaceIds, (v) => ({
+      id: v.id,
+      spaces: [v.workspaceId ?? null],
+    })).admitted
+  );
+
   for (const ver of versionsToSync) {
+    if (!versionsForPeer.has(ver)) {
+      if (ver.createdAt > latestCursor) latestCursor = ver.createdAt;
+      continue;
+    }
     try {
       const versionBuffer = ver.storageKey
         ? await storage.downloadBuffer(ver.storageKey)

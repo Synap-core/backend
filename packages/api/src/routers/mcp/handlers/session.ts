@@ -1050,6 +1050,13 @@ export const sessionHandlers = {
     // other session's deploys) · `deploys` (the owner's deploys, by commit).
     // MCP schemas are ADVISORY, so an off-enum value is answered in words.
     const detail = args.detail ?? "full";
+    // How the session is worked (code | work-folder): what its playbook
+    // DECLARES (decision 6b4012f0). A computer's worker launches the run with
+    // it; the ONE read the hand-off uses too (`work-fit.ts`).
+    const work = () =>
+      import("../../../services/agent-dispatch/work-fit.js").then((m) =>
+        m.readSessionWork(session.id)
+      );
     if (detail === "deploys") {
       return ok(
         await readSessionDeploys(session, {
@@ -1066,7 +1073,10 @@ export const sessionHandlers = {
       // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
       return ok(
         fitReply({
-          session: projectLeanSessionHeader(await withParentSessionId(session)),
+          session: {
+            ...projectLeanSessionHeader(await withParentSessionId(session)),
+            work: await work(),
+          },
           ...lean,
           ...(ambient?.sessionId
             ? { inferred: true, via: ambient.source }
@@ -1082,7 +1092,7 @@ export const sessionHandlers = {
     const { projectContinuationPacket } =
       await import("../../../services/focus-sessions/continuation-packet.js");
     return ok({
-      session: await withParentSessionId(session),
+      session: { ...(await withParentSessionId(session)), work: await work() },
       continuation: await projectContinuationPacket(session, { userId }),
       // OUTCOMES / INPUTS (A4) — the one projection every surface reads
       // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A

@@ -50,8 +50,6 @@ import { trpc } from "../../../../lib/trpc";
 import { useSetAgentPosture } from "../../presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative } from "../../../../lib/format";
-import { ExitLink } from "../../../../lib/exit-link";
-import { openIn } from "../../../../lib/open-in";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { navHref } from "../../../../lib/console-nav";
@@ -1016,13 +1014,6 @@ export function AgentObject({
   const listFail = loadFailure(list.error, "Agent");
   if (listFail) return frame.failure({ kind: "agent", id, failure: listFail });
 
-  const openInApp = (
-    <ExitLink
-      exit={openIn({ kind: "objectInApp", objectKind: "agent", id })}
-      label="Open in app"
-    />
-  );
-
   if (!view) {
     const scorecard = card.data && !("error" in card.data) ? card.data : null;
     if (!scorecard) {
@@ -1042,7 +1033,6 @@ export function AgentObject({
         summary:
           "It works in spaces you are not in, so only its scorecard and governance show here.",
         breadcrumb: frame.breadcrumb?.(title),
-        secondaryActions: openInApp,
       },
       children: (
         <div className="flex flex-col gap-5">
@@ -1110,7 +1100,6 @@ export function AgentObject({
           Decide in Review
         </Button>
       ) : undefined,
-      secondaryActions: openInApp,
     },
     facts: agentFacts(
       view,

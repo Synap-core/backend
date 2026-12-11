@@ -65,20 +65,18 @@ describe("bounceReceipt — diagnose.resolveOpen names the bounced object", () =
   });
 });
 
-describe("bounceCard: what a card for an object with no web page says", () => {
-  it("an object with a console page leads with it; the Synap app is the second door", () => {
+describe("bounceCard: what a card for an object with no page here says", () => {
+  it("an object with a console page leads with it, and says nothing more", () => {
     expect(bounceCard({ consolePage: true })).toEqual({
       summary: null,
       status: null,
-      app: "secondary",
     });
   });
 
-  it("an object with none says so, and the Synap app is the door", () => {
+  it("an object with none says so, and names no other app", () => {
     expect(bounceCard({ consolePage: false })).toEqual({
-      summary: "It has no page on the web yet. Open it in the Synap app.",
-      status: "No web page",
-      app: "primary",
+      summary: "It has no page here yet.",
+      status: "No page yet",
     });
   });
 

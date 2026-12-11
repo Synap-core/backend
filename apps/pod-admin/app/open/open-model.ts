@@ -23,21 +23,16 @@ import {
 import { openT } from "./copy";
 
 /**
- * What a bounce card says and offers. The card used to say "The web shows
- * entities, views, rules, sessions, … Open this one in the Synap app",
- * listing our object kinds.
+ * What the card of a kind `/open` does not draw says.
  *
- *   - The object has a console page this viewer may open: that page leads,
- *     and the Synap app is the second door.
- *   - It has none: the card says so plainly, and the Synap app is the door.
- *
- * Either way the app is offered to everyone: the desktop app and the phone
- * are where the work is done (decision 94cd8636).
+ *   - The object has a console page this viewer may open: that page is the
+ *     card's one door, and the card says nothing else.
+ *   - It has none: the card says so plainly, and offers no door. Pod admin
+ *     is the one app (decision 544dfb81): it never points at another one.
  */
 export interface BounceCard {
   summary: string | null;
   status: string | null;
-  app: "primary" | "secondary";
 }
 
 export function bounceCard({
@@ -45,12 +40,11 @@ export function bounceCard({
 }: {
   consolePage: boolean;
 }): BounceCard {
-  if (consolePage) return { summary: null, status: null, app: "secondary" };
+  if (consolePage) return { summary: null, status: null };
   const t = openT();
   return {
-    summary: t("bounce.inApp"),
+    summary: t("bounce.noPage"),
     status: t("bounce.noWebPage"),
-    app: "primary",
   };
 }
 
@@ -129,8 +123,9 @@ export function openAddressParams(
 }
 
 /**
- * The address parameters a bounce card's app link carries — the resolver's,
- * and only when it agrees on the kind (same rule as `bounceReceipt`).
+ * The address parameters the resolver knows for a link — only when it agrees
+ * on the kind (same rule as `bounceReceipt`). A run page reads its
+ * `flowType` from them when the link carries none.
  */
 export function bounceAddressParams(
   linkType: string,
@@ -229,7 +224,7 @@ const OPEN_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * Where a resolved bare id goes: pod-admin's own page for its kind (hosted,
- * or the named "opens in the app" card), or null when the resolver found
+ * or the card that names it), or null when the resolver found
  * nothing the reader can see or nothing with a door.
  */
 export function openPathForResolved(resolved: ResolvedOpen): string | null {

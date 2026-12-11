@@ -20,7 +20,6 @@ import {
 import type { LoadFailure } from "../load-failure";
 import type { ObjectCrumb } from "../object-header";
 import { ObjectPage, type ObjectPageProps } from "../object-page";
-import { OpenInAppLink } from "../open-in-app-link";
 import { objectReadsWide } from "../object-width";
 
 export interface ObjectFrame {
@@ -29,12 +28,6 @@ export interface ObjectFrame {
     kind: string;
     id: string;
     failure: LoadFailure;
-    /**
-     * `false` for an object the Synap app has no page for (a computer, a
-     * connected app): no "Open in app" beside the failure. Word the failure
-     * to match (`loadFailure(..., { inApp: false })`).
-     */
-    openIn?: boolean;
   }) => ReactNode;
   object: (props: ObjectPageProps) => ReactNode;
   /** Crumbs above the title. A receiver has none; the console names its list. */
@@ -77,7 +70,7 @@ export function consoleFrame(list: {
         <PageSkeleton rows={3} label={label} />
       </PageShell>
     ),
-    failure: ({ kind, id, failure, openIn = true }) => (
+    failure: ({ kind, failure }) => (
       <PageShell width={list.width}>
         <ObjectPage
           header={{
@@ -86,9 +79,6 @@ export function consoleFrame(list: {
             summary: failure.message,
             status: { kind: "unknown", label: failure.chip },
             breadcrumb: crumbs(failure.chip),
-            secondaryActions: openIn ? (
-              <OpenInAppLink type={kind} id={id} />
-            ) : undefined,
           }}
         />
       </PageShell>

@@ -18,6 +18,7 @@ import { describe, it, expect } from "vitest";
 import {
   planPlaybookReconcile,
   projectPlaybookDefinition,
+  stampPlaybookMarketSource,
   PLAYBOOK_MANAGED_FIELDS,
 } from "./playbook-market-source.js";
 import { packagePlaybookDefinitionSchema } from "../../schemas/playbook-definition.js";
@@ -594,5 +595,90 @@ describe("planPlaybookReconcile — a row stamped before 0419 (the one tools fie
     );
     expect(p.patch.tools).toBeUndefined();
     expect(p.ownerOwned).toContain("tools");
+  });
+});
+
+describe("planPlaybookReconcile — the declared work type (0501)", () => {
+  const CODE_TEMPLATE = { ...TEMPLATE, work: "code" };
+  /**
+   * A stamped row as 0501 leaves it: its baseline records the `work` the
+   * migration stored (no owner wrote it), and the live row holds `live`.
+   */
+  const stamped = (baselineWork: string, live: string) =>
+    row({
+      scope: "project",
+      stages: STAGES,
+      work: live,
+      metadata: {
+        marketSource: {
+          packageSlug: "grants",
+          packageVersion: "h-1",
+          installedAt: "x",
+          baseline: { ...baselineOf(TEMPLATE), work: baselineWork },
+        },
+      },
+    });
+  const baselineWork = (p: ReturnType<typeof plan>) =>
+    (p.metadata!.marketSource as { baseline: Record<string, unknown> }).baseline
+      .work;
+
+  it("the template's declaration reaches a row 0501 left at the default", () => {
+    const p = plan(stamped("work-folder", "work-folder"), CODE_TEMPLATE);
+    expect(p.patch.work).toBe("code");
+    expect(p.ownerOwned).not.toContain("work");
+    expect(baselineWork(p)).toBe("code");
+  });
+
+  it("the template's declaration replaces what 0501's backfill wrote", () => {
+    const p = plan(stamped("code", "code"), {
+      ...TEMPLATE,
+      work: "work-folder",
+    });
+    expect(p.patch.work).toBe("work-folder");
+    expect(p.ownerOwned).not.toContain("work");
+  });
+
+  it("an owner's edit since is kept, by the ordinary merge", () => {
+    const p = plan(stamped("code", "work-folder"), CODE_TEMPLATE);
+    expect(p.patch.work).toBeUndefined();
+    expect(p.ownerOwned).toContain("work");
+  });
+
+  it("a template that declares none leaves the row's work and its baseline as they are", () => {
+    const p = plan(stamped("code", "code"), {
+      ...TEMPLATE,
+      stages: [
+        ...STAGES,
+        { key: "submit", name: "Submit", category: "started" },
+      ],
+    });
+    expect(p.patch.work).toBeUndefined();
+    expect(baselineWork(p)).toBe("code");
+  });
+
+  it("an unstamped row at the default adopts the template's declaration", () => {
+    const p = plan(row({ work: "work-folder" }), CODE_TEMPLATE);
+    expect(p.kind).toBe("adopted");
+    expect(p.patch.work).toBe("code");
+    expect(baselineWork(p)).toBe("code");
+  });
+
+  it("an adoption from a template that declares none records the row's work", () => {
+    const p = plan(row({ work: "code" }));
+    expect(p.kind).toBe("adopted");
+    expect(p.patch.work).toBeUndefined();
+    expect(baselineWork(p)).toBe("code");
+  });
+
+  it("an install stamps the row's work: the template's, else the column default", () => {
+    const of = (tpl: unknown) =>
+      (
+        stampPlaybookMarketSource(undefined, baselineOf(tpl), {
+          packageSlug: "grants",
+          installedAt: "x",
+        }).marketSource as { baseline: Record<string, unknown> }
+      ).baseline.work;
+    expect(of(CODE_TEMPLATE)).toBe("code");
+    expect(of(TEMPLATE)).toBe("work-folder");
   });
 });

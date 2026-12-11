@@ -7,7 +7,12 @@
  *     is announced after the commit;
  *   - a declared hash that does not match its source is refused, nothing
  *     written;
- *   - a second slug's host set is refused (RENDERER_HOST_SET_TAKEN);
+ *   - SEVERAL PACKS (0503, decision d69849d3): a second slug installs beside
+ *     the first, with its own host-module set, and the first becomes the
+ *     pod's default pack; an update of one replaces only its own set; the
+ *     reads answer the default pack unless a pack is named; removing a pack
+ *     retires its cells and takes its set and choices with it; choices are
+ *     checked against what each pack covers;
  *   - a failure inside the act rolls the whole act back (no module, no cell,
  *     no bundle row, no announcement);
  *   - a reinstall of the same slug updates in place;
@@ -145,8 +150,14 @@ import {
   RENDERER_BUNDLE_INVALID,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
-  RENDERER_HOST_SET_TAKEN,
 } from "./install-renderer-bundle.js";
+import {
+  readRendererPackChoices,
+  removeRendererPack,
+  setRendererPackChoices,
+  RENDERER_PACK_CHOICES_INVALID,
+  RENDERER_PACK_NOT_INSTALLED,
+} from "./renderer-pack-choices.js";
 import {
   NO_RENDERER_BUNDLE,
   readRendererHostModuleBySha256,
@@ -165,6 +176,10 @@ const M0449 = readFileSync(
     HERE,
     "../../../../database/migrations/0449_renderer_bundle_updates.sql"
   ),
+  "utf8"
+);
+const M0503 = readFileSync(
+  resolve(HERE, "../../../../database/migrations/0503_renderer_packs.sql"),
   "utf8"
 );
 
@@ -242,6 +257,34 @@ function bundle(slug = "synap-renderers", version = "1.0.0") {
   };
 }
 
+/** A second pack: its own kit and tokens, a `grid` cell for tables. */
+function acmeBundle() {
+  const def = bundle("acme-renderers", "2.0.0");
+  def.hostModules.tokensCss = mod(":root{--acme:1}");
+  def.setSha256 = rendererSetSha256(
+    Object.fromEntries(
+      Object.entries(def.hostModules).map(([k, v]) => [k, v.sha256])
+    )
+  );
+  const grid =
+    'import { Board } from "@synap/kit";\nexport default function G() { return null; }';
+  return {
+    ...def,
+    cells: [
+      def.cells[0]!,
+      {
+        ...def.cells[1]!,
+        key: "grid",
+        name: "Grid",
+        code: grid,
+        sha256: sha(grid),
+        viewTypes: ["table"],
+      },
+    ],
+    defaults: { "entity-card": "entity-card", views: { table: "grid" } },
+  };
+}
+
 const count = async (sql: string) =>
   (await h.client!.query<{ n: number }>(sql)).rows[0]!.n;
 
@@ -251,6 +294,7 @@ const reasonOf = (err: unknown) =>
 beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
+  await h.client!.exec(M0503);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
   // Every write keeps a version (0480).
   await h.client!.exec(ddlFor(widgetDefinitionVersions as never));
@@ -262,7 +306,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from renderer_host_modules; delete from renderer_bundles; delete from renderer_bundle_versions; delete from widget_definitions; delete from renderer_bindings;`
+    `delete from renderer_pack_choices; delete from renderer_host_modules; delete from renderer_bundles; delete from renderer_bundle_versions; delete from renderer_bundle_updates; delete from widget_definitions; delete from renderer_bindings;`
   );
   h.emitted.length = 0;
   h.failOnKey = null;
@@ -403,29 +447,79 @@ describe("installRendererBundle", () => {
     );
   });
 
-  it("refuses a second slug's host set", async () => {
+  it("installs a second pack beside the first; the first becomes the default pack", async () => {
     await installRendererBundle(bundle(), {
       userId: "user-1",
       source: "synap",
       version: "1.0.0",
     });
-    const err = await installRendererBundle(bundle("acme-renderers"), {
+    // One pack and no choice: no default row (the walk's "only pack" rung).
+    expect(await readRendererPackChoices()).toEqual({
+      default: null,
+      types: {},
+    });
+    await installRendererBundle(acmeBundle(), {
       userId: "user-1",
       source: "synap",
-      version: "1.0.0",
-    }).catch((e: unknown) => e);
-    expect(reasonOf(err)).toBe(RENDERER_HOST_SET_TAKEN);
-    expect((err as { code?: string }).code).toBe("CONFLICT");
+      version: "2.0.0",
+    });
     expect(
       await count(
         `select count(*)::int as n from widget_definitions where type_key like 'cell:acme-renderers:%'`
       )
-    ).toBe(0);
+    ).toBe(2);
     expect(
       await count(
-        `select count(*)::int as n from renderer_bundles where slug = 'acme-renderers'`
+        `select count(*)::int as n from renderer_host_modules where module = 'react'`
       )
-    ).toBe(0);
+    ).toBe(2);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      2
+    );
+    // What drew everything until now keeps drawing it.
+    expect(await readRendererPackChoices()).toEqual({
+      default: "synap-renderers",
+      types: {},
+    });
+  });
+
+  it("an update of one pack replaces only its own set", async () => {
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    const acme = acmeBundle();
+    await installRendererBundle(acme, {
+      userId: "user-1",
+      source: "synap",
+      version: "2.0.0",
+    });
+    const next = bundle("synap-renderers", "1.1.0");
+    next.hostModules.tokensCss = mod(":root{--x:1}");
+    next.setSha256 = rendererSetSha256(
+      Object.fromEntries(
+        Object.entries(next.hostModules).map(([k, v]) => [k, v.sha256])
+      )
+    );
+    await installRendererBundle(next, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    const sets = await h.client!.query<{ slug: string; set_sha256: string }>(
+      `select slug, set_sha256 from renderer_bundles order by slug`
+    );
+    expect(sets.rows).toEqual([
+      { slug: "acme-renderers", set_sha256: acme.setSha256 },
+      { slug: "synap-renderers", set_sha256: next.setSha256 },
+    ]);
+    const acmeTokens = await h.client!.query<{ source: string }>(
+      `select source from renderer_host_modules where bundle_slug = 'acme-renderers' and module = 'tokensCss'`
+    );
+    expect(acmeTokens.rows).toEqual([{ source: ":root{--acme:1}" }]);
+    // The default stays the first pack.
+    expect((await readRendererPackChoices()).default).toBe("synap-renderers");
   });
 
   it("rolls the whole act back when a step fails inside it", async () => {
@@ -646,6 +740,8 @@ describe("the reads", () => {
       bundle: null,
       defaults: {},
       installed: [],
+      packs: [],
+      choices: { default: null, types: {} },
     });
     const err = await readRendererHostModules({}).catch((e: unknown) => e);
     expect((err as { code?: string }).code).toBe("NOT_FOUND");
@@ -668,6 +764,21 @@ describe("the reads", () => {
         reactVersion: "19.2.3",
       },
       defaults: def.defaults,
+      packs: [
+        {
+          slug: "synap-renderers",
+          version: "1.0.0",
+          setSha256: def.setSha256,
+          reactVersion: "19.2.3",
+          source: "synap",
+          defaults: def.defaults,
+          cells: [
+            "cell:synap-renderers:board",
+            "cell:synap-renderers:entity-card",
+          ],
+        },
+      ],
+      choices: { default: null, types: {} },
       installed: [
         {
           key: "cell:synap-renderers:board",
@@ -948,6 +1059,205 @@ describe("kit layers and the live room (frame contract v6)", () => {
     );
     expect(manifest.modules.map((m) => m.module)).toContain("kit:editor");
     expect(JSON.stringify(manifest)).not.toContain(EDITOR);
+  });
+});
+
+describe("several packs: the reads, the choices and the removal (decision d69849d3)", () => {
+  async function twoPacks() {
+    const synap = bundle();
+    const acme = acmeBundle();
+    await installRendererBundle(synap, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    await installRendererBundle(acme, {
+      userId: "user-1",
+      source: "synap",
+      version: "2.0.0",
+    });
+    return { synap, acme };
+  }
+
+  it("status lists both packs with their own cells, and keeps the default pack as `bundle`", async () => {
+    const { synap, acme } = await twoPacks();
+    const status = await readRendererStatus({ workspaceId: null });
+    expect(status.bundle).toMatchObject({
+      slug: "synap-renderers",
+      setSha256: synap.setSha256,
+    });
+    expect(status.defaults).toEqual(synap.defaults);
+    expect(status.choices).toEqual({ default: "synap-renderers", types: {} });
+    expect(
+      status.packs.map((p) => ({
+        slug: p.slug,
+        cells: p.cells,
+        set: p.setSha256,
+      }))
+    ).toEqual([
+      {
+        slug: "synap-renderers",
+        cells: [
+          "cell:synap-renderers:board",
+          "cell:synap-renderers:entity-card",
+        ],
+        set: synap.setSha256,
+      },
+      {
+        slug: "acme-renderers",
+        cells: ["cell:acme-renderers:entity-card", "cell:acme-renderers:grid"],
+        set: acme.setSha256,
+      },
+    ]);
+    // The legacy list still holds every pack's cells.
+    expect(status.installed.map((c) => c.key)).toHaveLength(4);
+  });
+
+  it("host modules answer the default pack, or the pack named", async () => {
+    const { synap, acme } = await twoPacks();
+    expect(await readRendererHostModules({})).toMatchObject({
+      setSha256: synap.setSha256,
+    });
+    expect(
+      await readRendererHostModules({ bundleSlug: "acme-renderers" })
+    ).toMatchObject({
+      setSha256: acme.setSha256,
+      modules: expect.objectContaining({ tokensCss: ":root{--acme:1}" }),
+    });
+    expect(
+      (await readRendererHostModuleManifest({ bundleSlug: "acme-renderers" }))
+        .setSha256
+    ).toBe(acme.setSha256);
+    const err = await readRendererHostModules({ bundleSlug: "gone" }).catch(
+      (e: unknown) => e
+    );
+    expect((err as { code?: string }).code).toBe("NOT_FOUND");
+    expect(reasonOf(err)).toBe(NO_RENDERER_BUNDLE);
+    // Choosing acme as the default moves the unnamed read with it.
+    await setRendererPackChoices({ default: "acme-renderers", types: {} });
+    expect(await readRendererHostModules({})).toMatchObject({
+      setSha256: acme.setSha256,
+    });
+    expect((await readRendererStatus({ workspaceId: null })).bundle?.slug).toBe(
+      "acme-renderers"
+    );
+  });
+
+  it("a choice names an installed pack that covers the type, else it is refused with why", async () => {
+    await twoPacks();
+    expect(
+      await setRendererPackChoices({
+        default: "synap-renderers",
+        types: { "views.table": "acme-renderers" },
+      })
+    ).toEqual({
+      default: "synap-renderers",
+      types: { "views.table": "acme-renderers" },
+    });
+    for (const [choices, path] of [
+      [
+        {
+          default: "synap-renderers",
+          types: { "views.kanban": "acme-renderers" },
+        },
+        "views.kanban",
+      ],
+      [{ default: "synap-renderers", types: { document: "gone" } }, "document"],
+      [{ default: "gone", types: {} }, "default"],
+      [{ default: null, types: {} }, "default"],
+    ] as const) {
+      const err = await setRendererPackChoices(
+        choices as Parameters<typeof setRendererPackChoices>[0]
+      ).catch((e: unknown) => e);
+      expect((err as { code?: string }).code).toBe("BAD_REQUEST");
+      expect(reasonOf(err)).toBe(RENDERER_PACK_CHOICES_INVALID);
+      expect(
+        (
+          err as { cause?: { problems?: Array<{ path: string }> } }
+        ).cause?.problems?.map((p) => p.path)
+      ).toContain(path);
+    }
+    // Nothing a refusal saw was written.
+    expect(await readRendererPackChoices()).toEqual({
+      default: "synap-renderers",
+      types: { "views.table": "acme-renderers" },
+    });
+  });
+
+  it("removing a pack retires its cells, takes its set and choices, and the rest falls back", async () => {
+    await twoPacks();
+    await setRendererPackChoices({
+      default: "synap-renderers",
+      types: { "views.table": "acme-renderers" },
+    });
+    const out = await removeRendererPack("acme-renderers");
+    expect(out).toEqual({
+      slug: "acme-renderers",
+      version: "2.0.0",
+      retiredCells: 2,
+      defaultPack: null,
+    });
+    expect(
+      await count(
+        `select count(*)::int as n from renderer_host_modules where bundle_slug = 'acme-renderers'`
+      )
+    ).toBe(0);
+    expect(
+      await count(
+        `select count(*)::int as n from renderer_bundle_versions where slug = 'acme-renderers'`
+      )
+    ).toBe(0);
+    expect(
+      await count(
+        `select count(*)::int as n from widget_definitions where type_key like 'cell:acme-renderers:%' and is_active`
+      )
+    ).toBe(0);
+    // Its choice went with it; Synap's default and cells stay.
+    expect(await readRendererPackChoices()).toEqual({
+      default: "synap-renderers",
+      types: {},
+    });
+    const status = await readRendererStatus({ workspaceId: null });
+    expect(status.packs.map((p) => p.slug)).toEqual(["synap-renderers"]);
+    expect(status.installed.map((c) => c.key)).toEqual([
+      "cell:synap-renderers:board",
+      "cell:synap-renderers:entity-card",
+    ]);
+    // A reinstall brings its cells back.
+    await installRendererBundle(acmeBundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "2.0.0",
+    });
+    expect(
+      await count(
+        `select count(*)::int as n from widget_definitions where type_key like 'cell:acme-renderers:%' and is_active`
+      )
+    ).toBe(2);
+  });
+
+  it("removing the default pack with two left hands the default to the oldest install", async () => {
+    await twoPacks();
+    const third = bundle("third-pack", "3.0.0");
+    await installRendererBundle(third, {
+      userId: "user-1",
+      source: "synap",
+      version: "3.0.0",
+    });
+    expect((await readRendererPackChoices()).default).toBe("synap-renderers");
+    const out = await removeRendererPack("synap-renderers");
+    expect(out.defaultPack).toBe("acme-renderers");
+    expect((await readRendererPackChoices()).default).toBe("acme-renderers");
+  });
+
+  it("removing a pack that is not installed is NOT_FOUND, nothing changed", async () => {
+    await twoPacks();
+    const err = await removeRendererPack("gone").catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("NOT_FOUND");
+    expect(reasonOf(err)).toBe(RENDERER_PACK_NOT_INSTALLED);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      2
+    );
   });
 });
 

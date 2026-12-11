@@ -1,0 +1,139 @@
+/**
+ * Local pack words (the Display › Renderers card and the banner), as
+ * catalogs (`@synap-core/types/i18n`): English is the source and the type.
+ * DRAFT French ("vous"), awaiting the founder's review. "Stop" and "Connect"
+ * are this feature's own acts (not a domain verb of the vocabulary).
+ */
+import type { Catalog } from "@synap-core/types/i18n";
+
+export const en = {
+  "localPack.title": "Local pack",
+  "localPack.hint":
+    "Renderers built on this computer, drawn in this browser only. Nothing is saved on the pod.",
+  "localPack.address": "Address",
+  "localPack.address.invalid":
+    "Use an address on this computer, such as http://localhost:4777.",
+  "localPack.connect": "Connect",
+  "localPack.stop": "Stop",
+  "localPack.retry": "Retry",
+  "localPack.details": "Details",
+  "localPack.use": "Use for",
+  "localPack.use.everything": "Everything",
+  "localPack.use.types": "These types",
+  "localPack.use.none": "Choose at least one type.",
+  "localPack.group.documents": "Documents",
+  "localPack.group.views": "Views",
+  "localPack.group.records": "Records",
+  "localPack.group.engine": "Engine pages",
+  "localPack.group.console": "Console",
+  "localPack.writes": "Let it change documents in this tab",
+  "localPack.writes.hint":
+    "Off: local document renderers open read-only. On: they edit the live document, in this tab only.",
+  "localPack.onlyHere": "Only in this browser",
+  "localPack.type.document": "Documents",
+  "localPack.type.entityCard": "Record cards",
+  "localPack.type.entityDetail": "Record pages",
+  "localPack.type.playbook": "Playbook pages",
+  "localPack.type.automation": "Automation pages",
+  "localPack.type.run": "Run pages",
+  "localPack.type.commandBar": "Command bar",
+  "localPack.type.view": "{name} views",
+  "localPack.banner.label": "Local pack",
+  "localPack.banner.what.everything": "everything",
+  "localPack.banner.what.types": "{n, plural, one {# type} other {# types}}",
+  "localPack.banner.connecting": "Connecting to {address}…",
+  "localPack.banner.drawing": "{what} · built {when}",
+  "localPack.banner.drawingNoTime": "{what}",
+  "localPack.banner.rebuilding": "{what} · rebuilding…",
+  "localPack.banner.buildFailed":
+    "The build failed. The last good drawing stays.",
+  "localPack.banner.notAnswering": "{address} is not answering.",
+  "localPack.banner.refused":
+    "This local pack failed its checks, so nothing of it is drawn.",
+  "localPack.banner.needsOps":
+    "{what} · it needs things this pod does not answer yet.",
+  "localPack.banner.writesOff": "{what} · documents read-only",
+  "localPack.banner.blocked":
+    "If your browser asks, allow this site to reach devices on your local network.",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "localPack.title": "Pack local",
+  "localPack.hint":
+    "Des renderers construits sur cet ordinateur, dessinés dans ce navigateur seulement. Rien n’est enregistré sur le pod.",
+  "localPack.address": "Adresse",
+  "localPack.address.invalid":
+    "Utilisez une adresse de cet ordinateur, comme http://localhost:4777.",
+  "localPack.connect": "Connecter",
+  "localPack.stop": "Arrêter",
+  "localPack.retry": "Réessayer",
+  "localPack.details": "Détails",
+  "localPack.use": "Utiliser pour",
+  "localPack.use.everything": "Tout",
+  "localPack.use.types": "Ces types",
+  "localPack.use.none": "Choisissez au moins un type.",
+  "localPack.group.documents": "Documents",
+  "localPack.group.views": "Vues",
+  "localPack.group.records": "Fiches",
+  "localPack.group.engine": "Pages du moteur",
+  "localPack.group.console": "Console",
+  "localPack.writes": "Lui permettre de modifier les documents dans cet onglet",
+  "localPack.writes.hint":
+    "Désactivé : les renderers de documents locaux s’ouvrent en lecture seule. Activé : ils modifient le document en direct, dans cet onglet seulement.",
+  "localPack.onlyHere": "Seulement dans ce navigateur",
+  "localPack.type.document": "Documents",
+  "localPack.type.entityCard": "Cartes de fiche",
+  "localPack.type.entityDetail": "Pages de fiche",
+  "localPack.type.playbook": "Pages de playbook",
+  "localPack.type.automation": "Pages d’automatisation",
+  "localPack.type.run": "Pages d’exécution",
+  "localPack.type.commandBar": "Barre de commande",
+  "localPack.type.view": "Vues {name}",
+  "localPack.banner.label": "Pack local",
+  "localPack.banner.what.everything": "tout",
+  "localPack.banner.what.types": "{n, plural, one {# type} other {# types}}",
+  "localPack.banner.connecting": "Connexion à {address}…",
+  "localPack.banner.drawing": "{what} · construit {when}",
+  "localPack.banner.drawingNoTime": "{what}",
+  "localPack.banner.rebuilding": "{what} · reconstruction…",
+  "localPack.banner.buildFailed":
+    "La construction a échoué. Le dernier bon dessin reste affiché.",
+  "localPack.banner.notAnswering": "{address} ne répond pas.",
+  "localPack.banner.refused":
+    "Ce pack local n’a pas passé ses vérifications : rien n’en est dessiné.",
+  "localPack.banner.needsOps":
+    "{what} · il demande des choses que ce pod ne sait pas encore faire.",
+  "localPack.banner.writesOff": "{what} · documents en lecture seule",
+  "localPack.banner.blocked":
+    "Si votre navigateur le demande, autorisez ce site à accéder aux appareils de votre réseau local.",
+};
+
+/** The catalog key naming a content type (a view type is a param of `localPack.type.view`). */
+export function contentTypeKey(
+  type: string
+):
+  | { key: Exclude<keyof typeof en, "localPack.type.view">; name?: never }
+  | { key: "localPack.type.view"; name: string } {
+  if (type.startsWith("views.")) {
+    return { key: "localPack.type.view", name: type.slice("views.".length) };
+  }
+  switch (type) {
+    case "document":
+      return { key: "localPack.type.document" };
+    case "entity-card":
+      return { key: "localPack.type.entityCard" };
+    case "entity-detail":
+      return { key: "localPack.type.entityDetail" };
+    case "playbook":
+      return { key: "localPack.type.playbook" };
+    case "automation":
+      return { key: "localPack.type.automation" };
+    case "run":
+      return { key: "localPack.type.run" };
+    case "command-bar":
+      return { key: "localPack.type.commandBar" };
+    default:
+      // `packContentTypes` answers only the types above; anything else is named as it is.
+      return { key: "localPack.type.view", name: type };
+  }
+}

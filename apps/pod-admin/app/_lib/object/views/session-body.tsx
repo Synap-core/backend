@@ -90,7 +90,6 @@ import {
   OPEN_SESSION_STATUSES,
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
-import { sessionWorkProtocol } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -157,7 +156,6 @@ import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
-import { OpenInAppLink } from "../open-in-app-link";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { SectionCard } from "../../../(admin)/components/section-card";
@@ -417,7 +415,6 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
               }
             />
           )}
-          <OpenInAppLink type="session" id={id} />
         </>
       ),
     },
@@ -554,7 +551,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
 
         <SessionRunSection
           sessionId={id}
-          work={sessionWorkProtocol(session)}
+          work={session.work}
           view={run}
           owner={owner}
           onRetry={() => void query.refetch()}
@@ -587,7 +584,6 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           <ContentBlock
             title="Report"
             prepared={prepareContent(report.data.content, "markdown")}
-            openInApp={<OpenInAppLink type="session" id={id} />}
           />
         ) : null}
 
@@ -875,9 +871,7 @@ function Provenance({
       {starter && <StarterChip starter={starter} />}
       {parent.state === "ok" && (
         <Pill
-          exit={
-            parentHref ? { href: parentHref, isDesktopLink: false } : undefined
-          }
+          exit={parentHref ? { href: parentHref } : undefined}
           title={parent.row.mark?.label}
         >
           <CornerLeftUp

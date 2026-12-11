@@ -42,8 +42,10 @@ import {
   hostModuleDownloadsVersion,
   hostModulesRead,
   manifestFromWire,
+  podHostModuleFetcher,
   startHostModuleDownloads,
   subscribeHostModuleDownloads,
+  type HostModuleFetcher,
   type HostModuleManifest,
 } from "./host-module-fetch";
 
@@ -73,17 +75,24 @@ export function retryHostModulesRead(
   return failureCount < HOST_MODULES_READ_RETRIES && looksTransient(error);
 }
 
-/** The one set this page has read (module scope: shared by every frame). */
-let cached: HostModuleSet | null = null;
+/**
+ * The sets this page has read, by `setSha256` (module scope: shared by every
+ * frame). Usually one, the pod's; a second while a local pack draws
+ * (`local-pack/`): each frame keeps the ONE object of its own set, so the
+ * two never rebuild each other's frames.
+ */
+const cached = new Map<string, HostModuleSet>();
+let lastCached: HostModuleSet | null = null;
 
-/** The cached set, if any (tests). */
+/** The set read last, if any (tests). */
 export function cachedHostModules(): HostModuleSet | null {
-  return cached;
+  return lastCached;
 }
 
 /** Drop the cache (tests). */
 export function forgetHostModules(): void {
-  cached = null;
+  cached.clear();
+  lastCached = null;
 }
 
 const REQUIRED = [
@@ -166,10 +175,13 @@ export function hostModulesState(query: HostModulesQuery): HostModulesState {
   const kitExports = Array.isArray(answer.kitExports)
     ? answer.kitExports.filter((k): k is string => typeof k === "string")
     : [];
-  if (!cached || cached.setSha256 !== answer.setSha256) {
-    cached = { setSha256: answer.setSha256, modules, kitExports };
+  let set = cached.get(answer.setSha256);
+  if (!set) {
+    set = { setSha256: answer.setSha256, modules, kitExports };
+    cached.set(answer.setSha256, set);
   }
-  return { state: "ready", ...cached };
+  lastCached = set;
+  return { state: "ready", ...set };
 }
 
 /** The host module name of a kit layer (`editor` → `kit:editor`). */
@@ -267,7 +279,8 @@ const LOADING_READ: HostModulesQuery = {
 export function hostModulesReadThroughManifest(
   manifestQuery: HostModuleManifestQuery,
   manifest: HostModuleManifest | null,
-  names: readonly string[] | null
+  names: readonly string[] | null,
+  fetcher: HostModuleFetcher = podHostModuleFetcher
 ): HostModulesQuery {
   if (manifestQuery.error) {
     return {
@@ -288,7 +301,7 @@ export function hostModulesReadThroughManifest(
   }
   return {
     ...hostModulesRead(manifest, names),
-    retry: () => startHostModuleDownloads(manifest, names, true),
+    retry: () => startHostModuleDownloads(manifest, names, true, fetcher),
   };
 }
 
@@ -349,6 +362,16 @@ export function kitLayersReached(
 }
 
 /**
+ * Where a frame's host modules come from when they are NOT the pod's: a
+ * local pack's manifest and its checked module reads (`local-pack/`).
+ * Absent: the pod's installed set.
+ */
+export interface HostModuleSource {
+  manifest: HostModuleManifest;
+  fetchModule: HostModuleFetcher;
+}
+
+/**
  * The installed set's host modules, with every kit layer the cell's `code`
  * reaches (frame contract 26: the ones it names, and the ones its kit and
  * those layers import). `enabled: false` reads nothing (a cell that needs no
@@ -356,14 +379,27 @@ export function kitLayersReached(
  * page's shared downloads, started after the render that first needs it, the
  * layers once the base set is ready. A layer a downloaded layer imports is
  * started when that layer settles; the set is ready only once every layer
- * reached is read, never a ready set missing one.
+ * reached is read, never a ready set missing one. `source`: a local pack's
+ * set (its manifest and checked fetcher), never the pod's, for its cells.
  */
-export function useHostModules(enabled = true, code = ""): HostModulesState {
-  const manifestQuery = trpc.renderers.hostModuleManifest.useQuery(undefined, {
-    enabled,
-    retry: retryHostModulesRead,
-    staleTime: Infinity,
-  });
+export function useHostModules(
+  enabled = true,
+  code = "",
+  source: HostModuleSource | null = null
+): HostModulesState {
+  const podManifestQuery = trpc.renderers.hostModuleManifest.useQuery(
+    undefined,
+    {
+      // A local pack's frame reads its own manifest, never the pod's.
+      enabled: enabled && source === null,
+      retry: retryHostModulesRead,
+      staleTime: Infinity,
+    }
+  );
+  const manifestQuery: HostModuleManifestQuery = source
+    ? { error: null, data: source.manifest, refetch: () => undefined }
+    : podManifestQuery;
+  const fetcher = source?.fetchModule ?? podHostModuleFetcher;
   const manifest = useMemo(
     () => manifestFromWire(manifestQuery.data),
     [manifestQuery.data]
@@ -377,7 +413,7 @@ export function useHostModules(enabled = true, code = ""): HostModulesState {
   );
   const base: HostModulesState = enabled
     ? hostModulesState(
-        hostModulesReadThroughManifest(manifestQuery, manifest, null)
+        hostModulesReadThroughManifest(manifestQuery, manifest, null, fetcher)
       )
     : { state: "loading" };
   const baseReady = base.state === "ready";
@@ -400,14 +436,14 @@ export function useHostModules(enabled = true, code = ""): HostModulesState {
   );
   useEffect(() => {
     if (!enabled || !manifest) return;
-    startHostModuleDownloads(manifest, null);
+    startHostModuleDownloads(manifest, null, false, fetcher);
     if (baseReady && wanted.length > 0) {
-      startHostModuleDownloads(manifest, wanted);
+      startHostModuleDownloads(manifest, wanted, false, fetcher);
     }
-  }, [enabled, manifest, baseReady, wanted]);
+  }, [enabled, manifest, baseReady, wanted, fetcher]);
   const baseSet = base.state === "ready" ? base : null;
   const layerRead = baseSet
-    ? hostModulesReadThroughManifest(manifestQuery, manifest, wanted)
+    ? hostModulesReadThroughManifest(manifestQuery, manifest, wanted, fetcher)
     : LOADING_READ;
   // One object per answer: the frame's srcdoc is built from it once.
   const combined = useMemo(

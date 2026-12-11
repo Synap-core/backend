@@ -828,6 +828,17 @@ const CORPUS_IMPORT_PATHS: ReadonlySet<string> = new Set([
   "/api/hub-protocol/import/enqueue-corpus",
 ]);
 
+/**
+ * The store-unit door (entity + its source file in one body, 32MB) at both
+ * Hub mounts. Exact routes, like `CORPUS_IMPORT_PATHS`: a substring match
+ * gave any path that merely contained it (the unauthenticated auth proxies,
+ * `/.ory/kratos/public/*`, `/self-service/*`) the 32MB budget.
+ */
+const STORE_UNIT_PATHS: ReadonlySet<string> = new Set([
+  "/api/hub/import/store-unit",
+  "/api/hub-protocol/import/store-unit",
+]);
+
 export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
   const contentLength = c.req.header("content-length");
 
@@ -838,7 +849,7 @@ export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
     const isBulkMedia =
       /\/entities\/[^/]+\/source-file\/?$/.test(path) ||
       path.endsWith("/source-file") ||
-      path.includes("/import/store-unit") ||
+      STORE_UNIT_PATHS.has(path.replace(/\/$/, "")) ||
       path === "/api/media/transcribe";
     // Exact route, at both Hub mounts (apps/api/src/index.ts): a substring
     // match would widen any path that merely contains it (the auth proxies).

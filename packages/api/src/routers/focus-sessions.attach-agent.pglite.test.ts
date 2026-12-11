@@ -159,14 +159,50 @@ describe("focusSessions.attachAgent — THE route's refusal on a person's door",
 
   it("CONTROL — a playbook run over pod data fits the same computer", async () => {
     const id = await session();
-    await q(`update focus_sessions set playbook_id = $2 where id = $1`, [
-      id,
-      randomUUID(),
-    ]);
+    await onPlaybook(id, "work-folder");
     await expect(
       caller(USER).attachAgent({ id, agentId: ON_MAC })
     ).resolves.toMatchObject({ added: true, removed: false });
     expect(await roster(id)).toEqual([OLD, ON_MAC]);
+  });
+
+  // The work type is what the session's PLAYBOOK declares (decision
+  // 6b4012f0), read through the join: never inferred from the session.
+  async function onPlaybook(id: string, work: "code" | "work-folder") {
+    const playbookId = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, name, goal_template, work) values ($1, $2, $3, 'Do it', $4)`,
+      [playbookId, USER, `Playbook ${playbookId}`, work]
+    );
+    await q(`update focus_sessions set playbook_id = $2 where id = $1`, [
+      id,
+      playbookId,
+    ]);
+  }
+
+  it("a playbook run whose playbook declares code is refused on the same computer", async () => {
+    const id = await session();
+    await onPlaybook(id, "code");
+    expect(
+      await reasonOf(caller(USER).attachAgent({ id, agentId: ON_MAC }))
+    ).toBe("wrong_work");
+    expect(await roster(id)).toEqual([OLD]);
+  });
+
+  it("a playbook run declared work-folder fits, whatever the session itself declares or names", async () => {
+    const id = await session();
+    await onPlaybook(id, "work-folder");
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb, metadata = $3::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([{ kind: "pull_request", label: "PR" }]),
+        JSON.stringify({ params: { repo: "Synap-core/backend" } }),
+      ]
+    );
+    await expect(
+      caller(USER).attachAgent({ id, agentId: ON_MAC })
+    ).resolves.toMatchObject({ added: true, removed: false });
   });
 
   it("someone else's session is not found, and nothing is written", async () => {

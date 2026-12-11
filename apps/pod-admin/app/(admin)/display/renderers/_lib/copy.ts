@@ -44,8 +44,6 @@ export const en = {
     "Couldn’t install: this pod reaches Synap over an insecure address. The details say what to change.",
   "renderers.refused.pod_not_live":
     "Couldn’t install: Synap doesn’t see this pod running yet (suspended or still being set up). Try again once it is.",
-  "renderers.refused.other_renderers":
-    "Couldn’t install: other renderers are installed, and a pod holds one set at a time.",
   "renderers.refused.needs_newer_pod":
     "Couldn’t install: Synap’s current renderers need a newer version of this pod. Update the pod, then try again.",
   "renderers.refused.failed":
@@ -140,8 +138,6 @@ export const fr: Catalog<typeof en> = {
     "Installation impossible : ce pod joint Synap par une adresse non sécurisée. Les détails indiquent quoi changer.",
   "renderers.refused.pod_not_live":
     "Installation impossible : Synap ne voit pas encore ce pod en marche (suspendu ou en cours de création). Réessayez quand il le sera.",
-  "renderers.refused.other_renderers":
-    "Installation impossible : d’autres affichages sont installés, et un pod n’en accueille qu’un ensemble à la fois.",
   "renderers.refused.needs_newer_pod":
     "Installation impossible : les affichages actuels de Synap demandent une version plus récente de ce pod. Mettez le pod à jour, puis réessayez.",
   "renderers.refused.failed":

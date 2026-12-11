@@ -17,6 +17,7 @@ import {
   HOLD_RESUME_QUEUE,
   type HoldResumeJobData,
 } from "@synap/jobs/workers/hold-resume.js";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 
 const logger = createLogger({ module: "wait-hold-check" });
 
@@ -37,4 +38,12 @@ export async function sendWaitHoldCheck(
       "wait hold check not sent — the hourly sweep resumes what waited on it"
     );
   }
+  // The Waits on the same answer or decision (Waits plan W2, the dual-run).
+  await wakeWaits(
+    waits.proposalId
+      ? { refs: [`proposal:${waits.proposalId.toLowerCase()}`] }
+      : { answerSessionId: waits.sessionId },
+    { eventId: null },
+    `wait:${singletonKey}`
+  );
 }

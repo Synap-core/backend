@@ -16,7 +16,6 @@
  */
 
 import type { StatusKind } from "../../components/status-pill";
-import type { ExitTarget } from "../../../../lib/open-in";
 
 export const KINDS_TITLE = "Kinds";
 export const KINDS_DESCRIPTION =
@@ -127,20 +126,6 @@ export function scopeLabel(
   }
 }
 
-/**
- * Where a kind's page sends "Open in app" (a card opens the kind's own page,
- * `/kinds/[slug]`): the desktop Data app on its Kinds tab, filtered
- * to this slug (`DataApp` reads `tab` and `kindSlugs` as props). A slug is
- * the kind's identity in the app, so twins on one slug open the same view.
- */
-export function kindAppTarget(slug: string): ExitTarget {
-  return {
-    kind: "app",
-    appId: "data",
-    query: { tab: "profiles", kindSlugs: slug },
-  };
-}
-
 export interface KindRow {
   id: string;
   slug: string;
@@ -227,8 +212,8 @@ export function shownTidyItems<T>(items: readonly T[], showAll: boolean): T[] {
 export type TidyAction =
   /** `profiles.proposeRetire` in the kind's own space — goes to Review. */
   | { kind: "retire"; profileId: string; workspaceId: string }
-  /** Nothing this page can do safely — the app's Data › Kinds. */
-  | { kind: "app" };
+  /** Nothing this page can do safely: the item is named, with no act. */
+  | { kind: "none" };
 
 export interface TidyItem {
   key: string;
@@ -247,7 +232,7 @@ export interface TidyItem {
  * `workspaceProcedure` and files the proposal in the acting space, so the
  * kind's own space is the only honest header. A shared or personal kind has
  * none, and picking one would file the proposal somewhere arbitrary — those
- * go to the app.
+ * carry no act.
  */
 export function tidyItems(
   rows: readonly KindRow[],
@@ -267,7 +252,7 @@ export function tidyItems(
       action:
         row.profile.scope === "workspace" && ws
           ? { kind: "retire", profileId: id, workspaceId: ws }
-          : { kind: "app" },
+          : { kind: "none" },
       focusId: id,
     });
   }
@@ -280,8 +265,8 @@ export function tidyItems(
     items.push({
       key: `twin:${slug}`,
       title: named[0]?.name ?? slug,
-      sentence: `${ids.length} kinds are named “${slug}”${where ? ` (${where})` : ""}, so a new record can land in either and agents see only one. Merge them in the app; a merge proposal, once filed, waits in Review.`,
-      action: { kind: "app" },
+      sentence: `${ids.length} kinds are named “${slug}”${where ? ` (${where})` : ""}, so a new record can land in either and agents see only one. A merge proposal, once filed, waits in Review.`,
+      action: { kind: "none" },
       focusId: named[0]?.id ?? null,
     });
   }
@@ -293,8 +278,8 @@ export function tidyItems(
     items.push({
       key: `link:${l.profileSlug}:${l.propertySlug}`,
       title: row?.name ?? l.profileSlug,
-      sentence: `Carries the field “${l.propertySlug}”, which the current system schema no longer declares. It may be a template’s addition — check before removing it in the app.`,
-      action: { kind: "app" },
+      sentence: `Carries the field “${l.propertySlug}”, which the current system schema no longer declares. It may be a template’s addition: check before removing it.`,
+      action: { kind: "none" },
       focusId: row?.id ?? null,
     });
   }

@@ -1045,8 +1045,7 @@ export const SEARCH_DESTINATION: Readonly<
 export const DIAGNOSE_DESTINATION: Readonly<Record<string, NavId>> = {
   review_backlog: "review",
   duplicate_proposals: "review",
-  // The approve-rate finding: tuning happens in the app, but the queue it
-  // describes is Review's.
+  // The approve-rate finding: the queue it describes is Review's.
   review_queue: "review",
   capabilities: "tools",
   agent_activity: "agents",
@@ -1058,15 +1057,10 @@ export const DIAGNOSE_DESTINATION: Readonly<Record<string, NavId>> = {
 };
 
 /**
- * The desktop app that owns the work in Jobs and Runs, by manifest id: Work
- * (`sessions`, browser `navigation/workDestination.ts` `WORK_APP_ID`).
- */
-export const WORK_APP_ID = "sessions";
-
-/**
- * `diagnose.global` sections whose page left the console with Jobs and Runs:
- * Home's row hands them to the desktop app's Work (`WORK_EXIT`, lib/open-in.ts),
- * and only an admin sees them, as when they led to the admin pages.
+ * `diagnose.global` sections whose list page left the console with Jobs and
+ * Runs: Home's row opens in place and lists what it names, each a door to its
+ * own page here. Only an admin sees them, as when they led to the admin
+ * pages.
  */
 export const DIAGNOSE_IN_APP: ReadonlySet<string> = new Set([
   "failed_flows",
@@ -1090,11 +1084,9 @@ const FOCUS_ID = {
 } as const;
 
 /**
- * Jobs and Runs left the console (founder, 16 Nov 2026: pod admin runs the
- * pod; the work is done in the apps). One job, or the flow a Runs link
- * focused, lands on its `/open` page, the same read-only body and the door
- * into the desktop app; a list lands on Home, whose one link opens Work in
- * the desktop app. An old bookmark (`/sessions?focus=<id>`) keeps landing on
+ * The Jobs and Runs list pages left the console (founder, 16 Nov 2026). One
+ * job, or the flow a Runs link focused, lands on its `/open` page; a list
+ * lands on Home. An old bookmark (`/sessions?focus=<id>`) keeps landing on
  * its object.
  */
 export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [

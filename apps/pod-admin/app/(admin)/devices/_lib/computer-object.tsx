@@ -17,7 +17,10 @@
  * through the device flow, so the page hands over the one line to run there.
  *
  * One focus (rule surfaces "One focus per screen"): the Overview is its
- * agents, whether it can start them, and its keys; the header's one primary
+ * agents (and "Add agent" on the person's own computer, `machines.addAgent`:
+ * the added agent waits for its computer, a refusal stays on the card),
+ * setting it up to start them ("Set up this computer", one guided step that
+ * leads until it ends on the ready mark), and its keys; the header's one primary
  * is the next move its state names (`computerNextMove`: Reconnect, Set it
  * up, or none). Configuration (rename, key lifetime, scripts, installs,
  * whose it is, what its agents may do) is one step away: the ⋯ menu and the
@@ -36,7 +39,7 @@ import {
   Switch,
   addToast,
 } from "@heroui/react";
-import { ArrowRight, Bot, KeyRound, MoreHorizontal } from "lucide-react";
+import { ArrowRight, Bot, Check, KeyRound, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -50,20 +53,22 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { trpc } from "../../../../lib/trpc";
-import { formatDate, formatRelative, shortId } from "../../../../lib/format";
+import {
+  formatDate,
+  formatRelative,
+  formatTimestamp,
+  shortId,
+} from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { writeModeLabel } from "../../../../lib/agent-writes/agent-writes";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { CommandLine } from "../../../_lib/command-line";
 import type { DangerAction } from "../../../_lib/object/danger-zone";
-import {
-  loadFailure,
-  notFound,
-  type FailureWording,
-} from "../../../_lib/object/load-failure";
+import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { SubjectActivity } from "../../../_lib/object/subject-activity";
 import {
+  useAddAgentToComputer,
   useSetMachineBelongsTo,
   useSetMachineHostsServices,
   useSetMachineRunsScripts,
@@ -71,12 +76,17 @@ import {
   useSetMachineWakesAgents,
 } from "../../../_lib/presence/use-sensitive-actions";
 import {
+  MOVE_ANCHOR,
   TAKES_ANCHOR,
   START_AGENTS_ANCHOR,
   runningByAgent,
+  runsMove,
   type LiveRun,
 } from "../../../_lib/object/agent-runs";
-import { RunMark } from "../../../_lib/object/views/session-run";
+import {
+  RUN_LINE_REFETCH_MS,
+  RunMark,
+} from "../../../_lib/object/views/session-run";
 import { FixAnchor, focusAnchor } from "../../../_lib/object/fix-anchor";
 import {
   WriteRefusal,
@@ -85,6 +95,7 @@ import {
 import { failureReceipt } from "../../../_lib/receipt/decision-receipt";
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
+import { toneTextClass } from "../../../_lib/tone";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
 import {
   ResourceRow,
@@ -104,15 +115,21 @@ import { InstalledHere } from "../../../_lib/tool-install/installed-here";
 import { agentModeOnComputer } from "./computer-writes";
 import { computersT, en, fr } from "./copy";
 import {
+  AGENTS_ANCHOR,
   INSTALLS_ANCHOR,
   RECONNECT_ANCHOR,
   RECONNECT_COMMAND,
   activityLine,
+  addMenuItems,
+  addRefusalWords,
+  addWaitingLine,
+  agentAddState,
   belongsToChangeNeedsConfirm,
   belongsToChoices,
   belongsToMark,
   computerNextMove,
   computerSummary,
+  installsKeyRefused,
   keyLifetimeLine,
   keyStatus,
   keysOnComputer,
@@ -130,7 +147,10 @@ import {
   takesInput,
   takesLine,
   takesSavedLine,
+  type AddRosterAgentLike,
+  type AgentTemplateLike,
   type ComputerLike,
+  type StartAgentsCard,
   type StartAgentsMark,
 } from "./computer-model";
 
@@ -138,12 +158,6 @@ const CATALOGS = { en, fr };
 
 /** Agents the Overview previews before "Show all N agents". */
 const AGENTS_PREVIEW = 3;
-
-/**
- * A computer has no page in the Synap app — this one is the only one — so a
- * failed read never offers to open it there.
- */
-const NOT_IN_APP: FailureWording = { inApp: false };
 
 /** What the viewer may follow from this page (admin pages link out more). */
 export interface ComputerLinks {
@@ -206,7 +220,14 @@ export function ComputerObject({
     redirectToLoginIfUnauthorized(err);
   };
   const wakesAgents = useSetMachineWakesAgents({
-    onSuccess: onSwitched,
+    // What its agents run moves with it (a handed session starts once its
+    // computer may start its agents): the rows' marks read again.
+    onSuccess: async () => {
+      await Promise.all([
+        utils.machines.invalidate(),
+        utils.focusSessions.list.invalidate(),
+      ]);
+    },
     onError: onSwitchFailed,
   });
   // "Takes" (decision a47cab7b): a sensitive action, like the switches.
@@ -254,6 +275,36 @@ export function ComputerObject({
     },
     onError: onSwitchFailed,
   });
+  // "Add agent" (founder decision 6d3306dd): the person's own computer
+  // only (the pod refuses anyone else's), never a revoked one.
+  const canAdd =
+    !!computer &&
+    ownerWords(computer, viewerId) === "you" &&
+    computer.key?.state !== "revoked";
+  const templates = trpc.machines.agentTemplates.useQuery(undefined, {
+    enabled: canAdd,
+    staleTime: 300_000,
+    retry: false,
+  });
+  // Which of the person's agents are on no computer: "Add agent" offers to
+  // move one here rather than add a second (the pod refuses that).
+  const addRoster = trpc.agentUsers.roster.useQuery(undefined, {
+    enabled: canAdd,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const addAgent = useAddAgentToComputer({
+    // The new agent's row comes with the computers read: "Waiting for …"
+    // until the computer has made it (the routes read it again meanwhile).
+    onSuccess: async () => {
+      await utils.machines.invalidate();
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      // Its button was busy: put the reader on the card where it is said.
+      focusAnchor(AGENTS_ANCHOR);
+    },
+  });
   const revoke = trpc.machines.revoke.useMutation({
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
@@ -268,10 +319,7 @@ export function ComputerObject({
     return frame.failure({
       kind: "machine",
       id,
-      failure:
-        loadFailure(error, "Computer", NOT_IN_APP) ??
-        notFound("Computer", NOT_IN_APP),
-      openIn: false,
+      failure: loadFailure(error, "Computer") ?? notFound("Computer"),
     });
   }
 
@@ -289,6 +337,26 @@ export function ComputerObject({
   // hostRunnerKey): its installs wait, said here with the one-click repair
   // (turning the switch on again applies it to the computer's keys).
   const keyMissing = c.hostsServices === true && c.hostRunnerKey === false;
+  // Its worker asked with a key the door refused, since it last leased
+  // (backend hostRunnerRefusedAt): which key, when, and the way out, never
+  // a switch that reads "on" while every install waits.
+  const keyRefused = keyMissing ? null : installsKeyRefused(c);
+  const repairInstalls = (
+    <Button
+      size="sm"
+      radius="md"
+      color="primary"
+      isLoading={hostsServices.isPending}
+      onPress={() =>
+        hostsServices.mutate({
+          machineId: c.id,
+          enabled: true,
+        })
+      }
+    >
+      {tc("installs.repair")}
+    </Button>
+  );
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
 
@@ -363,6 +431,17 @@ export function ComputerObject({
                 label: tc("obj.repairInstalls"),
               }
             : null;
+
+  const setupCard = (
+    <FixAnchor id={START_AGENTS_ANCHOR}>
+      <SetupCard
+        computer={c}
+        card={start}
+        mutation={wakesAgents}
+        onChange={(enabled) => wakesAgents.mutate({ machineId: c.id, enabled })}
+      />
+    </FixAnchor>
+  );
 
   // Reconnect sits on the Overview when it is the next move, else it is a
   // setting (rotate the keys) one step away.
@@ -486,81 +565,98 @@ export function ComputerObject({
             label: tc("tab.overview"),
             content: (
               <div className="flex flex-col gap-5">
-                <SectionCard
-                  title={tc("obj.agentsTitle")}
-                  actions={
-                    c.agents.length > AGENTS_PREVIEW ? (
-                      <Link
-                        href="?tab=agents"
-                        scroll={false}
-                        className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-[12px] text-foreground/65 hover:text-foreground hover:underline"
-                      >
-                        {tc("obj.showAllAgents", { n: c.agents.length })}
-                      </Link>
-                    ) : undefined
-                  }
-                >
-                  <AgentRows
-                    computer={c}
-                    limit={AGENTS_PREVIEW}
-                    agentHref={links.agentHref}
-                  />
-                  {/* Which work its agents are handed (decision a47cab7b):
+                <FixAnchor id={AGENTS_ANCHOR}>
+                  <SectionCard
+                    title={tc("obj.agentsTitle")}
+                    actions={
+                      c.agents.length > AGENTS_PREVIEW || canAdd ? (
+                        <div className="flex items-center gap-3">
+                          {c.agents.length > AGENTS_PREVIEW && (
+                            <Link
+                              href="?tab=agents"
+                              scroll={false}
+                              className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-[12px] text-foreground/65 hover:text-foreground hover:underline"
+                            >
+                              {tc("obj.showAllAgents", { n: c.agents.length })}
+                            </Link>
+                          )}
+                          {canAdd && (
+                            <AddAgentMenu
+                              computer={c}
+                              templates={templates}
+                              roster={addRoster.data?.agents}
+                              pending={addAgent.isPending}
+                              onPick={(slug) =>
+                                addAgent.mutate({
+                                  machineId: c.id,
+                                  templateSlug: slug,
+                                })
+                              }
+                              onInstalls={() =>
+                                goTo(INSTALLS_ANCHOR, "settings")
+                              }
+                            />
+                          )}
+                        </div>
+                      ) : undefined
+                    }
+                  >
+                    <AgentRows
+                      computer={c}
+                      limit={AGENTS_PREVIEW}
+                      agentHref={links.agentHref}
+                      onRetryAdd={
+                        canAdd
+                          ? (slug) =>
+                              addAgent.mutate({
+                                machineId: c.id,
+                                templateSlug: slug,
+                              })
+                          : undefined
+                      }
+                      retrying={addAgent.isPending}
+                    />
+                    {addAgent.error && (
+                      <AddRefusal
+                        computer={c}
+                        error={addAgent.error}
+                        agent={templateName(
+                          templates.data,
+                          addAgent.variables?.templateSlug
+                        )}
+                        onOpenSettings={() => goTo(INSTALLS_ANCHOR, "settings")}
+                      />
+                    )}
+                    {/* Which work its agents are handed (decision a47cab7b):
                       the current choice and one door to change it. A
                       computer with no agent is handed nothing: omitted. */}
-                  {!revoked && c.agents.length > 0 && (
-                    <TakesRow
-                      computer={c}
-                      pending={takes.isPending}
-                      proposalId={takesProposalId}
-                      error={takes.error}
-                      onChoose={(choice) =>
-                        takes.mutate({
-                          machineId: c.id,
-                          takes: takesInput(choice),
-                        })
-                      }
-                    />
-                  )}
-                </SectionCard>
+                    {!revoked && c.agents.length > 0 && (
+                      <TakesRow
+                        computer={c}
+                        pending={takes.isPending}
+                        proposalId={takesProposalId}
+                        error={takes.error}
+                        onChoose={(choice) =>
+                          takes.mutate({
+                            machineId: c.id,
+                            takes: takesInput(choice),
+                          })
+                        }
+                      />
+                    )}
+                  </SectionCard>
+                </FixAnchor>
+                {/* ONE place in the tree (a switch toggled never remounts
+                    it, so focus stays on it). While setting it up is the
+                    next move it leads, by order only; once ready it sits
+                    under its agents. */}
                 {!revoked && (
-                  <FixAnchor id={START_AGENTS_ANCHOR}>
-                    <SwitchCard
-                      title={tc("start.title")}
-                      // Off says itself on the switch: no second mark.
-                      mark={
-                        start.mark === "off"
-                          ? undefined
-                          : {
-                              kind: START_MARK_PILL[start.mark],
-                              label: start.markLabel,
-                            }
-                      }
-                      switchLabel={tc("start.switch", { computer: c.name })}
-                      on={c.wakesAgents === true}
-                      mutation={wakesAgents}
-                      onChange={(enabled) =>
-                        wakesAgents.mutate({ machineId: c.id, enabled })
-                      }
-                    >
-                      <p className="text-[12.5px] text-foreground/75">
-                        {start.line}
-                      </p>
-                      {start.setup && (
-                        <>
-                          <CommandLine command={start.setup.command} />
-                          {start.setup.note && (
-                            <p className="text-[12px] text-foreground/65">
-                              {start.setup.note}
-                            </p>
-                          )}
-                          {start.setup.noteCommand && (
-                            <CommandLine command={start.setup.noteCommand} />
-                          )}
-                        </>
-                      )}
-                    </SwitchCard>
-                  </FixAnchor>
+                  <div
+                    className={start.step !== null ? "order-first" : undefined}
+                    data-setup-leads={start.step !== null ? "" : undefined}
+                  >
+                    {setupCard}
+                  </div>
                 )}
                 {/* What is installed on it: what it holds, not a setting. */}
                 {!revoked && (
@@ -614,7 +710,20 @@ export function ComputerObject({
             label: tc("tab.agents", { n: c.agents.length }),
             content: (
               <SectionCard title={tc("obj.agentsTitle")}>
-                <AgentRows computer={c} agentHref={links.agentHref} />
+                <AgentRows
+                  computer={c}
+                  agentHref={links.agentHref}
+                  onRetryAdd={
+                    canAdd
+                      ? (slug) =>
+                          addAgent.mutate({
+                            machineId: c.id,
+                            templateSlug: slug,
+                          })
+                      : undefined
+                  }
+                  retrying={addAgent.isPending}
+                />
               </SectionCard>
             ),
           },
@@ -664,20 +773,29 @@ export function ComputerObject({
                           >
                             {tc("installs.keyMissing", { computer: c.name })}
                           </p>
-                          <Button
-                            size="sm"
-                            radius="md"
-                            color="primary"
-                            isLoading={hostsServices.isPending}
-                            onPress={() =>
-                              hostsServices.mutate({
-                                machineId: c.id,
-                                enabled: true,
-                              })
-                            }
-                          >
-                            {tc("installs.repair")}
-                          </Button>
+                          {repairInstalls}
+                        </div>
+                      ) : keyRefused ? (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <p
+                              role="status"
+                              className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                            >
+                              {keyRefused.keyHint
+                                ? tc("installs.keyRefused", {
+                                    computer: c.name,
+                                    at: formatTimestamp(keyRefused.at),
+                                    hint: keyRefused.keyHint,
+                                  })
+                                : tc("installs.keyRefusedNoHint", {
+                                    computer: c.name,
+                                    at: formatTimestamp(keyRefused.at),
+                                  })}
+                            </p>
+                            {repairInstalls}
+                          </div>
+                          <CommandLine command={RECONNECT_COMMAND} />
                         </div>
                       ) : (
                         <p className="text-[12.5px] text-foreground/75">
@@ -792,6 +910,249 @@ const START_MARK_PILL: Record<StartAgentsMark, StatusKind> = {
   not_set_up: "stale",
 };
 
+/**
+ * "Set up this computer", ONE guided step (`startAgentsCard`): run the one
+ * command on it (or check it, when it stopped answering), then let it start
+ * its agents. A step done folds to its answer (a check), a step not reached
+ * is not drawn; it ends on the ready mark, where the switch stays the door
+ * to turn it off.
+ */
+function SetupCard({
+  computer,
+  card,
+  mutation,
+  onChange,
+}: {
+  computer: ComputerLike;
+  card: StartAgentsCard;
+  mutation: ChangeLike;
+  onChange: (enabled: boolean) => void;
+}) {
+  const tc = computersT();
+  const name = computer.name;
+  const toggle = (
+    <Switch
+      size="sm"
+      isSelected={card.allowed}
+      // Read-only while it saves, never disabled: a disabled control drops
+      // focus, and a refusal then lands with the reader lost.
+      isReadOnly={mutation.isPending}
+      onValueChange={onChange}
+    >
+      <span className="text-[12.5px] text-foreground">
+        {tc("start.switch", { computer: name })}
+      </span>
+    </Switch>
+  );
+  return (
+    <SectionCard
+      title={card.step ? tc("setup.title") : tc("start.title")}
+      actions={
+        // Off says itself on the switch: no second mark.
+        card.mark === "off" ? undefined : (
+          <StatusPill
+            kind={START_MARK_PILL[card.mark]}
+            label={card.markLabel}
+          />
+        )
+      }
+    >
+      {card.step === null ? (
+        <div className="flex flex-col gap-2" data-setup="ready">
+          {toggle}
+          <p className="text-[12.5px] text-foreground/75">{card.line}</p>
+          <ChangeAnswer mutation={mutation} />
+        </div>
+      ) : (
+        <ol className="flex flex-col gap-3" data-setup={card.step}>
+          {card.ran ? (
+            <SetupDone line={tc("setup.ran", { computer: name })} />
+          ) : null}
+          {card.step !== "allow" && (
+            <li className="flex flex-col gap-2" data-step="run">
+              <p className="text-[12.5px] text-foreground/75">{card.line}</p>
+              {card.setup && (
+                <>
+                  <CommandLine command={card.setup.command} />
+                  {card.setup.note && (
+                    <p className="text-[12px] text-foreground/65">
+                      {card.setup.note}
+                    </p>
+                  )}
+                  {card.setup.noteCommand && (
+                    <CommandLine command={card.setup.noteCommand} />
+                  )}
+                </>
+              )}
+            </li>
+          )}
+          {card.step === "allow" ? (
+            <li className="flex flex-col gap-2" data-step="allow">
+              {toggle}
+              <p className="text-[12.5px] text-foreground/75">{card.line}</p>
+              <ChangeAnswer mutation={mutation} />
+            </li>
+          ) : (
+            card.allowed && <SetupDone line={tc("setup.allowed")} />
+          )}
+        </ol>
+      )}
+    </SectionCard>
+  );
+}
+
+/** A setup step done, folded to its answer. */
+function SetupDone({ line }: { line: string }) {
+  return (
+    <li
+      className="flex items-center gap-1.5 text-[12.5px] text-foreground/65"
+      data-step="done"
+    >
+      <Check
+        aria-hidden
+        className={`h-3.5 w-3.5 ${toneTextClass("success")}`}
+      />
+      {line}
+    </li>
+  );
+}
+
+/** The template's name for the words of an add, else its slug's words, else "an agent". */
+function templateName(
+  templates: readonly AgentTemplateLike[] | undefined,
+  slug: string | undefined
+): string {
+  const found = templates?.find((t) => t.slug === slug);
+  return (
+    found?.name ?? (slug ? humanizeToken(slug) : computersT()("add.anAgent"))
+  );
+}
+
+/**
+ * "Add agent": one button that opens what can be added here
+ * (`addMenuItems`): the templates whose program has no agent on it yet, or
+ * the one step that must come first (turn on installs, move the person's
+ * agent that is on no computer); picking a template adds it
+ * (`machines.addAgent`, with the proof of presence).
+ */
+function AddAgentMenu({
+  computer,
+  templates,
+  roster,
+  pending,
+  onPick,
+  onInstalls,
+}: {
+  computer: ComputerLike;
+  templates: {
+    data?: readonly AgentTemplateLike[];
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => unknown;
+  };
+  roster: readonly AddRosterAgentLike[] | undefined;
+  pending: boolean;
+  onPick: (slug: string) => void;
+  onInstalls: () => void;
+}) {
+  const tc = computersT();
+  const router = useRouter();
+  const items = addMenuItems({
+    computer,
+    templates: templates.data,
+    failed: templates.isError,
+    roster,
+  });
+  return (
+    <Dropdown>
+      <DropdownTrigger>
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          isLoading={pending || templates.isLoading}
+        >
+          {tc("add.button")}
+        </Button>
+      </DropdownTrigger>
+      <DropdownMenu
+        aria-label={tc("add.menu", { computer: computer.name })}
+        items={items}
+        onAction={(key) => {
+          const item = items.find((i) => i.key === String(key));
+          if (!item) return;
+          if (item.kind === "add") onPick(item.key);
+          else if (item.kind === "installs") onInstalls();
+          else if (item.kind === "retry") void templates.refetch();
+          else if (item.kind === "more") router.push(navHref("marketplace"));
+          else {
+            const href = objectPage("agent", item.agentId);
+            if (href) router.push(`${href}#${MOVE_ANCHOR}`);
+          }
+        }}
+      >
+        {(item) => (
+          <DropdownItem key={item.key} description={item.description}>
+            {item.label}
+          </DropdownItem>
+        )}
+      </DropdownMenu>
+    </Dropdown>
+  );
+}
+
+/**
+ * A refused add, ON the agents card until the next add (`WriteRefusal`): its
+ * typed reason in the person's words (`addRefusalWords`) with the page its
+ * fix is made on, else "Nothing changed. Try again." Never the pod's sentence.
+ */
+function AddRefusal({
+  computer,
+  error,
+  agent,
+  onOpenSettings,
+}: {
+  computer: ComputerLike;
+  error: { message?: string; data?: unknown };
+  agent: string;
+  onOpenSettings: () => void;
+}) {
+  const tc = computersT();
+  const words = addRefusalWords(
+    (error.data as { reasonCode?: unknown } | null | undefined)?.reasonCode,
+    { computer: computer.name, agent }
+  );
+  return (
+    <div className="mt-2 flex flex-col items-start gap-2" data-add="refused">
+      <WriteRefusal
+        title={tc("add.refusedTitle", { agent })}
+        detail={
+          words?.detail ??
+          writeRefusalDetail(
+            error as { message?: string; data?: { code?: string | null } }
+          )
+        }
+      />
+      {words?.fix === "installs" && (
+        <Button size="sm" radius="md" variant="flat" onPress={onOpenSettings}>
+          {tc("add.fix.installs")}
+        </Button>
+      )}
+      {words?.fix === "agents" && (
+        <Button
+          as={Link}
+          href={navHref("agents")}
+          size="sm"
+          radius="md"
+          variant="flat"
+        >
+          {tc("add.fix.agents")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** A sensitive write's state as the cards read it (`useSensitiveAction`). */
 interface ChangeLike {
   isPending: boolean;
@@ -856,13 +1217,11 @@ function ReviewWaiting({
 
 /**
  * A setting that is on or off: its switch IS the state (a mark, never a
- * sentence button), named by what it lets the computer do; the card's own
- * readiness mark beside the title when it has one; what the pod answered
- * the last change (`ChangeAnswer`).
+ * sentence button), named by what it lets the computer do; what the pod
+ * answered the last change (`ChangeAnswer`).
  */
 function SwitchCard({
   title,
-  mark,
   switchLabel,
   on,
   mutation,
@@ -870,7 +1229,6 @@ function SwitchCard({
   children,
 }: {
   title: string;
-  mark?: { kind: StatusKind; label: string };
   switchLabel: string;
   on: boolean;
   mutation: ChangeLike;
@@ -878,12 +1236,7 @@ function SwitchCard({
   children: ReactNode;
 }) {
   return (
-    <SectionCard
-      title={title}
-      actions={
-        mark ? <StatusPill kind={mark.kind} label={mark.label} /> : undefined
-      }
-    >
+    <SectionCard title={title}>
       <div className="flex flex-col gap-2">
         <Switch
           size="sm"
@@ -906,11 +1259,17 @@ function AgentRows({
   computer,
   limit,
   agentHref,
+  onRetryAdd,
+  retrying = false,
 }: {
   computer: ComputerLike;
   limit?: number;
   agentHref?: (agentId: string) => string;
+  /** Add a failed add's agent again, from its template (its own computer only). */
+  onRetryAdd?: (templateSlug: string) => void;
+  retrying?: boolean;
 }) {
+  const tc = computersT();
   const router = useRouter();
   const t = useT(CATALOGS);
   // What each agent's writes really follow (the stricter of it and this
@@ -937,6 +1296,68 @@ function AgentRows({
     <div className="-mx-2 divide-y divide-foreground/[0.05]">
       {shown.map((a) => {
         const run = running.byAgent.get(a.id);
+        const adding = agentAddState(a);
+        if (adding === "adding")
+          // Added from here, not made on the computer yet (a door to it).
+          return (
+            <ResourceRow
+              key={a.id}
+              Icon={Bot}
+              primary={a.name}
+              secondary={
+                <span role="status" data-add="waiting">
+                  {addWaitingLine(computer)}
+                </span>
+              }
+              onSelect={
+                agentHref ? () => router.push(agentHref(a.id)) : undefined
+              }
+            />
+          );
+        if (adding === "failed") {
+          const slug = a.lastAdd?.templateSlug ?? null;
+          return (
+            <ResourceRow
+              key={a.id}
+              Icon={Bot}
+              primary={a.name}
+              wrap
+              secondary={
+                <span className="flex flex-col gap-0.5" data-add="failed">
+                  <span>{tc("add.failed", { computer: computer.name })}</span>
+                  {/* What the computer said: its words, one rung down. */}
+                  {a.lastAdd?.error && (
+                    <details>
+                      <summary className="w-fit cursor-pointer select-none rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                        {tc("add.details")}
+                      </summary>
+                      <span className="whitespace-normal">
+                        {a.lastAdd.error}
+                      </span>
+                    </details>
+                  )}
+                </span>
+              }
+              status={{ kind: "down", label: tc("add.notAdded") }}
+              onSelect={
+                agentHref ? () => router.push(agentHref(a.id)) : undefined
+              }
+              actions={
+                slug && onRetryAdd ? (
+                  <Button
+                    size="sm"
+                    radius="md"
+                    variant="flat"
+                    isLoading={retrying}
+                    onPress={() => onRetryAdd(slug)}
+                  >
+                    {tc("add.retry")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          );
+        }
         return (
           <ResourceRow
             key={a.id}
@@ -990,7 +1411,16 @@ function useRunningOnComputer(computer: ComputerLike): {
       nextMove: true,
       limit: 50,
     },
-    { enabled: computer.agents.length > 0, staleTime: 15_000, retry: false }
+    {
+      enabled: computer.agents.length > 0,
+      staleTime: 15_000,
+      retry: false,
+      // Read again only while one of them moves on its own (a run live or
+      // starting); a write here invalidates it (read-performance: no blind
+      // timer).
+      refetchInterval: (q) =>
+        q.state.data && runsMove(q.state.data) ? RUN_LINE_REFETCH_MS : false,
+    }
   );
   return {
     byAgent: runningByAgent(read.data ?? []),

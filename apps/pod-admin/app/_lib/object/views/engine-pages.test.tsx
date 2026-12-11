@@ -11,13 +11,14 @@
  *   - the chip says the state alone: no "At least one execution is
  *     currently in progress." under a Running chip
  *   - a content hash is never shown as the template's version
- *   - every engine page orders its header the same way: its act, then
- *     "Open in app"
+ *   - every engine page's header holds its act and no door to another app
+ *   - an automation's page names it "Automation" (the vocabulary), never "Rule"
  *   - a run opens the rule it is a run of, and says its skipped steps
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ProcessNeed, ProcessRead } from "@synap-core/types/processes";
 
 const PLAYBOOK = "11111111-1111-4111-8111-111111111111";
@@ -334,10 +335,10 @@ describe("a playbook's header", () => {
     expect(page).not.toContain("h-2e3745863e84");
   });
 
-  it("orders its acts as every engine page does: the act, then Open in app", () => {
+  it("holds its act, and no door to another app", () => {
     const header = text(headerOf(renderProcess()));
     expect(header.indexOf("Pause")).toBeGreaterThan(-1);
-    expect(header.indexOf("Pause")).toBeLessThan(header.indexOf("Open in app"));
+    expect(header).not.toContain("Open in app");
   });
 });
 
@@ -384,15 +385,26 @@ describe("the step panel is the console page's alone", () => {
   });
 });
 
-describe("a rule's header", () => {
-  it("orders its acts the same way", () => {
-    const header = text(
-      headerOf(
-        renderToStaticMarkup(<AutomationObject id={RULE} frame={FRAME} />)
-      )
-    );
+describe("an automation's page", () => {
+  const renderAutomation = () =>
+    renderToStaticMarkup(<AutomationObject id={RULE} frame={FRAME} />);
+
+  it("holds its act, and no door to another app", () => {
+    const header = text(headerOf(renderAutomation()));
     expect(header.indexOf("Pause")).toBeGreaterThan(-1);
-    expect(header.indexOf("Pause")).toBeLessThan(header.indexOf("Open in app"));
+    expect(header).not.toContain("Open in app");
+  });
+
+  it('names it by the vocabulary\'s noun, never "Rule"', () => {
+    const html = renderAutomation();
+    const header = text(headerOf(html));
+    expect(header).toContain(resolveObjectNoun("automation"));
+    expect(resolveObjectNoun("automation")).toBe("Automation");
+    expect(header).not.toMatch(/\bRule\b/);
+    // Its own words too: the id label and the pause confirmation.
+    const page = text(html);
+    expect(page).not.toContain("Rule id");
+    expect(page).not.toContain("Pause rule");
   });
 });
 
@@ -414,11 +426,9 @@ describe("a run's page", () => {
     );
   });
 
-  it("orders its acts the same way", () => {
+  it("holds its act, and no door to another app", () => {
     const header = text(headerOf(renderRun()));
     expect(header.indexOf("Run again")).toBeGreaterThan(-1);
-    expect(header.indexOf("Run again")).toBeLessThan(
-      header.indexOf("Open in app")
-    );
+    expect(header).not.toContain("Open in app");
   });
 });
