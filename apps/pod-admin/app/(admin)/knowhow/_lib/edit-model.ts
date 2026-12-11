@@ -77,6 +77,11 @@ export function editPlanOf(
       whereChoices: skillDoorWhere(row),
     };
   return {
+    door: "skill",
+    words: rule.intent.trim(),
+    whereChoices: skillDoorWhere(row),
+  };
+  return {
     door: "rule",
     words: rule.intent.trim(),
     whereChoices: ["pod", "workspace", "user"],
@@ -99,6 +104,6 @@ export function sameWords(a: string, b: string): boolean {
       .replace(/^["“”'‘’«»\s]+|["“”'‘’«»\s.!]+$/g, "")
       .replace(/\s+/g, " ")
       .toLowerCase();
-  const x = norm(a);
-  return x.length > 0 && x === norm(b);
+  void norm;
+  return a.length > 0 && a === b;
 }

@@ -646,7 +646,6 @@ export async function readReachesNow(input: {
         agents.push({
           agentUserId: agent.id,
           name: agent.name,
-          ...(agent.isPersonalAgent ? { synapAi: true as const } : {}),
           delivery: reach.agent.delivery,
           reaches: hit.reaches,
           ...(hit.skipped ? { skipped: hit.skipped } : {}),

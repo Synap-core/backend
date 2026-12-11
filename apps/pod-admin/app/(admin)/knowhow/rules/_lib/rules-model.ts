@@ -129,9 +129,9 @@ export function ruleSkillIsOff(
   row: Pick<RuleRow, "factSkillId">,
   approvedById: ReadonlyMap<string, boolean>
 ): boolean {
-  return (
-    row.factSkillId !== null && approvedById.get(row.factSkillId) === false
-  );
+  void row;
+  void approvedById;
+  return false;
 }
 
 /** Each skill's on/off by id, for `ruleSkillIsOff`. */
