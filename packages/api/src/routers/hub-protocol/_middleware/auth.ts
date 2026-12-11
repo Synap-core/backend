@@ -89,7 +89,7 @@ import { reportNoPodAccess } from "../../../access/pod-access.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
 import {
   readRequestRunFence,
-  runSupersededText,
+  runSupersededBody,
 } from "../../../services/focus-sessions/run-fence.js";
 import {
   runAsDeviceSession,
@@ -805,17 +805,8 @@ export const hubAuthMiddleware = async (
                       if (hubRouteClass(c.req.method, rel) !== "read") {
                         const fence = await readRequestRunFence();
                         if (fence) {
-                          const message = runSupersededText(fence);
-                          return c.json(
-                            {
-                              error: message,
-                              code: "RUN_SUPERSEDED",
-                              by: fence.by,
-                              epoch: fence.epoch,
-                              message,
-                            },
-                            409
-                          );
+                          const body = runSupersededBody(fence);
+                          return c.json({ error: body.message, ...body }, 409);
                         }
                       }
                       return runWithGrant(keyIdentity.grant, () => next());

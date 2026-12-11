@@ -87,6 +87,7 @@ import {
   claimRunAsAgent,
   focusSessions,
   sessionRunners,
+  users,
   eq,
   desc,
   drizzleSql,
@@ -125,6 +126,7 @@ import {
 
 import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
 import {
+  computerOf,
   lazyClaimRun,
   readRequestRunFence,
   runnerMachineSql,
@@ -449,7 +451,8 @@ function rememberWriteStamp(key: string, at: number): void {
  *     thrown;
  *   - `ended` is recorded on the process's rows even past the live window: a
  *     run that went quiet for minutes still records its end, with the exit
- *     code and the verdict when it says them;
+ *     code and the verdict when it says them; on EVERY row of that process
+ *     on the calling key (its claim's row included, 0510);
  *   - a worker's poll naming its live runs (`X-Synap-Running`) keeps their
  *     rows live ({@link bumpRunningRunners}).
  */
@@ -528,7 +531,16 @@ export async function reportRunnerState(
       })
       .where(
         and(
-          eq(sessionRunners.clientKey, clientKey),
+          // An END that names its process ends EVERY row of that run on this
+          // key (0510): its claim's row (`key:<id>`, written before the run
+          // had a conversation) is the same run, and left live it would hold
+          // the session (RUN_HELD) for the next claim, a resume right after.
+          ended && processKey
+            ? or(
+                eq(sessionRunners.clientKey, clientKey),
+                eq(sessionRunners.apiKeyId, runner.parsed.apiKeyId)
+              )
+            : eq(sessionRunners.clientKey, clientKey),
           eq(sessionRunners.processKey, processKey),
           // A live row moves (THE runner rule); an END is recorded however
           // long the run was quiet (0497): its row left the window, its end
@@ -666,6 +678,12 @@ export interface SessionRunner {
   agentUserId: string | null;
   /** The computer hosting the agent (`users.id` of a `machine` agent user). */
   machineUserId: string | null;
+  /**
+   * Where it runs, as a person reads it: its computer's name, else the host
+   * its process named (`computerOf`, the run fence's one reading); null =
+   * unknown. Absent on a row not built by the loader.
+   */
+  computer?: string | null;
   /** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
   processId: string;
   /** That process's host and start time, as it named itself. */
@@ -764,6 +782,8 @@ export async function loadSessionRunnersFor(
       cwd: sessionRunners.cwd,
       agentUserId: sessionRunners.agentUserId,
       machineUserId: sessionRunners.machineUserId,
+      machineName: users.name,
+      machineMeta: users.agentMetadata,
       processKey: sessionRunners.processKey,
       processHost: sessionRunners.processHost,
       processStartedAt: sessionRunners.processStartedAt,
@@ -784,6 +804,8 @@ export async function loadSessionRunnersFor(
       ),
     })
     .from(sessionRunners)
+    // Its computer's name, in the same read (`computerOf`).
+    .leftJoin(users, eq(users.id, sessionRunners.machineUserId))
     .where(inArray(sessionRunners.sessionId, ids))
     .as("ranked_runners");
   const rows = await database
@@ -833,6 +855,7 @@ export async function loadSessionRunnersFor(
       cwd: r.cwd,
       agentUserId: r.agentUserId,
       machineUserId: r.machineUserId,
+      computer: computerOf(r),
       processId: r.processKey,
       processHost: r.processHost,
       processStartedAt: processStartedAt?.toISOString() ?? null,

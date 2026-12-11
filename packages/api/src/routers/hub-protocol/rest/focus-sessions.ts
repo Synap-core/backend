@@ -60,7 +60,7 @@ import {
   claimRun,
   computerOfAgent,
   readRequestRunFence,
-  runSupersededText,
+  runSupersededBody,
 } from "../../../services/focus-sessions/run-fence.js";
 import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
 import { parseRunnerClientKey } from "../../../services/focus-sessions/session-runners.js";
@@ -1661,7 +1661,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "`409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the " +
       "session is live: do not launch. 409 `RUN_SUPERSEDED` when this process " +
       "was already replaced. 426 `cli_outdated` when the CLI is below the minimum. " +
-      "403 `SESSION_NOT_YOURS` when the session is not the key's person's. A 404 " +
+      "403 `SESSION_NOT_YOURS` when the session is not the key's person's, has " +
+      "ended, or does not have the calling agent on its roster. A 404 " +
       "comes only from an older pod: launch without a claim.",
     request: {
       params: z.object({ id: z.string().uuid() }),
@@ -1678,7 +1679,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       400: { description: "Bad request", schema: ErrorSchema },
       403: {
         description:
-          "SESSION_NOT_YOURS (not the key's person's session), or not a key",
+          "SESSION_NOT_YOURS (not the key's person's session, ended, or the agent is not on it), or not a key",
         schema: ErrorSchema,
       },
       409: {
@@ -5070,13 +5071,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A replaced run (0510, the run fence) waits for nothing: told at once.
       const fence = await readRequestRunFence();
       if (fence) {
-        return c.json({
-          superseded: true,
-          code: "RUN_SUPERSEDED",
-          by: fence.by,
-          epoch: fence.epoch,
-          message: runSupersededText(fence),
-        });
+        return c.json({ superseded: true, ...runSupersededBody(fence) });
       }
       const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
       const common = {
@@ -5126,8 +5121,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
    * already replaced; 426 `{code: "cli_outdated", minimum, current,
    * computer}` when its `X-Synap-Runner` is below the minimum CLI (the one
    * check, `cli-minimum.ts`); 403 `{code: "SESSION_NOT_YOURS"}` when the
-   * session is not the key's person's (never 404: the CLI reads a 404 as an
-   * older pod and launches). Every other worker run is fenced by a claim.
+   * session is not the key's person's, has ended, or does not have the
+   * calling agent on its roster (never 404: the CLI reads a 404 as an older
+   * pod and launches). Every other worker run is fenced by a claim.
    */
   app.post("/focus-sessions/:id/run-claim", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -5187,20 +5183,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         case "held":
           return c.json({ code: "RUN_HELD", heldBy: result.heldBy }, 409);
         case "superseded":
-          return c.json(
-            {
-              code: "RUN_SUPERSEDED",
-              by: result.fence.by,
-              epoch: result.fence.epoch,
-              message: runSupersededText(result.fence),
-            },
-            409
-          );
+          return c.json(runSupersededBody(result.fence), 409);
         case "not_yours":
           return c.json(
             {
               code: "SESSION_NOT_YOURS",
-              error: `Focus session ${id} is not this key's person's (or does not exist): no run is claimed on it.`,
+              error: `Focus session ${id} is not this key's person's, has ended, or does not have this agent on it (or does not exist): no run is claimed on it.`,
             },
             403
           );

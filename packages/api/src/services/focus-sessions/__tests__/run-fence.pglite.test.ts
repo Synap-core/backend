@@ -146,7 +146,13 @@ const fenceOf = async (session: string, processKey: string) =>
 
 /** One call of a worker's run: its key, its process, and (unless a bridge) its session. */
 function asRun<T>(
-  o: { proc: string; session?: string; key?: string; conv?: string },
+  o: {
+    proc: string;
+    session?: string;
+    key?: string;
+    conv?: string;
+    state?: string;
+  },
   fn: () => Promise<T>
 ): Promise<T> {
   const key = o.key ?? KEY;
@@ -160,16 +166,16 @@ function asRun<T>(
       () => runWithRunReport((n) => headers[n.toLowerCase()], fn),
       null,
       o.proc,
-      "busy"
+      o.state ?? "busy"
     )
   );
 }
 
-const claim = (session: string, processKey: string, key = KEY) =>
+const claim = (session: string, processKey: string, key = KEY, agent = AGENT) =>
   claimRun({
     sessionId: session,
     ownerId: OWNER,
-    agentUserId: AGENT,
+    agentUserId: agent,
     apiKeyId: key,
     processKey,
     clientKey: `key:${key}`,
@@ -307,6 +313,111 @@ describe("the claim (option B)", () => {
     expect(await claim(s, p)).toEqual({ status: "not_yours" });
     expect(await fenceOf(s, p)).toBeUndefined();
   });
+
+  it("a session taken off the agent, ended, or never handed to it: not yours, nothing written (review of #1867)", async () => {
+    // Detached: the hand-off fenced its runs, and a claim must not start one.
+    const detached = await session([AGENT, AGENT_2]);
+    await detachSessionAgent({
+      sessionId: detached,
+      agentId: AGENT,
+      userId: OWNER,
+    });
+    // Ended: nothing is launched on finished work.
+    const closed = await session();
+    await setSessionStatus(db(), {
+      sessionId: closed,
+      from: "active",
+      to: "closed",
+      actor: workUnitActorOf(OWNER, null),
+    });
+    // Another agent of the same person, never on its roster.
+    const others = await session([AGENT]);
+    const cases: Array<[string, string]> = [
+      [detached, AGENT],
+      [closed, AGENT],
+      [others, AGENT_2],
+    ];
+    for (const [s, agent] of cases) {
+      const p = proc();
+      expect({ s, r: await claim(s, p, KEY, agent) }).toEqual({
+        s,
+        r: { status: "not_yours" },
+      });
+      expect(await fenceOf(s, p)).toBeUndefined();
+    }
+  });
+
+  it("a run that ENDED holds nothing: a resume right after its end claims at once (review of #1867)", async () => {
+    // The claim writes a row on the key (`key:<id>`, no conversation); the
+    // run's end report names its conversation. The end must end the run,
+    // claim row included, or the resume reads RUN_HELD for 90-150 s.
+    const s = await session();
+    const first = proc("devbox");
+    expect(await claim(s, first)).toMatchObject({
+      status: "claimed",
+      epoch: 1,
+    });
+    await asRun({ proc: first, session: s, state: "ended" }, () =>
+      reportRunnerState({ personId: OWNER, agentUserId: AGENT })
+    );
+    const states = await q<{ state: string | null }>(
+      `select state from session_runners where session_id = $1 and process_key = $2`,
+      [s, first]
+    );
+    expect(states.map((r) => r.state)).toEqual(["ended", "ended"]);
+    expect(await claim(s, proc("devbox"))).toMatchObject({
+      status: "claimed",
+      epoch: 2,
+    });
+  });
+
+  it("a process with an ended row is never the one holding the session, whatever row of it is still in the window", async () => {
+    // Rows an earlier pod left: the run's conversation row said `ended`, its
+    // claim's row (no conversation, state unsaid) is still in the window.
+    const s = await session();
+    const done = proc("devbox");
+    await row({ session: s, proc: done, epoch: 1, seenSecondsAgo: 5 });
+    await q(
+      `update session_runners set state = 'ended' where session_id = $1 and process_key = $2`,
+      [s, done]
+    );
+    await q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, run_epoch, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, '', '', $6, 1, now() - interval '2 minutes', now() - interval '5 seconds')`,
+      [s, `key:${KEY}`, OWNER, AGENT, KEY, done]
+    );
+    expect(await claim(s, proc("devbox"))).toMatchObject({
+      status: "claimed",
+      epoch: 2,
+    });
+  });
+
+  it("a run that ended is not REPLACED by the next claim: no 'took over' line after a normal end", async () => {
+    const s = await session();
+    const done = proc("laptop");
+    await row({ session: s, proc: done, epoch: 1, seenSecondsAgo: 600 });
+    await q(
+      `update session_runners set state = 'ended' where session_id = $1`,
+      [s]
+    );
+    const p = proc("devbox");
+    expect(await claim(s, p)).toMatchObject({ status: "claimed", epoch: 2 });
+    expect(await fenceOf(s, done)).toEqual({ fenced_by: null, run_epoch: 1 });
+    await q(
+      `update session_runners set state = 'busy' where session_id = $1 and process_key = $2`,
+      [s, p]
+    );
+    const h = deriveSessionHolder({
+      session: { status: "active", agentIds: [AGENT], expectedOutputs: [] },
+      externalAgent: null,
+      runners: await loadSessionRunners(s),
+      live: { turnInFlight: false, since: null, lastAt: null },
+      waitingOn: [],
+      now: Date.now(),
+    });
+    expect(h.runner).toMatchObject({ live: true });
+    expect(h.runner).not.toHaveProperty("tookOver");
+  });
 });
 
 describe("a replaced run stays replaced", () => {
@@ -416,6 +527,23 @@ describe("the lazy claim (a CLI that never calls the claim door)", () => {
     expect(await fenceOf(s, live)).toEqual({ fenced_by: null, run_epoch: 2 });
   });
 
+  it("liveness is the RUN's: an older run live on one of its rows is never fenced for a quiet other row", async () => {
+    const s = await session();
+    const older = proc("devbox");
+    // Two conversation rows of one run: one quiet, one live.
+    await row({ session: s, proc: older, epoch: 1, seenSecondsAgo: 600 });
+    await row({ session: s, proc: older, epoch: 1, seenSecondsAgo: 5 });
+    const p = proc("mac-b");
+    await asRun({ proc: p, session: s, key: KEY_2 }, () =>
+      reportRunnerState({ personId: OWNER, agentUserId: AGENT })
+    );
+    const fenced = await q<{ fenced_by: string | null }>(
+      `select fenced_by from session_runners where session_id = $1 and process_key = $2`,
+      [s, older]
+    );
+    expect(fenced.map((r) => r.fenced_by)).toEqual([null, null]);
+  });
+
   it("a conversation that names no session (the bridge) gets no epoch and is never fenced", async () => {
     const s = await session();
     const quiet = proc("laptop");
@@ -461,7 +589,12 @@ describe("who else fences", () => {
     const refused = await asRun({ proc: mine, session: s }, () =>
       readRequestRunFence()
     );
-    expect(refused).toMatchObject({ kind: "handoff", by: "handoff" });
+    // No run took over a hand-off: no epoch (never the session's newest).
+    expect(refused).toMatchObject({
+      kind: "handoff",
+      by: "handoff",
+      epoch: null,
+    });
   });
 
   it("a wholesale roster replace fences the runs of the agents it drops", async () => {
@@ -513,6 +646,57 @@ describe("who else fences", () => {
     expect((await fenceOf(s, closer))!.fenced_by).toBeNull();
     expect((await fenceOf(s, bridge))!.fenced_by).toBeNull();
   });
+
+  it("a run that already ENDED is not fenced by the person's close: its settle still lands", async () => {
+    const s = await session();
+    const done = proc("laptop");
+    await row({ session: s, proc: done, epoch: 1, seenSecondsAgo: 30 });
+    await q(
+      `update session_runners set state = 'ended' where session_id = $1`,
+      [s]
+    );
+    await setSessionStatus(db(), {
+      sessionId: s,
+      from: "active",
+      to: "closed",
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect((await fenceOf(s, done))!.fenced_by).toBeNull();
+    expect(
+      await asRun({ proc: done, session: s }, () => readRequestRunFence())
+    ).toBeNull();
+  });
+
+  it("a wholesale roster replace is ONE update of the session: the hand marks ride it", async () => {
+    // Counted by a trigger: the doors' own statements, transactions included.
+    await client.exec(`
+      create table if not exists fs_update_count (session_id uuid);
+      create or replace function fs_count_update() returns trigger language plpgsql as $$
+        begin insert into fs_update_count values (new.id); return new; end $$;
+      drop trigger if exists fs_count on focus_sessions;
+      create trigger fs_count after update on focus_sessions for each row execute function fs_count_update();
+    `);
+    try {
+      const s = await session([AGENT]);
+      await writeSessionPatch(db(), {
+        sessionId: s,
+        set: { agentIds: [AGENT, AGENT_2], progress: 10 },
+        actor: workUnitActorOf(OWNER, null),
+      });
+      const [n] = await q<{ n: number }>(
+        `select count(*)::int as n from fs_update_count where session_id = $1`,
+        [s]
+      );
+      expect(n!.n).toBe(1);
+      const [meta] = await q<{ marked: string | null }>(
+        `select metadata -> 'handedAt' ->> $2 as marked from focus_sessions where id = $1`,
+        [s, AGENT_2]
+      );
+      expect(meta!.marked).not.toBeNull();
+    } finally {
+      await client.exec(`drop trigger if exists fs_count on focus_sessions;`);
+    }
+  });
 });
 
 describe("the holder names the run it took over from", () => {
@@ -534,12 +718,11 @@ describe("the holder names the run it took over from", () => {
       waitingOn: [],
       now: Date.now(),
     });
+    // The replaced run's computer by NAME, as the pod reads it (`computerOf`):
+    // its machine is "devbox", though its process named the host "laptop".
     expect(h.runner).toMatchObject({
       live: true,
-      tookOver: {
-        epoch: 2,
-        from: { machineUserId: MACHINE, processHost: "laptop" },
-      },
+      tookOver: { epoch: 2, from: { computer: "devbox" } },
     });
   });
 });
@@ -636,9 +819,11 @@ describe("handedAt: when THIS agent was last put on the roster", () => {
   it("moves when the agent is added; never on a roster patch that keeps it; again on a re-add", async () => {
     const HA_3 = HB;
     const s = await session([HA_3]);
+    // A room: every attach enrols the agent there (the trace of a hand), and
+    // the mark, not that trace, is the hand time once there is one.
     await q(
-      `update focus_sessions set started_at = $2::timestamptz, created_at = $2::timestamptz where id = $1`,
-      [s, START]
+      `update focus_sessions set started_at = $2::timestamptz, created_at = $2::timestamptz, channel_id = $3 where id = $1`,
+      [s, START, randomUUID()]
     );
     // Added now: handed now, not at the session's start.
     await attachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
@@ -662,6 +847,50 @@ describe("handedAt: when THIS agent was last put on the roster", () => {
     await detachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
     await attachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
     expect(Date.now() - Date.parse((await handedAt(s))!)).toBeLessThan(60_000);
+  });
+
+  it("a room made after the hand (a lazy room enrols the roster) never moves a hand that has its mark", async () => {
+    const s = await session([HB]);
+    await attachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
+    await pinMark(s);
+    // The room is created now and the roster enrolled in it.
+    const room = randomUUID();
+    await q(`update focus_sessions set channel_id = $2 where id = $1`, [
+      s,
+      room,
+    ]);
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role, created_at)
+       values ($1, $3, $4, 'ai_agent', 'member', now()), ($2, $3, $5, 'ai_agent', 'member', now())`,
+      [randomUUID(), randomUUID(), room, HA, HB]
+    );
+    expect(await handedAt(s)).toBe(OLD);
+  });
+
+  it("a mark that is not an instant counts as none: the read never fails (a forged or broken value)", async () => {
+    const s = await session([HB, HA]);
+    await q(
+      `update focus_sessions set started_at = $2::timestamptz where id = $1`,
+      [s, START]
+    );
+    for (const bad of [
+      "not-a-date",
+      "2026-02-30T10:00:00.000Z",
+      "2026-13-01T10:00:00Z",
+      "",
+    ]) {
+      await q(
+        `update focus_sessions set metadata = jsonb_build_object('handedAt', jsonb_build_object($2::text, $3::text)) where id = $1`,
+        [s, HA, bad]
+      );
+      expect({ bad, at: await handedAt(s) }).toEqual({ bad, at: START });
+    }
+    // A mark that IS an instant, as `to_jsonb(now())` writes one, is read.
+    await q(
+      `update focus_sessions set metadata = jsonb_build_object('handedAt', jsonb_build_object($2::text, to_jsonb($3::timestamptz))) where id = $1`,
+      [s, HA, OLD]
+    );
+    expect(await handedAt(s)).toBe(OLD);
   });
 
   it("a wholesale roster set that BRINGS the agent hands it now; a session it was on from the start reads its start", async () => {

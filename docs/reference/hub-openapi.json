@@ -53838,7 +53838,7 @@
       "post": {
         "tags": ["FocusSessions"],
         "summary": "Claim the session for a worker run about to launch",
-        "description": "The run fence (0510): a worker calls it with its key BEFORE it launches a run, naming the run's process (its `X-Synap-Process`). Answers the run's `epoch` (the same one again for the same process) and replaces every other worker run of the session: their writes are then refused `409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the session is live: do not launch. 409 `RUN_SUPERSEDED` when this process was already replaced. 426 `cli_outdated` when the CLI is below the minimum. 403 `SESSION_NOT_YOURS` when the session is not the key's person's. A 404 comes only from an older pod: launch without a claim.",
+        "description": "The run fence (0510): a worker calls it with its key BEFORE it launches a run, naming the run's process (its `X-Synap-Process`). Answers the run's `epoch` (the same one again for the same process) and replaces every other worker run of the session: their writes are then refused `409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the session is live: do not launch. 409 `RUN_SUPERSEDED` when this process was already replaced. 426 `cli_outdated` when the CLI is below the minimum. 403 `SESSION_NOT_YOURS` when the session is not the key's person's, has ended, or does not have the calling agent on its roster. A 404 comes only from an older pod: launch without a claim.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -53890,7 +53890,7 @@
             }
           },
           "403": {
-            "description": "SESSION_NOT_YOURS (not the key's person's session), or not a key",
+            "description": "SESSION_NOT_YOURS (not the key's person's session, ended, or the agent is not on it), or not a key",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

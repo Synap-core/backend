@@ -56,8 +56,8 @@ export interface HolderRunnerLike {
   tookOver?: {
     epoch: number | null;
     from: {
-      machineUserId: string | null;
-      processHost: string | null;
+      /** Its computer's name, else the host it named; null = unknown. */
+      computer: string | null;
       lastSeenAt: string;
     };
   };
@@ -107,9 +107,9 @@ export type SessionRunView =
       since: string | null;
       /**
        * It took over from an earlier run that stopped answering (the run
-       * fence): its run number, the earlier run's computer (its name when it
-       * is this agent's computer, else the host it named; null = unknown)
-       * and when that run was last heard from. Absent = none.
+       * fence): its run number, the earlier run's computer (its name, else
+       * the host it named, as the pod reads it; null = unknown) and when that
+       * run was last heard from. Absent = none.
        */
       tookOver?: { epoch: number; computer: string | null; stoppedAt: string };
     }
@@ -217,11 +217,7 @@ export function sessionRunView(
         ? {
             tookOver: {
               epoch: took.epoch,
-              computer:
-                (took.from.machineUserId &&
-                took.from.machineUserId === computer?.id
-                  ? computer.name
-                  : took.from.processHost) || null,
+              computer: took.from.computer,
               stoppedAt: took.from.lastSeenAt,
             },
           }

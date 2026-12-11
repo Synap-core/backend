@@ -9,15 +9,20 @@
  *
  *   CLAIM: the worker claims a run BEFORE it launches it ({@link claimRun},
  *     `POST /api/hub/focus-sessions/:id/run-claim {process}`). In one
- *     transaction under the session's advisory lock: another worker run of
- *     the session still live and unfenced → `held` (409 RUN_HELD, the worker
- *     does not launch); else every other worker run of the session is fenced
- *     (`fenced_by` = this process) and this one is written with the next
- *     `run_epoch`. A CLI that never calls the door is claimed LAZILY by its
- *     run's first call naming the session ({@link lazyClaimRun}, from the
- *     runner report): the newest process wins over older runs that are no
- *     longer live (a live one is left alone: two live runs stay twins, as
- *     before).
+ *     transaction under the session's advisory lock: a session that is not
+ *     the key's person's, has ended, or does not have the calling agent on
+ *     its roster → `not_yours` (403 SESSION_NOT_YOURS); another worker run of
+ *     the session still live, unfenced and not ended → `held` (409 RUN_HELD,
+ *     the worker does not launch); else every other worker run of the session
+ *     that has not ended is fenced (`fenced_by` = this process) and this one
+ *     is written with the next `run_epoch`. A CLI that never calls the door
+ *     is claimed LAZILY by its run's first call naming the session
+ *     ({@link lazyClaimRun}, from the runner report): the newest process wins
+ *     over older runs that are no longer live, on any of their rows (a live
+ *     one is left alone: two live runs stay twins, as before).
+ *   END: a run's `ended` report ends every row of its process on its key
+ *     (its claim's row included): an ended run holds nothing and is never
+ *     replaced, it finished.
  *   FENCE: a newer claim, the session's agent taken off it (`handoff`,
  *     `detachSessionAgent` and the wholesale roster replace), the session
  *     ending (`closed`, `setSessionStatus`). The write is `fenceSessionRuns`
@@ -58,6 +63,7 @@ import {
   RUN_FENCE_CAUSES,
   type RunFenceCause,
 } from "@synap/database";
+import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import { SynapError, createLogger } from "@synap-core/core";
 import type { RunLauncher } from "@synap-core/types/units";
 import {
@@ -84,8 +90,8 @@ export interface RunFence {
   by: string;
   kind: RunFenceKind;
   /**
-   * The run that took over (`kind: run`): its epoch; otherwise the session's
-   * newest run's. `null` = none known.
+   * The run that took over (`kind: run`): its epoch. `null` for a hand-off or
+   * a close (no run took over), or when the run that took over is not known.
    */
   epoch: number | null;
   /** Where the run that took over runs (`kind: run`): its computer's name, else its host. */
@@ -110,6 +116,25 @@ export function runSupersededText(fence: RunFence): string {
         ? `the session was closed at ${fence.at}`
         : `run ${fence.epoch ?? "?"} took over${fence.computer ? ` on ${fence.computer}` : ""} at ${fence.at}`;
   return `This run was replaced (${why}). Stop now: do not retry, do not post, do not push. End.`;
+}
+
+/**
+ * THE body a replaced run is told, on every door that tells it (the Hub 409,
+ * the claim's 409, the answers wait, the MCP wait): `{code, by, epoch,
+ * message}`; a door adds only its own key (`error`, `superseded`).
+ */
+export function runSupersededBody(fence: RunFence): {
+  code: "RUN_SUPERSEDED";
+  by: string;
+  epoch: number | null;
+  message: string;
+} {
+  return {
+    code: "RUN_SUPERSEDED",
+    by: fence.by,
+    epoch: fence.epoch,
+    message: runSupersededText(fence),
+  };
 }
 
 /** A replaced run's write: 409 `RUN_SUPERSEDED` with `{by, epoch}`. */
@@ -145,7 +170,7 @@ const computerCols = {
   machineUserId: sessionRunners.machineUserId,
   processHost: sessionRunners.processHost,
 };
-function computerOf(r: {
+export function computerOf(r: {
   machineName: string | null;
   machineMeta: unknown;
   machineUserId: string | null;
@@ -162,17 +187,14 @@ const machineJoin = eq(users.id, sessionRunners.machineUserId);
  * as the waker's poll names it (`computer-wakes.ts`): what a CLI refused as
  * outdated reads to update itself. `null` = the agent has no computer.
  */
-export async function computerOfAgent(
-  agentUserId: string | null,
-  database: Database = db
-): Promise<{
+export async function computerOfAgent(agentUserId: string | null): Promise<{
   id: string;
   name: string | null;
   autoUpdate: boolean;
   trustedFolders: string[];
 } | null> {
   if (!agentUserId) return null;
-  const [machine] = await database
+  const [machine] = await db
     .select({ id: users.id, name: users.name, meta: users.agentMetadata })
     .from(users)
     .where(drizzleSql`${users.id} = ${runnerMachineSql(agentUserId)}`)
@@ -215,26 +237,29 @@ async function readRunFence(
   if (!row?.at) return null;
   const by = row.by ?? "closed";
   const kind = fenceKind(by);
-  // The run that took over (a claim), else the session's newest run.
-  const [newer] = await database
-    .select({ epoch: sessionRunners.runEpoch, ...computerCols })
-    .from(sessionRunners)
-    .leftJoin(users, machineJoin)
-    .where(
-      and(
-        eq(sessionRunners.sessionId, r.sessionId),
-        isNotNull(sessionRunners.runEpoch),
-        kind === "run" ? eq(sessionRunners.processKey, by) : undefined
-      )
-    )
-    .orderBy(desc(sessionRunners.runEpoch))
-    .limit(1);
+  // The run that took over (a claim). A hand-off or a close: no run did.
+  const [newer] =
+    kind === "run"
+      ? await database
+          .select({ epoch: sessionRunners.runEpoch, ...computerCols })
+          .from(sessionRunners)
+          .leftJoin(users, machineJoin)
+          .where(
+            and(
+              eq(sessionRunners.sessionId, r.sessionId),
+              isNotNull(sessionRunners.runEpoch),
+              eq(sessionRunners.processKey, by)
+            )
+          )
+          .orderBy(desc(sessionRunners.runEpoch))
+          .limit(1)
+      : [];
   return {
     at: new Date(row.at).toISOString(),
     by,
     kind,
     epoch: newer?.epoch ?? null,
-    computer: kind === "run" && newer ? computerOf(newer) : null,
+    computer: newer ? computerOf(newer) : null,
   };
 }
 
@@ -290,7 +315,11 @@ export type RunClaimResult =
       heldBy: { process: string; computer: string | null; since: string };
     }
   | { status: "superseded"; fence: RunFence }
-  /** The session is not the key's person's, or it does not exist (the owner floor tells neither). */
+  /**
+   * Not a session this run may take: not the key's person's (or none: the
+   * owner floor tells neither), ended, or the calling agent is not on its
+   * roster (taken off it, or never handed it).
+   */
   | { status: "not_yours" };
 
 function claimLock(sessionId: string) {
@@ -324,7 +353,9 @@ async function nextEpoch(tx: Executor, sessionId: string): Promise<number> {
  * is about to launch (`processKey`, the run's `X-Synap-Process`). See the
  * header. Idempotent for one process: a second claim answers the same epoch.
  * The session must be the key's person's (`ownerId`), as for every runner
- * row. Throws on a failed write.
+ * row, not ended, and hold the calling agent on its roster (the agent that
+ * started it is on it too), read under the claim's lock: a run is never launched on
+ * work taken off its agent or finished. Throws on a failed write.
  */
 export async function claimRun(p: {
   sessionId: string;
@@ -350,7 +381,12 @@ export async function claimRun(p: {
   return database.transaction(async (tx): Promise<RunClaimResult> => {
     await tx.execute(claimLock(p.sessionId));
     const [owned] = await tx
-      .select({ id: focusSessions.id })
+      .select({
+        status: focusSessions.status,
+        onRoster: p.agentUserId
+          ? drizzleSql<boolean>`(${p.agentUserId}::text = ANY(coalesce(${focusSessions.agentIds}, '{}'::text[])))`
+          : drizzleSql<boolean>`false`,
+      })
       .from(focusSessions)
       .where(
         and(
@@ -359,7 +395,12 @@ export async function claimRun(p: {
         )
       )
       .limit(1);
-    if (!owned) return { status: "not_yours" } as const;
+    if (
+      !owned ||
+      isTerminalSessionStatus(owned.status) ||
+      owned.onRoster !== true
+    )
+      return { status: "not_yours" } as const;
     const fence = await readRunFence(run, tx);
     if (fence) return { status: "superseded", fence } as const;
     const [own] = await tx
@@ -386,7 +427,10 @@ export async function claimRun(p: {
           eq(sessionRunners.sessionId, p.sessionId),
           isNotNull(sessionRunners.runEpoch),
           ne(sessionRunners.processKey, run.processKey),
-          runnerLiveSql()
+          runnerLiveSql(),
+          // A run that said it ended holds nothing, whatever row of it is
+          // still in the live window (its claim's row names no conversation).
+          drizzleSql`NOT ${runEndedSql()}`
         )
       )
       .orderBy(desc(sessionRunners.lastSeenAt))
@@ -438,16 +482,46 @@ export async function claimRun(p: {
 }
 
 /**
+ * SQL boolean: the run of the `session_runners` row in scope (same session,
+ * key and process) said it ENDED on one of its rows. Its rows are qualified
+ * by the table's own name, so it holds inside an UPDATE or a select of it.
+ */
+function runEndedSql() {
+  return drizzleSql<boolean>`EXISTS (
+    SELECT 1 FROM session_runners ended_sr
+    WHERE ended_sr.session_id = session_runners.session_id
+      AND ended_sr.api_key_id IS NOT DISTINCT FROM session_runners.api_key_id
+      AND ended_sr.process_key = session_runners.process_key
+      AND ended_sr.state = 'ended')`;
+}
+
+/**
+ * SQL boolean: the run of the row in scope is LIVE on ANY of its rows (THE
+ * runner rule, `runnerLiveSql`). Liveness is the run's, never one row's: a
+ * run whose conversation row is live is not "quiet" because its claim's row
+ * left the window.
+ */
+function runLiveSql() {
+  return drizzleSql<boolean>`EXISTS (
+    SELECT 1 FROM session_runners live_sr
+    WHERE live_sr.session_id = session_runners.session_id
+      AND live_sr.api_key_id IS NOT DISTINCT FROM session_runners.api_key_id
+      AND live_sr.process_key = session_runners.process_key
+      AND ${runnerLiveSql("live_sr")})`;
+}
+
+/**
  * Fence the session's other worker runs for `run`, which takes over. A
  * claim fences every one (a live one was already refused as `held`); a lazy
- * claim only those no longer live.
+ * claim only the runs no longer live. A row that said it ended is not
+ * replaced: it finished.
  */
 async function fenceOlderRuns(
   tx: Executor,
   run: RunRef,
   opts: { liveToo: boolean }
-): Promise<number> {
-  const fenced = await tx
+): Promise<void> {
+  await tx
     .update(sessionRunners)
     .set({ fencedAt: drizzleSql`now()`, fencedBy: run.processKey })
     .where(
@@ -455,12 +529,11 @@ async function fenceOlderRuns(
         eq(sessionRunners.sessionId, run.sessionId),
         isNotNull(sessionRunners.runEpoch),
         isNull(sessionRunners.fencedAt),
+        drizzleSql`${sessionRunners.state} IS DISTINCT FROM 'ended'`,
         drizzleSql`NOT (${sessionRunners.apiKeyId} IS NOT DISTINCT FROM ${run.apiKeyId}::uuid AND ${sessionRunners.processKey} = ${run.processKey})`,
-        opts.liveToo ? undefined : drizzleSql`NOT ${runnerLiveSql()}`
+        opts.liveToo ? undefined : drizzleSql`NOT ${runLiveSql()}`
       )
-    )
-    .returning({ processKey: sessionRunners.processKey });
-  return fenced.length;
+    );
 }
 
 /** Runs this pod process already gave an epoch to (oldest dropped first). */
