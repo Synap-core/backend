@@ -17,6 +17,7 @@
     "@synap-core/api-types": "workspace:*",
     "@synap-core/external-connect-client": "workspace:*",
     "@synap-core/markdown-core": "workspace:*",
+    "@synap-core/sdk": "^1.45.0",
     "@synap-core/types": "workspace:*",
     "@synap/governance-policy": "workspace:*",
     "@tanstack/react-query": "^5.62.13",
