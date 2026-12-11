@@ -32,7 +32,8 @@ export const en = {
   "page.rules":
     "The always and never guidelines pushed into every piece of work.",
   "page.whoCan": "Every person and agent against every area: who can do what.",
-  "page.approvals": "What runs on its own, what asks first, what never runs.",
+  "page.approvals":
+    "Where a role is not enough: what asks first, what goes ahead, what never happens.",
   "page.health": "Memory, disks and database connections against their limits.",
   "page.security": "Trusted issuers, secrets and how people sign in.",
   "page.keys": "Every key that opens your pod, for a security sweep.",
@@ -106,7 +107,7 @@ export const fr: Catalog<typeof en> = {
   "page.whoCan":
     "Chaque personne et chaque agent face à chaque domaine : qui peut faire quoi.",
   "page.approvals":
-    "Ce qui s’exécute seul, ce qui demande d’abord, ce qui ne s’exécute jamais.",
+    "Là où un rôle ne suffit pas : ce qui demande d’abord, ce qui agit sans demander, ce qui n’arrive jamais.",
   "page.health":
     "Mémoire, disques et connexions à la base face à leurs limites.",
   "page.security": "Émetteurs de confiance, secrets et façons de se connecter.",

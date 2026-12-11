@@ -1,0 +1,274 @@
+/**
+ * Roles as pod admin draws them — the pure half (Permissions, founder 10–11
+ * Dec 2026, variant A: roles first). A role is the shared `GrantRole`
+ * (`@synap-core/types/grants`): the built-in ones are `GRANT_PRESETS`, a
+ * custom one is stored (`grantRoles.*`). Every rule about what a role allows
+ * is the shared model's (`areaLevelsOfPermissions`, `matchGrantRole`,
+ * `agentCapabilitiesToDraft`, `memberRolePermissions`); this file only names
+ * and orders them for the console, and says who holds each one where
+ * today's data proves it.
+ *
+ * Who holds a role, today: an agent whose limits (its capabilities) EQUAL a
+ * role's permissions, by value (`matchGrantRole`), the same match the key
+ * editor uses. A role leaves no trace on an agent it was given to (giving a
+ * role copies it), so an agent changed away from every role holds none.
+ * People's roles come from their space memberships (`listPodMembers`'
+ * `primaryRole`): a separate system, shown read-only.
+ */
+
+import {
+  ACCESS_AREAS,
+  AI_READ_PROPOSE_ROLE_ID,
+  GRANT_PRESETS,
+  MEMBER_ROLES,
+  agentCapabilitiesToDraft,
+  areaLevelsOfPermissions,
+  levelAbove,
+  matchGrantRole,
+  memberRolePermissions,
+  type AccessAreaId,
+  type AreaLevel,
+  type GrantRole,
+  type MemberRole,
+} from "@synap-core/types/grants";
+import type { ActionRunMode } from "@synap-core/types/governance-rules";
+import type { TFunction } from "@synap-core/types/i18n";
+import { navHref } from "../../../lib/console-nav";
+import { approvalMode } from "../../../lib/governance-rules/approvals-model";
+import type { en } from "./roles-copy";
+
+export type RolesT = TFunction<typeof en>;
+
+/** The role every new agent starts with, called Standard. */
+export const STANDARD_ROLE_ID = AI_READ_PROPOSE_ROLE_ID;
+
+/** The built-in roles, in the order a person meets them: Standard first. */
+const BUILT_IN_ORDER: readonly string[] = [
+  STANDARD_ROLE_ID,
+  "read-only-site",
+  "full-access",
+];
+
+export function builtInRoles(): GrantRole[] {
+  return [...GRANT_PRESETS].sort(
+    (a, b) => rank(BUILT_IN_ORDER, a.id) - rank(BUILT_IN_ORDER, b.id)
+  );
+}
+
+function rank(order: readonly string[], id: string): number {
+  const i = order.indexOf(id);
+  return i === -1 ? order.length : i;
+}
+
+/** Is it one of the pod's built-in roles (fixed: duplicated, never edited)? */
+export function isBuiltInRole(role: Pick<GrantRole, "id" | "stored">): boolean {
+  return !role.stored && GRANT_PRESETS.some((p) => p.id === role.id);
+}
+
+const PRESET_WORDS = new Set(BUILT_IN_ORDER);
+
+/** A role's name: a built-in one's product word, a custom one's as written. */
+export function roleName(
+  t: RolesT,
+  role: Pick<GrantRole, "id" | "name" | "stored">
+): string {
+  if (!role.stored && PRESET_WORDS.has(role.id))
+    return t(`role.preset.${role.id as PresetId}.name`);
+  return role.name;
+}
+
+type PresetId = "agent-read-propose" | "read-only-site" | "full-access";
+
+/** What a role allows, area by area (None · See · Change · Full). */
+export function roleLevels(
+  role: Pick<GrantRole, "grant">
+): Record<AccessAreaId, AreaLevel> {
+  return areaLevelsOfPermissions(role.grant.permissions);
+}
+
+/**
+ * One line of what a role allows, readable at a glance: a built-in role's
+ * own words, a custom role's description, else its levels in words
+ * ("Changes Records and Content · Sees Activity").
+ */
+export function roleLine(
+  t: RolesT,
+  role: Pick<GrantRole, "id" | "description" | "grant" | "stored">,
+  words: {
+    area: (id: AccessAreaId) => string;
+    and: (items: string[]) => string;
+  }
+): string {
+  if (!role.stored && PRESET_WORDS.has(role.id))
+    return t(`role.preset.${role.id as PresetId}.line`);
+  const own = role.description?.trim();
+  if (own) return own;
+  return levelsSummary(t, roleLevels(role), words);
+}
+
+/** Levels in words, highest first; areas at None are left out. */
+export function levelsSummary(
+  t: RolesT,
+  levels: Readonly<Record<AccessAreaId, AreaLevel>>,
+  words: {
+    area: (id: AccessAreaId) => string;
+    and: (items: string[]) => string;
+  }
+): string {
+  const at = (level: AreaLevel) =>
+    ACCESS_AREAS.filter((a) => levels[a.id] === level).map((a) =>
+      words.area(a.id)
+    );
+  if (ACCESS_AREAS.every((a) => levels[a.id] === "full"))
+    return t("role.summary.everything");
+  const parts: string[] = [];
+  const full = at("full");
+  const change = at("change");
+  const see = at("see");
+  if (full.length)
+    parts.push(t("role.summary.full", { areas: words.and(full) }));
+  if (change.length)
+    parts.push(t("role.summary.change", { areas: words.and(change) }));
+  if (see.length) parts.push(t("role.summary.see", { areas: words.and(see) }));
+  if (parts.length === 0) return t("role.summary.nothing");
+  return parts.reduce((head, tail) => t("role.summary.join", { head, tail }));
+}
+
+/**
+ * What a role never allows, from its levels: each area it does not reach,
+ * then deleting and approving where it changes or sees but is not Full
+ * (Full is the level that deletes and approves).
+ */
+export function roleNever(
+  t: RolesT,
+  levels: Readonly<Record<AccessAreaId, AreaLevel>>,
+  words: {
+    area: (id: AccessAreaId) => string;
+    and: (items: string[]) => string;
+  }
+): string[] {
+  const reached = ACCESS_AREAS.filter((a) => levels[a.id] !== "none");
+  const belowFull = reached.filter((a) => levelAbove("full", levels[a.id]));
+  const out: string[] = [];
+  if (belowFull.length > 0)
+    out.push(
+      belowFull.length === reached.length
+        ? t("role.never.deleteApprove")
+        : t("role.never.deleteApproveIn", {
+            areas: words.and(belowFull.map((a) => words.area(a.id))),
+          })
+    );
+  for (const a of ACCESS_AREAS)
+    if (levels[a.id] === "none") out.push(words.area(a.id));
+  return out;
+}
+
+/** The role an agent's limits equal, by value; undefined = none (custom). */
+export function roleOfAgent(
+  capabilities: readonly string[] | null | undefined,
+  roles: readonly GrantRole[]
+): GrantRole | undefined {
+  return matchGrantRole(agentCapabilitiesToDraft(capabilities), roles);
+}
+
+/** The slice of an `agentUsers.list` row this file reads. */
+export interface RoleAgentLike {
+  readonly id: string;
+  readonly name: string | null;
+  readonly agentMetadata?: unknown;
+}
+
+/** An agent's stored limits (`agent_metadata.capabilities`), or null. */
+export function agentCapabilities(agent: RoleAgentLike): string[] | null {
+  const meta = agent.agentMetadata as { capabilities?: unknown } | null;
+  const caps = meta?.capabilities;
+  return Array.isArray(caps)
+    ? caps.filter((c): c is string => typeof c === "string")
+    : null;
+}
+
+/**
+ * Who holds each role, by role id: the agents whose limits equal it. Built-in
+ * roles are matched before custom ones (`roles` order), so an agent equal to
+ * both counts once, under the first.
+ */
+export function agentsByRole<A extends RoleAgentLike>(
+  agents: readonly A[],
+  roles: readonly GrantRole[]
+): Map<string, A[]> {
+  const out = new Map<string, A[]>();
+  for (const a of agents) {
+    const role = roleOfAgent(agentCapabilities(a), roles);
+    if (!role) continue;
+    out.set(role.id, [...(out.get(role.id) ?? []), a]);
+  }
+  return out;
+}
+
+/** A role's own page. */
+export function roleHref(id: string): string {
+  return `${navHref("permRoles")}/${encodeURIComponent(id)}`;
+}
+
+/** Built-in roles first (Standard leading), then custom ones by name. */
+export function orderedRoles(stored: readonly GrantRole[]): GrantRole[] {
+  return [
+    ...builtInRoles(),
+    ...[...stored].sort((a, b) => a.name.localeCompare(b.name)),
+  ];
+}
+
+/**
+ * The name a new role takes: "New role", else "New role 2", 3… — the first
+ * one no role already has (names are compared as written).
+ */
+export function nextRoleName(t: RolesT, taken: readonly string[]): string {
+  const names = new Set(taken.map((n) => n.trim()));
+  const first = t("role.newName");
+  if (!names.has(first)) return first;
+  for (let n = 2; ; n++) {
+    const next = t("role.newNameN", { n });
+    if (!names.has(next)) return next;
+  }
+}
+
+// ─── People's roles (a separate system, read-only) ──────────────────────
+
+/** The slice of a `workspaces.listPodMembers` row this file reads. */
+export interface RoleMemberLike {
+  readonly id: string;
+  readonly name: string | null;
+  readonly email: string;
+  readonly primaryRole: string;
+}
+
+export interface MemberRoleView<M extends RoleMemberLike> {
+  readonly role: MemberRole;
+  readonly levels: Record<AccessAreaId, AreaLevel>;
+  readonly holders: M[];
+}
+
+/** Each person's role with what it allows and who holds it, highest first. */
+export function memberRoleViews<M extends RoleMemberLike>(
+  members: readonly M[]
+): MemberRoleView<M>[] {
+  return MEMBER_ROLES.map((role) => ({
+    role,
+    levels: areaLevelsOfPermissions(memberRolePermissions(role)),
+    holders: members.filter((m) => m.primaryRole === role),
+  }));
+}
+
+// ─── Exceptions, counted ─────────────────────────────────────────────────
+
+/**
+ * How many exceptions of each kind (Never · Asks first · Goes ahead), each
+ * row read as a run mode by the one rule the list draws with (`approvalMode`).
+ */
+export function exceptionCounts(
+  rules: readonly { readonly verdict: string }[]
+): Record<ActionRunMode, number> {
+  const out: Record<ActionRunMode, number> = { never: 0, ask: 0, auto: 0 };
+  for (const r of rules) out[approvalMode(r.verdict)]++;
+  return out;
+}

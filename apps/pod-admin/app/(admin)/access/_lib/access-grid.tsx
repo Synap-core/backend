@@ -3,19 +3,29 @@
 /**
  * The 4A grid: every holder × every area, drawn in the console's one grid
  * (`GridFrame`, the frame Approvals › By work draws in). Rows are a type's
- * group (it folds, with its count) and its holders, a computer's hosted
- * agents under it; a cell is the holder's level in that area as a mark,
- * opening its Why; a holder's name is a door to its own page (Enter on its
- * header too). The view-model is `who-can-model.ts`; this file only draws.
+ * group (it folds, with its count; a row on a surface tone) and its holders,
+ * a computer's hosted agents under it; a cell is the holder's level in that
+ * area as the ONE access mark (`AccessLevelMark`, the bars Roles and an
+ * agent's May do draw), opening its Why; a holder's name is a door to its own
+ * page (Enter on its header too). The review's fixes (founder, 10–11 Dec
+ * 2026): an empty cell is dim with no word; a level held below what its own
+ * sources allow wears a lock naming who holds it; no legend row (each mark
+ * says itself in its tooltip and to a screen reader). The view-model is
+ * `who-can-model.ts`; this file only draws.
  */
 
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ACCESS_AREAS, type AccessAreaId } from "@synap-core/types/grants";
+import {
+  ACCESS_AREAS,
+  type AccessAreaId,
+  type AccessMatrixCell,
+} from "@synap-core/types/grants";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { areaWord } from "../../../_lib/access/access-view";
+import { AccessLevelMark } from "../../../_lib/access/level-mark";
 import { GridFrame } from "../../approvals/_lib/matrix/grid-frame";
 import { WHO_CAN_CATALOGS } from "./copy";
 import {
@@ -30,15 +40,6 @@ interface AreaColumn {
 }
 
 const COLUMNS: readonly AreaColumn[] = ACCESS_AREAS.map((a) => ({ id: a.id }));
-
-/** The mark's ink: only Full is red; None is quiet. */
-export function markInk(tone: CellView["mark"]["tone"]): string {
-  return tone === "danger"
-    ? "text-danger"
-    : tone === "muted"
-      ? "text-foreground/45"
-      : "text-foreground/85";
-}
 
 export function AccessGrid({
   rows,
@@ -74,7 +75,13 @@ export function AccessGrid({
         );
         return {
           ariaLabel: v.ariaLabel,
-          content: <CellMark view={v} ended={row.holder.state === "ended"} />,
+          content: (
+            <CellMark
+              view={v}
+              level={row.cells[column.id]}
+              ended={row.holder.state === "ended"}
+            />
+          ),
         };
       }}
       onToggle={onToggle}
@@ -140,49 +147,48 @@ function RowLabel({ row }: { row: AccessGridRow }) {
   );
 }
 
-/** The level's mark; "~" when it holds only some, "⤴" when a computer holds it. */
-function CellMark({ view, ended }: { view: CellView; ended: boolean }) {
+/**
+ * The level's mark (bars; None dim and wordless), "~" when it holds only
+ * some, and a lock when something above it (its computer, the person who
+ * added it) holds it below what its own sources allow.
+ */
+function CellMark({
+  view,
+  level,
+  ended,
+}: {
+  view: CellView;
+  level: AccessMatrixCell;
+  ended: boolean;
+}) {
+  const t = useT(WHO_CAN_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
+  const locale = useConsoleLocale();
+  const capped =
+    !level.unread && level.clippedBy ? level.clippedBy.source.name : null;
   return (
     <span
       aria-hidden
       className={["flex items-center gap-1", ended ? "opacity-50" : ""].join(
         " "
       )}
-      title={view.word ?? undefined}
     >
-      <span className={`text-[14px] font-medium ${markInk(view.mark.tone)}`}>
-        {view.mark.glyph}
-      </span>
+      <AccessLevelMark
+        level={level.unread ? "unread" : level.level}
+        bare
+        locale={locale}
+        unreadWord={ta("access.level.unread")}
+        capped={capped}
+        cappedWord={capped ? t("grid.capped", { name: capped }) : undefined}
+      />
       {view.partial ? (
-        <span className="text-[11px] text-foreground/55">~</span>
-      ) : null}
-      {view.held ? (
-        <span className="text-[11px] text-foreground/65">⤴</span>
+        <span
+          className="text-[11px] text-foreground/55"
+          title={ta("access.level.partial")}
+        >
+          ~
+        </span>
       ) : null}
     </span>
-  );
-}
-
-/** What the marks mean, under the grid. */
-export function AccessLegend() {
-  const t = useT(WHO_CAN_CATALOGS);
-  return (
-    <p
-      aria-label={t("legend.aria")}
-      className="flex flex-wrap gap-x-4 gap-y-1 px-1 pt-2 text-[11.5px] text-foreground/65"
-    >
-      <span>
-        <span aria-hidden>~ </span>
-        {t("legend.partial")}
-      </span>
-      <span>
-        <span aria-hidden>⤴ </span>
-        {t("legend.held")}
-      </span>
-      <span>
-        <span aria-hidden>◌ </span>
-        {t("legend.unread")}
-      </span>
-    </p>
   );
 }
