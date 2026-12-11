@@ -688,9 +688,9 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     expect((await meta()).autoUpdate).toBe(true);
   });
 
-  it("records the trusted folders and shows them; null goes back to the default", async () => {
+  it("records the folders added to what it trusts and shows them; none goes back to the default", async () => {
     expect(await mine()).toMatchObject({
-      trustedFolders: null,
+      trustedFolders: [],
     });
     await expect(
       caller(HUMAN).setTrustedFolders({
@@ -707,9 +707,10 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     });
     await caller(HUMAN).setTrustedFolders({
       machineId: pc,
-      folders: null,
+      folders: [],
     });
     expect("trustedFolders" in (await meta())).toBe(false);
+    expect(await mine()).toMatchObject({ trustedFolders: [] });
   });
 
   it("refuses a folder that is not a full path; a stranger and a key are refused", async () => {
@@ -756,9 +757,10 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     expect(rows).toEqual([
       { id: first.jobId, status: "queued", user_id: HUMAN, spec: {} },
     ]);
-    // A queued update nobody took within 10 minutes is ended, then sent again.
+    // A queued update nobody took within the wait cap (30 min) and the time
+    // to show (10 min) is ended, then sent again.
     await q(
-      `update host_jobs set queued_at = now() - interval '11 minutes' where id = $1`,
+      `update host_jobs set queued_at = now() - interval '41 minutes' where id = $1`,
       [first.jobId]
     );
     const third = await caller(HUMAN).updateCli({ machineId: pc });

@@ -194,13 +194,12 @@ export function ComputerKeyLifetimeModal({
   );
 }
 
-type TrustChoice = "default" | "custom";
-
 /**
- * The folders whose own settings an agent's run on this computer may load
- * (`machines.setTrustedFolders`): the default (only the folder its work
- * starts in, `null`) or a list, one full path per line. The page owns the
- * write (a sensitive action): this dialog collects and checks the list.
+ * The folders a person adds to what this computer trusts
+ * (`machines.setTrustedFolders`), one full path per line; none = none added
+ * (its worker always trusts the folder it starts in and its work root). The
+ * page owns the write (a sensitive action): this dialog collects and checks
+ * the list.
  */
 export function TrustedFoldersModal({
   computer,
@@ -213,29 +212,24 @@ export function TrustedFoldersModal({
   isPending: boolean;
   /** The pod's refusal of the last save, in words. */
   error: string | null;
-  onSave: (folders: string[] | null) => void;
+  onSave: (folders: string[]) => void;
   onClose: () => void;
 }) {
   const tc = computersT();
-  const current = computer.trustedFolders ?? null;
-  const [choice, setChoice] = useState<TrustChoice>(
-    current === null ? "default" : "custom"
-  );
-  const [text, setText] = useState((current ?? []).join("\n"));
+  const current = computer.trustedFolders ?? [];
+  const [text, setText] = useState(current.join("\n"));
   const parsed = parseTrustedFolders(text);
   const problem =
-    choice !== "custom"
-      ? null
-      : parsed.invalid.length > 0
-        ? tc("trusted.modal.invalid", {
-            n: parsed.invalid.length,
-            lines: parsed.invalid.join(", "),
-          })
-        : parsed.tooMany
-          ? tc("trusted.modal.tooMany", { max: TRUSTED_FOLDERS_MAX })
-          : null;
-  const next = choice === "default" ? null : parsed.folders;
-  const changed = JSON.stringify(next) !== JSON.stringify(current);
+    parsed.invalid.length > 0
+      ? tc("trusted.modal.invalid", {
+          n: parsed.invalid.length,
+          lines: parsed.invalid.join(", "),
+        })
+      : parsed.tooMany
+        ? tc("trusted.modal.tooMany", { max: TRUSTED_FOLDERS_MAX })
+        : null;
+  const changed =
+    JSON.stringify(parsed.folders) !== JSON.stringify([...current]);
   return (
     <FormModal
       title={tc("trusted.modal.title", { computer: computer.name })}
@@ -244,33 +238,23 @@ export function TrustedFoldersModal({
       canSubmit={!problem && changed}
       error={error}
       onClose={onClose}
-      onSubmit={() => onSave(next)}
+      onSubmit={() => onSave(parsed.folders)}
     >
       <p className="text-[12.5px] leading-relaxed text-foreground/65">
         {tc("trusted.modal.intro")}
       </p>
-      <RadioGroup
-        aria-label={tc("trusted.title")}
-        value={choice}
-        onValueChange={(v) => setChoice(v as TrustChoice)}
+      <Textarea
+        autoFocus
         size="sm"
-      >
-        <Radio value="default">{tc("trusted.modal.default")}</Radio>
-        <Radio value="custom">{tc("trusted.modal.custom")}</Radio>
-      </RadioGroup>
-      {choice === "custom" && (
-        <Textarea
-          size="sm"
-          label={tc("trusted.modal.label")}
-          description={tc("trusted.modal.hint")}
-          minRows={3}
-          value={text}
-          onValueChange={setText}
-          isInvalid={!!problem}
-          errorMessage={problem ?? undefined}
-          classNames={{ input: "font-mono text-[12px]" }}
-        />
-      )}
+        label={tc("trusted.modal.label")}
+        description={tc("trusted.modal.hint")}
+        minRows={3}
+        value={text}
+        onValueChange={setText}
+        isInvalid={!!problem}
+        errorMessage={problem ?? undefined}
+        classNames={{ input: "font-mono text-[12px]" }}
+      />
     </FormModal>
   );
 }

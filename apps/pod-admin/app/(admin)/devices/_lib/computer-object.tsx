@@ -897,9 +897,9 @@ export function ComputerObject({
                       <p className="text-[12.5px] text-foreground/75">
                         {trustedFoldersLine(c)}
                       </p>
-                      {c.trustedFolders && c.trustedFolders.length > 0 && (
+                      {(c.trustedFolders?.length ?? 0) > 0 && (
                         <ul className="flex flex-col gap-1">
-                          {c.trustedFolders.map((f) => (
+                          {c.trustedFolders!.map((f) => (
                             <li
                               key={f}
                               className="font-mono text-[12px] text-foreground"

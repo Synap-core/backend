@@ -190,9 +190,9 @@ export const en = {
   "update.neededInstallsOff":
     "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated. Run this on it, or turn on “Installs from the pod” in its settings to update it from here:",
   "update.updating":
-    "{computer} is installing the new Synap and restarting. This clears once it answers with the new version.",
+    "{computer} installs the new Synap once its running work ends (30 minutes at most), then restarts. This clears once it answers with the new version.",
   "update.didNotTake":
-    "{computer} still runs the old Synap 10 minutes after the update was sent. Run this on it:",
+    "{computer} still runs the old Synap after the update was sent. Run this on it:",
   "update.said": "What it said: {error}",
   "update.now": "Update now",
   "update.retry": "Try again",
@@ -204,18 +204,14 @@ export const en = {
     "When this pod needs a newer Synap, {computer} waits to be updated from this page.",
   "trusted.title": "Trusted folders",
   "trusted.default":
-    "Not set: agents on {computer} trust only the folder their work starts in. Anywhere else, a run ignores the folder’s own settings.",
-  "trusted.none":
-    "No folder is trusted: every run on {computer} ignores the settings of the folder it works in.",
+    "Agents on {computer} trust the folder their work starts in and its work folder. Anywhere else, a run ignores the folder’s own settings.",
   "trusted.some":
-    "A run on {computer} inside one of these folders uses the folder’s own settings. Anywhere else, it ignores them.",
+    "Agents on {computer} trust the folder their work starts in, its work folder, and these folders too. Anywhere else, a run ignores the folder’s own settings.",
   "trusted.change": "Change",
   "trusted.modal.title": "Trusted folders on {computer}",
   "trusted.modal.intro":
     "Code in a trusted folder’s settings runs with your sign-in when an agent works there. Trust only folders whose content you wrote or checked.",
-  "trusted.modal.default": "Default: only the folder their work starts in",
-  "trusted.modal.custom": "These folders",
-  "trusted.modal.label": "One folder per line",
+  "trusted.modal.label": "Also trust these folders, one per line",
   "trusted.modal.hint": "A full path, starting with / or ~/",
   "trusted.modal.invalid":
     "{n, plural, one {This line is not a full path: {lines}} other {These lines are not full paths: {lines}}}",
@@ -443,9 +439,9 @@ export const fr: Catalog<typeof en> = {
   "update.neededInstallsOff":
     "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour. Exécutez ceci dessus, ou activez « Installe depuis le pod » dans ses réglages pour le mettre à jour d’ici :",
   "update.updating":
-    "{computer} installe la nouvelle version de Synap et redémarre. Ce message disparaît dès qu’il répond avec la nouvelle version.",
+    "{computer} installe la nouvelle version de Synap dès que son travail en cours se termine (30 minutes au plus), puis redémarre. Ce message disparaît dès qu’il répond avec la nouvelle version.",
   "update.didNotTake":
-    "{computer} utilise toujours l’ancienne version de Synap 10 minutes après l’envoi de la mise à jour. Exécutez ceci dessus :",
+    "{computer} utilise toujours l’ancienne version de Synap après l’envoi de la mise à jour. Exécutez ceci dessus :",
   "update.said": "Ce qu’il a dit : {error}",
   "update.now": "Mettre à jour",
   "update.retry": "Réessayer",
@@ -457,19 +453,14 @@ export const fr: Catalog<typeof en> = {
     "Quand ce pod a besoin d’une version plus récente de Synap, {computer} attend d’être mis à jour depuis cette page.",
   "trusted.title": "Dossiers de confiance",
   "trusted.default":
-    "Non défini : les agents de {computer} ne font confiance qu’au dossier où leur travail commence. Ailleurs, une exécution ignore les réglages propres au dossier.",
-  "trusted.none":
-    "Aucun dossier de confiance : chaque exécution sur {computer} ignore les réglages du dossier où elle travaille.",
+    "Les agents de {computer} font confiance au dossier où leur travail commence et à son dossier de travail. Ailleurs, une exécution ignore les réglages propres au dossier.",
   "trusted.some":
-    "Une exécution sur {computer} dans l’un de ces dossiers utilise les réglages propres au dossier. Ailleurs, elle les ignore.",
+    "Les agents de {computer} font confiance au dossier où leur travail commence, à son dossier de travail, et aussi à ces dossiers. Ailleurs, une exécution ignore les réglages propres au dossier.",
   "trusted.change": "Changer",
   "trusted.modal.title": "Dossiers de confiance sur {computer}",
   "trusted.modal.intro":
     "Le code des réglages d’un dossier de confiance s’exécute avec votre connexion quand un agent y travaille. Ne faites confiance qu’aux dossiers dont vous avez écrit ou vérifié le contenu.",
-  "trusted.modal.default":
-    "Par défaut : seulement le dossier où leur travail commence",
-  "trusted.modal.custom": "Ces dossiers",
-  "trusted.modal.label": "Un dossier par ligne",
+  "trusted.modal.label": "Faire aussi confiance à ces dossiers, un par ligne",
   "trusted.modal.hint": "Un chemin complet, qui commence par / ou ~/",
   "trusted.modal.invalid":
     "{n, plural, one {Cette ligne n’est pas un chemin complet : {lines}} other {Ces lignes ne sont pas des chemins complets : {lines}}}",

@@ -132,13 +132,18 @@ export interface ComputerLike {
     lastJob: {
       status: string;
       queuedAt: Date | string;
+      finishedAt?: Date | string | null;
       error: string | null;
     } | null;
   } | null;
   /** "Update automatically" is on (`machines.setAutoUpdate`). */
   autoUpdate?: boolean;
-  /** The folders its person trusts (`machines.setTrustedFolders`): null = not set. */
-  trustedFolders?: readonly string[] | null;
+  /**
+   * The folders its person added to what it trusts
+   * (`machines.setTrustedFolders`); its worker always trusts the folder it
+   * starts in and its work root. Empty/absent = none added.
+   */
+  trustedFolders?: readonly string[];
   agents: ComputerAgentLike[];
   owner?: { id: string; name: string } | null;
 }
@@ -1102,19 +1107,19 @@ export function autoUpdateLine(
 
 // ─── Trusted folders (plan d8d386c6 §3) ───────────────────────────────
 
-/** What the trusted folders card says about the folders set. */
+/** What the trusted folders card says: what it always trusts, and what was added. */
 export function trustedFoldersLine(
   c: Pick<ComputerLike, "name" | "trustedFolders">
 ): string {
-  const t = computersT();
-  const folders = c.trustedFolders ?? null;
-  if (folders === null) return t("trusted.default", { computer: c.name });
-  if (folders.length === 0) return t("trusted.none", { computer: c.name });
-  return t("trusted.some", { computer: c.name });
+  return computersT()(
+    (c.trustedFolders?.length ?? 0) > 0 ? "trusted.some" : "trusted.default",
+    { computer: c.name }
+  );
 }
 
 /**
- * The folders typed in the dialog, one per line: blank lines dropped,
+ * The folders typed in the dialog, one per line (none = none added): blank
+ * lines dropped,
  * duplicates kept once; `invalid` = the lines that are not a folder a
  * computer may trust (`isTrustedFolderPath`), `tooMany` = past the limit.
  */

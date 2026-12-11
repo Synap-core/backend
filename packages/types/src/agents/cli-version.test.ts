@@ -3,6 +3,7 @@ import {
   CLI_MIN_VERSION,
   CLI_UPDATE_COUNTS_MS,
   CLI_UPDATE_TAKES_MS,
+  CLI_UPDATE_WAIT_MS,
   cliUpdateStateOf,
   cliVersionBelow,
   compareCliVersions,
@@ -80,7 +81,11 @@ describe("cliUpdateStateOf: where an update stands", () => {
   const ago = (ms: number) => new Date(now.getTime() - ms);
   const state = (
     version: string | null,
-    lastJob: { status: string; queuedAt: Date } | null
+    lastJob: {
+      status: string;
+      queuedAt: Date;
+      finishedAt?: Date | null;
+    } | null
   ) => cliUpdateStateOf({ version, minimum: "1.13.1", lastJob, now });
 
   it("at or above the minimum: nothing to update, whatever the jobs", () => {
@@ -97,27 +102,46 @@ describe("cliUpdateStateOf: where an update stands", () => {
       state("1.12.0", {
         status: "done",
         queuedAt: ago(CLI_UPDATE_COUNTS_MS + 1),
+        finishedAt: ago(CLI_UPDATE_COUNTS_MS),
       })
     ).toBe("needed");
   });
 
-  it("an update asked less than ten minutes ago: updating", () => {
-    for (const status of ["queued", "leased", "running", "done"])
-      expect(state("1.12.0", { status, queuedAt: ago(60_000) })).toBe(
-        "updating"
-      );
+  it("an open update waits for running work: updating up to the wait cap and the time to show", () => {
+    for (const status of ["queued", "leased", "running"])
+      expect(
+        state("1.12.0", { status, queuedAt: ago(CLI_UPDATE_WAIT_MS) })
+      ).toBe("updating");
+    expect(
+      state("1.12.0", {
+        status: "running",
+        queuedAt: ago(CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS),
+      })
+    ).toBe("did_not_take");
   });
 
-  it("still below ten minutes after it was asked, or the job failed: did not take", () => {
+  it("installed: updating until its new version shows, did not take past that", () => {
     expect(
-      state("1.12.0", { status: "done", queuedAt: ago(CLI_UPDATE_TAKES_MS) })
+      state("1.12.0", {
+        status: "done",
+        queuedAt: ago(CLI_UPDATE_WAIT_MS),
+        finishedAt: ago(60_000),
+      })
+    ).toBe("updating");
+    expect(
+      state("1.12.0", {
+        status: "done",
+        queuedAt: ago(CLI_UPDATE_WAIT_MS),
+        finishedAt: ago(CLI_UPDATE_TAKES_MS),
+      })
     ).toBe("did_not_take");
-    expect(state("1.12.0", { status: "failed", queuedAt: ago(1_000) })).toBe(
-      "did_not_take"
-    );
-    expect(state("1.12.0", { status: "stopped", queuedAt: ago(1_000) })).toBe(
-      "did_not_take"
-    );
+  });
+
+  it("the job failed, stopped or ran out of time: did not take", () => {
+    for (const status of ["failed", "stopped", "timeout"])
+      expect(
+        state("1.12.0", { status, queuedAt: ago(1_000), finishedAt: now })
+      ).toBe("did_not_take");
   });
 });
 
@@ -139,9 +163,9 @@ describe("trusted folders", () => {
       expect(isTrustedFolderPath(bad)).toBe(false);
   });
 
-  it("absent is null (the worker's own folder), a list is cleaned, never widened", () => {
-    expect(computerTrustedFoldersOf({})).toBeNull();
-    expect(computerTrustedFoldersOf(null)).toBeNull();
+  it("absent is none added (the worker trusts its own folders anyway), a list is cleaned", () => {
+    expect(computerTrustedFoldersOf({})).toEqual([]);
+    expect(computerTrustedFoldersOf(null)).toEqual([]);
     expect(computerTrustedFoldersOf({ trustedFolders: [] })).toEqual([]);
     expect(
       computerTrustedFoldersOf({

@@ -192,16 +192,18 @@ export interface MachineView {
     lastJob: {
       status: HostJobStatus;
       queuedAt: Date;
+      finishedAt: Date | null;
       error: string | null;
     } | null;
   } | null;
   /** "Update automatically" is on (`agentMetadata.autoUpdate`). */
   autoUpdate: boolean;
   /**
-   * The folders its person trusts (`computerTrustedFoldersOf`): `null` = not
-   * set, its worker trusts only the folder it starts in.
+   * The folders its person added to what it trusts
+   * (`computerTrustedFoldersOf`); its worker always trusts the folder it
+   * starts in and its work root. `[]` = none added.
    */
-  trustedFolders: string[] | null;
+  trustedFolders: string[];
   /** "Installs from the pod" is on: the computer installs software on itself. */
   hostsServices: boolean;
   /**
@@ -553,6 +555,7 @@ async function loadMachineViews(
       machineUserId: hostJobs.machineUserId,
       status: hostJobs.status,
       queuedAt: hostJobs.queuedAt,
+      finishedAt: hostJobs.finishedAt,
       error: hostJobs.error,
     })
     .from(hostJobs)
@@ -566,7 +569,12 @@ async function loadMachineViews(
   const lastUpdateOf = new Map(
     updates.map((r) => [
       r.machineUserId,
-      { status: r.status, queuedAt: r.queuedAt, error: r.error },
+      {
+        status: r.status,
+        queuedAt: r.queuedAt,
+        finishedAt: r.finishedAt,
+        error: r.error,
+      },
     ])
   );
   const minimum = cliMinimumVersion();
@@ -886,22 +894,24 @@ export async function setMachineAutoUpdate(
 }
 
 /**
- * The folders this computer's person trusts (plan d8d386c6 §3), or `null` to
- * go back to the default (only the folder its worker starts in: the key is
- * removed). Recorded on the computer (`agentMetadata.trustedFolders`); its
- * waker's poll carries them (`computer.trustedFolders`) and its worker reads
- * them before a run. A setting only: no key changes.
+ * The folders this computer's person adds to what it trusts (plan d8d386c6
+ * §3); none removes the key (its worker still trusts the folder it starts in
+ * and its work root). Recorded on the computer
+ * (`agentMetadata.trustedFolders`); its waker's poll carries them
+ * (`computer.trustedFolders`) and its worker reads them before a run. A
+ * setting only: no key changes.
  */
 export async function setMachineTrustedFolders(
   machineUserId: string,
-  folders: readonly string[] | null
+  folders: readonly string[]
 ): Promise<void> {
   await db
     .update(users)
     .set({
-      agentMetadata: folders
-        ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('trustedFolders', ${JSON.stringify(folders)}::jsonb)`
-        : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'trustedFolders'`,
+      agentMetadata:
+        folders.length > 0
+          ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('trustedFolders', ${JSON.stringify(folders)}::jsonb)`
+          : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'trustedFolders'`,
       updatedAt: new Date(),
     })
     .where(

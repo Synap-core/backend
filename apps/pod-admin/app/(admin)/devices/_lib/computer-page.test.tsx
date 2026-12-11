@@ -990,19 +990,16 @@ describe("/devices/[id] — Updates and Trusted folders, in its settings", () =>
     );
   });
 
-  it("trusted folders: the default said, a list shown, one Change door through machines.setTrustedFolders", () => {
-    const unset = text(render({ trustedFolders: null }));
+  it("trusted folders: what it always trusts said, the added ones shown, one Change door through machines.setTrustedFolders", () => {
+    const unset = text(render({ trustedFolders: [] }));
     expect(unset).toContain("Trusted folders");
     expect(unset).toContain(
-      "Not set: agents on Build box trust only the folder their work starts in."
+      "Agents on Build box trust the folder their work starts in and its work folder."
     );
     const set = render({ trustedFolders: ["~/code", "/srv/work"] });
     expect(set).toContain(">~/code</li>");
     expect(set).toContain(">/srv/work</li>");
-    expect(text(set)).toContain("uses the folder’s own settings");
+    expect(text(set)).toContain("and these folders too");
     expect(h.mutations).toContain("machines.setTrustedFolders");
-    expect(text(render({ trustedFolders: [] }))).toContain(
-      "No folder is trusted"
-    );
   });
 });

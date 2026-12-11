@@ -298,12 +298,12 @@ describe("GET /computers/me/wakes", () => {
     const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
-      // Nothing set: no auto update, no trusted folder (the worker's own).
+      // Nothing set: no auto update, no folder added to what it trusts.
       computer: {
         id: MACHINE,
         name: "devbox",
         autoUpdate: false,
-        trustedFolders: null,
+        trustedFolders: [],
       },
       wakesAgents: false,
       // No takes set: every work protocol.
@@ -423,7 +423,7 @@ describe("GET /computers/me/wakes", () => {
         code: "cli_outdated",
         minimum: CLI_MIN_VERSION,
         current: "1.12.0",
-        computer: { id: MACHINE, autoUpdate: true, trustedFolders: null },
+        computer: { id: MACHINE, autoUpdate: true, trustedFolders: [] },
       });
       // Online and out of date, never offline: the lease holds the old version.
       const stamp = await q<{

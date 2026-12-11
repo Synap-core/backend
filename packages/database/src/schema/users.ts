@@ -145,10 +145,11 @@ export interface AgentMetadata {
    */
   autoUpdate?: boolean;
   /**
-   * COMPUTER principals only: the folders its person trusts (plan d8d386c6
-   * §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`). A run
-   * started inside one loads that folder's project settings; anywhere else
-   * it runs isolated from them. Absent = only the folder its worker starts in.
+   * COMPUTER principals only: the folders its person added to what it trusts
+   * (plan d8d386c6 §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`).
+   * A run started inside a trusted folder loads that folder's project
+   * settings; anywhere else it runs isolated from them. Its worker always
+   * trusts the folder it starts in and its work root. Absent = none added.
    */
   trustedFolders?: string[];
   /**

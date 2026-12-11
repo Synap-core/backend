@@ -125,10 +125,11 @@ export function computerAutoUpdateOf(meta: unknown): boolean {
 
 /**
  * needed       — below the minimum, no update asked lately;
- * updating     — an update was asked (`cli_update`) less than
- *                {@link CLI_UPDATE_TAKES_MS} ago and has not failed;
+ * updating     — an update was asked (`cli_update`): it waits for the
+ *                computer's running work ({@link CLI_UPDATE_WAIT_MS} at most),
+ *                or it finished less than {@link CLI_UPDATE_TAKES_MS} ago;
  * did_not_take — the update failed, or the computer still runs an old
- *                version {@link CLI_UPDATE_TAKES_MS} after it was asked.
+ *                version past those windows.
  */
 export const CLI_UPDATE_STATES = [
   "needed",
@@ -137,7 +138,13 @@ export const CLI_UPDATE_STATES = [
 ] as const;
 export type CliUpdateState = (typeof CLI_UPDATE_STATES)[number];
 
-/** How long an asked update has to show up in the computer's next polls. */
+/**
+ * The longest an update waits for the work running on the computer before
+ * it installs (wire contract of plan d8d386c6: "Update now caps at 30 min").
+ */
+export const CLI_UPDATE_WAIT_MS = 30 * 60_000;
+
+/** How long an installed update has to show up in the computer's next polls. */
 export const CLI_UPDATE_TAKES_MS = 10 * 60_000;
 
 /**
@@ -150,7 +157,11 @@ export const CLI_UPDATE_COUNTS_MS = 24 * 60 * 60_000;
 export interface CliUpdateJobLike {
   status: string;
   queuedAt: Date | string;
+  /** When it ended; null/absent while it is open. */
+  finishedAt?: Date | string | null;
 }
+
+const OPEN_JOB = new Set(["queued", "leased", "running"]);
 
 /**
  * Where an update of a computer's CLI stands, from the version its waker
@@ -165,10 +176,16 @@ export function cliUpdateStateOf(p: {
 }): CliUpdateState | null {
   if (!cliVersionBelow(p.version, p.minimum)) return null;
   const job = p.lastJob;
+  const now = p.now.getTime();
   const queuedAt = job ? new Date(job.queuedAt).getTime() : NaN;
-  const age = p.now.getTime() - queuedAt;
-  if (!job || Number.isNaN(age) || age > CLI_UPDATE_COUNTS_MS) return "needed";
-  if (job.status === "failed" || job.status === "stopped")
-    return "did_not_take";
-  return age < CLI_UPDATE_TAKES_MS ? "updating" : "did_not_take";
+  if (!job || Number.isNaN(queuedAt) || now - queuedAt > CLI_UPDATE_COUNTS_MS)
+    return "needed";
+  if (OPEN_JOB.has(job.status))
+    return now - queuedAt < CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS
+      ? "updating"
+      : "did_not_take";
+  if (job.status !== "done") return "did_not_take";
+  const endedAt = job.finishedAt ? new Date(job.finishedAt).getTime() : NaN;
+  const since = now - (Number.isNaN(endedAt) ? queuedAt : endedAt);
+  return since < CLI_UPDATE_TAKES_MS ? "updating" : "did_not_take";
 }

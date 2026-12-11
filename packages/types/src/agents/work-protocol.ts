@@ -116,19 +116,21 @@ export function isTrustedFolderPath(path: unknown): path is string {
 }
 
 /**
- * The folders a computer's person trusts, read off its
- * `agentMetadata.trustedFolders` (set with `machines.setTrustedFolders`): a
- * run started inside one loads that folder's project settings (hooks, its
- * MCP servers); anywhere else it runs isolated from them. `null` = not set:
- * the worker trusts only the folder it was started in (`--cwd`). A path that
- * is not a folder path is dropped; duplicates are kept once, in order.
+ * The folders a computer's person ADDED to what it trusts, read off its
+ * `agentMetadata.trustedFolders` (set with `machines.setTrustedFolders`). A
+ * run started inside a trusted folder loads that folder's project settings
+ * (hooks, its MCP servers); anywhere else it runs isolated from them. The
+ * worker always trusts the folder it was started in (`--cwd`) and its work
+ * root; these are trusted beside them (wire contract of plan d8d386c6). `[]`
+ * = none added. A path that is not a folder path is dropped; duplicates are
+ * kept once, in order.
  */
-export function computerTrustedFoldersOf(meta: unknown): string[] | null {
+export function computerTrustedFoldersOf(meta: unknown): string[] {
   const raw =
     meta && typeof meta === "object"
       ? (meta as { trustedFolders?: unknown }).trustedFolders
       : undefined;
-  if (!Array.isArray(raw)) return null;
+  if (!Array.isArray(raw)) return [];
   return [...new Set(raw.filter(isTrustedFolderPath))].slice(
     0,
     TRUSTED_FOLDERS_MAX

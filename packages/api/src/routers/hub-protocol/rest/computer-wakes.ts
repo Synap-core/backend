@@ -30,8 +30,8 @@
  * still carries `computer`, so a computer set to "Update automatically"
  * updates itself.
  * Every answer says how its person set the computer (`computer.autoUpdate`,
- * `computer.trustedFolders`: `null` = not set, the worker trusts only the
- * folder it starts in; plan d8d386c6 §3).
+ * `computer.trustedFolders`: the folders added to what its worker trusts
+ * beside its own folder and work root, `[]` = none; plan d8d386c6 §3).
  * It also says what the computer TAKES (`takes`, its `agentMetadata.takes`,
  * every work protocol when absent; decision a47cab7b) and leaves out each
  * session whose work protocol the agent may not be handed there (its
@@ -89,8 +89,8 @@ const WakesComputerSchema = z.object({
   name: z.string().nullable(),
   /** "Update automatically": update the CLI itself when it is out of date. */
   autoUpdate: z.boolean(),
-  /** The folders its person trusts; `null` = only the worker's own folder. */
-  trustedFolders: z.array(z.string()).nullable(),
+  /** The folders its person added to what it trusts (`[]` = none added). */
+  trustedFolders: z.array(z.string()),
 });
 
 /** What a waker below the minimum CLI is answered (426). */

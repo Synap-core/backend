@@ -84,6 +84,7 @@ import {
 } from "@synap-core/types/host-jobs";
 import {
   CLI_UPDATE_TAKES_MS,
+  CLI_UPDATE_WAIT_MS,
   MACHINE_AGENT_TYPE,
 } from "@synap-core/types/agents";
 import { rawSettingsVersion } from "@synap-core/types/capability-manifest";
@@ -710,14 +711,15 @@ export async function noteHostRunnerRefused(
 
 /** Why an open update was ended before a new one was queued. */
 export const CLI_UPDATE_DID_NOT_TAKE =
-  "The computer did not take the update within 10 minutes.";
+  "The computer did not pick the update up.";
 
 /**
  * Queue ONE `cli_update` for this computer (the person's "Update now",
  * `machines.updateCli`, plan d8d386c6 §2). A second click while one is open
  * returns it (`uq_host_jobs_one_open_cli_update`); a QUEUED one no runner
- * took within {@link CLI_UPDATE_TAKES_MS} is ended first (failed, "did not
- * take"), so a click that nobody served never pins the computer's one open
+ * took within the update's wait cap plus the time to show
+ * ({@link CLI_UPDATE_WAIT_MS} + {@link CLI_UPDATE_TAKES_MS}) is ended first
+ * (failed), so a click that nobody served never pins the computer's one open
  * update. The job is checked by the version the computer's next poll says,
  * never by its finish.
  */
@@ -752,7 +754,7 @@ export async function queueCliUpdate(p: {
         lt(
           hostJobs.queuedAt,
           sql.raw(
-            `now() - interval '${Math.round(CLI_UPDATE_TAKES_MS / 1000)} seconds'`
+            `now() - interval '${Math.round((CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS) / 1000)} seconds'`
           )
         )
       )

@@ -326,12 +326,13 @@ export const machinesRouter = router({
     }),
 
   /**
-   * Trusted folders (plan d8d386c6 §3): a run started inside one loads that
+   * Trusted folders (plan d8d386c6 §3): the folders the person ADDS to what
+   * the computer trusts (its worker always trusts the folder it starts in and
+   * its work root). A run started inside a trusted folder loads that
    * folder's project settings (its hooks, its MCP servers); anywhere else it
-   * runs isolated from them. `null` = the default, only the folder the
-   * computer's worker starts in. A person's act, signed in, governed and
-   * audited like "Takes": a folder trusted lets code in it run with the
-   * person's sign-in.
+   * runs isolated from them. `[]` = none added. A person's act, signed in,
+   * governed and audited like "Takes": a folder trusted lets code in it run
+   * with the person's sign-in.
    */
   setTrustedFolders: credentialProcedure
     .input(presenceInput)
@@ -345,8 +346,7 @@ export const machinesRouter = router({
                 "A trusted folder is a full path: it starts with / or ~/, with no ..",
             })
           )
-          .max(TRUSTED_FOLDERS_MAX)
-          .nullable(),
+          .max(TRUSTED_FOLDERS_MAX),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -356,7 +356,7 @@ export const machinesRouter = router({
         ctx.userId,
         await isPodAdmin(ctx.userId)
       );
-      const folders = input.folders ? [...new Set(input.folders)] : null;
+      const folders = [...new Set(input.folders)];
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         subjectType: "apiKey",
@@ -382,7 +382,8 @@ export const machinesRouter = router({
 
   /**
    * "Update now" (plan d8d386c6 §2): queue ONE `cli_update` host job; the
-   * computer's runner installs the newest Synap CLI and restarts. Checked by
+   * computer's runner waits for its running work (30 min at most), installs
+   * the newest Synap CLI and restarts. Checked by
    * the version the computer's next poll says (`cliUpdate` on the roster).
    * A person's act, signed in, governed and audited; it needs a live key
    * that may run host jobs ("Installs from the pod"), else it is refused
