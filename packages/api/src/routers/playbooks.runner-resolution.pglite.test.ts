@@ -12,7 +12,8 @@
  * `playbooks.run-choice.pglite.test.ts`.
  *
  * Asserted (each row rules out a rule the others would pass):
- *   - a role resolves to the person's agent; an agent that is not theirs is
+ *   - a role resolves to the person's agent — by its default (`agent_role`),
+ *     a personality it can also be (0504), or a preset; an agent that is not theirs is
  *     never taken (the route refuses it) and the run falls to the next rung;
  *     a role nobody has is passed over as `no_agent`;
  *   - a paused first choice is passed over (`refused`), the second takes it;
@@ -296,6 +297,35 @@ describe("the playbook names a role", () => {
         },
       ],
     });
+  });
+
+  it("a role met by a personality the agent can also be (0504): that agent, as is", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into personalities (id, slug, name, scope, origin) values ($1, 'colorist', 'Colorist', 'pod', 'person')`,
+      [id]
+    );
+    await q(
+      `insert into agent_personalities (agent_user_id, personality_id) values ($1, $2)`,
+      [EDITOR_MAC, id]
+    );
+    try {
+      await setRunner({ role: "colorist" });
+      await asPerson().run({ playbookId: PLAYBOOK });
+      const runOn = (await lastRun()).run_on!;
+      expect(runOn).toMatchObject({
+        executor: "external-agent",
+        agentUserId: EDITOR_MAC,
+        via: "authored",
+      });
+      // Not a preset of that key: it runs as itself.
+      expect(runOn.preset).toBeUndefined();
+    } finally {
+      await q(`delete from agent_personalities where personality_id = $1`, [
+        id,
+      ]);
+      await q(`delete from personalities where id = $1`, [id]);
+    }
   });
 
   it("a role no agent of the person's has: passed over as no_agent", async () => {

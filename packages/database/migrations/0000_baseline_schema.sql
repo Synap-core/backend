@@ -7102,6 +7102,13 @@ CREATE TABLE IF NOT EXISTS "personalities" (
   "archived_at"        timestamp with time zone,
   "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  -- 0504: what a duty carried (duties merged into personalities).
+  "write_mode"         text,
+  "worker"             boolean NOT NULL DEFAULT false,
+  "metadata"           jsonb NOT NULL DEFAULT '{}'::jsonb,
+  CONSTRAINT "personalities_write_mode_check"
+    CHECK ("write_mode" IS NULL
+        OR "write_mode" IN ('ask-first', 'create-with-undo')),
   CONSTRAINT "personalities_scope_check"
     CHECK ("scope" IN ('pod', 'person')),
   CONSTRAINT "personalities_owner_check"
@@ -7122,6 +7129,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
   ON "personalities" ("owner_user_id", "slug") WHERE "scope" = 'person';
 CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
   ON "personalities" ("owner_user_id");
+
+-- 0504: personalities, one object. What an agent CAN ALSO BE (its default is
+-- `users.agent_role`, the default personality's slug). The official
+-- personalities, the merge of duties and the foreign keys are 0504's (it runs
+-- after the baseline on a new pod); the baseline only carries the table.
+CREATE TABLE IF NOT EXISTS "agent_personalities" (
+  "agent_user_id"    text NOT NULL,
+  "personality_id"   uuid NOT NULL,
+  "added_by_user_id" text,
+  "created_at"       timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("agent_user_id", "personality_id")
+);
+
+CREATE INDEX IF NOT EXISTS "agent_personalities_personality_idx"
+  ON "agent_personalities" ("personality_id");
 
 -- 0476: pod health snapshots — one stored reading per health metric per tick
 -- (plan 8e355eba, W1). Written by the health tick, read by diagnose

@@ -1,4 +1,9 @@
 /**
+ * FROZEN since 0504 (personalities, one object): every duty was copied into
+ * `personalities` (a pod-wide row, same slug) and nothing reads or writes
+ * this table any more. It stays one release so a rollback finds it; a later
+ * migration drops it. Read duties through `services/agent-duties.ts`.
+ *
  * Agent Duties (0469) — ONE row per duty the pod knows: what an agent is for
  * ("Reviewer", "CRM keeper"), chosen from this catalog, never typed as free
  * text (founder decisions of 30 Nov 2026, proposal 76e083c6, option A).
