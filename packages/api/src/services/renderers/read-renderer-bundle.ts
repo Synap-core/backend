@@ -170,7 +170,7 @@ export async function readRendererStatus(input: {
       reactVersion: p.reactVersion,
       source: p.source,
       defaults: p.defaults,
-      versionInstalledAt: p.versionInstalledAt.toISOString(),
+      versionInstalledAt: p.installedAt.toISOString(),
       cells: rows
         .filter((r) => r.typeKey.startsWith(`cell:${p.slug}:`))
         .map((r) => r.typeKey),

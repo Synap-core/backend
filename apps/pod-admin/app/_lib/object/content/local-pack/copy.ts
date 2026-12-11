@@ -122,7 +122,7 @@ export function contentTypeKey(
   if (type.startsWith("views.")) {
     return {
       key: "localPack.type.view",
-      name: humanizeToken(type.slice("views.".length)),
+      name: type.slice("views.".length),
     };
   }
   switch (type) {

@@ -489,7 +489,7 @@ export function renderersCardView(
     last?.kind === "installed"
       ? line("renderers.version.justInstalled")
       : installedAt
-        ? line("renderers.version", { date: input.when.date(installedAt) })
+        ? line("renderers.version", { date: installed })
         : line("renderers.version.undated");
   return {
     mark: paused

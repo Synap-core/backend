@@ -236,6 +236,7 @@ function Ready({
                 delay={400}
               >
                 <span tabIndex={0} className="rounded-sm">
+                  {p.version}
                   {p.versionInstalledAt
                     ? t("packs.installed", {
                         date: formatAbsoluteDate(
@@ -327,11 +328,7 @@ function Ready({
                   // The heading carries the structure: a label that only
                   // repeats it ("Documents" under "Documents") is dropped
                   // from view and kept for a screen reader.
-                  label={
-                    typeLabel(row.type) === tt(GROUP_KEYS[group])
-                      ? undefined
-                      : typeLabel(row.type)
-                  }
+                  label={typeLabel(row.type)}
                   aria-label={typeLabel(row.type)}
                   size="sm"
                   radius="md"
