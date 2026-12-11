@@ -51,6 +51,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       return { rows: [{ id: SESSION_ID }], transitions: [] };
     },
     db: {
+      // The advance's stage write and its owed event share one transaction
+      // (plan E2): the same fake, as the transaction handle.
+      transaction: async (fn: (tx: unknown) => unknown) =>
+        fn((await import("@synap/database")).db),
       select: (cols: Record<string, unknown>) => {
         selectingRuns = "definitionSnapshot" in cols;
         return {
@@ -103,6 +107,15 @@ vi.mock("@synap/events", () => ({
   emitSideEffects: async (input: Record<string, unknown>) => {
     emits.push(input);
   },
+  // The durable event door (plan E2): owed in the advance's transaction,
+  // dispatched after it. Faked: this suite reads the older emit.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(0),
+    type: "focus_session.stage_changed.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
 }));
 
 // The orchestrator hold (D-O1) is its own rule with its own suite

@@ -1,0 +1,353 @@
+/**
+ * THE DOOR of a durable event (durable-events plan 0cd0e3bc, E2; decision
+ * 04c6d6df): a fact is OWED in the caller's own transaction, then delivered.
+ *
+ *   await db.transaction(async (tx) => {
+ *     …the write…
+ *     owed = await oweEvent(tx, fact);        // the event_outbox row
+ *   });
+ *   await dispatchOwed(owed);                 // inline, after commit
+ *
+ * `oweEvent` writes one `event_outbox` row (0502) in that transaction, so the
+ * fact and its event commit together or not at all. `dispatchOwed` claims the
+ * row, appends the ONE `events` row (id = the row's id, timestamp = when it
+ * was owed: a retry, or a door that already logged the fact under that id,
+ * appends nothing), runs the fan-out skipping what an earlier attempt
+ * delivered, and settles the row. What it misses (a deploy, a queue that was
+ * down, a crash between commit and dispatch) the per-minute sweeper delivers
+ * (`dispatchDueOwedEvents`, run by the lifecycle transition sweeper). The
+ * claim, backoff and parking are the one outbox engine's
+ * (`@synap/database` services/outbox/engine.ts).
+ *
+ * THE CATALOG: the type (`<subjectType>.<action>.completed`) is checked
+ * against the fact catalog (`OperationalEventTypes`). An uncatalogued type is
+ * logged, NOT refused yet: the door refuses it from plan step P2b.
+ *
+ * SHADOW (plan E2): a door whose older fire-and-forget emit still runs owes
+ * its fact with `delivery: "shadow"`. The owed fan-out then reaches the
+ * automation matcher ALONE; the matcher fingerprints a durable event by its
+ * top-level `eventId` (`durable: true`), and the older emit carries the same
+ * id, so a rule fires once whichever arrives first. Every other reactor
+ * stays with the older emit until the switch-over turns it off and owes
+ * `delivery: "full"`. Residual, stated: a delivery that reaches the matcher
+ * twice leaves one run marked "claim already held", as a redelivery always
+ * has.
+ *
+ * ORDER (decision E4): one subject's facts are delivered in the order they
+ * were owed; a row that fails its 12th try is parked (it no longer holds its
+ * subject back) and counted by the health metric `reactions.parked_events`.
+ */
+import {
+  claimOwedEvent,
+  db,
+  eventRepository,
+  insertEventOutbox,
+  isUniqueViolation,
+  listDueOwedEvents,
+  orderOwedEvents,
+  pruneOwedEvents,
+  settleOwedEvent,
+  type EventOutboxRow,
+  type OwedEventPayload,
+} from "@synap/database";
+import { createLogger, EVENT_SOURCES } from "@synap-core/core";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
+import { randomUUID } from "node:crypto";
+import { OperationalEventTypes } from "./event-types.js";
+import { getReactors } from "./reactors.js";
+import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
+
+const logger = createLogger({ module: "owed-events" });
+
+/** The reactor that hands an event to the automation matcher. */
+export const AUTOMATION_MATCHER_REACTOR_ID = "automation-trigger-match";
+
+/** One fact a door owes. */
+export interface OwedFact {
+  /** The fan-out's subject and verb: the type is `<subjectType>.<action>.completed`. */
+  subjectType: string;
+  subjectId: string;
+  action: string;
+  /** The person the fact is about or for (the events row's user, the read floor). */
+  userId: string;
+  workspaceId?: string | null;
+  /** The fact's data, as its catalog payload schema describes it. */
+  data: Record<string, unknown>;
+  /** The chain it belongs to (reactions plan R2): a reaction's or a run's write. */
+  cause?: TransitionCause | null;
+  /** A producer's own key for the fact: a second owe of the key is a no-op. */
+  dedupeKey?: string | null;
+  agentUserId?: string | null;
+  sessionId?: string | null;
+  source?: string | null;
+  /** When it happened; default now. Becomes the events row's timestamp. */
+  at?: Date;
+  /** See SHADOW above. Named by every caller: no default either way. */
+  delivery: OwedEventPayload["delivery"];
+}
+
+/** What owing a fact gave. */
+export interface OwedEvent {
+  /** The fact's id: the `events` row's id, and the fan-out's `eventId`. */
+  id: string;
+  /** The events row's timestamp (a door that also logs the fact uses it). */
+  at: Date;
+  type: string;
+  /** Its dedupe key was already owed: `id` is the first fact's. */
+  duplicate: boolean;
+}
+
+type OweExecutor = Parameters<typeof insertEventOutbox>[0];
+
+/** The type a fact is emitted, logged and catalogued as. */
+export function owedEventType(
+  fact: Pick<OwedFact, "subjectType" | "action">
+): string {
+  return `${fact.subjectType}.${fact.action}.completed`;
+}
+
+const CATALOGUED: ReadonlySet<string> = new Set(
+  Object.values(OperationalEventTypes as Record<string, { type: string }>).map(
+    (e) => e.type
+  )
+);
+const warnedUncatalogued = new Set<string>();
+
+/** Is this type in the fact catalog? (Not refused yet when it is not: P2b.) */
+export function isCataloguedFactType(type: string): boolean {
+  return CATALOGUED.has(type);
+}
+
+/** Owe one fact, in the caller's transaction. */
+export async function oweEvent(
+  tx: OweExecutor,
+  fact: OwedFact
+): Promise<OwedEvent> {
+  const [owed] = await oweEvents(tx, [fact]);
+  return owed;
+}
+
+/** Owe several facts, in the order given, in the caller's transaction. */
+export async function oweEvents(
+  tx: OweExecutor,
+  facts: readonly OwedFact[]
+): Promise<OwedEvent[]> {
+  if (facts.length === 0) return [];
+  const rows = facts.map((fact) => {
+    const type = owedEventType(fact);
+    if (!isCataloguedFactType(type) && !warnedUncatalogued.has(type)) {
+      warnedUncatalogued.add(type);
+      logger.warn(
+        { type },
+        "owed an event type the fact catalog does not declare (refused from plan step P2b)"
+      );
+    }
+    return {
+      id: randomUUID(),
+      type,
+      subjectKey: `${fact.subjectType}:${fact.subjectId}`,
+      payload: {
+        subjectType: fact.subjectType,
+        subjectId: fact.subjectId,
+        action: fact.action,
+        data: fact.data,
+        agentUserId: fact.agentUserId ?? null,
+        sessionId: fact.sessionId ?? null,
+        source: fact.source ?? null,
+        delivery: fact.delivery,
+      },
+      userId: fact.userId,
+      workspaceId: fact.workspaceId ?? null,
+      cause: fact.cause ?? null,
+      dedupeKey: fact.dedupeKey ?? null,
+      createdAt: fact.at ?? new Date(),
+    };
+  });
+  const stored = await insertEventOutbox(tx, rows);
+  return stored.map((s, i) => ({
+    id: s.id,
+    at: s.createdAt,
+    type: rows[i].type,
+    duplicate: s.duplicate,
+  }));
+}
+
+/** What earlier attempts already did (the row's progress). */
+interface OwedProgress {
+  eventId: string | null;
+  delivered: string[];
+}
+
+/** One delivery attempt's outcome. */
+export interface OwedEmitResult extends OwedProgress {
+  complete: boolean;
+  error?: string;
+}
+
+function eventSource(source: string | null | undefined) {
+  return (EVENT_SOURCES as readonly string[]).includes(source ?? "")
+    ? (source as (typeof EVENT_SOURCES)[number])
+    : "api";
+}
+
+/** The fan-out an owed row is: what the door's older emit sends, plus its id. */
+export function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
+  const p = row.payload;
+  return {
+    subjectType: p.subjectType,
+    action: p.action,
+    subjectId: p.subjectId,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    sessionId: p.sessionId ?? null,
+    data: p.data,
+    // The fact's id, top-level (never in `data`): the matcher's fingerprint.
+    eventId: row.id,
+    durable: true,
+    ...(row.cause ? { cause: row.cause } : {}),
+  };
+}
+
+/**
+ * The reactors a delivery skips: what an earlier attempt delivered, and in
+ * shadow every reactor but the matcher (the older emit still reaches them).
+ */
+function skippedReactors(row: EventOutboxRow): Set<string> {
+  const skip = new Set(row.delivered ?? []);
+  if (row.payload.delivery === "shadow") {
+    for (const r of getReactors()) {
+      if (r.id !== AUTOMATION_MATCHER_REACTOR_ID) skip.add(r.id);
+    }
+  }
+  return skip;
+}
+
+/**
+ * One delivery attempt: the events row, then the fan-out, skipping what the
+ * row says is done. Never throws; reports what is still owed.
+ */
+export async function emitOwedEvent(
+  row: EventOutboxRow
+): Promise<OwedEmitResult> {
+  const p = row.payload;
+  let eventId = row.eventId;
+  if (!eventId) {
+    try {
+      // The shared repository: its hooks (realtime, SSE, sync) see the row.
+      await eventRepository.append({
+        id: row.id,
+        version: "v1",
+        type: row.type,
+        subjectId: p.subjectId,
+        subjectType: p.subjectType,
+        data: p.data,
+        metadata: {},
+        userId: row.userId,
+        workspaceId: row.workspaceId ?? undefined,
+        isAgent: p.agentUserId ? true : undefined,
+        agentUserId: p.agentUserId ?? undefined,
+        sessionId: p.sessionId ?? undefined,
+        source: eventSource(p.source),
+        // When it was OWED, so the door that logged the fact under this id
+        // (or an earlier attempt) collides on (id, timestamp) and wins.
+        timestamp: row.createdAt,
+      } as Parameters<typeof eventRepository.append>[0]);
+      eventId = row.id;
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        eventId = row.id;
+      } else {
+        // No fan-out before the log row: history and triggers must never
+        // disagree about whether the fact happened. Retried.
+        logger.warn(
+          { err, eventOutboxId: row.id, type: row.type },
+          "owed event log append failed"
+        );
+        return {
+          eventId: null,
+          delivered: row.delivered ?? [],
+          complete: false,
+          error: `log append: ${errorText(err)}`,
+        };
+      }
+    }
+  }
+  const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
+  const delivered = [...(row.delivered ?? []), ...r.delivered];
+  const failures = [...(r.queueDown ? ["queue unavailable"] : []), ...r.failed];
+  return failures.length
+    ? { eventId, delivered, complete: false, error: failures.join(", ") }
+    : { eventId, delivered, complete: true };
+}
+
+async function dispatchOne(id: string): Promise<boolean> {
+  try {
+    const row = await claimOwedEvent(db, id);
+    if (!row) return false;
+    const result = await emitOwedEvent(row);
+    const { parked } = await settleOwedEvent(db, id, result);
+    if (parked) {
+      logger.error(
+        {
+          eventOutboxId: id,
+          type: row.type,
+          attempts: row.attempts,
+          error: result.error,
+        },
+        "owed event PARKED after its last try — counted by reactions.parked_events"
+      );
+    } else if (!result.complete) {
+      logger.warn(
+        { eventOutboxId: id, attempts: row.attempts, error: result.error },
+        "owed event delivery incomplete — left owed for the sweeper"
+      );
+    }
+    return result.complete;
+  } catch (err) {
+    logger.warn({ err, eventOutboxId: id }, "owed event dispatch failed");
+    return false;
+  }
+}
+
+/**
+ * Deliver what a door just owed: call right after its transaction commits.
+ * In owe order; never throws (what fails stays owed and the sweeper retries
+ * it). Returns how many were delivered by this call.
+ */
+export async function dispatchOwed(
+  owed: string | OwedEvent | ReadonlyArray<string | OwedEvent>
+): Promise<number> {
+  const ids = ([] as Array<string | OwedEvent>)
+    .concat(owed as string | OwedEvent | Array<string | OwedEvent>)
+    .map((o) => (typeof o === "string" ? o : o.id));
+  if (ids.length === 0) return 0;
+  let ordered: string[];
+  try {
+    ordered = ids.length > 1 ? await orderOwedEvents(db, ids) : ids;
+  } catch (err) {
+    logger.warn({ err }, "owed events not ordered — left for the sweeper");
+    return 0;
+  }
+  let delivered = 0;
+  for (const id of ordered) {
+    if (await dispatchOne(id)) delivered++;
+  }
+  return delivered;
+}
+
+/** The sweeper: deliver every owed event whose backoff lapsed, then prune. */
+export async function dispatchDueOwedEvents(
+  limit = 100
+): Promise<{ due: number; delivered: number; pruned: number }> {
+  const due = await listDueOwedEvents(db, limit);
+  let delivered = 0;
+  for (const id of due) {
+    if (await dispatchOne(id)) delivered++;
+  }
+  const pruned = await pruneOwedEvents(db);
+  return { due: due.length, delivered, pruned };
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

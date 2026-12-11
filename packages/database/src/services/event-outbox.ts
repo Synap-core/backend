@@ -1,0 +1,213 @@
+/**
+ * The EVENT OUTBOX's storage (0502, durable-events plan 0cd0e3bc, E2): the
+ * third store of the one outbox engine (`outbox/engine.ts`). Storage only —
+ * the door (`oweEvent`, which checks the type against the fact catalog) and
+ * the dispatcher (`dispatchOwed`) live in @synap/events, which this package
+ * cannot reach.
+ *
+ *   owe (the caller's transaction) → claim (a lease, in its subject's turn)
+ *   → settle: complete ⇒ `emitted_at`; incomplete ⇒ backoff, and parked at
+ *   the 12th failed try (`parked_at`, counted by `reactions.parked_events`).
+ *
+ * Order per subject (decision E4): a row is claimed or listed only when no
+ * earlier row (`seq`) of its `subject_key` is still owed and unparked. A
+ * parked row stops holding its subject back.
+ */
+import { and, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type * as schema from "../schema/index.js";
+import {
+  eventOutbox,
+  type EventOutboxRow,
+  type OwedEventPayload,
+} from "../schema/event-outbox.js";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
+import {
+  claimOutboxRow,
+  defineOutboxStore,
+  listDueOutboxRows,
+  settleOutboxRow,
+} from "./outbox/engine.js";
+
+type Db = PostgresJsDatabase<typeof schema>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** A row that fails this many tries is parked (decision E4). */
+export const EVENT_OUTBOX_MAX_ATTEMPTS = 12;
+/** Delivered rows are kept this long (decision E5). */
+export const EVENT_OUTBOX_RETENTION_DAYS = 7;
+
+/**
+ * Its turn: no earlier row of the same subject is still owed. Raw SQL so the
+ * outer row is named by its table, never captured by the inner alias.
+ */
+const IN_SUBJECT_TURN = sql.raw(
+  `NOT EXISTS (SELECT 1 FROM "event_outbox" "earlier" WHERE "earlier"."subject_key" = "event_outbox"."subject_key" AND "earlier"."seq" < "event_outbox"."seq" AND "earlier"."emitted_at" IS NULL AND "earlier"."parked_at" IS NULL)`
+);
+
+/** The event outbox as a store of the one engine. */
+export const EVENT_OUTBOX = defineOutboxStore({
+  name: "event_outbox",
+  table: eventOutbox,
+  id: "id",
+  attempts: "attempts",
+  claimedUntil: "claimedUntil",
+  settledAt: "emittedAt",
+  owedAt: "createdAt",
+  lastError: "lastError",
+  maxAttempts: EVENT_OUTBOX_MAX_ATTEMPTS,
+  parkedAt: "parkedAt",
+  inTurn: IN_SUBJECT_TURN,
+  order: "least-tried-first",
+});
+
+/** One fact to owe, as the door hands it to storage. */
+export interface EventOutboxInsert {
+  id: string;
+  type: string;
+  subjectKey: string;
+  payload: OwedEventPayload;
+  userId: string;
+  workspaceId: string | null;
+  cause: TransitionCause | null;
+  dedupeKey: string | null;
+  createdAt: Date;
+}
+
+/** What owing one fact gave: its id, and whether a producer key already held one. */
+export interface OwedEventRow {
+  id: string;
+  createdAt: Date;
+  /** The dedupe key was already owed: `id` is the first row's, nothing new. */
+  duplicate: boolean;
+}
+
+/**
+ * Owe the facts — call inside the caller's transaction, in the order they
+ * happened (`seq` follows the insert order). A fact whose `dedupeKey` is
+ * already owed is not owed twice: its first row comes back as `duplicate`.
+ */
+export async function insertEventOutbox(
+  tx: Db | Tx,
+  rows: readonly EventOutboxInsert[]
+): Promise<OwedEventRow[]> {
+  const out: OwedEventRow[] = [];
+  // One INSERT per row: `seq` is the owe order, and a dedupe conflict must
+  // name the row it lost to.
+  for (const row of rows) {
+    const insert = tx.insert(eventOutbox).values(row);
+    const returning = { id: eventOutbox.id, createdAt: eventOutbox.createdAt };
+    // No key, nothing to dedupe on: a plain insert (the conflict target is
+    // the partial unique index, named only when a key can meet it).
+    const [inserted] = await (row.dedupeKey === null
+      ? insert.returning(returning)
+      : insert
+          .onConflictDoNothing({
+            target: eventOutbox.dedupeKey,
+            where: isNotNull(eventOutbox.dedupeKey),
+          })
+          .returning(returning));
+    if (inserted) {
+      out.push({ ...inserted, duplicate: false });
+      continue;
+    }
+    // Only a dedupe key can conflict, so it is set here.
+    const [first] = await tx
+      .select({ id: eventOutbox.id, createdAt: eventOutbox.createdAt })
+      .from(eventOutbox)
+      .where(sql`${eventOutbox.dedupeKey} = ${row.dedupeKey}`)
+      .limit(1);
+    if (!first) {
+      throw new Error(
+        `event outbox: ${row.dedupeKey} conflicted but no row holds it`
+      );
+    }
+    out.push({ ...first, duplicate: true });
+  }
+  return out;
+}
+
+/** Take the row for one dispatch, or `null` (done, parked, held, or not its turn). */
+export async function claimOwedEvent(
+  db: Db,
+  id: string
+): Promise<EventOutboxRow | null> {
+  return claimOutboxRow(EVENT_OUTBOX, db, id);
+}
+
+/**
+ * Record a dispatch's outcome. Incomplete: backs off, keeping progress; the
+ * 12th failed try parks the row (`parked: true`).
+ */
+export async function settleOwedEvent(
+  db: Db,
+  id: string,
+  outcome: {
+    eventId: string | null;
+    delivered: string[];
+    complete: boolean;
+    error?: string | null;
+  }
+): Promise<{ parked: boolean }> {
+  return settleOutboxRow(EVENT_OUTBOX, db, id, {
+    complete: outcome.complete,
+    error: outcome.complete ? null : outcome.error,
+    progress: { eventId: outcome.eventId, delivered: outcome.delivered },
+  });
+}
+
+/** Owed rows whose backoff lapsed and whose turn has come, least-tried first. */
+export async function listDueOwedEvents(
+  db: Db,
+  limit = 100
+): Promise<string[]> {
+  return listDueOutboxRows(EVENT_OUTBOX, db, limit);
+}
+
+/** The rows of these ids in owe order (`seq`), for an inline dispatch. */
+export async function orderOwedEvents(
+  db: Db,
+  ids: readonly string[]
+): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: eventOutbox.id })
+    .from(eventOutbox)
+    .where(inArray(eventOutbox.id, [...ids]))
+    .orderBy(eventOutbox.seq);
+  return rows.map((r) => r.id);
+}
+
+/** Drop delivered rows past retention; an owed or parked row is never dropped. */
+export async function pruneOwedEvents(db: Db): Promise<number> {
+  const rows = await db
+    .delete(eventOutbox)
+    .where(
+      and(
+        isNotNull(eventOutbox.emittedAt),
+        lt(
+          eventOutbox.emittedAt,
+          sql`now() - make_interval(days => ${EVENT_OUTBOX_RETENTION_DAYS})`
+        )
+      )
+    )
+    .returning({ id: eventOutbox.id });
+  return rows.length;
+}
+
+/** How many rows are parked, and the oldest one's time (the health metric). */
+export async function countParkedEvents(
+  db: Db
+): Promise<{ parked: number; oldest: Date | null }> {
+  const [row] = await db
+    .select({
+      parked: sql<number>`count(*)::int`,
+      oldest: sql<Date | null>`min(${eventOutbox.parkedAt})`,
+    })
+    .from(eventOutbox)
+    .where(isNotNull(eventOutbox.parkedAt));
+  return {
+    parked: Number(row?.parked ?? 0),
+    oldest: row?.oldest ? new Date(row.oldest) : null,
+  };
+}

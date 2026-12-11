@@ -7146,3 +7146,42 @@ CREATE INDEX IF NOT EXISTS "health_snapshots_key_at_idx"
   ON "health_snapshots" ("metric_key", "at" DESC);
 CREATE INDEX IF NOT EXISTS "health_snapshots_at_idx"
   ON "health_snapshots" ("at");
+
+-- 0502: event_outbox (durable-events plan E2) — one row per fact a door
+-- owes; the door is oweEvent (@synap/events). Mirrors 0502_event_outbox.sql.
+CREATE TABLE IF NOT EXISTS "event_outbox" (
+  "id" uuid PRIMARY KEY,
+  "seq" bigserial NOT NULL,
+  "type" text NOT NULL,
+  "subject_key" text NOT NULL,
+  "payload" jsonb NOT NULL,
+  "user_id" text NOT NULL,
+  "workspace_id" uuid,
+  "cause" jsonb,
+  "dedupe_key" text,
+  "event_id" uuid,
+  "delivered" text[] NOT NULL DEFAULT '{}'::text[],
+  "attempts" integer NOT NULL DEFAULT 0,
+  "last_error" text,
+  "claimed_until" timestamptz,
+  "emitted_at" timestamptz,
+  "parked_at" timestamptz,
+  "created_at" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "event_outbox_dedupe_uq"
+  ON "event_outbox" ("dedupe_key") WHERE "dedupe_key" IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_pending_idx"
+  ON "event_outbox" ("created_at")
+  WHERE "emitted_at" IS NULL AND "parked_at" IS NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_subject_idx"
+  ON "event_outbox" ("subject_key", "seq")
+  WHERE "emitted_at" IS NULL AND "parked_at" IS NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
+  ON "event_outbox" ("emitted_at") WHERE "emitted_at" IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
+  ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
