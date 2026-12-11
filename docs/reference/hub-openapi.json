@@ -53930,35 +53930,7 @@
             "description": "cli_outdated: the CLI is below the minimum this pod takes",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": { "type": "string", "enum": ["cli_outdated"] },
-                    "minimum": { "type": "string" },
-                    "current": { "type": "string" },
-                    "error": { "type": "string" },
-                    "computer": {
-                      "type": ["object", "null"],
-                      "properties": {
-                        "id": { "type": "string" },
-                        "name": { "type": ["string", "null"] },
-                        "autoUpdate": { "type": "boolean" },
-                        "trustedFolders": {
-                          "type": "array",
-                          "items": { "type": "string" }
-                        }
-                      },
-                      "required": ["id", "name", "autoUpdate", "trustedFolders"]
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "minimum",
-                    "current",
-                    "error",
-                    "computer"
-                  ]
-                }
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
               }
             }
           },

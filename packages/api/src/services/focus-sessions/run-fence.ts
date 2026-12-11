@@ -67,10 +67,10 @@ import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import { SynapError, createLogger } from "@synap-core/core";
 import type { RunLauncher } from "@synap-core/types/units";
 import {
-  computerAutoUpdateOf,
-  computerTrustedFoldersOf,
-} from "@synap-core/types/agents";
-import { machineName } from "../machine-roster.js";
+  computerWakeView,
+  machineName,
+  type ComputerWakeView,
+} from "../machine-roster.js";
 
 const logger = createLogger({ module: "run-fence" });
 
@@ -184,29 +184,24 @@ const machineJoin = eq(users.id, sessionRunners.machineUserId);
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
- * as the waker's poll names it (`computer-wakes.ts`): what a CLI refused as
- * outdated reads to update itself. `null` = the agent has no computer.
+ * as the waker's poll names it: THE builder (`computerWakeView`), read from
+ * the computer's user row. What a CLI refused as outdated reads to update
+ * itself. `null` = the agent has no computer.
  */
-export async function computerOfAgent(agentUserId: string | null): Promise<{
-  id: string;
-  name: string | null;
-  autoUpdate: boolean;
-  trustedFolders: string[];
-} | null> {
+export async function computerOfAgent(
+  agentUserId: string | null
+): Promise<ComputerWakeView | null> {
   if (!agentUserId) return null;
   const [machine] = await db
-    .select({ id: users.id, name: users.name, meta: users.agentMetadata })
+    .select({
+      id: users.id,
+      name: users.name,
+      agentMetadata: users.agentMetadata,
+    })
     .from(users)
     .where(drizzleSql`${users.id} = ${runnerMachineSql(agentUserId)}`)
     .limit(1);
-  return machine
-    ? {
-        id: machine.id,
-        name: machine.name ?? null,
-        autoUpdate: computerAutoUpdateOf(machine.meta),
-        trustedFolders: computerTrustedFoldersOf(machine.meta),
-      }
-    : null;
+  return machine ? computerWakeView(machine) : null;
 }
 
 /** One run of a session: every row of one process on one key. */

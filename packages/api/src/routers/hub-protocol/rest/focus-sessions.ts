@@ -218,6 +218,7 @@ import {
 import { restatedAskHints } from "../../../services/focus-sessions/ask-text.js";
 import { ErrorSchema, uuidParam, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
+import { CliOutdatedSchema } from "./_codecs/computer.js";
 import {
   confineWorkspaceOrForbidden,
   errCode,
@@ -1702,20 +1703,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       426: {
         description:
           "cli_outdated: the CLI is below the minimum this pod takes",
-        schema: z.object({
-          code: z.literal("cli_outdated"),
-          minimum: z.string(),
-          current: z.string(),
-          error: z.string(),
-          computer: z
-            .object({
-              id: z.string(),
-              name: z.string().nullable(),
-              autoUpdate: z.boolean(),
-              trustedFolders: z.array(z.string()),
-            })
-            .nullable(),
-        }),
+        schema: CliOutdatedSchema,
       },
       500: { description: "Internal error", schema: ErrorSchema },
     },
