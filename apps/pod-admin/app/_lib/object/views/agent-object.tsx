@@ -1241,7 +1241,7 @@ export function AgentObject({
           <AgentKnowsTab
             agentUserId={row.id}
             mayChangePersonalities={
-              !!viewerId && viewerId === row.createdByUserId
+              !!viewerId
             }
             viewerId={viewerId}
           />

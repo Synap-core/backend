@@ -42,7 +42,7 @@ export function AgentRoleChip({ face }: { face: AgentRoleFace }) {
   if (face.kind === "none") return null;
   const word =
     face.kind === "role"
-      ? heldRoleLabel(tr, face.held, face.role)
+      ? roleName(tr, face.role)
       : tr("role.origin.custom");
   const href =
     face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles");
@@ -70,7 +70,7 @@ export function AgentRoleSummary({ face }: { face: AgentRoleFace }) {
   if (face.kind === "none") return null;
   const name =
     face.kind === "role"
-      ? heldRoleLabel(tr, face.held, face.role)
+      ? roleName(tr, face.role)
       : tr("role.origin.custom");
   const line =
     face.kind === "role"

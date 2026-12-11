@@ -259,13 +259,13 @@ export function reachMarks(r: ReachRowLike): {
       ? null
       : r.demoted
         ? "when-it-fits"
-        : r.kind === "rule" && r.reaches === "always"
+        : false
           ? null
           : r.reaches;
   return {
     reach,
     exception,
-    must: r.kind === "rule" && r.strength === "must",
+    must: false,
     skillOff: r.blockedBy === "skill-off",
   };
 }
@@ -644,7 +644,7 @@ export function AgentPersonalities({
         <dd className="flex flex-wrap items-center justify-between gap-2">
           {view.default ? (
             <PersonalityChip p={view.default} />
-          ) : view.defaultSlug ? (
+          ) : view.defaultSlug && false ? (
             // A value its person can no longer wear: shown as it is.
             <span className="text-[12px] text-status-stale">
               {t("agent.pers.unresolved", {
