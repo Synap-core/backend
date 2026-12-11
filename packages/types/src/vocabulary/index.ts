@@ -4180,6 +4180,32 @@ export function resolveJobsStartedHereLabel(
   });
 }
 
+/** A person's role in a space (`workspace_members.role`, `@synap-core/types/grants` `MEMBER_ROLES`). */
+export type MemberRoleWord = "owner" | "admin" | "editor" | "viewer";
+
+const MEMBER_ROLE_WORDS: readonly MemberRoleWord[] = [
+  "owner",
+  "admin",
+  "editor",
+  "viewer",
+];
+
+/**
+ * A person's role, in ONE word on every screen (Permissions › Roles, People):
+ * Owner · Admin · Editor · Viewer. A role the vocabulary does not know
+ * humanizes rather than leaks.
+ */
+export function resolveMemberRoleLabel(
+  role: MemberRoleWord | (string & {}),
+  locale?: Locale
+): string {
+  if (!(MEMBER_ROLE_WORDS as readonly string[]).includes(role))
+    return humanizeToken(role);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.memberRole.${role as MemberRoleWord}`
+  );
+}
+
 /** The four levels of access a holder has in one area (`@synap-core/types/grants`). */
 export type AccessLevelWord = "none" | "see" | "change" | "full";
 
@@ -4343,7 +4369,9 @@ export function resolveNextRungOutcomeLabel(
  * `MatrixMark`, so a new mark is a BUILD error here until it is named.
  */
 export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
-  auto: "Acts",
+  // One word with the run modes (founder, 10–11 Dec 2026: Asks first · Goes
+  // ahead · Never), so the By work view and the list never disagree.
+  auto: "Goes ahead",
   ask: "Asks first",
   off: "Off",
   mixed: "Mixed",
@@ -4351,22 +4379,26 @@ export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
 
 /**
  * How one tool action runs (`@synap-core/types/governance-rules`
- * `ActionRunMode`): the words of the choice on a tool's page and of "Approve
- * always". Keyed by the mode, so a new mode is a BUILD error until it is named.
+ * `ActionRunMode`): the words of the choice on a tool's page, of "Approve
+ * always" and of every exception. ONE vocabulary (founder, 10–11 Dec 2026):
+ * Asks first · Goes ahead · Never. Keyed by the mode, so a new mode is a
+ * BUILD error until it is named. English; `resolveActionRunModeLabel` takes
+ * a locale (the catalog's `vocabulary.actionRunMode.*`).
  */
 export const ACTION_RUN_MODE_LABELS: Readonly<Record<ActionRunMode, string>> = {
-  auto: "Runs on its own",
+  auto: "Goes ahead",
   ask: "Asks first",
   never: "Never",
 };
 
 /** An action run mode's words; an unknown mode humanizes rather than leaks. */
 export function resolveActionRunModeLabel(
-  mode: ActionRunMode | (string & {})
+  mode: ActionRunMode | (string & {}),
+  locale?: Locale
 ): string {
-  return (
-    (ACTION_RUN_MODE_LABELS as Readonly<Record<string, string>>)[mode] ??
-    humanizeToken(mode)
+  if (!Object.hasOwn(ACTION_RUN_MODE_LABELS, mode)) return humanizeToken(mode);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.actionRunMode.${mode as ActionRunMode}`
   );
 }
 

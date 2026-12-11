@@ -25,25 +25,29 @@
  * a revoke here never fights the setting that wrote it. Receivers:
  * `?agent=`, `?tool=`, `?verdict=`, `?space=`, `?view=`, `?focus=<row id>`.
  *
- * Its two tuning pages sit under it: Daily write limits (`/approvals/limits`)
- * and Calibration (`/approvals/calibration`), doors in the header.
+ * Exceptions (founder, 10–11 Dec 2026): this list and its two tuning pages,
+ * Limits (`/approvals/limits`) and Calibration (`/approvals/calibration`), are
+ * its three tabs (`exceptions-frame.tsx`). The list groups its rows by mode,
+ * Never · Asks first · Goes ahead, each heading drawn once (a row repeats no
+ * mode chip); a row's way back sits in its menu. "Add exception" writes one
+ * row through `governanceRules.create` (every agent or one, a tool,
+ * everywhere or a space, and how), with the proof of presence.
  */
 
 import { Button } from "@heroui/react";
-import { Activity, Gauge } from "lucide-react";
-import Link from "next/link";
+import { Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import {
-  APPROVALS_TITLE,
   humanizePrincipal,
   humanizeScope,
+  type ActionRunMode,
 } from "@synap-core/types/governance-rules";
 import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { navHref } from "../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { useReplaceParams } from "../../../lib/use-replace-params";
 import {
   buildConnectionLabelLookup,
@@ -70,17 +74,21 @@ import {
   toolIndex,
   toolsGrid,
 } from "../../../lib/governance-rules/tool-approvals-model";
-import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-  PageHeader,
-} from "../components/list-page";
+import { FilterChip, ListCard, ListToolbar } from "../components/list-page";
 import { PageFallback, PageShell } from "../components/page-header";
+import { StatusPill } from "../components/status-pill";
 import { SegmentedChoice } from "../components/segmented-choice";
 import { useFocusRow } from "../components/use-focus-row";
 import { en, fr } from "./_lib/copy";
+import { AddExceptionModal, ExceptionReason } from "./_lib/add-exception-modal";
+import {
+  ADD_PARAM,
+  FROM_RULE_PARAM,
+  addFromAddress,
+} from "./_lib/add-exception-model";
 import { ApprovalLine, MODE_ICON, MODE_TONE } from "./_lib/approval-line";
+import { usePersonalAgentIds } from "../../_lib/access/personal-agents";
+import { ExceptionsHeader } from "./_lib/exceptions-frame";
 import { ApprovalsGrid } from "./_lib/matrix/matrix-view";
 import { ToolsGridView } from "./_lib/tools-grid";
 import { useTakeBack } from "./_lib/use-take-back";
@@ -92,6 +100,8 @@ const FIRST_ROWS = 50;
 
 type View = "list" | "grid" | "work";
 const VIEWS: readonly View[] = ["list", "grid", "work"];
+/** The list's groups, the strongest first: Never · Asks first · Goes ahead. */
+const MODE_GROUPS: readonly ActionRunMode[] = ["never", "ask", "auto"];
 
 export default function ApprovalsPage() {
   return (
@@ -103,8 +113,13 @@ export default function ApprovalsPage() {
 
 function ApprovalsInner() {
   const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
+  // Another page may open Add exception at once (`?add=1`), its space
+  // preset and the rule it comes from as its reason (`addFromAddress`).
+  const fromAddress = addFromAddress(params);
+  const [adding, setAdding] = useState(fromAddress.open);
   const asked = params.get("view");
   const view: View = VIEWS.find((v) => v === asked) ?? "list";
   const filters = {
@@ -126,6 +141,19 @@ function ApprovalsInner() {
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
+  // The rule an exception is made from: its words as the reason, a door
+  // back to it. Unknown or unreadable: no reason line, the form still opens.
+  const fromRule = trpc.skills.getRule.useQuery(
+    { id: fromAddress.fromRule ?? "" },
+    { enabled: adding && !!fromAddress.fromRule, retry: false }
+  );
+  // Which agents are a person's own Synap AI (their rows' AI tile).
+  const personal = usePersonalAgentIds();
+  // Add exception's agents (read when it opens).
+  const agents = trpc.agentUsers.list.useQuery(
+    { includeComputers: false },
+    { staleTime: 30_000, enabled: adding }
+  );
   const all: GovernanceRuleRow[] = useMemo(
     () => rules.data?.rules ?? [],
     [rules.data]
@@ -143,7 +171,8 @@ function ApprovalsInner() {
   const namesTools = all.some((r) => r.targetKind === "capability");
   const catalog = trpc.capabilities.catalog.useQuery(CATALOG_INPUT, {
     ...CAPABILITY_READ_OPTIONS,
-    enabled: namesTools,
+    // Add exception picks one of the pod's tools from the same read.
+    enabled: namesTools || adding,
   });
   // A row made from a grant names one of a tool's member tool rows.
   const compositions = trpc.capabilities.compositions.useQuery(undefined, {
@@ -233,7 +262,7 @@ function ApprovalsInner() {
     const mode = approvalMode(v);
     return {
       id: v,
-      label: resolveActionRunModeLabel(mode),
+      label: resolveActionRunModeLabel(mode, locale),
       count: all.filter((r) => r.verdict === v).length,
       icon: MODE_ICON[mode],
       tone: MODE_TONE[mode],
@@ -283,36 +312,7 @@ function ApprovalsInner() {
 
   return (
     <PageShell>
-      <PageHeader
-        title={APPROVALS_TITLE}
-        description={t("description")}
-        // The two settings that tune approvals have their own pages here
-        // (decision b387ca45 D5: they moved from the desktop).
-        actions={
-          <>
-            <Button
-              as={Link}
-              href={navHref("writeLimits")}
-              size="sm"
-              variant="flat"
-              radius="md"
-              startContent={<Gauge className="h-3.5 w-3.5" />}
-            >
-              {t("doors.limits")}
-            </Button>
-            <Button
-              as={Link}
-              href={navHref("calibration")}
-              size="sm"
-              variant="flat"
-              radius="md"
-              startContent={<Activity className="h-3.5 w-3.5" />}
-            >
-              {t("doors.calibration")}
-            </Button>
-          </>
-        }
-      />
+      <ExceptionsHeader tab="approvals" />
 
       <ListToolbar
         filters={
@@ -352,6 +352,17 @@ function ApprovalsInner() {
           </>
         }
         tabs={viewSwitch}
+        primary={
+          <Button
+            size="md"
+            color="primary"
+            radius="md"
+            startContent={<Plus className="h-4 w-4" />}
+            onPress={() => setAdding(true)}
+          >
+            {t("add.open")}
+          </Button>
+        }
       />
 
       {view === "work" ? (
@@ -384,8 +395,9 @@ function ApprovalsInner() {
         </ListCard>
       ) : (
         <ListCard
-          title={t("list.title")}
-          count={rules.isLoading || rules.isError ? null : shown.length}
+          // The page names the list: the card draws no "Every exception".
+          title=""
+          count={null}
           loading={rules.isLoading}
           isError={rules.isError}
           onRetry={() => void rules.refetch()}
@@ -410,21 +422,83 @@ function ApprovalsInner() {
             ) : undefined
           }
         >
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {drawn.map((row) => (
-              <ApprovalLine
-                key={row.id}
-                row={row}
-                title={titleOf(row)}
-                where={whereOf(row)}
-                onTakeBack={() => takeBack.ask(row)}
-              />
-            ))}
+          <div className="-mx-2 flex flex-col gap-4">
+            {MODE_GROUPS.map((mode) => {
+              const rows = drawn.filter(
+                (r) => approvalMode(r.verdict) === mode
+              );
+              // OMIT: a mode with no row draws nothing (absence says zero).
+              if (rows.length === 0) return null;
+              const of = shown.filter(
+                (r) => approvalMode(r.verdict) === mode
+              ).length;
+              return (
+                <section
+                  key={mode}
+                  aria-label={resolveActionRunModeLabel(mode, locale)}
+                  className="flex flex-col"
+                >
+                  <h3 className="flex items-center gap-2 px-2 pb-1">
+                    <StatusPill
+                      kind={MODE_TONE[mode]}
+                      label={resolveActionRunModeLabel(mode, locale)}
+                      icon={MODE_ICON[mode]}
+                    />
+                    <span className="text-[12.5px] tabular-nums text-foreground/50">
+                      {of}
+                    </span>
+                  </h3>
+                  <div className="divide-y divide-foreground/[0.05]">
+                    {rows.map((row) => (
+                      <ApprovalLine
+                        key={row.id}
+                        row={row}
+                        title={titleOf(row)}
+                        where={whereOf(row)}
+                        onTakeBack={() => takeBack.ask(row)}
+                        grouped
+                        ai={!!row.agentUserId && personal.has(row.agentUserId)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         </ListCard>
       )}
 
       {takeBack.modal}
+      {adding ? (
+        <AddExceptionModal
+          agents={agents}
+          tools={{
+            data: (catalog.data ?? []).flatMap((c) =>
+              c.id ? [{ id: c.id, name: c.name }] : []
+            ),
+            isError: catalog.isError,
+            isLoading: catalog.isLoading,
+          }}
+          spaces={spaces.data ?? []}
+          initial={fromAddress.draft}
+          reason={
+            fromRule.data ? (
+              <ExceptionReason
+                words={fromRule.data.rule.name}
+                href={navHref("rules", { focus: fromRule.data.rule.id })}
+              />
+            ) : null
+          }
+          onClose={() => {
+            setAdding(false);
+            // Closing forgets the ask: a reload does not reopen it.
+            replaceParams((p) => {
+              p.delete(ADD_PARAM);
+              p.delete(FROM_RULE_PARAM);
+            });
+          }}
+        />
+      ) : null}
     </PageShell>
   );
 }

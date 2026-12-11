@@ -105,13 +105,12 @@ describe("requestView — the Review page (5A)", () => {
     expect(v.key.href).toContain("k1");
     expect(v.status).toBe("open");
     expect(v.chip.label).toBe(resolveStatusLabel("waiting", "en"));
+    // ONE line for the area: "Agents and tools" is never split in two, and
+    // no permission id is drawn.
     expect(
-      v.lines.map((l) => [l.permission, l.mark.glyph, l.levelWord])
-    ).toEqual([
-      ["agent.read", "◔", areaLevelLabel("see", "en")],
-      ["tool.read", "◔", areaLevelLabel("see", "en")],
-    ]);
-    expect(v.shown).toBe(2);
+      v.lines.map((l) => [l.noun, l.mark.glyph, l.levelWord, l.detail])
+    ).toEqual([["Agents and tools", "◔", areaLevelLabel("see", "en"), null]]);
+    expect(v.shown).toBe(1);
     expect(v.showAll).toBeNull();
     expect(v.why).toEqual([
       `Refused 21 times since ${formatAbsoluteDate(SINCE, NOW, { locale: "en" })}, last ${formatRelative(TWO_H_AGO, NOW, { locale: "en" })}`,
@@ -241,15 +240,28 @@ describe("requestView — the Review page (5A)", () => {
     ).toBe("ended");
   });
 
+  it("names the things asked beside their area only when they say more than it", () => {
+    const v = requestView(
+      t,
+      mac({ lines: requestLines(["entity.note.delete"]) }),
+      "en",
+      NOW
+    );
+    expect(v.lines).toHaveLength(1);
+    expect(v.lines[0]!.noun).toBe("Records");
+    expect(v.lines[0]!.detail).toBe(noun("entity.note.delete"));
+  });
+
   it("the change shows 5 lines, then a 'Show all N' door to every line", () => {
+    // Seven area-and-level lines (one area at three levels is three lines).
     const many = requestLines([
       "entity.k1.read",
-      "entity.k2.read",
-      "entity.k3.read",
-      "entity.k4.read",
-      "entity.k5.read",
-      "entity.k6.read",
-      "entity.k7.read",
+      "entity.k1.update",
+      "entity.k1.delete",
+      "document.read",
+      "document.update",
+      "agent.read",
+      "agent.update",
     ]);
     const v = requestView(t, mac({ lines: many }), "en", NOW);
     // Every line is in the view; the page shows the first 5.

@@ -355,7 +355,7 @@ describe("/agents/[id] — What it can do", () => {
     clippedBy: null,
   });
 
-  it("says what its own allows and which computer holds it, as a door", () => {
+  it("says which computer caps it, as a door, and what its own allows in the tooltip", () => {
     answer();
     h.answers.set("access.forHolder", {
       holder: { kind: "agent", id: h.id, name: "Build worker" },
@@ -394,11 +394,11 @@ describe("/agents/[id] — What it can do", () => {
     const html = renderToStaticMarkup(<AgentPage />);
     h.answers.delete("access.forHolder");
     expect(text(html)).toContain("What it can do");
-    expect(text(html)).toContain("its own allows See · held by");
+    expect(text(html)).toContain("Capped by Build box");
+    expect(html).toContain("Its own allows See");
     expect(html).toContain(`href="/devices/${COMPUTER}"`);
-    expect(text(html)).toContain("Build box’s limit");
-    expect(text(html)).toContain("key: Build worker@Build box");
-    expect(html).toContain(`href="/keys?focus=k-1"`);
+    // Its own key is every row's default source: never a "key: …" chip.
+    expect(text(html)).not.toContain("key: Build worker@Build box");
     expect(text(html)).toContain(
       "Can’t touch: Content, Work, Activity, Schema and Secrets"
     );

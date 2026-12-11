@@ -10,8 +10,14 @@
  * where no row does (`DefaultLimitLine`).
  */
 
-import { Button } from "@heroui/react";
-import { Gauge } from "lucide-react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+} from "@heroui/react";
+import { Gauge, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useCallback } from "react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -29,6 +35,7 @@ import {
   type LimitWho,
 } from "../../../../../lib/governance-ceilings/limits-model";
 import { ResourceRow } from "../../../components/resource-row";
+import { ApprovalWhoMark } from "../../_lib/approval-line";
 import type { StatusKind } from "../../../components/status-pill";
 import { en, fr } from "./copy";
 
@@ -141,7 +148,20 @@ export function LimitLine({
   return (
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
-        Icon={Gauge}
+        // Who it caps leads the row, as on Exceptions' other tabs.
+        leading={
+          <ApprovalWhoMark
+            row={{
+              principalKind:
+                who.kind === "agent"
+                  ? "agent"
+                  : who.kind === "computers"
+                    ? "class"
+                    : "any",
+            }}
+            who={whoText}
+          />
+        }
         primary={limitWords(row, row.limitValue)}
         secondary={
           <>
@@ -165,17 +185,36 @@ export function LimitLine({
         }
         status={status}
         wrap
+        // The way back sits in the row menu, as on Exceptions' Approvals.
         actions={
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            className="min-h-9"
-            aria-label={t("takeBack.aria", { who: whoText })}
-            onPress={onTakeBack}
-          >
-            {t("takeBack.label")}
-          </Button>
+          <Dropdown placement="bottom-end">
+            <DropdownTrigger>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="light"
+                radius="md"
+                aria-label={t("row.menu", { who: whoText })}
+                className="min-h-9 min-w-9"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu
+              aria-label={t("row.menu", { who: whoText })}
+              onAction={(key) => {
+                if (key === "takeBack") onTakeBack();
+              }}
+            >
+              <DropdownItem
+                key="takeBack"
+                color="danger"
+                aria-label={t("takeBack.aria", { who: whoText })}
+              >
+                {t("takeBack.label")}
+              </DropdownItem>
+            </DropdownMenu>
+          </Dropdown>
         }
       />
     </div>

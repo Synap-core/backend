@@ -590,17 +590,17 @@ describe("/devices/[id] — What it can do", () => {
     ...over,
   });
 
-  it("reads each area with its level and the key it comes from, folds the rest, lists its agents", () => {
+  it("reads each area with its level, folds the rest, lists its agents; its own key is never a chip", () => {
     h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
     h.answers.set("access.forHolder", reading());
     const page = text(onTab("settings"));
     h.answers.delete("access.forHolder");
     expect(page).toContain("What it can do");
-    expect(page).toContain("Limited");
     expect(page).toContain("Reads notes, changes people.");
     expect(page).toContain("Records");
-    expect(page).toContain("key: Mac worker");
-    expect(page).toContain("in every space");
+    // Its own key is every row's default source: never a "key: …" chip.
+    expect(page).not.toContain("key: Mac worker");
+    expect(page).toContain("Everywhere");
     expect(page).toContain(
       "Can’t touch: Work, Activity, Schema, Agents and tools and Secrets"
     );
