@@ -11,7 +11,8 @@
  */
 
 import { Radio, RadioGroup, Select, SelectItem, addToast } from "@heroui/react";
-import { useState } from "react";
+import Link from "next/link";
+import { useState, type ReactNode } from "react";
 import { ACTION_RUN_MODES } from "@synap-core/types/governance-rules";
 import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
@@ -44,16 +45,22 @@ export function AddExceptionModal({
   agents,
   tools,
   spaces,
+  initial = EMPTY_EXCEPTION_DRAFT,
+  reason = null,
   onClose,
 }: {
   agents: { data?: readonly Named[]; isError: boolean; isLoading: boolean };
   tools: { data: readonly Named[]; isError: boolean; isLoading: boolean };
   spaces: readonly Named[];
+  /** The draft it opens on (an address may preset the space and the mode). */
+  initial?: ExceptionDraft;
+  /** Why it is added, drawn above the form (the rule it comes from). */
+  reason?: ReactNode;
   onClose: () => void;
 }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
-  const [draft, setDraft] = useState<ExceptionDraft>(EMPTY_EXCEPTION_DRAFT);
+  const [draft, setDraft] = useState<ExceptionDraft>(initial);
   const [error, setError] = useState<string | null>(null);
   const utils = trpc.useUtils();
   const create = useCreateGovernanceRule();
@@ -89,6 +96,7 @@ export function AddExceptionModal({
         if (!create.isPending) onClose();
       }}
     >
+      {reason}
       <RadioGroup
         label={t("add.who")}
         size="sm"
@@ -191,5 +199,30 @@ export function AddExceptionModal({
         ))}
       </RadioGroup>
     </FormModal>
+  );
+}
+
+/**
+ * Why this exception is added: the rule it comes from, in its own words (a
+ * person's content, shown as written), as a door back to it.
+ */
+export function ExceptionReason({
+  words,
+  href,
+}: {
+  words: string;
+  href: string;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <Link
+      href={href}
+      className="flex flex-col gap-0.5 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07]"
+    >
+      <span className="text-[11.5px] text-foreground/60">
+        {t("add.fromRule")}
+      </span>
+      <span className="text-[13px] text-foreground">{words}</span>
+    </Link>
   );
 }
