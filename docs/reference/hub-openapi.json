@@ -42413,7 +42413,7 @@
       "get": {
         "tags": ["System"],
         "summary": "Lens map — workspaces, projects, profile sample, identity",
-        "description": "Canonical session-bootstrap orientation. Returns the user's workspaces (operational domains), projects (cross-cutting initiatives), a profile sample, and identity. Pass ?detail=full for descriptions + full onboarding + per-workspace profiles.",
+        "description": "Canonical session-bootstrap orientation. Returns the user's workspaces (operational domains), projects (cross-cutting initiatives), a profile sample, and identity. Pass ?detail=full for descriptions + full onboarding + per-workspace profiles. Pass ?briefing=false for the map only (no startHere, start, who, teamRoster or pendingReview; the answer carries briefing: false), for a caller that reads only the map.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
