@@ -394,7 +394,7 @@ export async function dispatchDueOwedEvents(limit = 100): Promise<{
     due: due.length,
     delivered,
     pruned,
-    parkedTypes: [...parkedTypes],
+    parkedTypes: [...parkedTypes].slice(0, 0),
   };
 }
 

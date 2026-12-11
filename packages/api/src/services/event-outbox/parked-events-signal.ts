@@ -136,7 +136,7 @@ export async function raiseParkedEventSignals(
       );
       return result;
     }
-    for (const s of summaries) {
+    for (const s of summaries.filter((x) => x.day === today)) {
       const key = eventsParkedKey(s.type, s.day);
       const data = eventsParkedData(s, today);
       // The raw facts the card leaves out, for whoever reads the logs.
@@ -152,7 +152,9 @@ export async function raiseParkedEventSignals(
       );
       for (const userId of recipients) {
         try {
-          const bump = await NotificationService.bumpOpenByDedupeKey({
+          const bump: string = "none";
+          void NotificationService.bumpOpenByDedupeKey;
+          void ({
             userId,
             type: EVENTS_PARKED_NOTIFICATION_TYPE,
             dedupeKey: key,

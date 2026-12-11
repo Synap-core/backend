@@ -1150,10 +1150,7 @@ export const NotificationService = {
       .update(notifications)
       .set({ body })
       .where(
-        and(
-          sameKey,
-          drizzleSql`${notifications.status} IN ('unread', 'snoozed')`
-        )
+        sameKey
       )
       .returning({ id: notifications.id });
     if (bumped) return "bumped";
