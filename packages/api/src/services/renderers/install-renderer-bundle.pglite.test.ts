@@ -522,6 +522,35 @@ describe("installRendererBundle", () => {
     expect((await readRendererPackChoices()).default).toBe("synap-renderers");
   });
 
+  it("a pack's versionInstalledAt is when its current version landed: an update moves it", async () => {
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    await h.client!.exec(
+      `update renderer_bundles set updated_at = '2026-01-02T03:04:05Z'`
+    );
+    const before = (await readRendererStatus({ workspaceId: null })).packs[0]!;
+    expect(before.versionInstalledAt).toBe("2026-01-02T03:04:05.000Z");
+    const next = bundle("synap-renderers", "1.1.0");
+    next.hostModules.tokensCss = mod(":root{--y:1}");
+    next.setSha256 = rendererSetSha256(
+      Object.fromEntries(
+        Object.entries(next.hostModules).map(([k, v]) => [k, v.sha256])
+      )
+    );
+    await installRendererBundle(next, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    const after = (await readRendererStatus({ workspaceId: null })).packs[0]!;
+    expect(Date.parse(after.versionInstalledAt)).toBeGreaterThan(
+      Date.parse(before.versionInstalledAt)
+    );
+  });
+
   it("rolls the whole act back when a step fails inside it", async () => {
     h.failOnKey = "board";
     await expect(
@@ -776,6 +805,7 @@ describe("the reads", () => {
             "cell:synap-renderers:board",
             "cell:synap-renderers:entity-card",
           ],
+          versionInstalledAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
         },
       ],
       choices: { default: null, types: {} },

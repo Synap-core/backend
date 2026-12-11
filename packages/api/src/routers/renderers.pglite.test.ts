@@ -225,6 +225,7 @@ describe("renderers router", () => {
           source: "synap",
           defaults: { "entity-card": "entity-card" },
           cells: ["cell:synap-renderers:entity-card"],
+          versionInstalledAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
         },
       ],
       choices: { default: null, types: {} },

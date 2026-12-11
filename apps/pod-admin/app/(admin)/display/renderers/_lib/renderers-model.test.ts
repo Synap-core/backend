@@ -97,7 +97,11 @@ const view = (over: Partial<RenderersCardInput>) =>
     receipt: null,
     last: null,
     now: NOW,
-    when: { until: (iso) => `until ${iso}`, since: (iso) => `since ${iso}` },
+    when: {
+      until: (iso) => `until ${iso}`,
+      since: (iso) => `since ${iso}`,
+      date: (iso) => `date ${iso}`,
+    },
     ...over,
   });
 
@@ -144,6 +148,47 @@ describe("renderersCardView: the states", () => {
     expect(v.overflow).toEqual(["reinstall", "pause"]);
   });
 
+  // Catches: the line a person reads being the machine version (`h-<hash>`).
+  it("current: the version reads as the day it was installed; the hash is the on-demand detail", () => {
+    const packed = readRenderersStatus({
+      bundle: null,
+      defaults: {},
+      installed: [],
+      packs: [
+        {
+          slug: SYNAP_RENDERERS_SLUG,
+          version: V2,
+          versionInstalledAt: "2026-11-20T09:00:00.000Z",
+          setSha256: "a".repeat(64),
+          source: "synap",
+          defaults: {},
+          cells: [],
+        },
+      ],
+      choices: { default: null, types: {} },
+    })!;
+    const v = view({ status: packed, updates: updates() });
+    expect(v.secondary).toEqual({
+      key: "renderers.version",
+      params: { date: "date 2026-11-20T09:00:00.000Z" },
+    });
+    expect(v.version).toBe(V2);
+    // A pod that did not say when: "Installed", never a made-up day.
+    expect(view({ status: ours(V2), updates: updates() }).secondary).toEqual({
+      key: "renderers.version.undated",
+    });
+    expect(
+      view({ status: packed, last: { kind: "installed" } }).secondary
+    ).toEqual({ key: "renderers.version.justInstalled" });
+    // No line of the card prints the hash itself.
+    for (const key of Object.keys(en) as Array<keyof typeof en>) {
+      if (key.startsWith("renderers.") && key !== "renderers.version.detail") {
+        if (key === "renderers.other") continue; // another set, named by its own slug
+        expect(en[key]).not.toContain("{version}");
+      }
+    }
+  });
+
   // Catches: Reinstall beside Update (it skips the receipt, the soak and Undo).
   it("update available: a mark, Update, Pause in ⋯ and no Reinstall", () => {
     const v = view({
@@ -157,10 +202,16 @@ describe("renderersCardView: the states", () => {
       kind: "stale",
       label: { key: "renderers.state.available" },
     });
+    // When the update was published, never its hash (that is on demand).
     expect(v.secondary).toEqual({
       key: "renderers.update.available",
-      params: { version: V2 },
+      params: { date: "date 2026-11-23T10:00:00.000Z" },
     });
+    expect(v.version).toBe(V2);
+    expect(
+      view({ status: ours(V1), updates: updates({ latestPublishedAt: null }) })
+        .secondary
+    ).toEqual({ key: "renderers.update.available.undated" });
     expect(v.notes).toEqual([
       {
         key: "renderers.update.soak",
@@ -263,7 +314,7 @@ describe("renderersCardView: the states", () => {
     expect(v.notes).toEqual([
       {
         key: "renderers.updated.auto",
-        params: { version: V2, when: "since 2026-11-23T11:00:00.000Z" },
+        params: { when: "since 2026-11-23T11:00:00.000Z" },
       },
     ]);
     const closed = (over: Record<string, unknown>, installed = V2) =>

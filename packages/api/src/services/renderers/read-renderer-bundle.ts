@@ -62,6 +62,11 @@ export interface RendererPackStatus {
   defaults: RendererBundleDefaultsRow;
   /** The type keys of its cells the caller may read (a subset of `installed`). */
   cells: string[];
+  /**
+   * When its current version was installed (ISO): what a person reads instead
+   * of the version's hash ("Installed 11 Dec").
+   */
+  versionInstalledAt: string;
 }
 
 export interface RendererStatus {
@@ -165,6 +170,7 @@ export async function readRendererStatus(input: {
       reactVersion: p.reactVersion,
       source: p.source,
       defaults: p.defaults,
+      versionInstalledAt: p.versionInstalledAt.toISOString(),
       cells: rows
         .filter((r) => r.typeKey.startsWith(`cell:${p.slug}:`))
         .map((r) => r.typeKey),

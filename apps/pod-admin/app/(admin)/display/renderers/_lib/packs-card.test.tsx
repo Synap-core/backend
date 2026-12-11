@@ -2,7 +2,10 @@
  * The Packs card, rendered (react-dom/server) in the states it answers:
  * loading (a skeleton), a failed read (error + Retry), ready (each pack, the
  * Default mark, who draws what with "Default pack (…)"), Save filled only
- * while a choice waits, and a refused act as an ErrorNote.
+ * while a choice waits, and a refused act as an ErrorNote. Words a person
+ * reads: a pack's version is the day it was installed (the hash only on
+ * demand), a view type is named ("Table views", never `views.table`), and a
+ * group of one Select has no heading repeating that Select's label.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -28,7 +31,8 @@ const VIEW: PacksView = {
     {
       slug: "synap-renderers",
       synap: true,
-      version: "h-1",
+      version: "h-5f3a9c",
+      versionInstalledAt: "2025-03-05T10:00:00.000Z",
       isDefault: true,
       menu: ["remove"],
     },
@@ -36,6 +40,7 @@ const VIEW: PacksView = {
       slug: "acme-pack",
       synap: false,
       version: "2.0.0",
+      versionInstalledAt: null,
       isDefault: false,
       menu: ["make-default", "remove"],
     },
@@ -82,7 +87,51 @@ describe("PacksBody", () => {
     expect(out).toContain("acme-pack");
     expect(out).toContain(en["packs.default"]);
     expect(out).toContain(en["packs.who.title"]);
-    expect(out).toContain("Version 2.0.0");
+  });
+
+  it("a pack's version reads as the day it was installed, never as its hash", () => {
+    const out = render(ready());
+    expect(out).toMatch(/Installed 5 Mar( 2025)?</);
+    // A pack whose row does not say when: "Installed", never a made-up day.
+    expect(out).toMatch(/>Installed</);
+    // The machine version is on demand (a tooltip), not on the card at rest.
+    expect(out).not.toContain("h-5f3a9c");
+    expect(out).not.toContain("Version 2.0.0");
+  });
+
+  it("a view type is named through the vocabulary, never as its raw token", () => {
+    const out = render(ready());
+    expect(out).toContain("Table views");
+    expect(out).not.toMatch(/>table views</);
+    expect(out).not.toContain("views.table");
+  });
+
+  it("a group of one Select has no heading repeating its label; a group of several keeps it", () => {
+    const one = render(ready());
+    expect(one).not.toMatch(/>Views</);
+    const several = render(
+      ready({
+        view: {
+          ...VIEW,
+          groups: [
+            {
+              group: "views",
+              rows: [
+                {
+                  type: "views.table",
+                  chosen: "acme-pack",
+                  options: ["acme-pack"],
+                },
+                { type: "views.map", chosen: null, options: ["acme-pack"] },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(several).toMatch(/>Views</);
+    expect(several).toContain("Table views");
+    expect(several).toContain("Map views");
   });
 
   it("at rest Save is not filled; a waiting choice fills it", () => {

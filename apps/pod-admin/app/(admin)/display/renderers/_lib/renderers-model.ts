@@ -33,9 +33,15 @@ export const SYNAP_RENDERERS_SLUG = "synap-renderers";
 /** Synap's own pack among the pod's packs, or null when it is not installed. */
 export function synapPackOf(
   status: Pick<RenderersStatus, "packs">
-): { slug: string; version: string } | null {
+): { slug: string; version: string; versionInstalledAt: string | null } | null {
   const pack = status.packs.find((p) => p.slug === SYNAP_RENDERERS_SLUG);
-  return pack ? { slug: pack.slug, version: pack.version } : null;
+  return pack
+    ? {
+        slug: pack.slug,
+        version: pack.version,
+        versionInstalledAt: pack.versionInstalledAt ?? null,
+      }
+    : null;
 }
 
 /** Why an install of Synap's renderers did not go through. */
@@ -196,8 +202,13 @@ export type RenderersOverflow = "reinstall" | "pause" | "resume";
 export interface RenderersCardView {
   /** Absent on a healthy row. */
   mark: { kind: "unknown" | "stale"; label: RenderersLine } | null;
-  /** Short: it is cut to one line on a phone. */
+  /** Short: it is cut to one line on a phone. A date, never a hash. */
   secondary: RenderersLine;
+  /**
+   * The machine version the line speaks of (`h-<hash>`), shown only on
+   * demand (a tooltip on the line); null when the line names none.
+   */
+  version: string | null;
   /** Quiet lines under the row: why it waits, what was done. */
   notes: RenderersLine[];
   /** A door after the notes: Pod updates' Auto-update card. */
@@ -229,8 +240,15 @@ export interface RenderersCardInput {
   receipt: PackageUpdateReceipt | null;
   last: RenderersLast;
   now: number;
-  /** How a date reads: until a future instant, since a past one. */
-  when: { until: (iso: string) => string; since: (iso: string) => string };
+  /**
+   * How a date reads: until a future instant, since a past one, and a day
+   * ("11 Dec", `formatAbsoluteDate`).
+   */
+  when: {
+    until: (iso: string) => string;
+    since: (iso: string) => string;
+    date: (iso: string) => string;
+  };
 }
 
 const line = (
@@ -367,6 +385,7 @@ export function renderersCardView(
         label: line("renderers.state.none"),
       },
       secondary: line("renderers.none"),
+      version: null,
       notes: [],
       door: null,
       // A request already filed: its door, never a second Install.
@@ -387,6 +406,7 @@ export function renderersCardView(
         slug: bundle.slug,
         version: bundle.version,
       }),
+      version: null,
       notes: [line("renderers.other.why")],
       door: null,
       primary: null,
@@ -421,7 +441,13 @@ export function renderersCardView(
         : paused
           ? { kind: "unknown", label: line("renderers.state.paused") }
           : { kind: "stale", label: line("renderers.state.available") },
-      secondary: line("renderers.update.available", { version: available }),
+      // A person reads when the update was published; the hash is on demand.
+      secondary: ours?.latestPublishedAt
+        ? line("renderers.update.available", {
+            date: input.when.date(ours.latestPublishedAt),
+          })
+        : line("renderers.update.available.undated"),
+      version: available,
       notes,
       door: wait === "auto_off" ? "auto-update" : null,
       primary: proposalId
@@ -453,21 +479,24 @@ export function renderersCardView(
         undoable.source === "automatic"
           ? "renderers.updated.auto"
           : "renderers.updated.person",
-        { version: installed, when: input.when.since(undoable.appliedAt) }
+        { when: input.when.since(undoable.appliedAt) }
       )
     );
   }
-  const version = line(
+  // The version reads as the day it was installed; the hash is on demand.
+  const installedAt = synapPackOf(status)?.versionInstalledAt ?? null;
+  const version =
     last?.kind === "installed"
-      ? "renderers.version.justInstalled"
-      : "renderers.version",
-    { version: installed }
-  );
+      ? line("renderers.version.justInstalled")
+      : installedAt
+        ? line("renderers.version", { date: input.when.date(installedAt) })
+        : line("renderers.version.undated");
   return {
     mark: paused
       ? { kind: "unknown", label: line("renderers.state.paused") }
       : null,
     secondary: version,
+    version: installed || null,
     notes,
     door: null,
     primary: proposalId
@@ -556,7 +585,7 @@ export function renderersAttention(input: {
     items.push({
       key: "renderers.held",
       tone: "stale",
-      line: line("attention.held", { version: hold.version }),
+      line: line("attention.held"),
       mark: line("attention.held.mark"),
     });
   }

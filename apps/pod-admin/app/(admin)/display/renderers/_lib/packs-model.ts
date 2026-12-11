@@ -4,7 +4,8 @@
  * and `choices`). The card draws it; the one write is `renderers.setChoices`
  * (a patch) and the one removal `renderers.removePack`, both a person's act.
  *
- *   packs   each installed pack, oldest install first: its name, version,
+ *   packs   each installed pack, oldest install first: its name, when its
+ *           version was installed (the version itself on demand),
  *           whether it is the default pack, and what its ⋯ menu offers
  *           (Make default when it is not; Remove when another pack stays)
  *   rows    each content type a pack OTHER than the default declares
@@ -33,7 +34,10 @@ export interface PackRowView {
   slug: string;
   /** Synap's own pack has a name; any other is named by its slug. */
   synap: boolean;
+  /** The machine version: shown only on demand (a tooltip), never as the line. */
   version: string;
+  /** When its current version was installed (ISO): the line a person reads. */
+  versionInstalledAt: string | null;
   isDefault: boolean;
   /** ⋯ menu: what it offers, in order. */
   menu: Array<"make-default" | "remove">;
@@ -88,6 +92,7 @@ export function packsView(
     slug: p.slug,
     synap: p.slug === SYNAP_RENDERERS_SLUG,
     version: p.version,
+    versionInstalledAt: p.versionInstalledAt ?? null,
     isDefault: p.slug === defaultSlug,
     menu: [
       ...(p.slug !== defaultSlug ? (["make-default"] as const) : []),
