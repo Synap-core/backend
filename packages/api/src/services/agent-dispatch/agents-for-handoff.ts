@@ -417,8 +417,14 @@ export async function readAgentWakes(
   const ids = [...new Set(agentIds)].filter(Boolean);
   if (ids.length === 0) return new Map();
   const now = opts.now ?? new Date();
-  const v = await readVisibleAgents(userId, ids);
-  const f = await readWakeFacts(userId, v, loadInstalledAgentTemplates(), now);
+  // The templates do not depend on who is visible: read them alongside.
+  const installedRead = loadInstalledAgentTemplates();
+  const [v] = await Promise.all([
+    readVisibleAgents(userId, ids),
+    installedRead,
+  ]);
+  if (v.agentRows.length === 0) return new Map();
+  const f = await readWakeFacts(userId, v, installedRead, now);
   return new Map(
     v.agentRows.map((r) => [r.id, deriveAgentRow(r, v, f, now)] as const)
   );
