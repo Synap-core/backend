@@ -164,7 +164,7 @@
  *      and `set-space-icon` (`workspaces.setIdentityIcon`) join
  *      `answer-ask`, each sent as `act { action, subjectId, input: { icon },
  *      fingerprint }` by the icon picker cell (founder, 10 Dec 2026). A
- *      bundle built for 29 sends them; a pod on 28 would deny them, so it
+ *      bundle built for 30 sends them; a pod on 29 would deny them, so it
  *      holds the bundle.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 30;
