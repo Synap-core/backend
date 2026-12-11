@@ -47,6 +47,7 @@ import {
   sessionRunners,
   links,
   tools,
+  waits,
 } from "@synap/database/schema";
 import { db, setSessionStatus } from "@synap/database";
 import { handleFocusSessionReaper } from "../focus-session-reaper.js";
@@ -157,6 +158,8 @@ beforeAll(async () => {
     events,
     // Each stale stamp owes the session's transition (status-flow W2).
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     // A step that waits keeps its run and session (0422): both reapers read it.
     sessionStageRuns,
     sessionRunners,
