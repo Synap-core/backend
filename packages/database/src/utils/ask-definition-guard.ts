@@ -39,8 +39,18 @@ const ASK_DEFINITION_FIX: Record<AskRefusalDoor, string> = {
   document:
     'Write the document with synap_create_document (no `attachTo`) in your own session: that door files the question and stores its reference. Then attach it where it belongs with synap_attach_surface. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
   body: 'If this entity has no body yet, write it as a document with synap_create_document({entityId}) in your own session; if it already has one, change that body with synap_update_document in your own session. Both doors file the question and store its reference. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
-  step: "An automation step cannot send a question: it has no session to send it from. Write the body without the `:::synap-ask` block. Then add the question to that body with synap_update_document from a session of the person the automation runs for (that door sends it), or ask that person directly with synap_ask_person.",
+  step: "Remove the question from this step's body, and ask the person from a session instead.",
 };
+
+/**
+ * The PERSON's sentence when a request they already approved was refused
+ * while it was being applied (the materializer, after the approval): nothing
+ * was written, and what moves it on. No tool names; the agent's own advice
+ * (the refusal it threw) rides in the agent-only failure detail.
+ */
+export function unfiledAskAfterApprovalSentence(): string {
+  return "This was approved, but nothing was written: it holds a question that was never sent, and a question can only be sent from a session. Ask whoever wrote it to send the question first, or to write it again without it.";
+}
 
 /**
  * The refusal text. `write`: an agent's write at a door that does not file
@@ -53,9 +63,9 @@ export function unfiledAskDefinitionMessage(
 ): string {
   const fix = ASK_DEFINITION_FIX[door];
   // A step's refusal is read on the run by the person it runs for, not by
-  // the agent that wrote it: plain words, no props-block vocabulary.
+  // the agent that wrote it: plain words, no block syntax, no tool names.
   if (door === "step") {
-    return `This step's body holds a question (a \`:::synap-ask\` block) that was never sent: it would be stored as a question nobody can answer. Nothing was written. ${fix}`;
+    return `This step's body holds a question that was never sent: it would be stored as a question nobody can answer. Nothing was written. ${fix}`;
   }
   return at === "write"
     ? `This write holds a question definition (\`:::synap-ask\` with an \`ask\` props block), and this door does not file questions: it would be stored as a block nobody can answer. Nothing was written. ${fix}`

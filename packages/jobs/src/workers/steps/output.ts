@@ -25,7 +25,7 @@ import {
   EntityBodyService,
   isUnfiledAskDefinitionError,
   UnfiledAskDefinitionError,
-  unfiledAskDefinitionRefusal,
+  unfiledAskDefinitionMessage,
   materializeEntity,
   eventRepository,
   insertChannelMessage,
@@ -395,12 +395,7 @@ export async function executeOutputStep(
             // the automation does not have.
             if (isUnfiledAskDefinitionError(err)) {
               throw new UnfiledAskDefinitionError(
-                unfiledAskDefinitionRefusal(
-                  [bodyText],
-                  authorAgentUserId,
-                  "write",
-                  "step"
-                ) ?? err.message
+                unfiledAskDefinitionMessage("write", "step")
               );
             }
             throw err;

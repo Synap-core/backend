@@ -273,11 +273,11 @@ describe("entity_create — optional long-form body", () => {
 
   // An agent's body holding an unfiled question definition is refused by the
   // body door (`ask-definition-guard.ts`). The step re-says it in its OWN
-  // words (what an automation can do: the body without the block, then
-  // synap_update_document from a session of the person it runs for, or
-  // synap_ask_person), fails RED (never the calm policy block: no policy
-  // decided it) and ONCE (`decideStepRetry`); no entity is created (rules out
-  // "the agent's session advice", "blocked_by_policy", "retried into the
+  // words (what the automation's author can do: remove the question from the
+  // step's body, ask the person from a session; no tool names), fails RED
+  // (never the calm policy block: no policy decided it) and ONCE
+  // (`decideStepRetry`); no entity is created (rules out "the body door's
+  // sentence passed through", "blocked_by_policy", "retried into the
   // dead-letter queue" and "the entity written bodyless").
   it("(g) an unfiled question refusal fails the step ONCE, as a failure in the step's own words, no entity", async () => {
     const { UnfiledAskDefinitionError, unfiledAskDefinitionMessage } =
@@ -311,8 +311,9 @@ describe("entity_create — optional long-form body", () => {
     expect((err as Error).message).toBe(
       unfiledAskDefinitionMessage("write", "step")
     );
-    expect((err as Error).message).toMatch(/synap_update_document/);
-    expect((err as Error).message).not.toMatch(/your own session/);
+    expect((err as Error).message).not.toMatch(
+      /the body door's sentence|synap_|your own session/
+    );
     expect(decideStepRetry(err, 0, 3)).toEqual({
       retry: false,
       reason: "non-retryable",

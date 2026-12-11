@@ -41,6 +41,7 @@ import type { EventRepository } from "../repositories/event-repository.js";
 import {
   assertNoUnfiledAskDefinition,
   holdsAskDefinition,
+  unfiledAskAfterApprovalSentence,
   unfiledAskDefinitionMessage,
   unfiledAskDefinitionRefusal,
   UnfiledAskDefinitionError,
@@ -156,15 +157,25 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
 });
 
 describe("a step's refusal", () => {
-  it("says what an automation can do, in plain words, without the agent's session advice", () => {
+  it("says what an automation's author can do, in plain words: no tool names, no block syntax, no agent session advice", () => {
     const step = unfiledAskDefinitionMessage("write", "step");
-    expect(step).toMatch(/Write the body without the `:::synap-ask` block/);
-    expect(step).toMatch(/synap_update_document/);
-    expect(step).toMatch(/synap_ask_person/);
-    expect(step).not.toMatch(/your own session|props block|definition/);
+    expect(step).toMatch(/Remove the question from this step's body/);
+    expect(step).toMatch(/ask the person from a session instead/);
+    expect(step).not.toMatch(
+      /synap_|:::synap-ask|your own session|props block|definition/
+    );
     expect(
       unfiledAskDefinitionRefusal([DEFINITION], "agent-1", "write", "step")
     ).toBe(step);
+  });
+});
+
+describe("the sentence for a request already approved", () => {
+  it("tells the person nothing was written and what moves it on, with no tool names and no 'reject it'", () => {
+    const words = unfiledAskAfterApprovalSentence();
+    expect(words).toMatch(/approved, but nothing was written/);
+    expect(words).toMatch(/Ask whoever wrote it/);
+    expect(words).not.toMatch(/synap_|:::synap-ask|Reject it|props block/);
   });
 });
 

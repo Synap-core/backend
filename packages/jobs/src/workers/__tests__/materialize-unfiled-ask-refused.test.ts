@@ -6,9 +6,13 @@
  * the materializer refuses it ONCE: no throw (a throw makes pg-boss retry it
  * into the dead-letter queue), no entity row, nothing announced as written.
  *
- * And the person is told: the approved proposal is recorded FAILED through
- * the one status door, with the refusal's sentence and a `validation` class
- * (the existing failure record Needs you reads), its payload kept.
+ * And the person is told: the refusal goes to the shared applied-approval
+ * failure recorder (the IoC slot api fills at boot with
+ * `recordAppliedApprovalFailure`: fault, `approval_failed`, hand-back,
+ * notice; its own PGlite test drives that half), with the PERSON's sentence
+ * (approved, nothing written; no "reject it", no tool names) and a
+ * `validation` class, ONCE. Rows rule out: the agent's approval advice as the
+ * person's words, no recording at all, a second recording.
  *
  * The playbook step path (`steps/output.ts`, which re-says the same refusal
  * in the step's own words and fails once) is `entity-create-body.test.ts`
@@ -18,14 +22,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   EntityRepository,
   EventRepository,
-  unfiledAskDefinitionMessage,
+  isUnfiledAskDefinitionError,
+  unfiledAskAfterApprovalSentence,
 } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
 import { handleMaterialize } from "../materializer.js";
+import {
+  registerAppliedApprovalFailureRecorder,
+  type AppliedApprovalFailureInput,
+} from "../../utils/applied-approval-failure.js";
 
-const { transitionProposal } = vi.hoisted(() => ({
-  transitionProposal: vi.fn(async () => undefined),
-}));
+const recorded = vi.fn(async (_input: AppliedApprovalFailureInput) => true);
+registerAppliedApprovalFailureRecorder(recorded);
 
 const append = vi
   .spyOn(EventRepository.prototype, "append")
@@ -39,7 +46,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     getDb: async () => ({}),
-    transitionProposal,
     db: {
       ...(actual.db as object),
       query: {
@@ -90,7 +96,7 @@ const job = {
 beforeEach(() => {
   append.mockClear();
   create.mockClear();
-  transitionProposal.mockClear();
+  recorded.mockClear();
 });
 
 describe("handleMaterialize: an agent's body holding an unfiled question", () => {
@@ -100,29 +106,15 @@ describe("handleMaterialize: an agent's body holding an unfiled question", () =>
     expect(append).not.toHaveBeenCalled();
   });
 
-  it("records the approved proposal as FAILED, with the sentence and a validation class, payload kept", async () => {
+  it("hands the refusal to the shared failure recorder ONCE, with the person's sentence and a validation class", async () => {
     await handleMaterialize(job);
-    expect(transitionProposal).toHaveBeenCalledTimes(1);
-    const [, move] = transitionProposal.mock.calls[0] as unknown as [
-      unknown,
-      {
-        to: string;
-        from: string[];
-        set: { rejectionReason: string; data: Record<string, unknown> };
-      },
-    ];
-    expect(move.to).toBe(ProposalStatus.APPROVAL_FAILED);
-    expect(move.from).toEqual([
-      ProposalStatus.APPROVED,
-      ProposalStatus.AUTO_APPROVED,
-    ]);
-    expect(move.set.rejectionReason).toBe(
-      unfiledAskDefinitionMessage("approval", "body")
-    );
-    expect(move.set.data).toEqual({
-      profileSlug: "note",
-      title: "Plan",
-      failure: { errorClass: "validation" },
-    });
+    expect(recorded).toHaveBeenCalledTimes(1);
+    const input = recorded.mock.calls[0]![0];
+    expect(input.proposalId).toBe("p1");
+    expect(input.errorClass).toBe("validation");
+    expect(isUnfiledAskDefinitionError(input.err)).toBe(true);
+    expect(input.sentence).toBe(unfiledAskAfterApprovalSentence());
+    // Said to the person who approved it: never the agent's advice.
+    expect(input.sentence).not.toMatch(/Reject it|synap_|props block/);
   });
 });
