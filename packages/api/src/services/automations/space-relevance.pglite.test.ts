@@ -64,6 +64,7 @@ import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
 import type { Context } from "../../types/context.js";
 import type { automationsListAnswer } from "@synap-core/types/cell-bridge";
 import { runWithGrant, type KeyGrant } from "@synap/database";
+import { SPACE_AUTOMATION_SCAN_CAP } from "./space-relevance.js";
 
 type ListAnswer = ReturnType<typeof automationsListAnswer>;
 
@@ -308,6 +309,41 @@ describe("automations.list in a space: what the space USES", () => {
     expect(names(answer)).toEqual(
       SHOWN.filter((n) => n !== "watches ticket (flow trigger)")
     );
+    // The key withholds the playbooks: the pod-level rule that watches a
+    // playbook's kind is NOT counted as hidden (cannot tell), so no count.
+    expect(answer.hiddenPodLevel).toBeUndefined();
+  });
+
+  it("an artifact word a playbook declares (document) is never a declared kind", async () => {
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, scope, expected_outputs, stages) values ($1,$2,$3,'Writes docs','g','active','session',$4::jsonb,'[]'::jsonb)`,
+      [
+        randomUUID(),
+        BORDEAUX,
+        ALICE,
+        JSON.stringify([{ key: "d", kind: "document" }]),
+      ]
+    );
+    await automation("watches document", {
+      trigger: {
+        eventPattern: "entities.created",
+        filters: { profileSlug: "document" },
+      },
+    });
+    const answer = await mapRead();
+    expect(names(answer)).toEqual(SHOWN);
     expect(answer.hiddenPodLevel).toBe(HIDDEN.length + 1);
+  });
+
+  it("says when the scan cap truncated the read", async () => {
+    expect((await mapRead()).truncated).toBeUndefined();
+    await q(
+      `insert into automations (id, created_by, workspace_id, name, trigger_type, trigger_config, flow_definition, status, updated_at)
+       select gen_random_uuid(), $1, $2, 'filler ' || g, 'manual', '{}'::jsonb, '{"nodes":[],"edges":[]}'::jsonb, 'active', now() - interval '1 day'
+       from generate_series(1, ${SPACE_AUTOMATION_SCAN_CAP}) g`,
+      [ALICE, BORDEAUX]
+    );
+    const answer = await mapRead();
+    expect(answer.truncated).toBe(true);
   });
 });
