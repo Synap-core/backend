@@ -78,6 +78,11 @@ ENV HOSTNAME=0.0.0.0
 COPY --from=builder --chown=nodejs:nodejs /app/apps/pod-admin/.next/standalone ./
 # Static assets (the standalone server expects these in .next/static)
 COPY --from=builder --chown=nodejs:nodejs /app/apps/pod-admin/.next/static ./apps/pod-admin/.next/static
+# The render smoke rides in the image, so the image stays the one artifact:
+# `synap update` runs it in a throwaway container of the release's console
+# BEFORE installing it (`node scripts/ci/pod-admin-smoke.mjs --server
+# apps/pod-admin/server.js`; incident 10 Dec 2026, H2). Node built-ins only.
+COPY --chown=nodejs:nodejs scripts/ci/pod-admin-smoke.mjs ./scripts/ci/pod-admin-smoke.mjs
 
 EXPOSE 3000
 ENTRYPOINT ["dumb-init", "--"]

@@ -4669,6 +4669,8 @@ _synap_kill_descendants() { # <pid>
 _ue_cancelled() {
     trap - INT TERM HUP
     _synap_kill_descendants "$$"
+    # a stopped docker client leaves its container running: the smoke's is throwaway
+    [ "${UE_PHASE:-}" = smoke ] && { command docker rm -f "$_UE_SMOKE_NAME" >/dev/null 2>&1 || true; }
     _ue_err "update stopped during '${UE_PHASE:-start}' — nothing was changed; the pod keeps serving ${UE_FROM:-its current release}."
     _ue_record aborted "${UE_FROM:-}" "${UE_TO:-local}" "stopped by an operator (${UE_PHASE:-start})" false
     exit 143
@@ -5423,6 +5425,74 @@ _ue_edge_verify() {
     return 1
 }
 
+# ── the console render smoke (incident 10 Dec 2026, pod document 075e5210 H2) ─
+# On 10 Dec 2026 a pod admin image whose every signed-in page answered 500 stayed
+# live for hours: nothing looked at the console after an update. Founder, 11 Dec
+# 2026: check it, refuse a broken one, and say so. The release's console image
+# renders its pages against a stub pod BEFORE anything on the pod changes (step
+# 3b, after the pull), in a throwaway container of that image: its own network
+# namespace, so the running console, its port and the pod's data are never
+# touched, and a failed smoke leaves nothing to roll back. The image ships the
+# smoke (apps/pod-admin/Dockerfile); CI's image job runs this same command
+# (docker-publish.yml, pinned by scripts/ci/pod-admin-smoke.tripwire.test.ts).
+# The smoke's exit code is the verdict: 0 passed; 3 it RAN and a page failed
+# (the console is broken); anything else (2, node's 1, docker's 125-127, the
+# timeout's 124) = it did not run, which is never read as "broken".
+# --no-smoke / SYNAP_UPDATE_CONSOLE_SMOKE=0 skips it (with a warning).
+_UE_SMOKE_CMD=(node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/server.js)
+_UE_SMOKE_NAME=synap-console-smoke
+UE_SMOKE_WHY=""
+
+# <manifest> → 0 passed (or nothing to check) · 1 a page failed · 2 did not run.
+# UE_SMOKE_WHY = one line; the whole output in state/update/console-smoke.log.
+_ue_console_smoke() {
+    local m="$1" img prev rc=0 log=state/update/console-smoke.log t="${SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC:-420}"
+    UE_SMOKE_WHY=""
+    if [ "${SYNAP_UPDATE_CONSOLE_SMOKE:-1}" = 0 ]; then
+        _ue_warn "console render smoke OFF (--no-smoke / SYNAP_UPDATE_CONSOLE_SMOKE=0): release ${UE_TO}'s console goes live unchecked"
+        return 0
+    fi
+    img="$(jq -r '.images.SYNAP_IMAGE_POD_ADMIN // empty' "$m" 2>/dev/null)"
+    if [ -z "$img" ]; then UE_SMOKE_WHY="the release manifest names no console image (SYNAP_IMAGE_POD_ADMIN)"; return 2; fi
+    prev="$(jq -r '.images.SYNAP_IMAGE_POD_ADMIN // empty' state/current-release.json 2>/dev/null || true)"
+    if [ "$img" = "$prev" ]; then
+        _ue_log "console image unchanged (${img}): it already serves this pod, no render smoke"
+        return 0
+    fi
+    _ue_log "Console render smoke: ${img} renders its pages against a stub pod, in a throwaway container (the running console is not touched)..."
+    command docker rm -f "$_UE_SMOKE_NAME" >/dev/null 2>&1 || true   # a leftover of a stopped run
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$t" docker run --rm --name "$_UE_SMOKE_NAME" "$img" "${_UE_SMOKE_CMD[@]}" > "$log" 2>&1 </dev/null || rc=$?
+    else
+        command docker run --rm --name "$_UE_SMOKE_NAME" "$img" "${_UE_SMOKE_CMD[@]}" > "$log" 2>&1 </dev/null || rc=$?
+    fi
+    command docker rm -f "$_UE_SMOKE_NAME" >/dev/null 2>&1 || true
+    case "$rc" in
+        0)
+            _ue_ok "console render smoke passed ($(grep -m1 '^All ' "$log" 2>/dev/null || echo "every page as expected"))"
+            return 0 ;;
+        3)
+            UE_SMOKE_WHY="$(grep -m1 '^✗ ' "$log" 2>/dev/null | cut -c1-300)"
+            UE_SMOKE_WHY="${UE_SMOKE_WHY:-a page failed}"
+            return 1 ;;
+        124) UE_SMOKE_WHY="no verdict within ${t} s (SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC)" ;;
+        *)   # the line that says why (the smoke's own, node's or docker's), else the last one
+             UE_SMOKE_WHY="$(grep -m1 -iE 'error|exited|did not|does not|could not|cannot|usage' "$log" 2>/dev/null || grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -1)"
+             UE_SMOKE_WHY="exit ${rc}: $(printf '%s' "$UE_SMOKE_WHY" | cut -c1-300)" ;;
+    esac
+    return 2
+}
+
+# The console that serves the pod right now: "<image> (<health>)", for the report.
+_ue_console_running() {
+    local cid img st
+    cid="$(docker compose ps -q pod-admin 2>/dev/null | head -1)"
+    [ -n "$cid" ] || { echo "no running console container"; return 0; }
+    img="$(command docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
+    st="$(command docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || true)"
+    echo "${img:-?} (${st:-state unknown})"
+}
+
 # ── the engine ────────────────────────────────────────────────────────────────
 UE_FROM=""; UE_TO=""; UE_BACKUP=""; UE_LEVEL_BEFORE=""; UE_EDGE=""; UE_PROFILE_ARGS=(); UE_SERVICES=()
 
@@ -5637,6 +5707,27 @@ synap_update_engine() {
     if ! _ue_pull_images "$m"; then
         _ue_err "image pull failed — nothing was changed; the pod keeps serving ${UE_FROM:-its current release}."
         _ue_record aborted "$UE_FROM" "$UE_TO" "image pull failed" false
+        exit 1
+    fi
+
+    # 3b. the release's console renders (H2) — before anything changes, so a
+    #     broken console is refused with nothing to roll back, and a smoke that
+    #     could not run refuses the update too, as unknown, never as broken.
+    _ue_phase smoke 1
+    local smoke_rc=0
+    _ue_console_smoke "$m" || smoke_rc=$?
+    if [ "$smoke_rc" != 0 ]; then
+        if [ "$smoke_rc" = 1 ]; then
+            _ue_err "release ${UE_TO}'s console FAILED its render smoke — not installing it:"
+            # the smoke's verdict lines; the console's own log (after the marker) stays in the file
+            sed -n '/^── console log/q;p' state/update/console-smoke.log 2>/dev/null | grep -E '^(✗ |    |Stub pod )' | head -40 | sed 's/^/      /' >&2
+            _ue_record aborted "$UE_FROM" "$UE_TO" "the new console failed its render smoke: ${UE_SMOKE_WHY}" false
+        else
+            _ue_err "the console render smoke did not run (${UE_SMOKE_WHY}) — not installing release ${UE_TO}, and not judging its console either."
+            _ue_err "To install it without the smoke (check its console yourself after): synap update --release ${UE_TO} --no-smoke"
+            _ue_record aborted "$UE_FROM" "$UE_TO" "console render smoke did not run: ${UE_SMOKE_WHY}" false
+        fi
+        _ue_err "Nothing was changed: the pod keeps serving ${UE_FROM:-its current release}; its console: $(_ue_console_running). Smoke output: $(pwd)/state/update/console-smoke.log"
         exit 1
     fi
 
@@ -5895,6 +5986,12 @@ cmd_update() {
                 UE_ALLOW_OLDER_COMMIT=1; force=1; shift ;;
             --unattended)
                 unattended=1; shift ;;
+            --no-smoke)
+                # One run: the release's console is installed without its render
+                # smoke (_ue_console_smoke). Carried by the environment, not the
+                # argv: a handed-off engine older than the flag would refuse it.
+                export SYNAP_UPDATE_CONSOLE_SMOKE=0
+                shift ;;
             --insecure-skip-verify)
                 # One run, a person's: the unattended plan re-exports enforce.
                 export SYNAP_RELEASE_VERIFY=warn
@@ -5904,6 +6001,7 @@ cmd_update() {
                 cat <<'USAGE'
 synap update [--release <id|fast|stable>] [--from-source] [--force]
              [--allow-older-or-same-commit] [--unattended] [--insecure-skip-verify]
+             [--no-smoke]
 synap update --status | --follow | --cancel
 synap update <options> --replace
 
@@ -5941,6 +6039,12 @@ synap update <options> --replace
                     apply a release whose manifest signature cannot be
                     verified (no cosign, no bundle, a failed check): warns and
                     goes on, for this run only. The default refuses it.
+  --no-smoke        install the release's console without its render smoke
+                    (this run only). By default, before anything changes, the
+                    new console image renders its pages against a stub pod in
+                    a throwaway container: a page that fails refuses the
+                    update, and so does a smoke that could not run (reported
+                    as such). Also SYNAP_UPDATE_CONSOLE_SMOKE=0.
   --follow          watch the latest update started from a terminal (or show
                     its log once it has ended).
   --status          say whether an update is running, in which phase, and
@@ -5957,7 +6061,7 @@ watches its log (deploy/state/runs/update-*.log): Ctrl-C, a closed or stalled
 terminal stop the watching, never the update, which frees the update lock when
 it ends. SYNAP_UPDATE_FOREGROUND=1 runs it in the foreground instead.
 
-Every update: lock → manifest → preflight → pull by digest → verified backup →
+Every update: lock → manifest → preflight → pull by digest → console smoke → verified backup →
 migrate → canary → swap → all services → verify → record. Any failure rolls
 back the images and deploy files (never the data: the pre-update dump is kept
 and `synap restore <dump>` is printed) and is recorded in deploy/state/last-update.json.
@@ -5968,6 +6072,12 @@ USAGE
                 ref="$1"; shift ;;
         esac
     done
+    # --no-smoke rides the environment (above), never the handoff's argv.
+    if [ "${SYNAP_UPDATE_CONSOLE_SMOKE:-1}" = 0 ]; then
+        local -a _ue_ns=(); local _ue_n
+        for _ue_n in ${UE_ARGV[@]+"${UE_ARGV[@]}"}; do [ "$_ue_n" = --no-smoke ] || _ue_ns+=("$_ue_n"); done
+        UE_ARGV=(${_ue_ns[@]+"${_ue_ns[@]}"})
+    fi
     # The release's own engine (handoff) may predate the flag, and would read an
     # unknown one as the release id: it gets --force, which every engine knows.
     if [ "$UE_ALLOW_OLDER_COMMIT" = 1 ]; then
@@ -9522,7 +9632,7 @@ _synap_update_check_args() { # the words after `update`: 0 ok | 3 = `help` | 2 =
                     ""|-*) echo "❌ ${a} needs a release id or a channel (fast|stable). Nothing was started." >&2; return 2 ;;
                 esac
                 shift ;;
-            --from-source|--build|-b|--local|-l|--dev-host|--from-image|--force|--allow-older-or-same-commit|--unattended|--insecure-skip-verify|--follow|--status|--cancel|--replace|-h|--help) ;;
+            --from-source|--build|-b|--local|-l|--dev-host|--from-image|--force|--allow-older-or-same-commit|--unattended|--insecure-skip-verify|--no-smoke|--follow|--status|--cancel|--replace|-h|--help) ;;
             help) return 3 ;;
             -*) echo "❌ Unknown option '${a}'. Nothing was started. See: synap update --help" >&2; return 2 ;;
             *)
