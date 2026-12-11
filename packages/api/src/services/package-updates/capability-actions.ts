@@ -55,7 +55,8 @@ export function capabilityActionDiff(
     const def = declared.find((s) => s.name === name)!;
     const live = byName.get(name)!;
     return (
-      canonicalJson(args.expected(def)) !== canonicalJson(args.actual(live, def))
+      canonicalJson(args.expected(def)) !==
+      canonicalJson(args.actual(live, def))
     );
   });
   return {

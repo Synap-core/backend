@@ -34,12 +34,7 @@ import type { MarketPreflight, PreflightReport } from "./types";
 export type InstallT = TFunction<typeof en>;
 
 export type StepKey =
-  | "what"
-  | "where"
-  | "setup"
-  | "connect"
-  | "review"
-  | "ready";
+  "what" | "where" | "setup" | "connect" | "review" | "ready";
 export type StepState = "done" | "current" | "upcoming" | "attention";
 export type WorkspaceNeed = MarketPreflight["workspace"];
 
@@ -507,7 +502,9 @@ export function firstSessionOf(
 }
 
 /** One way to connect the tool, as the pod's preview lists it. */
-export type ConnectWay = NonNullable<MarketPreflight["connect"]>["ways"][number];
+export type ConnectWay = NonNullable<
+  MarketPreflight["connect"]
+>["ways"][number];
 
 /**
  * What the Connect step offers: the recommended way that signs in to a
@@ -552,7 +549,8 @@ export function wayLines(
   if (way.acts === "person") lines.push(t("connect.actsPerson", { service }));
   if (way.gives.includes("events")) lines.push(t("connect.givesEvents"));
   const more = way.gives.filter((g) => g !== "events");
-  if (more.length > 0) lines.push(t("connect.gives", { what: more.join(", ") }));
+  if (more.length > 0)
+    lines.push(t("connect.gives", { what: more.join(", ") }));
   if (way.podWide) lines.push(t("connect.podWide"));
   return lines;
 }

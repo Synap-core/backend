@@ -99,7 +99,10 @@ const NEXT = {
     key: "gh",
     skills: [
       verb("gh_get", { owner: "string", repo: "string", number: "number" }),
-      { ...verb("gh_list", { owner: "string", repo: "string" }), description: "new words" },
+      {
+        ...verb("gh_list", { owner: "string", repo: "string" }),
+        description: "new words",
+      },
       verb("gh_merge", { owner: "string" }),
     ],
   },
@@ -174,10 +177,9 @@ describe("capabilityUpdateActions", () => {
 
 describe("capabilityActionDiff", () => {
   it("a declared name with a {{param}} never calls a live action removed", () => {
-    const out = capabilityActionDiff(
-      [{ name: "acme fetch" }],
-      { skills: [{ name: "{{name}} fetch" }] }
-    );
+    const out = capabilityActionDiff([{ name: "acme fetch" }], {
+      skills: [{ name: "{{name}} fetch" }],
+    });
     expect(out.removed).toEqual([]);
   });
 });

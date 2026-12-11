@@ -81,9 +81,9 @@ describe("marketConnectWays", () => {
     expect(marketConnectWays(PLAIN).map((w) => [w.key, w.provider])).toEqual([
       ["default", "notion"],
     ]);
-    expect(
-      marketConnectWays({ tools: [{ name: "x" }], skills: [] })
-    ).toEqual([]);
+    expect(marketConnectWays({ tools: [{ name: "x" }], skills: [] })).toEqual(
+      []
+    );
   });
 });
 
