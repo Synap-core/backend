@@ -9,9 +9,9 @@
  *               `host.runner`), FIFO by `queued_at`, one winner per row
  *               (`FOR UPDATE SKIP LOCKED`). A computer leases only the jobs of
  *               installations ON ITSELF (`installations.machine_user_id`) that
- *               belong to its own person, and its person's `agent_add` jobs
- *               queued for it (no installation, 0498) when its runner says it
- *               runs them (`jobKinds`).
+ *               belong to its own person, and its person's `agent_add` and
+ *               `cli_update` jobs queued for it (no installation, 0498,
+ *               0511) when its runner says it runs them (`jobKinds`).
  *   heartbeat / report / finish ← the same computer, presenting the lease id.
  *   logs      ← the owner reads the last log the runner sent; a person asks
  *               for one (`requestHostJobLogs`), the next heartbeat says so.
@@ -72,16 +72,20 @@ import {
   type InstallationRow,
   type InstallationStatus,
 } from "@synap/database/schema";
-import type {
-  AgentAddJobSpec,
-  HostJobFile,
-  HostLog,
-  HostToolState,
-  HostVerify,
-  LeasedHostJob,
-  LeasedJob,
+import {
+  HOST_JOB_OPT_IN_KINDS,
+  type AgentAddJobSpec,
+  type HostJobFile,
+  type HostLog,
+  type HostToolState,
+  type HostVerify,
+  type LeasedHostJob,
+  type LeasedJob,
 } from "@synap-core/types/host-jobs";
-import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import {
+  CLI_UPDATE_TAKES_MS,
+  MACHINE_AGENT_TYPE,
+} from "@synap-core/types/agents";
 import { rawSettingsVersion } from "@synap-core/types/capability-manifest";
 import { boxStatusForVerdict, capLog } from "../box-runs/box-runs.js";
 import { redactSecrets } from "../../utils/redact-secrets.js";
@@ -140,9 +144,10 @@ export type HostLeaseRefusal = {
 };
 
 /**
- * The job is this computer's: its own person's, for an installation on it, or
- * an `agent_add` queued for it (no installation: 0498) and for the runner's
- * own seat (the OS user the agent will run as).
+ * The job is this computer's: its own person's, for an installation on it, an
+ * `agent_add` queued for it (no installation: 0498) and for the runner's own
+ * seat (the OS user the agent will run as), or a `cli_update` queued for it
+ * (no installation: 0511; any seat's runner updates the computer's CLI).
  */
 const onThisComputer = (runner: HostRunner) =>
   and(
@@ -154,6 +159,7 @@ const onThisComputer = (runner: HostRunner) =>
         isNull(hostJobs.installationId),
         sql`${hostJobs.spec} ->> 'seat' IS NOT DISTINCT FROM ${runner.seat ?? null}::text`
       ),
+      and(eq(hostJobs.kind, "cli_update"), isNull(hostJobs.installationId)),
       exists(
         db
           .select({ one: sql`1` })
@@ -170,12 +176,17 @@ const onThisComputer = (runner: HostRunner) =>
   );
 
 /**
- * The kinds a runner leases: the installation kinds, plus `agent_add` only
- * when its lease names it (`jobKinds`): an older runner never gets a job it
- * cannot run.
+ * The kinds a runner leases: the installation kinds, plus each kind with no
+ * installation (`HOST_JOB_OPT_IN_KINDS`: `agent_add`, `cli_update`) only when
+ * its lease names it (`jobKinds`): an older runner never gets a job it cannot
+ * run.
  */
-const kindsThisRunnerRuns = (jobKinds: readonly string[] | undefined) =>
-  jobKinds?.includes("agent_add") ? undefined : ne(hostJobs.kind, "agent_add");
+const kindsThisRunnerRuns = (jobKinds: readonly string[] | undefined) => {
+  const unnamed = HOST_JOB_OPT_IN_KINDS.filter((k) => !jobKinds?.includes(k));
+  return unnamed.length > 0
+    ? and(...unnamed.map((k) => ne(hostJobs.kind, k)))
+    : undefined;
+};
 
 const infraEvidence = (infraReason: string): HostJobEvidence => ({
   verdict: "infra",
@@ -695,13 +706,93 @@ export async function noteHostRunnerRefused(
   return written.length > 0;
 }
 
+// ── CLI update (0511) ───────────────────────────────────────────────────────
+
+/** Why an open update was ended before a new one was queued. */
+export const CLI_UPDATE_DID_NOT_TAKE =
+  "The computer did not take the update within 10 minutes.";
+
+/**
+ * Queue ONE `cli_update` for this computer (the person's "Update now",
+ * `machines.updateCli`, plan d8d386c6 §2). A second click while one is open
+ * returns it (`uq_host_jobs_one_open_cli_update`); a QUEUED one no runner
+ * took within {@link CLI_UPDATE_TAKES_MS} is ended first (failed, "did not
+ * take"), so a click that nobody served never pins the computer's one open
+ * update. The job is checked by the version the computer's next poll says,
+ * never by its finish.
+ */
+export async function queueCliUpdate(p: {
+  machineUserId: string;
+  ownerUserId: string;
+}): Promise<{ jobId: string; status: "queued" | "already_queued" }> {
+  const open = and(
+    eq(hostJobs.machineUserId, p.machineUserId),
+    eq(hostJobs.kind, "cli_update"),
+    inArray(hostJobs.status, ["queued", "leased", "running"])
+  );
+  await db
+    .update(hostJobs)
+    .set({
+      status: "failed",
+      error: CLI_UPDATE_DID_NOT_TAKE,
+      evidence: {
+        verdict: "failed",
+        durationMs: null,
+        steps: [],
+        log: { head: "", tail: "", totalBytes: null, truncated: false },
+      },
+      finishedAt: new Date(),
+      updatedAt: new Date(),
+      leaseId: null,
+    })
+    .where(
+      and(
+        open,
+        eq(hostJobs.status, "queued"),
+        lt(
+          hostJobs.queuedAt,
+          sql.raw(
+            `now() - interval '${Math.round(CLI_UPDATE_TAKES_MS / 1000)} seconds'`
+          )
+        )
+      )
+    );
+  const openOne = async () =>
+    (
+      await db
+        .select({ id: hostJobs.id })
+        .from(hostJobs)
+        .where(open)
+        .orderBy(asc(hostJobs.queuedAt))
+        .limit(1)
+    )[0] ?? null;
+  const held = await openOne();
+  if (held) return { jobId: held.id, status: "already_queued" };
+  const [made] = await db
+    .insert(hostJobs)
+    .values({
+      kind: "cli_update",
+      installationId: null,
+      userId: p.ownerUserId,
+      machineUserId: p.machineUserId,
+      spec: {},
+    })
+    // Two clicks at once: the one-open-update index lets one through.
+    .onConflictDoNothing()
+    .returning({ id: hostJobs.id });
+  if (made) return { jobId: made.id, status: "queued" };
+  const raced = await openOne();
+  if (!raced) throw new Error("cli_update: no job queued and none open");
+  return { jobId: raced.id, status: "already_queued" };
+}
+
 // ── Lease ───────────────────────────────────────────────────────────────────
 
 /** What a runner says on every lease: the computer, and what it runs. */
 export interface HostLeaseSeen {
   os?: string;
   arch?: string;
-  /** Kinds beyond the installation kinds it runs (`agent_add`). */
+  /** Kinds beyond the installation kinds it runs (`agent_add`, `cli_update`). */
   jobKinds?: readonly string[];
 }
 
@@ -765,8 +856,24 @@ export async function leaseHostJob(
       parameters: job.parameters,
     };
   }
+  // An update of the CLI has no installation either: it updates the
+  // computer's own Synap (`synap update`), its spec is empty.
+  if (job.kind === "cli_update") {
+    return {
+      id: job.id,
+      kind: "cli_update",
+      leaseId,
+      leaseExpiresAt: job.leaseExpiresAt!.toISOString(),
+      heartbeatIntervalSeconds: HOST_HEARTBEAT_INTERVAL_SECONDS,
+      attempt: job.attempt,
+      queuedAt: job.queuedAt.toISOString(),
+      installation: null,
+      spec: {},
+      parameters: job.parameters,
+    };
+  }
   // Every other kind works on an installation (CHECK
-  // host_jobs_installation_required, 0498).
+  // host_jobs_installation_required, 0498, 0511).
   const installationId = job.installationId;
   if (!installationId)
     throw new Error(`host job ${job.id} (${job.kind}) has no installation`);
@@ -1239,8 +1346,9 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
   // the row, and also looks on its own tick.
   const { signalHostJobFinished } = await import("./host-job-signals.js");
 
-  // An agent add moves no installation: its evidence (what the computer
-  // found: the program, its sign-in) is the whole answer.
+  // An agent add or a CLI update moves no installation: its evidence (what
+  // the computer found: the program, its sign-in; the version installed) is
+  // the whole answer.
   if (!job.installationId) {
     if (input.observed)
       await recordComputerSystem(input.runner, input.observed);

@@ -2,6 +2,7 @@
  * Hub Protocol REST — a computer's WAKER (plan v2 slice 4; finding 252fef7b).
  *
  *   GET /computers/me/wakes   → { computer, wakesAgents, leaseMs, agents[], unreadable[] }
+ *                             | 426 { code: "cli_outdated", minimum, current, computer }
  *
  * WHO MAY CALL: a COMPUTER (`users.agent_type = 'machine'`, the device-flow
  * key) of its own person, like `/box-runs/*`. Any other caller is refused
@@ -22,6 +23,15 @@
  * live `session_runners` row of the agent, 0497), so the waker skips a
  * session already being run and starts the others: dedupe per session, not
  * per agent.
+ * A waker whose CLI is below the pod's minimum (`X-Synap-Runner:
+ * synap-waker/<v>`, `cliOutdatedRefusal`, plan d8d386c6 §2) is answered 426
+ * `cli_outdated` AFTER its lease is stamped: its computer reads online and
+ * out of date (the wake rule's `cli_outdated`), never offline. The answer
+ * still carries `computer`, so a computer set to "Update automatically"
+ * updates itself.
+ * Every answer says how its person set the computer (`computer.autoUpdate`,
+ * `computer.trustedFolders`: `null` = not set, the worker trusts only the
+ * folder it starts in; plan d8d386c6 §3).
  * It also says what the computer TAKES (`takes`, its `agentMetadata.takes`,
  * every work protocol when absent; decision a47cab7b) and leaves out each
  * session whose work protocol the agent may not be handed there (its
@@ -39,10 +49,14 @@
 import { and, db, eq } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
+  CLI_OUTDATED,
   MACHINE_AGENT_TYPE,
   WORK_PROTOCOLS,
+  computerAutoUpdateOf,
   computerTakesOf,
+  computerTrustedFoldersOf,
 } from "@synap-core/types/agents";
+import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
 import { readSessionWorkProtocols } from "../../../services/agent-dispatch/work-fit.js";
 import {
   hasScope,
@@ -69,10 +83,31 @@ import {
 import { recordDeviceReport } from "../../../services/fleet/devices.js";
 import { loadSessionRunnersFor } from "../../../services/focus-sessions/session-runners.js";
 
+/** The computer, as every answer of the poll names it. */
+const WakesComputerSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  /** "Update automatically": update the CLI itself when it is out of date. */
+  autoUpdate: z.boolean(),
+  /** The folders its person trusts; `null` = only the worker's own folder. */
+  trustedFolders: z.array(z.string()).nullable(),
+});
+
+/** What a waker below the minimum CLI is answered (426). */
+const CliOutdatedSchema = z
+  .object({
+    code: z.literal(CLI_OUTDATED),
+    error: z.string(),
+    minimum: z.string(),
+    current: z.string(),
+    computer: WakesComputerSchema,
+  })
+  .openapi("CliOutdated");
+
 /** What `GET /computers/me/wakes` answers (200). */
 const ComputerWakesSchema = z
   .object({
-    computer: z.object({ id: z.string(), name: z.string().nullable() }),
+    computer: WakesComputerSchema,
     wakesAgents: z.boolean(),
     /** The work protocols this computer takes (every one when it sets none). */
     takes: z.array(z.enum(WORK_PROTOCOLS)),
@@ -112,6 +147,11 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       403: {
         description: "Not this computer's own key, or no hub-protocol.read",
         schema: ErrorSchema,
+      },
+      426: {
+        description:
+          "Its Synap CLI is older than this pod takes: run `synap update` on it",
+        schema: CliOutdatedSchema,
       },
       503: { description: "The agents could not be read", schema: ErrorSchema },
     },
@@ -179,8 +219,17 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       reporter: "waker",
     });
 
+    const computer = {
+      id: machine.id,
+      name: machine.name ?? null,
+      autoUpdate: computerAutoUpdateOf(machine.meta),
+      trustedFolders: computerTrustedFoldersOf(machine.meta),
+    };
+    // Below the minimum: refused AFTER the lease (online and out of date).
+    const outdated = cliOutdatedRefusal(header);
+    if (outdated) return c.json({ ...outdated, computer }, 426);
+
     const wakesAgents = wakesAgentsOf(machine.meta);
-    const computer = { id: machine.id, name: machine.name ?? null };
     const takes = computerTakesOf(machine.meta) ?? [...WORK_PROTOCOLS];
     if (!wakesAgents) {
       return c.json({

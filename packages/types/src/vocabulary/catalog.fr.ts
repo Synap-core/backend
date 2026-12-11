@@ -669,6 +669,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "agentWake.refusal.no_computer": "Aucun ordinateur",
   "agentWake.refusal.no_waker": "Rien ne peut encore le démarrer",
   "agentWake.refusal.computer_offline": "Ordinateur hors ligne",
+  "agentWake.refusal.cli_outdated": "Synap n’est plus à jour",
   "agentWake.refusal.wakes_off": "Démarrage des agents désactivé",
   "agentWake.fix.paused":
     "Il est en pause. Reprenez-le pour qu’il accepte de nouveau du travail.",
@@ -684,6 +685,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Rien sur son ordinateur ne démarre encore d’agents. Configurez cet ordinateur pour qu’il démarre ses agents.",
   "agentWake.fix.computer_offline":
     "Son ordinateur est hors ligne. Allumez-le ou démarrez Synap dessus.",
+  "agentWake.fix.cli_outdated":
+    "Synap sur son ordinateur est trop ancien pour le démarrer. Mettez Synap à jour sur cet ordinateur.",
   "agentWake.fix.wakes_off":
     "Son ordinateur est réglé pour ne pas démarrer d’agents. Réactivez-le sur cet ordinateur.",
   // ── Device statuses: `deviceStatus.<status>` (the Devices page) ──

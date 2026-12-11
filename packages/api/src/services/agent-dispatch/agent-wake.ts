@@ -95,12 +95,17 @@ export function resolveAgentTemplate(
 }
 
 /**
- * What can start agents on a computer: its runner, online or not, and the
- * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
+ * What can start agents on a computer: its runner, online or not, the CLI
+ * version it said and the computer's "Wakes agents" switch. `null` = nothing
+ * on it can start agents.
  */
 export interface ComputerWaker {
   online: boolean;
   wakesAgents: boolean;
+  /** The CLI version its last poll said; `null` = it said none. */
+  version: string | null;
+  /** That version is below the pod's minimum, or unknown (`cliVersionBelow`). */
+  outdated: boolean;
 }
 
 export interface AgentWakeInput {
@@ -131,8 +136,9 @@ export interface AgentWakeInput {
  *   8. pull, no host computer                  → cant_wake, no_computer
  *   9. nothing on its computer starts agents   → cant_wake, no_waker
  *  10. its runner is offline                   → cant_wake, computer_offline
- *  11. its "Wakes agents" switch is off        → cant_wake, wakes_off
- *  12. otherwise                               → can_wake, runner
+ *  11. its runner's CLI is below the minimum   → cant_wake, cli_outdated
+ *  12. its "Wakes agents" switch is off        → cant_wake, wakes_off
+ *  13. otherwise                               → can_wake, runner
  * A key used recently is NOT awake: an interactive conversation on the same
  * identity takes no handed work (`agent-presence.ts`); only the runner's own
  * stamp says something runs it.
@@ -166,6 +172,7 @@ export function deriveAgentWake(i: AgentWakeInput): AgentWake {
   if (!i.onComputer) return cant("no_computer");
   if (!i.waker) return cant("no_waker");
   if (!i.waker.online) return cant("computer_offline");
+  if (i.waker.outdated) return cant("cli_outdated");
   if (!i.waker.wakesAgents) return cant("wakes_off");
   return { state: "can_wake", how, why: null };
 }

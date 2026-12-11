@@ -4587,6 +4587,7 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   no_computer: "No computer",
   no_waker: "Nothing can start it yet",
   computer_offline: "Computer offline",
+  cli_outdated: "Synap out of date",
   wakes_off: "Starting agents is off",
 } as const;
 
@@ -4630,6 +4631,8 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
     "Nothing on its computer starts agents yet. Set that computer up to start its agents.",
   computer_offline:
     "Its computer is offline. Turn it on, or start Synap on it.",
+  cli_outdated:
+    "Synap on its computer is too old to start it. Update Synap on that computer.",
   wakes_off:
     "Its computer is set not to start agents. Turn that back on there.",
 } as const;

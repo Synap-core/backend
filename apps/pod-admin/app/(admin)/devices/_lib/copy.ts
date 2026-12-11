@@ -176,6 +176,52 @@ export const en = {
     "{computer}’s worker was refused at {at} with key …{hint}: that key does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:",
   "installs.keyRefusedNoHint":
     "{computer}’s worker was refused at {at} with a key that does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:",
+  "update.title": "Synap on this computer",
+  "update.mark.needed": "Update needed (has {current}, needs {minimum})",
+  "update.mark.neededUnknown": "Update needed (needs {minimum})",
+  "update.mark.updating": "Updating",
+  "update.mark.didNotTake": "The update did not take",
+  "update.needed":
+    "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated.",
+  "update.neededAuto":
+    "{computer} runs a Synap too old for this pod. It updates itself the next time it asks for work, or update it now.",
+  "update.neededByHand":
+    "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated. Run this on it:",
+  "update.neededInstallsOff":
+    "{computer} runs a Synap too old for this pod: its agents can’t start until it is updated. Run this on it, or turn on “Installs from the pod” in its settings to update it from here:",
+  "update.updating":
+    "{computer} is installing the new Synap and restarting. This clears once it answers with the new version.",
+  "update.didNotTake":
+    "{computer} still runs the old Synap 10 minutes after the update was sent. Run this on it:",
+  "update.said": "What it said: {error}",
+  "update.now": "Update now",
+  "update.retry": "Try again",
+  "autoUpdate.title": "Updates",
+  "autoUpdate.switch": "Update Synap on {computer} automatically",
+  "autoUpdate.on":
+    "When this pod needs a newer Synap, {computer} installs it and restarts by itself.",
+  "autoUpdate.off":
+    "When this pod needs a newer Synap, {computer} waits to be updated from this page.",
+  "trusted.title": "Trusted folders",
+  "trusted.default":
+    "Not set: agents on {computer} trust only the folder their work starts in. Anywhere else, a run ignores the folder’s own settings.",
+  "trusted.none":
+    "No folder is trusted: every run on {computer} ignores the settings of the folder it works in.",
+  "trusted.some":
+    "A run on {computer} inside one of these folders uses the folder’s own settings. Anywhere else, it ignores them.",
+  "trusted.change": "Change",
+  "trusted.modal.title": "Trusted folders on {computer}",
+  "trusted.modal.intro":
+    "Code in a trusted folder’s settings runs with your sign-in when an agent works there. Trust only folders whose content you wrote or checked.",
+  "trusted.modal.default": "Default: only the folder their work starts in",
+  "trusted.modal.custom": "These folders",
+  "trusted.modal.label": "One folder per line",
+  "trusted.modal.hint": "A full path, starting with / or ~/",
+  "trusted.modal.invalid":
+    "{n, plural, one {This line is not a full path: {lines}} other {These lines are not full paths: {lines}}}",
+  "trusted.modal.tooMany": "At most {max} folders.",
+  "trusted.modal.save": "Save",
+  "trusted.saved": "Trusted folders saved",
   "whose.title": "Whose computer it is",
   "keys.title": "Keys on this computer",
   "keys.count": "{n, plural, one {# key} other {# keys}}",
@@ -382,6 +428,54 @@ export const fr: Catalog<typeof en> = {
     "Le service de {computer} a été refusé le {at} avec la clé …{hint} : cette clé n’a pas la permission d’installer. Réparer donne la permission aux clés de l’ordinateur ; s’il est encore refusé, reconnectez-le avec cette commande :",
   "installs.keyRefusedNoHint":
     "Le service de {computer} a été refusé le {at} avec une clé qui n’a pas la permission d’installer. Réparer donne la permission aux clés de l’ordinateur ; s’il est encore refusé, reconnectez-le avec cette commande :",
+  "update.title": "Synap sur cet ordinateur",
+  "update.mark.needed":
+    "Mise à jour nécessaire (version {current}, il faut {minimum})",
+  "update.mark.neededUnknown": "Mise à jour nécessaire (il faut {minimum})",
+  "update.mark.updating": "Mise à jour en cours",
+  "update.mark.didNotTake": "La mise à jour n’a pas pris",
+  "update.needed":
+    "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour.",
+  "update.neededAuto":
+    "{computer} utilise une version de Synap trop ancienne pour ce pod. Il se met à jour la prochaine fois qu’il demande du travail, ou mettez-le à jour maintenant.",
+  "update.neededByHand":
+    "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour. Exécutez ceci dessus :",
+  "update.neededInstallsOff":
+    "{computer} utilise une version de Synap trop ancienne pour ce pod : ses agents ne peuvent pas démarrer avant sa mise à jour. Exécutez ceci dessus, ou activez « Installe depuis le pod » dans ses réglages pour le mettre à jour d’ici :",
+  "update.updating":
+    "{computer} installe la nouvelle version de Synap et redémarre. Ce message disparaît dès qu’il répond avec la nouvelle version.",
+  "update.didNotTake":
+    "{computer} utilise toujours l’ancienne version de Synap 10 minutes après l’envoi de la mise à jour. Exécutez ceci dessus :",
+  "update.said": "Ce qu’il a dit : {error}",
+  "update.now": "Mettre à jour",
+  "update.retry": "Réessayer",
+  "autoUpdate.title": "Mises à jour",
+  "autoUpdate.switch": "Mettre à jour Synap sur {computer} automatiquement",
+  "autoUpdate.on":
+    "Quand ce pod a besoin d’une version plus récente de Synap, {computer} l’installe et redémarre de lui-même.",
+  "autoUpdate.off":
+    "Quand ce pod a besoin d’une version plus récente de Synap, {computer} attend d’être mis à jour depuis cette page.",
+  "trusted.title": "Dossiers de confiance",
+  "trusted.default":
+    "Non défini : les agents de {computer} ne font confiance qu’au dossier où leur travail commence. Ailleurs, une exécution ignore les réglages propres au dossier.",
+  "trusted.none":
+    "Aucun dossier de confiance : chaque exécution sur {computer} ignore les réglages du dossier où elle travaille.",
+  "trusted.some":
+    "Une exécution sur {computer} dans l’un de ces dossiers utilise les réglages propres au dossier. Ailleurs, elle les ignore.",
+  "trusted.change": "Changer",
+  "trusted.modal.title": "Dossiers de confiance sur {computer}",
+  "trusted.modal.intro":
+    "Le code des réglages d’un dossier de confiance s’exécute avec votre connexion quand un agent y travaille. Ne faites confiance qu’aux dossiers dont vous avez écrit ou vérifié le contenu.",
+  "trusted.modal.default":
+    "Par défaut : seulement le dossier où leur travail commence",
+  "trusted.modal.custom": "Ces dossiers",
+  "trusted.modal.label": "Un dossier par ligne",
+  "trusted.modal.hint": "Un chemin complet, qui commence par / ou ~/",
+  "trusted.modal.invalid":
+    "{n, plural, one {Cette ligne n’est pas un chemin complet : {lines}} other {Ces lignes ne sont pas des chemins complets : {lines}}}",
+  "trusted.modal.tooMany": "{max} dossiers au plus.",
+  "trusted.modal.save": "Enregistrer",
+  "trusted.saved": "Dossiers de confiance enregistrés",
   "whose.title": "À qui est cet ordinateur",
   "keys.title": "Clés sur cet ordinateur",
   "keys.count": "{n, plural, one {# clé} other {# clés}}",

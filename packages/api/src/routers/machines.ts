@@ -6,6 +6,8 @@
  * pod admin, `adminList` — everyone's) and the acts on one: rename, set its
  * key lifetime, "Runs scripts", "Installs from the pod", whose computer it is,
  * add an agent from a template (`addAgent`, the computer picks it up),
+ * update its Synap CLI (`updateCli`) or let it do so itself (`setAutoUpdate`),
+ * the folders whose project settings its runs may load (`setTrustedFolders`),
  * revoke (which revokes the keys of every agent it hosts and of every
  * installation on it — `revokeMachine`, the one door).
  *
@@ -40,8 +42,11 @@ import { COMPUTER_BELONGS_TO } from "@synap-core/types/computers";
 import {
   AGENT_TEMPLATE_SLUG,
   AGENT_WRITE_MODES,
+  TRUSTED_FOLDERS_MAX,
   WORK_PROTOCOLS,
+  isTrustedFolderPath,
 } from "@synap-core/types/agents";
+import { queueCliUpdate } from "../services/host-jobs/host-jobs.js";
 import { addAgentToComputer } from "../services/agent-add.js";
 import { loadInstalledAgentTemplates } from "../services/agent-templates/installed.js";
 import type { AgentAddRefusal } from "@synap-core/types/host-jobs";
@@ -52,12 +57,15 @@ import {
 import {
   listAllMachines,
   listMachines,
+  loadHostRunnerKeyHolders,
   loadManageableMachine,
   renameMachine,
+  setMachineAutoUpdate,
   setMachineHostsServices,
   setMachineOwnKeyTtlDays,
   setMachineRunsScripts,
   setMachineTakes,
+  setMachineTrustedFolders,
   setMachineWakesAgents,
 } from "../services/machine-roster.js";
 
@@ -71,6 +79,10 @@ export const ADD_AGENT_SIGNED_IN =
   "Adding an agent to a computer is a person's act, signed in. An AI asks for one through an agent/connect request (POST /api/hub/setup/agent, `synap agents add`), which the person approves.";
 
 const MachineIdShape = z.string().min(1).max(200);
+
+/** Why `machines.updateCli` refused a click, typed (`cause.reasonCode`). */
+export const CLI_UPDATE_REFUSALS = ["installs_off", "no_owner"] as const;
+export type CliUpdateRefusal = (typeof CLI_UPDATE_REFUSALS)[number];
 
 export const machinesRouter = router({
   /** Your computers, newest first, each with its key's state and its agents. */
@@ -272,6 +284,158 @@ export const machinesRouter = router({
         data: { kind: "machine_takes", takes },
       });
       return { status: "updated" as const, takes };
+    }),
+
+  /**
+   * "Update automatically" (plan d8d386c6 §2): when the pod says its CLI is
+   * below the minimum, the computer updates it itself. A person's act,
+   * signed in, governed and audited like "Installs from the pod": turning it
+   * on lets the computer install software on itself unasked.
+   */
+  setAutoUpdate: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ machineId: MachineIdShape, enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(ctx, MANAGE_COMPUTER_SIGNED_IN);
+      const machine = await loadManageableMachine(
+        input.machineId,
+        ctx.userId,
+        await isPodAdmin(ctx.userId)
+      );
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        subjectType: "apiKey",
+        action: "update",
+        data: { machineUserId: machine.id, autoUpdate: input.enabled },
+      });
+      if ("denied" in perm && perm.denied)
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      if ("proposalId" in perm)
+        return { status: "proposed" as const, proposalId: perm.proposalId };
+      await setMachineAutoUpdate(machine.id, input.enabled);
+      void auditLog({
+        subjectType: "apiKey",
+        action: "update",
+        phase: "completed",
+        subjectId: machine.id,
+        userId: ctx.userId,
+        workspaceId: null,
+        data: { kind: "machine_auto_update", enabled: input.enabled },
+      });
+      return { status: "updated" as const, autoUpdate: input.enabled };
+    }),
+
+  /**
+   * Trusted folders (plan d8d386c6 §3): a run started inside one loads that
+   * folder's project settings (its hooks, its MCP servers); anywhere else it
+   * runs isolated from them. `null` = the default, only the folder the
+   * computer's worker starts in. A person's act, signed in, governed and
+   * audited like "Takes": a folder trusted lets code in it run with the
+   * person's sign-in.
+   */
+  setTrustedFolders: credentialProcedure
+    .input(presenceInput)
+    .input(
+      z.object({
+        machineId: MachineIdShape,
+        folders: z
+          .array(
+            z.string().refine(isTrustedFolderPath, {
+              message:
+                "A trusted folder is a full path: it starts with / or ~/, with no ..",
+            })
+          )
+          .max(TRUSTED_FOLDERS_MAX)
+          .nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(ctx, MANAGE_COMPUTER_SIGNED_IN);
+      const machine = await loadManageableMachine(
+        input.machineId,
+        ctx.userId,
+        await isPodAdmin(ctx.userId)
+      );
+      const folders = input.folders ? [...new Set(input.folders)] : null;
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        subjectType: "apiKey",
+        action: "update",
+        data: { machineUserId: machine.id, trustedFolders: folders },
+      });
+      if ("denied" in perm && perm.denied)
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      if ("proposalId" in perm)
+        return { status: "proposed" as const, proposalId: perm.proposalId };
+      await setMachineTrustedFolders(machine.id, folders);
+      void auditLog({
+        subjectType: "apiKey",
+        action: "update",
+        phase: "completed",
+        subjectId: machine.id,
+        userId: ctx.userId,
+        workspaceId: null,
+        data: { kind: "machine_trusted_folders", trustedFolders: folders },
+      });
+      return { status: "updated" as const, trustedFolders: folders };
+    }),
+
+  /**
+   * "Update now" (plan d8d386c6 §2): queue ONE `cli_update` host job; the
+   * computer's runner installs the newest Synap CLI and restarts. Checked by
+   * the version the computer's next poll says (`cliUpdate` on the roster).
+   * A person's act, signed in, governed and audited; it needs a live key
+   * that may run host jobs ("Installs from the pod"), else it is refused
+   * `installs_off` and the page shows the command to run by hand.
+   */
+  updateCli: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ machineId: MachineIdShape }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(ctx, MANAGE_COMPUTER_SIGNED_IN);
+      const machine = await loadManageableMachine(
+        input.machineId,
+        ctx.userId,
+        await isPodAdmin(ctx.userId)
+      );
+      if (!machine.createdByUserId)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "This computer has no person: it cannot be updated from here.",
+          cause: { reasonCode: "no_owner" satisfies CliUpdateRefusal },
+        });
+      if (!(await loadHostRunnerKeyHolders([machine.id])).has(machine.id))
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            'Turn on "Installs from the pod" for this computer, or run `synap update` on it.',
+          cause: { reasonCode: "installs_off" satisfies CliUpdateRefusal },
+        });
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        subjectType: "apiKey",
+        action: "update",
+        data: { machineUserId: machine.id, cliUpdate: true },
+      });
+      if ("denied" in perm && perm.denied)
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      if ("proposalId" in perm)
+        return { status: "proposed" as const, proposalId: perm.proposalId };
+      const queued = await queueCliUpdate({
+        machineUserId: machine.id,
+        ownerUserId: machine.createdByUserId,
+      });
+      void auditLog({
+        subjectType: "apiKey",
+        action: "update",
+        phase: "completed",
+        subjectId: machine.id,
+        userId: ctx.userId,
+        workspaceId: null,
+        data: { kind: "machine_cli_update", jobId: queued.jobId },
+      });
+      return { status: queued.status, jobId: queued.jobId };
     }),
 
   /**

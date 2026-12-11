@@ -35,10 +35,11 @@
 import { z } from "zod";
 
 /**
- * What a host job does. Mirrors `host_jobs.kind` (0409, 0498). `agent_add`
- * (0498) adds an agent from a template to the computer: it has no
- * installation, and a runner leases one only when its lease names it in
- * `jobKinds` (an older runner never gets a job it cannot run).
+ * What a host job does. Mirrors `host_jobs.kind` (0409, 0498, 0511).
+ * `agent_add` (0498) adds an agent from a template to the computer;
+ * `cli_update` (0511) updates the Synap CLI on it (`synap update`). Neither
+ * has an installation, and a runner leases one only when its lease names it
+ * in `jobKinds` (an older runner never gets a job it cannot run).
  */
 export const HOST_JOB_WIRE_KINDS = [
   "install",
@@ -48,8 +49,16 @@ export const HOST_JOB_WIRE_KINDS = [
   "provider_op",
   "verb",
   "agent_add",
+  "cli_update",
 ] as const;
 export type HostJobWireKind = (typeof HOST_JOB_WIRE_KINDS)[number];
+
+/**
+ * The kinds with no installation, leased only by a runner that names them in
+ * `jobKinds`: the computer's own jobs, not an installation's.
+ */
+export const HOST_JOB_OPT_IN_KINDS = ["agent_add", "cli_update"] as const;
+export type HostJobOptInKind = (typeof HOST_JOB_OPT_IN_KINDS)[number];
 
 /** Each log end, in UTF-8 bytes, as the box runner's. */
 export const HOST_LOG_CAP = 64 * 1024;
@@ -117,7 +126,8 @@ export const HostJobLeaseBodySchema = z
       .optional(),
     /**
      * The kinds this runner can run beyond the installation kinds (install,
-     * remove, update, verify, provider_op, verb), e.g. `["agent_add"]`.
+     * remove, update, verify, provider_op, verb), e.g. `["agent_add",
+     * "cli_update"]` ({@link HOST_JOB_OPT_IN_KINDS}).
      * Absent: the installation kinds only, so an older runner never leases a
      * job it cannot run. A kind this pod does not know is ignored (a newer
      * runner on an older pod still leases).
@@ -341,12 +351,13 @@ export type HostLog = z.output<typeof HostLogSchema>;
 
 /**
  * A leased job of an installation, as the lease route answers it. A job with
- * no installation (`agent_add`) is a {@link LeasedAgentAddJob}: the lease
- * answers {@link LeasedJob}, told apart by `kind`.
+ * no installation is a {@link LeasedAgentAddJob} or a
+ * {@link LeasedCliUpdateJob}: the lease answers {@link LeasedJob}, told apart
+ * by `kind`.
  */
 export interface LeasedHostJob {
   id: string;
-  kind: Exclude<HostJobWireKind, "agent_add">;
+  kind: Exclude<HostJobWireKind, HostJobOptInKind>;
   leaseId: string;
   leaseExpiresAt: string;
   heartbeatIntervalSeconds: number;
@@ -531,8 +542,32 @@ export interface LeasedAgentAddJob {
   parameters: Record<string, unknown>;
 }
 
+// ── cli_update (0511): update the Synap CLI on this computer ───────────────
+
+/**
+ * A leased `cli_update` job (plan d8d386c6 §2): queued by the person's
+ * "Update now" on the computer page (`machines.updateCli`). Its spec is
+ * empty: the runner installs the newest CLI and restarts what runs it, as
+ * `synap update` does. It finishes `done` BEFORE the restart (the restart
+ * ends the runner), its step's detail saying `installed <version>,
+ * restarting`; the pod checks the update by the version the computer's next
+ * poll says (`X-Synap-Runner`), never by the finish.
+ */
+export interface LeasedCliUpdateJob {
+  id: string;
+  kind: "cli_update";
+  leaseId: string;
+  leaseExpiresAt: string;
+  heartbeatIntervalSeconds: number;
+  attempt: number;
+  queuedAt: string;
+  installation: null;
+  spec: Record<string, never>;
+  parameters: Record<string, unknown>;
+}
+
 /** What `POST /host-jobs/lease` answers in `job`. */
-export type LeasedJob = LeasedHostJob | LeasedAgentAddJob;
+export type LeasedJob = LeasedHostJob | LeasedAgentAddJob | LeasedCliUpdateJob;
 
 /** `POST /host-jobs/:id/agent-key`: the lease the runner holds. */
 export const HostJobAgentKeyBodySchema = z.object({ leaseId: LeaseId });

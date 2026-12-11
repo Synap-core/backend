@@ -28,7 +28,10 @@ import {
 import { computersT } from "./copy";
 import {
   AGENT_CONNECT_COMMAND,
+  TRUSTED_FOLDERS_MAX,
   WORK_PROTOCOLS,
+  isTrustedFolderPath,
+  type CliUpdateState,
   type WorkProtocol,
 } from "@synap-core/types/agents";
 import {
@@ -118,6 +121,24 @@ export interface ComputerLike {
   belongsTo?: ComputerBelongsTo | null;
   /** The work it takes, by work protocol (`machines.setTakes`): null = all. */
   takes?: readonly WorkProtocol[] | null;
+  /**
+   * Where an update of its Synap stands, as the pod derives it
+   * (`cliUpdateStateOf`): null/absent = nothing to update.
+   */
+  cliUpdate?: {
+    state: CliUpdateState;
+    current: string | null;
+    minimum: string;
+    lastJob: {
+      status: string;
+      queuedAt: Date | string;
+      error: string | null;
+    } | null;
+  } | null;
+  /** "Update automatically" is on (`machines.setAutoUpdate`). */
+  autoUpdate?: boolean;
+  /** The folders its person trusts (`machines.setTrustedFolders`): null = not set. */
+  trustedFolders?: readonly string[] | null;
   agents: ComputerAgentLike[];
   owner?: { id: string; name: string } | null;
 }
@@ -986,5 +1007,130 @@ export function addRefusalWords(
         : reason === "on_no_computer"
           ? "agents"
           : null,
+  };
+}
+
+// ─── Its Synap: update (plan d8d386c6 §2) ─────────────────────────────
+
+/** What a person runs on the computer to update its Synap by hand. */
+export const CLI_UPDATE_COMMAND = "synap update";
+
+/**
+ * The update card's mark, line and its one act, from the state the pod
+ * derived (`cliUpdate`): `act` = the one filled button ("Update now",
+ * "Try again"), null when there is nothing to press or the update cannot be
+ * sent from here; `command` = the line to run on the computer by hand.
+ */
+export interface CliUpdateCard {
+  state: CliUpdateState;
+  pill: StatusKind;
+  markLabel: string;
+  line: string;
+  /** What the computer said when the update failed (its words: a detail). */
+  detail: string | null;
+  command: string | null;
+  act: "update" | "retry" | null;
+}
+
+/**
+ * The update card, or null when there is nothing to show: no update needed,
+ * or the computer is not answering now (its next move is to check it, and an
+ * update could not reach it). The button is drawn only when the update can
+ * be sent from here (its key may run installs, `hostRunnerKey`) and nothing
+ * else is the page's next move (`computerNextMove`: one filled button).
+ */
+export function cliUpdateCard(c: ComputerLike): CliUpdateCard | null {
+  const u = c.cliUpdate;
+  if (!u || !c.waker?.online) return null;
+  const t = computersT();
+  const computer = c.name;
+  const canSend =
+    c.hostsServices === true &&
+    c.hostRunnerKey !== false &&
+    !installsKeyRefused(c) &&
+    computerNextMove(c) === null;
+  const failed =
+    u.lastJob?.status === "failed" || u.lastJob?.status === "stopped";
+  if (u.state === "updating")
+    return {
+      state: u.state,
+      pill: "unknown",
+      markLabel: t("update.mark.updating"),
+      line: t("update.updating", { computer }),
+      detail: null,
+      command: null,
+      act: null,
+    };
+  if (u.state === "did_not_take")
+    return {
+      state: u.state,
+      pill: "down",
+      markLabel: t("update.mark.didNotTake"),
+      line: t("update.didNotTake", { computer }),
+      detail: failed && u.lastJob?.error ? u.lastJob.error : null,
+      command: CLI_UPDATE_COMMAND,
+      act: canSend ? "retry" : null,
+    };
+  return {
+    state: u.state,
+    pill: "stale",
+    markLabel: u.current
+      ? t("update.mark.needed", { current: u.current, minimum: u.minimum })
+      : t("update.mark.neededUnknown", { minimum: u.minimum }),
+    line: canSend
+      ? t(c.autoUpdate ? "update.neededAuto" : "update.needed", { computer })
+      : t(
+          c.hostsServices === true
+            ? "update.neededByHand"
+            : "update.neededInstallsOff",
+          { computer }
+        ),
+    detail: null,
+    command: canSend ? null : CLI_UPDATE_COMMAND,
+    act: canSend ? "update" : null,
+  };
+}
+
+/** The "Update automatically" switch's line. */
+export function autoUpdateLine(
+  c: Pick<ComputerLike, "name" | "autoUpdate">
+): string {
+  return computersT()(c.autoUpdate ? "autoUpdate.on" : "autoUpdate.off", {
+    computer: c.name,
+  });
+}
+
+// ─── Trusted folders (plan d8d386c6 §3) ───────────────────────────────
+
+/** What the trusted folders card says about the folders set. */
+export function trustedFoldersLine(
+  c: Pick<ComputerLike, "name" | "trustedFolders">
+): string {
+  const t = computersT();
+  const folders = c.trustedFolders ?? null;
+  if (folders === null) return t("trusted.default", { computer: c.name });
+  if (folders.length === 0) return t("trusted.none", { computer: c.name });
+  return t("trusted.some", { computer: c.name });
+}
+
+/**
+ * The folders typed in the dialog, one per line: blank lines dropped,
+ * duplicates kept once; `invalid` = the lines that are not a folder a
+ * computer may trust (`isTrustedFolderPath`), `tooMany` = past the limit.
+ */
+export function parseTrustedFolders(text: string): {
+  folders: string[];
+  invalid: string[];
+  tooMany: boolean;
+} {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const folders = [...new Set(lines.filter(isTrustedFolderPath))];
+  return {
+    folders,
+    invalid: lines.filter((l) => !isTrustedFolderPath(l)),
+    tooMany: folders.length > TRUSTED_FOLDERS_MAX,
   };
 }

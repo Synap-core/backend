@@ -552,6 +552,7 @@ describe("one layout, one resolver", () => {
     // The layout it promises the tripwires is the one layout.json declares.
     expect(layout.layouts["backend-ci"].siblings.sort()).toEqual([
       "synap-app",
+      "synap-cli",
       "synap-control-plane-api",
     ]);
   });

@@ -62,6 +62,16 @@ export const SIBLINGS = [
     noMirror:
       "no file in this repo is generated from app-bases: its readers read ../synap-app in place",
   },
+  {
+    dir: "synap-cli",
+    repo: "Synap-core/synap-cli",
+    mirrors: [],
+    // The minimum CLI a pod takes (`CLI_MIN_VERSION`) may never exceed the
+    // CLI published at the pin (plan d8d386c6 §2): a bump of this pin is what
+    // lets the minimum rise.
+    noMirror:
+      "Read, never mirrored: the minimum-CLI tripwire reads its package.json version at the pin",
+  },
 ];
 
 // ── pure decisions ───────────────────────────────────────────────────────────

@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import {
+  CLI_MIN_VERSION,
+  CLI_UPDATE_COUNTS_MS,
+  CLI_UPDATE_TAKES_MS,
+  cliUpdateStateOf,
+  cliVersionBelow,
+  compareCliVersions,
+  computerAutoUpdateOf,
+  raiseCliMinimum,
+} from "./cli-version.js";
+import {
+  TRUSTED_FOLDERS_MAX,
+  computerTrustedFoldersOf,
+  isTrustedFolderPath,
+} from "./work-protocol.js";
+
+describe("compareCliVersions: semantic-version order", () => {
+  it.each([
+    ["1.13.1", "1.13.1", 0],
+    ["1.13.0", "1.13.1", -1],
+    ["1.14.0", "1.13.9", 1],
+    ["2.0.0", "1.99.99", 1],
+    ["1.10.0", "1.9.0", 1],
+    ["1.13.1-beta.2", "1.13.1", -1],
+    ["1.13.1-beta.10", "1.13.1-beta.2", 1],
+    ["1.13.1-alpha", "1.13.1-beta", -1],
+    ["1.13.1-1", "1.13.1-beta", -1],
+    ["1.13.1+build.5", "1.13.1", 0],
+    ["v1.13.1", "1.13.1", 0],
+  ])("%s vs %s → %d", (a, b, order) => {
+    expect(compareCliVersions(a, b)).toBe(order);
+  });
+
+  it("is null when either side is not a version", () => {
+    for (const bad of [null, undefined, "", "latest", "1.13", "1.x.0"])
+      expect(compareCliVersions(bad, "1.13.1")).toBeNull();
+  });
+});
+
+describe("cliVersionBelow: the one rule the wake, the poll and the page read", () => {
+  it("below, equal and above the minimum", () => {
+    expect(cliVersionBelow("1.13.0", "1.13.1")).toBe(true);
+    expect(cliVersionBelow("1.13.1-beta.4", "1.13.1")).toBe(true);
+    expect(cliVersionBelow("1.13.1", "1.13.1")).toBe(false);
+    expect(cliVersionBelow("1.14.0", "1.13.1")).toBe(false);
+  });
+
+  it("an unknown version reads below: fail closed", () => {
+    expect(cliVersionBelow(null, "1.13.1")).toBe(true);
+    expect(cliVersionBelow("dev", "1.13.1")).toBe(true);
+  });
+
+  it("the shipped minimum is a version", () => {
+    expect(compareCliVersions(CLI_MIN_VERSION, CLI_MIN_VERSION)).toBe(0);
+  });
+});
+
+describe("raiseCliMinimum: a pod may only raise the minimum", () => {
+  it("a higher override raises it", () => {
+    expect(raiseCliMinimum("1.13.1", "1.14.0")).toBe("1.14.0");
+    expect(raiseCliMinimum("1.13.1", " 1.14.0 ")).toBe("1.14.0");
+  });
+  it("a lower, equal, empty or invalid override changes nothing", () => {
+    for (const o of ["1.12.0", "1.13.1", "", null, undefined, "next"])
+      expect(raiseCliMinimum("1.13.1", o)).toBe("1.13.1");
+  });
+});
+
+describe("computerAutoUpdateOf: on only when set", () => {
+  it("absent or anything but true is off", () => {
+    expect(computerAutoUpdateOf({ autoUpdate: true })).toBe(true);
+    for (const meta of [null, {}, { autoUpdate: "true" }, { autoUpdate: 1 }])
+      expect(computerAutoUpdateOf(meta)).toBe(false);
+  });
+});
+
+describe("cliUpdateStateOf: where an update stands", () => {
+  const now = new Date("2026-12-11T12:00:00Z");
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+  const state = (
+    version: string | null,
+    lastJob: { status: string; queuedAt: Date } | null
+  ) => cliUpdateStateOf({ version, minimum: "1.13.1", lastJob, now });
+
+  it("at or above the minimum: nothing to update, whatever the jobs", () => {
+    expect(state("1.13.1", null)).toBeNull();
+    expect(
+      state("1.14.0", { status: "failed", queuedAt: ago(60_000) })
+    ).toBeNull();
+  });
+
+  it("below with no update asked lately: needed", () => {
+    expect(state("1.12.0", null)).toBe("needed");
+    expect(state(null, null)).toBe("needed");
+    expect(
+      state("1.12.0", {
+        status: "done",
+        queuedAt: ago(CLI_UPDATE_COUNTS_MS + 1),
+      })
+    ).toBe("needed");
+  });
+
+  it("an update asked less than ten minutes ago: updating", () => {
+    for (const status of ["queued", "leased", "running", "done"])
+      expect(state("1.12.0", { status, queuedAt: ago(60_000) })).toBe(
+        "updating"
+      );
+  });
+
+  it("still below ten minutes after it was asked, or the job failed: did not take", () => {
+    expect(
+      state("1.12.0", { status: "done", queuedAt: ago(CLI_UPDATE_TAKES_MS) })
+    ).toBe("did_not_take");
+    expect(state("1.12.0", { status: "failed", queuedAt: ago(1_000) })).toBe(
+      "did_not_take"
+    );
+    expect(state("1.12.0", { status: "stopped", queuedAt: ago(1_000) })).toBe(
+      "did_not_take"
+    );
+  });
+});
+
+describe("trusted folders", () => {
+  it("accepts absolute and home paths, refuses the rest", () => {
+    for (const ok of ["/", "/Users/me/code", "~", "~/code/synap"])
+      expect(isTrustedFolderPath(ok)).toBe(true);
+    for (const bad of [
+      "",
+      "code",
+      "./code",
+      "~me/code",
+      "/a/../etc",
+      " /a",
+      "/a\n/b",
+      `/${"a".repeat(600)}`,
+      42,
+    ])
+      expect(isTrustedFolderPath(bad)).toBe(false);
+  });
+
+  it("absent is null (the worker's own folder), a list is cleaned, never widened", () => {
+    expect(computerTrustedFoldersOf({})).toBeNull();
+    expect(computerTrustedFoldersOf(null)).toBeNull();
+    expect(computerTrustedFoldersOf({ trustedFolders: [] })).toEqual([]);
+    expect(
+      computerTrustedFoldersOf({
+        trustedFolders: ["/a", "rel", "/a", "~/b", 3],
+      })
+    ).toEqual(["/a", "~/b"]);
+    const many = Array.from({ length: 30 }, (_, i) => `/f${i}`);
+    expect(computerTrustedFoldersOf({ trustedFolders: many })).toHaveLength(
+      TRUSTED_FOLDERS_MAX
+    );
+  });
+});

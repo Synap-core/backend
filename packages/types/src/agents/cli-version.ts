@@ -1,0 +1,174 @@
+/**
+ * The Synap CLI a computer runs (`synap waker`, `synap worker`): the oldest
+ * version the pod lets start work, and where an update of it stands (plan
+ * d8d386c6 §2, decision proposal 46730960).
+ *
+ * ONE minimum, {@link CLI_MIN_VERSION}, bumped by the backend change that
+ * starts depending on a CLI behaviour, never above a published CLI (a
+ * tripwire pins it to the `synap-cli` sibling pin). A pod may only RAISE it
+ * for an emergency (`SYNAP_MIN_CLI_VERSION`, read by the pod's
+ * `cliMinimumVersion`).
+ *
+ * Three readers, one rule: the wake rule (`cli_outdated` in
+ * `AGENT_WAKE_REFUSALS`), the computer's poll and the run claim (HTTP 426
+ * `{ code: "cli_outdated", minimum, current }`), and the computer page
+ * ("Update needed").
+ *
+ * Pure: no database, no Node API.
+ */
+
+/**
+ * The oldest CLI that may start work. "1.13.0" = the newest stable published
+ * today (the pinned `synap-cli` package.json): the bump to the first stable
+ * with the run claim (1.13.1) lands with that release's pin bump, never
+ * before (a `next` build, 1.13.1-next.*, sorts below 1.13.1).
+ */
+export const CLI_MIN_VERSION = "1.13.0";
+
+/** The refusal code a computer below the minimum is answered (HTTP 426). */
+export const CLI_OUTDATED = "cli_outdated" as const;
+
+interface ParsedVersion {
+  core: [number, number, number];
+  pre: string[];
+}
+
+const VERSION =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function parseVersion(v: string | null | undefined): ParsedVersion | null {
+  const m = typeof v === "string" ? VERSION.exec(v.trim()) : null;
+  if (!m) return null;
+  return {
+    core: [Number(m[1]), Number(m[2]), Number(m[3])],
+    pre: m[4] ? m[4].split(".") : [],
+  };
+}
+
+function comparePre(a: string[], b: string[]): number {
+  // A release is above any of its prereleases (1.13.1-beta.2 < 1.13.1).
+  if (a.length === 0 || b.length === 0) return b.length - a.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (a[i] === undefined) return -1;
+    if (b[i] === undefined) return 1;
+    const an = /^\d+$/.test(a[i]!);
+    const bn = /^\d+$/.test(b[i]!);
+    if (an && bn) {
+      const d = Number(a[i]) - Number(b[i]);
+      if (d !== 0) return Math.sign(d);
+    } else if (an !== bn) {
+      return an ? -1 : 1;
+    } else if (a[i] !== b[i]) {
+      return a[i]! < b[i]! ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Semantic-version order of two CLI versions: negative, 0 or positive; `null`
+ * when either is not a version (build metadata is ignored, a prerelease is
+ * below its release).
+ */
+export function compareCliVersions(
+  a: string | null | undefined,
+  b: string | null | undefined
+): number | null {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return null;
+  for (let i = 0; i < 3; i++) {
+    const d = pa.core[i]! - pb.core[i]!;
+    if (d !== 0) return Math.sign(d);
+  }
+  return comparePre(pa.pre, pb.pre);
+}
+
+/**
+ * Is a computer's CLI below `minimum`? An unknown version (none stamped, or
+ * not a version) reads below: fail closed, the computer is told to update.
+ */
+export function cliVersionBelow(
+  version: string | null | undefined,
+  minimum: string
+): boolean {
+  const order = compareCliVersions(version, minimum);
+  return order === null || order < 0;
+}
+
+/**
+ * The minimum a pod enforces: `base` raised by `override` when it is a
+ * higher version. Lower, equal, or not a version: `base` (raise-only).
+ */
+export function raiseCliMinimum(
+  base: string,
+  override: string | null | undefined
+): string {
+  const order = compareCliVersions(override, base);
+  return order !== null && order > 0 ? override!.trim() : base;
+}
+
+/**
+ * "Update automatically", read off a computer's `agentMetadata.autoUpdate`:
+ * on only when set `true` (absent = off: a computer connected before the
+ * switch existed waits for its person; the setup flow turns it on).
+ */
+export function computerAutoUpdateOf(meta: unknown): boolean {
+  return (
+    !!meta &&
+    typeof meta === "object" &&
+    (meta as { autoUpdate?: unknown }).autoUpdate === true
+  );
+}
+
+// ─── Where an update of a computer's CLI stands ─────────────────────────────
+
+/**
+ * needed       — below the minimum, no update asked lately;
+ * updating     — an update was asked (`cli_update`) less than
+ *                {@link CLI_UPDATE_TAKES_MS} ago and has not failed;
+ * did_not_take — the update failed, or the computer still runs an old
+ *                version {@link CLI_UPDATE_TAKES_MS} after it was asked.
+ */
+export const CLI_UPDATE_STATES = [
+  "needed",
+  "updating",
+  "did_not_take",
+] as const;
+export type CliUpdateState = (typeof CLI_UPDATE_STATES)[number];
+
+/** How long an asked update has to show up in the computer's next polls. */
+export const CLI_UPDATE_TAKES_MS = 10 * 60_000;
+
+/**
+ * How long an update asked counts for this computer: an older one (a
+ * minimum raised weeks later) says nothing about the update needed now.
+ */
+export const CLI_UPDATE_COUNTS_MS = 24 * 60 * 60_000;
+
+/** The newest `cli_update` job of a computer, as its state reads it. */
+export interface CliUpdateJobLike {
+  status: string;
+  queuedAt: Date | string;
+}
+
+/**
+ * Where an update of a computer's CLI stands, from the version its waker
+ * last said, the minimum and its newest `cli_update` job. `null` = nothing
+ * to update (at or above the minimum).
+ */
+export function cliUpdateStateOf(p: {
+  version: string | null | undefined;
+  minimum: string;
+  lastJob: CliUpdateJobLike | null | undefined;
+  now: Date;
+}): CliUpdateState | null {
+  if (!cliVersionBelow(p.version, p.minimum)) return null;
+  const job = p.lastJob;
+  const queuedAt = job ? new Date(job.queuedAt).getTime() : NaN;
+  const age = p.now.getTime() - queuedAt;
+  if (!job || Number.isNaN(age) || age > CLI_UPDATE_COUNTS_MS) return "needed";
+  if (job.status === "failed" || job.status === "stopped")
+    return "did_not_take";
+  return age < CLI_UPDATE_TAKES_MS ? "updating" : "did_not_take";
+}

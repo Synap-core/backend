@@ -1,20 +1,28 @@
 "use client";
 
 /**
- * The two dialogs a computer's page opens: Rename, and Change key lifetime.
+ * The dialogs a computer's page opens: Rename, Change key lifetime, and its
+ * trusted folders (plan d8d386c6 §3).
  * Both write through `machines.*`, which let the computer's owner or a pod
  * admin act (`loadManageableMachine`) — the same doors from `/devices` and
  * `/my-devices`, so one dialog serves both.
  */
 
-import { Input, Radio, RadioGroup, addToast } from "@heroui/react";
+import { Input, Radio, RadioGroup, Textarea, addToast } from "@heroui/react";
+import { TRUSTED_FOLDERS_MAX } from "@synap-core/types/agents";
 import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { FormModal } from "../../components/form-modal";
 import { useSetMachineKeyTtl } from "../../../_lib/presence/use-sensitive-actions";
-import { days, validKeyTtl, type ComputerLike } from "./computer-model";
+import {
+  days,
+  parseTrustedFolders,
+  validKeyTtl,
+  type ComputerLike,
+} from "./computer-model";
+import { computersT } from "./copy";
 
 /** The failure in words a person can act on, else a plain fallback. */
 function failureText(err: { message: string }, fallback: string): string {
@@ -180,6 +188,87 @@ export function ComputerKeyLifetimeModal({
           isInvalid={!valid}
           errorMessage={`${computer.minKeyTtlDays}–${computer.maxKeyTtlDays} days`}
           description={`${computer.minKeyTtlDays}–${computer.maxKeyTtlDays} days`}
+        />
+      )}
+    </FormModal>
+  );
+}
+
+type TrustChoice = "default" | "custom";
+
+/**
+ * The folders whose own settings an agent's run on this computer may load
+ * (`machines.setTrustedFolders`): the default (only the folder its work
+ * starts in, `null`) or a list, one full path per line. The page owns the
+ * write (a sensitive action): this dialog collects and checks the list.
+ */
+export function TrustedFoldersModal({
+  computer,
+  isPending,
+  error,
+  onSave,
+  onClose,
+}: {
+  computer: Pick<ComputerLike, "name" | "trustedFolders">;
+  isPending: boolean;
+  /** The pod's refusal of the last save, in words. */
+  error: string | null;
+  onSave: (folders: string[] | null) => void;
+  onClose: () => void;
+}) {
+  const tc = computersT();
+  const current = computer.trustedFolders ?? null;
+  const [choice, setChoice] = useState<TrustChoice>(
+    current === null ? "default" : "custom"
+  );
+  const [text, setText] = useState((current ?? []).join("\n"));
+  const parsed = parseTrustedFolders(text);
+  const problem =
+    choice !== "custom"
+      ? null
+      : parsed.invalid.length > 0
+        ? tc("trusted.modal.invalid", {
+            n: parsed.invalid.length,
+            lines: parsed.invalid.join(", "),
+          })
+        : parsed.tooMany
+          ? tc("trusted.modal.tooMany", { max: TRUSTED_FOLDERS_MAX })
+          : null;
+  const next = choice === "default" ? null : parsed.folders;
+  const changed = JSON.stringify(next) !== JSON.stringify(current);
+  return (
+    <FormModal
+      title={tc("trusted.modal.title", { computer: computer.name })}
+      submitLabel={tc("trusted.modal.save")}
+      isPending={isPending}
+      canSubmit={!problem && changed}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => onSave(next)}
+    >
+      <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        {tc("trusted.modal.intro")}
+      </p>
+      <RadioGroup
+        aria-label={tc("trusted.title")}
+        value={choice}
+        onValueChange={(v) => setChoice(v as TrustChoice)}
+        size="sm"
+      >
+        <Radio value="default">{tc("trusted.modal.default")}</Radio>
+        <Radio value="custom">{tc("trusted.modal.custom")}</Radio>
+      </RadioGroup>
+      {choice === "custom" && (
+        <Textarea
+          size="sm"
+          label={tc("trusted.modal.label")}
+          description={tc("trusted.modal.hint")}
+          minRows={3}
+          value={text}
+          onValueChange={setText}
+          isInvalid={!!problem}
+          errorMessage={problem ?? undefined}
+          classNames={{ input: "font-mono text-[12px]" }}
         />
       )}
     </FormModal>

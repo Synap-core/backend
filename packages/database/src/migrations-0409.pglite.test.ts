@@ -64,6 +64,11 @@ const M0498 = readFileSync(
   resolve(HERE, "../migrations/0498_host_jobs_agent_add.sql"),
   "utf8"
 );
+/** 0511 adds the `cli_update` kind (the Synap CLI updated from pod admin). */
+const M0511 = readFileSync(
+  resolve(HERE, "../migrations/0511_host_jobs_cli_update.sql"),
+  "utf8"
+);
 /** 0415 renames the one-open-job index (hosted verb runs queue beside it). */
 const M0415 = readFileSync(
   resolve(HERE, "../migrations/0415_host_jobs_verb_runs.sql"),
@@ -212,8 +217,9 @@ describe("migration 0409 — installations", () => {
     ).rejects.toThrow(/installation_bindings_state_check/);
 
     // Every kind in every SETTLED status (one open job per installation is
-    // asserted on its own below); the kinds as they stand after 0498.
+    // asserted on its own below); the kinds as they stand after 0511.
     await pg.exec(M0498);
+    await pg.exec(M0511);
     const OPEN = ["queued", "leased", "running"];
     for (const kind of HOST_JOB_KINDS) {
       for (const status of HOST_JOB_STATUSES.filter((s) => !OPEN.includes(s))) {
