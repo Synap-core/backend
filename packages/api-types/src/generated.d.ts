@@ -26635,6 +26635,25 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+declare const PDF_REFUSAL_CODES: {
+	readonly badOutput: "PDF_ENGINE_BAD_OUTPUT";
+	readonly documentNotReadable: "DOCUMENT_NOT_READABLE";
+	readonly engineDown: "PDF_ENGINE_DOWN";
+	readonly engineOff: "PDF_ENGINE_OFF";
+	readonly engineRefused: "PDF_ENGINE_REFUSED";
+	readonly engineTimeout: "PDF_ENGINE_TIMEOUT";
+	readonly fileNoBytes: "FILE_NO_BYTES";
+	readonly fileNotFound: "FILE_NOT_FOUND";
+	readonly fileNotReadable: "FILE_NOT_READABLE";
+	readonly fileTooLarge: "FILE_TOO_LARGE";
+	readonly notAPdf: "NOT_A_PDF";
+	readonly notATextDocument: "NOT_A_TEXT_DOCUMENT";
+	readonly resultNotKept: "PDF_RESULT_NOT_KEPT";
+	readonly resultTooLarge: "RESULT_TOO_LARGE";
+	readonly storageUnreadable: "STORAGE_UNREADABLE";
+	readonly unsupportedType: "UNSUPPORTED_TYPE";
+};
+export type PdfRefusalCode = (typeof PDF_REFUSAL_CODES)[keyof typeof PDF_REFUSAL_CODES];
 export type PdfEngineState = "down" | "off" | "ok";
 /** What a page shows after "PDF on the pod". */
 export type DocumentPdfExportAnswer = {
@@ -26647,15 +26666,27 @@ export type DocumentPdfExportAnswer = {
 	status: "proposed";
 } | {
 	/**
-	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
-	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
-	 * failure carried none.
+	 * The PDF verb's refusal code (`PDF_ENGINE_OFF`, `PDF_RESULT_NOT_KEPT`,
+	 * …) for the page's own words; `null` when the failure carried none of
+	 * them. Typed as the one list (`refusal-codes.ts`), so a page's table of
+	 * words per code is complete or does not compile.
 	 */
-	code: string | null;
+	code: PdfRefusalCode | null;
 	/** The door's own sentence: a detail, never the headline. */
 	detail: string;
 	status: "failed";
 };
+/** What a page reads before offering "PDF on the pod". */
+export interface DocumentExportStatus {
+	pdfEngine: PdfEngineState;
+	/**
+	 * Given a document: would its PDF be kept for this person? `read_only` =
+	 * they read the document's space but may not add to it, so the run would
+	 * be refused before the engine (`PDF_RESULT_NOT_KEPT`). Absent when no
+	 * document was named.
+	 */
+	keep?: "ok" | "read_only";
+}
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -31523,6 +31554,12 @@ export type ExecuteCapabilityResult = {
 	kind: "error";
 	message: string;
 	providerRef?: string;
+	/**
+	 * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
+	 * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
+	 * `reasonCode`; never written into `message`.
+	 */
+	reasonCode?: string;
 	/**
 	 * ARGUMENT moment: the call did not match the verb's DECLARED schema, so
 	 * nothing was proposed and nothing ran. Structured on purpose — a generic
@@ -48309,11 +48346,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: DocumentPdfExportAnswer;
 		}>;
 		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				documentId: string;
+			} | undefined;
 			meta: object;
-			output: {
-				pdfEngine: PdfEngineState;
-			};
+			output: DocumentExportStatus;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
