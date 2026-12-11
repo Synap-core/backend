@@ -108,7 +108,7 @@ export function isCachedFrameRead(input: FrameReadInput): boolean {
 }
 
 /** Is this answer the pod's "unchanged" (frame contract 20)? */
-function isUnchanged(answer: unknown): boolean {
+function isUnchangedAnswer(answer: unknown): boolean {
   return (
     !!answer &&
     typeof answer === "object" &&
@@ -141,7 +141,7 @@ export function cachedFrameRead(
     // A map the frame asks again with its own version (the graph, back in
     // view): its own answer, and a NEW graph is kept for the next visit.
     return run(input).then((answer) => {
-      if (!isUnchanged(answer) && heldVersion(answer)) {
+      if (!isUnchangedAnswer(answer) && heldVersion(answer)) {
         const params = Object.fromEntries(
           Object.entries(input.params).filter(([k]) => k !== "version")
         );
@@ -168,7 +168,7 @@ export function cachedFrameRead(
         ...input,
         params: { ...input.params, version },
       });
-      if (!isUnchanged(answer)) return answer;
+      if (!isUnchangedAnswer(answer)) return answer;
       // The frame asked without a version: it gets the data, never
       // "unchanged". An "unchanged" for another version is read again whole.
       return (answer as { version?: unknown }).version === version
