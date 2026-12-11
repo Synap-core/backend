@@ -26,17 +26,23 @@
  */
 
 import { Button } from "@heroui/react";
-import { ChevronRight, Zap } from "lucide-react";
+import { Bot, ChevronRight, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import type { RuleStrength } from "@synap-core/types/skill-rule";
 import { humanizeToken } from "@synap-core/types/vocabulary";
-import { navHref, objectHrefFor } from "../../../../lib/console-nav";
-import { formatDate, formatRelative } from "../../../../lib/format";
+import { agentHref, navHref, objectHrefFor } from "../../../../lib/console-nav";
+import {
+  formatDate,
+  formatRelative,
+  readableError,
+} from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import type { Fact } from "../../../_lib/object/facts-grid";
 import { ResourceRow } from "../../components/resource-row";
+import { SegmentedChoice } from "../../components/segmented-choice";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS, knowhowT } from "./copy";
@@ -207,7 +213,8 @@ export function SkillRail({
     aSpace: t("where.space"),
   };
 
-  const parts: ReactNode[] = [];
+  // What drives the work first: who it reaches now, then what uses it.
+  const parts: ReactNode[] = [<ReachesNow key="reaches" skillId={skillId} />];
   if (skills.isError) {
     parts.push(
       <RailSection key="rules" title={t("skill.rules")}>
@@ -255,9 +262,7 @@ export function SkillRail({
       </RailSection>
     );
   }
-  return parts.length > 0 ? (
-    <div className="flex flex-col gap-5">{parts}</div>
-  ) : null;
+  return <div className="flex flex-col gap-5">{parts}</div>;
 }
 
 /** One linked object of a rule, as a row that opens its own page. */
@@ -338,9 +343,42 @@ export function RuleBody({
     return read?.data?.name ?? "…";
   };
   const factOff = fact.data ? !fact.data.skill.approved : false;
+  const strength = rule.data?.rule.strength ?? null;
+  const exceptionHref = navHref(
+    "approvals",
+    skill.workspaceId ? { space: skill.workspaceId } : undefined
+  );
 
   return (
     <div className="flex flex-col gap-4">
+      {rule.data && strength && (
+        <StrengthRow
+          ruleId={skill.id}
+          strength={strength}
+          rule={rule.data.rule.rule}
+          automationIds={live.map((b) => b.automationId)}
+          editable={role === "admin"}
+          onChanged={() => void rule.refetch()}
+        />
+      )}
+      {strength === "must" && role === "admin" && (
+        // A Must is words only (backend#1847): the pod stops it only as an
+        // Exception, whose home is Permissions › Exceptions (its space).
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-foreground/[0.04] px-3 py-2.5">
+          <p className="min-w-0 flex-1 text-[12.5px] text-foreground/80">
+            {t("rule.mustWhy")}
+          </p>
+          <Button
+            as={Link}
+            href={exceptionHref}
+            size="sm"
+            variant="flat"
+            radius="md"
+          >
+            {t("rule.turnIntoException")}
+          </Button>
+        </div>
+      )}
       {facts.draft && (
         <p className="text-[12.5px] text-foreground/80">{t("rule.draftWhy")}</p>
       )}
@@ -399,11 +437,11 @@ export function RuleBody({
           }
         />
       ))}
-      {role === "admin" && (
+      {role === "admin" && strength !== "must" && (
         <p className="flex flex-wrap items-center gap-1 text-[12px] text-foreground/65">
           {t("rule.exception")}
           <Link
-            href={navHref("approvals")}
+            href={exceptionHref}
             className="inline-flex items-center gap-0.5 rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {t("rule.exceptionDoor")}
@@ -411,6 +449,189 @@ export function RuleBody({
           </Link>
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * A rule's strength (backend#1847): Guidance (the default) or Must. An admin
+ * switches it through `skills.updateRule`, sending the rule back as the pod
+ * read it (words, where, draft, what it joins and runs) with only the
+ * strength changed: the door keeps everything it is sent, and a prose rule
+ * takes exactly that strength-only edit. Anyone else reads the word.
+ */
+function StrengthRow({
+  ruleId,
+  strength,
+  rule,
+  automationIds,
+  editable,
+  onChanged,
+}: {
+  ruleId: string;
+  strength: RuleStrength;
+  rule: {
+    intent: string;
+    scope: {
+      kind: "pod" | "workspace" | "user";
+      workspaceId?: string;
+      projectId?: string;
+    };
+    draft?: boolean;
+    factSkillId?: string;
+  };
+  automationIds: readonly string[];
+  editable: boolean;
+  onChanged: () => void;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const utils = trpc.useUtils();
+  const [note, setNote] = useState<string | null>(null);
+  const update = trpc.skills.updateRule.useMutation({
+    onSuccess: async (result) => {
+      if (result.status === "updated") {
+        setNote(null);
+        onChanged();
+        await utils.skills.list.invalidate();
+      } else if (result.status === "proposed") setNote(t("strength.proposed"));
+      else setNote(result.reason || t("strength.failed"));
+    },
+    onError: (err) =>
+      setNote(readableError(err.message) ?? t("strength.failed")),
+  });
+  const choose = (next: RuleStrength) => {
+    if (next === strength || update.isPending) return;
+    update.mutate({
+      id: ruleId,
+      intent: rule.intent,
+      scope: rule.scope,
+      draft: rule.draft === true,
+      ...(rule.factSkillId ? { factSkillId: rule.factSkillId } : {}),
+      automationIds: [...automationIds],
+      strength: next,
+    });
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[11.5px] text-foreground/65">
+        {t("fact.strength")}
+      </span>
+      {editable ? (
+        <SegmentedChoice
+          radio
+          ariaLabel={t("fact.strength")}
+          active={strength}
+          onSelect={choose}
+          options={[
+            { key: "guidance", label: t("strength.guidance") },
+            { key: "must", label: t("strength.must") },
+          ]}
+        />
+      ) : (
+        <span className="text-[13px] text-foreground">
+          {strength === "must" ? t("strength.must") : t("strength.guidance")}
+        </span>
+      )}
+      {note && (
+        <p role="status" className="text-[12px] text-foreground/65">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Which agents a skill or a rule reaches now (`knowhow.reachesNow`,
+ * backend#1847), each a door to its agent. Marks name the exception only:
+ * a rule is not pushed to an agent that connects by itself (it loads what it
+ * asks for), so that row says "Not pushed" and is left out of the count; a
+ * rule the turn skips says why (too long, no room). A rule whose skill is off
+ * still reaches (its own words are pushed): its page says so beside the
+ * skill, never here as "not reaching". A failed read says so with Retry; an
+ * agent the read could not see is counted apart, never as "not reached".
+ */
+export function ReachesNow({ skillId }: { skillId: string }) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const role = useConsoleRole();
+  const router = useRouter();
+  const reach = trpc.knowhow.reachesNow.useQuery(
+    { skillId },
+    { staleTime: 30_000, retry: false }
+  );
+  if (reach.isLoading) return null;
+  if (reach.isError)
+    return (
+      <RailSection title={t("reaches.title")}>
+        <ReadFailed
+          message={t("reaches.failed")}
+          onRetry={() => void reach.refetch()}
+        />
+      </RailSection>
+    );
+  const data = reach.data;
+  if (!data) return null;
+  const isRule = data.kind === "rule";
+  const rows = data.agents.map((a) => ({
+    ...a,
+    notPushed: isRule && a.delivery === "connects",
+  }));
+  const counted = rows.filter((r) => !r.notPushed).length;
+  return (
+    <RailSection
+      title={`${t("reaches.title")} · ${t("reaches.count", { n: counted })}`}
+    >
+      {rows.length === 0 ? (
+        <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>
+      ) : (
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {rows.map((a) => (
+            <ResourceRow
+              key={a.agentUserId}
+              Icon={Bot}
+              primary={a.name?.trim() || t("personality.unnamedAgent")}
+              secondary={
+                a.notPushed
+                  ? undefined
+                  : a.reaches === "always"
+                    ? t("reaches.always")
+                    : t("reaches.fits")
+              }
+              status={
+                a.notPushed
+                  ? { kind: "unknown", label: t("mark.notPushed") }
+                  : a.skipped === "too-long"
+                    ? { kind: "stale", label: t("mark.tooLong") }
+                    : a.skipped === "no-room"
+                      ? { kind: "stale", label: t("mark.noRoom") }
+                      : undefined
+              }
+              onSelect={
+                role === "admin"
+                  ? () => router.push(agentHref(a.agentUserId))
+                  : undefined
+              }
+            />
+          ))}
+        </div>
+      )}
+      {data.capped && (
+        <p className="text-[12px] text-foreground/65">{t("reaches.capped")}</p>
+      )}
+      {data.unreadAgents > 0 && (
+        <p className="text-[12px] text-foreground/65">
+          {t("reaches.unread", { n: data.unreadAgents })}
+        </p>
+      )}
+    </RailSection>
+  );
+}
+
+/** A rule's rail: the agents it reaches now. */
+export function RuleRail({ skillId }: { skillId: string }) {
+  return (
+    <div className="flex flex-col gap-5">
+      <ReachesNow skillId={skillId} />
     </div>
   );
 }

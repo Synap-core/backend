@@ -54,6 +54,7 @@ import { TOOLS_CATALOGS } from "../../../(admin)/tools/_lib/copy";
 import { KNOWHOW_CATALOGS } from "../../../(admin)/knowhow/_lib/copy";
 import {
   RuleBody,
+  RuleRail,
   SkillRail,
   ruleFacts,
   skillFacts,
@@ -286,7 +287,9 @@ export function SkillObject({
         ),
         ...(knowhow === "skill"
           ? { rail: <SkillRail skillId={skill.id} slug={row.slug} /> }
-          : {}),
+          : knowhow === "rule"
+            ? { rail: <RuleRail skillId={skill.id} /> }
+            : {}),
         advanced: {
           ids: [
             { label: t("id.tool"), value: skill.id },

@@ -11,7 +11,12 @@
  * Draft (it cannot fire), a review date. A rule with none of them draws none.
  */
 
-import { isRuleSkill, type RuleSkillLike } from "@synap-core/types/skill-rule";
+import {
+  isRuleSkill,
+  readRuleStrength,
+  type RuleSkillLike,
+  type RuleStrength,
+} from "@synap-core/types/skill-rule";
 import {
   matchesKnowhowSearch,
   ruleFactsOf,
@@ -47,6 +52,8 @@ export interface RuleRow {
   reviewBy: string | null;
   /** The skill it joins, or null. */
   factSkillId: string | null;
+  /** Guidance (the default, never drawn) or Must (backend#1847). */
+  strength: RuleStrength;
 }
 
 /** Every rule among the skills, in the read's order (newest first). */
@@ -60,6 +67,7 @@ export function rulesOf(skills: readonly RuleSourceLike[]): RuleRow[] {
     workspaceId: s.workspaceId ?? null,
     approved: s.approved,
     ...ruleFactsOf(s.metadata),
+    strength: readRuleStrength(s.metadata),
   }));
 }
 
@@ -87,12 +95,16 @@ export function automationsByRule(
   return out;
 }
 
-/** A rule's one mark, the exception it is: Off, then Draft. None when it is neither. */
-export type RuleMark = "off" | "draft";
+/**
+ * A rule's one mark, the exception it is: Off, then Draft, then Must.
+ * None for a guidance rule in effect (the default is never drawn).
+ */
+export type RuleMark = "off" | "draft" | "must";
 
 export function ruleMarkOf(
-  row: Pick<RuleRow, "approved" | "draft">
+  row: Pick<RuleRow, "approved" | "draft" | "strength">
 ): RuleMark | null {
   if (!row.approved) return "off";
-  return row.draft ? "draft" : null;
+  if (row.draft) return "draft";
+  return row.strength === "must" ? "must" : null;
 }

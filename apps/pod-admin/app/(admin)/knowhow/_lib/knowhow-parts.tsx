@@ -120,7 +120,9 @@ export function RuleLine({
             ? mark("stale", t("mark.off"))
             : m === "draft"
               ? mark("unknown", t("mark.draft"))
-              : undefined
+              : m === "must"
+                ? mark("unknown", t("mark.must"))
+                : undefined
         }
         onSelect={() => router.push(href)}
         actions={actions}

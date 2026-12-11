@@ -40,6 +40,18 @@ describe("a rule's one mark", () => {
     expect(ruleMarkOf(plain!)).toBeNull();
   });
 
+  it("is Must for a hard line in effect, and Off and Draft come first (backend#1847)", () => {
+    const [must, offMust] = rulesOf([
+      row({ id: "must", metadata: { strength: "must" } }),
+      row({ id: "off-must", approved: false, metadata: { strength: "must" } }),
+    ]);
+    expect(ruleMarkOf(must!)).toBe("must");
+    expect(ruleMarkOf(offMust!)).toBe("off");
+    // Only the literal "must" hardens a rule (data, not trust).
+    const [loose] = rulesOf([row({ id: "x", metadata: { strength: "MUST" } })]);
+    expect(ruleMarkOf(loose!)).toBeNull();
+  });
+
   it("is Draft for a rule that cannot fire, Off for one turned off, Off first", () => {
     expect(ruleMarkOf(draft!)).toBe("draft");
     expect(ruleMarkOf(off!)).toBe("off");
