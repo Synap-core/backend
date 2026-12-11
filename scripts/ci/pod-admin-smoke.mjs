@@ -26,7 +26,7 @@
  *      --network host`), with POD_URL = the stub and POD_PUBLIC_URL =
  *      PUBLIC_POD_URL.
  *   3. Every row of PAGES, checked by `checkPage` (status, the pod address
- *      carrying the public pod URL, no empty shell, the redirect target).
+ *      in the RSC payload, no empty shell, the redirect target).
  *
  * Usage:
  *   node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/.next/standalone/apps/pod-admin/server.js
