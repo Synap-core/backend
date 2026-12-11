@@ -90,9 +90,11 @@ export function RenderersCard() {
   const locale = useConsoleLocale();
   // Same query (and cache) as the object frame (`useObjectRenderer`).
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
-  const updatesRead = trpc.renderers.updates.useQuery(undefined, {
-    retry: false,
-  });
+  // Synap's own pack's updates, whichever pack is the default.
+  const updatesRead = trpc.renderers.updates.useQuery(
+    { bundleSlug: SYNAP_RENDERERS_SLUG },
+    { retry: false }
+  );
   const history = trpc.packageUpdates.history.useQuery(
     { slug: SYNAP_RENDERERS_SLUG, limit: 1 },
     { retry: false }

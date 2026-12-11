@@ -169,5 +169,12 @@
  *      answered per key, `CellBridgeBatchAnswer`): a whiteboard asked one
  *      read per card, a space map one per failing automation (finding
  *      eec3b2d7).
+ *  31  the block actions the host knows are part of the shape
+ *      (`@synap-core/types/actions`): `set-project-icon` (`projects.update`)
+ *      and `set-space-icon` (`workspaces.setIdentityIcon`) join
+ *      `answer-ask`, each sent as `act { action, subjectId, input: { icon },
+ *      fingerprint }` by the icon picker cell (founder, 10 Dec 2026). A
+ *      bundle built for 31 sends them; a pod on 30 would deny them, so it
+ *      holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 30;
+export const CELL_BRIDGE_CONTRACT_VERSION = 31;

@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   applyMove: vi.fn(),
   applyShare: vi.fn(),
   setIgnore: vi.fn(),
+  setIcon: vi.fn(),
   membership: { role: "owner" } as { role: string } | null,
   proposalStatus: "pending",
   updates: [] as unknown[],
@@ -88,6 +89,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     WorkspaceRepository: class {
       setHealthIgnore(...a: unknown[]) {
         return h.setIgnore(...a);
+      }
+      setIdentityIcon(...a: unknown[]) {
+        return h.setIcon(...a);
       }
     },
     getWorkspaceMembership: async () => h.membership,
@@ -183,6 +187,7 @@ beforeEach(() => {
     h.applyMove,
     h.applyShare,
     h.setIgnore,
+    h.setIcon,
   ])
     fn.mockReset();
   h.ctxs = [];
@@ -446,6 +451,40 @@ describe("workspace/update — set_health_ignore", () => {
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.setIgnore).not.toHaveBeenCalled();
+    expect(h.updates).toHaveLength(0);
+  });
+});
+
+describe("workspace/update — set_identity_icon", () => {
+  it("sets the icon through the ONE writer, as the approver; null clears it", async () => {
+    const res = await run("workspace/update", {
+      id: WS,
+      operation: "set_identity_icon",
+      icon: "glyph:rocket",
+    });
+    expect(h.setIcon).toHaveBeenCalledWith(WS, "glyph:rocket", APPROVER);
+    expect(res).toMatchObject({ success: true, primaryId: WS });
+    await run("workspace/update", {
+      id: WS,
+      operation: "set_identity_icon",
+      icon: null,
+    });
+    expect(h.setIcon).toHaveBeenLastCalledWith(WS, null, APPROVER);
+  });
+
+  it.each([
+    ["a word", { icon: "rocket" }],
+    ["a missing icon (never read as a clear)", {}],
+  ])("%s is refused and nothing is written or approved", async (_n, body) => {
+    h.updates.length = 0;
+    await expect(
+      run("workspace/update", {
+        id: WS,
+        operation: "set_identity_icon",
+        ...body,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.setIcon).not.toHaveBeenCalled();
     expect(h.updates).toHaveLength(0);
   });
 });
