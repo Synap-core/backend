@@ -136,6 +136,15 @@ const READERS: Record<string, Handling> = {
     evidence: [/readRuleMetadata\([^)]*\);\s*if \(!meta\) continue/],
   },
 
+  // ── Mirrors what the IS pushes: a prose rule is a standing rule ────────
+  "packages/api/src/services/knowhow/turn-tiers.ts": {
+    why: "the backend mirror of the IS skill block (what reaches an agent): the IS pushes a prose rule as a standing rule, its words from the body, so the mirror places it there too",
+    evidence: [
+      /row\.category === "rule" \|\| row\.metadata\?\.rule != null/,
+      /typeof meta\?\.intent === "string" \? meta\.intent : row\.body/,
+    ],
+  },
+
   // ── Not a skills reader / counts prose as a skill ──────────────────────
   "packages/api/src/services/proposals/pending-rules.ts": {
     why: "reads pending rule/create PROPOSALS (target_type 'rule'), not skills rows; a category change is a skill/update proposal",
