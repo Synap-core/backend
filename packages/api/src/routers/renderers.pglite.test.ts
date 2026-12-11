@@ -50,10 +50,6 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async () => h.admin,
 }));
-vi.mock("../utils/audit-log.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  auditLog: async () => null,
-}));
 
 import { widgetDefinitions } from "@synap/database/schema";
 import { renderersRouter } from "./renderers.js";
