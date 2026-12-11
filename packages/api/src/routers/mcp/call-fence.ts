@@ -45,7 +45,7 @@ import {
 import { toolDefinition } from "./define-tool.js";
 import {
   readRequestRunFence,
-  runSupersededText,
+  runSupersededBody,
   type RunFence,
 } from "../../services/focus-sessions/run-fence.js";
 import { toolError } from "./tool-errors.js";
@@ -149,22 +149,13 @@ export async function runFenceRefusal(
   if (!tool || tool.annotations?.readOnlyHint === true) return null;
   const fence = await readFence();
   if (!fence) return null;
-  const message = runSupersededText(fence);
+  const body = runSupersededBody(fence);
   if (toolName === RUN_FENCE_WAIT_TOOL) {
     return {
       content: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            superseded: true,
-            code: "RUN_SUPERSEDED",
-            by: fence.by,
-            epoch: fence.epoch,
-            message,
-          }),
-        },
+        { type: "text", text: JSON.stringify({ superseded: true, ...body }) },
       ],
     };
   }
-  return toolError(message);
+  return toolError(body.message);
 }

@@ -72,8 +72,8 @@ describe("sessionRunView", () => {
     });
   });
 
-  it("a run that took over from a replaced one says so: this computer by name, another by the host it named", () => {
-    const took = (machineUserId: string | null) =>
+  it("a run that took over from a replaced one says so, naming the computer the pod read", () => {
+    const took = (computer: string | null) =>
       sessionRunView(
         ok(
           holder({
@@ -81,26 +81,22 @@ describe("sessionRunView", () => {
               ...holder({}).runner!,
               tookOver: {
                 epoch: 2,
-                from: {
-                  machineUserId,
-                  processHost: "old-laptop.local",
-                  lastSeenAt: "2026-12-09T08:02:00.000Z",
-                },
+                from: { computer, lastSeenAt: "2026-12-09T08:02:00.000Z" },
               },
             },
           })
         )
       );
-    expect(took(PC)).toMatchObject({
+    expect(took("old-laptop")).toMatchObject({
       kind: "live",
       tookOver: {
         epoch: 2,
-        computer: "devbox",
+        computer: "old-laptop",
         stoppedAt: "2026-12-09T08:02:00.000Z",
       },
     });
     expect(took(null)).toMatchObject({
-      tookOver: { epoch: 2, computer: "old-laptop.local" },
+      tookOver: { epoch: 2, computer: null },
     });
     // A run that replaced none carries no line (the live view above is exact).
     expect(sessionRunView(ok(holder({})))).not.toHaveProperty("tookOver");

@@ -156,8 +156,8 @@ export interface HolderRunner {
   tookOver?: {
     epoch: number | null;
     from: {
-      machineUserId: string | null;
-      processHost: string | null;
+      /** Its computer's name, else the host it named (`computerOf`); null = unknown. */
+      computer: string | null;
       /** When the replaced run last called the pod. */
       lastSeenAt: string;
     };
@@ -219,6 +219,7 @@ export type HolderFactRunner = Pick<
       | "processId"
       | "epoch"
       | "fenced"
+      | "computer"
     >
   >;
 
@@ -313,8 +314,7 @@ export function deriveSessionHolder(
             tookOver: {
               epoch: runner.epoch ?? null,
               from: {
-                machineUserId: replaced.machineUserId ?? null,
-                processHost: replaced.processHost ?? null,
+                computer: replaced.computer ?? null,
                 lastSeenAt: replaced.lastSeenAt,
               },
             },

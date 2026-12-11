@@ -938,11 +938,25 @@ describe("nobody is running it: handed at is THE hand clock (sessionHandedAtSql)
       await agree(enrolled);
       // Marked handed later still (`attachSessionAgent`'s mark).
       const marked = at(2 * H);
+      const mark = (value: string) =>
+        q(
+          `update focus_sessions set metadata = jsonb_build_object('handedAt', jsonb_build_object($2::text, $3::text)) where id = $1`,
+          [S, STALE, value]
+        );
+      await mark(marked);
+      await agree(marked);
+      // A room entry written after the mark (a lazy room enrolling the
+      // roster) never moves a hand that has its mark.
+      const late = at(H / 2);
       await q(
-        `update focus_sessions set metadata = jsonb_build_object('handedAt', jsonb_build_object($2::text, $3::text)) where id = $1`,
-        [S, STALE, marked]
+        `update channel_members set created_at = $2 where channel_id = $1`,
+        [room, late]
       );
       await agree(marked);
+      // A mark that is not an instant counts as none, for both readers: the
+      // room entry stands in, and neither read fails.
+      await mark("2026-02-30T10:00:00.000Z");
+      await agree(late);
     } finally {
       await cleanup();
     }
