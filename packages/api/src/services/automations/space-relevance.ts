@@ -215,7 +215,7 @@ export async function readReactionSpaceFacts(
       branches.map((b) => drizzleSql`(${b})`),
       drizzleSql` union all `
     )
-  )) as FactRow[] | { rows: FactRow[] };
+  )) as unknown as FactRow[] | { rows: FactRow[] };
   // postgres.js returns the rows; the PGlite driver (tests) wraps them.
   const rows = Array.isArray(res) ? res : res.rows;
   const json = (text: string | null): Record<string, unknown> => {
