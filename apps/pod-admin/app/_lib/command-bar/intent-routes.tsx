@@ -31,7 +31,8 @@ import {
   type NavAudience,
 } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { POD_URL, trpc } from "../../../lib/trpc";
+import { trpc } from "../../../lib/trpc";
+import { podUrl } from "../../../lib/pod-address";
 import { openPath } from "../../open/open-shell";
 import {
   attachmentMime,
@@ -215,7 +216,7 @@ export function useIntentRoutes({
             }
             setSending(true);
             void uploadSessionFile({
-              podUrl: POD_URL,
+              podUrl: podUrl(),
               file,
               fileName: file.name,
               workspaceId: landing.workspaceId,

@@ -17,7 +17,8 @@ import { ThemeProvider as NextThemesProvider } from "next-themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
 import SuperJSON from "superjson";
-import { trpc, POD_URL } from "../lib/trpc";
+import { trpc } from "../lib/trpc";
+import { fetchPodAddress, podUrl, setPodAddress } from "../lib/pod-address";
 import { podFetch } from "../lib/pod-fetch";
 import { PodUrlMissing } from "./_lib/pod-url-missing";
 import {
@@ -32,11 +33,7 @@ import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-p
 import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
 import type { ConsoleRole } from "../lib/route-policy";
 
-export function Providers({
-  children,
-  identityId,
-  consoleRole,
-}: {
+type ProvidersProps = {
   children: ReactNode;
   /**
    * The viewer's role as the proxy found it (`x-pod-console-role`; `member`
@@ -49,7 +46,42 @@ export function Providers({
    * cache kept in this browser; with none, nothing is kept.
    */
   identityId: string | null;
+};
+
+/**
+ * Mounts nothing of the console until it knows where its pod is. The address
+ * comes from the root layout's `podUrl` prop (props travel in the RSC payload,
+ * which a browser that renders alone after a failed server render still has);
+ * with none, from the console's own `/api/runtime-config`. If neither gives a
+ * usable address, the one notice is drawn and nothing is sent
+ * (`lib/pod-fetch.ts` would refuse a relative target anyway).
+ */
+export function Providers({
+  podUrl: seed,
+  ...rest
+}: ProvidersProps & {
+  /** The address the server read from POD_PUBLIC_URL for this request ("" when unusable). */
+  podUrl: string;
 }) {
+  const [state, setState] = useState<"ready" | "loading" | "missing">(() =>
+    setPodAddress(seed) ? "ready" : "loading"
+  );
+  useEffect(() => {
+    if (state !== "loading") return;
+    let live = true;
+    void fetchPodAddress().then((address) => {
+      if (live) setState(setPodAddress(address) ? "ready" : "missing");
+    });
+    return () => {
+      live = false;
+    };
+  }, [state]);
+  if (state === "missing") return <PodUrlMissing />;
+  if (state === "loading") return null;
+  return <ProvidersReady {...rest} />;
+}
+
+function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
   // QueryClient + tRPC client created once per mount — `useState` keeps
   // them stable across re-renders without using a ref.
   const [queryClient] = useState(
@@ -72,7 +104,7 @@ export function Providers({
 
   const [trpcClient] = useState(() => {
     const transport = {
-      url: `${POD_URL}/trpc`,
+      url: `${podUrl()}/trpc`,
       transformer: SuperJSON,
       fetch: podFetch,
     };
@@ -118,10 +150,6 @@ export function Providers({
       buster: QUERY_CACHE_BUSTER,
     });
   }, [queryClient, identityId]);
-
-  // No pod address (a deployment error, or a browser that rendered alone after
-  // a failed server render): say so once, send nothing (`lib/pod-fetch.ts`).
-  if (POD_URL === "") return <PodUrlMissing />;
 
   return (
     <NextThemesProvider

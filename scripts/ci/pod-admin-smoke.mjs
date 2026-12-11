@@ -9,9 +9,10 @@
  * produced `ReferenceError: Cannot access 'l' before initialization` in the
  * built bundle (fixed in backend#1804). On a server render error Next sends a
  * 500 with an EMPTY shell (`<body><div hidden=""><!--$--><!--/$--></div>`,
- * no root layout, so no `window.__SYNAP_POD_ADMIN_RUNTIME__` script) and the
- * browser renders client-side, where the console then talks to its own
- * origin. CI booted only the API, and the image job had no smoke at all, so
+ * no root layout) and the browser renders client-side. Then the pod address
+ * was an inline script that never ran, so the console talked to its own
+ * origin. It now travels as the root layout's `podUrl` prop (in the RSC
+ * payload the page carries) and from `/api/runtime-config`; no inline script. CI booted only the API, and the image job had no smoke at all, so
  * this could only be found in production.
  *
  * ── WHAT IT DOES ─────────────────────────────────────────────────────────────
@@ -24,7 +25,7 @@
  *      or the exact image about to be pushed (`--image <tag>`, `docker run
  *      --network host`), with POD_URL = the stub and POD_PUBLIC_URL =
  *      PUBLIC_POD_URL.
- *   3. Every row of PAGES, checked by `checkPage` (status, the runtime script
+ *   3. Every row of PAGES, checked by `checkPage` (status, the pod address
  *      carrying the public pod URL, no empty shell, the redirect target).
  *
  * Usage:
@@ -47,10 +48,16 @@ export const PUBLIC_POD_URL = "https://pod.smoke.test";
  * 30 s memory on it; the stub accepts any non-empty value).
  */
 export const SESSION_COOKIE = "ory_kratos_session=smoke";
-/** The root layout's inline script (`app/layout.tsx` runtimeConfigScript). */
-export const RUNTIME_SCRIPT = "<script>window.__SYNAP_POD_ADMIN_RUNTIME__=";
-/** The same script, carrying the public pod address it was given. */
-export const RUNTIME_WITH_POD_URL = `${RUNTIME_SCRIPT}${JSON.stringify({ podUrl: PUBLIC_POD_URL })}`;
+/**
+ * The root layout hands `Providers` the pod address as a prop
+ * (`app/layout.tsx`), which Next writes into the page's RSC payload as
+ * `"podUrl":"<address>"` (backslash-escaped inside the payload's JS string).
+ * A page that only HAS the address elsewhere (a stray string) is not enough:
+ * the key and the address must sit together.
+ */
+export const POD_URL_PROP = /podUrl\\*"\s*:\s*\\*"([^"\\]*)/;
+/** The console's own door for the same address (`app/api/runtime-config/route.ts`). */
+export const RUNTIME_CONFIG_PATH = "/api/runtime-config";
 /**
  * Next's error shell: a body with no attributes (the root layout did not
  * render, so no `className`) opening on the hidden boundary. Seen verbatim on
@@ -60,7 +67,8 @@ export const EMPTY_SHELL = '<body><div hidden=""><!--$--><!--/$--></div>';
 
 /**
  * THE PAGES, one list. `signedIn` sends SESSION_COOKIE.
- *   render    200, the runtime script with the public pod URL, no empty shell
+ *   render    200, the pod address in the RSC payload, no empty shell
+ *   config    200 JSON `{podUrl}` = the public pod URL, never cached
  *   redirect  307 to `to` (path + query; a string is exact, a RegExp matches)
  */
 export const PAGES = [
@@ -74,6 +82,7 @@ export const PAGES = [
     to: /^\/(home|start)([/?].*)?$/,
   },
   { path: "/login", signedIn: false, expect: "render" },
+  { path: RUNTIME_CONFIG_PATH, signedIn: false, expect: "config" },
   {
     path: "/home",
     signedIn: false,
@@ -94,8 +103,8 @@ export const pageLabel = (page) =>
 /**
  * What is wrong with one answer, as `{code, text}` rows; empty = as expected.
  * `res` is `{status, location, body, error?}`, `baseUrl` resolves a relative
- * Location. Codes: no-answer, status, empty-shell, no-runtime-script,
- * wrong-pod-url, location.
+ * Location. Codes: no-answer, status, empty-shell, no-pod-url-prop,
+ * wrong-pod-url, location, bad-config.
  */
 export function checkPage(page, res, baseUrl) {
   if (res.error)
@@ -112,15 +121,45 @@ export function checkPage(page, res, baseUrl) {
         code: "empty-shell",
         text: "Next's empty error shell: the server render threw (read the console log below)",
       });
-    if (!res.body.includes(RUNTIME_SCRIPT))
+    const prop = POD_URL_PROP.exec(res.body);
+    if (!prop)
       reasons.push({
-        code: "no-runtime-script",
-        text: `no runtime script (${RUNTIME_SCRIPT}) in the raw HTML: the root layout did not render on the server`,
+        code: "no-pod-url-prop",
+        text: `no "podUrl" prop in the page's RSC payload: the root layout did not hand Providers the pod address`,
       });
-    else if (!res.body.includes(RUNTIME_WITH_POD_URL))
+    else if (prop[1] !== PUBLIC_POD_URL)
       reasons.push({
         code: "wrong-pod-url",
-        text: `the runtime script does not carry ${JSON.stringify({ podUrl: PUBLIC_POD_URL })} (POD_PUBLIC_URL not read at request time)`,
+        text: `the podUrl prop is ${JSON.stringify(prop[1])}, expected ${JSON.stringify(PUBLIC_POD_URL)} (POD_PUBLIC_URL not read at request time)`,
+      });
+    if (/__SYNAP_POD_ADMIN_RUNTIME__/.test(res.body))
+      reasons.push({
+        code: "inline-script",
+        text: "the page still carries the removed inline runtime script",
+      });
+    return reasons;
+  }
+  if (page.expect === "config") {
+    if (res.status !== 200)
+      reasons.push({
+        code: "status",
+        text: `status ${res.status}, expected 200`,
+      });
+    let json = null;
+    try {
+      json = JSON.parse(res.body);
+    } catch {
+      /* reported below */
+    }
+    if (!json || json.podUrl !== PUBLIC_POD_URL)
+      reasons.push({
+        code: "bad-config",
+        text: `body is not ${JSON.stringify({ podUrl: PUBLIC_POD_URL })}`,
+      });
+    if (!/no-store/.test(res.cacheControl ?? ""))
+      reasons.push({
+        code: "bad-config",
+        text: `Cache-Control is ${JSON.stringify(res.cacheControl)}, expected no-store`,
       });
     return reasons;
   }
@@ -164,6 +203,7 @@ export async function requestPage(baseUrl, page) {
     return {
       status: res.status,
       location: res.headers.get("location"),
+      cacheControl: res.headers.get("cache-control"),
       body: await res.text(),
     };
   } catch (e) {

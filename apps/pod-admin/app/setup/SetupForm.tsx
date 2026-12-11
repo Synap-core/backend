@@ -20,9 +20,7 @@ import { useCallback, useEffect as _useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Card, CardBody, Input } from "@heroui/react";
 import { KeyRound, AlertCircle, CheckCircle2 } from "lucide-react";
-import { publicPodUrl } from "../../lib/public-pod-url";
-
-const POD_URL = publicPodUrl();
+import { podUrl } from "../../lib/pod-address";
 
 export function SetupForm() {
   const searchParams = useSearchParams();
@@ -71,7 +69,7 @@ export function SetupForm() {
           headers["Authorization"] = `Bearer ${adminToken.trim()}`;
         }
 
-        const res = await fetch(`${POD_URL}/api/hub/setup/first-admin`, {
+        const res = await fetch(`${podUrl()}/api/hub/setup/first-admin`, {
           method: "POST",
           headers,
           body: JSON.stringify(body),

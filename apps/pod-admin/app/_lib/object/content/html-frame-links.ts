@@ -16,7 +16,7 @@ import {
   type FrameExternalLink,
   type FrameLinkAction,
 } from "@synap-core/types/cell-bridge";
-import { publicPodUrl } from "../../../../lib/public-pod-url";
+import { podUrl } from "../../../../lib/pod-address";
 import { objectPage } from "./markdown-model";
 
 /** What the host knows and can do; the browser's own is `browserFrameLinkEnv`. */
@@ -125,7 +125,7 @@ export function browserFrameLinkEnv(
       try {
         // Unset or malformed in a console with no pod address: only its own
         // origin is then ours, which is the safe reading.
-        origins.push(new URL(publicPodUrl()).origin);
+        origins.push(new URL(podUrl()).origin);
       } catch {
         /* the console's own origin alone */
       }

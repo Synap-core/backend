@@ -16,7 +16,7 @@ import { Mic, Paperclip, Plus, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
-import { POD_URL } from "../../../lib/trpc";
+import { podUrl } from "../../../lib/pod-address";
 import { attachmentProblem, type Words } from "./attach-model";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import {
@@ -191,7 +191,7 @@ export function useDictation({ onText }: { onText: (said: string) => void }) {
     let text: string | null = null;
     try {
       const res = await fetch(
-        `${POD_URL.replace(/\/$/, "")}/api/media/transcribe`,
+        `${podUrl().replace(/\/$/, "")}/api/media/transcribe`,
         { method: "POST", body, credentials: "include" }
       );
       if (!res.ok) said = transcribeRefusal(res.status);

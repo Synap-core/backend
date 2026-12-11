@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { POD_URL } from "../../../lib/trpc";
+import { podUrlOrNull } from "../../../lib/pod-address";
 import {
   freshFor,
   MediaSignError,
@@ -42,7 +42,7 @@ export async function signStoredMedia(
  * Sign one stored media reference for the person reading — the console's half
  * of the app's `useStoredFileUrl`. The pod's file doors read the Kratos cookie
  * (`credentials: "include"`, the same as every tRPC call this console makes to
- * `POD_URL`), so a reader gets exactly the bytes the pod would show them.
+ * `podUrl()`), so a reader gets exactly the bytes the pod would show them.
  *
  * One signing per blob per screen (the query cache is keyed by the path), and
  * it is re-signed shortly before the URL expires, so a page left open does not
@@ -57,11 +57,12 @@ export function useStoredMedia(
   }: { viaEntityId?: string | null; enabled?: boolean } = {}
 ): SignState & { refetch: () => void; podConfigured: boolean } {
   const path = ref ? signingPath(ref, viaEntityId) : null;
+  const pod = podUrlOrNull() ?? "";
   const query = useQuery<SignedMedia>({
-    queryKey: ["stored-media", POD_URL, path],
-    enabled: enabled && Boolean(path && POD_URL),
+    queryKey: ["stored-media", pod, path],
+    enabled: enabled && Boolean(path && pod),
     retry: false,
-    queryFn: () => signStoredMedia(POD_URL, path!),
+    queryFn: () => signStoredMedia(pod, path!),
     staleTime: (q) => freshFor(q.state.data?.expiresAt),
     refetchInterval: (q) =>
       q.state.data ? freshFor(q.state.data.expiresAt) : false,
@@ -71,6 +72,6 @@ export function useStoredMedia(
     data: query.data,
     error: query.error,
     refetch: () => void query.refetch(),
-    podConfigured: Boolean(POD_URL),
+    podConfigured: Boolean(pod),
   };
 }
