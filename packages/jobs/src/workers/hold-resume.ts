@@ -126,6 +126,34 @@ const logger = createLogger({ module: "hold-resume" });
 export const HOLD_RESUME_QUEUE = "hold-resume";
 
 /**
+ * The dedup window of a fact's sends to this queue (`singletonSeconds`). On a
+ * STANDARD-policy queue, as this one is (`createAllQueues` gives none), a bare
+ * `singletonKey` is unique under no index in pg-boss 10.4.2 (`src/plans.js`:
+ * `job_i1`..`job_i3` are the short, singleton and stately policies); only
+ * with `singletonSeconds` does the job carry `singleton_on` and `job_i4`
+ * make (name, slot, key) unique, in every state but cancelled. Each key here
+ * names ONE fact (a move's event id, an observation's id, an answer's
+ * landing), so a send of the same key is a redelivery and one per window is
+ * right. An hour (as the Waits' `WAIT_FACT_DEDUP_SECONDS`): a redelivery
+ * comes from an outbox retry after a crash between the send and the settle,
+ * minutes later. Residual, stated: the slot is aligned to the clock, so a
+ * redelivery that crosses an hour boundary is a second job; the job is
+ * idempotent (a resume is a compare-and-set from the paused status), so it
+ * costs one read.
+ */
+export const HOLD_RESUME_FACT_DEDUP_SECONDS = 3600;
+
+/** One job per fact: the send options of a fact's key (none without an id). */
+export function holdResumeOnce(key: string | null | undefined): {
+  singletonKey?: string;
+  singletonSeconds?: number;
+} {
+  return key
+    ? { singletonKey: key, singletonSeconds: HOLD_RESUME_FACT_DEDUP_SECONDS }
+    : {};
+}
+
+/**
  * How long a check gate still held after AI came back waits before it is
  * graded again: the AI service caches a pod's entitlement for 120 s, so a
  * top-up can read "available" on the Control Plane while the judge is still
@@ -1107,9 +1135,9 @@ export const holdResumeReactor: Reactor = {
         {
           waits: { sessionId: payload.subjectId },
         } satisfies HoldResumeJobData,
-        payload.eventId
-          ? { singletonKey: `hold-resume:ended:${payload.eventId}` }
-          : {}
+        holdResumeOnce(
+          payload.eventId && `hold-resume:ended:${payload.eventId}`
+        )
       );
     }
     // A proposal moved: the holds that wait on it as a WAIT (`proposal:<id>`)
@@ -1121,9 +1149,9 @@ export const holdResumeReactor: Reactor = {
         {
           waits: { proposalId: payload.subjectId },
         } satisfies HoldResumeJobData,
-        payload.eventId
-          ? { singletonKey: `hold-resume:proposal:${payload.eventId}` }
-          : {}
+        holdResumeOnce(
+          payload.eventId && `hold-resume:proposal:${payload.eventId}`
+        )
       );
     }
     if (d.category === "paused" && waitsOn) {
@@ -1135,9 +1163,7 @@ export const holdResumeReactor: Reactor = {
               ? { sessionId: waitsOn.sessionId }
               : { proposalId: waitsOn.proposalId },
         } satisfies HoldResumeJobData,
-        payload.eventId
-          ? { singletonKey: `hold-resume:wait:${payload.eventId}` }
-          : {}
+        holdResumeOnce(payload.eventId && `hold-resume:wait:${payload.eventId}`)
       );
     }
     // A pause that waits on a THING's move: decided now on that thing's
@@ -1149,9 +1175,9 @@ export const holdResumeReactor: Reactor = {
         {
           pausedOn: `${pausedOn.subjectType}:${pausedOn.subjectId}`,
         } satisfies HoldResumeJobData,
-        payload.eventId
-          ? { singletonKey: `hold-resume:paused-on:${payload.eventId}` }
-          : {}
+        holdResumeOnce(
+          payload.eventId && `hold-resume:paused-on:${payload.eventId}`
+        )
       );
     }
     await boss.send(
@@ -1165,7 +1191,7 @@ export const holdResumeReactor: Reactor = {
         },
       } satisfies HoldResumeJobData,
       // A redelivered transition is one wake, not two.
-      payload.eventId ? { singletonKey: `hold-resume:${payload.eventId}` } : {}
+      holdResumeOnce(payload.eventId && `hold-resume:${payload.eventId}`)
     );
   },
 };
