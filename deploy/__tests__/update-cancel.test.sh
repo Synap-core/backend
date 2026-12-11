@@ -75,7 +75,7 @@ accepted=0
 for argv in "--release fast" "--release stable" "--release main-abcdef1" "--release v1.2.3" "-r fast" "-v v1.2.3" "--version 1.2.3-rc.1" \
             "fast" "stable" "latest" "main-1234567" "v1.2.3" "1.2.3" "--from-source" "--from-source --dev-host" "--unattended" \
             "--release fast --force" "--release main-1234567 --allow-older-or-same-commit" "--follow" "--status" "--cancel" "--replace" "--help" "-h" \
-            "--build" "--local" "--insecure-skip-verify" "--from-image"; do
+            "--build" "--local" "--insecure-skip-verify" "--from-image" "--release fast --no-smoke"; do
   # shellcheck disable=SC2086  # the words are the point
   _synap_update_check_args $argv >/dev/null 2>&1; rc=$?
   if [ "$rc" = 0 ]; then accepted=$((accepted + 1)); else bad "args: '$argv' is a real way to call synap update and was refused (rc $rc)"; fi

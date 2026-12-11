@@ -226,6 +226,11 @@ export function createModuleFrameHost(options: {
   onWriteError?: (err: unknown, request: CellFrameWriteRequest) => void;
 }): (event: CellBridgeEventLike) => Promise<void> {
   const { identity, lens, client } = options;
+  const readSurface =
+    options.readSurface ??
+    (identity.typeKey
+      ? { kind: "cell" as const, typeKey: identity.typeKey }
+      : null);
   const workspaceScope: CellFrameWorkspaceScope = lens.workspaceId
     ? { type: "workspace", workspaceId: lens.workspaceId }
     : { type: "pod" };
@@ -234,6 +239,8 @@ export function createModuleFrameHost(options: {
     mechanism: options.mechanism ?? "module",
     ...(options.acts === true ? { acts: true } : {}),
     lens,
+    // Named in the leaf's read-budget warning (observe only).
+    ...(readSurface ? { surfaceLabel: frameSurfaceKey(readSurface) } : {}),
     identity: {
       ...(identity.typeKey ? { typeKey: identity.typeKey } : {}),
       ...(identity.viewId ? { viewId: identity.viewId } : {}),
@@ -257,10 +264,7 @@ export function createModuleFrameHost(options: {
     read: refusalAware(
       frameReadFor(
         client,
-        options.readSurface ??
-          (identity.typeKey
-            ? { kind: "cell", typeKey: identity.typeKey }
-            : null),
+        readSurface,
         {
           workspaceId: lens.workspaceId,
           projectId: lens.projectId ?? null,
@@ -308,9 +312,9 @@ function refusalAware(
   onRefused: (() => void) | undefined
 ): FrameRead {
   if (!onRefused) return read;
-  return async (op, params) => {
+  return async (op, params, load) => {
     try {
-      return await read(op, params);
+      return await read(op, params, load);
     } catch (err) {
       if (isProjectFilterRefusal(err)) onRefused();
       throw err;

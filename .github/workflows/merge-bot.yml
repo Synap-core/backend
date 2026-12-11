@@ -5,7 +5,10 @@ name: Merge bot
 # queue, and gives the PRs that went red only because main was red ONE fresh
 # CI run once main is green again: it merges main into such a PR's branch
 # (GitHub's update-branch, at the head it judged), or toggles draft -> ready
-# when the branch already holds main. It never merges a PR, never bypasses,
+# when the branch already holds main. On sweeps it also keeps stale PRs from
+# rotting: one update-branch for a stale red PR behind main, one comment on a
+# stale conflicting PR or a stale draft (closing it only when the repository
+# variable STALE_DRAFT_CLOSE is `true`), bounded per pass. It never merges a PR, never bypasses,
 # never pushes or rebases (GitHub writes the update's merge commit). Rules,
 # and why a plain re-run would not do:
 # scripts/ci/merge-bot.mjs; tripwire: scripts/ci/merge-bot.tripwire.test.ts.
@@ -157,4 +160,10 @@ jobs:
           MERGE_BOT_TOKEN: ${{ steps.bot-token.outputs.token }}
           LAYOUT_TOKEN: ${{ steps.reader-token.outputs.token }}
           MERGE_BOT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          # The stale-PR sweep (F) closes a draft idle 48 h only when the
+          # repository variable STALE_DRAFT_CLOSE is `true` (default: it
+          # comments only). Its writes need nothing more than the app token
+          # already has (update-branch: contents; comments, close: pull
+          # requests); the queued-run count reads with `actions: read`.
+          STALE_DRAFT_CLOSE: ${{ vars.STALE_DRAFT_CLOSE }}
         run: node scripts/ci/merge-bot.mjs

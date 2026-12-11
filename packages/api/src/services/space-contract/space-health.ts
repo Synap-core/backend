@@ -62,6 +62,16 @@
  * `expectedOutputs` on any of its playbooks. A library (no playbook, no
  * automation) never fires. This is not "missing is a warning": every other
  * check still reports a missing declaration as a fact.
+ *
+ * SURFACE OVER BUDGET (design aa6166ee, observe only): the frames drawn in
+ * this space (cells and pages whose reads the frame read door logged in it)
+ * whose p90 reads per LOAD over the last {@link FRAME_LOAD_WINDOW_DAYS} days
+ * pass the default read budget (`CELL_BRIDGE_DEFAULT_READ_BUDGET`: 20 calls,
+ * depth 4). Only rows with a load id count (a read logged without one is not
+ * a load); no load at all is `cannot_tell`, never "ok". Tier INFO
+ * (principled default, named so it can be overridden): the budget is
+ * observed, not enforced, and a surface declares no budget of its own yet,
+ * so a heavy surface is worth a look, not yet drift from a contract.
  */
 
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
@@ -82,6 +92,7 @@ export const HEALTH_CHECK_IDS = [
   "items-stuck",
   "produced-vs-declared",
   "outputs-undeclared",
+  "surface-over-budget",
 ] as const;
 export type HealthCheckId = (typeof HEALTH_CHECK_IDS)[number];
 
@@ -160,8 +171,14 @@ export const OUTPUT_WINDOW_DAYS = 14;
 export const FINDINGS_PER_CHECK = 6;
 export const EVIDENCE_PER_FINDING = 5;
 export const IGNORED_SHOWN = 8;
-/** The report's own size, in characters of JSON (the MCP reply cap is 16 KB). */
-export const HEALTH_MAX_CHARS = 6000;
+/**
+ * The report's own size, in characters of JSON (the MCP reply cap is 16 KB).
+ * 6500 since the eleventh check (`surface-over-budget`, 11 Dec 2026): 6000
+ * held ten checks.
+ */
+export const HEALTH_MAX_CHARS = 6500;
+/** The surface-over-budget window: a constant bound on the frame read log read. */
+export const FRAME_LOAD_WINDOW_DAYS = 7;
 
 export interface HealthEvidence {
   kind:
@@ -171,7 +188,8 @@ export interface HealthEvidence {
     | "status"
     | "skill"
     | "kind"
-    | "automation";
+    | "automation"
+    | "surface";
   id?: string;
   name: string;
   note?: string;
@@ -287,6 +305,28 @@ export interface HealthOutputsRead {
   truncated: boolean;
 }
 
+/** The p90 reads per load of one surface logged in the space (loads with a load id only). */
+export interface HealthSurfaceLoads {
+  surfaceKind: string;
+  surfaceKey: string;
+  /** Distinct load ids in the window. */
+  loads: number;
+  p90Calls: number;
+  /** Null when none of its loads carried a depth. */
+  p90Depth: number | null;
+}
+
+export interface HealthFrameLoadsRead {
+  /** One row per surface with at least one load in the window, heaviest first. */
+  rows: HealthSurfaceLoads[];
+  /** The read stopped at its cap: a surface past it is not judged. */
+  truncated: boolean;
+  /** Why the key's grant does not read this space's frame read log; null = read. */
+  withheld: string | null;
+  /** The budget the rows are judged against. */
+  budget: { calls: number; depth: number };
+}
+
 export interface HealthRelationProperty {
   id: string;
   slug: string;
@@ -314,6 +354,8 @@ export interface SpaceHealthInputs {
   outputs: Read<HealthOutputsRead>;
   /** The space's own automations (not archived), a few of them. */
   automations: Read<HealthAutomationsRead>;
+  /** The frames logged in this space, per load (`surface-over-budget`). */
+  frameLoads: Read<HealthFrameLoadsRead>;
   /**
    * Why the reader's key may not read this space's playbooks whole (its
    * grant), or absent/null when it may. The playbook rows, and the contract's
@@ -394,7 +436,7 @@ const done = (notes: string[], findings: HealthFinding[]): Partial_ => ({
   findings,
 });
 
-// ── the ten checks ──────────────────────────────────────────────────────────
+// ── the eleven checks ───────────────────────────────────────────────────────
 
 function overlap(i: SpaceHealthInputs): Partial_ {
   if (!i.playbooks.ok)
@@ -1122,6 +1164,67 @@ function workless(
   ]);
 }
 
+/**
+ * The frames drawn in this space whose p90 reads per load pass the budget.
+ * INFO each; no load with a load id in the window: `cannot_tell`.
+ */
+function surfaceOverBudget(i: SpaceHealthInputs): Partial_ {
+  if (!i.frameLoads.ok)
+    return {
+      status: "unavailable",
+      reason: i.frameLoads.error,
+      notes: [],
+      findings: [],
+    };
+  const { rows, truncated, withheld, budget } = i.frameLoads.value;
+  // Compact words: eleven checks share the report's size cap.
+  const days = `in ${FRAME_LOAD_WINDOW_DAYS} days`;
+  if (withheld)
+    return {
+      status: "cannot_tell",
+      reason: `${withheld}: not "within budget"`,
+      notes: [],
+      findings: [],
+    };
+  if (rows.length === 0)
+    return {
+      status: "cannot_tell",
+      reason: `no frame load ${days}: not "within budget"`,
+      notes: [],
+      findings: [],
+    };
+  const notes = [
+    `${rows.length}${truncated ? "+" : ""} surface(s) measured ${days}, p90 per load vs ${budget.calls} reads, depth ${budget.depth} (observe only)`,
+  ];
+  if (truncated) notes.push("capped: the lighter surfaces are not judged");
+  const findings: HealthFinding[] = [];
+  for (const r of rows) {
+    const overCalls = r.p90Calls > budget.calls;
+    const overDepth = r.p90Depth !== null && r.p90Depth > budget.depth;
+    if (!overCalls && !overDepth) continue;
+    const label = `${r.surfaceKind} ${r.surfaceKey}`;
+    findings.push(
+      finding(
+        {
+          key: `surface-over-budget:${r.surfaceKind}:${r.surfaceKey}`,
+          tier: "info",
+          what: `${label}: p90 ${r.p90Calls} reads${r.p90Depth !== null ? `, depth ${r.p90Depth}` : ""} per load over ${r.loads} load(s) ${days} (budget ${budget.calls}, depth ${budget.depth}).`,
+          evidence: [
+            {
+              kind: "surface",
+              ...(r.surfaceKind === "document" ? { id: r.surfaceKey } : {}),
+              name: label,
+            },
+          ],
+          fix: "Batch reads; ask together what needs no earlier answer (synap_inspect_surface: reads per load).",
+        },
+        i.since
+      )
+    );
+  }
+  return done(notes, findings);
+}
+
 // ── ignores ─────────────────────────────────────────────────────────────────
 
 function parseIgnores(raw: Read<unknown>): {
@@ -1164,11 +1267,12 @@ const RUN: Record<HealthCheckId, (i: SpaceHealthInputs) => Partial_> = {
   "items-stuck": stuck,
   "produced-vs-declared": producedVsDeclared,
   "outputs-undeclared": outputsUndeclared,
+  "surface-over-budget": surfaceOverBudget,
 };
 
 const NO_TIERS = () => ({ error: 0, warn: 0, info: 0 });
 
-/** Run the ten checks. A check that throws is `unavailable`; the rest still run. */
+/** Run the eleven checks. A check that throws is `unavailable`; the rest still run. */
 export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
   const { map: ignores, problems } = parseIgnores(i.ignores);
   const matched = new Set<string>();

@@ -635,6 +635,14 @@ jobs:
         timeout-minutes: 5
         run: node scripts/ci/pod-admin-smoke.mjs --image pod-admin:smoke-test
 
+      # The same smoke the way `synap update` runs it on a pod before it
+      # installs this console (H2): from INSIDE the image, whose copy of the
+      # script it ships (apps/pod-admin/Dockerfile), in a throwaway container.
+      # Exit 3 = a page failed, 2 = could not run; both fail this step.
+      - name: Pod admin renders signed-in pages (the smoke synap update runs, inside the image)
+        timeout-minutes: 5
+        run: docker run --rm pod-admin:smoke-test node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/server.js
+
       - name: Build and push pod-admin image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

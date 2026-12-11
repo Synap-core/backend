@@ -11,8 +11,18 @@
  * Release gate's build and the pod admin image before it is pushed. Named
  * `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -28,6 +38,7 @@ import {
 import { decide } from "../ci-changes.mjs";
 import {
   EMPTY_SHELL,
+  EXIT,
   PAGES,
   PUBLIC_POD_URL,
   RUNTIME_SCRIPT,
@@ -435,5 +446,170 @@ describe("CI runs the smoke where the incident would have been caught", () => {
       });
       expect(d.gate, f).toBe(true);
     }
+  });
+});
+
+describe("the exit code is the verdict `synap update` reads (H2)", () => {
+  // `synap update` refuses a console as BROKEN only on PAGES_FAILED; any other
+  // non-zero code means the smoke did not run. Node itself exits 1 on an
+  // uncaught error or a missing script, so 1 must never mean "a page failed".
+  const SMOKE = fileURLToPath(
+    new URL("./pod-admin-smoke.mjs", import.meta.url)
+  );
+  let dir = "";
+  let fake = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "pod-admin-smoke-exit-"));
+    fake = join(dir, "server.mjs");
+    // A console the REAL smoke boots with `--server`: it reads PORT/HOSTNAME
+    // as Next's standalone server does. FAKE_CONSOLE: good | incident | crash.
+    writeFileSync(
+      fake,
+      `import { createServer } from "node:http";
+import { PAGES, SESSION_COOKIE } from ${JSON.stringify(new URL("./pod-admin-smoke.mjs", import.meta.url).href)};
+const mode = process.env.FAKE_CONSOLE;
+if (mode === "crash") { console.error("boom at boot"); process.exit(1); }
+const good = ${JSON.stringify(goodHtml)};
+const incident = ${JSON.stringify(incidentHtml)};
+createServer((req, res) => {
+  const base = "http://" + req.headers.host;
+  const path = new URL(req.url, base).pathname;
+  if (path === "/api/health") { res.writeHead(200); return res.end("ok"); }
+  const signedIn = (req.headers.cookie ?? "").includes(SESSION_COOKIE);
+  const page = PAGES.find((p) => p.path === path && p.signedIn === signedIn);
+  if (!page) { res.writeHead(404); return res.end(); }
+  if (page.expect === "render") {
+    const broken = mode === "incident" && page.signedIn;
+    res.writeHead(broken ? 500 : 200, { "content-type": "text/html" });
+    return res.end(broken ? incident : good);
+  }
+  const to = page.to instanceof RegExp ? "/home" : page.to;
+  res.writeHead(307, { location: new URL(to, base).href });
+  res.end();
+}).listen(Number(process.env.PORT), process.env.HOSTNAME);
+`
+    );
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const smoke = (args: string[], consoleMode = "good") =>
+    spawnSync(process.execPath, [SMOKE, ...args], {
+      env: { ...process.env, FAKE_CONSOLE: consoleMode, GITHUB_ACTIONS: "" },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+
+  it("one code per verdict, none of them node's own 1", () => {
+    expect(EXIT).toEqual({ PASSED: 0, NOT_RUN: 2, PAGES_FAILED: 3 });
+    expect(EXIT.PAGES_FAILED).not.toBe(1);
+  });
+
+  it("a console that renders every page: PASSED", { timeout: 120_000 }, () => {
+    const r = smoke(["--server", fake]);
+    expect(r.status, r.stdout + r.stderr).toBe(EXIT.PASSED);
+    expect(r.stdout).toContain(`All ${pages.length} pages as expected`);
+  });
+
+  it(
+    "the incident (signed-in pages 500): PAGES_FAILED",
+    { timeout: 120_000 },
+    () => {
+      const r = smoke(["--server", fake], "incident");
+      expect(r.status, r.stdout + r.stderr).toBe(EXIT.PAGES_FAILED);
+      expect(r.stdout).toContain(
+        "✗ GET /home (signed in): status 500, expected 200"
+      );
+    }
+  );
+
+  it(
+    "a console that never starts: NOT_RUN, never PAGES_FAILED",
+    { timeout: 120_000 },
+    () => {
+      const r = smoke(["--server", fake], "crash");
+      expect(r.status, r.stdout + r.stderr).toBe(EXIT.NOT_RUN);
+      expect(r.stderr).toContain("the console exited before it answered");
+    }
+  );
+
+  it("bad usage or a missing server: NOT_RUN", () => {
+    expect(smoke(["--nope"]).status).toBe(EXIT.NOT_RUN);
+    expect(smoke(["--server", join(dir, "absent.js")]).status).toBe(
+      EXIT.NOT_RUN
+    );
+  });
+});
+
+describe("`synap update` runs the smoke the image ships, as CI runs it (H2)", () => {
+  const synap = read("synap");
+  const dockerfile = read("apps/pod-admin/Dockerfile");
+  // DERIVED from the engine: the command it runs inside the console image.
+  const cmd = /^_UE_SMOKE_CMD=\(([^)]+)\)$/m.exec(synap)?.[1]?.split(/\s+/);
+  const serverCmd = /CMD \["node", "([^"]+)"\]/.exec(dockerfile)?.[1];
+
+  it("the engine runs this script, with --server = the image's own server", () => {
+    expect(cmd).toEqual([
+      "node",
+      "scripts/ci/pod-admin-smoke.mjs",
+      "--server",
+      serverCmd,
+    ]);
+  });
+
+  it("the image ships the script at that path, in the stage that runs", () => {
+    const runner = dockerfile.slice(dockerfile.search(/^FROM \S+ AS runner$/m));
+    expect(runner).toMatch(/^WORKDIR \/app$/m);
+    expect(runner).toMatch(
+      new RegExp(
+        `^COPY (--chown=\\S+ )?scripts/ci/pod-admin-smoke\\.mjs \\./${cmd?.[1]?.replace(/\./g, "\\.")}$`,
+        "m"
+      )
+    );
+    // Node built-ins only: the runner stage has no node_modules for it.
+    const imports = [
+      ...read("scripts/ci/pod-admin-smoke.mjs").matchAll(
+        /^import .* from "([^"]+)";$/gm
+      ),
+    ].map((m) => m[1]);
+    expect(imports.length).toBeGreaterThan(0);
+    for (const i of imports) expect(i, i).toMatch(/^node:/);
+  });
+
+  it("the engine refuses a console as broken only on PAGES_FAILED", () => {
+    const fn = synap.slice(
+      synap.indexOf("_ue_console_smoke() {"),
+      synap.indexOf("\n}\n", synap.indexOf("_ue_console_smoke() {"))
+    );
+    expect(fn).toContain(`"\${_UE_SMOKE_CMD[@]}"`);
+    // `case "$rc"`: 0 passed, PAGES_FAILED → 1 (broken), the rest → 2 (did not run).
+    expect(fn).toMatch(
+      new RegExp(`\\n\\s+${EXIT.PAGES_FAILED}\\)\\n[^]*?return 1 ;;`)
+    );
+    expect(fn.match(/return 1\b/g)).toHaveLength(1);
+  });
+
+  it("CI's image job runs the same command inside the image, before the push", () => {
+    const text = read(".github/workflows/docker-publish.yml");
+    const start = text.search(/^ {2}build-and-push-pod-admin:\n/m);
+    const rest = text.slice(start + 1);
+    const end = rest.search(/^ {2}[a-z][\w-]*:\n/m);
+    const s = (
+      rest.slice(0, end < 0 ? undefined : end).split(/^ {4}steps:\n/m)[1] ?? ""
+    )
+      .split(/^ {6}- /m)
+      .slice(1);
+    const local = s.findIndex(
+      (x) => /docker\/build-push-action/.test(x) && /push: false/.test(x)
+    );
+    const tag = /tags: (\S+)/.exec(s[local] ?? "")?.[1];
+    const inImage = s.findIndex((x) =>
+      x.includes(`run: docker run --rm ${tag} ${cmd?.join(" ")}\n`)
+    );
+    const push = s.findIndex(
+      (x) => /docker\/build-push-action/.test(x) && /push: true/.test(x)
+    );
+    expect(tag).toBeTruthy();
+    expect(inImage).toBeGreaterThan(local);
+    expect(push).toBeGreaterThan(inImage);
+    expect(s[inImage]).not.toMatch(/continue-on-error|\|\| true/);
   });
 });

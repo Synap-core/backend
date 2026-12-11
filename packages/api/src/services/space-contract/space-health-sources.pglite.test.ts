@@ -15,7 +15,15 @@
  *    than 14 days), past the session floor (another person's run), a deleted
  *    record, or missing a kind declared only on a stage;
  *  - outputs-undeclared counting an archived automation as work, or missing
- *    a live one.
+ *    a live one;
+ *  - surface-over-budget judging something other than the p90 reads per
+ *    LOAD of THIS space's frames in the last 7 days: a surface past 20
+ *    calls or depth 4 is named, a light one is not, even when its heavy
+ *    loads are older than the window (rules out "no time bound"); reads
+ *    with no load id are never a load (rules out "the null group is a
+ *    load"); another space's heavy frame is not named; a space with no
+ *    load is cannot_tell, never ok; a depth always 1 (the negative
+ *    control's mutation) misses the deep surface.
  *
  * Cannot see: a real pod's data, the Hub and MCP doors.
  */
@@ -567,6 +575,125 @@ describe("readSpaceHealth on a seeded space", () => {
     await expect(readSpaceHealth(reader, WS_HID)).rejects.toThrow(
       /No space .* that you can see/
     );
+  });
+
+  it("surface-over-budget: the p90 reads per load of this space's frames, the last 7 days; no load is cannot_tell", async () => {
+    /** `loads` loads of `perLoad` reads each, read r at depth min(r, maxDepth). */
+    const seed = (o: {
+      ws: string;
+      key: string;
+      loads: number;
+      perLoad: number;
+      maxDepth: number;
+      daysAgo?: number;
+      withLoad?: boolean;
+    }) =>
+      q(
+        `insert into frame_read_log (user_id, workspace_id, surface_kind, surface_key, op, params_hash, allowed, declared, at, load_id, depth)
+         select $1, $2::uuid, 'cell', $3, 'entities.list', 'h', true, false,
+                now() - make_interval(days => $4::int),
+                case when $5::boolean then $6 || '-' || l::text else null end,
+                case when $5::boolean then least(r, $7::int) else null end
+         from generate_series(1, $8::int) l, generate_series(1, $9::int) r`,
+        [
+          ALICE,
+          o.ws,
+          o.key,
+          o.daysAgo ?? 1,
+          o.withLoad ?? true,
+          `${o.key.replace(/[^A-Za-z0-9]/g, "_")}_${o.daysAgo ?? 1}`,
+          o.maxDepth,
+          o.loads,
+          o.perLoad,
+        ]
+      );
+    const SOB = "surface-over-budget";
+    const before = (await readSpaceHealth(reader, WS_OTHER)).checks.find(
+      (x) => x.id === SOB
+    )!;
+    expect(before).toMatchObject({ status: "cannot_tell", findings: [] });
+
+    // Past the calls budget: 25 reads a load.
+    await seed({
+      ws: WS,
+      key: "cell:x:heavy",
+      loads: 10,
+      perLoad: 25,
+      maxDepth: 1,
+    });
+    // Past the depth budget: a waterfall 6 deep.
+    await seed({
+      ws: WS,
+      key: "cell:x:deep",
+      loads: 10,
+      perLoad: 6,
+      maxDepth: 6,
+    });
+    // Light now; heavy loads only outside the window.
+    await seed({
+      ws: WS,
+      key: "cell:x:light",
+      loads: 10,
+      perLoad: 2,
+      maxDepth: 2,
+    });
+    await seed({
+      ws: WS,
+      key: "cell:x:light",
+      loads: 30,
+      perLoad: 50,
+      maxDepth: 9,
+      daysAgo: 10,
+    });
+    // Many reads with no load id: not a load.
+    await seed({
+      ws: WS,
+      key: "cell:x:noload",
+      loads: 1,
+      perLoad: 100,
+      maxDepth: 1,
+      withLoad: false,
+    });
+    // Heavy, but another space's.
+    await seed({
+      ws: WS_HID,
+      key: "cell:x:elsewhere",
+      loads: 5,
+      perLoad: 40,
+      maxDepth: 1,
+    });
+    // Reads with no load id in the space with no load: still no load.
+    await seed({
+      ws: WS_OTHER,
+      key: "cell:x:quiet",
+      loads: 1,
+      perLoad: 30,
+      maxDepth: 1,
+      withLoad: false,
+    });
+
+    const c = (await readSpaceHealth(reader, WS)).checks.find(
+      (x) => x.id === SOB
+    )!;
+    expect(c.status).toBe("findings");
+    expect(c.findings.map((f) => [f.key, f.tier]).sort()).toEqual([
+      [`${SOB}:cell:cell:x:deep`, "info"],
+      [`${SOB}:cell:cell:x:heavy`, "info"],
+    ]);
+    const byKey = new Map(c.findings.map((f) => [f.key, f]));
+    expect(byKey.get(`${SOB}:cell:cell:x:heavy`)!.what).toContain(
+      "p90 25 reads, depth 1 per load over 10 load(s)"
+    );
+    expect(byKey.get(`${SOB}:cell:cell:x:deep`)!.what).toContain(
+      "p90 6 reads, depth 6"
+    );
+    expect(c.notes.join("|")).toContain("3 surface(s) measured");
+
+    const after = (await readSpaceHealth(reader, WS_OTHER)).checks.find(
+      (x) => x.id === SOB
+    )!;
+    expect(after).toMatchObject({ status: "cannot_tell", findings: [] });
+    expect(after.reason).toContain("no frame load");
   });
 });
 
