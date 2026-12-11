@@ -9,6 +9,8 @@
  *    defect); another event refreshes nothing;
  *  - a burst folds into one leading and one trailing refresh a second
  *    (rules out "a refresh per push" and "the last push is dropped");
+ *  - a push while one of the three reads is in flight waits for it, then
+ *    refreshes once (rules out the restart-mid-read storm, finding 4d658ace);
  *  - a reconnect refreshes, the first connect does not;
  *  - every connect asks a FRESH presence ticket (`auth` is a function) and
  *    hands `{ userId, token }`; a failed or unusable ticket hands an empty
@@ -27,6 +29,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ATTENTION_EVENTS,
+  ATTENTION_READ_PATHS,
   ATTENTION_RETRY_CAP_MS,
   attentionRetryCeiling,
   attentionRetryDelay,
@@ -142,6 +145,43 @@ describe("startAttentionLive", () => {
     // A later push, after the window: at once again.
     socket.emit("proposal:reviewed", {});
     expect(refreshed()).toEqual([3, 3, 3]);
+  });
+
+  it("a push while a read is in flight waits for it, then refreshes once", async () => {
+    const socket = new FakeSocket();
+    const c = caches();
+    let reading = false;
+    const stop = startAttentionLive({
+      askTicket: async () => ({ ticket: "synap_pt_abc", userId: "person-1" }),
+      caches: c.bag,
+      random: TOP,
+      busy: () => reading,
+      open: () => socket,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    socket.emit("notification:new", {});
+    expect(c.refreshed()).toEqual([1, 1, 1]);
+    reading = true; // the refresh started the reads, slower than a window
+    socket.emit("focus_session:updated", {});
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(c.refreshed()).toEqual([1, 1, 1]);
+    reading = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(c.refreshed()).toEqual([2, 2, 2]);
+    stop();
+  });
+
+  it("the in-flight check names the three reads it refreshes", () => {
+    const { bag } = caches();
+    expect(
+      ATTENTION_READ_PATHS.map(
+        ([router, proc]) =>
+          typeof (bag as unknown as Record<string, Record<string, unknown>>)[
+            router
+          ]?.[proc]
+      )
+    ).toEqual(["object", "object", "object"]);
+    expect(ATTENTION_READ_PATHS).toHaveLength(3);
   });
 
   it("a reconnect refreshes; the first connect does not", async () => {
