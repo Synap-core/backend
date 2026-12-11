@@ -233,6 +233,68 @@ describe("views.execute — one page of a saved view", () => {
     expect((lean.entities as unknown[]).length).toBe(ROWS.length);
   });
 
+  it("relations are only those BETWEEN the page's rows: never one to a thing in a space the reader is not in", async () => {
+    // B's own space, which A is not a member of, holds X; X is related to two
+    // of A's rows. A relation from a visible row to X would hand A X's id,
+    // its kind, the relation's type, metadata, space and author.
+    const B = randomUUID();
+    const WB = randomUUID();
+    const X = randomUUID();
+    await q(`insert into users (id, email) values ($1, $2)`, [
+      B,
+      `${B}@example.test`,
+    ]);
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'b',$2,'{}'::jsonb)`,
+      [WB, B]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), WB, B]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, title, properties) values ($1,$2,$3,$4,'secret','{}'::jsonb)`,
+      [X, B, WB, KIND]
+    );
+    const between = randomUUID();
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, metadata) values
+         ($1,$2,$3,$4,$5,'relates_to','{}'::jsonb),
+         ($6,$7,$8,$4,$9,'acquires','{"note":"in talks"}'::jsonb),
+         ($10,$7,$8,$9,$11,'mentions','{}'::jsonb)`,
+      [
+        between,
+        A,
+        WA,
+        ROWS[2],
+        ROWS[3],
+        randomUUID(),
+        B,
+        WB,
+        X,
+        randomUUID(),
+        ROWS[4],
+      ]
+    );
+    const view = await insertList({});
+    const res = (await caller().execute({ id: view })) as {
+      relations?: Array<{
+        id: string;
+        sourceEntityId: string | null;
+        targetEntityId: string | null;
+      }>;
+    };
+    const ends = (res.relations ?? []).flatMap((r) => [
+      r.sourceEntityId,
+      r.targetEntityId,
+    ]);
+    expect(ends).not.toContain(X);
+    expect((res.relations ?? []).map((r) => r.id)).toContain(between);
+    // Every end of every relation is a row of the page.
+    const page = new Set(ROWS);
+    expect(ends.every((id) => id !== null && page.has(id))).toBe(true);
+  });
+
   it("refuses a page over the cap or below one row", async () => {
     const view = await insertList({});
     await expect(page(view, { limit: 501 })).rejects.toThrow();
