@@ -49,12 +49,9 @@
 import { and, db, eq } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
-  CLI_OUTDATED,
   MACHINE_AGENT_TYPE,
   WORK_PROTOCOLS,
-  computerAutoUpdateOf,
   computerTakesOf,
-  computerTrustedFoldersOf,
 } from "@synap-core/types/agents";
 import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
 import { readSessionWorkProtocols } from "../../../services/agent-dispatch/work-fit.js";
@@ -67,6 +64,11 @@ import {
 import { z } from "@hono/zod-openapi";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
+import {
+  CliOutdatedSchema,
+  ComputerWakeViewSchema,
+} from "./_codecs/computer.js";
+import { computerWakeView } from "../../../services/machine-roster.js";
 import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { loadInstalledAgentTemplates } from "../../../services/agent-templates/installed.js";
 import { readHandedToYou } from "../../../services/discover/start-here.js";
@@ -83,31 +85,10 @@ import {
 import { recordDeviceReport } from "../../../services/fleet/devices.js";
 import { loadSessionRunnersFor } from "../../../services/focus-sessions/session-runners.js";
 
-/** The computer, as every answer of the poll names it. */
-const WakesComputerSchema = z.object({
-  id: z.string(),
-  name: z.string().nullable(),
-  /** "Update automatically": update the CLI itself when it is out of date. */
-  autoUpdate: z.boolean(),
-  /** The folders its person added to what it trusts (`[]` = none added). */
-  trustedFolders: z.array(z.string()),
-});
-
-/** What a waker below the minimum CLI is answered (426). */
-const CliOutdatedSchema = z
-  .object({
-    code: z.literal(CLI_OUTDATED),
-    error: z.string(),
-    minimum: z.string(),
-    current: z.string(),
-    computer: WakesComputerSchema,
-  })
-  .openapi("CliOutdated");
-
 /** What `GET /computers/me/wakes` answers (200). */
 const ComputerWakesSchema = z
   .object({
-    computer: WakesComputerSchema,
+    computer: ComputerWakeViewSchema,
     wakesAgents: z.boolean(),
     /** The work protocols this computer takes (every one when it sets none). */
     takes: z.array(z.enum(WORK_PROTOCOLS)),
@@ -219,12 +200,11 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       reporter: "waker",
     });
 
-    const computer = {
+    const computer = computerWakeView({
       id: machine.id,
-      name: machine.name ?? null,
-      autoUpdate: computerAutoUpdateOf(machine.meta),
-      trustedFolders: computerTrustedFoldersOf(machine.meta),
-    };
+      name: machine.name,
+      agentMetadata: machine.meta,
+    });
     // Below the minimum: refused AFTER the lease (online and out of date).
     const outdated = cliOutdatedRefusal(header);
     if (outdated) return c.json({ ...outdated, computer }, 426);

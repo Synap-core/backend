@@ -13,8 +13,11 @@
  * what `synap update` installs. Not its package.json: the publish job
  * derives each version and never commits it, so package.json stays put and
  * a hand edit there would defeat this guard. Not its `v<version>` tags: a
- * `latest` dispatch pushes one, but 1.13.0 was published by hand and no
- * release tag is on GitHub (11 Dec 2026), so a tag rule would read nothing.
+ * `latest` dispatch pushes one, but 1.13.0 was published by hand from a
+ * laptop and no release tag is on GitHub (11 Dec 2026), so a tag rule would
+ * read nothing; and that release's commit is not on synap-cli main's
+ * lineage, so "the newest tag reachable from the pin" would force the
+ * minimum down to 1.12.0.
  *
  * Runs wherever synap-cli is laid out beside this checkout (backend CI's
  * layout, at its pin in sibling-pins.json; the devbox gates), so a bump of

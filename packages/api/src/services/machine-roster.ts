@@ -883,6 +883,35 @@ export async function setMachineTakes(
 }
 
 /**
+ * A computer as the doors its Synap CLI calls name it (the waker's poll and
+ * its 426, the run claim's 426): who it is and how its person set it (plan
+ * d8d386c6 §2, §3). Its OpenAPI schema is `ComputerWakeViewSchema`
+ * (`routers/hub-protocol/rest/_codecs/computer.ts`).
+ */
+export interface ComputerWakeView {
+  id: string;
+  name: string | null;
+  /** "Update automatically" (`agentMetadata.autoUpdate`). */
+  autoUpdate: boolean;
+  /** The folders its person added to what it trusts; `[]` = none added. */
+  trustedFolders: string[];
+}
+
+/** THE builder of {@link ComputerWakeView}, from the computer's user row. */
+export function computerWakeView(machine: {
+  id: string;
+  name: string | null;
+  agentMetadata: unknown;
+}): ComputerWakeView {
+  return {
+    id: machine.id,
+    name: machine.name ?? null,
+    autoUpdate: computerAutoUpdateOf(machine.agentMetadata),
+    trustedFolders: computerTrustedFoldersOf(machine.agentMetadata),
+  };
+}
+
+/**
  * "Update automatically" (plan d8d386c6 §2): when the pod says its CLI is
  * below the minimum, the computer updates it itself. Recorded on the computer
  * (`agentMetadata.autoUpdate`, off when absent); its waker's poll carries it
