@@ -53720,7 +53720,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "Wait (bounded long-poll) for the session owner's next answer",
-        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided).",
+        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -53820,6 +53820,114 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/focus-sessions/{id}/run-claim": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Claim the session for a worker run about to launch",
+        "description": "The run fence (0510): a worker calls it with its key BEFORE it launches a run, naming the run's process (its `X-Synap-Process`). Answers the run's `epoch` (the same one again for the same process) and replaces every other worker run of the session: their writes are then refused `409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the session is live: do not launch. 409 `RUN_SUPERSEDED` when this process was already replaced. A 404 from an older pod: launch without a claim.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": ["process"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claimed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "epoch": { "type": "integer" } },
+                  "required": ["epoch"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "RUN_HELD (another run is live: `heldBy {process, computer, since}`) or RUN_SUPERSEDED (`by`, `epoch`, `message`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": ["RUN_HELD", "RUN_SUPERSEDED"]
+                    },
+                    "heldBy": {
+                      "type": "object",
+                      "properties": {
+                        "process": { "type": "string" },
+                        "computer": { "type": ["string", "null"] },
+                        "since": { "type": "string" }
+                      },
+                      "required": ["process", "computer", "since"]
+                    },
+                    "by": { "type": "string" },
+                    "epoch": { "type": ["integer", "null"] },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["code"]
+                }
               }
             }
           },
