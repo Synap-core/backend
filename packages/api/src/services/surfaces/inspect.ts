@@ -564,7 +564,7 @@ async function readLoads(
 function compareReads(
   declared: CellBridgeDeclaredReads | null,
   rows: Array<{ op: string; allowed: boolean; n: number; lastAt: Date | null }>
-): Omit<SurfaceReads, "surfaceKind" | "key" | "declared"> {
+): Omit<SurfaceReads, "surfaceKind" | "key" | "declared" | "loads"> {
   const toCount = (r: (typeof rows)[number]): OpCount => ({
     op: r.op,
     count: Number(r.n),
