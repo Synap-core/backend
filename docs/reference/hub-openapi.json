@@ -36745,6 +36745,50 @@
         }
       }
     },
+    "/renderers/choices": {
+      "get": {
+        "tags": ["Renderers"],
+        "summary": "Read which renderer pack draws what",
+        "description": "The pod's renderer pack choices: the default pack (`default`) and a pack per content type (`types`, keyed `document`, `entity-card`, `entity-detail`, `views.<type>`, or an engine page).",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The pod's pack choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "default": { "type": ["string", "null"] },
+                    "types": {
+                      "type": "object",
+                      "additionalProperties": { "type": "string" }
+                    }
+                  },
+                  "required": ["default", "types"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/whiteboards/{viewId}/scene": {
       "get": {
         "tags": ["Views"],
