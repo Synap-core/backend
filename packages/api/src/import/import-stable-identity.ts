@@ -34,8 +34,10 @@
  *       the file changed it, the pod did not  → updated;
  *       both changed it                       → a CONFLICT, listed, never
  *                                               written;
- *     a body that lives in a document is listed, not rewritten
- *     (`BODY_PENDING`, founder decision pending);
+ *     a body that lives in a document is rewritten the same way, as a new
+ *     version of that document (`patch.body`, compare-and-set on the
+ *     revision read now; undone with the proposal), a conflict when the
+ *     person edited it in the pod;
  *   - unknown path, same hash as a file of this root gone from this run → a
  *     MOVE: the link follows the file, nothing is created;
  *   - its entity deleted in the pod → listed, never re-created;
@@ -146,10 +148,38 @@ function fileFields(op: EntityOp): Map<string, unknown> {
   return fields;
 }
 
-/** The baseline a create writes: each field's hash. */
+/**
+ * A body's hash as the pod stores it: line endings normalised, trimmed, and a
+ * first `# <title>` heading equal to the title left out (the document door
+ * strips it: one title per document), so the stored body and the file's body
+ * compare equal when they say the same.
+ */
+export function importBodyHash(
+  body: string,
+  title: string | null | undefined
+): string {
+  let text = normalizeImportText(body).trim();
+  const first = text.split("\n", 1)[0] ?? "";
+  const heading = /^#\s+(.+?)\s*#*\s*$/.exec(first);
+  if (
+    heading &&
+    title &&
+    heading[1]!.trim().toLowerCase() === title.trim().toLowerCase()
+  ) {
+    text = text.slice(first.length).trim();
+  }
+  return importValueHash(text);
+}
+
+/** The baseline a create writes: each field's hash (the body as stored). */
 export function importFieldHashesOf(op: EntityOp): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of fileFields(op)) out[k] = importValueHash(v);
+  for (const [k, v] of fileFields(op)) {
+    out[k] =
+      k === "body" && typeof v === "string"
+        ? importBodyHash(v, op.title)
+        : importValueHash(v);
+  }
   return out;
 }
 
@@ -275,9 +305,9 @@ export function classifyImportFiles(
   return { status, entityOf, movedFrom, missing };
 }
 
-/** Why a changed file's op does not rewrite its body (the decision it waits on). */
+/** Why a changed body is not rewritten: its document could not be read now. */
 export const BODY_PENDING =
-  "the file's body changed and the body lives in a document: a re-import does not rewrite a document body yet";
+  "the file's body changed but the entity's body document could not be read to compare: not rewritten";
 
 /** Why a field is not written: the person changed it in the pod too. */
 export const FIELD_CONFLICT =
@@ -365,23 +395,33 @@ const rowOf = (path: string, k: KnownImportedItem): ReimportRow => ({
   title: k.title,
 });
 
+/** A changed entity as it is now (`readChangedEntities`). */
+export interface ImportedEntityNow {
+  title: string | null;
+  properties: Record<string, unknown>;
+  /** Its body document, when it has one and it could be read. */
+  body?: { documentId: string; revision: number; content: string };
+}
+
 /**
  * Per field, what the FILE changed since the import wrote it (file-now vs the
  * stored `importFieldHashes`): a field the file did not change is left alone,
  * whatever the pod holds; one the file changed is updated when the pod still
  * holds what the import wrote (or nothing, when there is no record of it), and
- * is a conflict when the person changed it too. A body in a document is never
- * rewritten here (`body_pending`).
+ * is a conflict when the person changed it too. A body in a document is
+ * compared the same way, on its stored text (`importBodyHash`), and rewritten
+ * as a new version of that document (`body`); unreadable, it is listed
+ * (`body_pending`).
  */
 function diffFields(
   op: EntityOp,
   k: KnownImportedItem,
-  current:
-    { title: string | null; properties: Record<string, unknown> } | undefined
+  current: ImportedEntityNow | undefined
 ): {
   fields: ReimportFieldChange[];
   updates: Record<string, unknown>;
   newTitle: string | undefined;
+  body: { content: string; baseRevision: number } | undefined;
   baseline: Record<string, string>;
   bodyPending: boolean;
 } {
@@ -395,21 +435,52 @@ function diffFields(
   const updates: Record<string, unknown> = {};
   let newTitle: string | undefined;
   let bodyPending = false;
+  let body: { content: string; baseRevision: number } | undefined;
   for (const [field, value] of fileFields(op)) {
-    const nowHash = importValueHash(value);
-    if (then?.[field] === nowHash) continue; // the file did not change it
-    const isBody =
-      field === "body" || (field === "content" && k.hasBodyDocument);
-    if (isBody) {
-      bodyPending = true;
+    // A body in a document (a long note's; or a short file body of an entity
+    // whose body is already a document) is one field, `body`.
+    if (
+      typeof value === "string" &&
+      (field === "body" || (field === "content" && k.hasBodyDocument))
+    ) {
+      const nowBody = importBodyHash(value, op.title);
+      if (then?.body === nowBody) continue; // the file did not change it
+      if (!current?.body) {
+        bodyPending = true;
+        fields.push({
+          field: "body",
+          before: null,
+          after: excerpt(value),
+          status: "body_pending",
+        });
+        continue;
+      }
+      const podBody = importBodyHash(
+        current.body.content,
+        current.title ?? op.title
+      );
+      if (podBody === nowBody) {
+        baseline.body = nowBody; // already what the file says
+        continue;
+      }
+      const untouched =
+        then?.body !== undefined
+          ? podBody === then.body
+          : isEmptyValue(current.body.content);
       fields.push({
-        field,
-        before: null,
+        field: "body",
+        before: excerpt(current.body.content),
         after: excerpt(value),
-        status: "body_pending",
+        status: untouched ? "update" : "conflict",
       });
+      if (untouched) {
+        body = { content: value, baseRevision: current.body.revision };
+        baseline.body = nowBody;
+      }
       continue;
     }
+    const nowHash = importValueHash(value);
+    if (then?.[field] === nowHash) continue; // the file did not change it
     const podValue =
       field === "title" ? current?.title : current?.properties[field];
     if (importValueHash(podValue) === nowHash) {
@@ -439,7 +510,7 @@ function diffFields(
       });
     }
   }
-  return { fields, updates, newTitle, baseline, bodyPending };
+  return { fields, updates, newTitle, body, baseline, bodyPending };
 }
 
 /**
@@ -457,10 +528,7 @@ export function planReimport(args: {
   provider: string;
   files: ReadonlyArray<KeyedImportFile>;
   known: ReadonlyMap<string, KnownImportedItem>;
-  currentByEntityId: ReadonlyMap<
-    string,
-    { title: string | null; properties: Record<string, unknown> }
-  >;
+  currentByEntityId: ReadonlyMap<string, ImportedEntityNow>;
   changedWithoutOpReason?: string;
 }): ReimportPlan {
   const cls = classifyImportFiles(args.files, args.known);
@@ -552,14 +620,14 @@ export function planReimport(args: {
       };
     }
     // CHANGED: what the file changed since the import wrote it.
-    const { fields, updates, newTitle, baseline, bodyPending } = diffFields(
-      op,
-      k!,
-      args.currentByEntityId.get(k!.entityId)
-    );
+    const { fields, updates, newTitle, body, baseline, bodyPending } =
+      diffFields(op, k!, args.currentByEntityId.get(k!.entityId));
     conflicts += fields.filter((f) => f.status === "conflict").length;
     const hasConflict = fields.some((f) => f.status === "conflict");
-    const applied = newTitle !== undefined || Object.keys(updates).length > 0;
+    const applied =
+      newTitle !== undefined ||
+      body !== undefined ||
+      Object.keys(updates).length > 0;
     if (!applied && !hasConflict && !bodyPending) {
       // Nothing the pod does not already say: as good as unchanged.
       unchangedCount++;
@@ -587,6 +655,7 @@ export function planReimport(args: {
       entityId: k!.entityId,
       patch: {
         ...(newTitle !== undefined ? { title: newTitle } : {}),
+        ...(body ? { body } : {}),
         properties: {
           ...updates,
           sourcePath: file.path,

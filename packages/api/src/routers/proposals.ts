@@ -250,6 +250,10 @@ import {
   scrubGuestPayloads,
 } from "../services/forms/guest-retention.js";
 import { wakeAgentOnDevDecision } from "../services/agent-dispatch/wake-external-agent.js";
+import type {
+  DocumentEditRecord,
+  DocumentEditSkip,
+} from "../services/document-patch/document-edit-undo.js";
 import {
   loadApprovedStartWorkOffers,
   loadProposalStartWorkOffers,
@@ -920,6 +924,25 @@ async function approveOneOfMany(args: {
       ...pageOnlyFailureFields(error),
     };
   }
+}
+
+/**
+ * Put back the entity bodies a composite's `update_entity` ops rewrote
+ * (`documentEdits`): each only while the body still holds what the write
+ * left (decision 6c5e9642, `undoDocumentEdit`). Returns what was left alone.
+ */
+async function undoBodyEdits(
+  edits: DocumentEditRecord[] | undefined,
+  userId: string
+): Promise<DocumentEditSkip[]> {
+  if (!edits || edits.length === 0) return [];
+  const { undoDocumentEdit } =
+    await import("../services/document-patch/undo-document-edit.js");
+  const skipped: DocumentEditSkip[] = [];
+  for (const edit of edits) {
+    skipped.push(...(await undoDocumentEdit({ edit, userId })).skipped);
+  }
+  return skipped;
 }
 
 export const proposalsRouter = router({
@@ -3757,6 +3780,16 @@ export const proposalsRouter = router({
           (s) => s.reason !== "already_reverted"
         );
         const opSkips = stillLive.map(revertSkipView);
+        // An item that rewrote an entity's body: the body goes back too, only
+        // while it still holds what the item wrote.
+        if (liveLeft !== -1) {
+          for (const skip of await undoBodyEdits(
+            opPlan.plan.documentEdits,
+            userId
+          )) {
+            opSkips.push(revertSkipView(skip));
+          }
+        }
         if (liveLeft === -1) {
           return {
             success: false,
@@ -4088,6 +4121,14 @@ export const proposalsRouter = router({
         liveSkips = stillLive.map(revertSkipView);
         for (const s of stillLive) {
           failures.push(`${describeRevertTarget(s.target)} (${s.detail})`);
+        }
+        // Bodies the run rewrote (a re-import's `update_entity` with a body):
+        // each put back only while it still holds what the run wrote.
+        for (const skip of await undoBodyEdits(plan.documentEdits, userId)) {
+          liveSkips.push(revertSkipView(skip));
+          failures.push(
+            `${describeRevertTarget(skip.target)} (${skip.detail})`
+          );
         }
 
         // Documents a document-create proposal made: no soft delete, so they

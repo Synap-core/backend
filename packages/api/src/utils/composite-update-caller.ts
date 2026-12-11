@@ -35,6 +35,7 @@ import {
   views,
 } from "@synap/database";
 import type { CompositeUpdateOperation } from "@synap-core/types/proposals";
+import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
 import type { CompositeUpdateCaller } from "./materialize-composite.js";
 import type { RuleLoopCallerContext } from "./rule-loop-callers.js";
 
@@ -308,6 +309,26 @@ export function buildCompositeUpdateCaller(
               after: before as unknown as Record<string, unknown>,
             };
           }
+          // The BODY first: a new version of the entity's own body document
+          // through the document door, compare-and-set on the revision the
+          // change was planned on. A body edited since is refused here, before
+          // any field moves. Recorded so the proposal's undo puts it back.
+          const documentEdit = op.patch.body
+            ? await rewriteEntityBody(
+                database,
+                userId,
+                op.entityId,
+                op.patch.body
+              )
+            : undefined;
+          const { body: _body, ...fields } = op.patch;
+          if (patchedKeys(fields).length === 0) {
+            return {
+              before: before as unknown as Record<string, unknown>,
+              after: before as unknown as Record<string, unknown>,
+              ...(documentEdit ? { documentEdit } : {}),
+            };
+          }
           const { entitiesRouter } = await import("../routers/entities.js");
           const [row] = await database
             .select({ workspaceId: entities.workspaceId })
@@ -344,9 +365,66 @@ export function buildCompositeUpdateCaller(
           return {
             before: before as unknown as Record<string, unknown>,
             after: written,
+            ...(documentEdit ? { documentEdit } : {}),
           };
         }
       }
     },
   };
+}
+
+/**
+ * Write an entity's body as a new version of its body document (one
+ * `replace_all` through `applyDocumentPatch`, as the approving person,
+ * compare-and-set on `baseRevision`) and return what it changed, for undo
+ * (`buildDocumentEditRecord`: put back only while the body still holds it).
+ */
+async function rewriteEntityBody(
+  database: Database,
+  userId: string,
+  entityId: string,
+  body: { content: string; baseRevision: number }
+): Promise<DocumentEditRecord> {
+  const [row] = await database
+    .select({
+      documentId: entities.documentId,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .where(eq(entities.id, entityId))
+    .limit(1);
+  const { entityBodyDocumentIdFrom } =
+    await import("./store-entity-source-blob.js");
+  const documentId = row ? entityBodyDocumentIdFrom(row) : undefined;
+  if (!documentId) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `update_entity: entity ${entityId} has no body document to rewrite`,
+    });
+  }
+  const { applyDocumentPatch, loadPatchDocument, readPatchDocumentContent } =
+    await import("../services/document-patch/apply-document-patch.js");
+  const before = await readPatchDocumentContent(
+    await loadPatchDocument(documentId)
+  );
+  const written = await applyDocumentPatch({
+    userId,
+    documentId,
+    baseRevision: body.baseRevision,
+    ops: [{ op: "replace_all", content: body.content }],
+    reasoning: "The file it was imported from changed",
+  });
+  if (written.status !== "applied") {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message:
+        "update_entity: the body rewrite was routed to a proposal instead of being applied; it was NOT changed.",
+    });
+  }
+  const after = await readPatchDocumentContent(
+    await loadPatchDocument(documentId)
+  );
+  const { buildDocumentEditRecord } =
+    await import("../services/document-patch/document-edit-undo.js");
+  return buildDocumentEditRecord({ documentId, before, after, rename: null });
 }

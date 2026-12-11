@@ -25,6 +25,7 @@ import {
 } from "@synap/database";
 import {
   indexImportSourceLinks,
+  type ImportedEntityNow,
   type KnownImportedItem,
 } from "../../import/import-stable-identity.js";
 
@@ -90,23 +91,27 @@ export async function readImportSourceLinks(
   );
 }
 
-/** Title and properties of the entities whose file changed (bounded by them). */
+/** Body documents read at once. */
+const BODY_READ_CONCURRENCY = 8;
+
+/**
+ * Title, properties and body (its document's text and revision, when it has
+ * one) of the entities whose file changed or moved: bounded by them. A body
+ * that cannot be read is left out, and the re-run says so for that file.
+ */
 export async function readChangedEntities(
   args: { userId: string; entityIds: string[] },
   database: typeof db = db
-): Promise<
-  Map<string, { title: string | null; properties: Record<string, unknown> }>
-> {
-  const out = new Map<
-    string,
-    { title: string | null; properties: Record<string, unknown> }
-  >();
+): Promise<Map<string, ImportedEntityNow>> {
+  const out = new Map<string, ImportedEntityNow>();
+  const bodies: Array<{ entityId: string; documentId: string }> = [];
   for (let i = 0; i < args.entityIds.length; i += CHANGED_READ_CHUNK) {
     const rows = await database
       .select({
         id: entities.id,
         title: entities.title,
         properties: entities.properties,
+        documentId: entities.documentId,
       })
       .from(entities)
       .where(
@@ -117,13 +122,45 @@ export async function readChangedEntities(
         )
       );
     for (const r of rows) {
-      out.set(r.id, {
-        title: r.title,
-        properties:
-          r.properties && typeof r.properties === "object"
-            ? (r.properties as Record<string, unknown>)
-            : {},
-      });
+      const properties =
+        r.properties && typeof r.properties === "object"
+          ? (r.properties as Record<string, unknown>)
+          : {};
+      out.set(r.id, { title: r.title, properties });
+      // A source FILE attached as provenance takes `document_id` too: that is
+      // not a body (the reading of `entityBodyDocumentIdFrom`).
+      const bodyId =
+        r.documentId && r.documentId !== properties.sourceFileDocumentId
+          ? r.documentId
+          : undefined;
+      if (bodyId) bodies.push({ entityId: r.id, documentId: bodyId });
+    }
+  }
+  if (bodies.length > 0) {
+    const { loadPatchDocument, readPatchDocumentContent } =
+      await import("../document-patch/apply-document-patch.js");
+    for (let i = 0; i < bodies.length; i += BODY_READ_CONCURRENCY) {
+      await Promise.all(
+        bodies.slice(i, i + BODY_READ_CONCURRENCY).map(async (b) => {
+          try {
+            const doc = await loadPatchDocument(b.documentId);
+            const content = await readPatchDocumentContent(doc);
+            const entity = out.get(b.entityId);
+            if (entity) {
+              entity.body = {
+                documentId: b.documentId,
+                revision: doc.contentRevision,
+                content,
+              };
+            }
+          } catch (err) {
+            logger.warn(
+              { err, entityId: b.entityId, documentId: b.documentId },
+              "import re-run: body document not read; its change is listed, not applied"
+            );
+          }
+        })
+      );
     }
   }
   return out;

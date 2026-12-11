@@ -15,6 +15,7 @@ import {
   changedEntityIds,
   classifyImportFiles,
   describeReimport,
+  importBodyHash,
   importContentHash,
   importFieldHashesOf,
   importSourceProvider,
@@ -438,6 +439,72 @@ describe("planReimport", () => {
     );
     expect(cls.status.get("x/moved.md")).toBe("new");
     expect(cls.status.get("y/moved.md")).toBe("new");
+  });
+});
+
+describe("a changed body that lives in a document", () => {
+  const LONG_V1 = "# Plan\n\n## One\n\nfirst draft";
+  const LONG_V2 = "# Plan\n\n## One\n\nsecond draft";
+  const run1 = note("x", "Plan", {}, LONG_V1);
+  const known = indexImportSourceLinks([
+    link("plan.md", "e-plan", "h1", { hasBodyDocument: true }),
+  ]);
+  const plan = (stored: string) =>
+    planReimport({
+      operations: [note("t1", "Plan", {}, LONG_V2)],
+      provider: PROVIDER,
+      files: [{ path: "plan.md", contentHash: "h2", ref: "t1" }],
+      known,
+      currentByEntityId: new Map([
+        [
+          "e-plan",
+          {
+            title: "Plan",
+            properties: { importFieldHashes: importFieldHashesOf(run1) },
+            body: { documentId: "doc-plan", revision: 7, content: stored },
+          },
+        ],
+      ]),
+    });
+
+  it("is rewritten as a new version of that document, pinned to the revision read", () => {
+    // The door stripped the title heading when it stored the body.
+    const p = plan("## One\n\nfirst draft");
+    expect(p.operations[0]).toMatchObject({
+      op: "update_entity",
+      entityId: "e-plan",
+      patch: {
+        body: { content: LONG_V2, baseRevision: 7 },
+        properties: { contentHash: "h2" },
+      },
+    });
+    expect(p.summary.rows.changed[0]?.fields).toEqual([
+      {
+        field: "body",
+        before: "## One\n\nfirst draft",
+        after: LONG_V2,
+        status: "update",
+      },
+    ]);
+  });
+
+  it("is a conflict, never overwritten, when the person edited it in the pod", () => {
+    const p = plan("## One\n\nmy own words");
+    expect(p.operations).toEqual([]);
+    expect(p.summary.rows.changed[0]).toMatchObject({
+      applied: false,
+      reason: FIELD_CONFLICT,
+    });
+    expect(p.summary.conflicts).toBe(1);
+  });
+
+  it("compares the body as stored: a title heading and line endings do not count", () => {
+    expect(importBodyHash("# Plan\r\n\r\nbody\r\n", "Plan")).toBe(
+      importBodyHash("body", "Plan")
+    );
+    expect(importBodyHash("# Other\n\nbody", "Plan")).not.toBe(
+      importBodyHash("body", "Plan")
+    );
   });
 });
 

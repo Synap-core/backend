@@ -53,6 +53,7 @@ import {
 } from "../routers/proposals/executors/identity-resolution.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
 import { isImportSourceProvider } from "../import/import-stable-identity.js";
+import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
 import {
   advanceExistingFacet,
   type AdvanceableFacet,
@@ -468,6 +469,8 @@ export interface MaterializeUpdateResult {
   targetId: string;
   before: Record<string, unknown>;
   after: Record<string, unknown>;
+  /** An `update_entity` that rewrote the body (`patch.body`): its undo record. */
+  documentEdit?: DocumentEditRecord;
 }
 
 /** Per-op result for a `create_project` op (connected plan). */
@@ -862,6 +865,8 @@ export type CompositeUpdateCaller = {
   apply: (op: CompositeUpdateOperation) => Promise<{
     before: Record<string, unknown>;
     after: Record<string, unknown>;
+    /** An `update_entity` that rewrote the body: what it changed, for undo. */
+    documentEdit?: DocumentEditRecord;
   }>;
 };
 
@@ -1549,7 +1554,8 @@ export async function materializeCompositeGraph(
     }
     const targetId = updateOperationTargetId(op);
     try {
-      const { before, after } = await options.updateCaller.apply(op);
+      const { before, after, documentEdit } =
+        await options.updateCaller.apply(op);
       registerEntityRef(refToRealId, i, op.ref, targetId, false);
       updateResults.push({
         ref: op.ref,
@@ -1558,6 +1564,7 @@ export async function materializeCompositeGraph(
         targetId,
         before,
         after,
+        ...(documentEdit ? { documentEdit } : {}),
       });
     } catch (err) {
       logger.warn(
