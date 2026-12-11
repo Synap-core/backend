@@ -45,8 +45,9 @@ export function AgentJob({
   // An OS user is a computer's: only an agent on one, made before seats.
   const seatEditable = !!computerName && isUnclaimedSeat(seat);
   const changed = duty !== role || (seatEditable && osUser.trim() !== "");
-  // The page names its computer once (its fact); the duty never repeats it.
-  const title = t("job.title");
+  const title = computerName
+    ? t("job.title", { computer: computerName })
+    : t("job.titleNoComputer");
   return (
     <section
       id="job"
