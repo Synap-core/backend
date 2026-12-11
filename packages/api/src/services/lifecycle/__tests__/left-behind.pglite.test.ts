@@ -589,6 +589,17 @@ describe("left behind — the read probes each thing by its key", () => {
     }
     const at = plan.findIndex((l) => /using entities_pkey on entities/.test(l));
     expect(at, plan.join("\n")).toBeGreaterThanOrEqual(0);
-    expect(plan[at + 1], plan.join("\n")).toMatch(/Index Cond: \(id = /);
+    expect(plan[at + 1], plan.join("\n")).toMatch(/Index Cond: \(+id = /);
+    // 11 Dec 2026: the target arm joined `links.from_id = focus_sessions.id
+    // ::text`, so each target link scanned all of the person's agent
+    // sessions (1.87M buffers, 4.6 s of every agent orient). Each session is
+    // probed by its key now, and no join compares a session key as text.
+    const probed = plan.some(
+      (l, i) =>
+        /using focus_sessions_pkey on focus_sessions/.test(l) &&
+        /Index Cond: \(+id = CASE/.test(plan[i + 1] ?? "")
+    );
+    expect(probed, plan.join("\n")).toBe(true);
+    expect(plan.join("\n")).not.toMatch(/from_id = \(\w+\.id\)::text/);
   });
 });
