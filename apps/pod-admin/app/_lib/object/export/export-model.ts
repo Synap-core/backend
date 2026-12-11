@@ -6,17 +6,21 @@
  *
  *   PDF        ONE item (founder, 11 Dec 2026): runs `pdf.from_document` on
  *              the pod when the pod makes PDFs and the person may keep the
- *              file with the document; otherwise it opens the print view,
- *              where the browser saves the PDF, and its description says
- *              why (off, down, a reader who may not add to the space, a
- *              check that failed). Off while the pod is still being asked or
- *              a PDF is being made; a text document only.
+ *              file with the document (a PDF kept with it, not a download);
+ *              otherwise it opens the print view, where the browser can save
+ *              a PDF, and its description says why (off, down, a reader who
+ *              may not add to the space, a check that failed). Off while the
+ *              pod is still being asked or a PDF is being made.
  *   Markdown   the document's readable Markdown (`documents.get`, format
  *              `readable`: every embed as its fallback), saved as a `.md`
  *              file named from the title; a text document only.
- *   Print      opens the print view (`printHref`); needs nothing on the pod;
- *              a text document only (a web page runs in a sandboxed frame,
- *              which cannot print).
+ *   Print      opens the print view (`printHref`); needs nothing on the pod.
+ *
+ * A text document only: for any other body (a web page runs in a sandboxed
+ * frame, which cannot print; a stored file has no text) no item applies, so
+ * none is offered and one line says why (`unavailable`), never three
+ * disabled items. The same line while the document is read or when that
+ * read failed.
  */
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
@@ -52,8 +56,6 @@ export type ExportDocumentRead =
       mimeType?: string | null;
       /** `documents.get` left a binary body in storage (`contentOmitted`). */
       omitted?: boolean;
-      /** Its title, for a downloaded file's name. */
-      title?: string | null;
     };
 
 export type DownloadItemKey = "pdf" | "markdown" | "print";
@@ -67,7 +69,10 @@ export interface DownloadItem {
 }
 
 export interface DownloadState {
+  /** Empty while `unavailable` says why no copy can be made. */
   items: DownloadItem[];
+  /** Why no copy of this document can be made here; null when one can. */
+  unavailable: ExportCopyKey | null;
   /** Where choosing PDF goes: the pod's PDF, or the print view. */
   pdfRoute: "pod" | "print";
   running: boolean;
@@ -123,18 +128,21 @@ export function downloadState(input: {
         : input.keep === "unread"
           ? "download.pdf.keepUnchecked"
           : null;
-  // Off: no text to copy, a PDF being made, or the pod not yet asked (a
-  // press now would pick a way out before the answer).
-  const pdfOff: ExportCopyKey | null =
-    body ??
-    (input.running
-      ? "download.pdf.running"
-      : input.engine === "checking" && !pdfPrint
-        ? "download.pdf.checking"
-        : null);
+  // Off: a PDF being made, or the pod not yet asked (a press now would pick
+  // a way out before the answer).
+  const pdfOff: ExportCopyKey | null = input.running
+    ? "download.pdf.running"
+    : input.engine === "checking" && !pdfPrint
+      ? "download.pdf.checking"
+      : null;
+  const pdfRoute = pdfPrint ? "print" : "pod";
+  if (body) {
+    return { running: input.running, pdfRoute, unavailable: body, items: [] };
+  }
   return {
     running: input.running,
-    pdfRoute: pdfPrint ? "print" : "pod",
+    pdfRoute,
+    unavailable: null,
     items: [
       {
         key: "pdf",
@@ -145,27 +153,31 @@ export function downloadState(input: {
       {
         key: "markdown",
         label: "download.markdown",
-        description: body ?? "download.markdown.desc",
-        disabled: body !== null,
+        description: "download.markdown.desc",
+        disabled: false,
       },
       {
         key: "print",
         label: "download.print",
-        description: body ?? "download.print.desc",
-        disabled: body !== null,
+        description: "download.print.desc",
+        disabled: false,
       },
     ],
   };
 }
 
-/** Windows refuses these as a file's name, whatever the extension. */
-const RESERVED_FILE_NAME = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+/**
+ * Windows refuses these as a file's name, whatever follows the first dot
+ * (`CON.txt` and `con.notes.md` are the device too).
+ */
+const RESERVED_FILE_STEM = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 
 /**
  * A downloaded file's name from the document's title: no character a file
  * system refuses (`/ \ : * ? " < > |`, control characters), no leading dot
  * (a hidden file), no trailing dot or space (Windows drops them), at most 100
- * characters, never a name Windows reserves; `fallback` when nothing is left.
+ * characters (code points: an emoji or an accent is never cut in half), never
+ * a name Windows reserves; `fallback` when nothing is left.
  */
 export function copyFileName(
   title: string | null | undefined,
@@ -178,11 +190,17 @@ export function copyFileName(
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, " ")
       .replace(/\s+/g, " ")
-      .replace(/^[. ]+/, "")
+      .replace(/^[. ]+/, "");
+    const cut = Array.from(base)
       .slice(0, 100)
+      .join("")
       .replace(/[. ]+$/, "")
       .trim();
-    return RESERVED_FILE_NAME.test(base) ? `${base} (1)` : base;
+    const stem = cut.split(".")[0] ?? "";
+    // The device name is the stem: change the stem, not the end.
+    return RESERVED_FILE_STEM.test(stem.trim())
+      ? `${stem.trim()} (1)${cut.slice(stem.length)}`
+      : cut;
   };
   return `${clean(title ?? "") || clean(fallback) || "document"}.${extension}`;
 }

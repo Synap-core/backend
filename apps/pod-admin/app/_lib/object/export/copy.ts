@@ -31,28 +31,30 @@ export const en = {
     "Anyone who can already open this page can open the link. It gives no one new access.",
   "share.link.copy": "Copy link",
   "share.link.copied": "Link copied",
+  "share.link.copyFailed":
+    "Couldn’t copy the link. Copy it from your browser’s address bar.",
   "share.download.title": "Download a copy",
   "download.pdf": "PDF",
   "download.pdf.pod":
-    "A PDF kept on the pod with this document, for whoever can read it.",
+    "Makes a PDF and keeps it with this document, for anyone who can read it.",
   "download.pdf.off":
-    "This pod doesn’t make PDFs itself, so your browser saves one on this computer.",
+    "PDFs aren’t made here, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.down":
-    "The pod can’t make a PDF right now, so your browser saves one on this computer.",
-  "download.pdf.checking": "Checking whether the pod can make the PDF…",
+    "A PDF can’t be made here right now, so this opens a print view, where your browser can save it as a PDF.",
+  "download.pdf.checking": "Checking whether a PDF can be made here…",
   "download.pdf.unchecked":
-    "Couldn’t check whether the pod can make the PDF, so your browser saves one on this computer.",
+    "Couldn’t check whether a PDF can be made here, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.readOnly":
-    "You can read this document but can’t add to the space it’s kept in, so your browser saves the PDF on this computer.",
+    "You can read this document but can’t add to the space it’s kept in, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.keepUnchecked":
-    "Couldn’t check whether a PDF can be kept with this document, so your browser saves one on this computer.",
+    "Couldn’t check whether a PDF can be kept with this document, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.running": "Making the PDF. It can take up to 3 minutes.",
   "download.markdown": "Markdown (.md)",
   "download.markdown.desc": "The document’s text, as a file on this computer.",
   "download.markdown.failed": "The Markdown copy couldn’t be made.",
   "download.print": "Print",
   "download.print.desc":
-    "Opens a print view for paper or a PDF. Nothing is written to the pod.",
+    "Opens a print view for paper or a PDF. Nothing is kept here.",
   "download.offReason": "{item}: {reason}",
   "export.page": "A web page can’t be downloaded or printed from here yet.",
   "export.notText":
@@ -65,9 +67,9 @@ export const en = {
   "export.sent": "Sent for review",
   "export.sent.aria": "Sent for review: open the review of the PDF",
   "export.failed.engineOff":
-    "This pod doesn’t make PDFs, so no PDF was made. Use Print instead.",
+    "PDFs aren’t made here, so no PDF was made. Use Print instead.",
   "export.failed.engineDown":
-    "The pod couldn’t make the PDF right now. Try again in a few minutes.",
+    "The PDF couldn’t be made right now. Try again in a few minutes.",
   "export.failed.timeout":
     "Making the PDF took too long, so none was made. Try again later, or use Print.",
   "export.failed.notReadable":
@@ -96,21 +98,23 @@ export const fr: Catalog<typeof en> = {
     "Les personnes qui peuvent déjà ouvrir cette page peuvent ouvrir le lien. Il ne donne accès à personne d’autre.",
   "share.link.copy": "Copier le lien",
   "share.link.copied": "Lien copié",
+  "share.link.copyFailed":
+    "Impossible de copier le lien. Copiez-le depuis la barre d’adresse de votre navigateur.",
   "share.download.title": "Télécharger une copie",
   "download.pdf": "PDF",
   "download.pdf.pod":
-    "Un PDF gardé sur le pod avec ce document, lisible par les personnes qui le lisent.",
+    "Crée un PDF et le garde avec ce document, lisible par toute personne qui peut lire ce document.",
   "download.pdf.off":
-    "Ce pod ne crée pas lui-même de PDF : votre navigateur en enregistre un sur cet ordinateur.",
+    "Les PDF ne sont pas créés ici : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.down":
-    "Le pod ne peut pas créer de PDF pour l’instant : votre navigateur en enregistre un sur cet ordinateur.",
-  "download.pdf.checking": "Le pod vérifie s’il peut créer le PDF…",
+    "Impossible de créer un PDF ici pour l’instant : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
+  "download.pdf.checking": "Vérification : un PDF peut-il être créé ici ?",
   "download.pdf.unchecked":
-    "Impossible de vérifier si le pod peut créer le PDF : votre navigateur en enregistre un sur cet ordinateur.",
+    "Impossible de vérifier si un PDF peut être créé ici : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.readOnly":
-    "Vous pouvez lire ce document, mais pas ajouter à l’espace où il est gardé : votre navigateur enregistre le PDF sur cet ordinateur.",
+    "Vous pouvez lire ce document, mais pas ajouter à l’espace où il est gardé : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.keepUnchecked":
-    "Impossible de vérifier si un PDF peut être gardé avec ce document : votre navigateur en enregistre un sur cet ordinateur.",
+    "Impossible de vérifier si un PDF peut être gardé avec ce document : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.running":
     "Création du PDF en cours. Cela peut prendre jusqu’à 3 minutes.",
   "download.markdown": "Markdown (.md)",
@@ -119,7 +123,7 @@ export const fr: Catalog<typeof en> = {
   "download.markdown.failed": "La copie Markdown n’a pas pu être créée.",
   "download.print": "Imprimer",
   "download.print.desc":
-    "Ouvre une vue d’impression, sur papier ou en PDF. Rien n’est écrit sur le pod.",
+    "Ouvre une vue d’impression, sur papier ou en PDF. Rien n’est gardé ici.",
   "download.offReason": "{item} : {reason}",
   "export.page":
     "Une page web ne peut pas encore être téléchargée ni imprimée d’ici.",
@@ -134,9 +138,9 @@ export const fr: Catalog<typeof en> = {
   "export.sent": "Envoyé pour validation",
   "export.sent.aria": "Envoyé pour validation : ouvrir la validation du PDF",
   "export.failed.engineOff":
-    "Ce pod ne crée pas de PDF : aucun PDF n’a été créé. Utilisez plutôt Imprimer.",
+    "Les PDF ne sont pas créés ici : aucun PDF n’a été créé. Utilisez plutôt Imprimer.",
   "export.failed.engineDown":
-    "Le pod n’a pas pu créer le PDF pour l’instant. Réessayez dans quelques minutes.",
+    "Le PDF n’a pas pu être créé pour l’instant. Réessayez dans quelques minutes.",
   "export.failed.timeout":
     "La création du PDF a pris trop de temps : aucun PDF n’a été créé. Réessayez plus tard, ou utilisez Imprimer.",
   "export.failed.notReadable":

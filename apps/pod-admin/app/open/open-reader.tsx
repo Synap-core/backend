@@ -15,7 +15,7 @@
  *         2026, design V1 f742f9cc: on the title row, at every width).
  *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
  *         who the link reaches and copies it, and for a document holds
- *         Download a copy: `ShareMenu`), the page's own doors ("Open in
+ *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
  *         app"), and ⋯. The title is never a door: the mark is.
  *   ⋯     what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
@@ -47,7 +47,13 @@ import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
-import { ShareMenu } from "../_lib/object/share/share-menu";
+import {
+  ShareLiveRegion,
+  ShareMenuView,
+  WithShare,
+  currentShareLink,
+  type ShareState,
+} from "../_lib/object/share/share-menu";
 import { navHref } from "../../lib/console-nav";
 import { openT } from "./copy";
 import {
@@ -69,20 +75,37 @@ export interface ReaderModes {
   onSelect: (key: string) => void;
 }
 
-export function OpenReader({
+type OpenReaderProps = Pick<
+  ObjectPageProps,
+  "header" | "facts" | "advanced" | "children"
+> & {
+  layout: ReaderLayout;
+  modes?: ReaderModes | null;
+  /** The document a copy is made of (Share's Download section); none: a link only. */
+  shareDocumentId?: string | null;
+};
+
+export function OpenReader(props: OpenReaderProps) {
+  // ONE Share state for the page, held here, outside both popovers that
+  // draw the button (the bar, and ⋯ below `sm`): closing ⋯ unmounts its
+  // copy of the button, never a PDF run, its mark or the live region.
+  return (
+    <WithShare documentId={props.shareDocumentId ?? null}>
+      {(share) => <ReaderFrame {...props} share={share} />}
+    </WithShare>
+  );
+}
+
+function ReaderFrame({
   layout,
   header,
   facts,
   advanced,
   modes,
   shareDocumentId,
+  share: shareState,
   children,
-}: Pick<ObjectPageProps, "header" | "facts" | "advanced" | "children"> & {
-  layout: ReaderLayout;
-  modes?: ReaderModes | null;
-  /** The document a copy is made of (Share's Download section); none: a link only. */
-  shareDocumentId?: string | null;
-}) {
+}: OpenReaderProps & { share: ShareState }) {
   const t = openT();
   const { podHost, identity, canGoHome } = useReceiverIdentity();
   const noun = header.noun ?? kindLabel(header.kind);
@@ -103,7 +126,13 @@ export function OpenReader({
       className="shrink-0"
     />
   ) : null;
-  const share = <ShareMenu documentId={shareDocumentId} />;
+  const share = (
+    <ShareMenuView
+      link={currentShareLink(null)}
+      audience={shareDocumentId ? "document" : "page"}
+      share={shareState}
+    />
+  );
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-foreground/[0.06] px-3 sm:gap-3 sm:px-4">
@@ -111,6 +140,7 @@ export function OpenReader({
           href={canGoHome ? navHref("home") : undefined}
           compactWordmark
         />
+        <ShareLiveRegion share={shareState} />
         <span aria-hidden className="h-4 w-px shrink-0 bg-foreground/10" />
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {parents.length > 0 && (
