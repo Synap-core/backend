@@ -290,14 +290,18 @@ function AgentsInner() {
         }
         filters={
           <>
+            {/* On a phone the row keeps search, Status and the + (as the
+                preview's phone list); Works for joins from `sm` up. */}
             {worksForOptions.length > 1 && (
-              <FilterChip
-                label={t("filter.worksFor")}
-                allLabel={t("filter.worksFor.all")}
-                options={worksForOptions}
-                value={worksFor}
-                onChange={setWorksFor}
-              />
+              <span className="hidden sm:contents">
+                <FilterChip
+                  label={t("filter.worksFor")}
+                  allLabel={t("filter.worksFor.all")}
+                  options={worksForOptions}
+                  value={worksFor}
+                  onChange={setWorksFor}
+                />
+              </span>
             )}
             {statusOptions.length > 0 && (
               <FilterChip
