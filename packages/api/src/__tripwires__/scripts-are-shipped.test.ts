@@ -37,7 +37,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 const API = process.cwd();
 const SCRIPTS = join(API, "src", "scripts");
 const PROVISION = readFileSync(join(API, "tsup.provision.config.ts"), "utf8");
-const WRONG_PLACE = join(API, "..", "..", "apps", "api", "src", "scripts");
+const APP_API = join(API, "..", "..", "apps", "api");
+const WRONG_PLACE = join(APP_API, "src", "scripts");
 
 /** The `src/scripts/<name>-cli.ts` values of the provision config's entries. */
 function registered(source: string): string[] {
@@ -76,10 +77,11 @@ describe("tripwire: operator CLIs are shipped in the image", () => {
   });
 
   it("the built backfill CLI loads and answers (no 'Dynamic require' at load)", () => {
-    // Inside the package, not /tmp: the bundle's external imports (zod, the
-    // workspace packages) must resolve through packages/api/node_modules, as
-    // they do from /app/api/dist in the image.
-    const out = mkdtempSync(join(API, ".provision-tripwire-"));
+    // Beside apps/api's node_modules, not /tmp and not packages/api: the
+    // bundle's external imports (dotenv, zod, @synap/*) must resolve as they do
+    // from /app/api/dist in the image, where the `api` deploy holds them.
+    // packages/api does not list dotenv.
+    const out = mkdtempSync(join(APP_API, ".provision-tripwire-"));
     try {
       execFileSync(
         "npx",
