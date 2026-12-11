@@ -124,6 +124,15 @@ const ACKNOWLEDGED: Record<string, string> = {
   "api:services/focus-sessions/follow-playbook.ts":
     "declaration: currentStage = the caller-NAMED followStageKey, never derived",
 
+  // DERIVED MIRROR, NOT A DECISION — an import run's stage follows its curate
+  // phase (`importStageForPhase`, services/import/run-stage.ts), written in the
+  // SAME UPDATE as `metadata.importCuration.phase` so the two never disagree
+  // (intake waves 3+6). Only on a session that declares the stage (it follows
+  // the Import playbook, whose stages declare no gate and no runner); the
+  // callers hold the session row in a transaction, so the door's own UPDATE
+  // would wait on it. The move is recorded in the stage ledger.
+  "api:services/imports/session.ts":
+    "curate phase mirror: currentStage = importStageForPhase(phase), same UPDATE as the phase, ledger appended",
   // A DIFFERENT COLUMN — `project_tracks.current_stage` (0272), never
   // `focus_sessions`. The TRACK has its own single stage writer
   // (`applyTrackStageAdvance`, same file) plus the birth seed

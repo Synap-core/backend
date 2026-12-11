@@ -842,8 +842,29 @@ export async function completeProposalApproval(
     }
   }
 
+  // AN IMPORT RUN REACHES ITS LAST STAGE when its graph applies (the Import
+  // playbook's `commit`). Only a run the import door minted moves
+  // (`run-stage.ts` checks the session); never throws.
+  if (
+    result.success &&
+    !result.queued &&
+    args.proposal.sessionId &&
+    IMPORT_GRAPH_PROPOSAL_TYPES.has(args.proposal.proposalType)
+  ) {
+    const { moveImportRunStage } =
+      await import("../../services/import/run-stage.js");
+    await moveImportRunStage({
+      sessionId: args.proposal.sessionId,
+      userId: null,
+      toStage: "commit",
+    });
+  }
+
   return result;
 }
+
+/** The import graph's proposal types: today's name and the one it replaced. */
+const IMPORT_GRAPH_PROPOSAL_TYPES = new Set(["capture.graph", "import.graph"]);
 
 /**
  * Refuse, before anything runs, an approval of a proposal the transition table

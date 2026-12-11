@@ -13,6 +13,14 @@ const h = vi.hoisted(() => ({ postSessionNotice: vi.fn(async () => true) }));
 vi.mock("../../agent-dispatch/binding-call.js", () => ({
   postSessionNotice: h.postSessionNotice,
 }));
+// The run's progress and stage writes (their own suite:
+// import-corpus-job.run-progress.test.ts): kept off the database here.
+vi.mock("../../intake/record-session-run-manifest.js", () => ({
+  recordSessionRunManifest: async () => ({ ok: true }),
+}));
+vi.mock("../run-stage.js", () => ({
+  moveImportRunStage: async () => "moved",
+}));
 
 import { runImportCorpusJob } from "../import-corpus-job.js";
 

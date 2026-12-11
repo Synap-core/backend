@@ -215,6 +215,17 @@ export type LargeImportOpts = {
   analyzeChunkSize?: number;
   /** Operations per apply chunk (default 4000, under the 8000 schema max). */
   applyChunkSize?: number;
+  /**
+   * Called after each analyze chunk is structured (the deep path only): the
+   * corpus job writes it into its run session's progress. Awaited; a throw
+   * is the caller's to absorb.
+   */
+  onChunk?: (p: {
+    chunk: number;
+    chunks: number;
+    itemsProcessed: number;
+    itemsFailed: number;
+  }) => Promise<void>;
 };
 
 const ANALYZE_CHUNK_SIZE = 750;
@@ -951,6 +962,16 @@ export class ImportOrchestrator {
         }),
       });
       proposalId = (created as { id?: string })?.id ?? null;
+      // The run waits for review now (its Import playbook stage).
+      if (proposalId && sessionId) {
+        const { moveImportRunStage } = await import("./import/run-stage.js");
+        await moveImportRunStage({
+          sessionId,
+          userId,
+          toStage: "review",
+          agentUserId: actingAgentUserId,
+        });
+      }
       logger.info(
         {
           userId,
@@ -1523,6 +1544,12 @@ export class ImportOrchestrator {
         },
         userId
       ).catch(() => {});
+      await opts?.onChunk?.({
+        chunk: c + 1,
+        chunks: totalChunks,
+        itemsProcessed,
+        itemsFailed,
+      });
     }
 
     // Folder-note hierarchy: item i's note is `c<chunk>_src<local i>` (refs
@@ -1732,6 +1759,16 @@ export class ImportOrchestrator {
         }),
       });
       proposalId = (created as { id?: string })?.id ?? null;
+      // The run waits for review now (its Import playbook stage).
+      if (proposalId && sessionId) {
+        const { moveImportRunStage } = await import("./import/run-stage.js");
+        await moveImportRunStage({
+          sessionId,
+          userId,
+          toStage: "review",
+          agentUserId: actingAgentUserId,
+        });
+      }
       logger.info(
         {
           userId,

@@ -25,6 +25,7 @@ import {
   eq,
   desc,
   drizzleSql,
+  appendSessionStageHistory,
 } from "@synap/database";
 import { buildDerivedSessionTitle } from "@synap-core/types/focus-sessions";
 import {
@@ -35,6 +36,10 @@ import { resolveImportOriginLabel } from "@synap-core/types/vocabulary";
 import { ensureIntakeSession } from "../intake/ensure-intake-session.js";
 import { markAdoptionDirty } from "../library/adoption-memo.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import {
+  importStageForPhase,
+  sessionDeclaresStage,
+} from "../import/run-stage.js";
 
 export type ImportDb = typeof defaultDb;
 
@@ -197,7 +202,43 @@ export function assertImportOpen(session: ImportSessionRow): void {
   }
 }
 
-/** Replace `metadata.importCuration` (owner-floored, shallow merge of the bag). */
+/**
+ * The run's stage that follows this curation phase, when the session follows
+ * the Import playbook and the stage moves: read in the caller's transaction
+ * (the row is already locked there), so the stage and the phase are written
+ * together. Null when there is nothing to move: a session minted before the
+ * playbook (no such stage declared) keeps its stage as it was.
+ */
+async function stageMoveForPhase(
+  database: ImportDb,
+  args: { userId: string; sessionId: string; curation: ImportSessionCuration }
+): Promise<{ fromStage: string | null; toStage: string } | null> {
+  const [row] = await database
+    .select({ stage: focusSessions.currentStage, stages: focusSessions.stages })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, args.sessionId),
+        eq(focusSessions.userId, args.userId)
+      )
+    )
+    .limit(1);
+  if (!row) return null;
+  const toStage = importStageForPhase(args.curation.phase);
+  if (!sessionDeclaresStage(row.stages, toStage)) return null;
+  if (row.stage === toStage) return null;
+  return { fromStage: row.stage ?? null, toStage };
+}
+
+/**
+ * Replace `metadata.importCuration` (owner-floored, shallow merge of the bag).
+ * The phase is the curate sub-state; on a run that follows the Import
+ * playbook the session's stage is derived from it (`importStageForPhase`) and
+ * written in the SAME update, with its stage-ledger entry, so the two never
+ * disagree. Not routed through the stage door: callers hold the session row
+ * in a transaction, and the Import playbook's stages declare no gate and no
+ * runner (the door's two reasons to exist).
+ */
 export async function writeImportCuration(args: {
   database?: ImportDb;
   userId: string;
@@ -208,10 +249,22 @@ export async function writeImportCuration(args: {
   // New or renamed groups here are the Library's to adopt on its next read.
   markAdoptionDirty(args.userId);
   const curation = { ...args.curation, updatedAt: new Date().toISOString() };
+  const move = await stageMoveForPhase(database, args);
   await database
     .update(focusSessions)
     .set({
       metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify({ [IMPORT_CURATION_KEY]: curation })}::jsonb`,
+      ...(move
+        ? {
+            currentStage: move.toStage,
+            stageHistory: appendSessionStageHistory({
+              fromStage: move.fromStage,
+              toStage: move.toStage,
+              userId: args.userId,
+              via: "advance",
+            }),
+          }
+        : {}),
       updatedAt: new Date(),
     })
     .where(

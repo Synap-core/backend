@@ -49,6 +49,8 @@ const KEEPS_VERSIONS: Record<string, string> = {
     "playbooks.create (insert, version 1) and playbooks.update (a definition change bumps version)",
   "api:services/playbooks/playbook-lifecycle.ts":
     "promoteSessionToPlaybook inserts a new playbook (version 1)",
+  "api:services/import/import-playbook.ts":
+    "ensureImportPlaybook seeds the pod-wide Import playbook once (version 1)",
 };
 
 /** Files whose playbook writes set no version and insert no row. */

@@ -306,3 +306,45 @@ describe("openRunSession — a goal's worker files its run in the goal (R3)", ()
     });
   });
 });
+
+describe("openRunSession — a run that follows a playbook its door names", () => {
+  const stages = [
+    { key: "collect", name: "Collect", category: "started" },
+    { key: "structure", name: "Structure", category: "started" },
+  ];
+
+  it("snapshots the playbook's stages, its first stage and its criteria at birth", async () => {
+    findFirstMock.mockResolvedValue(undefined);
+    await openRunSession({
+      userId: "u1",
+      goal: "Import 3 markdown items",
+      source: "intake:import",
+      playbook: { id: "pb-import", name: "Import", stages },
+      criteria: [
+        { key: "items-accounted", statement: "s", check: { kind: "evidence" } },
+      ],
+    });
+    const inserted = insertValuesMock.mock.calls[0]![0];
+    expect(inserted).toMatchObject({
+      playbookId: "pb-import",
+      stages,
+      currentStage: "collect",
+      // Not a playbook RUN: the door's own origin and no template pointer.
+      origin: "agent",
+      templateId: null,
+    });
+    expect(inserted.criteria).toEqual([
+      expect.objectContaining({ key: "items-accounted" }),
+    ]);
+  });
+
+  it("no playbook named ⇒ no process: no stages, no stage", async () => {
+    findFirstMock.mockResolvedValue(undefined);
+    await openRunSession({ userId: "u1", goal: "g", source: "intake:capture" });
+    expect(insertValuesMock.mock.calls[0]![0]).toMatchObject({
+      playbookId: null,
+      stages: [],
+      currentStage: null,
+    });
+  });
+});

@@ -66,7 +66,10 @@ import {
   describeCorpusWait,
   readCorpusQueueCounts,
 } from "../../../services/import/corpus-job-wait.js";
-import { readCorpusJob } from "../../../services/import/corpus-job-read.js";
+import {
+  readCorpusJob,
+  readCorpusRunProgress,
+} from "../../../services/import/corpus-job-read.js";
 import { refuseCorpusPlacementAtEnqueue } from "../../../services/import/item-homes.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
@@ -96,8 +99,8 @@ import { stageCaptureSources } from "../../../services/intake/record-structure-i
 /**
  * Body for POST /import/enqueue-corpus.
  *
- * Reuses the tRPC procedure's own schema (item caps + the 48MB aggregate byte
- * budget) so the two doors onto `analyzeLarge` can never drift apart. Adds only
+ * Reuses the large-corpus schema declared once in routers/import.ts (item caps
+ * + the 48MB aggregate byte budget). Adds only
  * the Hub-REST convention of an optional acting `userId` (service keys act for
  * a user; `resolveActingContext` rejects a mismatch on a session key).
  */
@@ -156,6 +159,25 @@ const CorpusJobStatusSchema = z.object({
     .object({ sinceSeconds: z.number(), reason: z.string() })
     .nullable(),
   output: CorpusJobOutputSchema,
+  /**
+   * The run session the job belongs to (its page is the run), and where the
+   * run stands as that session records it. Null on a job queued without a
+   * session, and on pods older than the field.
+   */
+  sessionId: z.string().nullable().optional(),
+  progress: z
+    .object({
+      state: z.enum(["queued", "running", "finished", "failed"]),
+      jobId: z.string().nullable(),
+      filesTotal: z.number(),
+      filesProcessed: z.number().nullable(),
+      filesFailed: z.number().nullable(),
+      chunk: z.number().optional(),
+      chunks: z.number().optional(),
+      updatedAt: z.string(),
+    })
+    .nullable()
+    .optional(),
 });
 
 /** A pg-boss timestamp (a Date from node-postgres) as ISO, or null. */
@@ -304,7 +326,7 @@ export function registerCaptureRoutes(app: HubHono): void {
     tags: ["Import"],
     summary: "Poll a background corpus-import job",
     description:
-      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods.",
+      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods. `sessionId` is the run session the job belongs to (the run's page); `progress` is where the run stands as that session records it (state, files structured of the total, chunk); both null when the job has no session or wrote no progress yet, absent on older pods.",
     request: {
       params: z.object({ jobId: uuidPathParam }),
     },
@@ -320,9 +342,9 @@ export function registerCaptureRoutes(app: HubHono): void {
   /**
    * POST /import/enqueue-corpus
    *
-   * Hub REST door onto the BACKGROUND large-import path — the same call
-   * `trpc.import.enqueueLargeImport` makes (routers/import.ts). Nothing is
-   * reimplemented here: chunking, cross-chunk dedup and the single governed
+   * Hub REST door onto the BACKGROUND large-import path: the one door onto
+   * the `import-corpus` queue (the tRPC `enqueueLargeImport` door had no
+   * client and was removed, intake waves 3+6). Nothing is reimplemented here: chunking, cross-chunk dedup and the single governed
    * `import.graph` proposal all live in `ImportOrchestrator.analyzeLarge`,
    * which the worker reaches through the handler slot filled at api boot (IoC,
    * apps/api/src/index.ts). This route only validates, authorizes, and enqueues.
@@ -411,8 +433,8 @@ export function registerCaptureRoutes(app: HubHono): void {
           sessionId: (c.get("sessionId") as string | undefined) ?? null,
         }
       );
-      // Same payload as trpc.import.enqueueLargeImport (ImportCorpusPayload),
-      // and the same send options: never redelivered while it runs.
+      // The worker's ImportCorpusPayload, with the queue's send options:
+      // never redelivered while it runs.
       const jobId = await getBoss().send(
         IMPORT_CORPUS_QUEUE,
         {
@@ -545,6 +567,12 @@ export function registerCaptureRoutes(app: HubHono): void {
           })
         : null;
 
+      // ADDITIVE: the run session (one run = one session) and the progress
+      // the job writes on it while it runs.
+      const progress = job.sessionId
+        ? await readCorpusRunProgress(job.sessionId, userId)
+        : null;
+
       return c.json({
         jobId,
         state: job.state,
@@ -553,6 +581,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         completedOn: isoOrNull(job.completedOn),
         waiting,
         output,
+        sessionId: job.sessionId ?? null,
+        progress,
       });
     } catch (err) {
       logger.error({ err, userId, jobId }, "GET /import/corpus-job failed");
