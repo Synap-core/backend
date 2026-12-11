@@ -60,6 +60,10 @@ import {
 } from "@synap/database";
 import { SynapError, createLogger } from "@synap-core/core";
 import type { RunLauncher } from "@synap-core/types/units";
+import {
+  computerAutoUpdateOf,
+  computerTrustedFoldersOf,
+} from "@synap-core/types/agents";
 import { machineName } from "../machine-roster.js";
 
 const logger = createLogger({ module: "run-fence" });
@@ -105,7 +109,7 @@ export function runSupersededText(fence: RunFence): string {
       : fence.kind === "closed"
         ? `the session was closed at ${fence.at}`
         : `run ${fence.epoch ?? "?"} took over${fence.computer ? ` on ${fence.computer}` : ""} at ${fence.at}`;
-  return `This run was replaced (${why}). Stop now: do not retry, do not post. Push any unpushed branch and end.`;
+  return `This run was replaced (${why}). Stop now: do not retry, do not post, do not push. End.`;
 }
 
 /** A replaced run's write: 409 `RUN_SUPERSEDED` with `{by, epoch}`. */
@@ -152,6 +156,36 @@ function computerOf(r: {
     : r.processHost;
 }
 const machineJoin = eq(users.id, sessionRunners.machineUserId);
+
+/**
+ * The computer an agent runs on (its host, or itself for a `machine` agent),
+ * as the waker's poll names it (`computer-wakes.ts`): what a CLI refused as
+ * outdated reads to update itself. `null` = the agent has no computer.
+ */
+export async function computerOfAgent(
+  agentUserId: string | null,
+  database: Database = db
+): Promise<{
+  id: string;
+  name: string | null;
+  autoUpdate: boolean;
+  trustedFolders: string[];
+} | null> {
+  if (!agentUserId) return null;
+  const [machine] = await database
+    .select({ id: users.id, name: users.name, meta: users.agentMetadata })
+    .from(users)
+    .where(drizzleSql`${users.id} = ${runnerMachineSql(agentUserId)}`)
+    .limit(1);
+  return machine
+    ? {
+        id: machine.id,
+        name: machine.name ?? null,
+        autoUpdate: computerAutoUpdateOf(machine.meta),
+        trustedFolders: computerTrustedFoldersOf(machine.meta),
+      }
+    : null;
+}
 
 /** One run of a session: every row of one process on one key. */
 interface RunRef {
@@ -245,16 +279,33 @@ export async function assertRunNotFenced(database?: Database): Promise<void> {
 }
 
 export type RunClaimResult =
-  | { status: "claimed"; epoch: number }
+  | {
+      status: "claimed";
+      epoch: number;
+      /** When the pod wrote the claim (ISO, pod clock): the run's first row carrying its epoch. */
+      claimedAt: string;
+    }
   | {
       status: "held";
       heldBy: { process: string; computer: string | null; since: string };
     }
   | { status: "superseded"; fence: RunFence }
-  | { status: "not_found" };
+  /** The session is not the key's person's, or it does not exist (the owner floor tells neither). */
+  | { status: "not_yours" };
 
 function claimLock(sessionId: string) {
   return drizzleSql`select pg_advisory_xact_lock(hashtext(${`run-claim|${sessionId}`}))`;
+}
+
+/** When the run's claim was written: its first row that carries its epoch. */
+async function claimedAtOf(tx: Executor, run: RunRef): Promise<string> {
+  const [row] = await tx
+    .select({
+      at: drizzleSql<Date | string | null>`min(${sessionRunners.firstSeenAt})`,
+    })
+    .from(sessionRunners)
+    .where(and(ofRun(run), isNotNull(sessionRunners.runEpoch)));
+  return new Date(row?.at ?? Date.now()).toISOString();
 }
 
 /** The next run's epoch on the session: one more than any run it had. */
@@ -290,7 +341,7 @@ export async function claimRun(p: {
 }): Promise<RunClaimResult> {
   const database = p.database ?? db;
   const proc = parseProcessIdentity(p.processKey);
-  if (!proc) return { status: "not_found" };
+  if (!proc) return { status: "not_yours" };
   const run: RunRef = {
     sessionId: p.sessionId,
     apiKeyId: p.apiKeyId.toLowerCase(),
@@ -308,7 +359,7 @@ export async function claimRun(p: {
         )
       )
       .limit(1);
-    if (!owned) return { status: "not_found" } as const;
+    if (!owned) return { status: "not_yours" } as const;
     const fence = await readRunFence(run, tx);
     if (fence) return { status: "superseded", fence } as const;
     const [own] = await tx
@@ -316,7 +367,12 @@ export async function claimRun(p: {
       .from(sessionRunners)
       .where(and(ofRun(run), isNotNull(sessionRunners.runEpoch)))
       .limit(1);
-    if (own?.epoch != null) return { status: "claimed", epoch: own.epoch };
+    if (own?.epoch != null)
+      return {
+        status: "claimed",
+        epoch: own.epoch,
+        claimedAt: await claimedAtOf(tx, run),
+      };
     const [held] = await tx
       .select({
         process: sessionRunners.processKey,
@@ -377,7 +433,7 @@ export async function claimRun(p: {
       .update(sessionRunners)
       .set({ runEpoch: epoch })
       .where(and(ofRun(run), isNull(sessionRunners.runEpoch)));
-    return { status: "claimed", epoch };
+    return { status: "claimed", epoch, claimedAt: await claimedAtOf(tx, run) };
   });
 }
 

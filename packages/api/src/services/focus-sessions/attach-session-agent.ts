@@ -60,6 +60,7 @@ import {
   eq,
   ChannelMemberKind,
   fenceSessionRuns,
+  markHandedAtSql,
   retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
@@ -137,7 +138,12 @@ export async function attachSessionAgent(
     const next = [...current, trimmed];
     await tx
       .update(focusSessions)
-      .set({ agentIds: next, updatedAt: new Date() })
+      // Its hand time moves with the add, and only then (`handedAt`).
+      .set({
+        agentIds: next,
+        updatedAt: new Date(),
+        metadata: markHandedAtSql([trimmed]),
+      })
       .where(eq(focusSessions.id, sessionId));
 
     return { status: "attached", agentIds: next, added: true };
