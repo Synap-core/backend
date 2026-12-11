@@ -80,7 +80,12 @@ import { StatusPill } from "../components/status-pill";
 import { SegmentedChoice } from "../components/segmented-choice";
 import { useFocusRow } from "../components/use-focus-row";
 import { en, fr } from "./_lib/copy";
-import { AddExceptionModal } from "./_lib/add-exception-modal";
+import { AddExceptionModal, ExceptionReason } from "./_lib/add-exception-modal";
+import {
+  ADD_PARAM,
+  FROM_RULE_PARAM,
+  addFromAddress,
+} from "./_lib/add-exception-model";
 import { ApprovalLine, MODE_ICON, MODE_TONE } from "./_lib/approval-line";
 import { ExceptionsHeader } from "./_lib/exceptions-frame";
 import { ApprovalsGrid } from "./_lib/matrix/matrix-view";
@@ -108,9 +113,12 @@ export default function ApprovalsPage() {
 function ApprovalsInner() {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
-  const [adding, setAdding] = useState(false);
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
+  // Another page may open Add exception at once (`?add=1`), its space
+  // preset and the rule it comes from as its reason (`addFromAddress`).
+  const fromAddress = addFromAddress(params);
+  const [adding, setAdding] = useState(fromAddress.open);
   const asked = params.get("view");
   const view: View = VIEWS.find((v) => v === asked) ?? "list";
   const filters = {
@@ -132,6 +140,12 @@ function ApprovalsInner() {
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
+  // The rule an exception is made from: its words as the reason, a door
+  // back to it. Unknown or unreadable: no reason line, the form still opens.
+  const fromRule = trpc.skills.getRule.useQuery(
+    { id: fromAddress.fromRule ?? "" },
+    { enabled: adding && !!fromAddress.fromRule, retry: false }
+  );
   // Add exception's agents (read when it opens).
   const agents = trpc.agentUsers.list.useQuery(
     { includeComputers: false },
@@ -461,7 +475,23 @@ function ApprovalsInner() {
             isLoading: catalog.isLoading,
           }}
           spaces={spaces.data ?? []}
-          onClose={() => setAdding(false)}
+          initial={fromAddress.draft}
+          reason={
+            fromRule.data ? (
+              <ExceptionReason
+                words={fromRule.data.rule.name}
+                href={navHref("rules", { focus: fromRule.data.rule.id })}
+              />
+            ) : null
+          }
+          onClose={() => {
+            setAdding(false);
+            // Closing forgets the ask: a reload does not reopen it.
+            replaceParams((p) => {
+              p.delete(ADD_PARAM);
+              p.delete(FROM_RULE_PARAM);
+            });
+          }}
         />
       ) : null}
     </PageShell>
