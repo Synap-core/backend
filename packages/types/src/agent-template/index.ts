@@ -22,6 +22,9 @@
  *   launch          how a person starts a NEW conversation: program + model flag
  *   reopen          how a conversation is reopened: the id pattern + args ({id})
  *   doors           how it reaches the pod: account | pod
+ *   home            the variable that gives each agent its own program home
+ *                   (CLAUDE_CONFIG_DIR, CODEX_HOME), where `mcp.config` may
+ *                   live (`{agentHome}/…`)
  *
  * Every command is DATA (a bare program and an argv list), never a shell line.
  * A catalog row is data from outside the pod, so the pod reads it with this
@@ -49,9 +52,42 @@ export const BARE_PROGRAM = /^[^/\\\s]+$/;
 /** A `{placeholder}` in an argument. */
 export const WAKE_PLACEHOLDER = /\{([^{}]*)\}/g;
 export const WAKE_PARAM_TYPES = ["text", "model", "path"] as const;
-/** synap-cli `MCP_CONFIG_FORMATS` / `MCP_ENTRY_SHAPES` (`src/lib/template-mcp.ts`). */
-export const MCP_CONFIG_FORMATS = ["yaml", "json"] as const;
-export const MCP_ENTRY_SHAPES = ["url-headers"] as const;
+/**
+ * The file formats an `mcp.config` is written in. THE list: synap-cli
+ * (`template-mcp.ts`) and the catalog (`workspace-templates/schema/agent.ts`)
+ * import it, never redeclare it (`mcp-one-list.test.ts`).
+ */
+export const MCP_CONFIG_FORMATS = ["yaml", "json", "toml"] as const;
+/**
+ * The shape of the pod's server entry, one word per shape a real program
+ * reads (finding 6051affe). THE list, like {@link MCP_CONFIG_FORMATS}:
+ *
+ *   url-headers       { url, headers }: Hermes (`~/.hermes/config.yaml`).
+ *   http-url-headers  { type: "http", url, headers }: Claude Code; an entry
+ *                     with a url and no type is read as a stdio server and
+ *                     skipped (code.claude.com/docs/en/mcp).
+ *   url-http-headers  { url, http_headers }: Codex, the key written in the
+ *                     file (`[mcp_servers.<name>]`, config.toml).
+ *   url-env-headers   { url, bearer_token_env_var, env_http_headers }: Codex,
+ *                     the key and the run headers read from the environment
+ *                     the run is started with, never written in the file.
+ */
+export const MCP_ENTRY_SHAPES = [
+  "url-headers",
+  "http-url-headers",
+  "url-http-headers",
+  "url-env-headers",
+] as const;
+export type McpConfigFormat = (typeof MCP_CONFIG_FORMATS)[number];
+export type McpEntryShape = (typeof MCP_ENTRY_SHAPES)[number];
+/**
+ * How an `mcp.config` names the agent's own program home (`home`): the
+ * folder a computer keeps for ONE agent of this program, so the agent's key
+ * never lands in the person's own config of the same program.
+ */
+export const AGENT_HOME_PREFIX = "{agentHome}/";
+/** An environment variable name (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). */
+export const ENV_VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
 /** A dot path of map keys (`mcp_servers`, `mcp.servers`). */
 export const MCP_KEY_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 /**
@@ -159,11 +195,7 @@ export const agentWakeSchema = z
     env: z
       .object({
         strip: z
-          .array(
-            z
-              .string()
-              .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable name")
-          )
+          .array(z.string().regex(ENV_VAR_NAME, "an environment variable name"))
           .optional(),
       })
       .strict()
@@ -205,12 +237,15 @@ export const agentMcpSchema = z
     config: z
       .string()
       .refine(
-        (p) => p.startsWith("~/") && p.length > 2,
-        "config is a file under the person's home: it starts with ~/"
+        (p) =>
+          ["~/", AGENT_HOME_PREFIX].some(
+            (root) => p.startsWith(root) && p.length > root.length
+          ),
+        `config is a file under the person's home (~/) or the agent's own program home (${AGENT_HOME_PREFIX})`
       )
       .refine(
         (p) => !p.split(/[\\/]/).includes(".."),
-        "config stays under ~/, without .."
+        "config stays under its home, without .."
       ),
     format: z.enum(MCP_CONFIG_FORMATS, {
       message: oneOf("mcp.format", MCP_CONFIG_FORMATS),
@@ -228,6 +263,23 @@ export const agentMcpSchema = z
   .strict();
 export type AgentTemplateMcp = z.infer<typeof agentMcpSchema>;
 
+/**
+ * The program's home variable (`home`): the environment variable that moves
+ * where the program keeps its config, sign-in and MCP servers
+ * (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A computer sets it to the agent's own
+ * folder for every command it runs for that agent (wake, sign-in check,
+ * launch), and `mcp.config` may live there (`{agentHome}/…`). Absent = the
+ * program runs in the person's own home.
+ */
+export const agentHomeSchema = z
+  .object({
+    env: z
+      .string()
+      .regex(ENV_VAR_NAME, "home.env is an environment variable name"),
+  })
+  .strict();
+export type AgentTemplateHome = z.infer<typeof agentHomeSchema>;
+
 export const agentRunSchema = z
   .object({
     output: z.enum(AGENT_RUN_OUTPUTS, {
@@ -239,9 +291,24 @@ export const agentRunSchema = z
     sessionArgs: z.array(z.string()).optional(),
     resumeArgs: z.array(z.string()).optional(),
     mcpArgs: z.array(z.string()).optional(),
+    /**
+     * Added to a run started in a folder its computer does not trust, so the
+     * folder's own config (hooks, MCP servers) is not loaded (plan d8d386c6
+     * item 3). Fixed arguments: no placeholder.
+     */
+    isolateArgs: z.array(z.string()).optional(),
   })
   .strict()
   .superRefine((run, ctx) => {
+    for (const { index, name } of strayPlaceholders(
+      run.isolateArgs ?? [],
+      () => false
+    ))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["isolateArgs", index],
+        message: `run.isolateArgs are fixed arguments: placeholder {${name}} has nothing to fill it`,
+      });
     for (const key of Object.keys(RUN_ARG_PLACEHOLDERS) as Array<
       keyof typeof RUN_ARG_PLACEHOLDERS
     >) {
@@ -355,6 +422,7 @@ const agentSpecShape = {
     .strict()
     .optional(),
   mcp: agentMcpSchema.optional(),
+  home: agentHomeSchema.optional(),
   toolProfile: z
     .enum(MCP_TOOL_PROFILES, {
       message: oneOf("toolProfile", MCP_TOOL_PROFILES),
@@ -412,6 +480,12 @@ export const agentSpecSchema = z
         path: ["run"],
         message: "run says how a wake runs: it needs a wake",
       });
+    if (spec.mcp?.config.startsWith(AGENT_HOME_PREFIX) && !spec.home)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["mcp", "config"],
+        message: `config under ${AGENT_HOME_PREFIX} needs home: the variable that sets the agent's program home`,
+      });
     if (spec.reopen && !spec.launch)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -456,6 +530,8 @@ export interface AgentTemplateSpec {
   practices: { skills: string[] };
   /** Where its program reads its MCP servers. */
   mcp: AgentTemplateMcp | null;
+  /** The variable that gives each agent its own program home; null = none. */
+  home: AgentTemplateHome | null;
   /** The MCP tool surface its agents' FIRST key lists; null = entry. */
   toolProfile: McpToolProfile | null;
   /** Groups unlocked on that first key from the start; only with `entry`. */
@@ -527,6 +603,7 @@ export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
       wake: s.wake ?? null,
       practices: { skills: [...(s.practices?.skills ?? [])] },
       mcp: s.mcp ?? null,
+      home: s.home ?? null,
       toolProfile: s.toolProfile ?? null,
       toolGroups: [...new Set(s.toolGroups ?? [])],
       accepts: s.accepts ? [...new Set(s.accepts)] : null,

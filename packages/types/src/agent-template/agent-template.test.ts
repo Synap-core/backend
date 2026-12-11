@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_TEMPLATE_SLUG,
+  MCP_ENTRY_SHAPES,
   agentSpecSchema,
   parseAgentTemplateSpec,
   readAgentAccepts,
@@ -46,6 +47,31 @@ const FULL = {
     args: ["--resume", "{id}"],
   },
   doors: ["account", "pod"],
+};
+
+/**
+ * Claude Code and Codex with their MCP server in the agent's own program home
+ * (finding 6051affe, plan d8d386c6 item 4), as the catalog will publish them.
+ */
+const CLAUDE_IN_AGENT_HOME = {
+  ...CLAUDE,
+  home: { env: "CLAUDE_CONFIG_DIR" },
+  mcp: {
+    config: "{agentHome}/.claude.json",
+    format: "json",
+    key: "mcpServers",
+    entry: "http-url-headers",
+  },
+};
+const CODEX_IN_AGENT_HOME = {
+  ...OFFICIAL["codex"]!,
+  home: { env: "CODEX_HOME" },
+  mcp: {
+    config: "{agentHome}/config.toml",
+    format: "toml",
+    key: "mcp_servers",
+    entry: "url-env-headers",
+  },
 };
 
 const refusal = (raw: unknown): string => {
@@ -106,6 +132,7 @@ describe("every field is kept in the stored shape", () => {
       wake: null,
       practices: { skills: ["synap"] },
       mcp: null,
+      home: null,
       toolProfile: null,
       toolGroups: [],
       accepts: null,
@@ -232,6 +259,61 @@ describe("each mutation is refused, its field named", () => {
       { ...FULL, mcp: { ...FULL.mcp, config: "/etc/x.json" } },
       /under the person's home/,
     ],
+    [
+      "an unknown mcp entry shape",
+      { ...FULL, mcp: { ...FULL.mcp, entry: "url-bearer" } },
+      /^mcp\.entry: mcp\.entry is one of url-headers, http-url-headers, url-http-headers, url-env-headers$/,
+    ],
+    [
+      "an unknown mcp format",
+      { ...FULL, mcp: { ...FULL.mcp, format: "ini" } },
+      /^mcp\.format: mcp\.format is one of yaml, json, toml$/,
+    ],
+    [
+      "an mcp config in the agent's home with no home declared",
+      { ...CODEX_IN_AGENT_HOME, home: undefined },
+      /^mcp\.config: config under \{agentHome\}\/ needs home/,
+    ],
+    [
+      "an mcp config that climbs out of the agent's home",
+      {
+        ...CODEX_IN_AGENT_HOME,
+        mcp: {
+          ...CODEX_IN_AGENT_HOME.mcp,
+          config: "{agentHome}/../.codex/config.toml",
+        },
+      },
+      /^mcp\.config: config stays under its home, without \.\./,
+    ],
+    [
+      "an mcp config that is the agent's home itself",
+      {
+        ...CODEX_IN_AGENT_HOME,
+        mcp: { ...CODEX_IN_AGENT_HOME.mcp, config: "{agentHome}/" },
+      },
+      /^mcp\.config: config is a file under/,
+    ],
+    [
+      "a home variable that is not an environment variable name",
+      { ...CODEX_IN_AGENT_HOME, home: { env: "codex home" } },
+      /^home\.env: home\.env is an environment variable name/,
+    ],
+    [
+      "a home that names a folder (the computer picks it)",
+      {
+        ...CODEX_IN_AGENT_HOME,
+        home: { env: "CODEX_HOME", path: "~/.codex-agent" },
+      },
+      /path/,
+    ],
+    [
+      "an isolate argument with a placeholder",
+      {
+        ...FULL,
+        run: { ...FULL.run, isolateArgs: ["--setting-sources", "{mcpConfig}"] },
+      },
+      /^run\.isolateArgs\.1: run\.isolateArgs are fixed arguments/,
+    ],
   ];
   it.each(cases)("%s", (_what, raw, reason) => {
     expect(refusal(raw)).toMatch(reason);
@@ -241,6 +323,56 @@ describe("each mutation is refused, its field named", () => {
     for (const [, raw] of cases)
       expect(agentSpecSchema.safeParse(raw).success).toBe(false);
     expect(agentSpecSchema.safeParse(FULL).success).toBe(true);
+  });
+});
+
+describe("MCP entry shapes and the agent's program home (finding 6051affe)", () => {
+  it("lists one word per real program shape, the Hermes word first (stored rows keep reading)", () => {
+    expect(MCP_ENTRY_SHAPES).toEqual([
+      "url-headers",
+      "http-url-headers",
+      "url-http-headers",
+      "url-env-headers",
+    ]);
+  });
+
+  it("Claude Code: { type: http, url, headers } in a json file under CLAUDE_CONFIG_DIR", () => {
+    const r = parseAgentTemplateSpec(CLAUDE_IN_AGENT_HOME);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.spec.home).toEqual({ env: "CLAUDE_CONFIG_DIR" });
+    expect(r.spec.mcp).toEqual(CLAUDE_IN_AGENT_HOME.mcp);
+  });
+
+  it("Codex: url + env headers in a toml file under CODEX_HOME", () => {
+    const r = parseAgentTemplateSpec(CODEX_IN_AGENT_HOME);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.spec.home).toEqual({ env: "CODEX_HOME" });
+    expect(r.spec.mcp).toEqual(CODEX_IN_AGENT_HOME.mcp);
+  });
+
+  it("Codex with the key written in the person's own config.toml (url-http-headers)", () => {
+    const mcp = {
+      config: "~/.codex/config.toml",
+      format: "toml",
+      key: "mcp_servers",
+      entry: "url-http-headers",
+    };
+    const r = parseAgentTemplateSpec({ ...OFFICIAL["codex"], mcp });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.spec).toMatchObject({ mcp, home: null });
+  });
+
+  it("run.isolateArgs is kept, and a change of it is a change of what a computer runs", async () => {
+    const run = {
+      ...FULL.run,
+      isolateArgs: ["--setting-sources", "user"],
+    };
+    const r = parseAgentTemplateSpec({ ...FULL, run });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.spec.run?.isolateArgs).toEqual(["--setting-sources", "user"]);
+    expect(await templateRunHash({ wake: r.spec.wake, run })).not.toBe(
+      await templateRunHash({ wake: r.spec.wake, run: FULL.run as never })
+    );
   });
 });
 

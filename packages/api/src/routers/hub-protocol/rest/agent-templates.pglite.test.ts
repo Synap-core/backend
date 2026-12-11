@@ -114,17 +114,24 @@ const MCP = {
   format: "yaml",
   key: "mcp_servers",
 };
+/** The agent's own program home (0512): served lean, a computer runs with it. */
+const HOME = { env: "CLAUDE_CONFIG_DIR" };
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 async function template(
   slug: string,
-  over: { tried?: boolean; triedHash?: string | null; mcp?: unknown } = {}
+  over: {
+    tried?: boolean;
+    triedHash?: string | null;
+    mcp?: unknown;
+    home?: unknown;
+  } = {}
 ) {
   await q(
-    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata)
-     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb)`,
+    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata, home)
+     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb,$11::jsonb)`,
     [
       randomUUID(),
       slug,
@@ -143,6 +150,7 @@ async function template(
           baseline: { wake: WAKE, run: RUN },
         },
       }),
+      over.home === undefined ? null : JSON.stringify(over.home),
     ]
   );
 }
@@ -200,7 +208,7 @@ beforeAll(async () => {
     run: RUN as never,
   });
   // Catalog-tried (official), never run here.
-  await template("claude-code", { tried: true });
+  await template("claude-code", { tried: true, home: HOME });
   // Not tried by the catalog, proved on this pod with THIS wake and run.
   await template("hermes", { triedHash: proved, mcp: MCP });
   // A third-party template proved by a run of an OLDER wake or run.
@@ -239,6 +247,7 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
         "tried",
         "detect",
         "mcp",
+        "home",
         "accepts",
         "requires",
         "run",
@@ -250,9 +259,11 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
       wake: WAKE,
       run: RUN,
       mcp: MCP,
+      home: null,
       accepts: ["code"],
       timeoutSeconds: 10800,
     });
+    expect(bySlug.get("claude-code")).toMatchObject({ home: HOME });
   });
 
   it("serves the EFFECTIVE tried: the catalog's, or a run that proved this wake and run here", async () => {

@@ -3056,6 +3056,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "tried_at",
     addedBy: "0496_agent_template_run_fields.sql",
   },
+  // The agent's own program home (0512): every agent_templates select reads it.
+  {
+    table: "agent_templates",
+    column: "home",
+    addedBy: "0512_agent_template_home.sql",
+  },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {
     table: "agent_duties",
