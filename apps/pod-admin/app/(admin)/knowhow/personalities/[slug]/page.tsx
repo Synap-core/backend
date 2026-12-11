@@ -15,7 +15,7 @@
  * (lane W5a, backend#1848), in the rail. Editing it here is a later slice.
  */
 
-import { Bot, Lock, ChevronRight, Workflow } from "lucide-react";
+import { Lock, ChevronRight, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -31,6 +31,7 @@ import { ContentBody } from "../../../../_lib/object/content/content-block";
 import { prepareContent } from "../../../../_lib/object/content/markdown-model";
 import { FactsGrid, type Fact } from "../../../../_lib/object/facts-grid";
 import { loadFailure } from "../../../../_lib/object/load-failure";
+import { AgentMark } from "../../../../_lib/object/provenance-chips";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
 import {
   ResourceRow,
@@ -286,6 +287,8 @@ function UsedBy({
   agents: ReadonlyArray<{
     agentUserId: string;
     name: string | null;
+    /** A person's own Synap AI: drawn as the AI tile. */
+    synapAi?: true;
     isDefault: boolean;
   }>;
   /** `stageKey` null: the process's own runner names it, not one step. */
@@ -320,16 +323,21 @@ function UsedBy({
             {t("personality.usedBy.how")}
           </p>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {agents.map((a) => (
-              <ResourceRow
-                key={a.agentUserId}
-                Icon={Bot}
-                primary={a.name?.trim() || t("personality.unnamedAgent")}
-                // Only the default is marked: taking it on is the usual case.
-                secondary={a.isDefault ? t("personality.default") : undefined}
-                onSelect={() => router.push(agentHref(a.agentUserId))}
-              />
-            ))}
+            {agents.map((a) => {
+              const name = a.name?.trim() || t("personality.unnamedAgent");
+              return (
+                <ResourceRow
+                  key={a.agentUserId}
+                  leading={
+                    <AgentMark name={name} size="sm" ai={Boolean(a.synapAi)} />
+                  }
+                  primary={name}
+                  // Only the default is marked: taking it on is the usual case.
+                  secondary={a.isDefault ? t("personality.default") : undefined}
+                  onSelect={() => router.push(agentHref(a.agentUserId))}
+                />
+              );
+            })}
           </div>
         </section>
       )}
