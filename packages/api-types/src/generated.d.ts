@@ -38432,6 +38432,11 @@ export interface LensClassWire {
 	hasMore: boolean;
 	/** Halves that FAILED. Non-empty ⇒ partial, never "empty". */
 	unreadable: SignalSubRead[];
+	/**
+	 * The caller left this class out (`classes`): it was NOT READ, so its
+	 * empty rows and 0 are not "nothing here". Absent on a class that was read.
+	 */
+	notAsked?: true;
 }
 export interface LensPageWire {
 	blocking: LensClassWire;
@@ -69322,6 +69327,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					produced?: number | undefined;
 					proposed?: number | undefined;
 				} | undefined;
+				classes?: ("blocking" | "happened" | "happening" | "produced" | "proposed")[] | undefined;
 				cursor?: string | undefined;
 				kinds?: ("access-request" | "activity" | "capture" | "convertible-goals" | "draft-asks" | "event" | "live-session" | "notification" | "output" | "owed-slot" | "proposal-cluster" | "rule-run" | "session-permission" | "session-review" | "space-invite")[] | undefined;
 				lens?: "happening" | "history" | "needs-you" | "page" | "produced" | "proposed" | "suggestions" | undefined;
