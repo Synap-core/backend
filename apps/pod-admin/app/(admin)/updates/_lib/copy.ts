@@ -107,7 +107,7 @@ export const fr: Catalog<typeof en> = {
   "auto.host.hostOff":
     "Ce serveur n’est pas configuré pour se mettre à jour seul, quel que soit ce réglage. Mettez à jour à la main ci-dessous.",
   "auto.host.pending":
-    "Pas encore appliqué : ce serveur n’a pas encore pris le réglage en compte. Il vérifie toutes les quelques minutes.",
+    "Pas encore appliqué : ce serveur n’a pas encore pris le réglage en compte. Il vérifie régulièrement.",
   "auto.host.absent":
     "Ce serveur n’a pas encore communiqué son état de mise à jour.",
   "auto.host.unreadable":

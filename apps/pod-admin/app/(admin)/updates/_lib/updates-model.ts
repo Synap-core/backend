@@ -286,7 +286,11 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
       effectiveParams
     );
   }
-  if (settings.auto && timer !== "enabled") {
+  // An untouched pod keeps its timer as installed: calm, never a warning.
+  if (!explicit && settings.auto && timer !== "enabled") {
+    return line("hostOff", "waiting");
+  }
+  if (explicit && settings.auto && timer !== "enabled") {
     return timer === "disabled" || timer === "not-installed"
       ? line("timerOff", "attention")
       : line("timerInactive", "attention");

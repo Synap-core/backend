@@ -319,6 +319,24 @@ describe("hostLine", () => {
     );
   });
 
+  it("an untouched pod with no running timer is calm, never a warning", () => {
+    for (const timer of ["disabled", "not-installed", "masked", "no-systemd"]) {
+      expect(
+        hostLine(viewWith(hostOf({ timer }), { explicit: false }))
+      ).toMatchObject({ token: "hostOff", mark: "waiting" });
+    }
+    // The owner chose it and the host is not doing it: that one warns.
+    expect(hostLine(viewWith(hostOf({ timer: "disabled" })))).toMatchObject({
+      token: "timerOff",
+      mark: "attention",
+    });
+    // An operator who turned the timer on keeps "on".
+    expect(hostLine(viewWith(hostOf({}), { explicit: false }))).toMatchObject({
+      token: "on",
+      mark: "ok",
+    });
+  });
+
   it("the server's own policy overrides the setting", () => {
     expect(
       hostLine(
