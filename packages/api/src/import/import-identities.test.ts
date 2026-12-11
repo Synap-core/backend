@@ -213,4 +213,100 @@ describe("planImportIdentities", () => {
     expect(plan.matchedByName.map((d) => d.ref)).toEqual(["t2", "t4"]);
     expect(plan.identityResolutionByRef).toEqual({});
   });
+
+  it("a pod note an earlier keyed import read from ANOTHER file is not a name match", () => {
+    // Re-import of a vault: a new `beta/index.md` must not land on the
+    // `alpha/index.md` note the first run made (that note would then carry
+    // two files' keys). One from the SAME file still links.
+    const NOTE_ALPHA = "55555555-5555-4555-8555-555555555555";
+    const NOTE_HAND = "66666666-6666-4666-8666-666666666666";
+    const newNote = (ref: string): CompositeProposalOperation => ({
+      op: "create_entity",
+      profileSlug: "note",
+      ref,
+      title: "index",
+      properties: { content: "body" },
+    });
+    const candidate = (
+      id: string,
+      properties: Record<string, unknown>
+    ): PodIdentityCandidate => ({
+      id,
+      type: "note",
+      title: "index",
+      properties,
+    });
+
+    const otherFile = planImportIdentities({
+      operations: [newNote("t1")],
+      podCandidates: new Map([
+        [
+          "note|index",
+          [candidate(NOTE_ALPHA, { sourcePath: "alpha/index.md" })],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "beta/index.md"]]),
+    });
+    expect(otherFile.matchedByName).toEqual([]);
+    expect(otherFile.identityResolutionByRef).toEqual({
+      t1: { verb: "separate" },
+    });
+
+    const sameFile = planImportIdentities({
+      operations: [newNote("t1")],
+      podCandidates: new Map([
+        [
+          "note|index",
+          [candidate(NOTE_ALPHA, { sourcePath: "beta/index.md" })],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "beta/index.md"]]),
+    });
+    expect(sameFile.matchedByName.map((d) => d.target)).toEqual([NOTE_ALPHA]);
+
+    // A pod note with no `sourcePath` (made by hand) is unchanged: by name.
+    const byHand = planImportIdentities({
+      operations: [newNote("t1")],
+      podCandidates: new Map([["note|index", [candidate(NOTE_HAND, {})]]]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "beta/index.md"]]),
+    });
+    expect(byHand.matchedByName.map((d) => d.target)).toEqual([NOTE_HAND]);
+  });
+
+  it("a name link never fills the import's own keys onto the pod entity", () => {
+    // Filled from the file, a `contentHash` would claim the pod holds the
+    // file's text: every later run would read it as unchanged.
+    const POD_NOTE = "77777777-7777-4777-8777-777777777777";
+    const plan = planImportIdentities({
+      operations: [
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "t1",
+          title: "Plan",
+          properties: {
+            stage: "draft",
+            sourcePath: "plan.md",
+            contentHash: "h",
+            importFieldHashes: { title: "x" },
+            importSourceDocumentId: "doc",
+          },
+        },
+      ],
+      podCandidates: new Map([
+        [
+          "note|plan",
+          [{ id: POD_NOTE, type: "note", title: "Plan", properties: {} }],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "plan.md"]]),
+    });
+    const fill = plan.operations.find((o) => o.op === "update_entity") as
+      Extract<CompositeProposalOperation, { op: "update_entity" }> | undefined;
+    expect(fill?.patch.properties).toEqual({ stage: "draft" });
+  });
 });

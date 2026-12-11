@@ -1,0 +1,430 @@
+/**
+ * A folder imported twice, then edited and imported again — analyze → apply
+ * through the real governed door, on PGlite (intake plan wave 2).
+ *
+ * Before: the only identity across runs was the name. An edited note linked to
+ * the existing one by title and only EMPTY properties were filled, so the edit
+ * was silently not applied; an unchanged folder filed a fresh proposal.
+ *
+ * Now, with `sourceRootId`: each file has a stable key (external link
+ * `import:<user>:<root>` + its path), `sourcePath`, `contentHash` and the
+ * per-field hashes of what the import wrote:
+ *   run 1 (through analyzeLarge, the corpus door's engine) → five keyed notes;
+ *   run 2 (same files) → nothing filed;
+ *   the person edits a's `stage` and b's body in the pod, deletes e;
+ *   run 3 (a.md: stage and body edited; b.md: body edited; c.md moved to
+ *     archive/; d.md new) → a's body updated, its `stage` a conflict (the
+ *     person's value kept); b a conflict, not applied; c's link follows it;
+ *     d created; e listed as deleted in the pod, not re-created;
+ *   run 4 (same files) → nothing filed: the conflicts stay listed.
+ *
+ * Real: markdown adapter → proposal builder → `planReimport` +
+ * `readImportSourceLinks` (PGlite) → the proposal row → `apply` →
+ * `applyProposalApproval` → the composite materializer (stable-key
+ * idempotency, external-link door) → `entities.create` / `entities.update`.
+ * Stubbed: the governance gate (granted), review authority, audit, events, the
+ * run session and intake staging (fake document ids).
+ */
+import { describe, it, expect, vi, beforeAll } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  bulk: vi.fn(),
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: {
+      append: async () => ({ id: randomUUID() }),
+      emitCompleted: async () => undefined,
+    },
+  };
+});
+vi.mock("../utils/permission-check.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    checkPermissionOrPropose: vi.fn(async () => ({ allowed: true })),
+    previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
+    // The pending row, written as the SSOT insert writes it.
+    createPendingProposal: vi.fn(
+      async (input: {
+        userId: string;
+        workspaceId: string | null;
+        targetType: string;
+        targetId: string;
+        proposalType: string;
+        data: Record<string, unknown>;
+      }) => {
+        const id = randomUUID();
+        await h.client!.query(
+          `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, comments, revision_history, created_at, updated_at)
+           values ($1,$2,$3,$4,$5,$6::jsonb,'pending',$7,$7,'[]'::jsonb,'[]'::jsonb,now(),now())`,
+          [
+            id,
+            input.workspaceId,
+            input.targetType,
+            input.targetId,
+            input.proposalType,
+            JSON.stringify(input.data),
+            input.userId,
+          ]
+        );
+        return { id };
+      }
+    ),
+  };
+});
+// Review authority has its own suites; the owner approving is not under test.
+vi.mock("../routers/proposals/review-authority.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  computeCanReviewApproval: vi.fn(async () => ({
+    allowed: true,
+    reason: "owner",
+  })),
+}));
+vi.mock("../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async () => ({ id: randomUUID() })),
+}));
+vi.mock("../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: async () => {},
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("../utils/intelligence-routing.js", () => ({
+  resolveIntelligenceService: vi.fn(async () => ({
+    client: { analyzeBulkMapping: h.bulk },
+  })),
+}));
+vi.mock("./import/session.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveImportSession: vi.fn(async () => ({
+    sessionId: null,
+    sessionSource: "none",
+    requestedSessionIgnored: false,
+  })),
+}));
+// Staging is its own suite: here each item "staged" gets a fake document id,
+// so the entity's pointer to its source document can be read back.
+vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordImportIntake: vi.fn(
+    async (input: { items: ReadonlyArray<{ path: string }> }) => ({
+      sourceDocumentIds: input.items.map((it) => `doc:${it.path}`),
+      sourceDocumentIdByPath: Object.fromEntries(
+        input.items.map((it) => [it.path, `doc:${it.path}`])
+      ),
+      sourcesFailed: 0,
+      sourcesEmpty: 0,
+      manifest: "no_session",
+    })
+  ),
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import { ImportOrchestrator } from "./import-orchestrator.js";
+
+const OWNER = randomUUID();
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const isArray = t.endsWith("[]");
+    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
+    const pk = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    let def = "";
+    if (c.name === "created_at" || c.name === "updated_at")
+      def = " default now()";
+    else if (
+      c.hasDefault &&
+      c.default !== undefined &&
+      typeof c.default !== "object"
+    ) {
+      const d = c.default as unknown;
+      def =
+        typeof d === "string"
+          ? ` default '${d.replace(/'/g, "''")}'`
+          : ` default ${String(d)}`;
+    } else if (c.hasDefault && type === "jsonb") def = ` default '{}'::jsonb`;
+    return `"${c.name}" ${type}${pk}${def}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const ctx = () => ({
+  workspaceId: null,
+  userId: OWNER,
+  trpcCtx: { authenticated: true, userId: OWNER, workspaceId: null },
+});
+const ROOT = "vault-1";
+const PROVIDER = `import:${OWNER}:${ROOT}`;
+
+beforeAll(async () => {
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // ON CONFLICT targets need their unique indexes (plain-column ones).
+  for (const t of byName.values()) {
+    const cfg = getTableConfig(t);
+    const uniques = [
+      ...cfg.indexes
+        .filter((i) => i.config.unique && !i.config.where)
+        .map((i) => i.config.columns),
+      ...cfg.uniqueConstraints.map((u) => u.columns),
+    ];
+    for (const cols of uniques) {
+      const names = (cols as Array<{ name?: string }>).map((c) => c.name);
+      if (names.some((n) => !n)) continue;
+      await h.client!.exec(
+        `create unique index if not exists "u_${cfg.name}_${names.join("_")}" on "${cfg.name}" (${names.map((n) => `"${n}"`).join(", ")});`
+      );
+    }
+  }
+  await q(`insert into users (id, email) values ($1, 'owner@x.test')`, [OWNER]);
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
+     values (gen_random_uuid(),'note','note','kind','system','pod',null,true,'{}'::jsonb,null)`
+  );
+}, 120_000);
+
+type Reimport = {
+  files: number;
+  new: number;
+  unchanged: number;
+  changed: number;
+  updated: number;
+  conflicts: number;
+  moved: number;
+  deletedInPod: number;
+  missing: number;
+  rows: {
+    changed: Array<{
+      path: string;
+      applied: boolean;
+      fields: Array<{
+        field: string;
+        before: string | null;
+        after: string | null;
+        status: string;
+      }>;
+    }>;
+    moved: Array<{ path: string; from: string; entityId: string }>;
+    deletedInPod: Array<{ path: string }>;
+    missing: Array<{ path: string }>;
+  };
+};
+type Analyzed = Awaited<ReturnType<ImportOrchestrator["analyze"]>> & {
+  reimport?: Reimport;
+};
+
+const analyze = async (items: Array<{ path: string; content: string }>) =>
+  (await new ImportOrchestrator(ctx()).analyze({
+    source: "markdown",
+    items,
+    sourceRootId: ROOT,
+  })) as Analyzed;
+
+const apply = (proposalId: string) =>
+  new ImportOrchestrator(ctx()).apply({ source: "markdown", proposalId });
+
+const notes = async () =>
+  (
+    await q<{
+      id: string;
+      title: string;
+      properties: Record<string, unknown>;
+      deleted_at: string | null;
+    }>(
+      `select id, title, properties, deleted_at from entities where type = 'note' order by title, created_at`
+    )
+  ).rows;
+const live = async () => (await notes()).filter((n) => !n.deleted_at);
+const byTitle = async (title: string) =>
+  (await live()).find((n) => n.title === title)!;
+const proposalCount = async () =>
+  Number(
+    (await q<{ n: string }>(`select count(*)::text as n from proposals`))
+      .rows[0]!.n
+  );
+
+const RUN1 = [
+  { path: "notes/a.md", content: "---\nstage: draft\n---\nAlpha v1" },
+  { path: "notes/b.md", content: "Beta v1" },
+  { path: "notes/c.md", content: "Gamma v1" },
+  { path: "notes/e.md", content: "Echo v1" },
+];
+const RUN3 = [
+  { path: "notes/a.md", content: "---\nstage: final\n---\nAlpha v2" },
+  { path: "notes/b.md", content: "Beta v2" },
+  { path: "archive/c.md", content: "Gamma v1" },
+  { path: "notes/d.md", content: "Delta v1" },
+  { path: "notes/e.md", content: "Echo v1" },
+];
+
+describe("a folder imported again", () => {
+  it("updates only what the file changed, keeps the person's edits, follows moves", async () => {
+    // ── Run 1, through analyzeLarge (the corpus job's engine) ──
+    const first = (await new ImportOrchestrator(ctx()).analyzeLarge({
+      source: "markdown",
+      items: RUN1,
+      sourceRootId: ROOT,
+    })) as Analyzed;
+    expect(first.proposalId).toBeTruthy();
+    expect(first.reimport).toMatchObject({ files: 4, new: 4, missing: 0 });
+    await apply(first.proposalId!);
+    expect((await live()).map((n) => n.title)).toEqual(["a", "b", "c", "e"]);
+    const a = await byTitle("a");
+    expect(a.properties).toMatchObject({
+      content: "Alpha v1",
+      stage: "draft",
+      sourcePath: "notes/a.md",
+      importSourceDocumentId: "doc:notes/a.md",
+    });
+    const c = await byTitle("c");
+    const keys = async () =>
+      (
+        await q<{ external_id: string; entity_id: string }>(
+          `select external_id, entity_id from entity_external_links where provider = $1 order by external_id`,
+          [PROVIDER]
+        )
+      ).rows;
+    expect((await keys()).map((l) => l.external_id)).toEqual([
+      "notes/a.md",
+      "notes/b.md",
+      "notes/c.md",
+      "notes/e.md",
+    ]);
+
+    // ── Run 2: the same files: nothing is filed, nothing returned ──
+    const proposalsBefore = await proposalCount();
+    const second = await analyze(RUN1);
+    expect(second.proposalId).toBeNull();
+    expect(second.operations).toEqual([]);
+    expect(second.reimport).toMatchObject({ unchanged: 4, new: 0, changed: 0 });
+    expect(await proposalCount()).toBe(proposalsBefore);
+
+    // ── The person works in the pod ──
+    await q(
+      `update entities set properties = properties || '{"stage":"review"}'::jsonb where id = $1`,
+      [a.id]
+    );
+    const b = await byTitle("b");
+    await q(
+      `update entities set properties = properties || '{"content":"Beta edited in pod"}'::jsonb where id = $1`,
+      [b.id]
+    );
+    const e = await byTitle("e");
+    await q(`update entities set deleted_at = now() where id = $1`, [e.id]);
+
+    // ── Run 3 ──
+    const third = await analyze(RUN3);
+    expect(third.proposalId).toBeTruthy();
+    expect(third.reimport).toMatchObject({
+      files: 5,
+      new: 1,
+      unchanged: 0,
+      changed: 2,
+      updated: 1,
+      conflicts: 2,
+      moved: 1,
+      deletedInPod: 1,
+      missing: 0,
+    });
+    const rowA = third.reimport!.rows.changed.find(
+      (r) => r.path === "notes/a.md"
+    )!;
+    expect(rowA.applied).toBe(true);
+    expect(rowA.fields).toEqual(
+      expect.arrayContaining([
+        {
+          field: "content",
+          before: "Alpha v1",
+          after: "Alpha v2",
+          status: "update",
+        },
+        {
+          field: "stage",
+          before: "review",
+          after: "final",
+          status: "conflict",
+        },
+      ])
+    );
+    expect(
+      third.reimport!.rows.changed.find((r) => r.path === "notes/b.md")
+    ).toMatchObject({ applied: false });
+    expect(third.reimport!.rows.moved).toEqual([
+      expect.objectContaining({
+        path: "archive/c.md",
+        from: "notes/c.md",
+        entityId: c.id,
+      }),
+    ]);
+    expect(third.reimport!.rows.deletedInPod.map((r) => r.path)).toEqual([
+      "notes/e.md",
+    ]);
+    await apply(third.proposalId!);
+
+    // a: the file's body, the person's stage. b: the person's body.
+    const a3 = await byTitle("a");
+    expect(a3.id).toBe(a.id);
+    expect(a3.properties).toMatchObject({
+      content: "Alpha v2",
+      stage: "review",
+    });
+    expect((await byTitle("b")).properties.content).toBe("Beta edited in pod");
+    // c moved: the same entity, its path and folder follow the file.
+    const c3 = await byTitle("c");
+    expect(c3.id).toBe(c.id);
+    expect(c3.properties).toMatchObject({
+      sourcePath: "archive/c.md",
+      folder: "archive",
+    });
+    expect(
+      (await keys()).find((l) => l.external_id === "archive/c.md")?.entity_id
+    ).toBe(c.id);
+    // d created once; e not re-created.
+    expect((await live()).map((n) => n.title)).toEqual(["a", "b", "c", "d"]);
+
+    // ── Run 4: run 3's files again: nothing to file, conflicts still listed ──
+    const fourth = await analyze(RUN3);
+    expect(fourth.proposalId).toBeNull();
+    expect(fourth.operations).toEqual([]);
+    expect(fourth.reimport).toMatchObject({
+      unchanged: 2,
+      changed: 2,
+      updated: 0,
+      conflicts: 2,
+      moved: 0,
+      deletedInPod: 1,
+      missing: 0,
+    });
+  }, 120_000);
+});
