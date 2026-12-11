@@ -18,6 +18,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
 import SuperJSON from "superjson";
 import { trpc, POD_URL } from "../lib/trpc";
+import { podFetch } from "../lib/pod-fetch";
+import { PodUrlMissing } from "./_lib/pod-url-missing";
 import {
   indexedDbQueryCacheStore,
   keepQueryCache,
@@ -26,6 +28,8 @@ import {
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
 import { CommandBarProvider } from "./_lib/command-bar/command-bar";
+import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-provider";
+import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
 import type { ConsoleRole } from "../lib/route-policy";
 
 export function Providers({
@@ -70,9 +74,7 @@ export function Providers({
     const transport = {
       url: `${POD_URL}/trpc`,
       transformer: SuperJSON,
-      fetch(url: URL | RequestInfo, options?: RequestInit) {
-        return fetch(url, { ...options, credentials: "include" });
-      },
+      fetch: podFetch,
     };
     return trpc.createClient({
       links: [
@@ -117,6 +119,10 @@ export function Providers({
     });
   }, [queryClient, identityId]);
 
+  // No pod address (a deployment error, or a browser that rendered alone after
+  // a failed server render): say so once, send nothing (`lib/pod-fetch.ts`).
+  if (POD_URL === "") return <PodUrlMissing />;
+
   return (
     <NextThemesProvider
       attribute="class"
@@ -153,7 +159,15 @@ export function Providers({
                   signedIn={identityId !== null}
                   role={consoleRole}
                 >
-                  {children}
+                  {/* A local pack drawing in this tab (pod admins only):
+                      its one line on every page, the console and `/open`. */}
+                  <LocalPackProvider
+                    signedIn={identityId !== null}
+                    isAdmin={consoleRole === "admin"}
+                  >
+                    <LocalPackBanner />
+                    {children}
+                  </LocalPackProvider>
                 </CommandBarProvider>
               </ConsoleLocaleProvider>
             </PresenceProvider>

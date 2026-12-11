@@ -57,6 +57,7 @@ import {
   SEARCH_RECORDS_COLLECTIONS,
   spaceHealthAnswer,
   podForecastsAnswer,
+  podHealthAnswer,
   surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
@@ -117,6 +118,20 @@ function listOfKnown(
   const keys = cellBridgeListKeys(v) ?? [];
   const known = allowed ? keys.filter((k) => allowed.includes(k)) : keys;
   return known.length > 0 ? known : undefined;
+}
+
+/** An ISO instant param, or none; a value that is not one is the frame's error. */
+function isoInstant(
+  op: string,
+  name: string,
+  v: CellBridgeParamValue | undefined
+): Date | undefined {
+  if (v === undefined) return undefined;
+  const at = typeof v === "string" ? new Date(v) : null;
+  if (!at || Number.isNaN(at.getTime())) {
+    throw badRequest(`"${op}" ${name} is not an ISO instant.`);
+  }
+  return at;
 }
 
 /** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
@@ -262,7 +277,7 @@ async function readRecentAutomationRuns(
  * space). A refusal or a failed read THROWS: the frame gets an error, never
  * an empty answer.
  *
- * `projectFilter` (frame contract 16): "this space, only what is filed in
+ * `projectFilter` (frame contract 18): "this space, only what is filed in
  * this project", already judged by the door (the caller sees the project and
  * it is homed in or used by the space). It needs a space; an op that
  * `CELL_BRIDGE_PROJECT_FILTER_OPS` says `filters` narrows to the INTERSECTION
@@ -316,6 +331,43 @@ export async function runFrameReadOp(
           // Space x project: without `projectWithinWorkspace` the procedure
           // replaces the space with the caller's whole floor (the project
           // across every space). It MUST stay on with a project filter.
+          ...(narrowTo
+            ? { projectId: narrowTo, projectWithinWorkspace: true }
+            : {}),
+        })
+      );
+    }
+    case "entities.count": {
+      // THE count door (`entities.count`, Hub `GET /entities/counts`): the
+      // list's own WHERE, counted, so a card's number is the number of
+      // things the list pages through, never the length of one capped page.
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      const createdAfter = isoInstant(op, "createdAfter", p.createdAfter);
+      const statuses = listOfKnown(p.statuses);
+      const categories = listOfKnown(p.statusCategories);
+      const filters = [
+        ...(statuses
+          ? [{ field: "status", operator: "in" as const, value: statuses }]
+          : []),
+        ...(categories
+          ? [
+              {
+                field: "statusCategory",
+                operator: "in" as const,
+                value: categories,
+              },
+            ]
+          : []),
+      ];
+      return entitiesRouter.createCaller(ctx).count(
+        defined({
+          profileSlug: str(p.profileSlug),
+          facetSlug: str(p.facetSlug),
+          includeDescendants: bool(p.includeDescendants),
+          createdAfter,
+          filters: filters.length > 0 ? filters : undefined,
+          workspaceId: ws,
+          // As `entities.list`: the project narrows THIS space.
           ...(narrowTo
             ? { projectId: narrowTo, projectWithinWorkspace: true }
             : {}),
@@ -568,9 +620,12 @@ export async function runFrameReadOp(
       const { viewsRouter } = await import("../../routers/views.js");
       // One page of the STORED query (`cellBridgeViewPage`, the one parser
       // every host uses); absent, the view's own stored pair.
+      // Lean: a frame's tile draws the rows, never the relations between
+      // them (`includeRelations: false`, report 1eb818d9 #13).
       return viewsRouter.createCaller(ctx).execute({
         id: required(op, "an id", str(p.id)),
         ...cellBridgeViewPage(p),
+        includeRelations: false,
       });
     }
     case "profiles.get": {
@@ -948,6 +1003,22 @@ export async function runFrameReadOp(
       const { podHealthRouter } = await import("../../routers/pod-health.js");
       return podForecastsAnswer(
         await podHealthRouter.createCaller(ctx).forecasts()
+      );
+    }
+    // ── The pod's health by section (frame contract 28): the index, or one
+    // section through `readHealthSection`, the ONE read `synap_diagnose
+    // type:<section>` and the verb `pod_health.read_section` make. Pod-wide:
+    // the lens is not read. A pod admin's read: anyone else gets FORBIDDEN; a
+    // key the grant fences gets `withheld`; a section the registry does not
+    // list is BAD_REQUEST; a read that fails is an error, never "all good".
+    case "pod.health": {
+      if (!ctx.userId) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+      }
+      const { readPodHealthForFrame } =
+        await import("../diagnose/health-section.js");
+      return podHealthAnswer(
+        await readPodHealthForFrame(ctx.userId, str(p.section))
       );
     }
     // ── The pod's maps (frame contract 17): lean networks a graph cell

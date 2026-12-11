@@ -58,9 +58,8 @@ const REFERENCE_EMBEDS: ReadonlySet<string> = new Set(
  * A LIVING document: a page whose parts move without anyone editing it — it
  * embeds a live object (a cell, a view, a record: markdown-core's
  * `EMBED_DIRECTIVES`), reads through a stored scope, or is rewritten by a
- * bound refresher (0387). The Synap app draws those parts live; the console
- * draws a copy of them (a snapshot, a door). So on `/open` the app is the
- * page's first door and the console's read the second (Generative UI plan
+ * bound refresher (0387). Where no renderer bundle draws those parts live,
+ * the console draws a copy of them (a snapshot, a door) (Generative UI plan
  * 9ad4b2fc, founder Q8, 3 Nov 2026). A plain note, a file or a stored HTML
  * page (which RUNS here) is not living: it reads in place, as before.
  */

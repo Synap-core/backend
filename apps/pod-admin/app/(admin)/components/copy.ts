@@ -88,6 +88,9 @@ export const en = {
   "user.support": "Support",
   "user.docs": "Documentation",
   "user.signOut": "Sign out",
+  "user.signOutFailed.title": "Couldn’t sign you out",
+  "user.signOutFailed.hint":
+    "The pod didn’t confirm. You’re still signed in. Try again.",
   retry: "Retry",
   "listSearch.rules": "Search automations…",
   "rules.anyProcess": "In a process or not",
@@ -184,6 +187,9 @@ export const fr: Catalog<typeof en> = {
   "user.support": "Assistance",
   "user.docs": "Documentation",
   "user.signOut": "Se déconnecter",
+  "user.signOutFailed.title": "Impossible de vous déconnecter",
+  "user.signOutFailed.hint":
+    "Le pod n’a pas confirmé. Vous êtes toujours connecté. Réessayez.",
   retry: "Réessayer",
   "listSearch.rules": "Rechercher une automatisation…",
   "rules.anyProcess": "Dans un processus ou non",

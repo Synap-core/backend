@@ -1,0 +1,132 @@
+"use client";
+
+/**
+ * The ONE line every pod admin page shows while a local pack is connected
+ * in this tab, floating at the bottom centre (never in the page's flow, so
+ * no page moves; the toasts keep the bottom right) (`local-pack-provider.tsx`): what draws locally and how fresh
+ * it is, ONE state at a time (`bannerState`): connecting · drawing ·
+ * rebuilding · build failed (Details) · not answering (Retry) · refused ·
+ * needs what the pod lacks (Details) · documents read-only. Its one quiet
+ * act is Stop. The Comment button (phase P4) will sit before Stop.
+ */
+
+import { useEffect, useState } from "react";
+import { Button } from "@heroui/react";
+import { formatRelative } from "@synap-core/types/value-format";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
+import { en, fr } from "./copy";
+import { bannerState, drawnRead } from "./local-pack-model";
+import { useLocalPack } from "./local-pack-provider";
+
+const CATALOGS = { en, fr };
+
+/** Re-render every `ms` (the "built 12 s ago" clock). */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+export function LocalPackBanner() {
+  const pack = useLocalPack();
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const now = useNow(5_000);
+  const [open, setOpen] = useState(false);
+  const state = bannerState(pack.connection, pack.tab, pack.settings);
+  if (!state || !pack.settings) return null;
+  const address = pack.settings.url;
+  const read = drawnRead(pack.connection);
+  const what =
+    pack.settings.use.mode === "everything"
+      ? t("localPack.banner.what.everything")
+      : t("localPack.banner.what.types", {
+          n: pack.settings.use.types.length,
+        });
+  const builtAt = read?.builtAt ?? null;
+  const line = (() => {
+    switch (state) {
+      case "connecting":
+        return t("localPack.banner.connecting", { address });
+      case "drawing":
+        return builtAt
+          ? t("localPack.banner.drawing", {
+              what,
+              when: formatRelative(builtAt, now, { locale }),
+            })
+          : t("localPack.banner.drawingNoTime", { what });
+      case "rebuilding":
+        return t("localPack.banner.rebuilding", { what });
+      case "build-failed":
+        return t("localPack.banner.buildFailed");
+      case "not-answering":
+        return t("localPack.banner.notAnswering", { address });
+      case "refused":
+        return t("localPack.banner.refused");
+      case "needs-ops":
+        return t("localPack.banner.needsOps", { what });
+      case "writes-off":
+        return t("localPack.banner.writesOff", { what });
+    }
+  })();
+  const detail =
+    state === "needs-ops"
+      ? (read?.unmet.join("\n") ?? null)
+      : state === "build-failed" || state === "refused"
+        ? pack.detail
+        : state === "not-answering"
+          ? [pack.detail, t("localPack.banner.blocked")]
+              .filter(Boolean)
+              .join("\n")
+          : null;
+  const alert =
+    state === "build-failed" ||
+    state === "not-answering" ||
+    state === "refused";
+  return (
+    <div
+      role={alert ? "alert" : "status"}
+      className="fixed bottom-3 left-1/2 z-50 flex w-max max-w-2xl -translate-x-1/2 flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
+      data-local-pack-state={state}
+    >
+      <div className="flex items-center gap-3">
+        <span className="font-medium">{t("localPack.banner.label")}</span>
+        <span className={alert ? "text-danger" : "text-foreground-500"}>
+          {line}
+        </span>
+        <span className="ml-auto flex items-center gap-1">
+          {detail ? (
+            <Button
+              size="sm"
+              variant="light"
+              onPress={() => setOpen((o) => !o)}
+              aria-expanded={open}
+            >
+              {t("localPack.details")}
+            </Button>
+          ) : null}
+          {state === "not-answering" ? (
+            <Button size="sm" variant="light" onPress={pack.retry}>
+              {t("localPack.retry")}
+            </Button>
+          ) : null}
+          {/* Phase P4: the Comment button goes here, before Stop. */}
+          <Button size="sm" variant="light" onPress={pack.stop}>
+            {t("localPack.stop")}
+          </Button>
+        </span>
+      </div>
+      {open && detail ? (
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-tiny text-foreground-500">
+          {detail}
+        </pre>
+      ) : null}
+    </div>
+  );
+}

@@ -81,7 +81,6 @@ import { TimeDoor } from "../../_lib/object/time/time-panel";
 import { ExportMenu } from "../../_lib/object/export/export-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { OpenFailure, OpenLoading, OpenObject, openWidth } from "../open-shell";
 import {
@@ -160,7 +159,6 @@ export function DocumentView({
   const spaceName = workspaceId
     ? (spaces.data ?? []).find((row) => row.id === workspaceId)?.name
     : undefined;
-  const openInApp = <OpenInAppLink type="document" id={id} />;
   const living = query.data ? isLivingDocument(query.data) : false;
   const t = openT();
   // Text the bundle's editor may open: written or still empty, stored in the
@@ -213,7 +211,6 @@ export function DocumentView({
   const reader = (
     <DocumentContentSection
       content={content}
-      openInApp={openInApp}
       measure="wide"
       frameTitle={title}
       onRetry={() => void query.refetch()}
@@ -234,7 +231,6 @@ export function DocumentView({
         status: living
           ? { kind: "healthy", label: t("document.mark.live") }
           : null,
-        primaryAction: openInApp,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
         // then Export (a PDF on the pod, or the print view), then the Time
@@ -299,7 +295,7 @@ export function DocumentView({
           )}
         </div>
         {showing === "source" && source && (
-          <DocumentSourceBody prepared={source} openInApp={openInApp} />
+          <DocumentSourceBody prepared={source} />
         )}
       </ProposedChangesDoor>
     </OpenObject>

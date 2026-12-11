@@ -18,7 +18,6 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
-import { ExitLink } from "../../../../lib/exit-link";
 import { openIn } from "../../../../lib/open-in";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
@@ -76,12 +75,6 @@ export function ToolObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       summary: tool.description?.trim() || undefined,
       status: approvedStatus(tool),
       breadcrumb: frame.breadcrumb?.(tool.name),
-      secondaryActions: (
-        <ExitLink
-          exit={openIn({ kind: "objectInApp", objectKind: "tool", id })}
-          label={t("openInApp")}
-        />
-      ),
     },
     facts: [
       {

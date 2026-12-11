@@ -447,7 +447,7 @@ describe("/open/document: a body that reads here opens in the reader", () => {
     expect(out).toContain('data-reader="document"');
     expect(out).toContain("max-w-6xl");
     expect(out).toMatch(/<h1[^>]*>Q3 plan<\/h1>/);
-    expect(out).toContain("Open in app");
+    expect(out).not.toContain("Open in app");
     expect(out).not.toContain("min-h-screen");
     // The title is text, never a door: the only Home door is the mark.
     expect(out).not.toMatch(/<a[^>]*>[^<]*Q3 plan/);

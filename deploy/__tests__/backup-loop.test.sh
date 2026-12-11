@@ -301,6 +301,17 @@ echo "BACKUP_REPOSITORY=b2:synap-vault:pods/p1" > "$T/deploy/.env"; echo '{}' > 
 plan true true 3600 false true; : > "$RUNS_LOG"; run 6 144
 [ "$(python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); d=b["destinations"][0]; print(d["id"], d["kind"], d["display"])' "$T/state/backup-plan/base.json" 2>&1)" = "offsite synap b2:synap-vault:pods/p1" ] \
     && ok "base.json: a registered pod's b2 repository is Synap's vault (id offsite)" || bad "base.json vault: $(cat "$T/state/backup-plan/base.json" 2>&1)"
+# A pod the control plane provisioned has no registration.json: its vault is
+# known by the vault's own layout, b2:<bucket>:pods/<pod uuid> (finding
+# af6237e1: it read "Your backup repository"). A person's own b2 path is theirs.
+rm -f "$T/state/registration.json"
+kind_of() { echo "BACKUP_REPOSITORY=$1" > "$T/deploy/.env"; : > "$RUNS_LOG"; run 6 "$2"
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["destinations"][0]["kind"])' "$T/state/backup-plan/base.json" 2>&1; }
+[ "$(kind_of b2:synap-live-pod-vault:pods/808939d1-86b3-4c52-a153-ae06ece2c54e 144)" = synap ] \
+    && [ "$(kind_of b2:my-bucket:backups/pod 144)" = repository ] \
+    && ok "base.json: the vault's layout (b2:<bucket>:pods/<uuid>) is Synap's vault with no registration file; another b2 path is yours" \
+    || bad "base.json vault layout: $(cat "$T/state/backup-plan/base.json" 2>&1)"
+echo "BACKUP_REPOSITORY=b2:synap-vault:pods/p1" > "$T/deploy/.env"; echo '{}' > "$T/state/registration.json"
 grep -q "local only — the backup plan keeps copies on this server" "$RUNS_LOG" && ! grep -q "restic must not run" "$RUNS_LOG" \
     && ok "plan: database off-host off → recorded local only, nothing pushed" || { bad "offsite off: $(cat "$RUNS_LOG")"; cat "$T/out"; }
 # offsite unknown (null: the backend did not know the places, finding

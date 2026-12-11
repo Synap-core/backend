@@ -57,9 +57,9 @@ export const en = {
   "state.empty.body":
     "{what, select, card {This cell draws one record’s card, and there is no record here.} detail {This cell draws one record’s page, and there is no record here.} profile {This cell draws a kind’s home, and there is no kind here.} collection {This cell draws a view of many records, and there is no view here.} document {This cell draws a document, and there is no document here.} other {There is nothing here for it to draw.}}",
   "state.failed.body": "The pod did not answer. Nothing was changed.",
-  "state.app.title": "Drawn by the app",
+  "state.app.title": "Not drawn here",
   "state.app.body":
-    "The Synap app draws this cell. Pod admin can’t draw it here, and nothing is wrong.",
+    "Pod admin can’t draw this cell here yet, and nothing is wrong.",
   "action.showReal": "Show on real data",
   "action.whereUsed": "See where it is used",
   "trail.label": "Breadcrumb",
@@ -119,9 +119,9 @@ export const fr: Catalog<typeof en> = {
   "state.empty.body":
     "{what, select, card {Cette cellule dessine la carte d’un enregistrement, et il n’y a pas d’enregistrement ici.} detail {Cette cellule dessine la page d’un enregistrement, et il n’y a pas d’enregistrement ici.} profile {Cette cellule dessine l’accueil d’un type, et il n’y a pas de type ici.} collection {Cette cellule dessine une vue de plusieurs enregistrements, et il n’y a pas de vue ici.} document {Cette cellule dessine un document, et il n’y a pas de document ici.} other {Il n’y a rien ici à dessiner.}}",
   "state.failed.body": "Le pod n’a pas répondu. Rien n’a été modifié.",
-  "state.app.title": "Dessiné par l’app",
+  "state.app.title": "Pas dessiné ici",
   "state.app.body":
-    "L’app Synap dessine cette cellule. Pod admin ne peut pas la dessiner ici, et rien n’est cassé.",
+    "Pod admin ne peut pas encore dessiner cette cellule ici, et rien n’est cassé.",
   "action.showReal": "Afficher sur des données réelles",
   "action.whereUsed": "Voir où elle est utilisée",
   "trail.label": "Fil d’Ariane",

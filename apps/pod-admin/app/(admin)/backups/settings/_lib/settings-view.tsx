@@ -406,13 +406,9 @@ function PlaceChip({
   const label = destinationName(place, useConsoleLocale());
   return (
     <span className="inline-flex items-center gap-0.5 rounded-md bg-default-100 pl-2 text-[12.5px]">
-      <span
-        title={
-          ("display" in place ? place.display : place.repository) ?? undefined
-        }
-      >
-        {label}
-      </span>
+      {/* The place's name only: never its repository URL (finding
+          af6237e1), not even as a tooltip. */}
+      <span>{label}</span>
       <Button
         isIconOnly
         size="sm"

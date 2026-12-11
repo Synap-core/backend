@@ -52,6 +52,7 @@ import {
   writeErrorReceipt,
   writeReceipt,
 } from "./module-frame";
+import type { FrameSurface } from "./frame-read-door";
 import { REFUSED_WRITE_ANSWER, UNREAD_WRITE_ANSWER } from "./bridge-writes";
 import { objectPage } from "./markdown-model";
 import type { BridgeClient } from "./html-bridge-reads";
@@ -191,6 +192,10 @@ function harness(
     readError?: Error;
     /** The proposed state the host hands a declaring cell (contract v9). */
     proposed?: CellFrameProposed;
+    /** A local pack's cell with writes off (`local-pack/`). */
+    readOnly?: boolean;
+    /** The surface its reads are checked as. */
+    readSurface?: FrameSurface;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -241,6 +246,8 @@ function harness(
     ...(opts.locale ? { locale: () => opts.locale! } : {}),
     mechanism: opts.mechanism,
     ...(opts.proposed ? { proposed: opts.proposed } : {}),
+    ...(opts.readOnly ? { readOnly: true } : {}),
+    ...(opts.readSurface ? { readSurface: opts.readSurface } : {}),
     onWriteAnswer: (r) => answers.push(r),
     onStatus: (s) => statuses.push(s),
   });
@@ -582,6 +589,35 @@ describe("createModuleFrameHost — writes", () => {
       type: "synap:query:result",
       id: "r1",
       data: { id: ENTITY },
+    });
+  });
+
+  it("a local pack's cell reads as the person's draft, in the host's lens (local-pack)", async () => {
+    const draftId = "6f1c1f3e-8b1a-4c3e-9d1e-2a3b4c5d6e7f";
+    const h = harness({ readSurface: { kind: "draft", draftId } });
+    await h.send(READ);
+    expect(h.calls).toEqual([
+      [
+        "surfaces.frameRead",
+        {
+          surface: { kind: "draft", draftId },
+          op: "entities.get",
+          params: { id: ENTITY },
+          workspaceId: "ws-1",
+        },
+        undefined,
+      ],
+    ]);
+  });
+
+  it("read-only (a local cell with writes off): every write is denied, no door is called", async () => {
+    const h = harness({ readOnly: true });
+    await h.send(UPDATE);
+    expect(h.calls).toEqual([]);
+    expect(h.posted.at(-1)!.message).toMatchObject({
+      type: "synap:mutate:result",
+      id: "w1",
+      status: "denied",
     });
   });
 

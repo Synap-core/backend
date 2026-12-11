@@ -10,11 +10,14 @@
  */
 import { RenderersCard } from "../../renderers/_lib/renderers-card";
 import { CatalogTrustCard } from "../../renderers/_lib/catalog-trust-card";
+import { LocalPackCard } from "../../renderers/_lib/local-pack-card";
 
 export default function DisplayRenderersPage() {
   return (
     <div className="flex flex-col gap-4">
       <RenderersCard />
+      {/* A pack on this computer, for this browser only (pod admins). */}
+      <LocalPackCard />
       <CatalogTrustCard />
     </div>
   );

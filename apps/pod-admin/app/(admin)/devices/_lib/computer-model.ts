@@ -90,6 +90,15 @@ export interface ComputerLike {
    * applied to its key again (Repair) or the computer reconnects.
    */
   hostRunnerKey?: boolean;
+  /** When its worker last leased an install job (backend `hostRunnerSeenAt`); null = never. */
+  hostRunnerSeenAt?: Date | string | null;
+  /**
+   * When its worker was last refused at the install jobs' door because the
+   * key it sent lacks the permission (backend `hostRunnerRefusedAt`).
+   */
+  hostRunnerRefusedAt?: Date | string | null;
+  /** The last 4 characters of that refused key's id. */
+  hostRunnerRefusedKeyHint?: string | null;
   /** "Starts its agents" is on: the pod may count on it to start its agents. */
   wakesAgents?: boolean;
   /** What starts its agents, as the start rule reads it: null = never set up; online = within the lease. */
@@ -586,11 +595,28 @@ export function startAgentsCard(c: ComputerLike): StartAgentsCard {
 }
 
 /**
+ * Its worker's refusal at the install jobs' door, when it is the current
+ * state: the switch is on and the refusal is newer than its last lease (or
+ * it never leased). Null otherwise: an older refusal is history.
+ */
+export function installsKeyRefused(
+  c: ComputerLike
+): { at: Date; keyHint: string | null } | null {
+  if (c.hostsServices !== true || !c.hostRunnerRefusedAt) return null;
+  const at = new Date(c.hostRunnerRefusedAt);
+  if (Number.isNaN(at.getTime())) return null;
+  const seen = c.hostRunnerSeenAt ? new Date(c.hostRunnerSeenAt) : null;
+  if (seen && !Number.isNaN(seen.getTime()) && seen >= at) return null;
+  return { at, keyHint: c.hostRunnerRefusedKeyHint ?? null };
+}
+
+/**
  * The computer page's next move, its header's one primary: reconnect a
  * computer whose key is gone; else set up one whose agents nothing starts
  * (`set_up`: never set up; `check`: set up, not answering); else repair
  * installs that wait because its key lacks the permission (the switch is on,
- * `hostRunnerKey` false: a broken state never sits silent one tab away);
+ * `hostRunnerKey` false, or its worker was refused for the key it sent,
+ * `installsKeyRefused`: a broken state never sits silent one tab away);
  * otherwise none (its settings are one step away, never a header button).
  */
 export type ComputerNextMove =
@@ -601,7 +627,10 @@ export function computerNextMove(c: ComputerLike): ComputerNextMove {
   if (state === "revoked" || state === "expired") return "reconnect";
   if (c.agents.length > 0 && !c.waker?.online)
     return c.waker ? "check" : "set_up";
-  if (c.hostsServices === true && c.hostRunnerKey === false)
+  if (
+    (c.hostsServices === true && c.hostRunnerKey === false) ||
+    installsKeyRefused(c)
+  )
     return "repair_installs";
   return null;
 }

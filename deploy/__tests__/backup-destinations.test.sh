@@ -4,8 +4,8 @@
 # and `_bk_wait` takes a "copy now" request. restic is faked (state/bin/restic,
 # the copy `_bk_bin` prefers), the functions are the real ones, sourced.
 #   A. a pod with no backup password: the first added destination creates it
-#      and the recovery kit, marked pending (W2b default A); the kit names each
-#      repository (its credentials wait for the founder's answer);
+#      and the recovery kit, marked pending (W2b default A); the kit lists
+#      every destination WITH its credentials (founder, 10 Dec 2026);
 #   B. each repository is initialised when it has none yet, then backed up,
 #      with its own credentials and only restic's names (a plan cannot set
 #      LD_PRELOAD in restic's environment);
@@ -14,7 +14,10 @@
 #      dir (finding d40fbb18);
 #   E. a copy asked for now (run-now.json) ends the wait at once, and the
 #      request is removed; with none, the wait goes in steps of at most 30 s;
-#   F. no added destination: restic is never called, no password is made.
+#   F. no added destination: restic is never called, no password is made;
+#   G. removing a destination writes the kit again without it, pending again
+#      (a saved kit that still lists it would restore from nowhere); the same
+#      set of destinations leaves a saved kit saved.
 # NOT covered: real restic and real object storage (the backend's
 # testDestination is tested with a fake provider).
 set -u
@@ -65,7 +68,9 @@ pw="$S/backup/restic-password"; kit="$S/kit/recovery-kit.txt"
   && grep -q "Repository : rest:https://nas.example/fail" "$kit" \
   && ok "A: no password: the first added destination makes it and the kit (pending), the kit names each repository" \
   || bad "A: pw=$(cat "$pw" 2>&1) status=$(cat "$S/kit/status" 2>&1) kit=$(cat "$kit" 2>&1)"
-! grep -q "SK1\|pw$" "$kit" && ok "A: the kit carries no destination credential yet (the founder's answer pending)" || bad "A: credential in kit"
+grep -qx "  AWS_ACCESS_KEY_ID=AK1" "$kit" && grep -qx "  AWS_SECRET_ACCESS_KEY=SK1" "$kit" \
+  && grep -qx "  RESTIC_REST_USERNAME=me" "$kit" && grep -qx "  RESTIC_REST_PASSWORD=pw" "$kit" && ! grep -q "LD_PRELOAD" "$kit" \
+  && ok "A: the kit lists each destination's credentials (restic's names only)" || bad "A: kit credentials: $(cat "$kit")"
 
 grep -q '^repo=s3:https://r2.example/bucket/pod key=AK1 preload=unset init' "$RESTIC_LOG" \
   && grep -q '^repo=s3:https://r2.example/bucket/pod key=AK1 preload=unset backup .*--tag trigger:manual --tag fp:5|100|1' "$RESTIC_LOG" \
@@ -96,8 +101,25 @@ PATH="$T/bin:$PATH" run _bk_wait 3600; rc=$?
 [ "$rc" = 1 ] && [ "$(tr '\n' ' ' < "$T/sleep.log")" = "30 15 " ] \
   && ok "E: no request: the wait runs out in steps of at most 30 s" || bad "E: rc=$rc sleep=$(cat "$T/sleep.log")"
 
+echo saved > "$S/kit/status"
+run _bk_push_destinations "$B/20261210T010000Z-auto" "5|100|1" scheduled >/dev/null 2>&1
+[ "$(cat "$S/kit/status")" = saved ] && ok "G: the same destinations: a saved kit stays saved" || bad "G: status $(cat "$S/kit/status")"
+python3 - "$S/backup-plan/plan.json" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1])); p["repositories"] = p["repositories"][:1]
+json.dump(p, open(sys.argv[1], "w"))
+PY
+run _bk_push_destinations "$B/20261210T010000Z-auto" "5|100|1" scheduled >/dev/null 2>&1
+[ "$(cat "$S/kit/status")" = pending ] && ! grep -q "nas.example" "$kit" && grep -q "r2.example" "$kit" \
+  && ok "G: a destination removed: the kit is written again without it, and waits to be saved again" \
+  || bad "G: status=$(cat "$S/kit/status") kit=$(cat "$kit")"
+
 S2="$T/state2"; mkdir -p "$S2/bin" "$S2/backup-plan"; cp "$S/bin/restic" "$S2/bin/"; : > "$RESTIC_LOG"
-sed 's/"repositories":\[/"repositories":[],"x":[/' "$S/backup-plan/plan.json" > "$S2/backup-plan/plan.json"
+python3 - "$S/backup-plan/plan.json" "$S2/backup-plan/plan.json" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1])); p["repositories"] = []
+json.dump(p, open(sys.argv[2], "w"))
+PY
 SYNAP_STATE_DIR="$S2" run _bk_push_destinations "$B/20261210T010000Z-auto" "5|100|1" manual >/dev/null 2>&1
 [ ! -s "$RESTIC_LOG" ] && [ ! -e "$S2/backup/restic-password" ] \
   && ok "F: no added destination: restic never runs, no password is made" || bad "F: $(cat "$RESTIC_LOG")"

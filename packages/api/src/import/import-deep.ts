@@ -546,6 +546,16 @@ export async function deepStructureImportItems(
     let srcRef: string | undefined;
     if (includeProvenance && items[i].body?.trim()) {
       srcRef = `src${i}`;
+      // The note's own tags (frontmatter ∪ inline #tags) on the global `tags`
+      // property — the provenance note IS the imported note — and its folder
+      // path as data (`folder`), exactly as the default path keeps it.
+      const folder = items[i].path.join("/");
+      const srcProperties: Record<string, unknown> = {
+        ...(folder ? { folder } : {}),
+        ...(items[i].tags && items[i].tags!.length > 0
+          ? { tags: items[i].tags }
+          : {}),
+      };
       operations.push(
         applyHomeFields(
           {
@@ -554,10 +564,8 @@ export async function deepStructureImportItems(
             profileSlug: "note",
             title: items[i].title || "Imported note",
             content: items[i].body, // → versioned document on materialize
-            // The note's own tags (frontmatter ∪ inline #tags) on the global
-            // `tags` property — the provenance note IS the imported note.
-            ...(items[i].tags && items[i].tags!.length > 0
-              ? { properties: { tags: items[i].tags } }
+            ...(Object.keys(srcProperties).length > 0
+              ? { properties: srcProperties }
               : {}),
           },
           itemHome

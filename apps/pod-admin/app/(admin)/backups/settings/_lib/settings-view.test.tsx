@@ -232,6 +232,10 @@ describe("Backups › Settings (variant B)", () => {
     );
     expect(html).toContain('aria-label="Remove Office R2"');
     expect(html).toContain('aria-label="Remove Synap’s vault"');
+    // A place shows its name, never its repository URL, not even as a
+    // tooltip (finding af6237e1).
+    expect(html).not.toContain("b2:vault:pods/p1");
+    expect(html).not.toContain("r2.cloudflarestorage.com");
     // Files do not copy there yet: offered back by name.
     expect(html).toContain("+ Office R2");
   });

@@ -50,18 +50,19 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { trpc } from "../../../../lib/trpc";
-import { formatDate, formatRelative, shortId } from "../../../../lib/format";
+import {
+  formatDate,
+  formatRelative,
+  formatTimestamp,
+  shortId,
+} from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { writeModeLabel } from "../../../../lib/agent-writes/agent-writes";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { CommandLine } from "../../../_lib/command-line";
 import type { DangerAction } from "../../../_lib/object/danger-zone";
-import {
-  loadFailure,
-  notFound,
-  type FailureWording,
-} from "../../../_lib/object/load-failure";
+import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { SubjectActivity } from "../../../_lib/object/subject-activity";
 import {
   useSetMachineBelongsTo,
@@ -113,6 +114,7 @@ import {
   belongsToMark,
   computerNextMove,
   computerSummary,
+  installsKeyRefused,
   keyLifetimeLine,
   keyStatus,
   keysOnComputer,
@@ -138,12 +140,6 @@ const CATALOGS = { en, fr };
 
 /** Agents the Overview previews before "Show all N agents". */
 const AGENTS_PREVIEW = 3;
-
-/**
- * A computer has no page in the Synap app — this one is the only one — so a
- * failed read never offers to open it there.
- */
-const NOT_IN_APP: FailureWording = { inApp: false };
 
 /** What the viewer may follow from this page (admin pages link out more). */
 export interface ComputerLinks {
@@ -268,10 +264,7 @@ export function ComputerObject({
     return frame.failure({
       kind: "machine",
       id,
-      failure:
-        loadFailure(error, "Computer", NOT_IN_APP) ??
-        notFound("Computer", NOT_IN_APP),
-      openIn: false,
+      failure: loadFailure(error, "Computer") ?? notFound("Computer"),
     });
   }
 
@@ -289,6 +282,26 @@ export function ComputerObject({
   // hostRunnerKey): its installs wait, said here with the one-click repair
   // (turning the switch on again applies it to the computer's keys).
   const keyMissing = c.hostsServices === true && c.hostRunnerKey === false;
+  // Its worker asked with a key the door refused, since it last leased
+  // (backend hostRunnerRefusedAt): which key, when, and the way out, never
+  // a switch that reads "on" while every install waits.
+  const keyRefused = keyMissing ? null : installsKeyRefused(c);
+  const repairInstalls = (
+    <Button
+      size="sm"
+      radius="md"
+      color="primary"
+      isLoading={hostsServices.isPending}
+      onPress={() =>
+        hostsServices.mutate({
+          machineId: c.id,
+          enabled: true,
+        })
+      }
+    >
+      {tc("installs.repair")}
+    </Button>
+  );
   const keys = keysOnComputer(c);
   const whose = belongsToMark(c);
 
@@ -664,20 +677,29 @@ export function ComputerObject({
                           >
                             {tc("installs.keyMissing", { computer: c.name })}
                           </p>
-                          <Button
-                            size="sm"
-                            radius="md"
-                            color="primary"
-                            isLoading={hostsServices.isPending}
-                            onPress={() =>
-                              hostsServices.mutate({
-                                machineId: c.id,
-                                enabled: true,
-                              })
-                            }
-                          >
-                            {tc("installs.repair")}
-                          </Button>
+                          {repairInstalls}
+                        </div>
+                      ) : keyRefused ? (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <p
+                              role="status"
+                              className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                            >
+                              {keyRefused.keyHint
+                                ? tc("installs.keyRefused", {
+                                    computer: c.name,
+                                    at: formatTimestamp(keyRefused.at),
+                                    hint: keyRefused.keyHint,
+                                  })
+                                : tc("installs.keyRefusedNoHint", {
+                                    computer: c.name,
+                                    at: formatTimestamp(keyRefused.at),
+                                  })}
+                            </p>
+                            {repairInstalls}
+                          </div>
+                          <CommandLine command={RECONNECT_COMMAND} />
                         </div>
                       ) : (
                         <p className="text-[12.5px] text-foreground/75">

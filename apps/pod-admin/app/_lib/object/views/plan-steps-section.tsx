@@ -3,11 +3,10 @@
 /**
  * THE STEPS OF A PLAN — on a session page, the steps the session spawned,
  * each with its READINESS as a mark (a glyph, a word and a ring: planned,
- * ready, blocked, active, done, skipped, dropped), and ONE door: "Open the
- * plan in Synap", the desktop app where the flow canvas lives.
+ * ready, blocked, active, done, skipped, dropped). Each step that has a page
+ * here opens it.
  *
- * Pod admin does not draw the canvas (decisions 94cd8636, acec8eb9: it stays
- * at the shared marks plus doors). It reads the canvas's own read
+ * It reads the plan's own read
  * (`focusSessions.graph`, one wave) and asks the shared rule for each state
  * (`planSteps` → `stepReadinessOf`); the model is `../plan-steps-model.ts`.
  * A plan with no step is OMITTED; a failed read says so, with a retry.
@@ -25,8 +24,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { openIn } from "../../../../lib/open-in";
-import { ExitLink } from "../../../../lib/exit-link";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { StatusPill } from "../../../(admin)/components/status-pill";
@@ -121,14 +118,6 @@ export function PlanStepsSection({
           {t("plan.waitsUnread")}
         </p>
       )}
-      <ExitLink
-        exit={openIn({
-          kind: "objectInApp",
-          objectKind: "session",
-          id: sessionId,
-        })}
-        label={t("plan.open")}
-      />
     </SectionCard>
   );
 }

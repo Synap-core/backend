@@ -1,6 +1,6 @@
 /**
  * /open/:type/:id — the signed-in web page for one object (`HOST_TYPES`), or a
- * named "opens in the app" card.
+ * card that names it.
  *
  * Auth: middleware enforces a valid Kratos session (no pod_admin role required —
  * every read door is user-floored and re-checks access server-side). `/open/*`
@@ -11,8 +11,8 @@
  * a session or a run, disconnect an agent), a session's owner-only run again /
  * revert, archiving a template, and turning a capability's verbs on — each
  * re-gated by its own door. A document's body and a conversation's latest
- * messages read here too. Authoring and replying live in the Synap app
- * (`synap://open/{type}/{id}`). Known bounce kinds (proposal, settings, …)
+ * messages read here too. Authoring and replying are not on this page.
+ * Known bounce kinds (proposal, settings, …)
  * never pretend to render here; a space draws its map for a member
  * (decision 2fc8b713), with the link's `?layer=` focus, and a project opens
  * on its Home (lane G2).

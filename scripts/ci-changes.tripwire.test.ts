@@ -2001,17 +2001,23 @@ describe("ci-changes: holds never read as passed", () => {
         key
       ).toBe(true);
     expect(ready.out).toEqual(expect.arrayContaining(["draft_hold=false"]));
-    // An empty diff selects every tripwire, in one shard, written to the file
-    // the shards and the judge read; a draft writes none.
+    // An empty diff selects every tripwire, written to the file the shards
+    // and the judge read; a draft writes none. The outputs carry THAT plan's
+    // shard count, whatever it is: the tripwire floor sits at the per-shard
+    // budget (one more tripwire makes it 2 shards), and how many shards a
+    // selection gets is pinned above, at a stated budget ("a selection comes
+    // with its shard plan").
+    const planned = ready.selection?.shards ?? 0;
+    expect(planned).toBeGreaterThanOrEqual(1);
+    const matrix = Array.from({ length: planned }, (_, i) => i + 1);
     expect(ready.out).toEqual(
       expect.arrayContaining([
         "scope=selected",
-        "shards=[1]",
-        "shard_count=1",
+        `shards=${JSON.stringify(matrix)}`,
+        `shard_count=${planned}`,
         "select=true",
       ])
     );
-    expect(ready.selection?.shards).toBe(1);
     expect(selectionProblems(ready.selection, graph.tripwires)).toEqual([]);
     expect(draft.selection).toBeNull();
     // An empty diff touches nothing the image is made of: the image jobs pass

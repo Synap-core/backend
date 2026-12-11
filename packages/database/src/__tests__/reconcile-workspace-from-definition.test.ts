@@ -394,10 +394,8 @@ describe.skipIf(!SCHEMA_LOADS)(
       expect(sidebar.some((s) => s.url === "https://example.com/overlay")).toBe(
         true
       );
-      expect(ws.settings?.layout?.primarySurface).toEqual({
-        kind: "view",
-        viewId: homeBefore.id,
-      });
+      // The start-page mirror is not written (the Home is an attachment).
+      expect(ws.settings?.layout?.primarySurface).toBeUndefined();
     });
 
     it("re-applying the same overlay is a no-op (idempotent, no duplicate blocks)", async () => {
@@ -422,86 +420,37 @@ describe.skipIf(!SCHEMA_LOADS)(
       );
     });
 
-    it("replaces and clears primarySurface only when explicitly directed", async () => {
-      const [homeView] = await sql`
-        SELECT id FROM views
-        WHERE workspace_id = ${bWorkspaceId}
-          AND (metadata->>'homeScope') = 'workspace'
-      `;
-      const replacement = {
-        kind: "app" as const,
-        appId: "crm",
-        rendererType: "external" as const,
-        url: "https://crm.synap.live",
-      };
-      const replaceReport = await reconcileWorkspaceFromDefinition({
-        workspaceId: bWorkspaceId,
-        userId: bUserId,
-        definition: {
-          workspaceName: `Bento Base ${bSuf}`,
-          layoutConfig: { primarySurface: replacement },
+    it("never writes settings.layout.primarySurface, whatever the definition directs", async () => {
+      const directives = [
+        {
+          kind: "app" as const,
+          appId: "crm",
+          rendererType: "external" as const,
+          url: "https://crm.synap.live",
         },
-      });
-      expect(replaceReport.layout.primarySurfaceChanged).toBe(true);
-
-      const [replaced] =
-        await sql`SELECT settings FROM workspaces WHERE id = ${bWorkspaceId}`;
-      expect(replaced.settings?.layout?.primarySurface).toEqual(replacement);
-
-      const viewReport = await reconcileWorkspaceFromDefinition({
-        workspaceId: bWorkspaceId,
-        userId: bUserId,
-        definition: {
-          workspaceName: `Bento Base ${bSuf}`,
-          layoutConfig: {
-            primarySurface: { kind: "view", viewName: "Home" },
-          },
-        },
-      });
-      expect(viewReport.layout.primarySurfaceChanged).toBe(true);
-      const [homePrimary] =
-        await sql`SELECT settings FROM workspaces WHERE id = ${bWorkspaceId}`;
-      expect(homePrimary.settings?.layout?.primarySurface).toEqual({
-        kind: "view",
-        viewId: homeView.id,
-      });
-
-      const clearReport = await reconcileWorkspaceFromDefinition({
-        workspaceId: bWorkspaceId,
-        userId: bUserId,
-        definition: {
-          workspaceName: `Bento Base ${bSuf}`,
-          layoutConfig: { primarySurface: null },
-        },
-      });
-      expect(clearReport.layout.primarySurfaceChanged).toBe(true);
-
-      const [cleared] =
-        await sql`SELECT settings FROM workspaces WHERE id = ${bWorkspaceId}`;
-      expect(cleared.settings?.layout?.primarySurface).toBeNull();
-
-      const noOpReport = await reconcileWorkspaceFromDefinition({
-        workspaceId: bWorkspaceId,
-        userId: bUserId,
-        definition: {
-          workspaceName: `Bento Base ${bSuf}`,
-          layoutConfig: { primarySurface: null },
-        },
-      });
-      expect(noOpReport.layout.primarySurfaceChanged).toBe(false);
-
-      await expect(
-        reconcileWorkspaceFromDefinition({
+        { kind: "view" as const, viewName: "Home" },
+        { kind: "view" as const, viewName: "Missing" },
+        null,
+      ];
+      for (const primarySurface of directives) {
+        const report = await reconcileWorkspaceFromDefinition({
           workspaceId: bWorkspaceId,
           userId: bUserId,
           definition: {
             workspaceName: `Bento Base ${bSuf}`,
-            layoutConfig: {
-              primarySurface: { kind: "view", viewName: "Missing" },
-            },
+            layoutConfig: { primarySurface },
           },
-        })
-      ).rejects.toThrow(/did not match a workspace view/);
+        });
+        expect(report.layout.primarySurfaceChanged).toBe(false);
+        const [row] =
+          await sql`SELECT settings FROM workspaces WHERE id = ${bWorkspaceId}`;
+        expect(
+          Object.prototype.hasOwnProperty.call(
+            row.settings?.layout ?? {},
+            "primarySurface"
+          )
+        ).toBe(false);
+      }
     });
 
     it("binds settings.packageSlug on a reconcile-onto and never writes the version", async () => {

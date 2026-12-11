@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * Review one template update (Review template, page grammar §1): the change
- * first (a summary of marks, then one card per changed field), then what
- * applying does, with ONE named primary in a decision bar pinned to the
- * window ("Update skill"), "Not now" and "Stop updates". After applying, a
- * receipt with Undo and the next update in the queue.
+ * Review one template update, in the guided install's frame (design b6e873ea
+ * §6, slice S1, on today's update data): the step rail beside one main column,
+ * ONE step at a time. What's new (the versions and what each state counts) →
+ * Review the update (one card per changed field, the records it would touch,
+ * what applying does, and ONE named primary in a decision bar pinned to the
+ * window: "Update skill", with "Not now" and "Stop updates") → Updated (a
+ * receipt with Undo and the next update in the queue).
  *
  * Every state is said, never guessed: loading (the page's shape), a failed
  * read (Try again; never "no update"), gone (no update waits for this
@@ -26,10 +28,8 @@ import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref, navLabel } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
-import {
-  Breadcrumbs,
-  ObjectHeader,
-} from "../../../../_lib/object/object-header";
+import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
   PageFallback,
@@ -38,6 +38,9 @@ import {
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
 import { catalogKindLabel } from "../../_lib/catalog-model";
+import { en as installEn, fr as installFr } from "../../_lib/install-copy";
+import { updateSteps, type UpdateStepKey } from "../../_lib/install-flow-model";
+import { StepPosition, StepRail } from "../../_lib/step-rail";
 import {
   choiceKey,
   type PackageUpdatePlan,
@@ -77,6 +80,8 @@ import {
 } from "../_lib/use-package-updates";
 
 const CATALOGS = { en, fr };
+/** The frame's words (the rail and the step names) are the guided install's. */
+const FRAME_CATALOGS = { en: installEn, fr: installFr };
 
 /** The Updates tab, where "Not now" and "Back to updates" go. */
 const UPDATES_HREF = navHref("marketplace", { tab: "updates" });
@@ -182,6 +187,7 @@ function ReviewUpdate({
   onReload: () => void;
 }) {
   const t = useT(CATALOGS);
+  const tf = useT(FRAME_CATALOGS);
   const { holds } = useUpdateHolds();
   const [chosen, setChosen] = useState<Record<string, ChoiceId>>(() =>
     initialChoices(plan)
@@ -190,6 +196,7 @@ function ReviewUpdate({
   // The changes to records the person ticked, by id (`acceptDataChanges`).
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
+  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>("news");
   const [stopping, setStopping] = useState(false);
   const apply = useApplyPackageUpdate();
   const detach = useDetachPackage();
@@ -231,44 +238,94 @@ function ReviewUpdate({
     }
   }
 
-  const header = (
-    <ObjectHeader
-      kind={plan.kind}
-      noun={
-        <span className="flex flex-wrap items-center gap-2">
-          {outcome.kind === "receipt" && outcome.result.status === "applied" ? (
-            <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
-          ) : (
-            <UpdateMark mark={groupMark(group)} label={markLabel} />
-          )}
-          <span>{kindWord}</span>
-        </span>
-      }
-      title={plan.name}
-      summary={
-        outcome.kind === "receipt" || outcome.kind === "stopped"
-          ? null
-          : reviewSummary(t, group, kindWord, isWholePackage(plan))
-      }
-      breadcrumb={[
-        { label: navLabel("marketplace"), href: navHref("marketplace") },
-        { label: t("review.trail"), href: UPDATES_HREF },
-        { label: plan.name },
-      ]}
-      primaryAction={queue && <Queue queue={queue} />}
-    />
+  const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
+  const header = {
+    kind: plan.kind,
+    noun: (
+      <span className="flex flex-wrap items-center gap-2">
+        {outcome.kind === "receipt" && outcome.result.status === "applied" ? (
+          <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
+        ) : (
+          <UpdateMark mark={groupMark(group)} label={markLabel} />
+        )}
+        <span>{kindWord}</span>
+      </span>
+    ),
+    title: plan.name,
+    summary: finished
+      ? null
+      : reviewSummary(t, group, kindWord, isWholePackage(plan)),
+    breadcrumb: [
+      { label: navLabel("marketplace"), href: navHref("marketplace") },
+      { label: t("review.trail"), href: UPDATES_HREF },
+      { label: plan.name },
+    ],
+    primaryAction: queue && <Queue queue={queue} />,
+  };
+
+  const at: UpdateStepKey = finished ? "updated" : step;
+  const steps = updateSteps(tf, {
+    at,
+    from: plan.installedVersion ?? null,
+    to: plan.latestVersion ?? null,
+  });
+  const STEP_LABEL = {
+    news: tf("step.news"),
+    reviewUpdate: tf("step.reviewUpdate"),
+    updated: tf("step.updated"),
+  } satisfies Record<UpdateStepKey, string>;
+  const position = steps.findIndex((s) => s.state === "current");
+
+  /** The frame: header, the rail, and the one step the column shows. */
+  const frame = (body: ReactNode) => (
+    <PageShell width="wide" className="flex flex-col gap-5">
+      <ObjectPage
+        header={header}
+        railLabel={tf("rail.label")}
+        rail={
+          <StepRail
+            steps={steps.map((s) => ({ ...s, label: STEP_LABEL[s.key] }))}
+            words={{
+              title: tf("rail.updating", { name: plan.name }),
+              change: tf("rail.change"),
+              done: tf("rail.done"),
+              attention: tf("rail.attention"),
+              reassure: finished ? null : tf("rail.reassure.update"),
+            }}
+          />
+        }
+      >
+        <section
+          aria-labelledby="update-step"
+          className="flex flex-col gap-5"
+          data-update-step={at}
+        >
+          <StepPosition
+            text={tf("rail.position", {
+              n: position + 1,
+              total: steps.length,
+              label: STEP_LABEL[at],
+            })}
+          />
+          <h2
+            id="update-step"
+            className="text-[16px] font-medium tracking-tight text-foreground"
+          >
+            {STEP_LABEL[at]}
+          </h2>
+          {body}
+        </section>
+      </ObjectPage>
+    </PageShell>
   );
 
   if (outcome.kind === "receipt" || outcome.kind === "stopped") {
-    return (
-      <PageShell className="flex flex-col gap-5">
-        {header}
-        <Receipt
-          plan={plan}
-          outcome={outcome}
-          next={list ? nextAfter(list, plan.slug, holds) : null}
-        />
-      </PageShell>
+    return frame(
+      <Receipt
+        plan={plan}
+        outcome={outcome}
+        next={list ? nextAfter(list, plan.slug, holds) : null}
+      />
     );
   }
 
@@ -278,52 +335,78 @@ function ReviewUpdate({
   );
   const severalParts = plan.rows.length > 1;
 
-  return (
-    <PageShell className="flex flex-col gap-5">
-      {header}
+  const conflict = outcome.kind === "conflict" && (
+    <Notice tone="warning">
+      {t("review.conflict")}{" "}
+      <Button size="sm" variant="flat" radius="md" onPress={onReload}>
+        {t("review.conflict.reload")}
+      </Button>
+    </Notice>
+  );
 
-      {outcome.kind === "conflict" && (
-        <Notice tone="warning">
-          {t("review.conflict")}{" "}
-          <Button size="sm" variant="flat" radius="md" onPress={onReload}>
-            {t("review.conflict.reload")}
-          </Button>
-        </Notice>
-      )}
-
-      {/* The change first: what each state counts, then each field. */}
-      <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-        {stateCounts(plan.counts).map(({ state, count }) => (
-          <UpdateMark
-            key={state}
-            mark={fieldMark(state)}
-            label={stateCountLabel(t, state, count)}
-          />
-        ))}
-        {plan.installedVersion && plan.latestVersion && (
-          <span className="text-[12px] text-foreground/65 sm:ml-auto">
-            {t("review.version")}{" "}
-            <span className="font-mono">
-              {plan.installedVersion} → {plan.latestVersion}
+  if (step === "news") {
+    // What's new: the versions and what each state counts; the fields
+    // themselves, and their choices, are the next step.
+    return frame(
+      <>
+        {conflict}
+        <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+          {stateCounts(plan.counts).map(({ state, count }) => (
+            <UpdateMark
+              key={state}
+              mark={fieldMark(state)}
+              label={stateCountLabel(t, state, count)}
+            />
+          ))}
+          {plan.installedVersion && plan.latestVersion && (
+            <span className="text-[12px] text-foreground/65 sm:ml-auto">
+              {t("review.version")}{" "}
+              <span className="font-mono">
+                {plan.installedVersion} → {plan.latestVersion}
+              </span>
             </span>
-          </span>
+          )}
+        </section>
+        {sameRest > 0 && (
+          <p className="text-[12.5px] text-foreground/65">
+            {t("review.sameRest", { n: sameRest })}
+          </p>
         )}
-      </section>
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          className="w-fit"
+          onPress={() => {
+            setStep("reviewUpdate");
+            window.scrollTo({ top: 0 });
+          }}
+        >
+          {tf("where.continue")}
+        </Button>
+      </>
+    );
+  }
 
+  return frame(
+    <>
+      {conflict}
+
+      {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
         const changed = row.fields.filter((f) => f.state !== "same");
-        // A part with nothing changed says nothing (OMIT): it is counted in
-        // the "same" line below.
+        // A part with nothing changed says nothing (OMIT): What's new
+        // counted it in its "same" line.
         if (changed.length === 0) return null;
         return (
           <section key={row.rowId} className="flex flex-col gap-3">
             {severalParts && (
-              <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+              <h3 className="text-[14px] font-medium tracking-tight text-foreground">
                 {row.name}{" "}
                 <span className="font-normal text-foreground/60">
                   · {catalogKindLabel(row.rowKind)}
                 </span>
-              </h2>
+              </h3>
             )}
             {changed.map((field) => {
               const key = choiceKey(row.rowId, field.key);
@@ -349,18 +432,12 @@ function ReviewUpdate({
         );
       })}
 
-      {sameRest > 0 && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("review.sameRest", { n: sameRest })}
-        </p>
-      )}
-
       {(plan.dataChanges?.count ?? 0) > 0 && plan.dataChanges && (
         <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+            <h3 className="text-[14px] font-medium tracking-tight text-foreground">
               {t("records.title")}
-            </h2>
+            </h3>
             <span className="text-[12px] text-foreground/65">
               {t("records.meta")}
             </span>
@@ -449,9 +526,9 @@ function ReviewUpdate({
       )}
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+        <h3 className="text-[14px] font-medium tracking-tight text-foreground">
           {t("after.title")}
-        </h2>
+        </h3>
         <ul className="flex list-disc flex-col gap-1 pl-5 text-[12.5px] leading-relaxed text-foreground/75">
           {isWholePackage(plan) ? (
             <>
@@ -499,7 +576,7 @@ function ReviewUpdate({
         confirmColor="warning"
         isPending={detach.isPending}
       />
-    </PageShell>
+    </>
   );
 }
 

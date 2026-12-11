@@ -69,7 +69,10 @@ import {
 import { isPackageCellRendererType } from "@synap/database/schema";
 import type { StoredBentoBlock } from "@synap-core/types";
 import { readLegacyBlock } from "@synap-core/types/blocks";
+import { AccessContext } from "../access/context.js";
 import { detachMarketSource } from "./capabilities/market-source.js";
+import { readScopeHome } from "./surfaces/scope-home.js";
+import { startPageDefinitionOfHome } from "./workspace-start-page.js";
 
 /**
  * A home/profile bento tile as stored (`StoredBentoBlock`, the one Block + its
@@ -645,45 +648,27 @@ export async function workspaceToPackageDefinition(opts: {
   if (emittedCells.length > 0) def.cells = emittedCells;
 
   // ── Workspace layout ────────────────────────────────────────────────────
-  // Serialize every persisted layout field, not only workspaces that happen to
-  // have sidebar items. In particular, retain an explicit
-  // `primarySurface: null`: that is a meaningful "return to workspace home"
-  // instruction when this package is later reconciled.
-  if (settings.layout) {
-    const liveLayout = settings.layout;
-    const primarySurface = (() => {
-      if (
-        !Object.prototype.hasOwnProperty.call(liveLayout, "primarySurface") ||
-        liveLayout.primarySurface == null ||
-        liveLayout.primarySurface.kind !== "view"
-      ) {
-        return liveLayout.primarySurface;
-      }
-      const viewName = viewNameById[liveLayout.primarySurface.viewId];
-      if (!viewName) {
-        throw new Error(
-          `Cannot export primary view ${liveLayout.primarySurface.viewId}: workspace view not found`
-        );
-      }
-      return {
-        kind: "view" as const,
-        viewName,
-        ...(viewSlugById[liveLayout.primarySurface.viewId]
-          ? { viewSlug: viewSlugById[liveLayout.primarySurface.viewId] }
-          : {}),
-        ...(liveLayout.primarySurface.title
-          ? { title: liveLayout.primarySurface.title }
-          : {}),
-      };
-    })();
+  // The start page is the space's HOME (the surface attached in its `detail`
+  // slot, the one store), written back as the definition's `primarySurface`:
+  // a link document → a url or an app, a cell → a cell, a view → that view by
+  // NAME (and slug); `settings.layout.primarySurface` is the retired mirror and
+  // is not read. A space with no Home exports no `primarySurface`. A document
+  // Home has no start-page form and is left out (a template cannot carry it).
+  const home = await readScopeHome(AccessContext.operator({ userId }), {
+    kind: "workspace",
+    id: workspaceId,
+  });
+  const homeSurface = home
+    ? startPageDefinitionOfHome(home, viewNameById, viewSlugById)
+    : undefined;
+  if (settings.layout || homeSurface) {
+    const liveLayout = settings.layout ?? {};
     const layoutConfig: NonNullable<PackageDefinition["layoutConfig"]> = {
       ...(liveLayout.pinnedApps ? { pinnedApps: liveLayout.pinnedApps } : {}),
       ...(liveLayout.defaultView
         ? { defaultView: liveLayout.defaultView }
         : {}),
-      ...(Object.prototype.hasOwnProperty.call(liveLayout, "primarySurface")
-        ? { primarySurface }
-        : {}),
+      ...(homeSurface ? { primarySurface: homeSurface } : {}),
       ...(Object.prototype.hasOwnProperty.call(liveLayout, "defaultApp")
         ? { defaultApp: liveLayout.defaultApp }
         : {}),
