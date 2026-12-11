@@ -166,7 +166,8 @@ describe("startAttentionLive", () => {
     expect(c.refreshed()).toEqual([1, 1, 1]);
     reading = true; // the refresh started the reads, slower than a window
     socket.emit("focus_session:updated", {});
-    await vi.advanceTimersByTimeAsync(5_000);
+    // Still reading when the window ends, twice: the refresh keeps waiting.
+    await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS * 2);
     expect(c.refreshed()).toEqual([1, 1, 1]);
     reading = false;
     await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS);

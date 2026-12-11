@@ -8,6 +8,8 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   FRAME_CACHED_OPS,
   FRAME_MAP_FRESH_MS,
+  cachedFrameRead,
+  frameMapStaleTime,
   frameReadQueryKey,
   isCachedFrameRead,
   markFrameReadsStale,
@@ -68,5 +70,91 @@ describe("the frame reads the console keeps", () => {
     expect(cache.getQueryData(frameReadQueryKey(input("engine.map")))).toEqual({
       a: 1,
     });
+  });
+
+  it("a frame read of another op is never marked: it is not kept", async () => {
+    const cache = new QueryClient();
+    const other = frameReadQueryKey(input("entities.list"));
+    cache.setQueryData(other, { items: [] });
+    markFrameReadsStale(cache);
+    await Promise.resolve();
+    expect(
+      cache.getQueryCache().find({ queryKey: other, exact: true })!.state
+        .isInvalidated
+    ).toBe(false);
+  });
+
+  it("a frame load's own stamp is never part of the key", () => {
+    const stamped = {
+      ...input("engine.map"),
+      loadId: "load-1",
+      depth: 0,
+    } as FrameReadInput;
+    expect(frameReadQueryKey(stamped)).toEqual(
+      frameReadQueryKey(input("engine.map"))
+    );
+  });
+});
+
+describe("how long a kept map is drawn without asking", () => {
+  it("one read in this page life: 5 minutes; one restored from before the page loaded: stale", () => {
+    expect(frameMapStaleTime({ state: { dataUpdatedAt: Date.now() } })).toBe(
+      FRAME_MAP_FRESH_MS
+    );
+    expect(frameMapStaleTime({ state: { dataUpdatedAt: 1_000 } })).toBe(0);
+  });
+
+  it("a failed map read is asked once, whatever the client's retry default", async () => {
+    // The console's client retries a query once by default (providers.tsx).
+    const cache = new QueryClient({
+      defaultOptions: { queries: { retry: 1 } },
+    });
+    let asked = 0;
+    await expect(
+      cachedFrameRead(cache, input("engine.map"), async () => {
+        asked += 1;
+        throw new Error("pod busy");
+      })
+    ).rejects.toThrow("pod busy");
+    expect(asked).toBe(1);
+  });
+
+  it("a new graph the frame read with its own version is kept for the next visit", async () => {
+    const cache = new QueryClient();
+    const graph = { kinds: [], nodes: { id: [] }, version: "v2" };
+    const asked: FrameReadInput[] = [];
+    const run = async (i: FrameReadInput) => {
+      asked.push(i);
+      return graph;
+    };
+    await cachedFrameRead(
+      cache,
+      input("graph.skeleton", { version: "v1" }),
+      run
+    );
+    expect(
+      cache.getQueryData(frameReadQueryKey(input("graph.skeleton")))
+    ).toEqual(graph);
+    // The next visit (no version) draws it with no request.
+    expect(await cachedFrameRead(cache, input("graph.skeleton"), run)).toEqual(
+      graph
+    );
+    expect(asked).toHaveLength(1);
+  });
+
+  it("an 'unchanged' for another version is read again whole, never handed on", async () => {
+    const cache = new QueryClient();
+    const key = frameReadQueryKey(input("graph.skeleton"));
+    cache.setQueryData(
+      key,
+      { nodes: { id: [] }, version: "v1" },
+      { updatedAt: 1 }
+    );
+    const whole = { nodes: { id: ["a"] }, version: "v3" };
+    const run = async (i: FrameReadInput) =>
+      "version" in i.params ? { unchanged: true, version: "v2" } : whole;
+    expect(await cachedFrameRead(cache, input("graph.skeleton"), run)).toEqual(
+      whole
+    );
   });
 });

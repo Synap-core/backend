@@ -43,7 +43,7 @@ import {
   useRemainingHeight,
 } from "../../../_lib/object/content/fill-height";
 import { FrameSelectionProvider } from "../../../_lib/object/content/frame-selection";
-import { FRAME_MAP_FRESH_MS } from "../../../_lib/object/content/frame-read-cache";
+import { frameMapStaleTime } from "../../../_lib/object/content/frame-read-cache";
 import { PageHeader, PageShell } from "../page-header";
 import { useSectionDashboard } from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
@@ -173,7 +173,7 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
     mapReadInput(id, cellKey ?? "", scope),
     // The map's frame reads the same key (`frame-read-cache.ts`): one read
     // for both, kept between visits.
-    { enabled: cellKey !== null, staleTime: FRAME_MAP_FRESH_MS, retry: false }
+    { enabled: cellKey !== null, staleTime: frameMapStaleTime, retry: false }
   );
   const mapRead: MapRead = useMemo(() => {
     // No Synap plan: no map to read (its place says so); nothing failed.
