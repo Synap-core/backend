@@ -269,6 +269,17 @@ export function useSetMachineBelongsTo(
   );
 }
 
+/** Add an agent from a template to this computer (backend#1764): the click is the approval. */
+export function useAddAgentToComputer(
+  defaults?: ActionHandlers<typeof trpc.machines.addAgent.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.addAgent",
+    trpc.machines.addAgent.useMutation(),
+    defaults
+  );
+}
+
 // ── Agents and governance ───────────────────────────────────────────────
 
 export function useSetAgentPosture(
