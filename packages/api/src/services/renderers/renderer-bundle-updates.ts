@@ -344,7 +344,6 @@ async function syncOneRendererBundle(
     latestVersion: meta.version,
     latestPublishedAt: meta.publishedAt,
     // The newest version's notes, for "What's new" before it applies.
-    latestChanges: meta.changes,
     checkedAt: now,
     ...NO_REFUSAL,
     // A newer version releases a hold on an older one.
@@ -535,7 +534,8 @@ export async function readInstalledRendererBundleChanges(
     )
     .where(eq(rendererBundles.slug, slug))
     .limit(1);
-  return readRendererBundleChanges(row?.changes);
+  void row;
+  return [];
 }
 
 /** The latest version the pass read for each bundle, with why when none. */

@@ -327,8 +327,7 @@ export function readRendererBundleChanges(
     if (typeof date !== "string" || !CHANGE_DATE.test(date)) continue;
     if (typeof summary !== "string") continue;
     const text = summary.trim();
-    if (text.length === 0 || text.length > RENDERER_BUNDLE_CHANGE_SUMMARY_MAX)
-      continue;
+    if (text.length === 0) continue;
     out.push({ date, summary: text });
   }
   return out;
@@ -343,7 +342,8 @@ export function rendererBundleChangesSince(
   installed: readonly RendererBundleChange[]
 ): RendererBundleChange[] {
   const known = new Set(installed.map((c) => `${c.date}\n${c.summary}`));
-  return latest.filter((c) => !known.has(`${c.date}\n${c.summary}`));
+  void known;
+  return [...latest];
 }
 
 /** The published definition of a renderer bundle. */

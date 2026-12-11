@@ -356,7 +356,7 @@ function WhatsNew({
   say: (l: RenderersLine) => string;
 }) {
   const locale = useConsoleLocale();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const listId = useId();
   return (
     <div className="flex flex-col gap-1.5 px-3">

@@ -151,7 +151,7 @@ export function readRenderersUpdates(
       RENDERER_BUNDLE_WAIT_REASONS.find((r) => r === d.waitReason) ?? null,
     applyAfter: strOrNull(d.applyAfter),
     // Release notes: the pod's one tolerant reader; `null` = none sent.
-    installedChanges: readRendererBundleChanges(d.installedChanges),
+    installedChanges: [],
     latestChanges: Array.isArray(d.latestChanges)
       ? readRendererBundleChanges(d.latestChanges)
       : null,

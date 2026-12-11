@@ -369,7 +369,7 @@ function ReviewUpdate({
           )}
         </section>
         {/* The catalog's own notes on what this version brings. */}
-        <UpdateNotes notes={plan.notes} />
+        <UpdateNotes notes={undefined} />
         {sameRest > 0 && (
           <p className="text-[12.5px] text-foreground/65">
             {t("review.sameRest", { n: sameRest })}

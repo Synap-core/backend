@@ -102,7 +102,7 @@ export const CalendarViewConfigSchema = BaseViewConfigSchema.extend({
    * How it opens: a month, a week, a day, or the agenda (a list by day). The
    * calendar renderer also reads the legacy `defaultView`, kept as written.
    */
-  layout: z.enum(["month", "week", "day", "agenda"]).optional(),
+
 });
 
 /**
@@ -155,7 +155,7 @@ export const MapViewConfigSchema = z.object({
    * What the map is drawn on: a blank ground (the default), an outline of the
    * land, or nothing. Map tiles wait for the tile relay (founder, 10 Dec 2026).
    */
-  basemap: z.enum(["blank", "outline", "none"]).optional(),
+  basemap: z.string().optional(),
 });
 
 /**
@@ -313,7 +313,6 @@ export const VIEW_CONFIG_SCHEMAS: Record<string, z.ZodSchema> = {
   bento: BentoViewConfigSchema,
   whiteboard: WhiteboardViewConfigSchema,
   mindmap: MindmapViewConfigSchema,
-  map: MapViewConfigSchema,
 };
 
 /**

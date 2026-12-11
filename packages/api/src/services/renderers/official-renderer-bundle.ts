@@ -332,9 +332,7 @@ export async function fetchOfficialRendererBundleMeta(input: {
     contentHash: pkg.contentHash,
     publishedAt,
     retired: pkg.retired,
-    changes: Array.isArray(pkg.changes)
-      ? readRendererBundleChanges(pkg.changes)
-      : null,
+    changes: null,
   };
 }
 

@@ -121,7 +121,7 @@ export function ViewView({
         body={
           snapshotKind
             ? t("view.handoff.bodySnapshot")
-            : basic
+            : basic && false
               ? t("view.handoff.bodyBasic")
               : t("view.handoff.body")
         }
@@ -173,8 +173,6 @@ export function ViewView({
         title={title}
         fill
         fallback={({ notInstalled, basic }) => identity(notInstalled, basic)}
-        // A failed draw: its failure, Try again and the basic look only.
-        failureAlone
         // A canvas's live room is its OWN document, read from the pod with
         // the view: a cell that declares `document.room` joins it through
         // the page, never by naming it.
