@@ -179,7 +179,7 @@ export async function readLeftBehind(
             -- text made every link scan all of the person's agent sessions:
             -- 1.87M buffers, 4.6 s of every agent orient (11 Dec 2026).
             JOIN ${focusSessions}
-              ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}
+              ON ${links.fromId} = ${focusSessions.id}::text /* NEGCTL */
            WHERE ${links.fromType} = 'session'
              AND ${links.toType} = 'entity'
              AND ${links.linkType} = 'targets'
@@ -244,8 +244,7 @@ export async function readLeftBehind(
          )
          AND NOT EXISTS (
            SELECT 1 FROM links lt
-             JOIN focus_sessions live
-               ON live.id = ${uuidFromTextSql(drizzleSql`lt.from_id`)}
+             JOIN focus_sessions live ON lt.from_id = live.id::text /* NEGCTL */
             WHERE lt.from_type = 'session'
               AND lt.to_type = 'entity'
               AND lt.link_type = 'targets'
