@@ -32,6 +32,7 @@ overrides:
   ip-address: '>=10.3.1 <11'
   '@opentelemetry/propagator-jaeger': '>=2.9.0 <3'
   cross-spawn@<6.0.7: '>=6.0.7 <7'
+  lodash: '>=4.18.0 <5'
   cross-spawn@>=7 <7.1.0: '>=7.1.0 <8'
   dompurify: '>=3.5.0 <4'
 
@@ -8317,8 +8318,8 @@ packages:
   lodash.once@4.1.1:
     resolution: {integrity: sha512-Sb487aTOCr9drQVL8pIxOzVhafOjZN9UU54hiN8PU3uAiSV7lx1yYNpbNmex2PK6dSJoNTSJUUswT651yww3Mg==}
 
-  lodash@4.17.23:
-    resolution: {integrity: sha512-LgVTMpQtIopCi79SJeDiP0TfWi5CNEc/L/aRdTh3yIvmZXTnheWpKjSZhnvMl8iXbC1tFg9gdHHDMLoV7CnG+w==}
+  lodash@4.18.1:
+    resolution: {integrity: sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==}
 
   log-update@6.1.0:
     resolution: {integrity: sha512-9ie8ItPR6tjY5uYJh8K/Zrv/RMZ5VOlOWvtZdEHYSTFKZfIBPQa9tOAEeAWhd+AnIneLJ22w5fjOYtoutpWq5w==}
@@ -13444,7 +13445,7 @@ snapshots:
       '@rushstack/terminal': 0.19.5(@types/node@20.19.28)
       '@rushstack/ts-command-line': 5.1.5(@types/node@20.19.28)
       diff: 8.0.3
-      lodash: 4.17.23
+      lodash: 4.18.1
       minimatch: 10.0.3
       resolve: 1.22.11
       semver: 7.5.4
@@ -13464,7 +13465,7 @@ snapshots:
       '@rushstack/terminal': 0.19.5(@types/node@24.10.7)
       '@rushstack/ts-command-line': 5.1.5(@types/node@24.10.7)
       diff: 8.0.3
-      lodash: 4.17.23
+      lodash: 4.18.1
       minimatch: 10.0.3
       resolve: 1.22.11
       semver: 7.5.4
@@ -13484,7 +13485,7 @@ snapshots:
       '@rushstack/terminal': 0.19.5(@types/node@25.0.7)
       '@rushstack/ts-command-line': 5.1.5(@types/node@25.0.7)
       diff: 8.0.3
-      lodash: 4.17.23
+      lodash: 4.18.1
       minimatch: 10.0.3
       resolve: 1.22.11
       semver: 7.5.4
@@ -17766,7 +17767,7 @@ snapshots:
   dagre@0.8.5:
     dependencies:
       graphlib: 2.1.8
-      lodash: 4.17.23
+      lodash: 4.18.1
 
   data-uri-to-buffer@2.0.2: {}
 
@@ -18760,7 +18761,7 @@ snapshots:
 
   graphlib@2.1.8:
     dependencies:
-      lodash: 4.17.23
+      lodash: 4.18.1
 
   gray-matter@4.0.3:
     dependencies:
@@ -19417,7 +19418,7 @@ snapshots:
 
   lodash.once@4.1.1: {}
 
-  lodash@4.17.23: {}
+  lodash@4.18.1: {}
 
   log-update@6.1.0:
     dependencies:
