@@ -1,7 +1,18 @@
 /**
  * The duty catalog door (founder decisions of 30 Nov 2026 on proposal
- * 76e083c6): what an agent is FOR is chosen from the pod's duties
- * (`agent_duties`, 0469), never typed as free text.
+ * 76e083c6): what an agent is FOR is chosen from the pod's duties, never
+ * typed as free text.
+ *
+ * ONE OBJECT (0506, founder decisions of 10-11 Dec 2026): a duty IS a
+ * personality. The catalog is the `personalities` table (pod-wide rows, plus
+ * the agent's person's own where a door names that person); `agent_duties`
+ * (0469) is frozen, read by nothing. An `AgentDuty` is the duty-shaped
+ * projection of a personality row (`agentDutyOfRow`): name → label,
+ * description → sentence, origin system → source official. Every door below
+ * keeps its contract, so the role-setting doors, the device flow and the
+ * duty picker read personalities unchanged. An agent's DEFAULT personality
+ * is the duty it holds (`users.agent_role`); what it can also be is
+ * `agent_personalities` (`personalities/agent-personalities.ts`).
  *
  *  - `listAgentDuties`: every duty the pod knows, official first.
  *  - `resolveAgentDuty`: the ONE check every door that sets a role runs
@@ -28,7 +39,11 @@ import {
   ProposalStatus,
   transitionProposal,
 } from "@synap/database";
-import { agentConfigs, agentDuties, users } from "@synap/database/schema";
+import {
+  agentConfigs,
+  users,
+  type PersonalityRow,
+} from "@synap/database/schema";
 import {
   MACHINE_AGENT_TYPE,
   OFFICIAL_AGENT_DUTY_SLUGS,
@@ -41,6 +56,10 @@ import {
   type AgentDutyWriteMode,
 } from "@synap-core/types/agents";
 import { auditLog } from "../utils/audit-log.js";
+import {
+  insertPodPersonality,
+  wearablePersonalityRows,
+} from "./personalities/personalities.js";
 
 type Db = typeof defaultDb;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -53,25 +72,32 @@ export function dutyPresetLabel(dutyLabel: string): string {
   return `From the ${dutyLabel} duty`;
 }
 
-type DutyRow = typeof agentDuties.$inferSelect;
-
-export function agentDutyOfRow(row: DutyRow): AgentDuty {
+/** A personality, as a duty (0506: one object). */
+export function agentDutyOfRow(row: PersonalityRow): AgentDuty {
   return {
     slug: row.slug,
-    label: row.label,
-    sentence: row.sentence ?? null,
+    label: row.name,
+    sentence: row.description?.trim() ? row.description : null,
     skills: Array.isArray(row.skills) ? [...row.skills] : [],
     writeMode: (row.writeMode as AgentDutyWriteMode | null) ?? null,
-    worker: row.worker,
-    source: row.source === "official" ? "official" : "pod",
+    worker: row.worker === true,
+    source: row.origin === "system" ? "official" : "pod",
   };
 }
 
-/** Every duty the pod knows: the official ones in catalog order, then this pod's by name. */
+/**
+ * Every duty the pod knows — its live personalities: the official ones in
+ * catalog order, then the others by name. Pod-wide ones only, unless
+ * `ownerUserId` names the agent's person: then their own too (theirs first
+ * for a slug both hold), the personalities that person's agent may hold.
+ */
 export async function listAgentDuties(
-  executor: Db | Tx = defaultDb
+  executor: Db | Tx = defaultDb,
+  opts: { ownerUserId?: string | null } = {}
 ): Promise<AgentDuty[]> {
-  const rows = await executor.select().from(agentDuties);
+  const rows = await wearablePersonalityRows(opts.ownerUserId ?? null, {
+    executor,
+  });
   const order = new Map(OFFICIAL_AGENT_DUTY_SLUGS.map((s, i) => [s, i]));
   return rows.map(agentDutyOfRow).sort((a, b) => {
     if (a.source !== b.source) return a.source === "official" ? -1 : 1;
@@ -102,13 +128,20 @@ export class UnknownAgentDutyError extends Error {
  * pod does not list (D5).
  */
 export async function resolveAgentDuty(
-  input: { role: string | null | undefined; label?: string | null },
+  input: {
+    role: string | null | undefined;
+    label?: string | null;
+    /** The agent's person: their own personalities are theirs to hold too. */
+    ownerUserId?: string | null;
+  },
   executor: Db | Tx = defaultDb
 ): Promise<AgentDuty | null> {
   const role = input.role?.trim() || null;
   const label = input.label?.trim() || null;
   if (!role && !label) return null;
-  const duties = await listAgentDuties(executor);
+  const duties = await listAgentDuties(executor, {
+    ownerUserId: input.ownerUserId ?? null,
+  });
   const found =
     (role ? duties.find((d) => d.slug === role) : null) ??
     (label ? findAgentDuty(label, duties) : null);
@@ -118,7 +151,11 @@ export async function resolveAgentDuty(
 
 /** The same, for a tRPC door: BAD_REQUEST with `reasonCode` and the list. */
 export async function resolveAgentDutyForTrpc(
-  input: { role: string | null | undefined; label?: string | null },
+  input: {
+    role: string | null | undefined;
+    label?: string | null;
+    ownerUserId?: string | null;
+  },
   executor: Db | Tx = defaultDb
 ): Promise<AgentDuty | null> {
   try {
@@ -302,29 +339,25 @@ const DRAFT_PROBLEM_WORDS: Record<string, string> = {
 };
 
 /**
- * Write one pod-local duty (the person's add, or an approved proposal).
- * Never overwrites: a slug taken meanwhile is a CONFLICT.
+ * Write one pod-local duty — a pod-wide personality (0506) — for the person's
+ * add or an approved proposal. Never overwrites: a slug taken meanwhile (or
+ * held by an archived pod-wide personality) is a CONFLICT.
  */
 export async function insertPodDuty(input: {
   duty: Omit<AgentDuty, "source">;
   createdByUserId: string;
   metadata: Record<string, unknown>;
 }): Promise<AgentDuty> {
-  const [row] = await defaultDb
-    .insert(agentDuties)
-    .values({
-      slug: input.duty.slug,
-      label: input.duty.label,
-      sentence: input.duty.sentence,
-      skills: input.duty.skills,
-      writeMode: input.duty.writeMode,
-      worker: input.duty.worker,
-      source: "pod",
-      createdByUserId: input.createdByUserId,
-      metadata: input.metadata,
-    })
-    .onConflictDoNothing({ target: agentDuties.slug })
-    .returning();
+  const row = await insertPodPersonality({
+    slug: input.duty.slug,
+    name: input.duty.label,
+    description: input.duty.sentence,
+    skills: input.duty.skills,
+    writeMode: input.duty.writeMode,
+    worker: input.duty.worker,
+    actorUserId: input.createdByUserId,
+    metadata: { ...input.metadata, addedAs: "duty" },
+  });
   if (!row)
     throw new TRPCError({
       code: "CONFLICT",
@@ -338,7 +371,7 @@ export async function insertPodDuty(input: {
     subjectId: row.id,
     userId: input.createdByUserId,
     workspaceId: null,
-    data: { kind: "agent_duty", slug: row.slug, label: row.label },
+    data: { kind: "agent_duty", slug: row.slug, label: row.name },
   });
   return agentDutyOfRow(row);
 }
