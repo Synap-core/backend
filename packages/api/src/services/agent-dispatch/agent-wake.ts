@@ -3,10 +3,13 @@
  * not, why" (plan v2, pod document 66d229dc, §3), and the one seam that names
  * an agent's template.
  *
- * Read ONLY by the hand-off roster (`readAgentsForHandoff`, `agentUsers.roster`),
- * which already holds every input: reach + binding health, paused, the
- * runner's served stamp (`nobodyRuns`), the computer. Surfaces draw the
- * result; none re-derives it.
+ * The wake rule (`deriveAgentWake`) is called ONLY by the hand-off roster's
+ * one row derivation (`agents-for-handoff.ts`: `readAgentsForHandoff`,
+ * `agentUsers.roster`, and `readAgentWakes` for a few agents), which already
+ * holds every input: reach + binding health, paused, the runner's served
+ * stamp (`nobodyRuns`), the computer. Surfaces draw the result; none
+ * re-derives it. The template seam (`resolveAgentTemplate`) is also read by
+ * the work fit (`work-fit.ts`) and the tried stamp (`agent-templates/tried.ts`).
  */
 
 import { resolveHarness } from "@synap-core/types/agents";
