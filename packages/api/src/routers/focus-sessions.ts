@@ -2396,10 +2396,6 @@ export const focusSessionsRouter = router({
   detachAgent: protectedProcedure
     .input(z.object({ id: z.string().uuid(), agentId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      assertSignedInPerson(
-        ctx,
-        "Taking an agent off a session here is a person's act, signed in. An agent asks through synap_update_session removeAgentId."
-      );
       const userId = requireUserId(ctx.userId);
       const { detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
