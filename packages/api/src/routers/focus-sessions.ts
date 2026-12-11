@@ -1869,8 +1869,15 @@ export const focusSessionsRouter = router({
           reason: "When an agent last acted here could not be read.",
         };
       }
+      // How the session is worked (code | work-folder): what its playbook
+      // DECLARES (decision 6b4012f0), the ONE read the hand-off and a
+      // computer's worker use too (`work-fit.ts`).
+      const { readSessionWork } =
+        await import("../services/agent-dispatch/work-fit.js");
+      const work = await readSessionWork(row.id);
       return withParentSessionId({
         ...staffed,
+        work,
         liveness,
         // `owner` | `member` — a member reads, never writes (decision C).
         viewerRole: withViewerRole(row, requireUserId(ctx.userId)).viewerRole,

@@ -1,131 +1,60 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_ACCEPTS } from "../agent-template/index.js";
+import * as rule from "./work-protocol.js";
 import {
-  CODE_OUTPUT_KINDS,
-  REPO_PARAM_KEYS,
   WORK_PROTOCOLS,
   allowedWorkProtocols,
   computerTakesOf,
-  repoParams,
   sessionWorkProtocol,
 } from "./work-protocol.js";
 
-// The shape of a Produce Content run (content-os.yaml): params post/platform/
-// format, a document at Script, a content-composition at Draft. The cases are
-// the CLI worker's (`sessionProtocol`, synap-cli worker.test.ts), moved here
-// with the rule.
-const produceContent = {
-  playbookId: "pb-produce-content",
-  metadata: {
-    prompt: "Produce content for instagram…",
-    params: { post: "post-1", platform: "instagram", format: "video" },
-  },
-  expectedOutputs: [],
-  stages: [
-    { key: "brief", name: "Brief" },
-    { key: "script", expectedOutputs: [{ kind: "document", label: "Script" }] },
-    {
-      key: "draft",
-      expectedOutputs: [{ kind: "content-composition", label: "Composition" }],
-    },
-  ],
-};
-
-describe("sessionWorkProtocol: how a handed session is worked", () => {
-  it("a playbook run over pod data is a work-folder run, from its first stage", () => {
-    expect(sessionWorkProtocol(produceContent)).toBe("work-folder");
-    expect(
-      sessionWorkProtocol({ playbookId: "pb", metadata: {}, stages: [] })
-    ).toBe("work-folder");
-  });
-
-  it("an ad-hoc hand-off (no playbook) is code, whatever it declares", () => {
-    expect(sessionWorkProtocol({ playbookId: null })).toBe("code");
-    expect(sessionWorkProtocol({})).toBe("code");
-    expect(
-      sessionWorkProtocol({
-        playbookId: null,
-        expectedOutputs: [{ kind: "document", label: "Report" }],
-      })
-    ).toBe("code");
-  });
-
-  it("a playbook run whose params name a repo or a branch is code", () => {
-    expect([...REPO_PARAM_KEYS]).toEqual(["repo", "repos", "branch"]);
-    for (const params of [
-      { repo: "Synap-core/backend" },
-      { repos: ["Synap-core/synap-cli"] },
-      { branch: "fix/x" },
-    ]) {
+describe("sessionWorkProtocol: what the session's playbook declares (decision 6b4012f0)", () => {
+  it("a playbook run gets the work type its playbook declares", () => {
+    for (const work of WORK_PROTOCOLS) {
       expect(
-        sessionWorkProtocol({ ...produceContent, metadata: { params } }),
-        JSON.stringify(params)
-      ).toBe("code");
-    }
-    // Blank values name nothing.
-    expect(
-      sessionWorkProtocol({
-        ...produceContent,
-        metadata: { params: { repo: " ", repos: [] } },
-      })
-    ).toBe("work-folder");
-  });
-
-  it("a playbook run declaring a code deliverable, on the session or on ANY stage, is code", () => {
-    for (const kind of CODE_OUTPUT_KINDS) {
-      expect(
-        sessionWorkProtocol({
-          ...produceContent,
-          expectedOutputs: [{ kind, label: "x" }],
-        }),
-        kind
-      ).toBe("code");
-      const stages = [
-        ...produceContent.stages,
-        { key: "ship", expectedOutputs: [{ kind, label: "x" }] },
-      ];
-      expect(
-        sessionWorkProtocol({ ...produceContent, stages }),
-        `stage ${kind}`
-      ).toBe("code");
+        sessionWorkProtocol({ playbookId: "pb", playbookWork: work })
+      ).toBe(work);
     }
   });
 
-  it("a design run is code (the worker launches it as one)", () => {
+  it("an ad-hoc hand-off (no playbook) is code", () => {
+    expect(sessionWorkProtocol({ playbookId: null, playbookWork: null })).toBe(
+      "code"
+    );
+    // A declaration with no playbook is no declaration of this session's.
     expect(
-      sessionWorkProtocol({
-        ...produceContent,
-        expectedOutputs: [{ kind: "design", label: "Design" }],
-      })
+      sessionWorkProtocol({ playbookId: null, playbookWork: "work-folder" })
     ).toBe("code");
   });
 
-  it("the goal and the instruction are never read for it", () => {
+  it("a stored value that is not a work type reads as the column default, work-folder", () => {
+    for (const playbookWork of [null, undefined, "playbook", "CODE", 1]) {
+      expect(
+        sessionWorkProtocol({ playbookId: "pb", playbookWork }),
+        String(playbookWork)
+      ).toBe("work-folder");
+    }
+  });
+
+  it("nothing is inferred from outputs, params or the goal: the shape holds no such key", () => {
+    // A session that declares a code deliverable and names a repo still gets
+    // what its playbook declares.
     expect(
       sessionWorkProtocol({
-        ...produceContent,
-        goal: "open a pull request on the repo",
-        metadata: { prompt: "git worktree, branch, PR" },
+        playbookId: "pb",
+        playbookWork: "work-folder",
+        expectedOutputs: [{ kind: "pull_request", label: "PR" }],
+        metadata: { params: { repo: "Synap-core/backend" } },
       } as Parameters<typeof sessionWorkProtocol>[0])
     ).toBe("work-folder");
-  });
-});
-
-describe("repoParams: the repositories and branch a run names", () => {
-  it("repos wins over repo; blanks are no names", () => {
-    expect(repoParams({ repo: "a/b", repos: ["c/d", " "] })).toEqual({
-      repos: ["c/d"],
-      branch: null,
-    });
-    expect(repoParams({ repo: "a/b", branch: "main" })).toEqual({
-      repos: ["a/b"],
-      branch: "main",
-    });
-    expect(repoParams({ repos: "e/f" })).toEqual({
-      repos: ["e/f"],
-      branch: null,
-    });
-    expect(repoParams(undefined)).toEqual({ repos: [], branch: null });
+    // The inference's vocabulary is gone from the rule's exports.
+    expect(Object.keys(rule).sort()).toEqual([
+      "DEFAULT_PLAYBOOK_WORK",
+      "WORK_PROTOCOLS",
+      "allowedWorkProtocols",
+      "computerTakesOf",
+      "sessionWorkProtocol",
+    ]);
   });
 });
 
