@@ -655,6 +655,14 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
   let pc = "";
   beforeAll(async () => {
     pc = (await connectComputer("cli-box")).computer.id;
+    // What the plain DDL above leaves out, as the migrations declare it:
+    // host_jobs' SQL defaults and its one-open-update index (0511).
+    await h.client!.exec(
+      `alter table host_jobs alter column queued_at set default now();
+       alter table host_jobs alter column parameters set default '{}'::jsonb;
+       create unique index if not exists uq_host_jobs_one_open_cli_update on host_jobs (machine_user_id)
+         where kind = 'cli_update' and status in ('queued', 'leased', 'running');`
+    );
   });
   const meta = async () =>
     (
