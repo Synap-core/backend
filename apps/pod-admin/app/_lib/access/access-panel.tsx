@@ -41,7 +41,6 @@ import { SectionCard } from "../../(admin)/components/section-card";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
-import { AccessLevelMark } from "./level-mark";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
 import { AccessLevelMark } from "./level-mark";
 import { RefusedLately, useRefusedLately } from "./refused-lately";
