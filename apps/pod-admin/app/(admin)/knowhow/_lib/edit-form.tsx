@@ -45,6 +45,7 @@ import { FormModal } from "../../components/form-modal";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { KNOWHOW_CATALOGS } from "./copy";
 import { editPlanOf, sameWords, type EditableRow } from "./edit-model";
+import { scopeOf } from "./knowhow-model";
 
 type WhereChoice = "pod" | "workspace" | "user";
 
@@ -121,7 +122,7 @@ export function KnowhowEditForm({
 
   const [name, setName] = useState(row.name);
   const [words, setWords] = useState<string | null>(null);
-  const [where, setWhere] = useState<WhereChoice>(row.scope);
+  const [where, setWhere] = useState<WhereChoice>(scopeOf(row));
   const [spaceId, setSpaceId] = useState<string | null>(row.workspaceId);
   const [error, setError] = useState<string | null>(null);
   const [proposed, setProposed] = useState(false);
