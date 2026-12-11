@@ -442,6 +442,8 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     expect(page).not.toContain("Full access");
     expect(page).toMatch(/\bConnect\b/);
     expect(page).toContain("Customise");
+    // Nothing to know or show yet: only Runs on and May do.
+    expect(page).not.toMatch(/\bKnows\b|\bActivity\b/);
     // Its header says it is not connected, as the exception's word.
     expect(text(html.slice(0, html.indexOf("</header>")))).toContain(
       "Not connected"

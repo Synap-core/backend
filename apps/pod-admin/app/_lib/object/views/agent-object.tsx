@@ -1104,6 +1104,7 @@ export function AgentObject({
     synapAi && !synapAi.connected
       ? ({ kind: "none" } as const)
       : agentRoleFace(row.id, roles);
+  const unset = !!synapAi && !synapAi.connected;
   const facts = agentFacts(
     view,
     ownerName,
@@ -1287,7 +1288,12 @@ export function AgentObject({
           </div>
         ),
       },
-    ],
+    ].filter(
+      // A Synap AI with no role yet knows nothing and did nothing: only how
+      // it runs and the role to connect it (review, ag-lea-connect).
+      (tab) => !unset || tab.key === "runs" || tab.key === "may"
+    ),
+    defaultTab: unset ? "may" : undefined,
     advanced: {
       ids: [
         { label: "Agent id", value: row.id },
