@@ -214,8 +214,7 @@ export const en = {
   "installed.promise":
     "When the catalog changes it, what nobody edited follows on its own and what you edit waits for your choice in Updates.",
   "actions.title": "Its actions",
-  "actions.added":
-    "{n, plural, one {Adds # action} other {Adds # actions}}",
+  "actions.added": "{n, plural, one {Adds # action} other {Adds # actions}}",
   "actions.changed":
     "{n, plural, one {Changes # action} other {Changes # actions}}",
   "actions.removed":
@@ -464,7 +463,8 @@ export const fr: Catalog<typeof en> = {
   "actions.breaking":
     "{n, plural, one {# changement peut casser quelque chose que vous utilisez} other {# changements peuvent casser quelque chose que vous utilisez}}",
   "actions.removedUse": "{action} est retirée. Utilisée par :",
-  "actions.argumentsUse": "{action} prend de nouveaux arguments. Utilisée par :",
+  "actions.argumentsUse":
+    "{action} prend de nouveaux arguments. Utilisée par :",
   "actions.breakingNote":
     "Vérifiez-les après la mise à jour. Une action retirée reste sur votre pod, mais le catalogue ne l’entretient plus.",
   "actions.seeThem": "Les voir",

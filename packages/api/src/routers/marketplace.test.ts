@@ -698,7 +698,10 @@ describe("marketplace.preflight", () => {
       reauthConnIds: new Set(),
       broker: true,
     });
-    const out = await caller().preflight({ kind: "capability", slug: "github" });
+    const out = await caller().preflight({
+      kind: "capability",
+      slug: "github",
+    });
     expect(out.connect).toMatchObject({
       recommended: "synap_app",
       connected: false,

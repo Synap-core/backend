@@ -365,7 +365,11 @@ function GuidedInstall({
     setup: shownSetup !== null,
     connect: connectPlan !== null,
     connectAnswer: connectPlan
-      ? wayName(t, connectPlan.way, resolveServiceName(connectPlan.way.provider))
+      ? wayName(
+          t,
+          connectPlan.way,
+          resolveServiceName(connectPlan.way.provider)
+        )
       : null,
     headline: reviewHeadline(lines),
   });
@@ -554,7 +558,12 @@ function GuidedInstall({
           )}
 
           {step === "ready" && done && (
-            <ReadyStep t={t} pkg={pkg} done={done} spaceId={space?.id ?? null} />
+            <ReadyStep
+              t={t}
+              pkg={pkg}
+              done={done}
+              spaceId={space?.id ?? null}
+            />
           )}
         </section>
       </ObjectPage>
@@ -1312,7 +1321,9 @@ function TryIt({
           onRetry={() => void spaces.refetch()}
         />
       ) : !space && !spaces.isLoading ? (
-        <p className="text-[12px] text-foreground/65">{t("ready.tryNoSpace")}</p>
+        <p className="text-[12px] text-foreground/65">
+          {t("ready.tryNoSpace")}
+        </p>
       ) : null}
       <Button
         size="sm"
@@ -1337,7 +1348,9 @@ function TryResult({ t, answer }: { t: InstallT; answer: TryAnswer }) {
     case "ran":
       return answer.raw !== null ? (
         <div className="flex flex-col gap-1" role="status">
-          <p className="text-[12.5px] text-foreground/80">{t("ready.tryRaw")}</p>
+          <p className="text-[12.5px] text-foreground/80">
+            {t("ready.tryRaw")}
+          </p>
           <pre className="max-h-48 overflow-auto rounded-md bg-foreground/[0.04] p-2 text-[11.5px] text-foreground/75">
             {answer.raw}
           </pre>

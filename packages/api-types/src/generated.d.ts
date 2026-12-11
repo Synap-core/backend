@@ -15758,10 +15758,10 @@ export interface PackageUpdateField {
 export interface CapabilityActionBreak {
 	/** The action (the verb's name). */
 	action: string;
-	change: "removed" | "arguments";
+	change: "arguments" | "removed";
 	usedBy: Array<{
-		kind: "automation" | "playbook";
 		id: string;
+		kind: "automation" | "playbook";
 		name: string;
 	}>;
 }
@@ -15795,8 +15795,8 @@ export interface PackageUpdatePlan {
 	actions?: ({
 		state: "read";
 	} & CapabilityActionChanges) | {
-		state: "unread";
 		reason: string;
+		state: "unread";
 	};
 	rows: Array<{
 		fields: PackageUpdateField[];
@@ -21157,6 +21157,11 @@ declare const osPostInstallSchema: z.ZodObject<{
 	url: z.ZodOptional<z.ZodString>;
 }, z.core.$strict>;
 export type PostInstall = z.infer<typeof osPostInstallSchema>;
+declare const TOOL_AUTH_METHOD_ACTS: readonly [
+	"bot",
+	"person"
+];
+export type ToolAuthMethodActs = (typeof TOOL_AUTH_METHOD_ACTS)[number];
 export type CapabilityCardStatus = "available" | "connected" | "draft" | "needs_connection" | "partial" | "ready" | "unavailable";
 export interface CapabilityCardConnection {
 	required: boolean;
@@ -38952,6 +38957,43 @@ export interface MarketInstallSummary {
 	notices: string[];
 	params: MarketInstallParam[];
 }
+/** One way to connect the tool, as the Connect step shows it. */
+export interface MarketConnectWay {
+	key: string;
+	/** The author's name for it ("Synap's GitHub App"); null for a plain tool. */
+	label: string | null;
+	/** provider: an account signed in through the pod's broker; vault: a key. */
+	kind: "provider" | "vault";
+	/** kind provider: the broker's provider key (`github`). */
+	provider: string | null;
+	/** Who acts once connected: the service's bot (an App) or the person. */
+	acts: ToolAuthMethodActs | null;
+	/** What it adds beyond the actions (e.g. `events`). */
+	gives: string[];
+	/** Only a pod admin connects it (one connection for the whole pod). */
+	podWide: boolean;
+	/** The actions it unlocks; empty for a plain tool (every action). */
+	verbs: string[];
+}
+export interface MarketConnect {
+	/** Most preferred first: `ways[0]` is the recommended way. */
+	ways: MarketConnectWay[];
+	recommended: string;
+	/**
+	 * true: one of the ways is already connected (`connectedWay`); false: none
+	 * is; null: the person's connections could not be read ("could not tell"
+	 * is not "not connected").
+	 */
+	connected: boolean | null;
+	connectedWay: string | null;
+}
+/** Something only a pod admin can set up before the recommended way can connect. */
+export interface MarketSetupNeed {
+	/** no_broker: the pod has no connection service; not_offered: its service does not offer this provider. */
+	need: "no_broker" | "not_offered";
+	provider: string;
+	who: "admin";
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -39013,45 +39055,6 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	connect: MarketConnect | null;
 	/** What only a pod admin can set up before the recommended way connects. */
 	setup: MarketSetupNeed[];
-}
-/** Who a connect method acts as: the capability's bot (an App) or the person who connected it. */
-export type ToolAuthMethodActs = "bot" | "person";
-/** One way to connect the tool, as the Connect step shows it. */
-export interface MarketConnectWay {
-	key: string;
-	/** The author's name for it ("Synap's GitHub App"); null for a plain tool. */
-	label: string | null;
-	/** provider: an account signed in through the pod's broker; vault: a key. */
-	kind: "provider" | "vault";
-	/** kind provider: the broker's provider key (`github`). */
-	provider: string | null;
-	/** Who acts once connected: the service's bot (an App) or the person. */
-	acts: ToolAuthMethodActs | null;
-	/** What it adds beyond the actions (e.g. `events`). */
-	gives: string[];
-	/** Only a pod admin connects it (one connection for the whole pod). */
-	podWide: boolean;
-	/** The actions it unlocks; empty for a plain tool (every action). */
-	verbs: string[];
-}
-export interface MarketConnect {
-	/** Most preferred first: `ways[0]` is the recommended way. */
-	ways: MarketConnectWay[];
-	recommended: string;
-	/**
-	 * true: one of the ways is already connected (`connectedWay`); false: none
-	 * is; null: the person's connections could not be read ("could not tell"
-	 * is not "not connected").
-	 */
-	connected: boolean | null;
-	connectedWay: string | null;
-}
-/** Something only a pod admin can set up before the recommended way can connect. */
-export interface MarketSetupNeed {
-	/** no_broker: the pod has no connection service; not_offered: its service does not offer this provider. */
-	need: "no_broker" | "not_offered";
-	provider: string;
-	who: "admin";
 }
 export type StandaloneKind = "agent" | "automation" | "skill" | "view";
 export interface DetachResult {
