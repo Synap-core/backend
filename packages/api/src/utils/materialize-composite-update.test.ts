@@ -139,4 +139,18 @@ describe("update ops are governed and validated like their doors", () => {
       "a rule update needs `patch.intent` (the rule in words)",
     ]);
   });
+
+  it("a capture plan may not rewrite a body through an update", () => {
+    const problems = validatePlanOperations([
+      {
+        op: "update_entity",
+        ref: "a",
+        entityId: CONTAINER,
+        patch: { body: { content: "x", baseRevision: 1 } },
+      },
+    ] as CompositeProposalOperation[]).map((p) => p.message);
+    expect(problems).toEqual([
+      "an update step cannot rewrite a body: use synap_update_document",
+    ]);
+  });
 });

@@ -327,6 +327,16 @@ export async function resolveApplyOperations(
   input: Pick<ImportApplyInput, "proposalId" | "operations">
 ): Promise<CompositeProposalOperation[]> {
   const clientOps = input.operations ?? [];
+  // A body rewrite is planned by the pod (`import-stable-identity`, its base
+  // revision read by analyze) and rides a stored proposal only: a client's
+  // own ops never carry one.
+  if (clientOps.some((op) => op.op === "update_entity" && op.patch?.body)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "operations may not rewrite an entity body (update_entity patch.body): analyze the import and apply its proposal",
+    });
+  }
 
   if (!input.proposalId) {
     if (clientOps.length === 0) {

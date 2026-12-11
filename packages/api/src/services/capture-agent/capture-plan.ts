@@ -1330,6 +1330,15 @@ export function validatePlanOperations(
           ) {
             push(i, "patch.properties must be an object");
           }
+          // A body rewrite rides only a re-import (its compare-and-set base
+          // comes from the pod's own read): a capture changes a body through
+          // the document door, where an agent's rewrite is always reviewed.
+          if (patch.body !== undefined) {
+            push(
+              i,
+              "an update step cannot rewrite a body: use synap_update_document"
+            );
+          }
           return;
         }
         if (

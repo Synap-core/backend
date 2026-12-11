@@ -108,6 +108,12 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
    * Undo puts each `before` back only while the document still holds `after`.
    */
   documentEdit?: DocumentEditRecord;
+  /**
+   * Entity BODIES a composite's `update_entity` rewrote (`patch.body`, a
+   * re-import of a changed file): each body's text before and after, put
+   * back the same way (`undoDocumentEdit`). Present only when some.
+   */
+  documentEdits?: DocumentEditRecord[];
   /** ISO time the record was last stamped. */
   stampedAt?: string;
   /**
@@ -282,6 +288,8 @@ export interface MaterializedOpRecord {
    * record's `propertyDiffs`; a config update carries it here.
    */
   update?: RowPatchRecord;
+  /** `update_entity` with a body rewrite: what it changed in the body. */
+  documentEdit?: DocumentEditRecord;
   /** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
   revertedAt?: string;
   revertedBy?: string;
@@ -426,6 +434,7 @@ export function buildMaterializedRecord(
       ...(extra?.propertyDiffs ?? []),
     ],
     ...rowPatchFields(result),
+    ...documentEditFields(result),
     ...planRecordFields(result),
     byOp: buildByOp(result),
   };
@@ -465,6 +474,16 @@ function rowPatchOf(
     before: u.before,
     after: u.after,
   };
+}
+
+/** Bodies `update_entity` ops rewrote. Present only when there are some. */
+function documentEditFields(
+  result: RecordSource
+): Partial<CompleteMaterializedRecord> {
+  const documentEdits = (result.updates ?? []).flatMap((u) =>
+    u.documentEdit ? [u.documentEdit] : []
+  );
+  return documentEdits.length > 0 ? { documentEdits } : {};
 }
 
 /** Config rows `update_*` ops changed. Present only when there are some. */
@@ -651,7 +670,11 @@ function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
   for (const u of result.updates ?? []) {
     byOp[u.ref] =
       u.op === "update_entity"
-        ? { op: u.op, entityId: u.targetId }
+        ? {
+            op: u.op,
+            entityId: u.targetId,
+            ...(u.documentEdit ? { documentEdit: u.documentEdit } : {}),
+          }
         : {
             op: u.op,
             update: {
@@ -864,6 +887,17 @@ export function mergeMaterializedRecords(
       );
     }
     merged.rowPatches = [...patches.values()];
+  }
+  if (older?.documentEdits || newer.documentEdits) {
+    // The same write stamped twice (a re-stamp) is one edit.
+    const edits = new Map<string, DocumentEditRecord>();
+    for (const edit of [
+      ...(older?.documentEdits ?? []),
+      ...(newer.documentEdits ?? []),
+    ]) {
+      edits.set(JSON.stringify(edit), edit);
+    }
+    merged.documentEdits = [...edits.values()];
   }
   if (older?.byOp || newer.byOp) {
     const byOp = { ...(older?.byOp ?? {}) };
