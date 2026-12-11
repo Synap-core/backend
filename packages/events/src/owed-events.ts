@@ -35,7 +35,11 @@
  *
  * ORDER (decision E4): one subject's facts are delivered in the order they
  * were owed; a row that fails its 12th try is parked (it no longer holds its
- * subject back) and counted by the health metric `reactions.parked_events`.
+ * subject back). The sweeper returns the types it parked (`parkedTypes`),
+ * and its clock raises ONE bell notice per parked type per UTC day for the
+ * pod's owner and admins (`system.events_parked`, api
+ * `services/event-outbox/parked-events-signal.ts`), its count growing with
+ * each park that day.
  */
 import {
   claimOwedEvent,
@@ -304,10 +308,16 @@ export async function emitOwedEvent(
     : { eventId, delivered, complete: true };
 }
 
-async function dispatchOne(id: string): Promise<boolean> {
+/** One attempt's outcome: delivered, and the type when the row parked. */
+interface DispatchOutcome {
+  complete: boolean;
+  parkedType: string | null;
+}
+
+async function dispatchOne(id: string): Promise<DispatchOutcome> {
   try {
     const row = await claimOwedEvent(db, id);
-    if (!row) return false;
+    if (!row) return { complete: false, parkedType: null };
     const result = await emitOwedEvent(row);
     const { parked } = await settleOwedEvent(db, id, result);
     if (parked) {
@@ -318,7 +328,7 @@ async function dispatchOne(id: string): Promise<boolean> {
           attempts: row.attempts,
           error: result.error,
         },
-        "owed event PARKED after its last try — counted by reactions.parked_events"
+        "owed event PARKED after its last try — raised as system.events_parked"
       );
     } else if (!result.complete) {
       logger.warn(
@@ -326,10 +336,10 @@ async function dispatchOne(id: string): Promise<boolean> {
         "owed event delivery incomplete — left owed for the sweeper"
       );
     }
-    return result.complete;
+    return { complete: result.complete, parkedType: parked ? row.type : null };
   } catch (err) {
     logger.warn({ err, eventOutboxId: id }, "owed event dispatch failed");
-    return false;
+    return { complete: false, parkedType: null };
   }
 }
 
@@ -354,22 +364,38 @@ export async function dispatchOwed(
   }
   let delivered = 0;
   for (const id of ordered) {
-    if (await dispatchOne(id)) delivered++;
+    if ((await dispatchOne(id)).complete) delivered++;
   }
   return delivered;
 }
 
-/** The sweeper: deliver every owed event whose backoff lapsed, then prune. */
-export async function dispatchDueOwedEvents(
-  limit = 100
-): Promise<{ due: number; delivered: number; pruned: number }> {
+/**
+ * The sweeper: deliver every owed event whose backoff lapsed, then prune.
+ * `parkedTypes`: the types of the rows that parked in this sweep (each once),
+ * for the sweeper's clock to raise. A row parks on its 12th failed try, which
+ * only a sweep reaches (the inline dispatch is a row's first).
+ */
+export async function dispatchDueOwedEvents(limit = 100): Promise<{
+  due: number;
+  delivered: number;
+  pruned: number;
+  parkedTypes: string[];
+}> {
   const due = await listDueOwedEvents(db, limit);
   let delivered = 0;
+  const parkedTypes = new Set<string>();
   for (const id of due) {
-    if (await dispatchOne(id)) delivered++;
+    const outcome = await dispatchOne(id);
+    if (outcome.complete) delivered++;
+    if (outcome.parkedType) parkedTypes.add(outcome.parkedType);
   }
   const pruned = await pruneOwedEvents(db);
-  return { due: due.length, delivered, pruned };
+  return {
+    due: due.length,
+    delivered,
+    pruned,
+    parkedTypes: [...parkedTypes],
+  };
 }
 
 function errorText(err: unknown): string {

@@ -1491,6 +1491,28 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // A durable event (event_outbox, durable-events plan E2) failed its 12th
+    // delivery try and is PARKED: kept, no longer retried. Its one producer
+    // (`services/event-outbox/parked-events-signal.ts`, from the per-minute
+    // sweeper) raises ONE card per parked fact type per UTC day for the pod's
+    // owner and admins, and BUMPS that card's count on each further park of
+    // the type that day (`bumpOpenByDedupeKey`), never a card per row. The
+    // dedupe window only arms the open-row key (0281): the key carries the
+    // day. In-app only (no push rule needed): an operator notice, not an ask
+    // (`informational`, as `system.intelligence_degraded`).
+    type: "system.events_parked",
+    category: "system",
+    label: "Events not delivered",
+    icon: "alert-triangle",
+    priority: "high",
+    titleTemplate: "Events not delivered: {{eventType}}",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: 24 * 60 * 60 * 1000,
+    needsYou: "informational",
+  },
+  {
     // AI AVAILABILITY (W3 C5): the pod's pull saw its credits cross a low
     // mark (`services/ai-availability/notify.ts`). To the pod's payers (owner
     // + admins), once per (kind, mark, reset) while unread; dismissed when

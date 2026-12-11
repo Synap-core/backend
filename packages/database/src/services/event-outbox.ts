@@ -13,7 +13,7 @@
  * earlier row (`seq`) of its `subject_key` is still owed and unparked. A
  * parked row stops holding its subject back.
  */
-import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
@@ -232,4 +232,63 @@ export async function countParkedEvents(
     parked: Number(row?.parked ?? 0),
     oldest: row?.oldest ? new Date(row.oldest) : null,
   };
+}
+
+/** One type's rows parked since a moment: how many, and its newest one. */
+export interface ParkedEventTypeSummary {
+  type: string;
+  count: number;
+  /** The newest parked row's `<subjectType>:<subjectId>`. */
+  lastSubjectKey: string;
+  /** Its last delivery error (what the 12th try said), or null. */
+  lastError: string | null;
+  lastParkedAt: Date;
+}
+
+/**
+ * Per type in `types`, the rows parked at or after `since`: how many, and the
+ * newest one's subject and error (the parked-events signal, plan E2). A type
+ * with none since then is left out. `since` is bound as text: a Date bind
+ * crashes postgres.js 3.4.8 on the pod image.
+ */
+export async function summarizeParkedEventTypes(
+  db: Db,
+  types: readonly string[],
+  since: Date
+): Promise<ParkedEventTypeSummary[]> {
+  if (types.length === 0) return [];
+  const sinceIso = since.toISOString();
+  const out: ParkedEventTypeSummary[] = [];
+  for (const type of [...new Set(types)]) {
+    const parkedSince = and(
+      eq(eventOutbox.type, type),
+      isNotNull(eventOutbox.parkedAt),
+      sql`${eventOutbox.parkedAt} >= ${sinceIso}::timestamptz`
+    );
+    const [counted] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(eventOutbox)
+      .where(parkedSince);
+    const count = Number(counted?.n ?? 0);
+    if (count === 0) continue;
+    const [last] = await db
+      .select({
+        subjectKey: eventOutbox.subjectKey,
+        lastError: eventOutbox.lastError,
+        parkedAt: eventOutbox.parkedAt,
+      })
+      .from(eventOutbox)
+      .where(parkedSince)
+      .orderBy(desc(eventOutbox.parkedAt))
+      .limit(1);
+    if (!last) continue;
+    out.push({
+      type,
+      count,
+      lastSubjectKey: last.subjectKey,
+      lastError: last.lastError ?? null,
+      lastParkedAt: new Date(last.parkedAt!),
+    });
+  }
+  return out;
 }
