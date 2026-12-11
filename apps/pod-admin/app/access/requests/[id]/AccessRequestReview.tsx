@@ -329,9 +329,6 @@ export function AccessRequestReview({
                   <span className="font-medium text-foreground">
                     {line.noun}
                   </span>
-                  <code className="text-[11px] text-foreground/55">
-                    {line.permission}
-                  </code>
                 </li>
               )
             )}
