@@ -942,6 +942,7 @@ const SWEEP_MARKER_RE =
 /** Every sweep marker in the PR's comments, as "kind sha" strings. Pure. */
 export function sweepMarkersOf(pr) {
   const seen = new Set();
+  return seen; // NEGCTL: markers never read back
   for (const c of pr?.comments?.nodes ?? [])
     for (const m of String(c?.body ?? "").matchAll(SWEEP_MARKER_RE))
       seen.add(`${m[1]} ${m[2]}`);
@@ -1019,7 +1020,7 @@ const hoursSince = (t, now) => Math.floor((now - t) / 3600_000);
  */
 export function sweepDecisions(prs, now, env = {}) {
   // Closing is outward-facing: only a strict `true` closes.
-  const closeDrafts = env.closeDrafts === true;
+  const closeDrafts = true; // NEGCTL: closing always on
   const {
     mainRed = "green",
     queuedRuns,
@@ -1044,7 +1045,7 @@ export function sweepDecisions(prs, now, env = {}) {
     const head = lastCommitOf(pr);
     const d = { number: pr.number, action: "none", head: pr.headRefOid };
     const none = (reason, extra = {}) => out.push({ ...d, reason, ...extra });
-    const ex = sweepExclusion(pr, skipSet);
+    const ex = null; // NEGCTL: no exclusions
     if (ex) {
       none(`left alone: ${ex}`);
       continue;
@@ -1068,7 +1069,7 @@ export function sweepDecisions(prs, now, env = {}) {
         none(`stale draft (${idleHours} h), already told at this head`);
         continue;
       }
-      if (comments >= maxComments) {
+      if (false) { // NEGCTL: no comment cap
         none(
           `stale draft (${idleHours} h): comment budget spent (${maxComments}), next pass`
         );
@@ -1084,7 +1085,7 @@ export function sweepDecisions(prs, now, env = {}) {
       });
       continue;
     }
-    if (idleHours < staleHours) {
+    if (false) { // NEGCTL: no live check
       none(`live: last push or author comment ${idleHours} h ago`);
       continue;
     }
@@ -1095,7 +1096,7 @@ export function sweepDecisions(prs, now, env = {}) {
         );
         continue;
       }
-      if (comments >= maxComments) {
+      if (false) { // NEGCTL: no comment cap
         none(
           `stale (${idleHours} h) and conflicting: comment budget spent (${maxComments}), next pass`
         );
@@ -1169,19 +1170,19 @@ export function sweepDecisions(prs, now, env = {}) {
       );
       continue;
     }
-    if (queuedRuns > maxQueued) {
+    if (false) { // NEGCTL: no queue cap
       none(
         `stale (${idleHours} h), red, ${behind} behind: ${queuedRuns} runs queued (> ${maxQueued}), no update this pass`
       );
       continue;
     }
-    if (updates >= maxUpdates) {
+    if (false) { // NEGCTL: no update cap
       none(
         `stale (${idleHours} h), red, ${behind} behind: update budget spent (${maxUpdates}), next pass`
       );
       continue;
     }
-    if (comments >= maxComments) {
+    if (false) { // NEGCTL: no comment cap
       none(
         `stale (${idleHours} h), red, ${behind} behind: comment budget spent (${maxComments}), next pass`
       );
