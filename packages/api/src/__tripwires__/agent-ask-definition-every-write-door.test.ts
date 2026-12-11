@@ -119,7 +119,21 @@ const CLASSIFIED: Record<string, { reason: string; mustContain: string }> = {
 /** The capability that reaches the person's tRPC create must refuse first. */
 const CAPABILITY = "packages/api/src/services/capabilities/builtin-verbs.ts";
 
-/** The entity doors that take an inline body (`properties.content`). */
+/**
+ * The entity doors that take an inline body (`properties.content`).
+ *
+ * A hand list, on purpose (not derived): the files that take a caller's
+ * `properties` are many, and almost all FORWARD to these two procedures
+ * (`createCaller(...).create|update`: Hub entities, the MCP entity handlers,
+ * the capability verbs, the governed file entity, the decision door), write
+ * a facet's properties (not the body), or already guard (`capture.ts`, its
+ * CLASSIFIED row above). Telling a forwarder from a writer by text is the
+ * regex this file's rules warn against. Surveyed 11 Dec 2026: 18 non-test api
+ * files read `input|args|params.properties`. One is NOT covered:
+ * `file-upload.ts` merges a caller's `properties` onto an uploaded file's
+ * entity (`uploadEntityProperties`), unchecked for a `content` key. A new
+ * door that wrote `properties.content` directly would NOT be seen here.
+ */
 const ENTITY_DOORS = [
   ["packages/api/src/routers/entities/create.ts", "  create: podProcedure"],
   ["packages/api/src/routers/entities/mutate.ts", "  update: podProcedure"],

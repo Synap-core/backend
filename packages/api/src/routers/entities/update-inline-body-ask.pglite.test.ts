@@ -9,7 +9,9 @@
  * `entities.update` procedure, the real row read and write floor; the gate is
  * a recorder that stops the call where it is reached. Rows rule out: the
  * agent's definition reaching the gate (the defect), a person's words
- * refused, a filed reference refused, the write sentence used at approval.
+ * refused, a filed reference refused, the write sentence used at approval,
+ * and an agent refused for a body a PERSON wrote that it only sends back
+ * unchanged (the whole `properties` object, with another change).
  *
  * Cannot see: what is written once the gate grants (other tests own that).
  */
@@ -26,6 +28,8 @@ const h = vi.hoisted(() => ({
 }));
 
 const ID = "eeeeeeee-1111-4111-8111-111111111111";
+/** A note whose inline body a PERSON already wrote with a definition. */
+const PERSON_BODY_ID = "eeeeeeee-1111-4111-8111-222222222222";
 const USER = "bbbbbbbb-1111-4111-8111-111111111111";
 const AGENT = "aaaaaaaa-1111-4111-8111-111111111111";
 
@@ -115,6 +119,11 @@ beforeAll(async () => {
      values ($1,$2,null,'note','Plan','{}'::jsonb)`,
     [ID, USER]
   );
+  await h.client!.query(
+    `insert into entities (id, user_id, workspace_id, type, title, properties)
+     values ($1,$2,null,'note','Plan',$3::jsonb)`,
+    [PERSON_BODY_ID, USER, JSON.stringify({ content: DEFINITION })]
+  );
 });
 
 beforeEach(() => {
@@ -180,5 +189,21 @@ describe("entities.update refuses an agent's unfiled question in its inline body
       .catch((e: unknown) => e);
     expect(atGate(reference)).toBe(true);
     expect(h.perm).toHaveBeenCalledTimes(2);
+  });
+
+  it("an agent that sends a person's body back UNCHANGED (to change another key) goes on to the gate", async () => {
+    const err = await (
+      await caller()
+    )
+      .update({
+        id: PERSON_BODY_ID,
+        title: "Plan, revised",
+        properties: { content: DEFINITION },
+        agentUserId: AGENT,
+        source: "ai",
+      })
+      .catch((e: unknown) => e);
+    expect(atGate(err)).toBe(true);
+    expect(h.perm).toHaveBeenCalledTimes(1);
   });
 });

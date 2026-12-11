@@ -298,10 +298,14 @@ export const mutateProcs = {
       // is refused here, before the gate, so no proposal carries it raw (at
       // approval, one filed before this is refused the same way). The same
       // guard as create (`ask-definition-guard.ts`); the body door's sentence
-      // names the doors that file it.
+      // names the doors that file it. Only a body that CHANGES is the
+      // agent's: one sent back as it already is (the whole `properties`
+      // object returned to change another key) keeps what a person wrote.
       const inlineBody = (input.properties as { content?: unknown } | undefined)
         ?.content;
-      if (typeof inlineBody === "string") {
+      const storedBody = (existing.properties as { content?: unknown } | null)
+        ?.content;
+      if (typeof inlineBody === "string" && inlineBody !== storedBody) {
         assertNoUnfiledAskDefinition(
           [inlineBody],
           input.agentUserId ??
