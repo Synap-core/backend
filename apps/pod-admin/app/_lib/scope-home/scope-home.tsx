@@ -708,7 +708,8 @@ function PickerBody({
 
   const choices = homeViewChoices(views.data?.items ?? []);
   // The read is paged (`HOME_VIEWS_LIMIT`): the rows past it are said, never
-  // dropped; every count is the pod's `total`, not the rows loaded.
+  // dropped. "Show all" counts the rows it opens; once open, a paged read says
+  // the pod's `total` with a door to every view (one control at a time).
   const viewsTotal = views.data?.total ?? choices.length;
   const unbound = home.state === "unbound";
   const suggested = preselectedCandidate({
@@ -1028,7 +1029,7 @@ function PickerBody({
                                 : undefined
                             )
                           )}
-                          {viewsTotal > choices.length && (
+                          {hidden === 0 && viewsTotal > choices.length && (
                             <p className="px-2 text-tiny text-foreground/65">
                               {t("home.pick.views.truncated", {
                                 shown: choices.length,
@@ -1049,7 +1050,7 @@ function PickerBody({
                               className="justify-start"
                               onPress={() => setExpanded(true)}
                             >
-                              {t("home.pick.more", { n: viewsTotal })}
+                              {t("home.pick.more", { n: choices.length })}
                             </Button>
                           )}
                         </>

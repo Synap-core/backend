@@ -497,7 +497,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).toContain('type="search"');
   });
 
-  it("'Show all' counts the pod's total, not the rows loaded; the search is sent to the pod", () => {
+  it("folded, 'Show all' counts the rows it opens and is the ONE control; the search is sent to the pod", () => {
     h.views = ok({
       items: Array.from({ length: 8 }, (_, i) => ({
         id: `v${i}`,
@@ -507,7 +507,11 @@ describe("the picker (lane H3 prototype)", () => {
       total: 120,
     });
     const out = html(<Page scope={space} open />);
-    expect(out).toContain("Show all 120 views");
+    expect(out).toContain("Show all 8 views");
+    expect(out).not.toContain("Show all 120 views");
+    // The paged-read note waits until the list is open: never two show-alls.
+    expect(out).not.toContain("Showing");
+    expect(out).not.toContain('href="/display/views"');
     expect(out).toContain('type="search"');
     // No words yet: the read carries none; with words it carries them.
     expect(h.viewsAsked.at(-1)).toEqual({
@@ -535,7 +539,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(count(dialog, /aria-pressed="true"/g)).toBe(1);
   });
 
-  it("a space with more views than the read holds says so, with a door to all of them", () => {
+  it("open, a space with more views than the read holds says so, with a door to all of them", () => {
     h.views = ok({
       items: Array.from({ length: 5 }, (_, i) => ({
         id: `v${i}`,
@@ -544,7 +548,10 @@ describe("the picker (lane H3 prototype)", () => {
       })),
       total: 120,
     });
-    const out = html(<Page scope={space} open />);
+    // A selected row past the cap opens the list.
+    const out = html(<Page scope={space} open initialKey={viewKey("v4")} />);
+    expect(out).toContain("View 4");
+    expect(out).not.toContain("Show all");
     expect(out).toContain("Showing 5 of 120 views");
     expect(out).toContain('href="/display/views"');
     h.views = ok({
