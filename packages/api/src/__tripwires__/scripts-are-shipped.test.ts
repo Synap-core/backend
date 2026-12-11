@@ -3,7 +3,6 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 
 /**
  * TRIPWIRE: an operator CLI is SHIPPED in the image.
@@ -77,7 +76,10 @@ describe("tripwire: operator CLIs are shipped in the image", () => {
   });
 
   it("the built backfill CLI loads and answers (no 'Dynamic require' at load)", () => {
-    const out = mkdtempSync(join(tmpdir(), "provision-"));
+    // Inside the package, not /tmp: the bundle's external imports (zod, the
+    // workspace packages) must resolve through packages/api/node_modules, as
+    // they do from /app/api/dist in the image.
+    const out = mkdtempSync(join(API, ".provision-tripwire-"));
     try {
       execFileSync(
         "npx",
