@@ -75,7 +75,9 @@ describe("PDF: the pod when it can, the browser otherwise, saying why", () => {
         description: reason,
       });
     }
-    expect(en["download.pdf.off"]).toMatch(/doesn’t make PDFs.*your browser/);
+    expect(en["download.pdf.off"]).toMatch(
+      /aren’t made here.*opens a print view.*your browser can save it as a PDF/
+    );
   });
 
   it("a person who only READS the document's space: the print view WITH that reason, whatever the engine says", () => {
@@ -88,7 +90,7 @@ describe("PDF: the pod when it can, the browser otherwise, saying why", () => {
       });
     }
     expect(en["download.pdf.readOnly"]).toMatch(
-      /read this document.*can’t add to the space.*your browser/
+      /read this document.*can’t add to the space.*opens a print view/
     );
   });
 
@@ -118,7 +120,7 @@ describe("PDF: the pod when it can, the browser otherwise, saying why", () => {
     });
   });
 
-  it("every item carries words in both locales, and none says 'engine' (no jargon in the popover)", () => {
+  it("every item and line carries words in both locales, with no jargon (pod, engine, export)", () => {
     const docs: ExportDocumentRead[] = [
       TEXT,
       { state: "loading" },
@@ -133,23 +135,36 @@ describe("PDF: the pod when it can, the browser otherwise, saying why", () => {
       "checking",
       "unread",
     ];
+    const JARGON = /\bpod\b|engine|moteur|export/i;
     let seen = 0;
     for (const d of docs) {
       for (const e of engines) {
         for (const keep of ["ok", "read_only", "unread", undefined] as const) {
           for (const running of [false, true]) {
-            for (const i of stateOf(d, e, running, keep).items) {
+            const state = stateOf(d, e, running, keep);
+            const keys = [
+              ...state.items.flatMap((i) => [i.label, i.description]),
+              ...(state.unavailable ? [state.unavailable] : []),
+            ];
+            for (const key of keys) {
               seen++;
-              for (const words of [en[i.description], fr[i.description]]) {
-                expect(words).toBeTruthy();
-                expect(words).not.toMatch(/engine|moteur|export/i);
+              for (const words of [en[key], fr[key]]) {
+                expect(words, key).toBeTruthy();
+                expect(words, key).not.toMatch(JARGON);
               }
             }
           }
         }
       }
     }
-    expect(seen).toBe(5 * 5 * 4 * 2 * 3);
+    // A text document: 3 items x (label + line); any other: 1 line.
+    expect(seen).toBe(5 * 4 * 2 * (6 + 4 * 1));
+    // Every word the popover and its toasts say, jargon-free in both.
+    for (const key of Object.keys(en) as (keyof typeof en)[]) {
+      if (!/^(share|download|export)\./.test(key)) continue;
+      expect(en[key], key).not.toMatch(JARGON);
+      expect(fr[key], key).not.toMatch(JARGON);
+    }
   });
 });
 
@@ -165,41 +180,34 @@ describe("Markdown and Print need nothing on the pod", () => {
     expect(printHref("d 1")).toBe("/open/document/d%201?print=1");
   });
 
-  it("a web page: all three off, each saying a web page can't be copied from here", () => {
-    const page: ExportDocumentRead = { state: "read", type: "html" };
-    for (const key of ["pdf", "markdown", "print"] as const) {
-      expect(item(key, page, "ok")).toMatchObject({
-        disabled: true,
-        description: "export.page",
-      });
+  it("a web page: no item at all (none can apply), one line saying why", () => {
+    const s = stateOf({ state: "read", type: "html" }, "ok");
+    expect(s.items).toEqual([]);
+    expect(s.unavailable).toBe("export.page");
+  });
+
+  it("a stored file left in storage, or a binary type: no item, 'not text'", () => {
+    for (const d of [
+      { state: "read", type: "text", omitted: true },
+      { state: "read", type: "pdf" },
+      { state: "read", type: "markdown", mimeType: "image/png" },
+    ] as ExportDocumentRead[]) {
+      const s = stateOf(d, "ok");
+      expect(s.items).toEqual([]);
+      expect(s.unavailable).toBe("export.notText");
     }
   });
 
-  it("a stored file left in storage, or a binary type: not text, all three off", () => {
-    for (const key of ["pdf", "markdown", "print"] as const) {
-      expect(
-        item(key, { state: "read", type: "text", omitted: true }, "ok")
-      ).toMatchObject({ disabled: true, description: "export.notText" });
-      expect(item(key, { state: "read", type: "pdf" }, "ok").disabled).toBe(
-        true
-      );
-      expect(
-        item(
-          key,
-          { state: "read", type: "markdown", mimeType: "image/png" },
-          "ok"
-        ).disabled
-      ).toBe(true);
-    }
-  });
-
-  it("a failed document read says so: never 'not text', never offered", () => {
-    for (const key of ["pdf", "markdown", "print"] as const) {
-      expect(item(key, { state: "failed" }, "ok")).toMatchObject({
-        disabled: true,
-        description: "export.unread",
-      });
-    }
+  it("while read, or a failed read: no item, its own line (never 'not text')", () => {
+    expect(stateOf({ state: "loading" }, "ok")).toMatchObject({
+      items: [],
+      unavailable: "export.loading",
+    });
+    expect(stateOf({ state: "failed" }, "ok")).toMatchObject({
+      items: [],
+      unavailable: "export.unread",
+    });
+    expect(stateOf(TEXT, "ok").unavailable).toBeNull();
   });
 });
 
@@ -226,10 +234,18 @@ describe("a downloaded copy's file name", () => {
     expect(copyFileName("Notes. ", "md", "x")).toBe("Notes.md");
     const long = copyFileName("a".repeat(300), "md", "x");
     expect(long).toBe(`${"a".repeat(100)}.md`);
+    // Cut by code points: an emoji is never cut in half.
+    const emoji = copyFileName(`${"a".repeat(99)}😀😀`, "md", "x");
+    expect(emoji).toBe(`${"a".repeat(99)}😀.md`);
+    expect(emoji).not.toMatch(/[\uD800-\uDFFF](?![\uDC00-\uDFFF])\./);
   });
 
   it("never a name Windows reserves; nothing left: the fallback", () => {
     expect(copyFileName("CON", "md", "x")).toBe("CON (1).md");
+    // The device is the stem: whatever follows the first dot.
+    expect(copyFileName("con.notes", "md", "x")).toBe("con (1).notes.md");
+    expect(copyFileName("LPT1.txt", "md", "x")).toBe("LPT1 (1).txt.md");
+    expect(copyFileName("Console", "md", "x")).toBe("Console.md");
     expect(copyFileName("  ///  ", "md", "Untitled document")).toBe(
       "Untitled document.md"
     );
