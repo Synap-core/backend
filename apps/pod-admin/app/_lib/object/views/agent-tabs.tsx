@@ -11,9 +11,8 @@
  *    person's model, else the pod default, `personModelWords`); its facts,
  *    its computer (and moving it), its duty, and its keys' acts.
  *  - Knows — its personalities first ("Default · Change", "Can also be",
- *    W5a #1848), then the skills and rules in this pod, each a door to its
- *    page (no read yet says which reach THIS agent, so they say "In this
- *    pod", never "it knows").
+ *    W5a #1848), then what reaches it (`knowhow.agentReach`, W5c #1847):
+ *    each skill and rule with where it comes from and how it reaches.
  *  - May do — its role, its areas on the one scale (None / See / Change /
  *    Full, `AccessPanel`) and the exceptions holding its writes; a person's
  *    Synap AI with no role yet gets the role picker (`SynapAiConnect`).
@@ -59,6 +58,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../(admin)/components/resource-row";
+import { FilterChip, FilterRow } from "../../../(admin)/components/filter-chip";
 import { useSetKeyGrants } from "../../presence/use-sensitive-actions";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectPage } from "../content/markdown-model";
@@ -209,163 +209,306 @@ const KNOWHOW_HREF = navSection("knowhow").href;
 /** How many skills or rules the tab lists before the door to Know-how. */
 const KNOWS_SHOWN = 8;
 
-interface KnowRow {
+/** One row of `knowhow.agentReach` (W5c #1847), the fields this tab reads. */
+export interface ReachRowLike {
   id: string;
+  kind: "skill" | "rule";
   name: string;
+  from:
+    | { kind: "pod" }
+    | { kind: "space"; workspaceId: string }
+    | { kind: "person"; userId: string };
+  fromPersonality: { slug: string; name: string } | null;
+  reaches: "always" | "when-it-fits" | "no";
+  skipped?: "too-long" | "no-room";
+  demoted?: true;
+  notBecause?: "agent-type" | "no-ref";
+  draft?: true;
+  blockedBy?: "skill-off";
+  factSkillId?: string;
+  strength?: "guidance" | "must";
 }
 
 /**
- * Knows, phase 1: the instruction skills and the rules of this pod the
- * viewer can see, each a door to its page, capped, with one door to
- * Know-how. Two reads, each failing on its own; both empty is one EXPLAIN
- * with the door where they are written. The personality section is drawn
- * only once personalities land (phase 2): no empty shell.
+ * The marks one row draws (polish rule 1: the exception, not the default).
+ * A rule that always reaches says nothing about it; a skill says Always or
+ * When it fits (both are information). Words only where they differ:
+ * Doesn't reach (and why), Skipped, Draft, Must, Its skill is off.
+ */
+export function reachMarks(r: ReachRowLike): {
+  reach: "always" | "when-it-fits" | null;
+  exception:
+    "not-type" | "not-ref" | "skipped-long" | "skipped-room" | "draft" | null;
+  must: boolean;
+  skillOff: boolean;
+} {
+  const exception =
+    r.reaches === "no"
+      ? r.notBecause === "no-ref"
+        ? "not-ref"
+        : "not-type"
+      : r.skipped === "too-long"
+        ? "skipped-long"
+        : r.skipped === "no-room"
+          ? "skipped-room"
+          : r.draft
+            ? "draft"
+            : null;
+  const reach =
+    r.reaches === "no"
+      ? null
+      : r.demoted
+        ? "when-it-fits"
+        : r.kind === "rule" && r.reaches === "always"
+          ? null
+          : r.reaches;
+  return {
+    reach,
+    exception,
+    must: r.kind === "rule" && r.strength === "must",
+    skillOff: r.blockedBy === "skill-off",
+  };
+}
+
+/**
+ * Knows (founder, 10–11 Dec 2026): its personalities first (W5a #1848),
+ * then what reaches it, from the pod's one read (`knowhow.agentReach`, W5c
+ * #1847): each skill and rule with where it comes from, how it reaches, a
+ * rule's strength and the personality that loads it, each a door to its page.
+ * Read in one space at a time (the Space chip); outside any space only the
+ * pod's and its person's reach it. An agent that connects by itself is told
+ * once that no rule is pushed to it. A failed read says so; a part the pod
+ * could not read (`unavailable`) is said, never folded into "none".
  */
 export function AgentKnowsTab({
   agentUserId,
   mayChangePersonalities,
+  viewerId,
 }: {
   agentUserId: string;
   /** Only the agent's person changes them (`personalities.*ToAgent`). */
   mayChangePersonalities: boolean;
+  viewerId: string | null;
 }) {
   const t = objectViewsT();
-  const skills = trpc.skills.list.useQuery(
-    { kind: "instruction", allSpaces: true, status: "active", limit: 50 },
-    { staleTime: 60_000, retry: false }
+  const [space, setSpace] = useState<string | null>(null);
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
+  const reach = trpc.knowhow.agentReach.useQuery(
+    { agentUserId, ...(space ? { workspaceId: space } : {}) },
+    { staleTime: 30_000, retry: false }
   );
-  const rules = trpc.skills.listRules.useQuery(
-    { limit: 50 },
-    { staleTime: 60_000, retry: false }
-  );
-  // A prose rule is an instruction skill too: it is listed once, as a rule.
-  const skillList: ReadonlyArray<{
-    id: string;
-    name: string;
-    category?: string | null;
-  }> = skills.data?.skills ?? [];
-  const skillRows: KnowRow[] = skillList
-    .filter((s) => s.category !== "rule")
-    .map((s) => ({ id: s.id, name: s.name }));
-  const ruleList: ReadonlyArray<{ id: string; name: string }> =
-    rules.data?.rules ?? [];
-  const ruleRows: KnowRow[] = ruleList.map((r) => ({
-    id: r.id,
-    name: r.name,
-  }));
-  const bothEmpty =
-    skills.isSuccess &&
-    rules.isSuccess &&
-    skillRows.length === 0 &&
-    ruleRows.length === 0;
+  const spaceList: ReadonlyArray<{ id: string; name: string | null }> =
+    spaces.data ?? [];
+  const spaceName = (id: string) =>
+    spaceList.find((s) => s.id === id)?.name ?? t("agent.knows.aSpace");
+  const whereOf = (from: ReachRowLike["from"]): string =>
+    from.kind === "pod"
+      ? t("agent.knows.everywhere")
+      : from.kind === "space"
+        ? spaceName(from.workspaceId)
+        : from.userId === viewerId
+          ? t("agent.knows.onlyYou")
+          : t("agent.knows.onlyItsPerson");
   const personalities = (
     <AgentPersonalities
       agentUserId={agentUserId}
       mayChange={mayChangePersonalities}
     />
   );
-  if (bothEmpty)
-    return (
-      <div className="flex flex-col gap-6">
-        {personalities}
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-[12.5px] text-foreground/65">
-            {t("agent.knows.none")}
-          </p>
-          <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
-        </div>
-      </div>
-    );
+  if (reach.error?.data?.code === "NOT_FOUND") return personalities;
+  const data = reach.data;
+  const skills: ReachRowLike[] = data?.skills ?? [];
+  const rules: ReachRowLike[] = data?.rules ?? [];
   return (
     <div className="flex flex-col gap-6">
       {personalities}
-      <KnowList
-        title={t("agent.knows.skills")}
-        door={
-          <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.skillsDoor")} />
-        }
-        read={skills}
-        rows={skillRows}
-        failed={t("agent.knows.skillsFailed")}
-        Icon={BookOpen}
-      />
-      <KnowList
-        title={t("agent.knows.rules")}
-        door={
-          <TabDoor href={navHref("rules")} label={t("agent.knows.rulesDoor")} />
-        }
-        read={rules}
-        rows={ruleRows}
-        failed={t("agent.knows.rulesFailed")}
-        Icon={ListChecks}
-      />
+      {spaceList.length > 0 && (
+        <FilterRow
+          className=""
+          filters={
+            <FilterChip
+              label={t("agent.knows.space")}
+              allLabel={t("agent.knows.noSpace")}
+              options={spaceList.map((s) => ({
+                id: s.id,
+                label: s.name ?? t("agent.knows.aSpace"),
+              }))}
+              value={space}
+              onChange={setSpace}
+            />
+          }
+        />
+      )}
+      {reach.isLoading ? (
+        <ResourceRowSkeleton count={4} />
+      ) : reach.isError || !data ? (
+        <ResourceRowError
+          message={t("agent.knows.failed")}
+          onRetry={() => void reach.refetch()}
+        />
+      ) : (
+        <>
+          {data.agent.delivery === "connects" && (
+            <p className="text-[12.5px] text-foreground/70">
+              {t("agent.knows.connects")}
+            </p>
+          )}
+          {data.unavailable.length > 0 && (
+            <p className="text-[12.5px] text-status-stale">
+              {t("agent.knows.partial")}
+            </p>
+          )}
+          {skills.length === 0 && rules.length === 0 ? (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-[12.5px] text-foreground/65">
+                {t("agent.knows.none")}
+              </p>
+              <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
+            </div>
+          ) : (
+            <>
+              <ReachList
+                title={t("agent.knows.skills")}
+                door={
+                  <TabDoor
+                    href={KNOWHOW_HREF}
+                    label={t("agent.knows.skillsDoor")}
+                  />
+                }
+                rows={skills}
+                whereOf={whereOf}
+                Icon={BookOpen}
+              />
+              <ReachList
+                title={t("agent.knows.rules")}
+                door={
+                  <TabDoor
+                    href={navHref("rules")}
+                    label={t("agent.knows.rulesDoor")}
+                  />
+                }
+                rows={rules}
+                whereOf={whereOf}
+                Icon={ListChecks}
+              />
+            </>
+          )}
+          {data.hiddenPersonal > 0 && (
+            <p className="text-[12px] text-foreground/55">
+              {t("agent.knows.hidden", { n: data.hiddenPersonal })}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
-function KnowList({
+const QUIET_CHIP =
+  "inline-flex h-5 items-center rounded-md px-1.5 text-[11.5px] ring-1 ring-inset";
+
+function ReachList({
   title,
   door,
-  read,
   rows,
-  failed,
+  whereOf,
   Icon,
 }: {
   title: string;
   door: ReactNode;
-  read: { isLoading: boolean; isError: boolean; refetch: () => unknown };
-  rows: KnowRow[];
-  failed: string;
+  rows: ReachRowLike[];
+  whereOf: (from: ReachRowLike["from"]) => string;
   Icon: typeof BookOpen;
 }) {
   const t = objectViewsT();
   // An empty list beside a full one is omitted (its door stays on Know-how).
-  if (!read.isLoading && !read.isError && rows.length === 0) return null;
+  if (rows.length === 0) return null;
+  const exceptionWord = {
+    "not-type": t("agent.knows.notType"),
+    "not-ref": t("agent.knows.notRef"),
+    "skipped-long": t("agent.knows.skippedLong"),
+    "skipped-room": t("agent.knows.skippedRoom"),
+    draft: t("agent.knows.draft"),
+  } as const;
   return (
-    <TabSection
-      title={title}
-      count={read.isLoading || read.isError ? null : rows.length}
-      door={door}
-    >
-      {read.isLoading ? (
-        <ResourceRowSkeleton count={3} />
-      ) : read.isError ? (
-        <ResourceRowError
-          message={failed}
-          onRetry={() => void read.refetch()}
-        />
-      ) : (
-        <ul className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg ring-1 ring-inset ring-foreground/10">
-          {rows.slice(0, KNOWS_SHOWN).map((r) => {
-            const href = objectPage("skill", r.id);
-            const body = (
-              <span className="flex min-w-0 items-center gap-2.5 px-3 py-2.5 text-[12.5px] text-foreground">
-                <Icon
-                  aria-hidden
-                  className="h-3.5 w-3.5 shrink-0 text-foreground/45"
-                />
+    <TabSection title={title} count={rows.length} door={door}>
+      <ul className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg ring-1 ring-inset ring-foreground/10">
+        {rows.slice(0, KNOWS_SHOWN).map((r) => {
+          const m = reachMarks(r);
+          const href = objectPage("skill", r.id);
+          const factHref =
+            m.skillOff && r.factSkillId
+              ? objectPage("skill", r.factSkillId)
+              : null;
+          return (
+            <li
+              key={r.id}
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2.5 text-[12.5px]"
+            >
+              <Icon
+                aria-hidden
+                className="h-3.5 w-3.5 shrink-0 text-foreground/45"
+              />
+              {href ? (
+                <Link
+                  href={href}
+                  className={`min-w-0 flex-1 truncate hover:underline ${m.exception?.startsWith("not") ? "text-foreground/50" : "text-foreground"}`}
+                >
+                  {r.name}
+                </Link>
+              ) : (
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                <span className="shrink-0 text-[11.5px] text-foreground/50">
-                  {t("agent.knows.where")}
+              )}
+              {m.must && (
+                <span
+                  className={`${QUIET_CHIP} text-foreground/80 ring-foreground/20`}
+                >
+                  {t("agent.knows.must")}
                 </span>
-              </span>
-            );
-            return (
-              <li key={r.id}>
-                {href ? (
+              )}
+              {m.skillOff &&
+                (factHref ? (
                   <Link
-                    href={href}
-                    className="block hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    href={factHref}
+                    className={`${QUIET_CHIP} text-status-stale ring-status-stale/30 hover:underline`}
                   >
-                    {body}
+                    {t("agent.knows.skillOff")}
                   </Link>
                 ) : (
-                  body
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                  <span
+                    className={`${QUIET_CHIP} text-status-stale ring-status-stale/30`}
+                  >
+                    {t("agent.knows.skillOff")}
+                  </span>
+                ))}
+              {m.exception && (
+                <span className="text-[11.5px] text-status-stale">
+                  {exceptionWord[m.exception]}
+                </span>
+              )}
+              {r.fromPersonality && <PersonalityChip p={r.fromPersonality} />}
+              <span className="shrink-0 text-[11.5px] text-foreground/55">
+                {whereOf(r.from)}
+              </span>
+              {m.reach && (
+                <span className="shrink-0 text-[11.5px] text-foreground/55">
+                  {m.reach === "always"
+                    ? t("agent.knows.always")
+                    : t("agent.knows.whenFits")}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > KNOWS_SHOWN && (
+        <TabDoor
+          href={KNOWHOW_HREF}
+          label={t("agent.knows.showAll", { n: rows.length })}
+        />
       )}
     </TabSection>
   );

@@ -109,10 +109,7 @@ import {
   AgentRoleSummary,
   useAgentRoles,
 } from "../../../(admin)/agents/_lib/agent-role-chip";
-import {
-  agentRoleFace,
-  synapAiRoleFace,
-} from "../../../(admin)/agents/_lib/agent-role";
+import { agentRoleFace } from "../../../(admin)/agents/_lib/agent-role";
 import {
   en as agentsEn,
   fr as agentsFr,
@@ -1101,11 +1098,12 @@ export function AgentObject({
               : null;
           })()
         : null;
-  // Its role: the one its access equals (`roleOfAgent`); a Synap AI's is on
-  // its key.
-  const roleFace = synapAi
-    ? synapAiRoleFace(synapAi, roles)
-    : agentRoleFace(row, roles);
+  // Its role: the pod's answer (`grantRoles.holders`); a Synap AI with no
+  // grant on its key has none yet (it is not connected).
+  const roleFace =
+    synapAi && !synapAi.connected
+      ? ({ kind: "none" } as const)
+      : agentRoleFace(row.id, roles);
   const facts = agentFacts(
     view,
     ownerName,
@@ -1245,6 +1243,7 @@ export function AgentObject({
             mayChangePersonalities={
               !!viewerId && viewerId === row.createdByUserId
             }
+            viewerId={viewerId}
           />
         ),
       },

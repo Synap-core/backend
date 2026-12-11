@@ -3,35 +3,37 @@
 /**
  * An agent's role, as a chip that opens its home in Permissions › Roles
  * (polish rule 5: one home per object; everywhere else a read-only chip that
- * opens it). The role and its name are Permissions' (`roleName`, `roleHref`,
- * lane W3): "Standard" here is "Standard" there. Access that equals no role
- * reads "Custom" and opens the roles list. Nothing known draws nothing.
+ * opens it). The role and its words are Permissions' (`heldRoleLabel`,
+ * `roleHref`, lane W3): "Standard" here is "Standard" there, and an agent
+ * with only the same access says "Same access as Standard". Access that
+ * equals no role reads "Custom" and opens the roles list. Nothing known
+ * draws nothing.
  */
 
 import { LockKeyhole } from "lucide-react";
 import Link from "next/link";
-import type { GrantRole } from "@synap-core/types/grants";
 import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { roleHref, roleLine, roleName } from "../../../_lib/access/roles";
+import { heldRoleLabel, roleHref, roleLine } from "../../../_lib/access/roles";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { andList, areaWord } from "../../../_lib/access/access-view";
 import { useRolesData } from "../../permissions/_lib/use-roles";
 import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
-import type { AgentRoleFace } from "./agent-role";
+import type { AgentRoleFace, AgentRolesRead } from "./agent-role";
 import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
 
 /**
- * Every role an agent can hold, as Permissions lists them (`useRolesData`:
- * built-in first, Standard leading, then the pod's own). `null` while the
- * pod's roles are read, or when that read failed: a role is never claimed
- * from half the list.
+ * The pod's roles and who holds each, as Permissions reads them
+ * (`useRolesData`: `grantRoles.list` + `grantRoles.holders`). `null` while
+ * either is read, or when one failed: a role is never claimed from half an
+ * answer.
  */
-export function useAgentRoles(): readonly GrantRole[] | null {
-  const { roles, stored } = useRolesData({ people: false });
-  return stored.data ? roles : null;
+export function useAgentRoles(): AgentRolesRead | null {
+  const { roles, stored, held } = useRolesData({ people: false });
+  if (!stored.data || !held.data) return null;
+  return { roles, holders: held.data.roles, scope: held.data.scope };
 }
 
 export function AgentRoleChip({ face }: { face: AgentRoleFace }) {
@@ -39,7 +41,9 @@ export function AgentRoleChip({ face }: { face: AgentRoleFace }) {
   const tr = useT(ROLES_CATALOGS);
   if (face.kind === "none") return null;
   const word =
-    face.kind === "role" ? roleName(tr, face.role) : tr("role.origin.custom");
+    face.kind === "role"
+      ? heldRoleLabel(tr, face.held, face.role)
+      : tr("role.origin.custom");
   const href =
     face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles");
   return (
@@ -65,7 +69,9 @@ export function AgentRoleSummary({ face }: { face: AgentRoleFace }) {
   const ta = useT(ACCESS_CATALOGS);
   if (face.kind === "none") return null;
   const name =
-    face.kind === "role" ? roleName(tr, face.role) : tr("role.origin.custom");
+    face.kind === "role"
+      ? heldRoleLabel(tr, face.held, face.role)
+      : tr("role.origin.custom");
   const line =
     face.kind === "role"
       ? roleLine(tr, face.role, {

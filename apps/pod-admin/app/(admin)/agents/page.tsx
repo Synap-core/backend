@@ -14,8 +14,8 @@
  *    start it (`wake.how`: a computer's runner puts it On a computer);
  *  - `synapAi.status` — the viewer's own Synap AI, lifted out of the groups
  *    so it never shows twice;
- *  - `grantRoles.list` (Permissions' `useRolesData`) — the roles a row's
- *    chip names: the one its access equals (`roleOfAgent`, lane W3).
+ *  - `grantRoles.list` + `grantRoles.holders` (Permissions' `useRolesData`)
+ *    — the role a row's chip names: the pod's answer (`roleOfAgent`).
  *
  * One control row (page grammar §9): search, Works for, Status, and the one
  * primary, Add agent. A row opens the agent's page (`agentHref`). Waiting
@@ -29,7 +29,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import type { AgentRunsOn } from "@synap-core/types/agents";
-import type { GrantRole } from "@synap-core/types/grants";
 import {
   resolveAgentRunsOnLabel,
   resolveObjectNounPlural,
@@ -74,7 +73,7 @@ import {
 import { AgentListRow, type AgentOwnerFace } from "./_lib/agent-list-row";
 import type { PersonalityLike } from "../../_lib/object/views/agent-tabs";
 import { AgentRoleChip, useAgentRoles } from "./_lib/agent-role-chip";
-import { agentRoleFace, synapAiRoleFace } from "./_lib/agent-role";
+import { agentRoleFace, type AgentRolesRead } from "./_lib/agent-role";
 import { AddAgentButton } from "./_lib/add-agent";
 import { en, fr } from "./_lib/copy";
 
@@ -257,7 +256,7 @@ function AgentsInner() {
               personality={personalityOf(v.row.agentRole)}
               sub={v.row.hostComputer?.name ?? null}
               owner={ownerFace(v)}
-              role={<AgentRoleChip face={agentRoleFace(v.row, roles)} />}
+              role={<AgentRoleChip face={agentRoleFace(v.row.id, roles)} />}
               mark={mark}
               markHref={v.needsReview ? agentReviewHref(v.row) : null}
               synapAi={!!v.row.isPersonalAgent}
@@ -410,7 +409,7 @@ function YourAi({
   };
   ownerName: string | null;
   viewerId: string | null;
-  roles: readonly GrantRole[] | null;
+  roles: AgentRolesRead | null;
   personality: PersonalityLike | null;
   onOpen: (id: string) => void;
 }) {
@@ -439,7 +438,11 @@ function YourAi({
                   }
                 : null
             }
-            role={<AgentRoleChip face={synapAiRoleFace(s, roles)} />}
+            role={
+              s.connected ? (
+                <AgentRoleChip face={agentRoleFace(s.agentUserId, roles)} />
+              ) : null
+            }
             mark={yourAiMark(s)}
             synapAi
             yourAi

@@ -98,7 +98,6 @@ import { SynapAiAccess } from "../../../_lib/access/synap-ai-access";
 import { KeySections } from "../../keys/_lib/key-sections";
 import {
   AI_READ_PROPOSE_ROLE_ID,
-  GRANT_PRESETS,
   EVERY_KIND_ROW_LABEL,
   GRANT_SUBJECT_CATALOG,
   grantActionLabel,
@@ -185,16 +184,32 @@ describe("Agents: the person's Synap AI comes first, as Synap AI", () => {
     expect(page.indexOf("Your AI")).toBeLessThan(page.indexOf("Build worker"));
   });
 
-  it("its row reads its KEY's access (the one grant a turn reads under)", () => {
+  it("its row's role is the pod's answer for its own key, never its limits read here", () => {
     answer();
-    renderToStaticMarkup(<AgentsPage />);
-    expect(holdersRead()).toContainEqual({ kind: "key", id: KEY });
+    h.answers.set("grantRoles.list", []);
+    h.answers.set("grantRoles.holders", {
+      canManage: true,
+      scope: "pod",
+      roles: [
+        {
+          roleId: AI_READ_PROPOSE_ROLE_ID,
+          stored: false,
+          match: "value",
+          holders: [{ kind: "agent", id: h.id, name: null }],
+        },
+      ],
+    });
+    const page = text(renderToStaticMarkup(<AgentsPage />));
+    expect(page).toContain("Same access as Standard");
+    // No per-row access read any more: one roles read answers every row.
+    expect(holdersRead()).toEqual([]);
   });
 });
 
 describe("/agents/[id] for Synap AI: what it may do is its key's grant", () => {
   it("is titled Synap AI, and reads its key, never the agent's limits", () => {
     answer();
+    h.tab = "may";
     const page = text(renderToStaticMarkup(<AgentPage />));
     expect(page).toContain("Synap AI");
     expect(page).not.toContain(ADDRESS);
@@ -211,6 +226,7 @@ describe("/agents/[id] for Synap AI: what it may do is its key's grant", () => {
 
   it("any other agent keeps its own access section (agent holder)", () => {
     answer();
+    h.tab = "may";
     h.id = OTHER;
     try {
       renderToStaticMarkup(<AgentPage />);
@@ -494,63 +510,163 @@ describe("/agents/[id]: the four tabs", () => {
     expect(html).toContain('href="/intelligence"');
   });
 
-  it("Knows lists this pod's skills and rules, each a door, with the doors to Know-how", () => {
+  // Phase 2 (W5c #1847): what reaches THIS agent, from the pod's one read.
+  const reach = (over: Record<string, unknown> = {}) => ({
+    agent: {
+      id: h.id,
+      name: null,
+      personUserId: ME,
+      delivery: "turn",
+      agentType: null,
+    },
+    workspaceId: null,
+    personality: null,
+    skills: [
+      {
+        id: "s-1",
+        kind: "skill",
+        name: "Deploy runbook",
+        slug: "deploy",
+        from: { kind: "pod" },
+        fromPersonality: { slug: "developer", name: "Developer" },
+        reaches: "when-it-fits",
+      },
+      {
+        id: "s-3",
+        kind: "skill",
+        name: "Brand checklist",
+        slug: "brand",
+        from: { kind: "person", userId: ME },
+        fromPersonality: null,
+        reaches: "no",
+        notBecause: "agent-type",
+      },
+    ],
+    rules: [
+      {
+        id: "r-1",
+        kind: "rule",
+        name: "Never delete a client file",
+        slug: "never-delete",
+        from: { kind: "pod" },
+        fromPersonality: null,
+        reaches: "always",
+        strength: "must",
+      },
+      {
+        id: "r-2",
+        kind: "rule",
+        name: "Chase an unpaid invoice",
+        slug: "chase",
+        from: { kind: "pod" },
+        fromPersonality: null,
+        reaches: "always",
+        blockedBy: "skill-off",
+        factSkillId: "s-9",
+      },
+    ],
+    hiddenPersonal: 0,
+    unavailable: [],
+    ...over,
+  });
+
+  it("Knows lists what reaches it: where from, how, a rule's strength, each a door", () => {
     answer();
     h.tab = "knows";
-    h.answers.set("skills.list", {
-      skills: [
-        { id: "s-1", name: "Deploy runbook", category: null },
-        { id: "s-2", name: "Cite numbers", category: "rule" },
-      ],
-    });
-    h.answers.set("skills.listRules", {
-      rules: [{ id: "s-2", name: "Cite numbers" }],
-    });
+    h.answers.set("knowhow.agentReach", reach());
     const html = renderToStaticMarkup(<AgentPage />);
     const page = text(html);
     expect(page).toContain("Deploy runbook");
-    // A rule is listed once, under Rules, never as a skill too.
-    expect(page.match(/Cite numbers/g)?.length).toBe(1);
+    expect(page).toContain("When it fits");
+    expect(page).toContain("Everywhere");
+    expect(html).toContain('href="/knowhow/personalities/developer"');
+    // The exception is marked, the default is not: Must, never Guidance;
+    // a rule that always reaches says nothing about it.
+    expect(page).toContain("Must");
+    expect(page).not.toContain("Guidance");
+    expect(page).not.toContain("Always");
+    expect(page).toContain("Not for this kind of agent");
+    expect(page).toContain("Only you");
+    expect(page).toContain("Its skill is off");
     expect(html).toContain('href="/knowhow"');
     expect(html).toContain('href="/rules"');
-    // Phase 1 says where they are, never that this agent knows them.
-    expect(page).toContain("In this pod");
+  });
+
+  it("an agent that connects by itself is told once that no rule is pushed", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set(
+      "knowhow.agentReach",
+      reach({
+        agent: {
+          id: h.id,
+          name: null,
+          personUserId: ME,
+          delivery: "connects",
+          agentType: null,
+        },
+      })
+    );
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page.match(/no rule is pushed to it/g)?.length).toBe(1);
+  });
+
+  it("a part the pod could not read is said, never folded into none", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set(
+      "knowhow.agentReach",
+      reach({ skills: [], rules: [], unavailable: ["space-brief"] })
+    );
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).toContain("something may be missing");
   });
 });
 
-// The role chip (lead decision, 11 Dec 2026): Permissions' rule and words
-// (`roleOfAgent`, `roleName`, `roleHref`, lane W3), never a second scale.
-describe("Agents: each row's role is Permissions' role, as a door", () => {
-  const STANDARD = GRANT_PRESETS.find((p) => p.id === AI_READ_PROPOSE_ROLE_ID)!;
-  const withRoles = (caps: string[] | undefined) => {
+// The role chip (lead decisions, 11 Dec 2026): ONE derivation, the pod's
+// `grantRoles.holders`, through Permissions' helpers (lane W3); never a match
+// made here.
+describe("Agents: each row's role is the pod's answer, as a door", () => {
+  const holders = (
+    roles: Array<{ roleId: string; match: "lineage" | "value"; ids: string[] }>,
+    scope: "pod" | "mine" = "pod"
+  ) => {
     answer();
     h.answers.set("grantRoles.list", []);
-    const rows = h.answers.get("agentUsers.list") as Array<
-      Record<string, unknown>
-    >;
-    rows[1] = {
-      ...rows[1],
-      agentMetadata: caps === undefined ? null : { capabilities: caps },
-    };
+    h.answers.set("grantRoles.holders", {
+      canManage: scope === "pod",
+      scope,
+      roles: roles.map((r) => ({
+        roleId: r.roleId,
+        stored: false,
+        match: r.match,
+        holders: r.ids.map((id) => ({ kind: "agent", id, name: null })),
+      })),
+    });
     return renderToStaticMarkup(<AgentsPage />);
   };
 
-  it("limits equal to the AI preset read Standard, opening its role page", () => {
-    const html = withRoles([...STANDARD.grant.permissions]);
-    expect(text(html)).toContain("Standard");
+  it("the same access as the AI preset says so, opening Standard's page", () => {
+    const html = holders([
+      { roleId: AI_READ_PROPOSE_ROLE_ID, match: "value", ids: [OTHER] },
+    ]);
+    expect(text(html)).toContain("Same access as Standard");
     expect(html).toContain(
       `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
     );
   });
 
-  it("an ordinary agent with no limits has full access, never unset", () => {
-    const html = withRoles(undefined);
-    expect(text(html)).toContain("Full access");
+  it("an agent the pod says holds Full access reads it (empty limits are never unset)", () => {
+    const html = holders([
+      { roleId: "full-access", match: "value", ids: [OTHER] },
+    ]);
+    expect(text(html)).toContain("Same access as Full access");
     expect(html).toContain('href="/permissions/roles/full-access"');
   });
 
-  it("limits equal to no role read Custom; roles not read yet say nothing", () => {
-    expect(text(withRoles(["entity.note.read"]))).toContain("Custom");
+  it("in no role: Custom; for a member's read, nothing; roles not read: nothing", () => {
+    expect(text(holders([]))).toContain("Custom");
+    expect(text(holders([], "mine"))).not.toContain("Custom");
     answer();
     const page = text(renderToStaticMarkup(<AgentsPage />));
     expect(page).not.toMatch(/\bCustom\b|\bStandard\b/);
@@ -620,7 +736,7 @@ describe("personalities: the agent's default and what it can also be", () => {
     });
     h.tab = "knows";
     const page = text(renderToStaticMarkup(<AgentPage />));
-    expect(page).toContain("Crm worker (no longer found)");
+    expect(page).toContain("CRM worker (no longer found)");
     expect(page).not.toContain("None");
   });
 
