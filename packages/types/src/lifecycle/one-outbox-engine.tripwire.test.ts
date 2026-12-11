@@ -4,7 +4,8 @@
  * The claim, settle, backoff and due-list of an outbox existed twice (the
  * transition outbox and the inbound delivery outbox), each with its own copy
  * of a backoff formula that had already overflowed once (finding 5226a61b).
- * They are one engine now (`../engine.ts`); this keeps them one:
+ * They are one engine now (`packages/database/src/services/outbox/engine.ts`);
+ * this keeps them one:
  *
  *  1. No source file but the engine writes a lease or a backoff: the lease
  *     write (`claimedUntil: sql\`now() + make_interval…`) and the backoff
@@ -24,8 +25,10 @@
  * cheapest. In `@synap/database` (2.1 s a file) it split the shard in two.
  *
  * Does NOT cover: a lease written through raw SQL text with another column
- * name (`locked_until`), or a backoff written without `power(2` (a lookup
- * table, `2 ^ n`). It catches the copy-paste of today's two shapes, which is
+ * name (`locked_until`); a lease written through a typed sql tag
+ * (`claimedUntil: sql<Date>` then the template: LEASE_WRITE_RE wants `sql`
+ * directly followed by the backtick); or a backoff written without
+ * `power(2` (a lookup table, `2 ^ n`). It catches the copy-paste of today's two shapes, which is
  * how the second copy was born.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";

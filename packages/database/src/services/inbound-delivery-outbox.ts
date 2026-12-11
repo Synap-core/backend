@@ -27,20 +27,11 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
-  OUTBOX_LEASE_SECONDS,
-  OUTBOX_MAX_BACKOFF_SECONDS,
-  OUTBOX_SWEEP_GRACE_SECONDS,
   settleOutboxRow,
 } from "./outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
-/** How long one dispatcher holds a row before another may take it. */
-export const INBOUND_DELIVERY_LEASE_SECONDS = OUTBOX_LEASE_SECONDS;
-/** Retry backoff ceiling (2^attempts seconds, capped). */
-export const INBOUND_DELIVERY_MAX_BACKOFF_SECONDS = OUTBOX_MAX_BACKOFF_SECONDS;
-/** The sweeper leaves fresh rows to the inline dispatch the door runs. */
-export const INBOUND_DELIVERY_SWEEP_GRACE_SECONDS = OUTBOX_SWEEP_GRACE_SECONDS;
 /**
  * A row still undelivered after this many attempts is left for a person
  * (with ~1 h backoffs, about half a day of retries); its `last_error` says why.
@@ -51,7 +42,8 @@ export const INBOUND_DELIVERY_RETENTION_DAYS = 14;
 
 /**
  * This outbox as a store of the one engine (services/outbox/engine.ts): the
- * sweeper stops after `INBOUND_DELIVERY_MAX_ATTEMPTS`, oldest first.
+ * sweeper stops after `INBOUND_DELIVERY_MAX_ATTEMPTS`, oldest first; the
+ * lease, backoff ceiling and sweep grace are the engine's defaults.
  */
 export const INBOUND_DELIVERY_OUTBOX = defineOutboxStore({
   name: "inbound_deliveries",

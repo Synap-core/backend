@@ -123,9 +123,7 @@ function leaseLapsed<T extends PgTable>(store: OutboxStore<T>): SQL {
  * the row comes back every lease instead of every hour (finding 5226a61b:
  * 400 such rows starved the sweep for 10 days). Cap the exponent too.
  */
-export function outboxBackoffSql<T extends PgTable>(
-  store: OutboxStore<T>
-): SQL {
+function outboxBackoffSql<T extends PgTable>(store: OutboxStore<T>): SQL {
   return sql`now() + make_interval(secs => least(power(2, least(${col(store, store.attempts)}, ${sql.raw(String(BACKOFF_EXPONENT_CAP))})), ${store.maxBackoffSeconds})::int)`;
 }
 

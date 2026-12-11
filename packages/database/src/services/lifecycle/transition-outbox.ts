@@ -25,26 +25,17 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
-  OUTBOX_LEASE_SECONDS,
-  OUTBOX_MAX_BACKOFF_SECONDS,
-  OUTBOX_SWEEP_GRACE_SECONDS,
   settleOutboxRow,
 } from "../outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** How long one dispatcher holds a row before another may take it. */
-export const TRANSITION_OUTBOX_LEASE_SECONDS = OUTBOX_LEASE_SECONDS;
-/** Retry backoff ceiling (2^attempts seconds, capped). */
-export const TRANSITION_OUTBOX_MAX_BACKOFF_SECONDS = OUTBOX_MAX_BACKOFF_SECONDS;
-/** The sweeper leaves fresh rows to the inline dispatch that follows the move. */
-export const TRANSITION_OUTBOX_SWEEP_GRACE_SECONDS = OUTBOX_SWEEP_GRACE_SECONDS;
-
 /**
  * This outbox as a store of the one engine (services/outbox/engine.ts). No
  * attempt ceiling (a row is retried hourly forever: holds live here, it is
- * never dropped) and least-tried first.
+ * never dropped) and least-tried first; the lease, backoff ceiling and sweep
+ * grace are the engine's defaults.
  */
 export const TRANSITION_OUTBOX = defineOutboxStore({
   name: "lifecycle_transition_outbox",
