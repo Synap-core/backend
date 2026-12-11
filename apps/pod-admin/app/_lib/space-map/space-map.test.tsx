@@ -151,7 +151,6 @@ describe("SpaceMap — what the page draws", () => {
         workspaceId={SPACE}
         name="Builder"
         layer="data"
-        door={<a href="synap://open/workspace/x">Open in app</a>}
       />
     );
 

@@ -103,18 +103,14 @@ export function ProviderPage({ providerId }: { providerId: string }) {
     return FRAME.failure({
       kind: "ai_provider",
       id: providerId,
-      failure:
-        loadFailure(list.error, NOUN, { inApp: false }) ??
-        notFound(NOUN, { inApp: false }),
-      openIn: false,
+      failure: loadFailure(list.error, NOUN) ?? notFound(NOUN),
     });
   const p = list.data.find((r) => r.providerId === providerId);
   if (!p)
     return FRAME.failure({
       kind: "ai_provider",
       id: providerId,
-      failure: notFound(NOUN, { inApp: false }),
-      openIn: false,
+      failure: notFound(NOUN),
     });
 
   const view = providerRowView(p, probe ? !probe.ok : null);

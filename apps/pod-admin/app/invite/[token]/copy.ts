@@ -10,7 +10,7 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  "done.open": "Open in Synap",
+  "done.open": "Open in the Synap mobile app",
   "done.home": "Manage your account on the web",
   "done.signIn": "Sign in on the web",
   "done.apps": "Your company’s apps",
@@ -19,12 +19,12 @@ export const en = {
   "done.phoneGet": "Get the Synap mobile app",
   "done.phoneHint": "On your phone too: decide requests wherever you are.",
   "done.signInAs":
-    "{app, select, yes {In the Synap app, sign in} other {Sign in}} to {where} as {email}{way, select, passkey { with your passkey.} password { with your company’s Synap password.} synap_cloud { with Synap Cloud.} other {.}}",
+    "Sign in to {where} as {email}{way, select, passkey { with your passkey.} password { with your company’s Synap password.} synap_cloud { with Synap Cloud.} other {.}}",
   "done.yourSynap": "your company’s Synap",
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "done.open": "Ouvrir dans Synap",
+  "done.open": "Ouvrir dans l’application mobile Synap",
   "done.home": "Gérer votre compte sur le web",
   "done.signIn": "Se connecter sur le web",
   "done.apps": "Les applications de votre entreprise",
@@ -35,7 +35,7 @@ export const fr: Catalog<typeof en> = {
   "done.phoneHint":
     "Aussi sur votre téléphone : décidez des demandes où que vous soyez.",
   "done.signInAs":
-    "{app, select, yes {Dans l’application Synap, connectez-vous} other {Connectez-vous}} sur {where} avec l’adresse {email}{way, select, passkey { et votre clé d’accès.} password { et le mot de passe du Synap de votre entreprise.} synap_cloud { via Synap Cloud.} other {.}}",
+    "Connectez-vous sur {where} avec l’adresse {email}{way, select, passkey { et votre clé d’accès.} password { et le mot de passe du Synap de votre entreprise.} synap_cloud { via Synap Cloud.} other {.}}",
   "done.yourSynap": "le Synap de votre entreprise",
 };
 

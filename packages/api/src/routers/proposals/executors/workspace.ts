@@ -902,8 +902,9 @@ export function registerWorkspaceExecutors(): void {
           });
         }
 
-        // The workspace's Home (the one Home store) and its `primarySurface`
-        // mirror, the same write as the direct door (`workspace-start-page.ts`).
+        // The workspace's Home (the one Home store; a website or an app is a
+        // link document), the same write as the direct door
+        // (`workspace-start-page.ts`). No `primarySurface` mirror is written.
         const { applyWorkspaceStartPage } =
           await import("../../../services/workspace-start-page.js");
         await applyWorkspaceStartPage({

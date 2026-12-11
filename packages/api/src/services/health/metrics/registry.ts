@@ -15,6 +15,7 @@ import type {
   MetricDefinition,
   MetricMark,
   MetricReading,
+  MetricTrendPoint,
 } from "./types.js";
 import { WORK_METRICS } from "./work/index.js";
 
@@ -101,25 +102,85 @@ const RANK: Record<HealthStatus, number> = {
 
 const isJudged = (m: MetricMark): m is HealthStatus => m !== "neutral";
 
+/** The words of a section where nothing is measured. */
+export const NOTHING_MEASURED_REASON = "Nothing is measured here yet.";
+
+/**
+ * PURE: the ONE rule for a section's mark, over what each reading says (its
+ * value and its mark): the worst JUDGED mark (neutral never counts). No
+ * reading at all, or no reading with a value, is `attention`, never ok: an
+ * unmeasured metric is `neutral` (`work/stuck.ts`), so a section where
+ * nothing is measured would otherwise read "All good". `sectionMark` (the
+ * section now) and `sectionTrend` (the section each day) both judge by it.
+ */
+export function judgeSection(
+  readings: ReadonlyArray<Pick<MetricReading, "value" | "mark">>
+): { status: HealthStatus; measured: number } {
+  let status: HealthStatus = "ok";
+  let measured = 0;
+  for (const r of readings) {
+    if (r.value !== null) measured += 1;
+    if (isJudged(r.mark) && RANK[r.mark] > RANK[status]) status = r.mark;
+  }
+  if (measured === 0 && status === "ok") status = "attention";
+  return { status, measured };
+}
+
 /**
  * PURE: a section's mark is the worst JUDGED mark of its readings (neutral
  * never counts); its reason names the readings that set it. No reading at
- * all is `attention` ("nothing measured yet"), never ok.
+ * all, or none with a value, is `attention` ("nothing measured yet"), never
+ * ok (`judgeSection`).
  */
 export function sectionMark(readings: readonly MetricReading[]): {
   status: HealthStatus;
   reason: string;
 } {
-  if (readings.length === 0) {
-    return { status: "attention", reason: "Nothing is measured here yet." };
-  }
-  let status: HealthStatus = "ok";
-  for (const r of readings) {
-    if (isJudged(r.mark) && RANK[r.mark] > RANK[status]) status = r.mark;
-  }
+  const { status, measured } = judgeSection(readings);
   if (status === "ok") {
     return { status, reason: "Every measured number is within its range." };
   }
   const worst = readings.filter((r) => r.mark === status);
+  // Nothing measured and nothing judged worse: no reading set the mark.
+  if (measured === 0 && worst.length === 0) {
+    return { status, reason: NOTHING_MEASURED_REASON };
+  }
   return { status, reason: worst.map((r) => r.reason).join(" ") };
+}
+
+/**
+ * PURE: the section's mark on each of the last `days` UTC days ending on
+ * `now`'s day, oldest first, judged by the same rule as the section now
+ * (`judgeSection`) over that day's readings (each metric's trend point of
+ * the day). A day with no reading of any metric is null: not measured, never
+ * a mark.
+ */
+export function sectionTrend(
+  trends: ReadonlyArray<readonly MetricTrendPoint[]>,
+  now: Date,
+  days: number
+): Array<{ day: string; mark: HealthStatus | null }> {
+  const byDay = new Map<string, MetricTrendPoint[]>();
+  for (const points of trends) {
+    for (const p of points) {
+      const list = byDay.get(p.day) ?? [];
+      list.push(p);
+      byDay.set(p.day, list);
+    }
+  }
+  const out: Array<{ day: string; mark: HealthStatus | null }> = [];
+  const today = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate()
+  );
+  for (let i = days - 1; i >= 0; i--) {
+    const day = new Date(today - i * 86_400_000).toISOString().slice(0, 10);
+    const points = byDay.get(day);
+    out.push({
+      day,
+      mark: points && points.length > 0 ? judgeSection(points).status : null,
+    });
+  }
+  return out;
 }

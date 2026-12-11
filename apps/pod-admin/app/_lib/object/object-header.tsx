@@ -83,7 +83,7 @@ export interface ObjectHeaderProps {
   status?: { kind: StatusKind; label: string; icon?: LucideIcon } | null;
   /** The one thing to do here. */
   primaryAction?: ReactNode;
-  /** Everything else, quieter (an "Open in app ↗" exit, a pause). */
+  /** Everything else, quieter (a pause, a second door). */
   secondaryActions?: ReactNode;
   /**
    * The ⋯ menu, last on the row: configuration doors (the renderer choice),

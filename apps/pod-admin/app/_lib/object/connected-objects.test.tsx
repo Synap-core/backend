@@ -267,7 +267,7 @@ describe("ConnectedObjects", () => {
     expect(draw()).toContain('aria-busy="true"');
   });
 
-  it("with nothing connected, invites: the suggested nouns and the app door", () => {
+  it("with nothing connected, invites with the suggested nouns, and no door to another app", () => {
     const html = draw("task", [
       {
         slug: "project",
@@ -277,7 +277,8 @@ describe("ConnectedObjects", () => {
     ]);
     expect(html).toContain("Nothing is connected yet.");
     expect(html).toContain("Project");
-    expect(html).toContain("Open in app");
+    expect(html).not.toContain("Open in app");
+    expect(html).not.toContain("synap://");
   });
 
   it("with nothing connected and nothing to suggest, is omitted", () => {

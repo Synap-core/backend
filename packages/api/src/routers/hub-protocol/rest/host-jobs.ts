@@ -72,6 +72,7 @@ import {
   leaseHostJobWaiting,
   loadLeasedHostJob,
   noteHostRunner,
+  noteHostRunnerRefused,
   reportHostJob,
   runnerKeySeat,
   type HostLeaseRefusal,
@@ -102,9 +103,15 @@ function observedFrom(b: {
 }
 
 /**
- * The computer behind this request, or the refusal. Scope first (no read),
- * then the principal: the acting agent must be a computer, and the request's
- * person must be the computer's own person.
+ * The computer behind this request, or the refusal. Scope first (decided
+ * before any read), then the principal: the acting agent must be a computer,
+ * and the request's person must be the computer's own person.
+ *
+ * A scope refusal is never silent: the computer of the request's own person
+ * that sent it gets `hostRunner.refused = {at, apiKeyId}`
+ * (`noteHostRunnerRefused`, throttled like `seenAt`), so its installs read
+ * "refused, with key …" (`KEY_REFUSED`) instead of "quiet". That note never
+ * changes the answer: a failed write is logged and the call is still 403.
  */
 export async function resolveHostRunner(c: {
   get: (k: "scopes" | "agentUserId" | "userId" | "apiKeyId") => unknown;
@@ -114,6 +121,7 @@ export async function resolveHostRunner(c: {
 > {
   const scopes = (c.get("scopes") as string[] | undefined) ?? [];
   if (!hasScope(scopes, HOST_RUNNER_SCOPE)) {
+    await noteRefusedKey(c);
     return {
       ok: false,
       status: 403,
@@ -162,6 +170,27 @@ export async function resolveHostRunner(c: {
       seat: apiKeyId ? await runnerKeySeat(apiKeyId, machine.id) : null,
     },
   };
+}
+
+/** The scope refusal, noted on the calling computer; never fails the call. */
+async function noteRefusedKey(c: {
+  get: (k: "agentUserId" | "userId" | "apiKeyId") => unknown;
+}): Promise<void> {
+  const agentUserId = c.get("agentUserId") as string | undefined;
+  const userId = c.get("userId") as string | undefined;
+  if (!agentUserId || !userId) return;
+  try {
+    await noteHostRunnerRefused({
+      machineUserId: agentUserId,
+      ownerUserId: userId,
+      apiKeyId: (c.get("apiKeyId") as string | undefined) ?? null,
+    });
+  } catch (err) {
+    logger.warn(
+      { err, agentUserId },
+      "host-jobs: could not note a key refused for host.runner (the call is still refused)"
+    );
+  }
 }
 
 const REFUSAL_HTTP = { NOT_FOUND: 404, LEASE_LOST: 409 } as const;

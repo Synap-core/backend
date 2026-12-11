@@ -36,7 +36,6 @@ export const en = {
   "noBroker.why":
     "Connecting {service} needs one: the Synap control plane, or your own broker key (a Nango key, for example).",
   "noBroker.who": "A pod admin sets it up.",
-  "noBroker.door": "Set it up in the app",
   "notOffered.mark": "Not offered",
   "notOffered.line": "This pod’s connection broker doesn’t offer {service}.",
   "notOffered.why":
@@ -84,7 +83,6 @@ export const fr: Catalog<typeof en> = {
   "noBroker.why":
     "Connecter {service} en demande un : le control plane Synap, ou votre propre clé d’intermédiaire (une clé Nango, par exemple).",
   "noBroker.who": "Un admin du pod le configure.",
-  "noBroker.door": "Le configurer dans l’app",
   "notOffered.mark": "Non proposé",
   "notOffered.line":
     "L’intermédiaire de connexion de ce pod ne propose pas {service}.",

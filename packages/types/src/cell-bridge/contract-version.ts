@@ -143,12 +143,22 @@
  *      imports such a layer from its kit; a pod on 25 would not embed it,
  *      so it holds the bundle. From 26 the shape also holds how a frame
  *      embeds its layers.
- *  27  the block actions the host knows are part of the shape
+ *  27  an engine trigger's own words: `engine.map`'s `EngineMapTrigger`
+ *      carries `label` (the automation's trigger step label, which a catalog
+ *      authors), and `engineMapWhenWords` says it first, so a domain's event
+ *      words live in its catalog. The op tables are unchanged: the recorded
+ *      shape is 26's.
+ *  28  the pod's health by section: `pod.health` (`section`; with none, the
+ *      index of sections; with one, its mark, reason, measured count, 14-day
+ *      mark strip and metrics, the same read as `synap_diagnose
+ *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
+ *      pod-wide read.
+ *  29  the block actions the host knows are part of the shape
  *      (`@synap-core/types/actions`): `set-project-icon` (`projects.update`)
  *      and `set-space-icon` (`workspaces.setIdentityIcon`) join
  *      `answer-ask`, each sent as `act { action, subjectId, input: { icon },
  *      fingerprint }` by the icon picker cell (founder, 10 Dec 2026). A
- *      bundle built for 27 sends them; a pod on 26 would deny them, so it
+ *      bundle built for 29 sends them; a pod on 28 would deny them, so it
  *      holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 27;
+export const CELL_BRIDGE_CONTRACT_VERSION = 29;

@@ -10,9 +10,9 @@
  *           action that gives it one (Real data, Apply to a kind, Used by).
  *   failed  COULDN'T DRAW (explain + Try again): a read failed. The pod's
  *           error, never "nothing here".
- *   app     DRAWN BY THE APP ONLY (reassure): the Synap app draws it, pod
- *           admin cannot. Nothing is wrong; the door to the app, or the
- *           step that gives it a look pod admin can draw.
+ *   app     NOT DRAWN HERE (reassure): pod admin cannot draw it yet.
+ *           Nothing is wrong; the step that gives it a look pod admin can
+ *           draw, when there is one.
  *
  * What a frame says once it runs (a cell that stops) is the frame's own
  * state (`module-frame`, `draw-failure`), not this one; except a frame that
@@ -46,7 +46,7 @@ export function PreviewState({
   action?: { label: string; onPress: () => void } | null;
   /** failed: Try again. */
   onRetry?: () => void;
-  /** app: the door out to the app ("Open in app"). */
+  /** A door the host draws beside the action (a frame's own door). */
   door?: ReactNode;
 }) {
   if (kind === "failed") {

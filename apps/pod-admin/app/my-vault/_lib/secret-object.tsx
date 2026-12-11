@@ -21,7 +21,6 @@ import { useMemo, useState } from "react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { SecretGrantView } from "@synap-core/types/vault";
 import { trpc } from "../../../lib/trpc";
-import { ExitLink } from "../../../lib/exit-link";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -123,7 +122,7 @@ export function SecretObject({
   if (bundle.error || !data) {
     // Not yours, not there, or signed out: retrying cannot change the answer.
     const code = bundle.error?.data?.code;
-    const fail = loadFailure(bundle.error, "Secret", { inApp: false });
+    const fail = loadFailure(bundle.error, "Secret");
     if (
       fail &&
       (code === "NOT_FOUND" || code === "FORBIDDEN" || code === "UNAUTHORIZED")
@@ -132,11 +131,10 @@ export function SecretObject({
         kind: "secret",
         id,
         failure: fail,
-        openIn: false,
       });
     }
     // A read that FAILED, not an empty secret: say so, keep the retry.
-    const failed = couldNotLoad("Secret", { inApp: false });
+    const failed = couldNotLoad("Secret");
     return frame.object({
       header: {
         kind: "secret",
@@ -241,12 +239,6 @@ export function SecretObject({
           summary: status.sentence,
           status: { kind: status.kind, label: status.label },
           breadcrumb: frame.breadcrumb?.(data.name),
-          secondaryActions: (
-            <ExitLink
-              exit={openIn({ kind: "settings", section: "vault" })}
-              label={t("settings.link")}
-            />
-          ),
         },
         facts: [
           { label: t("fact.lastUsed"), value: lastUsed },

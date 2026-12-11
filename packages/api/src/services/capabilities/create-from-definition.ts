@@ -2279,7 +2279,14 @@ async function assertProviderConnected(
   rawDef: CapabilityDefinitionWithPlaybooks,
   userId: string
 ): Promise<void> {
-  const tools = rawDef.tools ?? [];
+  // A tool that declares its WAYS to connect (`methods[]`, design 26e884d9)
+  // installs before any way is connected: install, then connect, is its order
+  // (a GitHub App is installed on GitHub THROUGH the connect, from the
+  // installed capability's page). A call made before then is refused by the
+  // dispatcher's way pick (424 no_connection, `connectWith` naming the ways
+  // that would serve it), so nothing 401s silently. Founder dogfood of B1,
+  // 10 Dec 2026: this check refused the github install with a 412.
+  const tools = (rawDef.tools ?? []).filter((t) => t.methods === undefined);
   const methodRefs = tools.map((t) =>
     toolAuthMethods(t).map((m) => m.credentialRef)
   );

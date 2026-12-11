@@ -11,11 +11,11 @@
  * there when it is an instruction) and `tool` (an integration: the page of
  * the capability it belongs to, or its own), and `cell` (one cell, keyed by
  * its type KEY, not a uuid: a module cell or a page runs there, anything else
- * is handed to the app), and `project` (its Home: what the one resolution
+ * is named on a card), and `project` (its Home: what the one resolution
  * draws for it, else the invitation to start one; lane G2, decision
- * 544dfb81). Authoring stays in the app. Bounce kinds match the Hono
+ * 544dfb81). Authoring is not on this page. Bounce kinds match the Hono
  * `/open/:type/:id` ALLOWED set minus host types: we never render them here,
- * we point at `synap://open/{type}/{id}`.
+ * the card names the object (`bounce-view.tsx`).
  *
  * HOST_TYPES ∪ BOUNCE_TYPES MUST equal TYPED_OPEN_KINDS, and HOST_TYPES MUST
  * equal WEB_HOSTED_OPEN_KINDS, in apps/api/src/open-dispatch.ts (enforced by
@@ -49,7 +49,7 @@ export const HOST_TYPES = [
 ] as const;
 export type HostType = (typeof HOST_TYPES)[number];
 
-/** Known `synap://` bounce kinds that are not hosted on this page. */
+/** Known bounce kinds that are not hosted on this page. */
 export const BOUNCE_TYPES = ["proposal", "workspace", "settings"] as const;
 export type BounceType = (typeof BOUNCE_TYPES)[number];
 
@@ -118,7 +118,7 @@ export function parseOpenPrintParam(value: unknown): boolean {
 /**
  * The kinds whose page can open on an attached surface here: the anchor
  * kinds the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list)
- * that this page hosts. A served kind it bounces (a space) opens in the app.
+ * that this page hosts. A served kind it bounces (a space) is not one of them.
  */
 export type SurfaceAnchorHostType = Extract<OpenableAnchorKind, HostType>;
 export const SURFACE_ANCHOR_HOST_TYPES: readonly SurfaceAnchorHostType[] =
@@ -225,6 +225,5 @@ export function labelForOpenType(type: string): string {
 
 /* `openInAppHref` lived here until 2026-09-06. It was a SECOND synap:// minter
    — the exact thing `lib/open-in.ts` was created to be the one door for — and
-   it emitted a bare deep link with no download fallback. Its last caller moved
-   to `openIn({ kind: "objectInApp", ... })`; the tripwire no longer needs to
-   allowlist this file. */
+   it emitted a bare deep link with no download fallback. Nothing replaced it:
+   no pod admin screen points at the desktop app (founder, 9 Dec 2026). */

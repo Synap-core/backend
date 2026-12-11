@@ -22,8 +22,6 @@ import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { openIn } from "../../../../lib/open-in";
-import { ExitLink } from "../../../../lib/exit-link";
 import {
   PageFallback,
   PageHeader,
@@ -95,18 +93,6 @@ function ProjectPageInner() {
     );
   }
 
-  const door = (
-    <ExitLink
-      // `objectInApp`: a project is hosted now, so `object` would be this
-      // very page (`/open/project/<id>` sends a pod admin back here).
-      exit={openIn({
-        kind: "objectInApp",
-        objectKind: "project",
-        id: project.id,
-      })}
-      label={t("project.openInApp")}
-    />
-  );
   return (
     <PageShell width="wide">
       <PageHeader
@@ -125,12 +111,9 @@ function ProjectPageInner() {
         title={project.name}
         description={project.description ?? undefined}
         actions={
-          <>
-            {homeIsSet && (
-              <ChangeHomeButton scope={homeScope} control={homeControl} />
-            )}
-            {door}
-          </>
+          homeIsSet ? (
+            <ChangeHomeButton scope={homeScope} control={homeControl} />
+          ) : undefined
         }
       />
       <div className="flex flex-col gap-6">
@@ -150,7 +133,6 @@ function ProjectPageInner() {
             workspaceId={project.workspaceId ?? null}
             name={project.name}
             layer={layer}
-            door={door}
           />
         </section>
       </div>

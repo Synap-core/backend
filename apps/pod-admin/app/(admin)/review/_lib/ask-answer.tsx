@@ -81,14 +81,7 @@ import { humanizeBytes, readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { openIn, type Exit } from "../../../../lib/open-in";
-import {
-  ExitFallback,
-  ExitLink,
-  externalProps,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../../lib/exit-link";
+import { ExitLink, externalProps } from "../../../../lib/exit-link";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { toneMarkClass, toneTextClass } from "../../../_lib/tone";
 import { chipColor } from "../../../apps/_lib/app-view";
@@ -136,7 +129,6 @@ import {
 } from "./provide-connect";
 import { AskContext } from "./ask-context";
 import {
-  OpenInAppLink,
   RADIO_CARD,
   SECTION_LABEL,
   type ControlsProps,
@@ -391,15 +383,7 @@ export function AskAnswer({
     kind: "object",
     objectKind: "session",
     id: seen.sessionId,
-    view: "room",
   });
-  // A chip whose object only opens in the desktop app: the install hatch,
-  // once, under the chips — not once per chip.
-  const lookedAtDesktop = view.lookedAt
-    .map((item) =>
-      openIn({ kind: "object", objectKind: item.kind, id: item.id })
-    )
-    .find((exit) => exit.isDesktopLink);
 
   // One word for the way out: "Not now…" wherever the reason sheet opens,
   // "Refuse…" only for a secret. On an answer's row it is quiet, and the
@@ -466,9 +450,6 @@ export function AskAnswer({
               <LookedAtChip key={`${item.kind}:${item.id}`} item={item} />
             ))}
           </div>
-          {lookedAtDesktop && (
-            <ExitFallback exit={lookedAtDesktop} showWeb={false} />
-          )}
         </Section>
       )}
     </>
@@ -721,9 +702,7 @@ export function AskAnswer({
             depth={
               <StoryDepth>
                 {lookedAtBlock}
-                {secretSheet && (
-                  <SecretFacts sheet={secretSheet} sessionId={seen.sessionId} />
-                )}
+                {secretSheet && <SecretFacts sheet={secretSheet} />}
                 {conversationDoor}
               </StoryDepth>
             }
@@ -873,26 +852,17 @@ function AskerMark({
   );
 }
 
-/** A mark that opens its door, plain text where nothing opens it here. */
+/** A mark that opens its door. */
 function ExitMark({ exit, children }: { exit: Exit; children: ReactNode }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  const cls = "inline-flex min-w-0 items-center gap-1 text-foreground/80";
-  return href ? (
-    <>
-      <a
-        href={href}
-        {...externalProps(href)}
-        onClick={open.onOpen}
-        className={`${cls} rounded-sm underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-      >
-        {children}
-      </a>
-      {open.offer}
-    </>
-  ) : (
-    <span className={cls}>{children}</span>
+  const href = exit.href;
+  return (
+    <a
+      href={href}
+      {...externalProps(href)}
+      className="inline-flex min-w-0 items-center gap-1 rounded-sm text-foreground/80 underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {children}
+    </a>
   );
 }
 
@@ -905,36 +875,23 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** One thing the agent read, as a door — plain text where nothing opens it. */
+/** One thing the agent read, as a door to its page. */
 function LookedAtChip({ item }: { item: LookedAtItem }) {
-  const placed = usePlacedExit(
-    openIn({ kind: "object", objectKind: item.kind, id: item.id })
-  );
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
+  const href = openIn({
+    kind: "object",
+    objectKind: item.kind,
+    id: item.id,
+  }).href;
   const Icon = kindIcon(item.kind);
-  const body = (
-    <>
+  return (
+    <a
+      href={href}
+      {...externalProps(href)}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.04] px-2 py-1 text-[12.5px] text-foreground/85 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
       <Icon className="h-3 w-3 shrink-0" aria-hidden />
       <span className="truncate">{item.label}</span>
-    </>
-  );
-  const cls =
-    "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.04] px-2 py-1 text-[12.5px] text-foreground/85 ring-1 ring-inset ring-foreground/10";
-  return href ? (
-    <>
-      <a
-        href={href}
-        {...externalProps(href)}
-        onClick={open.onOpen}
-        className={`${cls} transition-colors hover:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-      >
-        {body}
-      </a>
-      {open.offer}
-    </>
-  ) : (
-    <span className={cls}>{body}</span>
+    </a>
   );
 }
 
@@ -1766,9 +1723,7 @@ function ConnectionProvide({
           if (!link) {
             tab?.close();
             dispatch({ type: "start_failed" });
-            onFailure(
-              `Couldn't open the ${service} sign-in. Try again, or connect it in the app.`
-            );
+            onFailure(`Couldn't open the ${service} sign-in. Try again.`);
             return;
           }
           if (tab && !tab.closed) tab.location.href = link;
@@ -1907,7 +1862,6 @@ function ConnectionProvide({
 
 /** Upload into the space the pod named; its refusal, plainly. */
 function FileProvide({
-  slot,
   sheet,
   busy,
   pending,
@@ -1926,7 +1880,6 @@ function FileProvide({
         <Alert color="warning" variant="flat" title={rt("ask.fileNowhere")}>
           {landing.message}
         </Alert>
-        <OpenInAppLink sessionId={slot.sessionId} />
       </div>
     );
   }

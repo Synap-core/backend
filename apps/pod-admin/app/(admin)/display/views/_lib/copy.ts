@@ -14,7 +14,7 @@ export const en = {
   "filter.drawn": "Drawn here",
   "filter.drawn.all": "Drawn or not",
   "filter.drawn.yes": "Drawn here",
-  "filter.drawn.no": "Opens in the app",
+  "filter.drawn.no": "Not drawn here",
   "list.title": "Views and boards",
   "list.failed":
     "Couldn't read the views. The pod did not answer. Your views are not gone, and nothing was changed.",
@@ -22,20 +22,20 @@ export const en = {
     "No views yet. Views are made in your apps: a board, a table, a bento. Each one shows here, to rename or delete.",
   "list.emptyFiltered": "No views match these filters.",
   "notice.undrawn":
-    "{n, plural, one {# view opens} other {# views open}} in the app: this console does not draw its layout yet ({layouts}).",
+    "{n, plural, one {# view is} other {# views are}} not drawn here: this console does not draw its layout yet ({layouts}).",
   "notice.more": "{n} more",
   "notice.statusFailed":
     "Couldn't check which layouts this console draws, so no view is marked.",
   "notice.retry": "Try again",
   "attention.title":
-    "{n, plural, one {# view opens} other {# views open}} only in the app",
+    "{n, plural, one {# view is} other {# views are}} not drawn here",
   "attention.unchecked": "Couldn't check which views this console draws",
   "attention.uncheckedMark": "Not checked",
   "row.untitled": "Untitled view",
   "row.podWide": "Pod-wide",
   "row.changed": "changed {when}",
   "mark.drawn": "Drawn here",
-  "mark.app": "Opens in the app",
+  "mark.app": "Not drawn here",
   "action.open": "Open",
   "action.more": "More for {name}",
   "action.rename": "Rename",
@@ -62,7 +62,7 @@ export const fr: Catalog<typeof en> = {
   "filter.drawn": "Affichée ici",
   "filter.drawn.all": "Affichée ou non",
   "filter.drawn.yes": "Affichée ici",
-  "filter.drawn.no": "S’ouvre dans l’app",
+  "filter.drawn.no": "Non affichée ici",
   "list.title": "Vues et tableaux",
   "list.failed":
     "Impossible de lire les vues. Le pod n’a pas répondu. Vos vues ne sont pas perdues, et rien n’a été modifié.",
@@ -70,13 +70,13 @@ export const fr: Catalog<typeof en> = {
     "Aucune vue pour l’instant. Les vues se créent dans vos apps : un tableau, une table, un bento. Chacune s’affiche ici, pour la renommer ou la supprimer.",
   "list.emptyFiltered": "Aucune vue ne correspond à ces filtres.",
   "notice.undrawn":
-    "{n, plural, one {# vue s’ouvre} other {# vues s’ouvrent}} dans l’app : cette console n’affiche pas encore leur mise en page ({layouts}).",
+    "{n, plural, one {# vue n’est pas affichée} other {# vues ne sont pas affichées}} ici : cette console n’affiche pas encore leur mise en page ({layouts}).",
   "notice.more": "{n} de plus",
   "notice.statusFailed":
     "Impossible de vérifier quelles mises en page cette console affiche : aucune vue n’est marquée.",
   "notice.retry": "Réessayer",
   "attention.title":
-    "{n, plural, one {# vue ne s’ouvre} other {# vues ne s’ouvrent}} que dans l’app",
+    "{n, plural, one {# vue n’est pas affichée} other {# vues ne sont pas affichées}} ici",
   "attention.unchecked":
     "Impossible de vérifier quelles vues cette console affiche",
   "attention.uncheckedMark": "Non vérifié",
@@ -84,7 +84,7 @@ export const fr: Catalog<typeof en> = {
   "row.podWide": "Tout le pod",
   "row.changed": "modifiée {when}",
   "mark.drawn": "Affichée ici",
-  "mark.app": "S’ouvre dans l’app",
+  "mark.app": "Non affichée ici",
   "action.open": "Ouvrir",
   "action.more": "Plus pour {name}",
   "action.rename": "Renommer",

@@ -140,6 +140,10 @@ export const en = {
     "Let {computer} install, update and remove the tools {who, select, you {you approve} named {{owner} approves} other {its owner approves}} for it.",
   "installs.keyMissing":
     "The switch is on, but {computer}’s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect {computer}.",
+  "installs.keyRefused":
+    "{computer}’s worker was refused at {at} with key …{hint}: that key does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:",
+  "installs.keyRefusedNoHint":
+    "{computer}’s worker was refused at {at} with a key that does not have the permission to install. Repair gives the computer’s keys the permission; if it is refused again, reconnect it with this command:",
   "whose.title": "Whose computer it is",
   "keys.title": "Keys on this computer",
   "keys.count": "{n, plural, one {# key} other {# keys}}",
@@ -309,6 +313,10 @@ export const fr: Catalog<typeof en> = {
     "Laissez {computer} installer, mettre à jour et retirer les outils {who, select, you {que vous approuvez} named {que {owner} approuve} other {que son propriétaire approuve}} pour lui.",
   "installs.keyMissing":
     "L’interrupteur est activé, mais la clé de {computer} n’a pas encore la permission d’installer : ses installations attendent. Réparer lui redonne la permission ; si elles attendent encore, reconnectez {computer}.",
+  "installs.keyRefused":
+    "Le service de {computer} a été refusé le {at} avec la clé …{hint} : cette clé n’a pas la permission d’installer. Réparer donne la permission aux clés de l’ordinateur ; s’il est encore refusé, reconnectez-le avec cette commande :",
+  "installs.keyRefusedNoHint":
+    "Le service de {computer} a été refusé le {at} avec une clé qui n’a pas la permission d’installer. Réparer donne la permission aux clés de l’ordinateur ; s’il est encore refusé, reconnectez-le avec cette commande :",
   "whose.title": "À qui est cet ordinateur",
   "keys.title": "Clés sur cet ordinateur",
   "keys.count": "{n, plural, one {# clé} other {# clés}}",

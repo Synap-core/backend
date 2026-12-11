@@ -98,7 +98,9 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => {
     ...actual,
     checkPermissionOrPropose: async (opts: Record<string, unknown>) => {
       h.gate.push(opts);
-      return opts.agentUserId
+      // As the real gate: an agent's ask, and any ask the pod files
+      // (forcePropose), is a proposal; only the person's own applies.
+      return opts.agentUserId || opts.forcePropose
         ? {
             granted: false,
             proposalId: randomUUID(),
@@ -490,6 +492,9 @@ describe("installing with a location makes it ready, under the install's approva
     // (b) one ask, the pod's, for the engine on the devbox with that folder.
     expect(h.gate.length).toBe(before + 2);
     const engineAsk = h.gate.at(-1)!;
+    // Not as the Mac's agent: its action allow-list may lack
+    // installation.request and refuses the ask before it is filed.
+    expect(engineAsk.agentUserId).toBeUndefined();
     expect(engineAsk).toMatchObject({
       machineAuthor: "system:installation-location",
       forcePropose: true,
