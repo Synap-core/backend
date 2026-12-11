@@ -154,6 +154,7 @@ import {
 import { useBeside } from "../../beside/beside-host";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
+import { ImportRunSection } from "../import-run/import-run-section";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -572,6 +573,8 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             read: work.read,
           })}
         />
+        {/* An import run's items (any other session: nothing). */}
+        <ImportRunSection sessionId={id} />
 
         {report.isLoading ? (
           <DocumentContentSection title="Report" content={null} />

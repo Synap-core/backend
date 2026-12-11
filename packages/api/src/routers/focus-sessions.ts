@@ -92,6 +92,10 @@ import type { FollowOutcome } from "../services/focus-sessions/follow-playbook.j
 import type { StageSubjectStatusOutcome } from "../services/focus-sessions/stage-subject-status.js";
 import { delegateExpectedOutput } from "../services/focus-sessions/delegate-output.js";
 import {
+  IMPORT_RUN_ITEM_STATUSES,
+  IMPORT_RUN_PAGE_MAX,
+} from "../services/focus-sessions/import-run-model.js";
+import {
   blockExpectedOutput,
   type BlockExpectedOutputResult,
 } from "../services/focus-sessions/block-output.js";
@@ -3982,4 +3986,45 @@ export const focusSessionsRouter = router({
         roster: rosterReadFor(ctx),
       })
     ),
+
+  /**
+   * THE read of an import run's ITEMS (pod admin's session page, "Items"):
+   * counts that reconcile what the source held with what was staged,
+   * proposed, created, left unchanged, skipped and failed; each status's rows
+   * (the overview: a few of each; `status`: a page of one); what needs a
+   * home, a re-import's changes and the folder handling, when the run's
+   * proposals carry them. `{ status: "not_import" }` for any other session.
+   * All derivation lives in `readImportRun` / `deriveImportRun`; a failed
+   * read throws.
+   */
+  importRun: protectedProcedure
+    .input(
+      z.object({
+        sessionId: z.string().uuid(),
+        status: z.enum(IMPORT_RUN_ITEM_STATUSES).optional(),
+        limit: z.number().int().min(1).max(IMPORT_RUN_PAGE_MAX).optional(),
+        cursor: z.number().int().min(0).nullish(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const { readImportRun } =
+        await import("../services/focus-sessions/import-run.js");
+      const result = await readImportRun({
+        sessionId: input.sessionId,
+        userId: requireUserId(ctx.userId),
+        roster: rosterReadFor(ctx),
+        page: {
+          ...(input.status ? { status: input.status } : {}),
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          ...(input.cursor != null ? { cursor: input.cursor } : {}),
+        },
+      });
+      if (!result) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.sessionId} not found`,
+        });
+      }
+      return result;
+    }),
 });
