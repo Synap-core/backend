@@ -232,7 +232,7 @@ export function requestLineViews(
 ): RequestLineView[] {
   const groups = new Map<string, RequestLine[]>();
   for (const l of lines) {
-    const key = l.area ? `${l.area}:${l.level}` : l.permission;
+    const key = l.permission;
     groups.set(key, [...(groups.get(key) ?? []), l]);
   }
   return [...groups].map(([key, at]) => {

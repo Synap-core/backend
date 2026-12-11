@@ -127,7 +127,7 @@ export function sourceLabel(t: AccessT, source: AccessSource): string {
  */
 export function cappedByLabel(t: AccessT, source: AccessSource): string {
   return t("access.panel.cappedBy", {
-    name: source.kind === "computer" ? source.name : sourceLabel(t, source),
+    name: sourceLabel(t, source),
   });
 }
 
@@ -246,7 +246,7 @@ export function panelView(
     // The holder's own key is where every row comes from (the default, so
     // never a chip: polish rules 1 and 3); only another source is named.
     source:
-      a.source && !a.clippedBy && a.source.kind !== "key"
+      a.source && !a.clippedBy
         ? { label: sourceLabel(t, a.source), href: sourceHref(a.source) }
         : null,
     clipped: a.clippedBy

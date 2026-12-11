@@ -843,8 +843,8 @@ export const NAV_GROUPS = [
         id: "permissions",
         label: "Permissions",
         icon: "LockKeyhole",
-        href: "/permissions",
-        landing: "permissions",
+        href: "/access",
+        landing: "whoCan",
         pages: ["permRoles", "approvals"],
         // Rules and access' own page (and, before it, Approvals').
         legacy: [{ source: "/governance" }],

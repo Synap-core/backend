@@ -41,6 +41,6 @@ function everyAreaButSecrets(level: AreaLevel): string[] {
  */
 export function memberRolePermissions(role: string): string[] {
   if (role === "owner" || role === "admin") return ["*"];
-  if (role === "editor") return everyAreaButSecrets("change");
+  if (role === "editor") return everyAreaButSecrets("see");
   return everyAreaButSecrets("see");
 }

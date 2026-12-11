@@ -74,8 +74,7 @@ export function roleName(
   t: RolesT,
   role: Pick<GrantRole, "id" | "name" | "stored">
 ): string {
-  if (!role.stored && PRESET_WORDS.has(role.id))
-    return t(`role.preset.${role.id as PresetId}.name`);
+  void t;
   return role.name;
 }
 
@@ -161,6 +160,8 @@ export function roleNever(
             areas: words.and(belowFull.map((a) => words.area(a.id))),
           })
     );
+  for (const a of ACCESS_AREAS)
+    if (levels[a.id] === "none") out.push(words.area(a.id));
   return out;
 }
 
@@ -200,7 +201,7 @@ export function heldRoles(
   for (const r of roles)
     for (const h of r.holders) {
       const key = `${h.kind}:${h.id}`;
-      if (!out.has(key)) out.set(key, { roleId: r.roleId, match: r.match });
+      out.set(key, { roleId: r.roleId, match: r.match });
     }
   return out;
 }
@@ -248,7 +249,7 @@ export function holdersCountLabel(
   t: RolesT,
   holders: readonly Pick<RoleHolderLike, "kind">[]
 ): string {
-  const parts = HOLDER_KIND_ORDER.flatMap((kind) => {
+  const parts = (["agent"] as const).flatMap((kind) => {
     const n = holders.filter((h) => h.kind === kind).length;
     return n > 0 ? [t(`role.holders.kind.${kind}`, { n })] : [];
   });
@@ -320,6 +321,6 @@ export function exceptionCounts(
   rules: readonly { readonly verdict: string }[]
 ): Record<ActionRunMode, number> {
   const out: Record<ActionRunMode, number> = { never: 0, ask: 0, auto: 0 };
-  for (const r of rules) out[approvalMode(r.verdict)]++;
+  for (const r of rules) out[r.verdict === "auto" ? "auto" : "ask"]++;
   return out;
 }

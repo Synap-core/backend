@@ -252,7 +252,7 @@ export const vocabularySentencesEn = {
   // `resolveAndList`: names joined by "and" ("A, B and C").
   // `resolveActionRunModeLabel`: how one action runs, on every exception
   // (founder, 10–11 Dec 2026: Asks first · Goes ahead · Never).
-  "vocabulary.actionRunMode.auto": "Goes ahead",
+  "vocabulary.actionRunMode.auto": "Runs on its own",
   "vocabulary.actionRunMode.ask": "Asks first",
   "vocabulary.actionRunMode.never": "Never",
   // `resolveMemberRoleLabel`: a person's role in a space, one word everywhere.

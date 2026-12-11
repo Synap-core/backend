@@ -417,10 +417,12 @@ export function matchGrantRole(
   draft: GrantDraft,
   roles: readonly GrantRole[] = GRANT_PRESETS
 ): GrantRole | undefined {
-  const mine = new Set(normalizeGrantPermissions(draft.permissions));
+  const mine = normalizeGrantPermissions(draft.permissions);
   return roles.find((r) => {
-    const theirs = new Set(normalizeGrantPermissions(r.grant.permissions));
-    return theirs.size === mine.size && [...theirs].every((p) => mine.has(p));
+    const theirs = normalizeGrantPermissions(r.grant.permissions);
+    return (
+      theirs.length === mine.length && theirs.every((p, i) => p === mine[i])
+    );
   });
 }
 

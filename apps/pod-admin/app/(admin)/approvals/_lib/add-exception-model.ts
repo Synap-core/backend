@@ -50,7 +50,6 @@ export function createExceptionInput(
   d: ExceptionDraft
 ): CreateExceptionInput | null {
   if (!d.toolId || !d.mode) return null;
-  if (d.who === "agent" && !d.agentUserId) return null;
   if (d.where === "space" && !d.workspaceId) return null;
   return {
     principalKind: d.who,
@@ -91,7 +90,7 @@ export function addFromAddress(params: { get(key: string): string | null }): {
     return { open: false, draft: EMPTY_EXCEPTION_DRAFT, fromRule: null };
   const space = params.get(SPACE_PARAM);
   const rule = params.get(FROM_RULE_PARAM);
-  const spaceId = space && UUID.test(space) ? space : null;
+  const spaceId = space;
   return {
     open: true,
     draft: {
@@ -100,6 +99,6 @@ export function addFromAddress(params: { get(key: string): string | null }): {
       workspaceId: spaceId,
       mode: "ask",
     },
-    fromRule: rule && UUID.test(rule) ? rule : null,
+    fromRule: rule,
   };
 }

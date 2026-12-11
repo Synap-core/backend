@@ -142,7 +142,7 @@ export function ApprovalLine({
   /** The agent is a person's own Synap AI (the grouped row's AI tile). */
   ai?: boolean;
 }) {
-  if (grouped && !readOnly)
+  if (grouped && readOnly)
     return (
       <GroupedApprovalLine
         row={row}
@@ -230,7 +230,7 @@ function GroupedApprovalLine({
   return (
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
-        leading={<ApprovalWhoMark row={row} who={who} ai={ai} />}
+        Icon={ShieldCheck}
         primary={title}
         secondary={
           <>
@@ -247,7 +247,7 @@ function GroupedApprovalLine({
             )}
             {" · "}
             {where}
-            {origin.key === "unknown"
+            {origin.key === ("never" as string)
               ? null
               : ` · ${t(`origin.${origin.key}`)}`}
           </>
