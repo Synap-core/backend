@@ -40,7 +40,9 @@ export const CELL_BRIDGE_READ_OPS = {
     "statuses",
     "statusCategories",
   ],
-  "entities.get": ["id"],
+  // `ids` (frame contract 30): several records in ONE read, answered per id
+  // (`CellBridgeBatchAnswer`): a whiteboard of 69 cards asked 69 reads.
+  "entities.get": ["id", "ids"],
   "views.list": ["type", "profileSlug", "limit", "offset"],
   "profiles.list": ["creatableOnly"],
   "lifecycle.board": [
@@ -116,7 +118,8 @@ export const CELL_BRIDGE_READ_OPS = {
   // (the same data `relations.getConnections` returns, without channels/sessions).
   // Params: id (entity uuid), direction (source|target|both), type (relation type filter),
   // limit, offset. The host stamps its workspace lens.
-  "graph.of": ["id", "direction", "type", "limit", "offset"],
+  // `ids` (frame contract 30): several entities' neighbours in one read.
+  "graph.of": ["id", "ids", "direction", "type", "limit", "offset"],
   // What a space RUNS, for a page that draws its machinery (the live
   // machinery page, decision d2389fad): its automations with their run
   // counts (`automations.list`, answered through `automationsListAnswer`:
@@ -127,7 +130,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // `playbooksListAnswer`), and the surfaces one object carries
   // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
   "automations.list": ["status", "limit", "offset"],
-  "automations.runs": ["automationId", "limit"],
+  // `automationIds` (frame contract 30): several automations' last runs in
+  // one read; a space map asked one read per failing automation.
+  "automations.runs": ["automationId", "automationIds", "limit"],
   // `params: true` (frame contract 22): each playbook also carries its
   // declared params (what a run asks), for a bar's quick-run form.
   "playbooks.list": ["status", "limit", "cursor", "params"],
@@ -591,12 +596,22 @@ export interface AutomationFrameRow {
   workspaceId: string | null;
 }
 
-/** The `automations.list` answer: the space's automations, lean. */
+/**
+ * The `automations.list` answer: the space's automations, lean. Inside a
+ * space, the automations it USES (`reactionUsedIn`, `../automations`) and
+ * `hiddenPodLevel`: how many pod-level automations it read and does not use
+ * (the pod view lists them). Absent = no space, or a pod older than it.
+ */
 export function automationsListAnswer(answer: unknown): {
   automations: AutomationFrameRow[];
+  hiddenPodLevel?: number;
 } {
   const rows = listOf(answer, "automations", "The space's automations");
+  const hidden = recordOf(answer).hiddenPodLevel;
   return {
+    ...(typeof hidden === "number" && Number.isFinite(hidden)
+      ? { hiddenPodLevel: hidden }
+      : {}),
     automations: rows.map(recordOf).map((a) => {
       const nodes = recordOf(a.flowDefinition).nodes;
       return {
@@ -2174,6 +2189,9 @@ export type CellBridgeParamValue = string | number | boolean;
 export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "profileSlugs",
   "playbookIds",
+  // Frame contract 30: records, their neighbours, automations' runs.
+  "ids",
+  "automationIds",
   // A narrowing list, not a batch (frame contract 22): the catalogs a find
   // searches, the collections and kinds a record search reads.
   "catalogs",

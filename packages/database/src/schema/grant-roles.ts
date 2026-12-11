@@ -1,5 +1,6 @@
 /**
- * Grant roles — a person's reusable, named permission lists (2026-10-06).
+ * Grant roles — the pod's reusable, named permission lists (2026-10-06;
+ * pod-wide since 0505, founder decision 11 Dec 2026).
  *
  * A role is `{ name, description, grant }`: the same shape as the built-in
  * presets in `@synap-core/types/grants` (`GrantRole`), so a selector shows
@@ -18,6 +19,15 @@
  *   uses              — where a key made from it is used (`KEY_USES` ids of
  *                       `@synap-core/types/grants`, 0363); NULL = it sets no
  *                       door, so the role is a template of permissions only.
+ *   scope             — `pod`: every person on the pod sees and uses it, pod
+ *                       admins create, edit and archive it (`user_id` NULL).
+ *                       `person`: the pre-0505 shape, seen only by `user_id`;
+ *                       nothing creates one any more (0505 moved every role
+ *                       to `pod`), the state stays readable.
+ *   created_by        — who made it (0505 backfilled the old owner).
+ *
+ * Active pod role names are distinct (case and outer spaces ignored,
+ * `grant_roles_pod_name_uniq`).
  *
  * ONE write door: `GrantRoleRepository`.
  */
@@ -33,12 +43,20 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
+/** Who sees a role: everyone on the pod, or only its owner (0505). */
+export const GRANT_ROLE_SCOPES = ["pod", "person"] as const;
+export type GrantRoleScope = (typeof GRANT_ROLE_SCOPES)[number];
+
 export const grantRoles = pgTable(
   "grant_roles",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** The person who owns the role. */
-    userId: text("user_id").notNull(),
+    /** The owner of a `person` role; NULL for a `pod` role (0505). */
+    userId: text("user_id"),
+    /** `pod` (everyone sees, pod admins edit) or `person` (0505). */
+    scope: text("scope").$type<GrantRoleScope>().notNull().default("pod"),
+    /** Who made it (0505). */
+    createdBy: text("created_by"),
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
     permissions: text("permissions")

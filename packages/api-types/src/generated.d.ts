@@ -7893,6 +7893,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "automations.runs": readonly [
 		"automationId",
+		"automationIds",
 		"limit"
 	];
 	readonly "capabilities.get": readonly [
@@ -7928,7 +7929,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"statusCategories"
 	];
 	readonly "entities.get": readonly [
-		"id"
+		"id",
+		"ids"
 	];
 	readonly "entities.list": readonly [
 		"profileSlug",
@@ -7956,6 +7958,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "graph.of": readonly [
 		"id",
+		"ids",
 		"direction",
 		"type",
 		"limit",
@@ -26649,6 +26652,57 @@ export interface OpenAccessRequestRow {
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
 }
+/**
+ * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
+ * role, the agents, computers, apps and people's keys whose LIVE grant came
+ * from it. The Roles page shows them; each holder opens through
+ * `access.forHolder({ kind, id })`.
+ *
+ * Two ways a grant is tied to a role, and the response says which:
+ *  - `lineage` (a stored role): the grant's `role_id`, stamped when the key
+ *    was minted from the role (`grantRoleLineage`). A role is a template, so
+ *    a holder keeps the copy it got: editing the role changes no holder.
+ *  - `value` (a built-in preset, `GRANT_PRESETS`): presets record no lineage,
+ *    so a grant with no `role_id` is matched by its PERMISSIONS, the same
+ *    rule the selector uses (`matchGrantRole`). Narrowing (spaces, projects,
+ *    objects) is not compared: "Standard, only in Sales" still reads as
+ *    Standard. The UI labels these as "same access as", not "made from".
+ *
+ * Only live grants on live keys count (not revoked, not expired, key on).
+ * A pod admin sees every holder of the pod; anyone else sees the holders
+ * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
+ * another person's keys here. A failed read throws; an empty list is "no
+ * holder".
+ */
+/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
+export type RoleHolderKind = "agent" | "app" | "computer" | "key";
+export interface RoleHolder {
+	readonly kind: RoleHolderKind;
+	/** agent / computer: the user id; app: its public id; key: the key id. */
+	readonly id: string;
+	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
+	readonly name: string | null;
+	/** The person whose access bounds it. */
+	readonly onBehalfOf: string;
+	/** The live keys through which it holds the role. */
+	readonly keyIds: readonly string[];
+}
+export interface RoleHolders {
+	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
+	readonly roleId: string;
+	readonly stored: boolean;
+	/** `lineage` = minted from the role; `value` = same permissions as the preset. */
+	readonly match: "lineage" | "value";
+	readonly holders: readonly RoleHolder[];
+}
+export interface GrantRoleHoldersResult {
+	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
+	readonly canManage: boolean;
+	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
+	readonly scope: "mine" | "pod";
+	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
+	readonly roles: readonly RoleHolders[];
+}
 export interface MadeAppRow {
 	id: string;
 	title: string;
@@ -26756,6 +26810,25 @@ export interface InboundWebhookSource {
 	inboundUrl: string | null;
 }
 export type PdfEngineState = "down" | "off" | "ok";
+declare const PDF_REFUSAL_CODES: {
+	readonly badOutput: "PDF_ENGINE_BAD_OUTPUT";
+	readonly documentNotReadable: "DOCUMENT_NOT_READABLE";
+	readonly engineDown: "PDF_ENGINE_DOWN";
+	readonly engineOff: "PDF_ENGINE_OFF";
+	readonly engineRefused: "PDF_ENGINE_REFUSED";
+	readonly engineTimeout: "PDF_ENGINE_TIMEOUT";
+	readonly fileNoBytes: "FILE_NO_BYTES";
+	readonly fileNotFound: "FILE_NOT_FOUND";
+	readonly fileNotReadable: "FILE_NOT_READABLE";
+	readonly fileTooLarge: "FILE_TOO_LARGE";
+	readonly notAPdf: "NOT_A_PDF";
+	readonly notATextDocument: "NOT_A_TEXT_DOCUMENT";
+	readonly resultNotKept: "PDF_RESULT_NOT_KEPT";
+	readonly resultTooLarge: "RESULT_TOO_LARGE";
+	readonly storageUnreadable: "STORAGE_UNREADABLE";
+	readonly unsupportedType: "UNSUPPORTED_TYPE";
+};
+export type PdfRefusalCode = (typeof PDF_REFUSAL_CODES)[keyof typeof PDF_REFUSAL_CODES];
 /** What a page shows after "PDF on the pod". */
 export type DocumentPdfExportAnswer = {
 	fileEntityId: string;
@@ -26767,15 +26840,27 @@ export type DocumentPdfExportAnswer = {
 	status: "proposed";
 } | {
 	/**
-	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
-	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
-	 * failure carried none.
+	 * The PDF verb's refusal code (`PDF_ENGINE_OFF`, `PDF_RESULT_NOT_KEPT`,
+	 * …) for the page's own words; `null` when the failure carried none of
+	 * them. Typed as the one list (`refusal-codes.ts`), so a page's table of
+	 * words per code is complete or does not compile.
 	 */
-	code: string | null;
+	code: PdfRefusalCode | null;
 	/** The door's own sentence: a detail, never the headline. */
 	detail: string;
 	status: "failed";
 };
+/** What a page reads before offering "PDF on the pod". */
+export interface DocumentExportStatus {
+	pdfEngine: PdfEngineState;
+	/**
+	 * Would this document's PDF be kept for this person? `read_only` = they
+	 * read the document but may not add to the space it is kept in, so the run
+	 * would be refused before the engine (`PDF_RESULT_NOT_KEPT`); `unread` =
+	 * the read failed (a failed read, never a "no").
+	 */
+	keep: "ok" | "read_only" | "unread";
+}
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -31626,6 +31711,12 @@ export type ExecuteCapabilityResult = {
 	kind: "error";
 	message: string;
 	providerRef?: string;
+	/**
+	 * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
+	 * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
+	 * `reasonCode`; never written into `message`.
+	 */
+	reasonCode?: string;
 	/**
 	 * ARGUMENT moment: the call did not match the verb's DECLARED schema, so
 	 * nothing was proposed and nothing ran. Structured on purpose — a generic
@@ -48516,11 +48607,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: DocumentPdfExportAnswer;
 		}>;
 		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
-			meta: object;
-			output: {
-				pdfEngine: PdfEngineState;
+			input: {
+				documentId: string;
 			};
+			meta: object;
+			output: DocumentExportStatus;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -55006,6 +55097,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -55027,16 +55122,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			};
+		}>;
+		holders: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				roleId?: string | undefined;
+			} | undefined;
+			meta: object;
+			output: GrantRoleHoldersResult;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: {
 				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -55058,6 +55165,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
@@ -55080,6 +55188,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -55101,6 +55213,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
@@ -69644,6 +69757,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				executionTimeMs: number;
 				held?: unknown;
 				providerRef?: string;
+				reasonCode?: string;
 				result?: unknown;
 				success: boolean;
 			} | {

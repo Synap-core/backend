@@ -1242,6 +1242,16 @@ describe("a map's selected node", () => {
     ).toEqual({ type: "automation", id: "a-1" });
   });
 
+  it("carries ONE step of a flow frame's object: a stage key or a flow node id", () => {
+    // The process and automation pages' panel (pod admin) reads exactly this.
+    expect(
+      parseMapSelection(mapSelectionMeta({ type: "step", id: "file-pack" }))
+    ).toEqual({ type: "step", id: "file-pack" });
+    expect(parseMapSelection({ mapSelection: { type: "step", id: "" } })).toBe(
+      undefined
+    );
+  });
+
   it("reads null as cleared and nothing else as cleared", () => {
     expect(parseMapSelection(mapSelectionMeta(null))).toBeNull();
     expect(parseMapSelection({ mapSelection: { type: "kind" } })).toBe(

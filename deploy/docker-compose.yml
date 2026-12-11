@@ -741,7 +741,7 @@ services:
   # POSTGRES BACKUP — the pod's ONE backup door, run on a schedule. The loop is
   # deploy/pgdata-safety.sh `backup_loop` (mounted read-only from this dir) —
   # the SAME functions `synap backup push|drill` run, never a second copy.
-  # Every BACKUP_INTERVAL_SECONDS (hourly) it dumps EVERY database (synap,
+  # Every BACKUP_INTERVAL_SECONDS (6 h by default, decision D7) it dumps EVERY database (synap,
   # kratos, …) to deploy/backups/postgres on the HOST (a bind mount:
   # `prune --volumes` / `down -v` cannot touch it), reads each dump back,
   # fingerprints it (users|entities|api_keys) and keeps the newest
@@ -780,7 +780,9 @@ services:
       SYNAP_BACKUPS_DIR: /backups
       SYNAP_STATE_DIR: /synap-state
       SYNAP_ENV_FILE: /synap-deploy/.env
-      BACKUP_INTERVAL_SECONDS: ${PG_BACKUP_INTERVAL_SECONDS:-3600}
+      # Every 6 h by default (decision D7): the backup plan (Backups › Settings)
+      # or PG_BACKUP_INTERVAL_SECONDS in .env sets another cadence.
+      BACKUP_INTERVAL_SECONDS: ${PG_BACKUP_INTERVAL_SECONDS:-21600}
       BACKUP_KEEP: ${PG_BACKUP_KEEP:-6}
       BACKUP_KEEP_DAILY: ${PG_BACKUP_KEEP_DAILY:-7}
       BACKUP_DRILL_INTERVAL_SECONDS: ${BACKUP_DRILL_INTERVAL_SECONDS:-604800}
