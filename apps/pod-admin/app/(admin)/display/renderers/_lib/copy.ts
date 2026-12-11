@@ -96,6 +96,28 @@ export const en = {
   "trust.unsigned": "Not signed yet",
   "trust.held": "Held",
   "trust.read.failed": "Couldn’t read whether Synap’s catalog is signed.",
+  "packs.title": "Packs",
+  "packs.hint":
+    "The renderer packs on this pod, and which one draws each kind of content",
+  "packs.synap": "Synap renderers",
+  "packs.version": "Version {version}",
+  "packs.default": "Default",
+  "packs.action.more": "More for {name}",
+  "packs.action.makeDefault": "Make default",
+  "packs.action.remove": "Remove",
+  "packs.remove.title": "Remove {name}?",
+  "packs.remove.consequence":
+    "Its cells stop drawing, and what it drew goes back to the default pack. It can be installed again from the catalog.",
+  "packs.remove.failed": "Couldn’t remove this pack.",
+  "packs.default.failed": "Couldn’t make this pack the default.",
+  "packs.who.title": "Who draws what",
+  "packs.who.hint":
+    "What another pack can draw. Everything else is drawn by the default pack.",
+  "packs.who.default": "Default pack ({name})",
+  "packs.who.save": "Save",
+  "packs.who.saved": "Saved. Pages draw with the new choices.",
+  "packs.who.failed": "Couldn’t save these choices.",
+  "packs.read.failed": "Couldn’t read the renderer packs.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -196,4 +218,26 @@ export const fr: Catalog<typeof en> = {
   "trust.unsigned": "Pas encore signé",
   "trust.held": "Bloqué",
   "trust.read.failed": "Impossible de lire si le catalogue de Synap est signé.",
+  "packs.title": "Packs",
+  "packs.hint":
+    "Les packs d’affichage de ce pod, et celui qui dessine chaque type de contenu",
+  "packs.synap": "Affichages de Synap",
+  "packs.version": "Version {version}",
+  "packs.default": "Par défaut",
+  "packs.action.more": "Plus pour {name}",
+  "packs.action.makeDefault": "Définir par défaut",
+  "packs.action.remove": "Retirer",
+  "packs.remove.title": "Retirer {name} ?",
+  "packs.remove.consequence":
+    "Ses cellules ne dessinent plus, et ce qu’il dessinait revient au pack par défaut. Vous pourrez le réinstaller depuis le catalogue.",
+  "packs.remove.failed": "Impossible de retirer ce pack.",
+  "packs.default.failed": "Impossible de définir ce pack par défaut.",
+  "packs.who.title": "Qui dessine quoi",
+  "packs.who.hint":
+    "Ce qu’un autre pack peut dessiner. Tout le reste est dessiné par le pack par défaut.",
+  "packs.who.default": "Pack par défaut ({name})",
+  "packs.who.save": "Enregistrer",
+  "packs.who.saved": "Enregistré. Les pages dessinent avec ces nouveaux choix.",
+  "packs.who.failed": "Impossible d’enregistrer ces choix.",
+  "packs.read.failed": "Impossible de lire les packs d’affichage.",
 };

@@ -57,6 +57,7 @@ import {
   updateRendererPackChoices,
 } from "../services/renderers/renderer-pack-choices.js";
 import { refuseAgentCaller } from "../services/package-updates/refusals.js";
+import { auditLog } from "../utils/audit-log.js";
 import {
   bundleSlugSchema,
   rendererPackChoicesPatchSchema,
@@ -114,10 +115,21 @@ export const renderersRouter = router({
         ctx as { agentUserId?: string | null },
         "An agent cannot choose the pod's renderer packs: a person does it on pod admin (Display › Renderers)."
       );
-      return updateRendererPackChoices({
+      const choices = await updateRendererPackChoices({
         ...(input.default !== undefined ? { default: input.default } : {}),
         ...(input.types !== undefined ? { types: input.types } : {}),
       });
+      // Every pack change leaves a trace in the pod's log
+      // (`renderer_pack.update.completed`, the fact catalog).
+      void auditLog({
+        subjectType: "renderer_pack",
+        action: "update",
+        phase: "completed",
+        subjectId: "choices",
+        userId: ctx.userId,
+        data: { choices },
+      });
+      return choices;
     }),
 
   removePack: podAdminProcedure
@@ -127,7 +139,17 @@ export const renderersRouter = router({
         ctx as { agentUserId?: string | null },
         "An agent cannot remove a renderer pack: a person does it on pod admin (Display › Renderers)."
       );
-      return removeRendererPack(input.slug);
+      const removed = await removeRendererPack(input.slug);
+      // `renderer_pack.delete.completed` (the fact catalog).
+      void auditLog({
+        subjectType: "renderer_pack",
+        action: "delete",
+        phase: "completed",
+        subjectId: input.slug,
+        userId: ctx.userId,
+        data: { ...removed },
+      });
+      return removed;
     }),
 
   updates: podAdminProcedure

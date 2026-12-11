@@ -903,11 +903,17 @@ export function ModuleFrame({
   readSurface,
   initialHeight,
   readOnly = false,
+  bundleSlug,
 }: {
   code: string;
   deps?: Record<string, string>;
   externalHosts?: readonly string[];
   hostModules: CellFrameHostModules;
+  /**
+   * The installed pack whose set `hostModules` is (decision d69849d3): a kit
+   * layer asked on demand comes from the same pack. Absent: the default pack.
+   */
+  bundleSlug?: string;
   identity: ModuleFrameIdentity;
   /** The lens every read and write is stamped with. */
   workspaceId: string | null;
@@ -1217,7 +1223,7 @@ export function ModuleFrame({
   // review no link leaves the frame: the door does not listen.
   const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
-  useFrameModuleDoor(frameRef, live, run);
+  useFrameModuleDoor(frameRef, live, run, bundleSlug);
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
   // not `on.hotkey` of the bridge host, which a cell in review or a preview
   // might not have running).
