@@ -4948,6 +4948,11 @@ declare const accessRequests: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type AccessRequestRow = typeof accessRequests.$inferSelect;
+declare const PERSONALITY_WRITE_MODES: readonly [
+	"ask-first",
+	"create-with-undo"
+];
+export type PersonalityWriteMode = (typeof PERSONALITY_WRITE_MODES)[number];
 /** One `synap_requests` entry that lists its kinds (F4), as declared. */
 export interface RequestedKindGroup {
 	/** The every-kind permission it names (`entity.read`, `entity.create`…). */
@@ -33456,12 +33461,50 @@ export interface PersonalityView {
 	}[];
 	toolEmphasis: string[];
 	modelTier: string | null;
+	/** The write mode it suggests when its agent is approved; null = none. Never a grant. */
+	writeMode: PersonalityWriteMode | null;
+	/** Meant to run headless, as a worker. */
+	worker: boolean;
 	scope: "person" | "pod";
 	/** True when the reader may edit it (their own, or a pod admin on a pod row). */
 	mine: boolean;
 	origin: string;
 	archived: boolean;
 	updatedAt: string;
+}
+/** An agent's personalities, as its page reads them. */
+export interface AgentPersonalitiesView {
+	agentUserId: string;
+	/**
+	 * The default's slug as stored (`users.agent_role`); null = none. Set but
+	 * with `default` null: a value no personality its person can wear holds
+	 * (the page shows it as it is, never silently as "none").
+	 */
+	defaultSlug: string | null;
+	/** The default personality; null = none (or unresolved, see `defaultSlug`). */
+	default: PersonalityView | null;
+	/** What it can also be, by name; never the default. */
+	available: PersonalityView[];
+}
+export type AgentPersonalityChange = "added" | "removed" | "unchanged";
+export interface PersonalityUsage {
+	slug: string;
+	/** The agents that hold it: as their default, or as one they can also be. */
+	agents: {
+		agentUserId: string;
+		isDefault: boolean;
+		name: string | null;
+	}[];
+	/**
+	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
+	 * playbook's own runner (`stageKey` null) or one step's.
+	 */
+	playbookSteps: {
+		playbookId: string;
+		playbookName: string;
+		stageKey: string | null;
+		stageName: string | null;
+	}[];
 }
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
@@ -60658,6 +60701,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		addToAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				slug: string;
+			};
+			meta: object;
+			output: {
+				agent: AgentPersonalitiesView;
+				status: AgentPersonalityChange;
+			};
+		}>;
 		archive: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				scope?: "person" | "pod" | undefined;
@@ -60667,6 +60721,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				status: "applied";
 			};
+		}>;
+		forAgent: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				agentUserId: string;
+			};
+			meta: object;
+			output: AgentPersonalitiesView;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -60684,6 +60745,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				personalities: PersonalityView[];
 			};
 		}>;
+		removeFromAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				slug: string;
+			};
+			meta: object;
+			output: {
+				agent: AgentPersonalitiesView;
+				status: AgentPersonalityChange;
+			};
+		}>;
+		setAgentDefault: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				slug: string | null;
+			};
+			meta: object;
+			output: AgentPersonalitiesView;
+		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				contextRefs?: {
@@ -60699,12 +60779,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skills?: string[] | undefined;
 				slug: string;
 				toolEmphasis?: string[] | undefined;
+				worker?: boolean | undefined;
+				writeMode?: "ask-first" | "create-with-undo" | null | undefined;
 			};
 			meta: object;
 			output: {
 				personality: PersonalityView | null;
 				status: "applied";
 			};
+		}>;
+		usedBy: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: PersonalityUsage;
 		}>;
 	}>>;
 	places: import("@trpc/server").TRPCBuiltRouter<{
