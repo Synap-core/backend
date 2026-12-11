@@ -10,7 +10,7 @@
  * database time, each walking all 54,625 of the founder's sessions; (2) 1.6M
  * reads at 5-15 ms, 9%, the same day of dev facts walked once PER SESSION.
  *
- * 1. THE SET READ through migration 0502's expression index: before it, the
+ * 1. THE SET READ through migration 0504's expression index: before it, the
  *    read walks every session of the person; after it, both arms are index
  *    probes (`clientKeyConversationSql` on the index, the live runners'
  *    session ids on the primary key) and no session of the person is read
@@ -91,8 +91,8 @@ import {
 } from "../conversation-changes.js";
 
 const MIGRATIONS = resolve(__dirname, "../../../../../database/migrations");
-const M0502 = readFileSync(
-  resolve(MIGRATIONS, "0502_focus_sessions_client_key_conversation_index.sql"),
+const M0504 = readFileSync(
+  resolve(MIGRATIONS, "0504_focus_sessions_client_key_conversation_index.sql"),
   "utf8"
 );
 
@@ -155,7 +155,7 @@ let lane = "";
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
-  // The indexes the pod has on these two tables, before 0502.
+  // The indexes the pod has on these two tables, before 0504.
   await h.client!.exec(`
     CREATE INDEX idx_focus_sessions_user_id ON focus_sessions (user_id);
     CREATE UNIQUE INDEX session_runners_pk ON session_runners (session_id, client_key, process_key);
@@ -237,15 +237,15 @@ describe("the conversation's session set", () => {
     expect(new Set(ids)).toEqual(new Set([...started, lane]));
   });
 
-  it("before 0502: every session of the person is read and thrown away", async () => {
+  it("before 0504: every session of the person is read and thrown away", async () => {
     const { plan } = await setReadPlan();
     expect(plan).not.toMatch(new RegExp(CLIENT_KEY_CONVERSATION_INDEX));
     expect(removedByFilter(plan)).toBeGreaterThanOrEqual(NOISE_ROWS);
   });
 
-  it("after 0502: two index probes, no session of the person walked; re-running it is a no-op", async () => {
-    await h.client!.exec(M0502);
-    await h.client!.exec(M0502); // idempotent
+  it("after 0504: two index probes, no session of the person walked; re-running it is a no-op", async () => {
+    await h.client!.exec(M0504);
+    await h.client!.exec(M0504); // idempotent
     await h.client!.exec("ANALYZE focus_sessions;");
     const { plan, ids } = await setReadPlan();
     expect(plan).toMatch(
@@ -268,7 +268,7 @@ describe("the conversation's session set", () => {
     // Literals only: a bind parameter would not match the index under a
     // generic plan.
     expect(rendered.params).toEqual([]);
-    const created = M0502.match(/ON "focus_sessions" \(\((.+)\)\);/)?.[1];
+    const created = M0504.match(/ON "focus_sessions" \(\((.+)\)\);/)?.[1];
     expect(created).toBeTruthy();
     const bare = rendered.sql
       .replaceAll('"focus_sessions".', "")

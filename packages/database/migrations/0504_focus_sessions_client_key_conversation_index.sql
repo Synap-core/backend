@@ -1,4 +1,4 @@
--- 0502: which sessions did this agent conversation start? One index probe.
+-- 0504: which sessions did this agent conversation start? One index probe.
 --
 -- The conversation change feed (`listConversationSessions`,
 -- api services/focus-sessions/conversation-changes.ts) is what synap-bridge's

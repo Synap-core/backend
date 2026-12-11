@@ -111,9 +111,9 @@ export function namedConversationOf(
  *
  * Both arms are index probes, so Postgres ORs two bitmaps instead of walking
  * every session of the person (54k on the founder's pod: 80 ms a read, the
- * feed's 10.6% of database time before 0502):
+ * feed's 10.6% of database time before 0504):
  *   - started: the key's conversation, `clientKeyConversationSql` (the
- *     expression index 0502 holds; everything after the FIRST `|conv:`, the
+ *     expression index 0504 holds; everything after the FIRST `|conv:`, the
  *     split `parseRunnerClientKey` makes);
  *   - works now: `id = ANY(ARRAY(<live runner session ids>))`, computed once
  *     per query (an InitPlan) and probed on the primary key. Not `EXISTS` or

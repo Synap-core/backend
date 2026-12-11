@@ -75,7 +75,7 @@ import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 export const ONE_LIVE_RUN_INDEX = "uniq_focus_sessions_one_live_run";
 
 /**
- * The index on the conversation a session's client key names (0502).
+ * The index on the conversation a session's client key names (0504).
  */
 export const CLIENT_KEY_CONVERSATION_INDEX =
   "idx_focus_sessions_client_key_conversation";
@@ -84,7 +84,7 @@ export const CLIENT_KEY_CONVERSATION_INDEX =
  * The conversation a session's client key names (`key:<uuid>|conv:<conversation>`,
  * `parseRunnerClientKey` in api `session-runners.ts`): everything after the
  * FIRST `|conv:`, NULL when the key names none. ONE expression for the index
- * (0502) and the conversation change feed's read (`conversationSessionsWhere`):
+ * (0504) and the conversation change feed's read (`conversationSessionsWhere`):
  * Postgres uses an expression index only when the query carries the same
  * expression, so neither side may write its own. Literals only, never a bind
  * parameter (a generic plan cannot match a parameterised expression).
@@ -397,7 +397,7 @@ export const focusSessions = pgTable(
     automationIdIdx: index("idx_focus_sessions_automation_id")
       .on(sql`(${table.metadata}->>'automationId')`)
       .where(sql`(metadata->>'automationId') IS NOT NULL`),
-    // "Which sessions did this conversation start?" (0502): the conversation
+    // "Which sessions did this conversation start?" (0504): the conversation
     // change feed (synap-bridge's long-poll) reads it on every wake; before
     // it, every one of the person's sessions was read (54k on the founder's).
     clientKeyConversationIdx: index(CLIENT_KEY_CONVERSATION_INDEX).on(
