@@ -1,0 +1,100 @@
+/**
+ * Where ONE import item lands (its home): moved out of `import-deep.ts` so the
+ * default (deterministic) path and the key fence read the same rule as the AI
+ * path without importing the structurer (`services/import/item-homes.ts`).
+ * `import-deep.ts` re-exports these names.
+ */
+
+/** Optional multi-home pin applied to create_entity ops for one import note. */
+export interface ItemHome {
+  targetWorkspaceId?: string;
+  projectId?: string;
+}
+
+/**
+ * Case-insensitive segment match of `item.path` / `item.title` against
+ * available workspace **names**. Prefers longer names so a more specific
+ * workspace wins over a shorter substring-equal name. Backend-agnostic: only
+ * uses names from `availableWorkspaces`, never hardcodes product labels.
+ */
+export function matchWorkspaceFromPath(
+  item: { path?: string[]; title?: string },
+  availableWorkspaces: Array<{ id: string; name: string }>
+): string | undefined {
+  if (!availableWorkspaces.length) return undefined;
+
+  const segments: string[] = [];
+  for (const seg of item.path ?? []) {
+    const n = String(seg ?? "")
+      .toLowerCase()
+      .trim();
+    if (n) segments.push(n);
+  }
+  const title = String(item.title ?? "")
+    .toLowerCase()
+    .trim();
+  if (title) {
+    segments.push(title);
+    for (const part of title.split(/[/\\|>]+/)) {
+      const n = part.trim();
+      if (n) segments.push(n);
+    }
+  }
+  if (segments.length === 0) return undefined;
+
+  // Longer names first so "Work Stuff" beats "Work" when both would match.
+  const sorted = [...availableWorkspaces].sort(
+    (a, b) => b.name.length - a.name.length
+  );
+  for (const ws of sorted) {
+    const name = String(ws.name ?? "")
+      .toLowerCase()
+      .trim();
+    if (!name) continue;
+    if (segments.some((seg) => seg === name)) return ws.id;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve multi-home destination for one import note.
+ *
+ * Precedence:
+ *   0. The item's own `homeWorkspaceId` (the caller named it; checked against
+ *      the key's reach before structuring, `refuseItemWorkspacesOutsideReach`)
+ *   1. Structure result `targetWorkspaceId` if it is a known available workspace id
+ *   2. Path/title segment match against available workspace names (longer first)
+ *   3. Omit (pod-wide / ambient default)
+ *
+ * `projectId` is only set when the structure result supplies a project id.
+ */
+export function resolveItemHome(
+  item: { path?: string[]; title?: string; homeWorkspaceId?: string },
+  structure: {
+    targetWorkspaceId?: string | null;
+    targetProjectId?: string | null;
+  },
+  availableWorkspaces?: Array<{ id: string; name: string }>
+): ItemHome {
+  const home: ItemHome = {};
+  const wsList = availableWorkspaces ?? [];
+  const validIds = new Set(wsList.map((w) => w.id));
+
+  if (item.homeWorkspaceId) {
+    home.targetWorkspaceId = item.homeWorkspaceId;
+  } else if (
+    structure.targetWorkspaceId &&
+    validIds.has(structure.targetWorkspaceId)
+  ) {
+    home.targetWorkspaceId = structure.targetWorkspaceId;
+  } else {
+    const fromPath = matchWorkspaceFromPath(item, wsList);
+    if (fromPath) home.targetWorkspaceId = fromPath;
+  }
+
+  if (structure.targetProjectId) {
+    home.projectId = structure.targetProjectId;
+  }
+
+  return home;
+}

@@ -76,6 +76,18 @@ describe("the command bar slot, through pod admin's adapter", () => {
     ).toEqual({ kind: "cell", cellKey: BUNDLE_BAR });
   });
 
+  it("the bundle's bar as a real pod installs it (contentKind 'widget') is still the bar", () => {
+    // The pod keeps a cell's contentKind in the five CONTENT_KINDS: the live
+    // renderers.status of 11 Dec 2026 listed the bundle's bar as "widget".
+    expect(
+      slotOf(status({ bar: true, installed: [frame(BUNDLE_BAR, "widget")] }))
+    ).toEqual({ kind: "cell", cellKey: BUNDLE_BAR });
+    // Without the bundle naming it as its bar, a widget cell is no bar.
+    expect(
+      slotOf(status({ installed: [frame(BUNDLE_BAR, "widget")] }))
+    ).toEqual({ kind: "builtin" });
+  });
+
   it("a space's bound bar cell beats the bundle's", () => {
     expect(
       slotOf(

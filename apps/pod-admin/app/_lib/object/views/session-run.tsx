@@ -25,6 +25,11 @@
  *     on the section (`WriteRefusal`) until the next act, worded from its
  *     typed reason (`handOffRefusalWords`), never the pod's agent-facing
  *     sentence;
+ *   • open with no agent on it at all (`unhanded`), for its owner: ONE
+ *     invite, "Hand it to an agent", the same picker and door as the
+ *     hand-over (the agents `handOffCandidates` keeps, through
+ *     `focusSessions.attachAgent`), with Undo (`focusSessions.detachAgent`).
+ *     No agent takes it: OMITTED (nothing here fills it);
  *   • nothing to tell: OMITTED. A failed holder read says so, with a retry.
  *
  * The run line is a live region (`role="status"`): a change of state is
@@ -73,8 +78,9 @@ import {
   handOverInput,
   noTakerDoor,
   notRunningActs,
-  wakeFixDoor,
+  notRunningFixOf,
   type NotRunningAct,
+  type WakeFixDoorKind,
   type RosterAgentLike,
   type RunAgent,
   type RunComputer,
@@ -110,7 +116,7 @@ export function SessionRunSection({
   onRetry,
 }: {
   sessionId: string;
-  /** Its work protocol (`sessionWorkProtocol`): who else may take it. */
+  /** Its work protocol (the session read's `work`, what its playbook declares): who else may take it. */
   work: WorkProtocol;
   /** `sessionRunView` of the page's holder (the page derives it once). */
   view: SessionRunView;
@@ -122,6 +128,10 @@ export function SessionRunSection({
   const locale = useConsoleLocale();
   if (view.kind === "none") return null;
   if (view.kind === "ended") return <EndedRun view={view} locale={locale} />;
+  if (view.kind === "unhanded")
+    return owner ? (
+      <Unhanded sessionId={sessionId} work={work} locale={locale} />
+    ) : null;
   let body: ReactNode;
   switch (view.kind) {
     case "failed":
@@ -398,13 +408,10 @@ function NotRunning({
     );
   }
   const agents = roster.data.agents;
-  const own = agents.find((a) => a.agentUserId === agent.id);
-  const candidates = handOffCandidates(agents, agent.id, work);
-  const why = own?.wake.state === "cant_wake" ? own.wake.why : null;
-  const door = wakeFixDoor(why, {
+  const candidates = handOffCandidates(agents, { work, except: agent.id });
+  const { own, why, door } = notRunningFixOf(agents, agent.id, {
     agentHref: objectPage("agent", agent.id),
     computerHref,
-    computerId: own?.computer?.agentUserId ?? null,
     marketplaceHref: navHref("marketplace"),
   });
   const acts = notRunningActs({
@@ -436,7 +443,11 @@ function NotRunning({
             />
           ),
         });
-        await utils.focusSessions.get.invalidate({ id: sessionId });
+        // Its agent's page and computer read what it runs: they read again.
+        await Promise.all([
+          utils.focusSessions.get.invalidate({ id: sessionId }),
+          utils.focusSessions.list.invalidate(),
+        ]);
         document.getElementById(sectionId(sessionId))?.focus();
       },
       onError: (err) => {
@@ -468,6 +479,7 @@ function NotRunning({
             utils.agentUsers.roster.invalidate(),
             utils.agentUsers.list.invalidate(),
             utils.focusSessions.get.invalidate({ id: sessionId }),
+            utils.focusSessions.list.invalidate(),
           ]);
           document.getElementById(sectionId(sessionId))?.focus();
         },
@@ -490,12 +502,7 @@ function NotRunning({
         }
       : null);
 
-  const fixLabel =
-    door?.kind === "move"
-      ? t("run.door.move")
-      : door?.kind === "marketplace"
-        ? t("run.door.marketplace")
-        : t("run.door.computer");
+  const fixLabel = fixDoorLabel(door?.kind);
 
   const act = (kind: NotRunningAct, filled: boolean) => {
     const style = {
@@ -623,6 +630,261 @@ function NotRunning({
 }
 
 /**
+ * An open session with no agent on it, for its owner: ONE invite, "Hand it
+ * to an agent", the hand-over's own picker (`handOffCandidates`, the agents
+ * that take the person's work and this session's) and door
+ * (`focusSessions.attachAgent`, nothing replaced), with Undo
+ * (`focusSessions.detachAgent`). Nobody to hand it to: OMITTED. A refusal
+ * stays here until the next act.
+ */
+function Unhanded({
+  sessionId,
+  work,
+  locale,
+}: {
+  sessionId: string;
+  work: WorkProtocol;
+  locale: Locale;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const roster = trpc.agentUsers.roster.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+  const attach = trpc.focusSessions.attachAgent.useMutation();
+  // While who could take it is read, or when nobody can, nothing is
+  // invited; a failed read says so (never "nobody can").
+  if (roster.isLoading) return null;
+  if (roster.isError || !roster.data)
+    return (
+      <SectionCard variant="flat" title={t("run.title")}>
+        <ResourceRowError
+          message={t("run.rosterFailed")}
+          onRetry={() => void roster.refetch()}
+        />
+      </SectionCard>
+    );
+  const agents = roster.data.agents;
+  const candidates = handOffCandidates(agents, { work, except: null });
+  if (candidates.length === 0) return null;
+
+  const handTo = (to: RosterAgentLike) =>
+    attach.mutate(
+      { id: sessionId, agentId: to.agentUserId },
+      {
+        onSuccess: async (out) => {
+          // Undo only takes off what this hand put on: an agent already on
+          // the session (not added now) stays, and the receipt offers none.
+          const key = addToast({
+            title: t("run.handedTo", { agent: nameOf(to) }),
+            color: "default",
+            timeout: UNDO_WINDOW_MS,
+            ...(out.added
+              ? {
+                  endContent: (
+                    <UndoHand
+                      sessionId={sessionId}
+                      agentId={to.agentUserId}
+                      onAnswered={() => key && closeToast(key)}
+                    />
+                  ),
+                }
+              : {}),
+          });
+          await Promise.all([
+            utils.focusSessions.get.invalidate({ id: sessionId }),
+            utils.focusSessions.list.invalidate(),
+          ]);
+          document.getElementById(sectionId(sessionId))?.focus();
+        },
+        onError: (err) => {
+          if (redirectToLoginIfUnauthorized(err)) return;
+          document.getElementById(sectionId(sessionId))?.focus();
+        },
+      }
+    );
+  const refusal = handOffRefusal(attach, candidates, agents, work, locale);
+  return (
+    <div
+      id={sectionId(sessionId)}
+      tabIndex={-1}
+      className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      <SectionCard variant="flat" title={t("run.title")}>
+        <div className="flex flex-col items-start gap-2" data-run="unhanded">
+          <p className="text-[12.5px] text-foreground/75">
+            {t("run.unhanded")}
+          </p>
+          {refusal && (
+            <WriteRefusal title={refusal.title} detail={refusal.detail} />
+          )}
+          <Dropdown>
+            <DropdownTrigger>
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                isLoading={attach.isPending}
+              >
+                {t("run.handIt")}
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu
+              aria-label={t("run.handIt")}
+              items={candidates}
+              onAction={(key) => {
+                const to = candidates.find(
+                  (a) => a.agentUserId === String(key)
+                );
+                if (to) handTo(to);
+              }}
+            >
+              {(a) => (
+                <DropdownItem
+                  key={a.agentUserId}
+                  description={[
+                    resolveAgentWakeStateLabel(a.wake.state, locale),
+                    a.computer?.name,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                >
+                  {nameOf(a)}
+                </DropdownItem>
+              )}
+            </DropdownMenu>
+          </Dropdown>
+        </div>
+      </SectionCard>
+    </div>
+  );
+}
+
+/** Handing it to an agent, undone: that agent off it again. */
+function UndoHand({
+  sessionId,
+  agentId,
+  onAnswered,
+}: {
+  sessionId: string;
+  agentId: string;
+  onAnswered: () => void;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const undo = trpc.focusSessions.detachAgent.useMutation({
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      // A failure never folds by itself (feedback-and-forms §1).
+      addToast({ title: t("run.undoFailed"), color: "danger", timeout: 0 });
+    },
+    onSettled: async () => {
+      onAnswered();
+      await Promise.all([
+        utils.focusSessions.get.invalidate({ id: sessionId }),
+        utils.focusSessions.list.invalidate(),
+      ]);
+      // The receipt is gone: the reader is put back on the section.
+      document.getElementById(sectionId(sessionId))?.focus();
+    },
+  });
+  return (
+    <Button
+      size="sm"
+      variant="flat"
+      radius="md"
+      isLoading={undo.isPending}
+      onPress={() => undo.mutate({ id: sessionId, agentId })}
+    >
+      {receiptT()("undo")}
+    </Button>
+  );
+}
+
+/** The words of the page a start fix opens (`wakeFixDoor`). */
+function fixDoorLabel(kind: WakeFixDoorKind | undefined): string {
+  const t = objectViewsT();
+  return kind === "move"
+    ? t("run.door.move")
+    : kind === "marketplace"
+      ? t("run.door.marketplace")
+      : t("run.door.computer");
+}
+
+/**
+ * What a needs-you card about a handed session nobody runs carries
+ * (`agent_not_running`): why its agent can't start, the agent (a door), and
+ * the session page's own fix door (`notRunningFixOf`). It reads the roster
+ * (one cached read, shared by every card); a failed read says so. With no
+ * fix page (it could start, or a hand-over is the fix), the line only.
+ */
+export function NotRunningReason({
+  agent,
+}: {
+  agent: { agentUserId: string; name: string | null };
+}) {
+  const t = objectViewsT();
+  const locale = useConsoleLocale();
+  const roster = trpc.agentUsers.roster.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+  const agentHref = objectPage("agent", agent.agentUserId);
+  const fix = roster.data
+    ? notRunningFixOf(roster.data.agents, agent.agentUserId, {
+        agentHref,
+        computerHref,
+        marketplaceHref: navHref("marketplace"),
+      })
+    : null;
+  const name =
+    agent.name?.trim() ||
+    (fix?.own ? nameOf(fix.own) : resolveObjectNoun("agent"));
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+      data-not-running=""
+    >
+      <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/75">
+        {fix?.why && (
+          <>
+            <span className={`font-medium ${toneTextClass("warning")}`}>
+              {resolveAgentWakeRefusalLabel(fix.why, locale)}
+            </span>
+            <Sep />
+          </>
+        )}
+        {agentHref ? (
+          <Link href={agentHref} className={DOOR}>
+            {name}
+          </Link>
+        ) : (
+          <span>{name}</span>
+        )}
+        {roster.isError && (
+          <>
+            <Sep />
+            <span>{t("run.whyFailed")}</span>
+          </>
+        )}
+      </p>
+      {fix?.door && (
+        <Button
+          as={Link}
+          href={fix.door.href}
+          size="sm"
+          radius="md"
+          variant="flat"
+        >
+          {fixDoorLabel(fix.door.kind)}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
  * A refused or failed hand-over, in the person's words: the pod's typed
  * reason (`handOffRefusalWords`) under "Not handed over", else "Couldn’t
  * hand it over" with the plain hint. Null when the last hand-over did not
@@ -686,7 +948,9 @@ function UndoResume({
         utils.agentUsers.roster.invalidate(),
         utils.agentUsers.list.invalidate(),
         utils.focusSessions.get.invalidate({ id: sessionId }),
+        utils.focusSessions.list.invalidate(),
       ]);
+      document.getElementById(sectionId(sessionId))?.focus();
     },
   });
   return (
@@ -724,7 +988,12 @@ function UndoHandOver({
     },
     onSettled: async () => {
       onAnswered();
-      await utils.focusSessions.get.invalidate({ id: sessionId });
+      await Promise.all([
+        utils.focusSessions.get.invalidate({ id: sessionId }),
+        utils.focusSessions.list.invalidate(),
+      ]);
+      // The receipt is gone: the reader is put back on the section.
+      document.getElementById(sectionId(sessionId))?.focus();
     },
   });
   return (

@@ -46,6 +46,7 @@ import {
   HOLD_RESUME_QUEUE,
   type HoldResumeJobData,
 } from "@synap/jobs/workers/hold-resume.js";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 
 import { apiKeyService } from "../api-keys.js";
 import {
@@ -454,12 +455,13 @@ export async function recordObservation(
   // the hold-resume job re-checks the holds that name it, so the work resumes
   // now rather than at the hourly sweep. Best-effort for the same reason as
   // the sweep above: the sweep is the floor that finds it anyway.
-  const devFact = holdDevFactOf(input.type, event.data);
-  if (devFact) {
+  // The fact's key in the one `until` spelling (a Wait's `until_ref`).
+  const waitRef = holdDevFactOf(input.type, event.data);
+  if (waitRef) {
     try {
       await getBoss().send(
         HOLD_RESUME_QUEUE,
-        { devFact } satisfies HoldResumeJobData,
+        { devFact: waitRef } satisfies HoldResumeJobData,
         { singletonKey: `hold-resume:${row.id}` }
       );
     } catch (err) {
@@ -468,6 +470,9 @@ export async function recordObservation(
         "observation: enqueueing the hold resume failed — recorded, the hourly sweep resumes what waited on it"
       );
     }
+    // The Waits on the same fact (Waits plan W2, the dual-run): best-effort,
+    // the minute tick's safety net finds them anyway.
+    await wakeWaits({ refs: [waitRef] }, { eventId: row.id }, row.id);
   }
 
   return { id: row.id };

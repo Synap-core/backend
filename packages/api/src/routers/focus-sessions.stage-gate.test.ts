@@ -42,6 +42,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       return { rows: [{ id: SESSION, ...patch }], transitions: [] };
     },
     db: {
+      // The advance's stage write and its owed event share one transaction
+      // (plan E2): the same fake, as the transaction handle.
+      transaction: async (fn: (tx: unknown) => unknown) =>
+        fn((await import("@synap/database")).db),
       insert: () => {
         const chain: Record<string, unknown> = {
           values: () => chain,
@@ -88,7 +92,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: async () => undefined,
+  // The durable event door (plan E2): faked, the advance owes into it.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(0),
+    type: "focus_session.stage_changed.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 // The orchestrator hold (D-O1) is its own rule with its own suite
 // (`start-orchestrator.pglite.test.ts`); nothing here is orchestrated.
 vi.mock("@synap/jobs/utils/orchestrator-hold.js", async (importOriginal) => ({

@@ -454,6 +454,13 @@ export interface Signal {
   /** `owed-slot`: what clears the blocker, as declared (`SlotClearedBy`). */
   clearedBy?: SlotClearedBy;
   /**
+   * `session-permission` with wait kind `agent_not_running`: the agent the
+   * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
+   * card names it and offers the fix of why it cannot start (pod admin reads
+   * that reason off the roster by this id). Absent on every other row.
+   */
+  notRunningAgent?: { agentUserId: string; name: string | null };
+  /**
    * WHERE the row came from — the small provenance door (lens grammar §5: a
    * source is shown only when it differs from the page's scope; the client
    * decides that with `visibleSource`, `@synap-core/types/lens`). The most
@@ -645,6 +652,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "blocks",
   "blockerKey",
   "clearedBy",
+  "notRunningAgent",
 ] as const satisfies ReadonlyArray<keyof Signal>;
 
 type _SignalFieldsClassified =
@@ -1678,6 +1686,14 @@ export function signalFromPermissionSession(
       ? resolveRunnerStateLabel(row.runnerState)
       : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
+    ...(row.notRunning
+      ? {
+          notRunningAgent: {
+            agentUserId: row.notRunning.agentUserId,
+            name: row.notRunning.agentName,
+          },
+        }
+      : {}),
     ...(row.goal ? { sessionGoal: row.goal } : {}),
     ...(title ? { sessionTitle: title } : {}),
     ...(row.projectId ? { sessionProjectId: row.projectId } : {}),

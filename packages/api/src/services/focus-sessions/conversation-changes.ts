@@ -18,10 +18,10 @@
  * names it (`…|conv:<harness>:<id>`, any key: the bridge and the agent may
  * hold different keys of one person), receipts included — UNION the sessions
  * it WORKS NOW: those it holds a LIVE runner row on (`session_runners`, any
- * key and process; live = seen within `RUNNER_LIVE_WINDOW_SECONDS` and not
- * `ended`). A teammate lane's session is started under its lead's
- * conversation key or none, so without the second half a person's room post
- * to that lane reached no conversation (sessions cockpit C3, M5). Open, or
+ * key and process; live = THE runner rule, `runnerLiveSql`). A teammate
+ * lane's session is started under its lead's conversation key or none, so
+ * without the second half a person's room post to that lane reached no
+ * conversation (sessions cockpit C3, M5). Open, or
  * closed in the last {@link CONVERSATION_CLOSED_GRACE_HOURS} h (a proposal is
  * often decided after its session closed). Newest first, at most
  * {@link CONVERSATION_SESSIONS_MAX}.
@@ -50,6 +50,7 @@ import {
   or,
   drizzleSql,
   clientKeyConversationSql,
+  runnerLiveSql,
 } from "@synap/database";
 import {
   isWakeWorthy,
@@ -62,10 +63,7 @@ import {
   type SessionChangeEvent,
   type SessionChangeKind,
 } from "./session-changes.js";
-import {
-  parseRunnerClientKey,
-  RUNNER_LIVE_WINDOW_SECONDS,
-} from "./session-runners.js";
+import { parseRunnerClientKey } from "./session-runners.js";
 import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
 import {
   SESSION_ANSWERS_DEFAULT_LIMIT,
@@ -126,13 +124,10 @@ export function conversationSessionsWhere(conversation: string, now?: Date) {
   const colon = conversation.indexOf(":");
   const harness = conversation.slice(0, colon);
   const conversationId = conversation.slice(colon + 1);
-  const liveSince = new Date(
-    (now ?? new Date()).getTime() - RUNNER_LIVE_WINDOW_SECONDS * 1000
-  );
   return or(
     drizzleSql`${clientKeyConversationSql(focusSessions.metadata)} = ${conversation}`,
     colon > 0
-      ? drizzleSql`${focusSessions.id} = ANY(ARRAY(SELECT ${sessionRunners.sessionId} FROM ${sessionRunners} WHERE ${sessionRunners.harness} = ${harness} AND ${sessionRunners.conversationId} = ${conversationId} AND ${sessionRunners.lastSeenAt} > ${liveSince.toISOString()}::timestamptz AND ${sessionRunners.state} IS DISTINCT FROM 'ended'))`
+      ? drizzleSql`${focusSessions.id} = ANY(ARRAY(SELECT ${sessionRunners.sessionId} FROM ${sessionRunners} WHERE ${sessionRunners.harness} = ${harness} AND ${sessionRunners.conversationId} = ${conversationId} AND ${runnerLiveSql("session_runners", { now: now ?? new Date() })}))`
       : drizzleSql`false`
   );
 }

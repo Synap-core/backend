@@ -18,7 +18,7 @@ import type { ProcessRole } from "@synap/jobs";
 import { scanReactorRegistrations } from "./reactor-registrations.js";
 
 /** The reactors the finding is about: @synap/jobs', registered by api. */
-export const JOBS_REACTORS = ["hold-resume", "reactions"] as const;
+export const JOBS_REACTORS = ["hold-resume", "reactions", "waits"] as const;
 
 export interface BootResult {
   started: string[];

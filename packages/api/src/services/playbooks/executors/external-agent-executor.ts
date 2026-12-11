@@ -65,10 +65,7 @@ import {
 } from "@synap/database";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import {
-  externalAgentCallFailedReason,
-  repoParams,
-} from "@synap-core/types/agents";
+import { externalAgentCallFailedReason } from "@synap-core/types/agents";
 import {
   AgentBindingError,
   resolveAgentBinding,
@@ -268,6 +265,32 @@ export function defaultRunBranch(sessionId: string): string {
   return `synap/${sessionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)}`;
 }
 
+const nonBlank = (v: unknown): string[] =>
+  typeof v === "string"
+    ? v.trim()
+      ? [v.trim()]
+      : []
+    : Array.isArray(v)
+      ? v
+          .filter((x): x is string => typeof x === "string" && x.trim() !== "")
+          .map((x) => x.trim())
+      : [];
+
+/**
+ * The repositories and branch a run's params name: `repos` (a list, or one
+ * name) wins over `repo`; blank names are no names.
+ */
+function repoParams(params: Record<string, unknown>): {
+  repos: string[];
+  branch: string | null;
+} {
+  const many = nonBlank(params.repos);
+  return {
+    repos: many.length > 0 ? many : nonBlank(params.repo),
+    branch: nonBlank(params.branch)[0] ?? null,
+  };
+}
+
 /**
  * The repos and branch a run carries. Two DIFFERENT fields, because they mean
  * different things to the provider:
@@ -284,7 +307,6 @@ function repoInputs(
   sessionId: string
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  // The keys a worker also reads to call this run code (`repoParams`).
   const { repos, branch } = repoParams(params);
   if (repos.length) out.repos = repos;
   if (branch) out.branch = branch;

@@ -1,0 +1,351 @@
+/**
+ * The durable event door (durable-events plan E2): what `oweEvent` stores,
+ * and what `dispatchOwed` / the sweeper deliver.
+ *  - a fact is owed with its derived type, its subject key and its delivery;
+ *    an uncatalogued type is owed AND said (refused only from P2b);
+ *  - SHADOW: the fan-out reaches the automation matcher alone, carrying the
+ *    fact's id as a durable `eventId`; FULL: every reactor;
+ *  - the events row is the fact's (id, owed time); a row the door already
+ *    logged under that id is adopted, never a second; a failed append fans
+ *    out nothing and stays owed;
+ *  - a retry skips what an earlier attempt delivered; a park is said loudly.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
+
+// The real core validates its config at import (a database URL); nothing
+// here connects.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://u:p@127.0.0.1:1/none";
+});
+
+const h = vi.hoisted(() => ({
+  inserted: [] as any[],
+  rows: new Map<string, any>(),
+  settled: [] as any[],
+  appended: [] as any[],
+  appendError: null as unknown,
+  /** The door already logged the fact's row (owedEventLogged). */
+  logged: false,
+  fanned: [] as Array<{ payload: any; skip: string[] }>,
+  parkNext: false,
+  warn: vi.fn(),
+  error: vi.fn(),
+  order: null as string[] | null,
+}));
+
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    insertEventOutbox: async (_tx: unknown, rows: any[]) => {
+      h.inserted.push(...rows);
+      return rows.map((r) => ({
+        id: r.id,
+        createdAt: r.createdAt,
+        duplicate: false,
+      }));
+    },
+    claimOwedEvent: async (_db: unknown, id: string) => h.rows.get(id) ?? null,
+    settleOwedEvent: async (_db: unknown, id: string, r: any) => {
+      h.settled.push({ id, ...r });
+      const row = h.rows.get(id);
+      if (row) {
+        row.delivered = r.delivered;
+        row.eventId = r.eventId;
+      }
+      const parked = h.parkNext;
+      h.parkNext = false;
+      return { parked };
+    },
+    orderOwedEvents: async (_db: unknown, ids: string[]) => h.order ?? ids,
+    owedEventLogged: async () => h.logged,
+    listDueOwedEvents: async () => [...h.rows.keys()],
+    pruneOwedEvents: async () => 0,
+    eventRepository: {
+      append: async (e: any) => {
+        if (h.appendError) throw h.appendError;
+        h.appended.push(e);
+        return { id: e.id };
+      },
+    },
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
+  createLogger: () => ({ warn: h.warn, info: vi.fn(), error: h.error }),
+}));
+vi.mock("../reactors.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../reactors.js")>()),
+  getReactors: () => [
+    { id: "search-index" },
+    { id: "webhook-delivery" },
+    { id: "automation-trigger-match" },
+    { id: "stage-child-settle" },
+  ],
+}));
+vi.mock("../side-effects.js", () => ({
+  fanOutSideEffects: async (payload: any, skip: ReadonlySet<string>) => {
+    h.fanned.push({ payload, skip: [...skip].sort() });
+    const delivered = [
+      "search-index",
+      "webhook-delivery",
+      "automation-trigger-match",
+      "stage-child-settle",
+    ].filter((id) => !skip.has(id));
+    return { delivered, failed: [], queueDown: false };
+  },
+}));
+
+import {
+  AUTOMATION_MATCHER_REACTOR_ID,
+  dispatchDueOwedEvents,
+  dispatchOwed,
+  oweEvent,
+  owedEventType,
+} from "../owed-events.js";
+
+const SESSION = "11111111-1111-4111-8111-111111111111";
+const AT = new Date("2026-12-10T10:00:00.000Z");
+
+function stored(over: Record<string, any> = {}) {
+  const payload = {
+    subjectType: "focus_session",
+    subjectId: SESSION,
+    action: "closed",
+    data: { sessionId: SESSION, status: "closed" },
+    agentUserId: null,
+    sessionId: SESSION,
+    source: "api",
+    delivery: "shadow",
+    ...(over.payload ?? {}),
+  };
+  return {
+    id: "fact-1",
+    seq: 1,
+    type: "focus_session.closed.completed",
+    subjectKey: `focus_session:${SESSION}`,
+    userId: "person-1",
+    workspaceId: "ws-1",
+    cause: null,
+    dedupeKey: null,
+    eventId: null,
+    delivered: [] as string[],
+    attempts: 1,
+    lastError: null,
+    claimedUntil: null,
+    emittedAt: null,
+    parkedAt: null,
+    createdAt: AT,
+    ...over,
+    payload,
+  };
+}
+
+beforeEach(() => {
+  h.inserted.length = 0;
+  h.rows.clear();
+  h.settled.length = 0;
+  h.appended.length = 0;
+  h.appendError = null;
+  h.logged = false;
+  h.fanned.length = 0;
+  h.parkNext = false;
+  h.order = null;
+  h.warn.mockClear();
+  h.error.mockClear();
+});
+
+describe("oweEvent", () => {
+  it("owes the fact with its derived type, subject key and delivery", async () => {
+    const owed = await oweEvent({} as never, {
+      subjectType: "focus_session",
+      action: "closed",
+      subjectId: SESSION,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      sessionId: SESSION,
+      data: { status: "closed" },
+      at: AT,
+      delivery: "shadow",
+    });
+    expect(owed).toMatchObject({
+      type: "focus_session.closed.completed",
+      at: AT,
+      duplicate: false,
+    });
+    expect(h.inserted).toHaveLength(1);
+    expect(h.inserted[0]).toMatchObject({
+      id: owed.id,
+      type: "focus_session.closed.completed",
+      subjectKey: `focus_session:${SESSION}`,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      cause: null,
+      dedupeKey: null,
+      createdAt: AT,
+      payload: {
+        subjectType: "focus_session",
+        subjectId: SESSION,
+        action: "closed",
+        data: { status: "closed" },
+        sessionId: SESSION,
+        delivery: "shadow",
+      },
+    });
+    // A catalogued type is not said.
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
+  it("an uncatalogued type is owed AND said, never refused (until P2b)", async () => {
+    const fact = {
+      subjectType: "focus_session",
+      action: "no_such_fact_e2",
+      subjectId: SESSION,
+      userId: "person-1",
+      data: {},
+      delivery: "full" as const,
+    };
+    expect(owedEventType(fact)).toBe("focus_session.no_such_fact_e2.completed");
+    await oweEvent({} as never, fact);
+    expect(h.inserted).toHaveLength(1);
+    expect(h.warn).toHaveBeenCalledTimes(1);
+    expect(h.warn.mock.calls[0][0]).toEqual({
+      type: "focus_session.no_such_fact_e2.completed",
+    });
+  });
+});
+
+describe("dispatchOwed", () => {
+  it("SHADOW: the events row is the fact's, the fan-out reaches the matcher alone with the durable id", async () => {
+    h.rows.set("fact-1", stored());
+    expect(await dispatchOwed("fact-1")).toBe(1);
+
+    expect(h.appended).toHaveLength(1);
+    expect(h.appended[0]).toMatchObject({
+      id: "fact-1",
+      type: "focus_session.closed.completed",
+      subjectId: SESSION,
+      subjectType: "focus_session",
+      userId: "person-1",
+      workspaceId: "ws-1",
+      sessionId: SESSION,
+      source: "api",
+      timestamp: AT,
+    });
+    expect(h.fanned).toHaveLength(1);
+    const { payload, skip } = h.fanned[0];
+    expect(skip).toEqual([
+      "search-index",
+      "stage-child-settle",
+      "webhook-delivery",
+    ]);
+    expect(skip).not.toContain(AUTOMATION_MATCHER_REACTOR_ID);
+    expect(payload).toMatchObject({
+      subjectType: "focus_session",
+      action: "closed",
+      subjectId: SESSION,
+      eventId: "fact-1",
+      durable: true,
+      data: { sessionId: SESSION, status: "closed" },
+    });
+    // The id is top-level, never in `data` (the fingerprint warning).
+    expect(payload.data.eventId).toBeUndefined();
+    expect(h.settled).toEqual([
+      {
+        id: "fact-1",
+        eventId: "fact-1",
+        delivered: ["automation-trigger-match"],
+        complete: true,
+      },
+    ]);
+  });
+
+  it("FULL: every reactor", async () => {
+    h.rows.set("fact-1", stored({ payload: { delivery: "full" } }));
+    await dispatchOwed("fact-1");
+    expect(h.fanned[0].skip).toEqual([]);
+    expect(h.settled[0].delivered).toHaveLength(4);
+  });
+
+  it("a row the door already logged under the fact's id is adopted: no second append", async () => {
+    h.rows.set("fact-1", stored());
+    h.logged = true;
+    expect(await dispatchOwed("fact-1")).toBe(1);
+    expect(h.appended).toHaveLength(0);
+    expect(h.settled[0]).toMatchObject({ eventId: "fact-1", complete: true });
+    expect(h.fanned).toHaveLength(1);
+  });
+
+  it("a race with the door's write: the repository's wrapped unique violation is adopted", async () => {
+    h.rows.set("fact-1", stored());
+    // The repository's own shape: its message, the driver error as `cause`.
+    h.appendError = new Error("Failed to append event: duplicate key", {
+      cause: Object.assign(new Error("duplicate key"), { code: "23505" }),
+    });
+    expect(await dispatchOwed("fact-1")).toBe(1);
+    expect(h.settled[0]).toMatchObject({ eventId: "fact-1", complete: true });
+    expect(h.fanned).toHaveLength(1);
+  });
+
+  it("a failed append fans out nothing and stays owed", async () => {
+    h.rows.set("fact-1", stored());
+    h.appendError = new Error("connection reset");
+    expect(await dispatchOwed("fact-1")).toBe(0);
+    expect(h.fanned).toHaveLength(0);
+    expect(h.settled[0]).toMatchObject({
+      eventId: null,
+      complete: false,
+      error: "log append: connection reset",
+    });
+  });
+
+  it("a retry skips the log row and the reactors an earlier attempt delivered", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        eventId: "fact-1",
+        delivered: ["webhook-delivery"],
+        payload: { delivery: "full" },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(0);
+    expect(h.fanned[0].skip).toEqual(["webhook-delivery"]);
+  });
+
+  it("a row held by another (or not in its turn) is not delivered here", async () => {
+    expect(
+      await dispatchOwed({ id: "nope", at: AT, type: "x", duplicate: false })
+    ).toBe(0);
+    expect(h.fanned).toHaveLength(0);
+  });
+
+  it("several facts go out in owe order", async () => {
+    h.rows.set("a", stored({ id: "a" }));
+    h.rows.set("b", stored({ id: "b" }));
+    h.order = ["b", "a"];
+    await dispatchOwed(["a", "b"]);
+    expect(h.settled.map((s) => s.id)).toEqual(["b", "a"]);
+  });
+
+  it("a park is said loudly", async () => {
+    h.rows.set("fact-1", stored({ attempts: 12 }));
+    h.appendError = new Error("still down");
+    h.parkNext = true;
+    await dispatchOwed("fact-1");
+    expect(h.error).toHaveBeenCalledTimes(1);
+    expect(h.error.mock.calls[0][1]).toMatch(/PARKED/);
+  });
+});
+
+describe("dispatchDueOwedEvents", () => {
+  it("delivers what is due and reports it", async () => {
+    h.rows.set("fact-1", stored());
+    h.rows.set("fact-2", stored({ id: "fact-2" }));
+    expect(await dispatchDueOwedEvents()).toEqual({
+      due: 2,
+      delivered: 2,
+      pruned: 0,
+    });
+  });
+});

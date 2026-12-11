@@ -9,6 +9,7 @@ import type {
   AutomationEdge,
   RunPathTaken,
 } from "@synap/database";
+import { isUnfiledAskDefinitionError } from "@synap/database";
 import { isRetryableError } from "@synap/intelligence-client";
 import { isPolicyBlocked } from "../utils/automation-governance.js";
 import { isWorkflowGuardBlocked } from "./steps/control-flow.js";
@@ -165,6 +166,11 @@ export function decideStepRetry(
   // is the same class — deterministic, same verdict every attempt. Treat both as
   // non-retryable BEFORE the transient check.
   if (isPolicyBlocked(err) || isWorkflowGuardBlocked(err))
+    return { retry: false, reason: "non-retryable" };
+  // A body holding a question that was never sent (`ask-definition-guard.ts`)
+  // is refused the same way on every attempt: a FAILURE (not a policy
+  // block), and never worth a second try.
+  if (isUnfiledAskDefinitionError(err))
     return { retry: false, reason: "non-retryable" };
   // Terminality is checked FIRST, before attempts: on the LAST attempt the
   // distinction is still worth reporting, and it costs nothing.
