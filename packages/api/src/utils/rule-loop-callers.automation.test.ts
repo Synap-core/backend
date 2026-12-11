@@ -53,3 +53,45 @@ describe("rule-loop automation caller", () => {
     expect(calls.at(-1)).toMatchObject({ personApproved: true });
   });
 });
+
+describe("rule-loop automation caller — the door's whole body", () => {
+  it("passes metadata (dataContract) and state through, never a server-owned key", async () => {
+    const dataContract = { mode: "reacts", gets: [], stores: [], sends: [] };
+    await callerFor(true).create({
+      ...op,
+      metadata: { dataContract, installedByPackage: "forged", note: "kept" },
+      state: { cursor: 3 },
+    });
+    const definition = calls.at(-1)!.definition as Record<string, unknown>;
+    expect(definition.metadata).toEqual({ dataContract, note: "kept" });
+    expect(definition.state).toEqual({ cursor: 3 });
+  });
+
+  it("reads the op's own triggerConfig first, else the flow's", async () => {
+    await callerFor(true).create({
+      ...op,
+      triggerType: "cron",
+      triggerConfig: { expression: "0 7 * * *" },
+      flowDefinition: {
+        nodes: [],
+        edges: [],
+        triggerConfig: { expression: "0 9 * * *" },
+      } as never,
+    });
+    expect(
+      (calls.at(-1)!.definition as { triggerConfig: unknown }).triggerConfig
+    ).toEqual({ expression: "0 7 * * *" });
+    await callerFor(true).create({
+      ...op,
+      triggerType: "cron",
+      flowDefinition: {
+        nodes: [],
+        edges: [],
+        triggerConfig: { expression: "0 9 * * *" },
+      } as never,
+    });
+    expect(
+      (calls.at(-1)!.definition as { triggerConfig: unknown }).triggerConfig
+    ).toEqual({ expression: "0 9 * * *" });
+  });
+});
