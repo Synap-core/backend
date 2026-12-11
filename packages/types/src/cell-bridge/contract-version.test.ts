@@ -60,7 +60,9 @@ import {
  * not the tables: its shape is 26's;
  * 28 adds `pod.health`.
  * 29 adds the count door (`entities.count`) and its list params.
- * 30 adds the block actions the host knows (`blockActions`: `answer-ask`,
+ * 30 adds the id lists (`ids` on `entities.get` and `graph.of`,
+ * `automationIds` on `automations.runs`).
+ * 31 adds the block actions the host knows (`blockActions`: `answer-ask`,
  * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
  * `set-space-icon` needs a pod that has it.
  */
@@ -93,7 +95,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   27: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
   28: "236270d64813ddc7b18027d8604618a677908cb5612d8beff4c5debea7efbe7e",
   29: "63868b6d12d47a6016944362183eb0a6a18781d6cb5486ebef203d397c90c8cf",
-  30: "6ca41ebd5e2cec3f419f4f417e49d1ec4e1faf98df9591a222fa1009282e9adf",
+  30: "642bd0a1bd45e97d9dd1c36f9ec00867bfb9b1062a9411e9b94ae139784758d9",
+  31: "TODO",
 };
 
 describe("the frame contract's version", () => {
