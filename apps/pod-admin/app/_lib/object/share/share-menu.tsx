@@ -1,0 +1,206 @@
+"use client";
+
+/**
+ * Share: ONE button in an object page's header (founder, 11 Dec 2026, pod
+ * document 1e8a8cf7). It replaces the reader bar's Copy link and the
+ * document header's Export button; its popover holds two sections, each in
+ * plain words.
+ *
+ *   Send a link        who can open it, said honestly (today the link is
+ *                      this pod's private address: only people who can
+ *                      already open the object can open it), then Copy
+ *                      link, the popover's one filled action (`CopyButton`,
+ *                      which says "Link copied" once the clipboard took it).
+ *   Download a copy    a document only: PDF, Markdown (.md), Print
+ *                      (`../export/download-section.tsx`).
+ *
+ * People by email and a public link are later slices (they need new doors);
+ * nothing here promises them. What the share is NEVER becomes a second
+ * status chip (one chip per header): the button's own text says the one
+ * thing it carries, "Making the PDF…" while a PDF is being made.
+ *
+ * Keyboard and screen reader: the trigger's name is its visible text; the
+ * popover is a dialog named "Share", it closes on Esc and gives focus back
+ * to the trigger (React Aria, through HeroUI); the live region that says
+ * what a PDF run came to sits beside the trigger, outside the popover, so it
+ * is heard when the popover is closed.
+ */
+
+import { useEffect, useId, useState } from "react";
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Spinner,
+} from "@heroui/react";
+import { Share2 } from "lucide-react";
+import { ambientCatalogLocale } from "@synap-core/types/i18n";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { CopyButton } from "../../copy-button";
+import { exportT } from "../export/copy";
+import {
+  DownloadSection,
+  useDocumentDownload,
+  type DocumentDownload,
+} from "../export/download-section";
+
+/**
+ * The address "Copy link" puts on the clipboard: `path` (an object's own
+ * page) made absolute on this pod, else the page as it is open now.
+ */
+export function shareLink(
+  path: string | null | undefined,
+  location: { href: string; origin: string }
+): string {
+  return path ? new URL(path, location.origin).toString() : location.href;
+}
+
+function useShareLink(path: string | null | undefined): string {
+  const [href, setHref] = useState("");
+  // There is no window on the server: read once mounted.
+  useEffect(() => setHref(shareLink(path, window.location)), [path]);
+  return href;
+}
+
+/** The popover as drawn: no reads. */
+export function ShareMenuView({
+  link,
+  audience,
+  download,
+  onOpenChange,
+}: {
+  link: string;
+  /** What the link opens, for the audience line. */
+  audience: "document" | "page";
+  /** The Download section, for a document; null for any other page. */
+  download: DocumentDownload | null;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const t = exportT();
+  const share = resolveActionLabel(
+    "share",
+    "imperative",
+    ambientCatalogLocale()
+  );
+  const linkHeadingId = useId();
+  const running = download?.state.running ?? false;
+  // While a PDF is being made the button says so; its name is its text.
+  const label = running ? t("share.running") : share;
+  return (
+    <span className="inline-flex shrink-0" data-share-menu="">
+      <span role="status" aria-live="polite" className="sr-only">
+        {download?.announcement ?? ""}
+      </span>
+      <Popover placement="bottom-end" onOpenChange={onOpenChange}>
+        <PopoverTrigger>
+          <Button
+            size="sm"
+            variant="bordered"
+            radius="md"
+            startContent={
+              running ? (
+                <Spinner size="sm" color="current" aria-hidden />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" aria-hidden />
+              )
+            }
+          >
+            {label}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={share}
+          className="min-w-[260px] max-w-[min(92vw,360px)] p-0"
+        >
+          <div className="flex w-full flex-col gap-4 p-4">
+            <section
+              aria-labelledby={linkHeadingId}
+              className="flex flex-col items-start gap-2"
+            >
+              <h2
+                id={linkHeadingId}
+                className="text-[13px] font-medium text-foreground"
+              >
+                {t("share.link.title")}
+              </h2>
+              <p className="text-[12.5px] leading-relaxed text-foreground/65">
+                {t(
+                  audience === "document"
+                    ? "share.link.audience.document"
+                    : "share.link.audience.page"
+                )}
+              </p>
+              <CopyButton
+                text={link}
+                label={t("share.link.copy")}
+                copiedLabel={t("share.link.copied")}
+                color="primary"
+                variant="solid"
+              />
+            </section>
+            {download && (
+              <div className="border-t border-foreground/[0.06] pt-4">
+                <DownloadSection
+                  state={download.state}
+                  receipt={download.receipt}
+                  onAction={download.onAction}
+                />
+              </div>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </span>
+  );
+}
+
+function DocumentShareMenu({
+  documentId,
+  link,
+  audience,
+}: {
+  documentId: string;
+  link: string;
+  audience: "document" | "page";
+}) {
+  const download = useDocumentDownload(documentId);
+  return (
+    <ShareMenuView
+      link={link}
+      audience={audience}
+      download={download}
+      onOpenChange={(open) => {
+        if (open) download.onOpen();
+      }}
+    />
+  );
+}
+
+/**
+ * The Share button of a page. `documentId`: the document a copy is made of
+ * (the page's document, or an entity's body); without one, only Send a
+ * link. `path`: the object's own page, when the page open now is not it (an
+ * entity drawn in the beside panel); else this page's address.
+ */
+export function ShareMenu({
+  documentId,
+  path,
+  audience = documentId && !path ? "document" : "page",
+}: {
+  documentId?: string | null;
+  path?: string | null;
+  audience?: "document" | "page";
+}) {
+  const link = useShareLink(path);
+  if (documentId) {
+    return (
+      <DocumentShareMenu
+        documentId={documentId}
+        link={link}
+        audience={audience}
+      />
+    );
+  }
+  return <ShareMenuView link={link} audience={audience} download={null} />;
+}

@@ -13,13 +13,13 @@
  *         object), then the title and its kind noun, then the page's MODES
  *         when it has some (a document's Read · Source switch, founder 4 Dec
  *         2026, design V1 f742f9cc: on the title row, at every width).
- *         Right: Copy link (it copies this page's address, which asks the
- *         reader to sign in: it shares nothing by itself, so it says what it
- *         does until the Share menu lands), the page's own doors ("Open in
+ *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
+ *         who the link reaches and copies it, and for a document holds
+ *         Download a copy: `ShareMenu`), the page's own doors ("Open in
  *         app"), and ⋯. The title is never a door: the mark is.
  *   ⋯     what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
- *         holds Copy link and the doors, which leave the bar to the title.
+ *         holds Share and the doors, which leave the bar to the title.
  *   body  the rest of the window, owning its scroll: no card, no box inside a
  *         box, no second scrollbar. A view and a stored HTML page fill the
  *         width; a document the console reads reads at the document frame
@@ -31,7 +31,6 @@
  * (React Aria).
  */
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
@@ -40,7 +39,6 @@ import {
   SegmentedChoice,
   type SegmentedOption,
 } from "../(admin)/components/segmented-choice";
-import { CopyButton } from "../_lib/copy-button";
 import { HostName } from "../_lib/host-name";
 import { SynapLockup } from "../_lib/brand/synap-mark";
 import { useReceiverIdentity } from "../_lib/receiver-shell";
@@ -49,6 +47,7 @@ import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
+import { ShareMenu } from "../_lib/object/share/share-menu";
 import { navHref } from "../../lib/console-nav";
 import { openT } from "./copy";
 import {
@@ -56,13 +55,6 @@ import {
   readerBodyClass,
   type ReaderLayout,
 } from "./reader-model";
-
-/** This page's own address, read once mounted (there is no window on the server). */
-function usePageHref(): string {
-  const [href, setHref] = useState("");
-  useEffect(() => setHref(window.location.href), []);
-  return href;
-}
 
 /**
  * How the page's body can be looked at (a document: Read · Source): exactly
@@ -83,14 +75,16 @@ export function OpenReader({
   facts,
   advanced,
   modes,
+  shareDocumentId,
   children,
 }: Pick<ObjectPageProps, "header" | "facts" | "advanced" | "children"> & {
   layout: ReaderLayout;
   modes?: ReaderModes | null;
+  /** The document a copy is made of (Share's Download section); none: a link only. */
+  shareDocumentId?: string | null;
 }) {
   const t = openT();
   const { podHost, identity, canGoHome } = useReceiverIdentity();
-  const href = usePageHref();
   const noun = header.noun ?? kindLabel(header.kind);
   // The trail's last crumb is this page (its title is the h1).
   const parents = (header.breadcrumb ?? []).slice(0, -1);
@@ -109,15 +103,7 @@ export function OpenReader({
       className="shrink-0"
     />
   ) : null;
-  const copyLink = (
-    <CopyButton
-      text={href}
-      label={t("reader.copyLink")}
-      copiedLabel={t("reader.linkCopied")}
-      ariaLabel={t("reader.copyLink.aria")}
-      variant="light"
-    />
-  );
+  const share = <ShareMenu documentId={shareDocumentId} />;
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-foreground/[0.06] px-3 sm:gap-3 sm:px-4">
@@ -170,7 +156,7 @@ export function OpenReader({
               {noun}
             </span>
           )}
-          {/* Below `sm` the state mark folds into ⋯ (with Copy link and the
+          {/* Below `sm` the state mark folds into ⋯ (with Share and the
               doors), so a phone's bar keeps the title and the modes. */}
           {statusPill && (
             <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
@@ -187,7 +173,7 @@ export function OpenReader({
           )}
         </div>
         <div className="hidden shrink-0 items-center gap-2 sm:flex">
-          {copyLink}
+          {share}
           {doors}
         </div>
         <Popover placement="bottom-end">
@@ -207,7 +193,7 @@ export function OpenReader({
             <div className="flex w-full flex-col gap-4 p-4">
               <div className="flex flex-wrap items-center gap-2 sm:hidden">
                 {statusPill}
-                {copyLink}
+                {share}
                 {doors}
               </div>
               {header.summary && (
