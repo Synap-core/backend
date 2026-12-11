@@ -1,8 +1,8 @@
 /**
- * An agent's personalities (0504: duties and personalities are one object)
+ * An agent's personalities (0506: duties and personalities are one object)
  * on PGlite, through the real tRPC doors (`personalities.forAgent`,
  * `setAgentDefault`, `addToAgent`, `removeFromAgent`, `usedBy`) on the real
- * migrations 0471 and 0504:
+ * migrations 0471 and 0506:
  *
  *   - an agent holds ONE default (its `users.agent_role`, set through the
  *     duty door, which attaches its skills as the `duty` preset) or none, and
@@ -95,7 +95,7 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE personalities`);
   await h.client!.exec(`DROP TABLE agent_personalities`);
   await h.client!.exec(migration("0471_personalities.sql"));
-  await h.client!.exec(migration("0504_personalities_one_object.sql"));
+  await h.client!.exec(migration("0506_personalities_one_object.sql"));
   await q(
     `INSERT INTO users (id, email, name, user_type, agent_type, created_by_user_id, email_verified, timezone, locale, is_personal_agent) VALUES
       ($1, 'p@x', 'P', 'human', NULL, NULL, true, 'UTC', 'en', false),

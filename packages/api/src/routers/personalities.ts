@@ -9,7 +9,7 @@
  *   personalities.upsert(input) → { status: "applied", personality }
  *   personalities.archive({ slug, scope? }) → { status: "applied" }
  *
- * ONE OBJECT (0504): agent duties merged in; an agent holds one default (or
+ * ONE OBJECT (0506): agent duties merged in; an agent holds one default (or
  * none) plus several it can also be (`services/personalities/
  * agent-personalities.ts`):
  *

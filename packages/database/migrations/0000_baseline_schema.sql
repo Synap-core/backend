@@ -7159,7 +7159,7 @@ CREATE TABLE IF NOT EXISTS "personalities" (
   "archived_at"        timestamp with time zone,
   "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"         timestamp with time zone NOT NULL DEFAULT now(),
-  -- 0504: what a duty carried (duties merged into personalities).
+  -- 0506: what a duty carried (duties merged into personalities).
   "write_mode"         text,
   "worker"             boolean NOT NULL DEFAULT false,
   "metadata"           jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -7187,9 +7187,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
 CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
   ON "personalities" ("owner_user_id");
 
--- 0504: personalities, one object. What an agent CAN ALSO BE (its default is
+-- 0506: personalities, one object. What an agent CAN ALSO BE (its default is
 -- `users.agent_role`, the default personality's slug). The official
--- personalities, the merge of duties and the foreign keys are 0504's (it runs
+-- personalities, the merge of duties and the foreign keys are 0506's (it runs
 -- after the baseline on a new pod); the baseline only carries the table.
 CREATE TABLE IF NOT EXISTS "agent_personalities" (
   "agent_user_id"    text NOT NULL,

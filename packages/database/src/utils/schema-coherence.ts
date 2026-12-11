@@ -832,28 +832,28 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "slug",
     addedBy: "0471_personalities.sql",
   },
-  // Personalities, one object (0504): every door that sets an agent's duty
+  // Personalities, one object (0506): every door that sets an agent's duty
   // reads a personality's write mode and worker flag; an agent's "can also
   // be" list and the runner's `{ role }` match read agent_personalities.
   {
     table: "personalities",
     column: "write_mode",
-    addedBy: "0504_personalities_one_object.sql",
+    addedBy: "0506_personalities_one_object.sql",
   },
   {
     table: "personalities",
     column: "worker",
-    addedBy: "0504_personalities_one_object.sql",
+    addedBy: "0506_personalities_one_object.sql",
   },
   {
     table: "personalities",
     column: "metadata",
-    addedBy: "0504_personalities_one_object.sql",
+    addedBy: "0506_personalities_one_object.sql",
   },
   {
     table: "agent_personalities",
     column: "personality_id",
-    addedBy: "0504_personalities_one_object.sql",
+    addedBy: "0506_personalities_one_object.sql",
   },
   // Pod health (0476): the 15-min health tick writes every due metric's
   // reading here and diagnose `work` / `reactions` read it; a missing table

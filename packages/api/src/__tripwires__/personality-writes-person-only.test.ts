@@ -14,7 +14,7 @@
  *   3. no procedure of that router is key-reachable (none carries the API-key
  *      middleware), and the Hub tRPC router does not mount it.
  *
- * ONE OBJECT (0504): duties merged into personalities, so two more writes
+ * ONE OBJECT (0506): duties merged into personalities, so two more writes
  * reach the table, both a person's:
  *   4. a pod-wide personality added as a DUTY (`insertPodPersonality`) is
  *      written only by the duty door (`services/agent-duties.ts`), whose
@@ -88,7 +88,7 @@ describe("tripwire: personalities are written by a person only", () => {
     expect(callers).toEqual([DOOR]);
   });
 
-  it("a duty reaches the table only through the duty door (0504)", () => {
+  it("a duty reaches the table only through the duty door (0506)", () => {
     const callers = (re: RegExp, except: string) =>
       files
         .filter((f) => f.rel !== except && re.test(f.text))

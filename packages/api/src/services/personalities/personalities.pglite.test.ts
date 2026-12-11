@@ -75,11 +75,11 @@ const M0471 = readFileSync(
   resolve(HERE, "../../../../database/migrations/0471_personalities.sql"),
   "utf8"
 );
-// 0504: duties merged in (the six official duties are pod-wide personalities).
-const M0504 = readFileSync(
+// 0506: duties merged in (the six official duties are pod-wide personalities).
+const M0506 = readFileSync(
   resolve(
     HERE,
-    "../../../../database/migrations/0504_personalities_one_object.sql"
+    "../../../../database/migrations/0506_personalities_one_object.sql"
   ),
   "utf8"
 );
@@ -131,7 +131,7 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE personalities`);
   await h.client!.exec(`DROP TABLE agent_personalities`);
   await h.client!.exec(M0471);
-  await h.client!.exec(M0504);
+  await h.client!.exec(M0506);
   await q(
     `INSERT INTO workspaces (id, name, settings) VALUES
       ($1, 'Builder', '{"agentPersonality":"brainstorm"}'),
@@ -288,7 +288,7 @@ describe("turn resolution: pick › channel › space › the agent's default �
     ).toEqual({ ok: true, personality: null });
   });
 
-  it("no channel or space value: the turn wears the default of the person's Synap AI (0504)", async () => {
+  it("no channel or space value: the turn wears the default of the person's Synap AI (0506)", async () => {
     // C's ONE personal AI (decision 6b45c6c3): the agent every chat turn of
     // C's acts as. Its default is set through the real door.
     const C = "carol";
@@ -425,7 +425,7 @@ describe("writes: a person's own, on the person's doors", () => {
     ).toMatchObject({ personality: { name: "Scout 3" } });
   });
 
-  it("an edit that leaves a duty's write mode and worker flag out keeps them (0504)", async () => {
+  it("an edit that leaves a duty's write mode and worker flag out keeps them (0506)", async () => {
     await as(ADMIN).upsert({
       slug: "reviewer",
       name: "Reviewer",
