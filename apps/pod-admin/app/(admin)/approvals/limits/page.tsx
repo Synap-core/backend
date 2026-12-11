@@ -25,11 +25,9 @@
  */
 
 import { Button, addToast } from "@heroui/react";
-import { ArrowLeft, Plus } from "lucide-react";
-import Link from "next/link";
+import { Plus } from "lucide-react";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -42,11 +40,8 @@ import {
 } from "../../../../lib/governance-ceilings/limits-model";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { ListCard } from "../../components/list-page";
-import {
-  PageFallback,
-  PageHeader,
-  PageShell,
-} from "../../components/page-header";
+import { PageFallback, PageShell } from "../../components/page-header";
+import { ExceptionsHeader } from "../_lib/exceptions-frame";
 import { en, fr } from "./_lib/copy";
 import { DefaultLimitLine, LimitLine, useWhoWords } from "./_lib/limit-line";
 import { AddLimitModal } from "./_lib/add-limit-modal";
@@ -120,16 +115,9 @@ function LimitsInner() {
 
   return (
     <PageShell>
-      <Link
-        href={navHref("approvals")}
-        className="mb-5 flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/65 transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        {t("back")}
-      </Link>
-      <PageHeader
-        title={t("title")}
-        description={t("description")}
+      {/* Exceptions' Limits tab (founder, 10–11 Dec 2026). */}
+      <ExceptionsHeader
+        tab="limits"
         actions={
           <Button
             size="sm"
@@ -142,6 +130,9 @@ function LimitsInner() {
           </Button>
         }
       />
+      <p className="mb-4 max-w-2xl text-[13px] text-foreground/65">
+        {t("description")}
+      </p>
 
       <ListCard
         title={t("list.title")}

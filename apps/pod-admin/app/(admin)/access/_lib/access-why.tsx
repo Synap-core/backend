@@ -32,7 +32,7 @@ import {
   whereText,
   type AccessReadingLike,
 } from "../../../_lib/access/access-view";
-import { markInk } from "./access-grid";
+import { AccessLevelMark } from "../../../_lib/access/level-mark";
 import { WHO_CAN_CATALOGS } from "./copy";
 import { cellView, holderHref, type AccessGridRow } from "./who-can-model";
 
@@ -71,16 +71,12 @@ export function AccessWhyDrawer({
       title={holder?.name ?? ""}
       subtitle={space ? t("why.inSpace", { area, space }) : area}
       headerRight={
-        view ? (
-          <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
-            <span
-              className={`text-[15px] ${markInk(view.mark.tone)}`}
-              aria-hidden
-            >
-              {view.mark.glyph}
-            </span>
-            {view.word ?? t("legend.unread")}
-          </span>
+        view && cell ? (
+          <AccessLevelMark
+            level={cell.unread ? "unread" : cell.level}
+            locale={locale}
+            unreadWord={ta("access.level.unread")}
+          />
         ) : undefined
       }
     >
