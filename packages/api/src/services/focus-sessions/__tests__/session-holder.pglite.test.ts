@@ -836,64 +836,115 @@ describe("nobody is running it: ONE rule for 'handed to' (review of #1761)", () 
   });
 });
 
-describe("nobody is running it: handed at reads THIS session's run and room", () => {
-  it("is the session's own run's assignedAt, never the agent's entry in another room; the read does not throw", async () => {
-    // Before: the select field printed `${focusSessions.id}` and
-    // `${focusSessions.channelId}` bare, so the subqueries read `pr.id` (no
-    // run ever matched) and `cm.channel_id = cm.channel_id` (every room the
-    // agent sits in): a session handed hours ago read as handed a minute ago,
-    // and before #1768 the room read returned 1,377 rows and the needs-you
-    // read failed with "more than one row returned by a subquery".
-    const S_RUN = randomUUID();
+describe("nobody is running it: handed at is THE hand clock (sessionHandedAtSql)", () => {
+  /** An instant `ms` ago, as Postgres stores it (whole milliseconds). */
+  const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const H = 3_600_000;
+
+  /**
+   * A session handed to STALE, started 5 h ago, in its own room; plus the
+   * two traces that are NOT its hand: STALE's entry in two OTHER rooms a
+   * minute ago, and the session's run whose holder was named an hour ago.
+   */
+  async function handedSession() {
+    const S = randomUUID();
     const room = randomUUID();
     const otherRooms = [randomUUID(), randomUUID()];
-    const assignedAt = new Date(Date.now() - 3 * 3_600_000);
-    await session(S_RUN, { agentIds: [STALE] });
+    const startedAt = at(5 * H);
+    await session(S, { agentIds: [STALE] });
     await q(
-      `update focus_sessions set channel_id = $2, started_at = now() - interval '5 hours', created_at = now() - interval '5 hours' where id = $1`,
-      [S_RUN, room]
+      `update focus_sessions set channel_id = $2, started_at = $3, created_at = $3 where id = $1`,
+      [S, room, startedAt]
     );
-    const member = (channelId: string, ageSecs: number) =>
-      q(
-        `insert into channel_members (id, channel_id, member_id, member_kind, role, added_by, created_at)
-         values ($1, $2, $3, 'ai_agent', 'member', $4, now() - make_interval(secs => $5))`,
-        [randomUUID(), channelId, STALE, OWNER, ageSecs]
-      );
-    // Its own room: the agent was enrolled before its run was assigned.
-    await member(room, 4 * 3600);
-    // Two OTHER rooms the same agent entered a minute ago.
-    for (const other of otherRooms) await member(other, 60);
+    for (const other of otherRooms) await member(other, at(60_000));
     const runId = randomUUID();
     await q(
       `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, holder, started_at)
-       values ($1, $2, $3, 'external-agent', 'queued', '{}'::jsonb, $4, $5::jsonb, now() - interval '3 hours')`,
+       values ($1, $2, $3, 'external-agent', 'queued', '{}'::jsonb, $4, $5::jsonb, now() - interval '1 hour')`,
       [
         runId,
         randomUUID(),
-        S_RUN,
+        S,
         OWNER,
         JSON.stringify({
-          agentUserId: STALE,
-          assignedAt: assignedAt.toISOString(),
+          kind: "agent",
+          id: STALE,
+          assignedAt: at(H),
+          claimedAt: null,
         }),
       ]
     );
-    try {
-      // STALE cannot be woken: it waits on the person from the hand itself.
-      const { sessions } = await listSessionsNobodyRuns({
-        userId: OWNER,
-        sessionIds: [S_RUN],
-      });
-      expect(
-        sessions.map((s) => [s.id, s.agentUserId, s.since.toISOString()])
-      ).toEqual([[S_RUN, STALE, assignedAt.toISOString()]]);
-    } finally {
+    const cleanup = async () => {
       await q(`delete from playbook_runs where id = $1`, [runId]);
       await q(
         `delete from channel_members where channel_id = any($1::uuid[])`,
         [[room, ...otherRooms]]
       );
-      await q(`delete from focus_sessions where id = $1`, [S_RUN]);
+      await q(`delete from focus_sessions where id = $1`, [S]);
+    };
+    return { S, room, startedAt, cleanup };
+  }
+  const member = (channelId: string, createdAt: string) =>
+    q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role, added_by, created_at)
+       values ($1, $2, $3, 'ai_agent', 'member', $4, $5)`,
+      [randomUUID(), channelId, STALE, OWNER, createdAt]
+    );
+  /** STALE cannot be woken: nobody-running's `since` IS its handed at. */
+  const nobodySince = async (S: string) =>
+    (
+      await listSessionsNobodyRuns({ userId: OWNER, sessionIds: [S] })
+    ).sessions.map((s) => [s.id, s.agentUserId, s.since.toISOString()]);
+  /** The worker's clock: orient's handedToYou item for STALE. */
+  const workerHandedAt = async (S: string) => {
+    const { readHandedToYou } = await import("../../discover/start-here.js");
+    const handed = await readHandedToYou(OWNER, STALE);
+    if (!("items" in handed)) throw new Error("handedToYou unavailable");
+    return handed.items.find((i) => i.id === S)?.handedAt;
+  };
+
+  it("reads THIS session's room, never the agent's entry in another room, never the run's assignedAt; the read does not throw", async () => {
+    // Before #1768 the subqueries printed the session's columns bare, so the
+    // room read matched every room the agent sits in (1,377 rows on the live
+    // pod, "more than one row returned by a subquery"). Before this lane the
+    // run's `holder.assignedAt` counted too: that is when the RUN's holder
+    // was named (its claim window), not when the agent was handed.
+    const { S, room, cleanup } = await handedSession();
+    const enrolled = at(4 * H);
+    await member(room, enrolled);
+    try {
+      expect(await nobodySince(S)).toEqual([[S, STALE, enrolled]]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("AGREE: nobody-running and orient's handedToYou give the same handed at, from start, room entry and mark alike", async () => {
+    // One clock for the person (nobody-running) and the worker (handedToYou):
+    // a twin derivation made the person hear "nobody runs it" on a clock the
+    // worker never saw (it read the run's assignedAt, an hour ago here).
+    const { S, room, startedAt, cleanup } = await handedSession();
+    const agree = async (expected: string) => {
+      const worker = await workerHandedAt(S);
+      expect(worker).toBe(expected);
+      expect(await nobodySince(S)).toEqual([[S, STALE, worker]]);
+    };
+    try {
+      // Put on the roster when the session began: the session's start.
+      await agree(startedAt);
+      // Enrolled in its room later (a hand before the mark existed).
+      const enrolled = at(4 * H);
+      await member(room, enrolled);
+      await agree(enrolled);
+      // Marked handed later still (`attachSessionAgent`'s mark).
+      const marked = at(2 * H);
+      await q(
+        `update focus_sessions set metadata = jsonb_build_object('handedAt', jsonb_build_object($2::text, $3::text)) where id = $1`,
+        [S, STALE, marked]
+      );
+      await agree(marked);
+    } finally {
+      await cleanup();
     }
   });
 });
