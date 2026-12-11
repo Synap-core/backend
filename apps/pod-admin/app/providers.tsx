@@ -14,7 +14,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { HeroUIProvider, ToastProvider } from "@heroui/react";
 import { ThemeProvider as NextThemesProvider } from "next-themes";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
 import SuperJSON from "superjson";
 import { trpc, POD_URL } from "../lib/trpc";
@@ -26,6 +30,8 @@ import {
   QUERY_CACHE_BUSTER,
 } from "../lib/query-persist";
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
+import { markFrameReadsStale } from "./_lib/object/content/frame-read-cache";
+import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
 import { CommandBarProvider } from "./_lib/command-bar/command-bar";
 import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-provider";
@@ -52,23 +58,28 @@ export function Providers({
 }) {
   // QueryClient + tRPC client created once per mount — `useState` keeps
   // them stable across re-renders without using a ref.
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          // These mirror `QUERY_CACHE_DEFAULTS` in `@synap-core/sdk`
-          // (synap-app). Pod admin cannot import synap-app packages, so it
-          // keeps a copy: change both together. gcTime outlives staleTime so a
-          // page opened again within 30 min draws at once and refetches.
-          queries: {
-            staleTime: 60_000,
-            gcTime: 30 * 60_000,
-            refetchOnWindowFocus: false,
-            retry: 1,
-          },
+  const [queryClient] = useState(() => {
+    const client: QueryClient = new QueryClient({
+      // A write from the console may move what a map draws: every kept map
+      // read is read anew at its next visit (`frame-read-cache.ts`).
+      mutationCache: new MutationCache({
+        onSuccess: () => markFrameReadsStale(client),
+      }),
+      defaultOptions: {
+        // These mirror `QUERY_CACHE_DEFAULTS` in `@synap-core/sdk`
+        // (synap-app). Pod admin cannot import synap-app packages, so it
+        // keeps a copy: change both together. gcTime outlives staleTime so a
+        // page opened again within 30 min draws at once and refetches.
+        queries: {
+          staleTime: 60_000,
+          gcTime: 30 * 60_000,
+          refetchOnWindowFocus: false,
+          retry: 1,
         },
-      })
-  );
+      },
+    });
+    return client;
+  });
 
   const [trpcClient] = useState(() => {
     const transport = {
@@ -98,6 +109,10 @@ export function Providers({
       ],
     });
   });
+
+  // The renderer set this tab draws follows the pod's installed set
+  // (`lib/renderer-set-follow.ts`): an update elsewhere reaches open tabs.
+  useEffect(() => followRendererSet(queryClient), [queryClient]);
 
   // What this browser kept for this identity comes back, then stays current
   // (`lib/query-persist.ts`). Pages do not wait for it.
