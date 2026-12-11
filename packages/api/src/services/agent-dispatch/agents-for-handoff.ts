@@ -81,14 +81,8 @@ import {
   loadWakerSeenAt,
   wakesAgentsOf,
 } from "../computer-waker.js";
-import {
-  HAND_OFF_ACCEPT,
-  namedVerdicts,
-  routeRefusalLine,
-  type RouteRefusal,
-} from "./route.js";
-
-export { PULL_LIVE_WINDOW_MS } from "../agent-presence.js";
+import { HAND_OFF_ACCEPT, namedVerdicts, type RouteRefusal } from "./route.js";
+import { resolveRouteRefusalLine } from "@synap-core/types/vocabulary";
 
 export interface HandoffComputer {
   /**
@@ -193,19 +187,17 @@ export interface HandoffRoster {
   computers: Array<HandoffComputer & { agents: number }>;
 }
 
-export async function readAgentsForHandoff(
-  userId: string,
-  opts: {
-    /** The agent that would do the handing (the MCP key's agent). */
-    callerAgentUserId?: string | null;
-    now?: Date;
-    /** The installed templates, when the caller already read them (one read per request). */
-    installedTemplates?: readonly InstalledAgentTemplate[];
-  } = {}
-): Promise<HandoffRoster> {
-  const now = opts.now ?? new Date();
-  const caller = opts.callerAgentUserId ?? null;
-  const visible = await queryAgentUsers({ userId }, undefined);
+/**
+ * The roster's first reads: the agents `userId` can see (`queryAgentUsers`,
+ * THE floor) and the computers they run on. `onlyIds` narrows to those
+ * agents and their host computers (the same floor, fewer rows).
+ */
+async function readVisibleAgents(userId: string, onlyIds?: readonly string[]) {
+  const visible = await queryAgentUsers(
+    { userId },
+    undefined,
+    onlyIds ? { ids: onlyIds } : {}
+  );
   const ids = visible.map((r) => r.id);
   const identity = ids.length
     ? await db
@@ -254,34 +246,211 @@ export async function readAgentsForHandoff(
         .from(users)
         .where(inArray(users.id, machineIds))
     : [];
-  const machineNameOf = new Map(
-    machineRows.map((m) => [m.id, machineName(m)] as const)
+  return { kindOf, agentRows, agentIds, machineIds, machineRows };
+}
+type VisibleAgents = Awaited<ReturnType<typeof readVisibleAgents>>;
+
+/** What THE wake rule and the route read for the visible agents, one read each. */
+async function readWakeFacts(
+  userId: string,
+  v: VisibleAgents,
+  installedRead: Promise<readonly InstalledAgentTemplate[]>,
+  now: Date
+) {
+  const [presence, dispatch, verdicts, installedTemplates, wakerSeenAt] =
+    await Promise.all([
+      loadAgentPresence(v.agentIds, now),
+      loadAgentDispatchSummaries(v.agentIds),
+      namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, v.agentIds),
+      installedRead,
+      loadWakerSeenAt(v.machineIds),
+    ]);
+  return {
+    presence,
+    dispatch,
+    verdicts,
+    installedTemplates,
+    wakerSeenAt,
+    machineNameOf: new Map(
+      v.machineRows.map((m) => [m.id, machineName(m)] as const)
+    ),
+    belongsToOf: new Map(
+      v.machineRows.map((m) => [m.id, m.belongsTo ?? null] as const)
+    ),
+    wakesAgentsOfMachine: new Map(
+      v.machineRows.map((m) => [m.id, wakesAgentsOf(m.agentMetadata)] as const)
+    ),
+  };
+}
+type WakeFacts = Awaited<ReturnType<typeof readWakeFacts>>;
+
+/** An agent's row without what only the full roster adds (duty, open, work, preview). */
+export type AgentWakeRow = Omit<
+  HandoffAgent,
+  "duty" | "open" | "allowedWork" | "handOff" | "handOffReason"
+>;
+
+/**
+ * ONE agent's row from the facts above: where it runs, its reach, whether
+ * it is live, whether it can take the person's work, its template and THE
+ * wake (`deriveAgentWake`). The full roster and the narrow read
+ * ({@link readAgentWakes}) both derive through here.
+ */
+function deriveAgentRow(
+  r: VisibleAgents["agentRows"][number],
+  v: VisibleAgents,
+  f: WakeFacts,
+  now: Date
+): AgentWakeRow {
+  const seen = f.presence.get(r.id);
+  const kind = v.kindOf.get(r.id);
+  const hostId = kind?.hostUserId ?? null;
+  // THE attribution order: its host computer, else where its key was last
+  // seen — which is `lastSeenOn`, never a computer (29 Nov 2026: a key
+  // label listed as a computer showed one Mac twice and linked agents to
+  // computers they do not run on).
+  const named = actorComputer({
+    hostName: hostId ? f.machineNameOf.get(hostId) : null,
+    keyLabel: seen?.hostLabel,
+  });
+  const computer: HandoffComputer | null =
+    named?.source === "host" && hostId
+      ? {
+          agentUserId: hostId,
+          name: named.name,
+          belongsTo: f.belongsToOf.get(hostId) ?? null,
+        }
+      : null;
+  const lastSeenOn = plainComputerName(seen?.hostLabel) || null;
+  const summary = f.dispatch.get(r.id);
+  const reach = summary?.reach ?? "pull";
+  const lastSeenAt = seen?.lastSeenAt ?? null;
+  const servedAt = seen?.servedAt ?? null;
+  // Presence reads where it RAN: its computer, else the computer its key
+  // was last seen on. The wake rule reads only its HOST computer: a key's
+  // label is not a computer, and nothing there can start it (an agent on no
+  // computer is `no_computer`: its fix is moving it onto one).
+  const ranSomewhere = !!computer || !!lastSeenOn;
+  const nobodyRuns = nobodyRunsOf({
+    reach,
+    onComputer: ranSomewhere,
+    servedAt,
+    now,
+  });
+  // pull: a RUNNER serves it (decision 99fec634: live = a runner serves
+  // it), never "its key was used": an interactive conversation on the same
+  // identity takes no handed work.
+  const live =
+    reach === "dispatch"
+      ? !!summary?.binding && !summary.binding.error
+      : reach === "pull"
+        ? nobodyRuns === false
+        : true;
+  const whyNot = f.verdicts.get(r.id)?.refusal ?? null;
+  const resolved = resolveAgentTemplate(
+    { agentType: kind?.agentType, templateSlug: kind?.templateSlug },
+    f.installedTemplates
   );
-  const belongsToOf = new Map(
-    machineRows.map((m) => [m.id, m.belongsTo ?? null] as const)
+  const template: AgentTemplateRef | null = resolved
+    ? {
+        slug: resolved.slug,
+        label: resolved.label,
+        version: resolved.version,
+        wake: resolved.wake,
+        run: resolved.run,
+      }
+    : null;
+  const paused = r.pausedAt != null;
+  const wake = deriveAgentWake({
+    reach,
+    paused,
+    // The same health `live` reads for a dispatch agent.
+    bindingBroken: reach === "dispatch" && !live,
+    nobodyRuns,
+    template: resolved,
+    onComputer: !!hostId,
+    // What can start it: its host computer's waker (plan v2 slice 4), the
+    // wake lease + the "Wakes agents" switch; `null` = no waker ever ran there.
+    waker: hostId
+      ? computerWakerOf(
+          {
+            wakerSeenAt: f.wakerSeenAt.get(hostId) ?? null,
+            wakesAgents: f.wakesAgentsOfMachine.get(hostId) ?? false,
+          },
+          now
+        )
+      : null,
+  });
+  return {
+    agentUserId: r.id,
+    name: r.name,
+    agentType: kind?.agentType ?? null,
+    computer,
+    lastSeenOn,
+    reach,
+    canTakeYourWork: whyNot === null,
+    whyNot,
+    live,
+    paused,
+    lastSeenAt,
+    servedAt,
+    nobodyRuns,
+    template,
+    wake,
+  };
+}
+
+/**
+ * The rows of THESE agents only, by the roster's own derivation
+ * ({@link deriveAgentRow}): for a hot path that needs a few agents' wake
+ * (who nobody runs, `nobody-running.ts`), not the whole roster. An id that
+ * is not one of `userId`'s visible agents is absent. Reads only those
+ * agents and their host computers, and none of what only the full roster
+ * shows (duties, the work each may be handed, the hand-off preview, the
+ * computer list). A failed read throws.
+ */
+export async function readAgentWakes(
+  userId: string,
+  agentIds: readonly string[],
+  opts: { now?: Date } = {}
+): Promise<Map<string, AgentWakeRow>> {
+  const ids = [...new Set(agentIds)].filter(Boolean);
+  if (ids.length === 0) return new Map();
+  const now = opts.now ?? new Date();
+  // The templates do not depend on who is visible: read them alongside.
+  const installedRead = loadInstalledAgentTemplates();
+  const [v] = await Promise.all([
+    readVisibleAgents(userId, ids),
+    installedRead,
+  ]);
+  if (v.agentRows.length === 0) return new Map();
+  const f = await readWakeFacts(userId, v, installedRead, now);
+  return new Map(
+    v.agentRows.map((r) => [r.id, deriveAgentRow(r, v, f, now)] as const)
   );
-  const wakesAgentsOfMachine = new Map(
-    machineRows.map((m) => [m.id, wakesAgentsOf(m.agentMetadata)] as const)
-  );
+}
+
+export async function readAgentsForHandoff(
+  userId: string,
+  opts: {
+    /** The agent that would do the handing (the MCP key's agent). */
+    callerAgentUserId?: string | null;
+    now?: Date;
+    /** The installed templates, when the caller already read them (one read per request). */
+    installedTemplates?: readonly InstalledAgentTemplate[];
+  } = {}
+): Promise<HandoffRoster> {
+  const now = opts.now ?? new Date();
+  const caller = opts.callerAgentUserId ?? null;
+  const v = await readVisibleAgents(userId);
 
   // The installed templates, read ONCE: the wake rule and the work fit below
   // both read them.
   const installedRead = opts.installedTemplates
     ? Promise.resolve(opts.installedTemplates)
     : loadInstalledAgentTemplates();
-  const [
-    presence,
-    dispatch,
-    verdicts,
-    gate,
-    installedTemplates,
-    wakerSeenAt,
-    duties,
-    allowedWork,
-  ] = await Promise.all([
-    loadAgentPresence(agentIds, now),
-    loadAgentDispatchSummaries(agentIds),
-    namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, agentIds),
+  const [facts, gate, duties, allowedWork] = await Promise.all([
+    readWakeFacts(userId, v, installedRead, now),
     // A person staffing their own session is never gated (agent-hand-off.ts).
     caller
       ? dryRunAgentGovernanceDecision({
@@ -294,12 +463,10 @@ export async function readAgentsForHandoff(
           door: "chat",
         })
       : null,
-    installedRead,
-    loadWakerSeenAt(machineIds),
     // The duty catalog names each agent's duty — its default personality,
     // a pod-wide one or its person's own (0504); a failed read never costs
     // the roster (the slug still shows).
-    agentRows.some((r) => kindOf.get(r.id)?.role)
+    v.agentRows.some((r) => v.kindOf.get(r.id)?.role)
       ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
           (): AgentDuty[] => []
         )
@@ -307,9 +474,9 @@ export async function readAgentsForHandoff(
     // What each may be handed, from the templates above and the computers
     // already read (every agent's host is among `machineRows`): no second read.
     installedRead.then((installed) =>
-      readAllowedWork(agentIds, {
+      readAllowedWork(v.agentIds, {
         installed,
-        hostMeta: new Map(machineRows.map((m) => [m.id, m.agentMetadata])),
+        hostMeta: new Map(v.machineRows.map((m) => [m.id, m.agentMetadata])),
       })
     ),
   ]);
@@ -335,92 +502,19 @@ export async function readAgentsForHandoff(
         )
       : null;
 
-  const agents: HandoffAgent[] = agentRows.map((r) => {
-    const seen = presence.get(r.id);
-    const hostId = kindOf.get(r.id)?.hostUserId ?? null;
-    // THE attribution order: its host computer, else where its key was last
-    // seen — which is `lastSeenOn`, never a computer (29 Nov 2026: a key
-    // label listed as a computer showed one Mac twice and linked agents to
-    // computers they do not run on).
-    const named = actorComputer({
-      hostName: hostId ? machineNameOf.get(hostId) : null,
-      keyLabel: seen?.hostLabel,
-    });
-    const computer: HandoffComputer | null =
-      named?.source === "host" && hostId
-        ? {
-            agentUserId: hostId,
-            name: named.name,
-            belongsTo: belongsToOf.get(hostId) ?? null,
-          }
-        : null;
-    const lastSeenOn = plainComputerName(seen?.hostLabel) || null;
-    const summary = dispatch.get(r.id);
-    const reach = summary?.reach ?? "pull";
-    const lastSeenAt = seen?.lastSeenAt ?? null;
-    const servedAt = seen?.servedAt ?? null;
-    // Presence reads where it RAN: its computer, else the computer its key
-    // was last seen on. The wake rule reads only its HOST computer: a key's
-    // label is not a computer, and nothing there can start it (an agent on no
-    // computer is `no_computer`: its fix is moving it onto one).
-    const ranSomewhere = !!computer || !!lastSeenOn;
-    const nobodyRuns = nobodyRunsOf({
-      reach,
-      onComputer: ranSomewhere,
-      servedAt,
-      now,
-    });
-    // pull: a RUNNER serves it (decision 99fec634: live = a runner serves
-    // it), never "its key was used": an interactive conversation on the same
-    // identity takes no handed work.
-    const live =
-      reach === "dispatch"
-        ? !!summary?.binding && !summary.binding.error
-        : reach === "pull"
-          ? nobodyRuns === false
-          : true;
-    const whyNot = verdicts.get(r.id)?.refusal ?? null;
-    const resolved = resolveAgentTemplate(
-      {
-        agentType: kindOf.get(r.id)?.agentType,
-        templateSlug: kindOf.get(r.id)?.templateSlug,
-      },
-      installedTemplates
-    );
-    const template: AgentTemplateRef | null = resolved
-      ? {
-          slug: resolved.slug,
-          label: resolved.label,
-          version: resolved.version,
-          wake: resolved.wake,
-          run: resolved.run,
-        }
-      : null;
-    const paused = r.pausedAt != null;
-    const wake = deriveAgentWake({
-      reach,
-      paused,
-      // The same health `live` reads for a dispatch agent.
-      bindingBroken: reach === "dispatch" && !live,
-      nobodyRuns,
-      template: resolved,
-      onComputer: !!hostId,
-      // What can start it: its host computer's waker (plan v2 slice 4), the
-      // wake lease + the "Wakes agents" switch; `null` = no waker ever ran there.
-      waker: hostId
-        ? computerWakerOf(
-            {
-              wakerSeenAt: wakerSeenAt.get(hostId) ?? null,
-              wakesAgents: wakesAgentsOfMachine.get(hostId) ?? false,
-            },
-            now
-          )
-        : null,
-    });
+  const agents: HandoffAgent[] = v.agentRows.map((r) => {
+    const row = deriveAgentRow(r, v, facts, now);
+    const { whyNot } = row;
     // An agent adding ITSELF is joining, not a hand-off: never gated.
     const preview: { handOff: HandOffPreview; handOffReason: string | null } =
       whyNot
-        ? { handOff: "blocked", handOffReason: routeRefusalLine(whyNot, "It") }
+        ? {
+            handOff: "blocked",
+            handOffReason: resolveRouteRefusalLine({
+              reason: whyNot,
+              who: "It",
+            }),
+          }
         : !gate || r.id === caller || gate.outcome === "auto"
           ? { handOff: "direct", handOffReason: null }
           : atLimit
@@ -430,26 +524,26 @@ export async function readAgentsForHandoff(
                 handOffReason: gate.reason,
               };
     return {
-      agentUserId: r.id,
-      name: r.name,
-      agentType: kindOf.get(r.id)?.agentType ?? null,
-      duty: dutyOf(kindOf.get(r.id)?.role),
-      computer,
-      lastSeenOn,
-      reach,
-      canTakeYourWork: whyNot === null,
+      agentUserId: row.agentUserId,
+      name: row.name,
+      agentType: row.agentType,
+      duty: dutyOf(v.kindOf.get(r.id)?.role),
+      computer: row.computer,
+      lastSeenOn: row.lastSeenOn,
+      reach: row.reach,
+      canTakeYourWork: row.canTakeYourWork,
       whyNot,
-      live,
-      paused,
-      lastSeenAt,
-      servedAt,
-      nobodyRuns,
+      live: row.live,
+      paused: row.paused,
+      lastSeenAt: row.lastSeenAt,
+      servedAt: row.servedAt,
+      nobodyRuns: row.nobodyRuns,
       open: resolveAgentLaunch({
-        agentType: kindOf.get(r.id)?.agentType,
-        templates: installedTemplates,
+        agentType: row.agentType,
+        templates: facts.installedTemplates,
       }),
-      template,
-      wake,
+      template: row.template,
+      wake: row.wake,
       allowedWork: allowedWork.get(r.id) ?? [],
       ...preview,
     };
@@ -469,11 +563,11 @@ export async function readAgentsForHandoff(
   // agents run on it. A key's label is no computer (29 Nov 2026): it is the
   // agent's `lastSeenOn`, and an agent on no computer counts on none.
   const computers = new Map<string, HandoffComputer & { agents: number }>();
-  for (const m of machineRows) {
+  for (const m of v.machineRows) {
     if (m.createdByUserId !== userId) continue;
     computers.set(m.id, {
       agentUserId: m.id,
-      name: machineNameOf.get(m.id)!,
+      name: facts.machineNameOf.get(m.id)!,
       belongsTo: m.belongsTo ?? null,
       agents: 0,
     });

@@ -201,6 +201,8 @@ externalSkillsApp.post(
         return c.json(
           {
             error: `Skill refused by gate: ${outcome.reason}`,
+            // A typed refusal (a person's "Never": `DENIED_BY_RULE`).
+            ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
             ...(outcome.enable ? { enable: outcome.enable } : {}),
             ...(outcome.enableProposal
               ? { enableProposal: outcome.enableProposal }
@@ -226,8 +228,14 @@ externalSkillsApp.post(
           result: { dryRun: true, skillId: outcome.skillId },
         });
       case "error":
-        // The skill ran and failed — the IS envelope this door always returned.
-        return c.json({ success: false as const, error: outcome.message });
+        // The skill ran and failed — the IS envelope this door always returned,
+        // with the verb's own refusal code as a field (`PDF_ENGINE_OFF`, …):
+        // the sentence never carries it.
+        return c.json({
+          success: false as const,
+          error: outcome.message,
+          ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
+        });
       case "run":
         break;
     }

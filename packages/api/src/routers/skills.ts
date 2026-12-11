@@ -2351,6 +2351,7 @@ export const skillsRouter = router({
         executionTimeMs: number;
         errorClass?: string;
         providerRef?: string;
+        reasonCode?: string;
         held?: unknown;
       } =
         outcome.kind === "run"
@@ -2363,6 +2364,7 @@ export const skillsRouter = router({
               ...(outcome.providerRef
                 ? { providerRef: outcome.providerRef }
                 : {}),
+              ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
               ...(outcome.held ? { held: outcome.held } : {}),
             };
 

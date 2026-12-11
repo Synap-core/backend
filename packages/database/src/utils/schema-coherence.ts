@@ -1467,6 +1467,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "uses",
     addedBy: "0363_key_requests_and_role_uses.sql",
   },
+  // Pod-wide roles (0505): every role read filters on `scope` and the wire
+  // shape carries `created_by`.
+  {
+    table: "grant_roles",
+    column: "scope",
+    addedBy: "0505_grant_roles_pod_wide.sql",
+  },
+  {
+    table: "grant_roles",
+    column: "created_by",
+    addedBy: "0505_grant_roles_pod_wide.sql",
+  },
 
   // apps — a developer's application identity (0309, App Connect v1). `public_id`
   // is the app id AND the `client_id` a grant carries; a missing column means a
@@ -2563,6 +2575,16 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   // How a worker's run ended (0497). Absence means every runner stamp fails
   // (its insert names `exit_code`, logged, never fatal) and a run's end is
   // never recorded.
+  {
+    table: "session_runners",
+    column: "exit_code",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
+  {
+    table: "session_runners",
+    column: "verdict",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
   {
     table: "session_runners",
     column: "launched_by",

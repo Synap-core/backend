@@ -5713,7 +5713,8 @@ CREATE INDEX IF NOT EXISTS "grants_on_behalf_of_idx" ON "grants" ("on_behalf_of"
 -- grant roles (0307) — reusable permission lists; grants.role_id = lineage.
 CREATE TABLE IF NOT EXISTS "grant_roles" (
   "id"              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  "user_id"         text        NOT NULL,
+  -- 0505: the owner of a `person` role; NULL for a `pod` role (nobody owns it).
+  "user_id"         text,
   "name"            text        NOT NULL,
   "description"     text        NOT NULL DEFAULT '',
   "permissions"     text[]      NOT NULL DEFAULT '{}'::text[],
@@ -5728,6 +5729,24 @@ CREATE TABLE IF NOT EXISTS "grant_roles" (
 );
 CREATE INDEX IF NOT EXISTS "grant_roles_user_idx" ON "grant_roles" ("user_id");
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];  -- 0363 (KEY_USES ids; NULL = the role sets no door)
+-- 0505: roles are pod-wide. `scope` pod (everyone sees, pod admins edit) or
+-- person (the old one-owner shape); `created_by` = who made it; active pod
+-- role names are distinct.
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "scope" text NOT NULL DEFAULT 'pod';
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "created_by" text;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_scope_check"
+    CHECK ("scope" IN ('pod', 'person'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_owner_check"
+    CHECK (("scope" = 'person') = ("user_id" IS NOT NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
+  ON "grant_roles" (lower(btrim("name")))
+  WHERE "scope" = 'pod' AND "archived_at" IS NULL;
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
@@ -6058,6 +6077,10 @@ CREATE INDEX IF NOT EXISTS idx_focus_sessions_automation_id
 CREATE INDEX IF NOT EXISTS "idx_focus_sessions_user_started_not_automation"
   ON "focus_sessions" ("user_id", "started_at" DESC, "id" DESC)
   WHERE NOT coalesce((("origin" = 'automation' OR ("metadata" #>> '{automationRunId}' IS NOT NULL or "metadata" #>> '{automationId}' IS NOT NULL)) AND "metadata" #>> '{triage,acceptedAt}' IS NULL AND "status" <> 'scheduled' AND "metadata" #>> '{kind}' IS DISTINCT FROM 'agent-proposal-package'), false);
+-- 0504: the conversation a session's client key names (the conversation
+-- change feed, `clientKeyConversationSql`).
+CREATE INDEX IF NOT EXISTS "idx_focus_sessions_client_key_conversation"
+  ON "focus_sessions" ((substr(metadata ->> 'clientKey', nullif(strpos(metadata ->> 'clientKey', '|conv:'), 0) + 6)));
 
 -- 0324: the lifecycle transition outbox (D8) — the event a status move owes,
 -- written in the move's own transaction; dispatched + retried from here.

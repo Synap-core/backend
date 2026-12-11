@@ -369,6 +369,35 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
     }
   );
 
+  withTemplate(
+    "synap_capture plan lane: a playbooks[] step keeps scope + stages to its caller",
+    async () => {
+      const { validatePlanOperations } =
+        await import("../services/capture-agent/capture-plan.js");
+      const { materializeCompositeGraph } =
+        await import("../utils/materialize-composite.js");
+      const gp = grantProcess((await grantsPackage()).playbooks);
+      const op = { ...gp, op: "create_playbook" as const, ref: "grant" };
+      expect(
+        validatePlanOperations([op] as never, { workspaceId: WS }),
+        "plan lane validation"
+      ).toEqual([]);
+      const create = vi.fn(async (_input: Record<string, unknown>) => ({
+        id: "pb-1",
+        status: "active" as const,
+      }));
+      await materializeCompositeGraph(
+        [op] as never,
+        { create: vi.fn() } as never,
+        { create: vi.fn() } as never,
+        undefined,
+        { playbookCaller: { create } as never }
+      );
+      expect(create).toHaveBeenCalledTimes(1);
+      expectMethod(create.mock.calls[0]![0], "plan lane caller");
+    }
+  );
+
   it("every door that extends the ONE schema is exercised here (derived set)", () => {
     const EXERCISED = new Set([
       "routers/playbooks.ts",
@@ -381,6 +410,9 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
       // fields from the ONE schema (create driven above; update reaches the
       // shared update door, not a create).
       "routers/mcp/tools/index.ts",
+      // the synap_capture plan lane checks a playbooks[] step with the ONE
+      // schema and passes it whole (driven above, to its caller)
+      "services/capture-agent/capture-plan.ts",
       // defines the schemas themselves
       "schemas/playbook-definition.ts",
       // not a door: the template reconcile normalizes `desired` through the

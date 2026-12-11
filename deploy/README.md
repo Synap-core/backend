@@ -424,7 +424,7 @@ If provisioning/update fails, inspect packet metadata first in pod diagnostics, 
 | Data                             | Where                                                                                                     | Survives `prune --volumes` / `down -v`? |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | Postgres cluster (synap, kratos) | volume `<project>_postgres_data` mounted at `/home/postgres/pgdata` (`PGDATA=/home/postgres/pgdata/data`) | No — that is why dumps exist            |
-| Scheduled dumps (hourly)         | `deploy/backups/postgres/<UTC>-auto/<db>.dump` (host directory; older ones are `-daily`)                  | Yes                                     |
+| Scheduled dumps (every 6 h)      | `deploy/backups/postgres/<UTC>-auto/<db>.dump` (host directory; older ones are `-daily`)                  | Yes                                     |
 | Pre-update / manual dumps        | `deploy/backups/postgres/<UTC>-pre-update/…`                                                              | Yes                                     |
 | "This pod has data" marker       | `deploy/state/postgres-initialized` (host directory)                                                      | Yes                                     |
 | Files (MinIO)                    | volume `minio_data`; exported to `deploy/backups/postgres/.minio-mirror` and pushed off-host              | No — the off-host snapshot has them     |
@@ -444,7 +444,7 @@ that — see the header of `pgdata-safety.sh`:
    dumped, committed to a `pgdata-rescue/*` image, copied onto the volume and
    verified by row counts before anything is recreated. Updates also take a
    verified `pre-update` dump of every database before migrations.
-4. `postgres-backup` runs `pgdata-safety.sh loop`: it dumps every database hourly
+4. `postgres-backup` runs `pgdata-safety.sh loop`: it dumps every database every 6 hours by default (the backup plan sets another cadence)
    (`PG_BACKUP_INTERVAL_SECONDS`, default 3600), keeps the newest `PG_BACKUP_KEEP`
    (6) plus one per day for `PG_BACKUP_KEEP_DAILY` (7) days, sets a dump of an
    emptied pod aside as `SUSPECT` (nothing pruned, nothing pushed, `.alarm`), pushes
@@ -457,7 +457,7 @@ that — see the header of `pgdata-safety.sh`:
 ```bash
 ./synap backup [label]                         # every database → backups/postgres/<ts>-<label>/ (local only)
 ./synap backup init                            # create the off-host repository, print the recovery kit ONCE
-./synap backup push                            # dump + encrypted snapshot now (the service does it hourly)
+./synap backup push                            # dump + encrypted snapshot now (the service does it every 6 h by default)
 ./synap backup drill [snapshot]                # restore into a throwaway postgres, compare fingerprints
 ./synap backup retention [--dry-run]           # forget + prune per the ladder below (--dry-run reads only)
 ./synap backup status                          # repository, last runs, alarms (also GET /status/backup)

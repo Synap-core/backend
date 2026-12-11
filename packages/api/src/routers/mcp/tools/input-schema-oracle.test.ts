@@ -144,6 +144,15 @@ const ACCEPTED: Record<string, string> = {
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  ...Object.fromEntries(
+    [
+      "properties.playbooks.description",
+      "properties.automations.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   ...Object.fromEntries(

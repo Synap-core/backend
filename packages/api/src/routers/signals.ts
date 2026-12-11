@@ -1324,6 +1324,11 @@ export interface LensClassWire {
   hasMore: boolean;
   /** Halves that FAILED. Non-empty ⇒ partial, never "empty". */
   unreadable: SignalSubRead[];
+  /**
+   * The caller left this class out (`classes`): it was NOT READ, so its
+   * empty rows and 0 are not "nothing here". Absent on a class that was read.
+   */
+  notAsked?: true;
 }
 
 export interface LensPageWire {
@@ -1429,22 +1434,46 @@ function picksAllowed(input: SignalScopeInput): boolean {
   );
 }
 
+/** A class the caller left out (`classes`): not read, said so. */
+const NOT_ASKED: LensClassWire = {
+  rows: [],
+  total: 0,
+  truncated: true,
+  hasMore: false,
+  unreadable: [],
+  notAsked: true,
+};
+
 async function readLensPage(
   ctx: SignalsCtx,
   input: SignalScopeInput,
   caps: Record<keyof typeof LENS_CAPS, number>,
   since: string | undefined,
-  opts: { picks?: boolean } = {}
+  opts: {
+    picks?: boolean;
+    /**
+     * The classes to read; absent = all. Blocking and Proposed come from ONE
+     * read (the attention union, which also holds the status banner), so it
+     * always runs; Happening, Produced and Happened each run only when asked.
+     */
+    classes?: ReadonlySet<keyof typeof LENS_CAPS>;
+  } = {}
 ): Promise<LensPageWire> {
+  const asked = (c: keyof typeof LENS_CAPS) =>
+    !opts.classes || opts.classes.has(c);
   const [attention, happening, produced, happened] = await Promise.all([
     readAttention(ctx, input, CLUSTER_PAGE_LIMIT),
-    settle("liveness", { signals: [] as Signal[], truncated: false }, () =>
-      readHappening(ctx, input)
-    ),
-    settle("outputs", { signals: [] as Signal[], truncated: false }, () =>
-      readProduced(ctx, input)
-    ),
-    readHappened(ctx, input, { limit: 100, since }),
+    asked("happening")
+      ? settle("liveness", { signals: [] as Signal[], truncated: false }, () =>
+          readHappening(ctx, input)
+        )
+      : null,
+    asked("produced")
+      ? settle("outputs", { signals: [] as Signal[], truncated: false }, () =>
+          readProduced(ctx, input)
+        )
+      : null,
+    asked("happened") ? readHappened(ctx, input, { limit: 100, since }) : null,
   ]);
   const counts = countOf(attention);
   const blocking = blockingSignals(attention);
@@ -1462,7 +1491,7 @@ async function readLensPage(
           {
             excludeSessionIds: sessionIdsOnPage([
               ...blocking,
-              ...happening.value.signals,
+              ...(happening?.value.signals ?? []),
             ]),
             projectNames: (ids) => readProjectNames(ctx, ids),
           }
@@ -1482,19 +1511,25 @@ async function readLensPage(
       byRow: true,
       failures: attention.failures.proposed,
     }),
-    happening: lensClass(happening.value.signals, caps.happening, {
-      truncated: happening.value.truncated,
-      failures: failuresOf(happening),
-    }),
-    produced: lensClass(produced.value.signals, caps.produced, {
-      truncated: produced.value.truncated,
-      failures: failuresOf(produced),
-    }),
-    happened: lensClass(happened.signals, caps.happened, {
-      truncated: happened.hasMore,
-      hasMore: happened.hasMore,
-      failures: happened.failures,
-    }),
+    happening: happening
+      ? lensClass(happening.value.signals, caps.happening, {
+          truncated: happening.value.truncated,
+          failures: failuresOf(happening),
+        })
+      : NOT_ASKED,
+    produced: produced
+      ? lensClass(produced.value.signals, caps.produced, {
+          truncated: produced.value.truncated,
+          failures: failuresOf(produced),
+        })
+      : NOT_ASKED,
+    happened: happened
+      ? lensClass(happened.signals, caps.happened, {
+          truncated: happened.hasMore,
+          hasMore: happened.hasMore,
+          failures: happened.failures,
+        })
+      : NOT_ASKED,
     status: statusFailed ? null : statusBanner(attention.statusNotifications),
     statusUnreadable: statusFailed,
   };
@@ -2086,6 +2121,25 @@ export const signalsRouter = router({
         /** Page lens only: per-class caps (defaults: `LENS_CAPS`, `@synap-core/types/lens`). */
         caps: LensCaps.optional(),
         /**
+         * Page lens only: the classes to read (default: all). A class left out
+         * is not read (no query) and comes back `notAsked: true`. Blocking and
+         * Proposed share one read, which always runs. Review asks
+         * `["blocking"]`: what waits on the person, without the three other
+         * reads on every poll.
+         */
+        classes: z
+          .array(
+            z.enum([
+              "blocking",
+              "proposed",
+              "happening",
+              "produced",
+              "happened",
+            ])
+          )
+          .min(1)
+          .optional(),
+        /**
          * Page lens only: also send the next-hour START tier (`page.picks`),
          * ranked by THE ranking. Pod / workspace scope only (Home).
          */
@@ -2120,7 +2174,10 @@ export const signalsRouter = router({
               input,
               { ...LENS_CAPS, ...input.caps },
               input.since,
-              { picks: input.picks === true }
+              {
+                picks: input.picks === true,
+                classes: input.classes ? new Set(input.classes) : undefined,
+              }
             ),
           };
         }

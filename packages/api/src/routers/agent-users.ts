@@ -151,16 +151,20 @@ const AGENT_MOVE_TRPC_CODE: Record<
  * `machine`): a surface with its own Computers page lists them there. The
  * default keeps them, because the desktop resolves a computer's page through
  * this roster (`object-nav` sends `machine` to the agent holder page).
+ *
+ * `ids` narrows the floor to those users (a reader that needs a few agents'
+ * rows, `readAgentWakes`): the same floor, fewer rows, never a wider one.
  */
 export async function queryAgentUsers(
   ctx: { userId: string },
   workspaceLens: Lens,
-  opts: { includeComputers?: boolean } = {}
+  opts: { includeComputers?: boolean; ids?: readonly string[] } = {}
 ) {
   const notAComputer =
     opts.includeComputers === false
       ? [drizzleSql`${users.agentType} IS DISTINCT FROM ${MACHINE_AGENT_TYPE}`]
       : [];
+  const onlyIds = opts.ids ? [inArray(users.id, [...opts.ids])] : [];
   // Agents tied by their person's memberships. `userVisibleWhere`
   // is the structural floor (only workspaces the caller can see); the lens
   // narrows within it. `null` lens = no tied rows (pod-wide only).
@@ -170,6 +174,7 @@ export async function queryAgentUsers(
     notAnAppAgent(users.id),
     userVisibleWhere(workspaceMembers.workspaceId, ctx.userId),
     ...notAComputer,
+    ...onlyIds,
   ];
 
   let includeTied = true;
@@ -235,7 +240,8 @@ export async function queryAgentUsers(
         eq(users.userType, "agent"),
         notAnAppAgent(users.id),
         drizzleSql`NOT EXISTS (SELECT 1 FROM ${workspaceMembers} WHERE ${workspaceMembers.userId} = ${users.createdByUserId})`,
-        ...notAComputer
+        ...notAComputer,
+        ...onlyIds
       )
     );
 

@@ -35,6 +35,10 @@ import {
   userVisibleWhere,
 } from "../../utils/user-visible-where.js";
 import { statusAtCreate } from "@synap-core/types/units";
+import {
+  reviewDataContract,
+  reviewPlaybookExtras,
+} from "./playbook-part-review.js";
 import { skillObjectKind, skillTitleName } from "@synap-core/types/skill-rule";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { visibleSkillsWhere } from "../../services/skills/visibility.js";
@@ -2901,6 +2905,7 @@ function buildConfigReviewItems(
           ...(stepSkills
             ? { reach: flowReach(op.flowDefinition, stepSkills) }
             : {}),
+          ...reviewDataContract(op.metadata),
         });
         return;
       case "create_rule":
@@ -2913,18 +2918,19 @@ function buildConfigReviewItems(
           ...(op.behaviourRefs ? { behaviourRefs: op.behaviourRefs } : {}),
         });
         return;
-      case "create_playbook":
+      case "create_playbook": {
         renderedOpIndexes.add(index);
+        const subjectProfileSlug =
+          (op.subjectProfileRef
+            ? kindSlugByRef.get(op.subjectProfileRef)
+            : op.subjectProfile?.profileSlug) ?? "";
         playbooks.push({
           ...spaceOf(op),
           ref: op.ref,
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
           goalTemplate: op.goalTemplate,
-          subjectProfileSlug:
-            (op.subjectProfileRef
-              ? kindSlugByRef.get(op.subjectProfileRef)
-              : op.subjectProfile?.profileSlug) ?? "",
+          subjectProfileSlug,
           ...(op.subjectProfile?.statusProperty
             ? { statusProperty: op.subjectProfile.statusProperty }
             : {}),
@@ -2933,8 +2939,11 @@ function buildConfigReviewItems(
             personApproved: true,
             actorIsAgent: true,
           }),
+          // What starts it, who runs it, with what: approval makes it active.
+          ...reviewPlaybookExtras(op, subjectProfileSlug),
         });
         return;
+      }
       case "create_workspace":
         renderedOpIndexes.add(index);
         workspaces.push({ ref: op.ref, name: op.name });
