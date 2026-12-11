@@ -21,6 +21,10 @@ import { toneFillClass, toneTextClass } from "../../../_lib/tone";
 import { PersonAvatar } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
 import type { AgentListMark } from "./agent-roster";
+import {
+  PersonalityChip,
+  type PersonalityLike,
+} from "../../../_lib/object/views/agent-tabs";
 import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
@@ -36,6 +40,7 @@ export type AgentOwnerFace =
 
 export function AgentListRow({
   name,
+  personality = null,
   sub,
   owner,
   role,
@@ -46,6 +51,8 @@ export function AgentListRow({
   onSelect,
 }: {
   name: string;
+  /** Its default personality, only when it has one (a door to Know-how). */
+  personality?: PersonalityLike | null;
   /** Where it runs, when that says something (its computer's name). */
   sub?: string | null;
   owner: AgentOwnerFace;
@@ -65,7 +72,14 @@ export function AgentListRow({
       Icon={synapAi ? Sparkles : Bot}
       color={yourAi ? AI_COLOR : undefined}
       primary={name}
-      secondary={sub ?? undefined}
+      secondary={
+        personality || sub ? (
+          <span className="inline-flex min-w-0 items-center gap-2">
+            {personality && <PersonalityChip p={personality} />}
+            {sub && <span className="truncate">{sub}</span>}
+          </span>
+        ) : undefined
+      }
       onSelect={onSelect}
       wrap
       actions={

@@ -72,6 +72,7 @@ import {
   type AgentRowView,
 } from "./_lib/agent-roster";
 import { AgentListRow, type AgentOwnerFace } from "./_lib/agent-list-row";
+import type { PersonalityLike } from "../../_lib/object/views/agent-tabs";
 import { AgentRoleChip, useAgentRoles } from "./_lib/agent-role-chip";
 import { agentRoleFace, synapAiRoleFace } from "./_lib/agent-role";
 import { AddAgentButton } from "./_lib/add-agent";
@@ -134,6 +135,18 @@ function AgentsInner() {
   // Every role an agent can hold (Permissions' list): a row's chip names the
   // one its access equals.
   const roles = useAgentRoles();
+  // Each agent's default personality (`users.agent_role`, W5a #1848), named
+  // from the personalities the viewer can see; one unnamed draws nothing.
+  const personalities = trpc.personalities.list.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
+  const personalityOf = (slug: string | null | undefined) =>
+    (slug &&
+      personalities.data?.personalities.find(
+        (p) => p.slug === slug && !p.archived
+      )) ||
+    null;
 
   useEffect(() => {
     if (list.isError) redirectToLoginIfUnauthorized(list.error);
@@ -241,6 +254,7 @@ function AgentsInner() {
           >
             <AgentListRow
               name={nameOf(v)}
+              personality={personalityOf(v.row.agentRole)}
               sub={v.row.hostComputer?.name ?? null}
               owner={ownerFace(v)}
               role={<AgentRoleChip face={agentRoleFace(v.row, roles)} />}
@@ -310,6 +324,9 @@ function AgentsInner() {
           ownerName={viewerId ? t("owner.you") : null}
           viewerId={viewerId}
           roles={roles}
+          personality={personalityOf(
+            roster.find((v) => v.row.id === synapAiId)?.row.agentRole
+          )}
           onOpen={openAgent}
         />
 
@@ -382,6 +399,7 @@ function YourAi({
   ownerName,
   viewerId,
   roles,
+  personality,
   onOpen,
 }: {
   read: {
@@ -393,6 +411,7 @@ function YourAi({
   ownerName: string | null;
   viewerId: string | null;
   roles: readonly GrantRole[] | null;
+  personality: PersonalityLike | null;
   onOpen: (id: string) => void;
 }) {
   const t = useT(CATALOGS);
@@ -410,6 +429,7 @@ function YourAi({
         <div className="-mx-2" data-row-id={s.agentUserId}>
           <AgentListRow
             name={t("synapAi.name")}
+            personality={personality}
             owner={
               ownerName && viewerId
                 ? {

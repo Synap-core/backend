@@ -556,3 +556,82 @@ describe("Agents: each row's role is Permissions' role, as a door", () => {
     expect(page).not.toMatch(/\bCustom\b|\bStandard\b/);
   });
 });
+
+// Phase 2 (W5a #1848): personalities sit at the top of Knows, "Default ·
+// Change" then "Can also be"; a row shows its default only when it has one.
+describe("personalities: the agent's default and what it can also be", () => {
+  const P = (slug: string, name: string) => ({
+    id: `p-${slug}`,
+    slug,
+    name,
+    icon: null,
+    description: null,
+    archived: false,
+  });
+  const withPersonalities = () => {
+    answer();
+    h.answers.set("personalities.forAgent", {
+      agentUserId: h.id,
+      defaultSlug: "developer",
+      default: P("developer", "Developer"),
+      available: [P("reviewer", "Reviewer")],
+    });
+    h.answers.set("personalities.list", {
+      personalities: [
+        P("developer", "Developer"),
+        P("reviewer", "Reviewer"),
+        P("cto", "CTO"),
+      ],
+    });
+  };
+
+  it("Knows leads with its default and the ones it can also be, each a door to Know-how", () => {
+    withPersonalities();
+    h.tab = "knows";
+    const html = renderToStaticMarkup(<AgentPage />);
+    const page = text(html);
+    expect(page).toContain("Personality");
+    expect(page.indexOf("Default")).toBeLessThan(page.indexOf("Can also be"));
+    expect(html).toContain('href="/knowhow/personalities/developer"');
+    expect(html).toContain('href="/knowhow/personalities/reviewer"');
+    // Its person changes them: Change, Add (CTO is not held yet), remove.
+    expect(page).toContain("Change");
+    expect(page).toContain("Add");
+    expect(html).toContain('aria-label="Stop taking on Reviewer"');
+  });
+
+  it("anyone but its person reads them, with no control", () => {
+    withPersonalities();
+    h.answers.set("users.me", { id: "99999999-9999-4999-8999-999999999999" });
+    h.tab = "knows";
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toContain('href="/knowhow/personalities/developer"');
+    expect(html).not.toContain("Stop taking on Reviewer");
+    expect(text(html)).not.toMatch(/\bChange\b/);
+  });
+
+  it("a default no longer found is shown as it is, never as none", () => {
+    withPersonalities();
+    h.answers.set("personalities.forAgent", {
+      agentUserId: h.id,
+      defaultSlug: "crm-worker",
+      default: null,
+      available: [],
+    });
+    h.tab = "knows";
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).toContain("Crm worker (no longer found)");
+    expect(page).not.toContain("None");
+  });
+
+  it("a list row shows its default personality only when it has one", () => {
+    withPersonalities();
+    const rows = h.answers.get("agentUsers.list") as Array<
+      Record<string, unknown>
+    >;
+    rows[1] = { ...rows[1], agentRole: "cto" };
+    const html = renderToStaticMarkup(<AgentsPage />);
+    expect(html).toContain('href="/knowhow/personalities/cto"');
+    expect(html).not.toContain('href="/knowhow/personalities/reviewer"');
+  });
+});

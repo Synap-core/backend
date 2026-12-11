@@ -10,9 +10,10 @@
  *    door to change it; the model in words for the pod's own AI (the
  *    person's model, else the pod default, `personModelWords`); its facts,
  *    its computer (and moving it), its duty, and its keys' acts.
- *  - Knows — the skills and rules in this pod, each a door to its page
- *    (phase 1: no read yet says which reach THIS agent, so the section says
- *    "In this pod", never "it knows"). Personalities join in phase 2.
+ *  - Knows — its personalities first ("Default · Change", "Can also be",
+ *    W5a #1848), then the skills and rules in this pod, each a door to its
+ *    page (no read yet says which reach THIS agent, so they say "In this
+ *    pod", never "it knows").
  *  - May do — its role, its areas on the one scale (None / See / Change /
  *    Full, `AccessPanel`) and the exceptions holding its writes; a person's
  *    Synap AI with no role yet gets the role picker (`SynapAiConnect`).
@@ -20,8 +21,23 @@
  *    scorecard.
  */
 
-import { Button, addToast } from "@heroui/react";
-import { BookOpen, Laptop, ListChecks, Plug, Sparkles } from "lucide-react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  addToast,
+} from "@heroui/react";
+import {
+  BookOpen,
+  Laptop,
+  ListChecks,
+  Plug,
+  Sparkles,
+  VenetianMask,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { AgentRunsOn } from "@synap-core/types/agents";
@@ -30,7 +46,10 @@ import {
   type AccessAreaId,
   type GrantRole,
 } from "@synap-core/types/grants";
-import { resolveAgentRunsOnLabel } from "@synap-core/types/vocabulary";
+import {
+  humanizeToken,
+  resolveAgentRunsOnLabel,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navSection } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -202,7 +221,14 @@ interface KnowRow {
  * with the door where they are written. The personality section is drawn
  * only once personalities land (phase 2): no empty shell.
  */
-export function AgentKnowsTab() {
+export function AgentKnowsTab({
+  agentUserId,
+  mayChangePersonalities,
+}: {
+  agentUserId: string;
+  /** Only the agent's person changes them (`personalities.*ToAgent`). */
+  mayChangePersonalities: boolean;
+}) {
   const t = objectViewsT();
   const skills = trpc.skills.list.useQuery(
     { kind: "instruction", allSpaces: true, status: "active", limit: 50 },
@@ -232,17 +258,27 @@ export function AgentKnowsTab() {
     rules.isSuccess &&
     skillRows.length === 0 &&
     ruleRows.length === 0;
+  const personalities = (
+    <AgentPersonalities
+      agentUserId={agentUserId}
+      mayChange={mayChangePersonalities}
+    />
+  );
   if (bothEmpty)
     return (
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-[12.5px] text-foreground/65">
-          {t("agent.knows.none")}
-        </p>
-        <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
+      <div className="flex flex-col gap-6">
+        {personalities}
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-[12.5px] text-foreground/65">
+            {t("agent.knows.none")}
+          </p>
+          <TabDoor href={KNOWHOW_HREF} label={t("agent.knows.open")} />
+        </div>
       </div>
     );
   return (
     <div className="flex flex-col gap-6">
+      {personalities}
       <KnowList
         title={t("agent.knows.skills")}
         door={
@@ -332,6 +368,242 @@ function KnowList({
         </ul>
       )}
     </TabSection>
+  );
+}
+
+// ─── Knows: its personalities (W5a, #1848) ──────────────────────────
+
+/** A personality's page in Know-how (lane W4: `/knowhow/personalities/<slug>`). */
+export function personalityHref(slug: string): string {
+  return `${KNOWHOW_HREF}/personalities/${encodeURIComponent(slug)}`;
+}
+
+export interface PersonalityLike {
+  slug: string;
+  name: string;
+}
+
+/** A personality as a chip that opens its page in Know-how (its one home). */
+export function PersonalityChip({
+  p,
+  onRemove,
+  removeLabel,
+}: {
+  p: PersonalityLike;
+  onRemove?: () => void;
+  removeLabel?: string;
+}) {
+  return (
+    <span className="inline-flex h-6 items-center rounded-md text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12">
+      <Link
+        href={personalityHref(p.slug)}
+        className="inline-flex h-full items-center gap-1 rounded-md px-2 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <VenetianMask aria-hidden className="h-3 w-3 text-foreground/50" />
+        {p.name}
+      </Link>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={removeLabel}
+          onClick={onRemove}
+          className="inline-flex h-full items-center rounded-r-md px-1.5 text-foreground/45 hover:bg-content2/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          <X aria-hidden className="h-3 w-3" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/**
+ * "Default · Change", then "Can also be" (founder, 10–11 Dec 2026): the
+ * agent's default personality (`users.agent_role`) and the ones it can take
+ * on, each a door to Know-how. Only its person changes them (the pod's own
+ * rule, `personalities.setAgentDefault` / `addToAgent` / `removeFromAgent`);
+ * anyone else reads them. Not readable for this viewer (NOT_FOUND): the
+ * section is absent. A failed read says so, never "none". A personality
+ * never changes what the agent may do.
+ */
+export function AgentPersonalities({
+  agentUserId,
+  mayChange,
+}: {
+  agentUserId: string;
+  mayChange: boolean;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const read = trpc.personalities.forAgent.useQuery(
+    { agentUserId },
+    { staleTime: 30_000, retry: false }
+  );
+  // What it could take on: the person's own and the pod's (only its person
+  // changes them, so the viewer's list IS the person's).
+  const all = trpc.personalities.list.useQuery(undefined, {
+    enabled: mayChange,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const refresh = () => {
+    void utils.personalities.forAgent.invalidate({ agentUserId });
+    void utils.agentUsers.list.invalidate();
+  };
+  const onError = (err: { data?: { code?: string | null } | null }) => {
+    redirectToLoginIfUnauthorized(err);
+  };
+  const setDefault = trpc.personalities.setAgentDefault.useMutation({
+    onSuccess: refresh,
+    onError,
+  });
+  const add = trpc.personalities.addToAgent.useMutation({
+    onSuccess: refresh,
+    onError,
+  });
+  const remove = trpc.personalities.removeFromAgent.useMutation({
+    onSuccess: refresh,
+    onError,
+  });
+  const failed = setDefault.error ?? add.error ?? remove.error;
+
+  if (read.error?.data?.code === "NOT_FOUND") return null;
+  if (read.isLoading)
+    return (
+      <TabSection title={t("agent.pers.title")}>
+        <ResourceRowSkeleton count={2} />
+      </TabSection>
+    );
+  if (read.isError || !read.data)
+    return (
+      <TabSection title={t("agent.pers.title")}>
+        <ResourceRowError
+          message={t("agent.pers.failed")}
+          onRetry={() => void read.refetch()}
+        />
+      </TabSection>
+    );
+  const view = read.data;
+  const held = new Set([
+    ...(view.defaultSlug ? [view.defaultSlug] : []),
+    ...view.available.map((p) => p.slug),
+  ]);
+  const choices: PersonalityLike[] = (all.data?.personalities ?? []).filter(
+    (p) => !p.archived
+  );
+  const addable = choices.filter((p) => !held.has(p.slug));
+  const pending = setDefault.isPending || add.isPending || remove.isPending;
+  return (
+    <TabSection title={t("agent.pers.title")}>
+      <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 rounded-lg px-3 py-3 ring-1 ring-inset ring-foreground/10">
+        <dt className="text-[12px] text-foreground/65">
+          {t("agent.pers.default")}
+        </dt>
+        <dd className="flex flex-wrap items-center justify-between gap-2">
+          {view.default ? (
+            <PersonalityChip p={view.default} />
+          ) : view.defaultSlug ? (
+            // A value its person can no longer wear: shown as it is.
+            <span className="text-[12px] text-status-stale">
+              {t("agent.pers.unresolved", {
+                name: humanizeToken(view.defaultSlug),
+              })}
+            </span>
+          ) : (
+            <span className="text-[12px] text-foreground/55">
+              {t("agent.pers.none")}
+            </span>
+          )}
+          {mayChange && (
+            <PersonalityMenu
+              label={
+                view.defaultSlug
+                  ? t("agent.pers.change")
+                  : t("agent.pers.choose")
+              }
+              items={[
+                ...choices.filter((p) => p.slug !== view.defaultSlug),
+                ...(view.defaultSlug
+                  ? [{ slug: "", name: t("agent.pers.noDefault") }]
+                  : []),
+              ]}
+              pending={pending || all.isLoading}
+              onPick={(slug) =>
+                setDefault.mutate({ agentUserId, slug: slug || null })
+              }
+            />
+          )}
+        </dd>
+        {(view.available.length > 0 || (mayChange && addable.length > 0)) && (
+          <>
+            <dt className="text-[12px] text-foreground/65">
+              {t("agent.pers.canAlso")}
+            </dt>
+            <dd className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex flex-wrap items-center gap-1.5">
+                {view.available.map((p) => (
+                  <PersonalityChip
+                    key={p.slug}
+                    p={p}
+                    onRemove={
+                      mayChange
+                        ? () => remove.mutate({ agentUserId, slug: p.slug })
+                        : undefined
+                    }
+                    removeLabel={t("agent.pers.remove", { name: p.name })}
+                  />
+                ))}
+              </span>
+              {mayChange && addable.length > 0 && (
+                <PersonalityMenu
+                  label={t("agent.pers.add")}
+                  items={addable}
+                  pending={pending}
+                  onPick={(slug) => add.mutate({ agentUserId, slug })}
+                />
+              )}
+            </dd>
+          </>
+        )}
+      </dl>
+      {failed && (
+        <WriteRefusal
+          focus
+          title={t("agent.pers.writeFailed")}
+          detail={writeRefusalDetail(failed)}
+        />
+      )}
+    </TabSection>
+  );
+}
+
+/** One button that opens the personalities to pick from (§12: one door). */
+function PersonalityMenu({
+  label,
+  items,
+  pending,
+  onPick,
+}: {
+  label: string;
+  items: PersonalityLike[];
+  pending: boolean;
+  onPick: (slug: string) => void;
+}) {
+  const t = objectViewsT();
+  return (
+    <Dropdown placement="bottom-end">
+      <DropdownTrigger>
+        <Button size="sm" radius="md" variant="flat" isLoading={pending}>
+          {label}
+        </Button>
+      </DropdownTrigger>
+      <DropdownMenu
+        aria-label={t("agent.pers.menu")}
+        items={items}
+        onAction={(key) => onPick(String(key))}
+      >
+        {(item) => <DropdownItem key={item.slug}>{item.name}</DropdownItem>}
+      </DropdownMenu>
+    </Dropdown>
   );
 }
 

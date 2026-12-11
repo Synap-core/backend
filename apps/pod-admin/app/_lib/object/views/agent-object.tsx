@@ -1239,7 +1239,14 @@ export function AgentObject({
       {
         key: "knows",
         label: tv("agent.tab.knows"),
-        content: <AgentKnowsTab />,
+        content: (
+          <AgentKnowsTab
+            agentUserId={row.id}
+            mayChangePersonalities={
+              !!viewerId && viewerId === row.createdByUserId
+            }
+          />
+        ),
       },
       {
         key: "may",
