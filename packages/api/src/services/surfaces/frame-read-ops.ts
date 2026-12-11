@@ -34,6 +34,8 @@ import {
   type GraphSkeletonRead,
   DATA_MAP_MAX_NODES,
   GRAPH_SKELETON_VERSION_MAX,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -671,6 +673,29 @@ export async function runFrameReadOp(
               : ("both" as const),
           limit: int(p.limit, 1, 100),
         })
+      );
+    }
+    case "relations.from": {
+      // The links leaving some things (frame contract 30): a graph view's
+      // frame asks the relations among its rows, a list of things at a time
+      // (`relations.list` with `sourceIds`, the same floor the desktop's graph
+      // view reads), never one read per row. The lens is the door's: an
+      // omitted `workspaceId` reads the context's space, which is the door's.
+      const sourceIds = batchKeys(op, p, "sourceIds", "id");
+      if (!sourceIds) throw badRequest(`"${op}" needs sourceIds.`);
+      const limit =
+        int(p.limit, 1, RELATIONS_FROM_PAGE_MAX) ?? RELATIONS_FROM_PAGE_MAX;
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsFromAnswer(
+        await relationsRouter.createCaller(ctx).list(
+          defined({
+            sourceIds,
+            type: str(p.type),
+            limit,
+            offset: int(p.offset, 0, 100_000) ?? 0,
+          })
+        ),
+        limit
       );
     }
     // ── What a space runs (the machinery reads, decision d2389fad). Each answer

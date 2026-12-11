@@ -159,5 +159,9 @@
  *      through, with no row read (`{ total }`); it narrows under a project
  *      filter as the list does. A stat card counts through it, never by the
  *      length of a capped page.
+ *  30  the links leaving some things: `relations.from` (`sourceIds`, a list
+ *      param answered as one page of edges, `type`, `limit`, `offset`; lean
+ *      through `relationsFromAnswer`), what a graph view's frame reads to
+ *      draw the relations among its rows
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 29;
+export const CELL_BRIDGE_CONTRACT_VERSION = 30;

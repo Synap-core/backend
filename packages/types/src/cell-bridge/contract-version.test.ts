@@ -59,6 +59,7 @@ import {
  * not the tables: its shape is 26's;
  * 28 adds `pod.health`.
  * 29 adds the count door (`entities.count`) and its list params.
+ * 30 adds `relations.from` and its list param `sourceIds`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -89,6 +90,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   27: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
   28: "236270d64813ddc7b18027d8604618a677908cb5612d8beff4c5debea7efbe7e",
   29: "63868b6d12d47a6016944362183eb0a6a18781d6cb5486ebef203d397c90c8cf",
+  30: "27d489f20ecc8e131d9fea3525470c77018a41713cd73aeae8ea8f4fa2dae9a8",
 };
 
 describe("the frame contract's version", () => {
