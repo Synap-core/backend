@@ -133,6 +133,10 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_create_rule.properties.strength":
+    "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, words only",
+  "synap_update_rule.properties.strength":
+    "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
   "synap_create_view.properties.initialContent.description":

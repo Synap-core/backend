@@ -50,6 +50,7 @@ import {
 } from "@synap-core/types/surfaces";
 import { DENIED_BY_RULE_REASON } from "@synap/governance-policy";
 import { workClockIn } from "@synap-core/types/work-clock";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   SESSION_STATUSES,
   TERMINAL_SESSION_STATUSES,
@@ -7916,6 +7917,10 @@ export function toolDefinitions() {
           .describe(
             "ISO-8601 instant with offset (e.g. '2026-12-31T00:00:00Z') after which the rule stops applying. A non-instant is refused rather than stored."
           ),
+        strength: z
+          .enum(RULE_STRENGTHS)
+          .optional()
+          .describe("guidance (default) or must: how hard it is meant."),
       }),
     }),
     defineTool({
@@ -7993,6 +7998,10 @@ export function toolDefinitions() {
           .describe(
             "true keeps (or returns) the rule to DRAFT — nothing compiled, nothing can fire. Omitted/false = live: a draft is ACTIVATED (recompiled, refused by clause if it has a hole)."
           ),
+        strength: z
+          .enum(RULE_STRENGTHS)
+          .optional()
+          .describe("guidance or must. Omit to keep it."),
       }),
     }),
     defineTool({
