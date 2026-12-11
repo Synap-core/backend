@@ -61,6 +61,11 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import {
+  lookupCatalogEntry,
+  resolveCatalogDefinition,
+} from "../capabilities/marketplace-install.js";
+import { capabilityUpdateActions } from "./capability-actions.js";
 
 /** One resolved row, compared. */
 export interface PlannedRow {
@@ -251,6 +256,8 @@ async function wholePackagePlan(
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
   const consentable = items.filter((c) => !c.destructive).length;
+  const actions =
+    p.kind === "capability" ? await capabilityActions(p) : undefined;
   return {
     slug: p.slug,
     kind: p.kind,
@@ -258,6 +265,7 @@ async function wholePackagePlan(
     name: p.name,
     installedVersion: p.installedVersion,
     latestVersion: p.latestVersion,
+    ...(actions ? { actions } : {}),
     rows: [],
     ...(items.length > 0
       ? {
@@ -271,6 +279,38 @@ async function wholePackagePlan(
     counts: { ...NO_FIELDS },
     needs: deriveWholePackageNeeds(consentable),
   };
+}
+
+/**
+ * A capability update said as actions, against the catalog's definition the
+ * update applies. A failed read is said as `unread` with its reason: the plan
+ * still opens, and never says "nothing changes" for what it could not read.
+ */
+async function capabilityActions(
+  p: InstalledPackage
+): Promise<NonNullable<PackageUpdatePlan["actions"]>> {
+  try {
+    const entry = await lookupCatalogEntry("capability", p.slug);
+    const definition = await resolveCatalogDefinition(
+      "capability",
+      p.slug,
+      entry
+    );
+    if (!definition)
+      return {
+        state: "unread",
+        reason: "The catalog has no definition of this version right now.",
+      };
+    return {
+      state: "read",
+      ...(await capabilityUpdateActions(p.containerIds, definition)),
+    };
+  } catch (err) {
+    return {
+      state: "unread",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /**
