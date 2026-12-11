@@ -63,7 +63,8 @@ interface SurfaceProps {
   layer?: SpaceMapLayer | null;
   /**
    * `?print=1` off the link (`parseOpenPrintParam`): a document opens in its
-   * print view (the Export menu's "Print or save as PDF").
+   * print view (Share → Download a copy: "Print", or "PDF" when the pod
+   * does not make it).
    */
   print?: boolean;
 }

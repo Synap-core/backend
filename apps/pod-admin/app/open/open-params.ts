@@ -107,7 +107,7 @@ export function parseOpenSurfaceParam(value: unknown): string | null {
 }
 
 /**
- * The `?print=1` of a document link (the Export menu's print view): only the
+ * The `?print=1` of a document link (Share's print view): only the
  * literal `1` opens it; anything else is the document's own page.
  */
 export function parseOpenPrintParam(value: unknown): boolean {

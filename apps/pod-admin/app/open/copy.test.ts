@@ -11,14 +11,11 @@ describe("/open's catalogs", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
   });
 
-  it("names the document's modes Read · Source, and the bar's link button for what it does", () => {
+  it("names the document's modes Read · Source", () => {
     const t = createT("en", { en, fr });
     expect(t("document.mode.read")).toBe("Read");
     expect(t("document.mode.source")).toBe("Source");
     expect(t("document.mark.live")).toBe("Live");
-    // It copies a link that asks for a sign-in: it shares nothing by itself.
-    expect(t("reader.copyLink")).toBe("Copy link");
-    expect(createT("fr", { en, fr })("reader.copyLink")).toBe("Copier le lien");
   });
 });
 

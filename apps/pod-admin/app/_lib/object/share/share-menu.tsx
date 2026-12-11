@@ -1,0 +1,280 @@
+"use client";
+
+/**
+ * Share: ONE button in an object page's header (founder, 11 Dec 2026, pod
+ * document 1e8a8cf7). It replaces the reader bar's Copy link and the
+ * document header's Export button; its popover holds two sections, each in
+ * plain words.
+ *
+ *   Send a link        who can open it, said honestly (today the link is
+ *                      this pod's private address: only people who can
+ *                      already open the object can open it), then Copy
+ *                      link, the popover's one filled action (`CopyButton`).
+ *                      What the clipboard did is said in Share's live region
+ *                      ("Link copied"), and a refusal is also a line in the
+ *                      popover: a button's text change alone may go unheard.
+ *   Download a copy    a document only: PDF, Markdown (.md), Print
+ *                      (`../export/download-section.tsx`).
+ *
+ * People by email and a public link are later slices (they need new doors);
+ * nothing here promises them. What the share is NEVER becomes a second
+ * status chip (one chip per header): the button's own text says the one
+ * thing it carries, "Making the PDF…" while a PDF is being made.
+ *
+ * ONE state per page (`WithShare`), held OUTSIDE every popover: a page that
+ * draws Share twice (the reader bar, and its ⋯ menu below `sm`) passes the
+ * same state to both, and draws ONE live region (`ShareLiveRegion`) outside
+ * both, so closing a popover never drops a PDF run, its mark or what is said.
+ *
+ * Keyboard and screen reader: the trigger's name is its visible text; the
+ * popover is a dialog named "Share", it closes on Esc and gives focus back
+ * to the trigger (React Aria, through HeroUI).
+ */
+
+import { useId, useState, type ReactNode } from "react";
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Spinner,
+} from "@heroui/react";
+import { Share2 } from "lucide-react";
+import { ambientCatalogLocale } from "@synap-core/types/i18n";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { CopyButton } from "../../copy-button";
+import { exportT } from "../export/copy";
+import {
+  DownloadSection,
+  useDocumentDownload,
+  type DocumentDownload,
+} from "../export/download-section";
+
+/**
+ * The address "Copy link" puts on the clipboard: `path` (an object's own
+ * page) made absolute on this pod, else the page as it is open now.
+ */
+export function shareLink(
+  path: string | null | undefined,
+  location: { href: string; origin: string }
+): string {
+  return path ? new URL(path, location.origin).toString() : location.href;
+}
+
+/**
+ * Read at render: the address only rides into Copy link's press, never into
+ * the markup, so the server's empty answer (there is no window there) and
+ * the browser's cannot disagree on hydration.
+ */
+export function currentShareLink(path: string | null | undefined): string {
+  return typeof window === "undefined" || !window.location
+    ? ""
+    : shareLink(path, window.location);
+}
+
+/** A page's Share state: its copy of the document, and what was last said. */
+export interface ShareState {
+  download: DocumentDownload | null;
+  /** What Share last did, for its live region. */
+  said: string;
+  /** The clipboard refused the link: the popover says so. */
+  copyFailed: boolean;
+  onCopyResult: (ok: boolean) => void;
+}
+
+/** What Copy link did: said once, and a refusal kept as a line. */
+function useLinkShare(): Omit<ShareState, "download"> {
+  const t = exportT();
+  const [said, setSaid] = useState("");
+  const [copyFailed, setCopyFailed] = useState(false);
+  return {
+    said,
+    copyFailed,
+    onCopyResult: (ok) => {
+      setCopyFailed(!ok);
+      setSaid(t(ok ? "share.link.copied" : "share.link.copyFailed"));
+    },
+  };
+}
+
+type ShareChildren = (share: ShareState) => ReactNode;
+
+function DocumentShare({
+  documentId,
+  children,
+}: {
+  documentId: string;
+  children: ShareChildren;
+}) {
+  const download = useDocumentDownload(documentId);
+  const link = useLinkShare();
+  return children({ ...link, download });
+}
+
+function LinkShare({ children }: { children: ShareChildren }) {
+  return children({ ...useLinkShare(), download: null });
+}
+
+/**
+ * Holds a page's Share state ONCE, outside every popover (see the head
+ * comment), and hands it to what draws the button (once or twice). A page
+ * with no document reads nothing for it.
+ */
+export function WithShare({
+  documentId,
+  children,
+}: {
+  documentId: string | null;
+  children: ShareChildren;
+}) {
+  return documentId ? (
+    <DocumentShare documentId={documentId}>{children}</DocumentShare>
+  ) : (
+    <LinkShare>{children}</LinkShare>
+  );
+}
+
+/** Share's ONE live region, drawn outside every popover. */
+export function ShareLiveRegion({ share }: { share: ShareState }) {
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className="sr-only"
+      data-share-live=""
+    >
+      {share.said}
+    </span>
+  );
+}
+
+/** The button and its popover, from a page's Share state: no reads. */
+export function ShareMenuView({
+  link,
+  audience,
+  share,
+}: {
+  link: string;
+  /** What the link opens, for the audience line. */
+  audience: "document" | "page";
+  share: ShareState;
+}) {
+  const t = exportT();
+  const label = resolveActionLabel(
+    "share",
+    "imperative",
+    ambientCatalogLocale()
+  );
+  const linkHeadingId = useId();
+  const { download } = share;
+  const running = download?.state.running ?? false;
+  return (
+    <span className="inline-flex shrink-0" data-share-menu="">
+      <Popover
+        placement="bottom-end"
+        onOpenChange={(open) => {
+          if (open) download?.onOpen();
+        }}
+      >
+        <PopoverTrigger>
+          <Button
+            size="sm"
+            variant="bordered"
+            radius="md"
+            startContent={
+              running ? (
+                <Spinner size="sm" color="current" aria-hidden />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" aria-hidden />
+              )
+            }
+          >
+            {/* While a PDF is being made the button says so; its name is its text. */}
+            {running ? t("share.running") : label}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={label}
+          className="min-w-[260px] max-w-[min(92vw,360px)] p-0"
+        >
+          <div className="flex w-full flex-col gap-4 p-4">
+            <section
+              aria-labelledby={linkHeadingId}
+              className="flex flex-col items-start gap-2"
+            >
+              <h2
+                id={linkHeadingId}
+                className="text-[13px] font-medium text-foreground"
+              >
+                {t("share.link.title")}
+              </h2>
+              <p className="text-[12.5px] leading-relaxed text-foreground/65">
+                {t(
+                  audience === "document"
+                    ? "share.link.audience.document"
+                    : "share.link.audience.page"
+                )}
+              </p>
+              <CopyButton
+                text={link}
+                label={t("share.link.copy")}
+                copiedLabel={t("share.link.copied")}
+                color="primary"
+                variant="solid"
+                onResult={share.onCopyResult}
+              />
+              {share.copyFailed && (
+                <p
+                  className="text-[12.5px] leading-relaxed text-danger"
+                  data-share-copy-failed=""
+                >
+                  {t("share.link.copyFailed")}
+                </p>
+              )}
+            </section>
+            {download && (
+              <div className="border-t border-foreground/[0.06] pt-4">
+                <DownloadSection
+                  state={download.state}
+                  receipt={download.receipt}
+                  onAction={download.onAction}
+                />
+              </div>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </span>
+  );
+}
+
+/**
+ * The Share button of a page that draws it ONCE. `documentId`: the document
+ * a copy is made of (the page's document, or an entity's body); without one,
+ * only Send a link. `path`: the object's own page, when the page open now is
+ * not it (an entity drawn in the beside panel); else this page's address.
+ */
+export function ShareMenu({
+  documentId,
+  path,
+  audience = documentId && !path ? "document" : "page",
+}: {
+  documentId?: string | null;
+  path?: string | null;
+  audience?: "document" | "page";
+}) {
+  return (
+    <WithShare documentId={documentId ?? null}>
+      {(share) => (
+        <>
+          <ShareLiveRegion share={share} />
+          <ShareMenuView
+            link={currentShareLink(path)}
+            audience={audience}
+            share={share}
+          />
+        </>
+      )}
+    </WithShare>
+  );
+}
