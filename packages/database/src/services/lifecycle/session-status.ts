@@ -47,6 +47,7 @@ import {
   type FocusSession,
 } from "../../schema/focus-sessions.js";
 import { insertTransitionOutbox } from "./transition-outbox.js";
+import { bindHoldWaits } from "../waits/hold-waits.js";
 import { RUN_HOLDER_CLAIMED_SQL, setRunStatus } from "./run-status.js";
 import { playbookRuns } from "../../schema/playbook-runs.js";
 import { expirePendingStageGatesOfEndedSessions } from "../../utils/stage-gate-wait.js";
@@ -254,6 +255,8 @@ export async function setSessionStatus(
           cause: input.cause,
         });
       });
+    // A pause's `until`, resume and review are its Wait, in this transaction.
+    await bindHoldWaits(tx, transitions);
     await insertTransitionOutbox(tx, transitions);
     // A PLANNED step's own run starts WITH it (P4): the run born `queued`
     // beside it (`runBirthStatus`) and held by its starter moves to

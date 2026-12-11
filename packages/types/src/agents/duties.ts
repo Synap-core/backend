@@ -17,6 +17,13 @@
  *
  * "General" — no duty — is the engine's own agent: `role` null.
  *
+ * ONE OBJECT (0504, founder decisions of 10-11 Dec 2026): a duty IS a
+ * personality. Every duty is a pod-wide `personalities` row with the same
+ * slug, carrying its write mode and worker flag; an agent's duty is its
+ * DEFAULT personality, and it may hold others it can also be. The
+ * `AgentDuty` shape below stays the duty doors' projection of that row.
+ * A personality never grants access.
+ *
  * This file is the ONE place a duty value is resolved, refused and shown:
  * the pod's doors, pod-admin's picker, the MCP roster and the CLI read it.
  * Pure: no I/O, safe in Node, the browser, Electron and the CLI.

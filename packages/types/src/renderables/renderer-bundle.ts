@@ -343,7 +343,9 @@ const REQUIRED_MODULES = [
 ] as const;
 const OPTIONAL_MODULES = ["jsxDevRuntime", "kit"] as const;
 const SHA256 = /^[0-9a-f]{64}$/;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** A bundle's slug (`_meta.slug`), as every door that names a pack reads it. */
+export const RENDERER_BUNDLE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SLUG = RENDERER_BUNDLE_SLUG;
 const CELL_KEY = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 function isRecord(v: unknown): v is Record<string, unknown> {

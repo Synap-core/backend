@@ -5,7 +5,10 @@
  *   - 304 (same headers, no body, the modules never read) when If-None-Match
  *     names that ETag, weak or in a list; a stale tag gets 200;
  *   - 404 `NO_RENDERER_BUNDLE` with no bundle;
- *   - 403 without `hub-protocol.read`.
+ *   - 403 without `hub-protocol.read`;
+ *   - `?bundleSlug=` reads that pack's set (several packs, decision d69849d3);
+ *   - `GET /renderers/choices` reads the pod's choices (no REST write: a
+ *     choice is a person's act on pod admin).
  * The read service is a stand-in: its rows are covered on PGlite
  * (`services/renderers/install-renderer-bundle.pglite.test.ts`).
  */
@@ -16,12 +19,17 @@ const SET = "d".repeat(64);
 const h = vi.hoisted(() => ({
   set: null as string | null,
   modulesRead: 0,
+  slugsAsked: [] as Array<string | undefined>,
 }));
 
 vi.mock("../../../services/renderers/read-renderer-bundle.js", () => ({
   NO_RENDERER_BUNDLE: "NO_RENDERER_BUNDLE",
-  readRendererSetSha256: async () => h.set,
-  readRendererHostModules: async () => {
+  readRendererSetSha256: async (slug?: string) => {
+    h.slugsAsked.push(slug);
+    return h.set;
+  },
+  readRendererHostModules: async (input: { bundleSlug?: string }) => {
+    h.slugsAsked.push(input.bundleSlug);
     h.modulesRead += 1;
     return {
       notModified: false,
@@ -30,6 +38,13 @@ vi.mock("../../../services/renderers/read-renderer-bundle.js", () => ({
       kitExports: ["Card"],
     };
   },
+}));
+
+vi.mock("../../../services/renderers/renderer-pack-choices.js", () => ({
+  readRendererPackChoices: async () => ({
+    default: "synap-renderers",
+    types: { "views.table": "acme-pack" },
+  }),
 }));
 
 const { registerRenderersRoutes } = await import("./renderers.js");
@@ -51,6 +66,7 @@ const get = (headers: Record<string, string> = {}) =>
 beforeEach(() => {
   h.set = SET;
   h.modulesRead = 0;
+  h.slugsAsked = [];
 });
 
 describe("GET /renderers/host-modules", () => {
@@ -97,5 +113,36 @@ describe("GET /renderers/host-modules", () => {
   it("403 without hub-protocol.read", async () => {
     const res = await buildApp(["mcp.read"]).request("/renderers/host-modules");
     expect(res.status).toBe(403);
+  });
+});
+
+describe("several packs: ?bundleSlug and the choices (decision d69849d3)", () => {
+  it("?bundleSlug= reads that pack; a malformed one reads the default pack", async () => {
+    await app.request("/renderers/host-modules?bundleSlug=acme-pack");
+    expect(h.slugsAsked).toEqual(["acme-pack", "acme-pack"]);
+    h.slugsAsked = [];
+    await app.request("/renderers/host-modules?bundleSlug=Not%20A%20Slug");
+    expect(h.slugsAsked).toEqual([undefined, undefined]);
+  });
+
+  it("GET /renderers/choices: the pod's choices", async () => {
+    const res = await app.request("/renderers/choices");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      default: "synap-renderers",
+      types: { "views.table": "acme-pack" },
+    });
+  });
+
+  it("no REST write: POST /renderers/choices is not served", async () => {
+    const res = await buildApp([
+      "hub-protocol.read",
+      "hub-protocol.write",
+    ]).request("/renderers/choices", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ default: "acme-pack" }),
+    });
+    expect(res.status).toBe(404);
   });
 });

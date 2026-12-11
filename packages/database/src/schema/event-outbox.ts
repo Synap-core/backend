@@ -1,0 +1,119 @@
+/**
+ * The EVENT OUTBOX (0502, durable-events plan 0cd0e3bc, E2): one row per
+ * fact a door owes, written by `oweEvent` (@synap/events) in the caller's
+ * transaction, so a fact can never commit without its event owed. The
+ * dispatcher (`dispatchOwed`, @synap/events) appends the ONE `events` row
+ * (id = this row's id), runs the fan-out recording each delivered reactor,
+ * and settles the row; what it misses the per-minute sweeper delivers. A
+ * store of the one outbox engine (`services/outbox/engine.ts`).
+ *
+ * Order per subject (decision E4): a row is claimed only when no earlier row
+ * (`seq`) of its `subject_key` is still owed. A row that fails its 12th try
+ * is PARKED (`parked_at`): it stops holding its subject back, is never
+ * retried by itself, and the health metric `reactions.parked_events` says
+ * so. Delivered rows are pruned 7 days after delivery (decision E5); a
+ * parked row never is.
+ *
+ * Read floor = its owner (`user_id`) within the workspace lens
+ * (`workspaceOwned`, access/registry.ts); a grant on EVENTS reads it.
+ */
+import { sql } from "drizzle-orm";
+import {
+  bigserial,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
+
+/**
+ * What the row carries besides its columns: everything the `events` row and
+ * the fan-out are built from, so a sweeper delivery sends what the inline
+ * one would have.
+ */
+export interface OwedEventPayload {
+  /** The fan-out's `subjectType` / `action` (`type` = `<subjectType>.<action>.completed`). */
+  subjectType: string;
+  subjectId: string;
+  action: string;
+  /** The fact's data, as the catalog's payload schema describes it. */
+  data: Record<string, unknown>;
+  /** The agent that acted, when one did (the person is `user_id`). */
+  agentUserId?: string | null;
+  /** The focus session the fact belongs to (the matcher's playbook lens). */
+  sessionId?: string | null;
+  /** The `events.source` (`api`, `intelligence`, `system`...). */
+  source?: string | null;
+  /**
+   * `shadow` (plan E2): the door's older fire-and-forget emit still runs, so
+   * the fan-out reaches the automation matcher alone (it dedupes on this
+   * row's id) and every other reactor stays with the older emit. `full`:
+   * this row is the only emit. Stored per row, so a row owed in shadow is
+   * delivered in shadow whatever a later deploy says.
+   */
+  delivery: "shadow" | "full";
+}
+
+export const eventOutbox = pgTable(
+  "event_outbox",
+  {
+    /** The fact's id: the `events` row's id once appended. */
+    id: uuid("id").primaryKey(),
+    /** The owe order: per subject, a row waits for every earlier one. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    /** The catalog type (`OperationalEventTypes`), e.g. `focus_session.closed.completed`. */
+    type: text("type").notNull(),
+    /** `<subjectType>:<subjectId>`: the order key. */
+    subjectKey: text("subject_key").notNull(),
+    payload: jsonb("payload").$type<OwedEventPayload>().notNull(),
+    /** The person the fact is about or for: the events row's user, the read floor. */
+    userId: text("user_id").notNull(),
+    workspaceId: uuid("workspace_id"),
+    /** The chain the fact belongs to (reactions plan R2), or null. */
+    cause: jsonb("cause").$type<TransitionCause>(),
+    /** A producer's own key for the fact: owed once whoever sends it twice. */
+    dedupeKey: text("dedupe_key"),
+    /** The `events` row once appended (= id). */
+    eventId: uuid("event_id"),
+    /** Reactors already delivered, so a retry never re-sends one. */
+    delivered: text("delivered").array().notNull().default([]),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    /** A dispatcher's lease, then the retry backoff. NULL = due now. */
+    claimedUntil: timestamp("claimed_until", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    emittedAt: timestamp("emitted_at", { mode: "date", withTimezone: true }),
+    parkedAt: timestamp("parked_at", { mode: "date", withTimezone: true }),
+    /** When the fact was owed: the `events` row's timestamp. */
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => ({
+    dedupeUq: uniqueIndex("event_outbox_dedupe_uq")
+      .on(table.dedupeKey)
+      .where(sql`${table.dedupeKey} IS NOT NULL`),
+    pendingIdx: index("event_outbox_pending_idx")
+      .on(table.createdAt)
+      .where(sql`${table.emittedAt} IS NULL AND ${table.parkedAt} IS NULL`),
+    subjectIdx: index("event_outbox_subject_idx")
+      .on(table.subjectKey, table.seq)
+      .where(sql`${table.emittedAt} IS NULL AND ${table.parkedAt} IS NULL`),
+    // The prune (delivered + 7 days) and the parked count read these.
+    emittedIdx: index("event_outbox_emitted_idx")
+      .on(table.emittedAt)
+      .where(sql`${table.emittedAt} IS NOT NULL`),
+    parkedIdx: index("event_outbox_parked_idx")
+      .on(table.parkedAt)
+      .where(sql`${table.parkedAt} IS NOT NULL`),
+  })
+);
+
+export type EventOutboxRow = typeof eventOutbox.$inferSelect;

@@ -582,11 +582,21 @@ const CODE_ON_MAC = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 /** USER's agent whose template row was stored with the old name, "playbook". */
 const LEGACY_FOLDER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
+/** A playbook row declaring work-folder runs (0501; this DDL sets no defaults). */
+async function seedPlaybook(): Promise<string> {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into playbooks (id, created_by, name, goal_template, work) values ($1, $2, $3, 'Do it', 'work-folder')`,
+    [id, USER, `Playbook ${id}`]
+  );
+  return id;
+}
+
 async function seedPlaybookSession(agentIds: string[] = [AGENT]) {
   const id = await seedSession(agentIds);
   await h.client!.query(
     `update focus_sessions set playbook_id = $2 where id = $1`,
-    [id, randomUUID()]
+    [id, await seedPlaybook()]
   );
   return id;
 }
@@ -711,7 +721,7 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
   });
 
   it("start: the fit is judged AFTER the bind — a session the facts bind to a playbook fits a work-folder-only agent", async () => {
-    h.bindTo = randomUUID();
+    h.bindTo = await seedPlaybook();
     try {
       const res = await createFocusSession({
         userId: USER,

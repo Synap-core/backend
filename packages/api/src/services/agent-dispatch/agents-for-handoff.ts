@@ -296,10 +296,13 @@ export async function readAgentsForHandoff(
       : null,
     installedRead,
     loadWakerSeenAt(machineIds),
-    // The duty catalog names each agent's duty; a failed read never costs
+    // The duty catalog names each agent's duty — its default personality,
+    // a pod-wide one or its person's own (0504); a failed read never costs
     // the roster (the slug still shows).
     agentRows.some((r) => kindOf.get(r.id)?.role)
-      ? listAgentDuties().catch((): AgentDuty[] => [])
+      ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
+          (): AgentDuty[] => []
+        )
       : Promise.resolve<AgentDuty[]>([]),
     // What each may be handed, from the templates above and the computers
     // already read (every agent's host is among `machineRows`): no second read.
@@ -356,8 +359,10 @@ export async function readAgentsForHandoff(
     const reach = summary?.reach ?? "pull";
     const lastSeenAt = seen?.lastSeenAt ?? null;
     const servedAt = seen?.servedAt ?? null;
-    // Presence reads where it RAN, as before: its computer, else the
-    // computer its key was last seen on (the wake rule is unchanged).
+    // Presence reads where it RAN: its computer, else the computer its key
+    // was last seen on. The wake rule reads only its HOST computer: a key's
+    // label is not a computer, and nothing there can start it (an agent on no
+    // computer is `no_computer`: its fix is moving it onto one).
     const ranSomewhere = !!computer || !!lastSeenOn;
     const nobodyRuns = nobodyRunsOf({
       reach,
@@ -399,7 +404,7 @@ export async function readAgentsForHandoff(
       bindingBroken: reach === "dispatch" && !live,
       nobodyRuns,
       template: resolved,
-      onComputer: ranSomewhere,
+      onComputer: !!hostId,
       // What can start it: its host computer's waker (plan v2 slice 4), the
       // wake lease + the "Wakes agents" switch; `null` = no waker ever ran there.
       waker: hostId

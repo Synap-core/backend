@@ -494,6 +494,39 @@ describe("params + criteria reach the gate from Hub REST", () => {
     });
   });
 
+  it("POST and PATCH /playbooks carry its declared work type (0501); an unknown one is refused", async () => {
+    const { status } = await post(appAs(AGENT), "/playbooks", {
+      workspaceId: WS,
+      name: "Fix a bug",
+      goalTemplate: "Fix it",
+      work: "code",
+    });
+    expect(status).toBe(202);
+    expect(h.gateCalls[0]).toMatchObject({
+      action: "create",
+      data: { work: "code" },
+    });
+    const res = await appAs(AGENT).request(`/playbooks/${PB}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ work: "work-folder" }),
+    });
+    expect(res.status).toBe(202);
+    expect(h.gateCalls[1]).toMatchObject({
+      action: "update",
+      data: { id: PB, work: "work-folder" },
+    });
+    const bad = await post(appAs(AGENT), "/playbooks", {
+      workspaceId: WS,
+      name: "Fix a bug",
+      goalTemplate: "Fix it",
+      work: "playbook",
+    });
+    expect(bad.status).toBe(400);
+    expect(String(bad.body.error)).toContain("work");
+    expect(h.gateCalls).toHaveLength(2);
+  });
+
   it("POST /playbooks refuses a malformed criterion (400) — never strips it", async () => {
     const { status, body } = await post(appAs(AGENT), "/playbooks", {
       workspaceId: WS,

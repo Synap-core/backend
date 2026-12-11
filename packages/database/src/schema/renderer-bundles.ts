@@ -16,11 +16,13 @@
  * never a `renderer_bindings` row: a binding would beat the desktop's own
  * adapters (`pickEffectiveRenderer`).
  *
- * ONE host-module set per pod: the unique index on `module` admits one
- * bundle's modules (every set has `react`). The modules' foreign key is
- * DEFERRABLE INITIALLY DEFERRED in SQL, so an install writes them first and
- * the bundle row last, in one transaction (Drizzle does not model the
- * deferral; the migration is the source).
+ * SEVERAL PACKS per pod (0503, decision d69849d3): each installed bundle (a
+ * "pack") keeps its own host-module set, apart by the primary key
+ * (`bundle_slug`, `module`); 0436's one-set index is gone. Which pack draws
+ * each content type is `renderer_pack_choices` (`*` = the default pack). The
+ * modules' foreign key is DEFERRABLE INITIALLY DEFERRED in SQL, so an install
+ * writes them first and the bundle row last, in one transaction (Drizzle does
+ * not model the deferral; the migration is the source).
  */
 
 import {
@@ -31,7 +33,7 @@ import {
   boolean,
   timestamp,
   primaryKey,
-  uniqueIndex,
+  index,
 } from "drizzle-orm/pg-core";
 
 /** Which cell a host with no built-in draws, by bundle cell key. */
@@ -82,10 +84,37 @@ export const rendererHostModules = pgTable(
     sha256: text("sha256").notNull(),
     byteLength: integer("byte_length").notNull(),
   },
-  (table) => [
-    primaryKey({ columns: [table.bundleSlug, table.module] }),
-    uniqueIndex("renderer_host_modules_one_set").on(table.module),
-  ]
+  (table) => [primaryKey({ columns: [table.bundleSlug, table.module] })]
+);
+
+/**
+ * 0503: which pack draws what (decision d69849d3). One row per (scope,
+ * person, content type): `contentType` `*` is the DEFAULT pack, any other
+ * value a `RENDERER_CONTENT_TYPES` entry the pack's `defaults` declares.
+ * Scope `pod` today; `user` (with `userId`) is reserved for a person's own
+ * choices. A removed pack takes its rows with it (ON DELETE CASCADE). The
+ * unique key is an expression (`coalesce(user_id, '')`), so it lives in the
+ * migration only. Written only by `services/renderers/renderer-pack-choices.ts`.
+ * Never `renderer_bindings` rows: a binding would beat the desktop's adapters.
+ */
+export const rendererPackChoices = pgTable(
+  "renderer_pack_choices",
+  {
+    /** `pod` | `user` (CHECK in SQL). */
+    scope: text("scope").notNull(),
+    userId: text("user_id"),
+    contentType: text("content_type").notNull(),
+    bundleSlug: text("bundle_slug")
+      .notNull()
+      .references(() => rendererBundles.slug, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("renderer_pack_choices_bundle_idx").on(table.bundleSlug)]
 );
 
 /**
@@ -151,5 +180,6 @@ export const rendererBundleUpdates = pgTable("renderer_bundle_updates", {
 
 export type RendererBundleRow = typeof rendererBundles.$inferSelect;
 export type RendererHostModuleRow = typeof rendererHostModules.$inferSelect;
+export type RendererPackChoiceRow = typeof rendererPackChoices.$inferSelect;
 export type RendererBundleUpdatesRow =
   typeof rendererBundleUpdates.$inferSelect;

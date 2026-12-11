@@ -6,8 +6,6 @@ import {
   KnowledgeFormConflictError,
   resolveKindWritePin,
   eq,
-  workspaces,
-  workspaceMembers,
   entities,
   and,
   inArray,
@@ -51,6 +49,7 @@ import {
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import type { ImportAnalysisPlan } from "@synap/intelligence-client";
 import { buildImportTitle } from "../../import/import-title.js";
+import { reachableImportWorkspaces } from "./item-homes.js";
 
 const logger = createLogger({ module: "import-orchestrator/structuring" });
 
@@ -524,28 +523,16 @@ export async function resolveProfileHints(
     workspaceId
   );
   const availableProfiles = buildAvailableProfiles(withProps);
-  // The user's workspaces — lets the structuring model suggest where notes belong.
-  const wsRows = await db2
-    .select({
-      id: workspaces.id,
-      name: workspaces.name,
-      description: workspaces.description,
-    })
-    .from(workspaces)
-    .innerJoin(
-      workspaceMembers,
-      eq(workspaceMembers.workspaceId, workspaces.id)
-    )
-    .where(eq(workspaceMembers.userId, userId))
-    .limit(8);
+  // The spaces this import may place items in (`reachableImportWorkspaces`):
+  // read by the structuring model (where notes belong), by path matching and
+  // by an item's own `workspaceId`. Filtered by the calling key's grant, with
+  // no cap: the old `limit(8)` dropped spaces silently and offered spaces
+  // outside the grant, whose pick then refused the whole import.
+  const wsRows = await reachableImportWorkspaces(db2, userId);
   return {
     availableProfiles,
     validSlugs: new Set(availableProfiles.map((p) => p.slug)),
-    availableWorkspaces: wsRows.map((w) => ({
-      id: w.id,
-      name: w.name,
-      description: w.description ?? undefined,
-    })),
+    availableWorkspaces: wsRows,
     validateEntity: makeEntitySchemaValidator(
       profileService,
       new PropertyValidationService(profileService),

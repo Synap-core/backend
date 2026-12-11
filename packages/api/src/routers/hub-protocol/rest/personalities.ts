@@ -21,11 +21,21 @@ import {
   PersonalitySlugSchema,
   getPersonality,
   listPersonalities,
+  type PersonalityView,
 } from "../../../services/personalities/personalities.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { hasScope, httpStatusForTrpcError, type HubHono } from "./_shared.js";
 
 const logger = createLogger({ module: "hub-personalities" });
+
+/**
+ * The documented shape: a duty's `writeMode` / `worker` (0504) are the agent
+ * page's, not what a chat turn wears, so this door keeps its contract.
+ */
+function hubView(view: PersonalityView) {
+  const { writeMode: _writeMode, worker: _worker, ...rest } = view;
+  return rest;
+}
 
 const PersonalitySchema = z.object({
   id: z.string(),
@@ -85,7 +95,9 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
     const userId = c.get("userId") as string;
     try {
       return c.json({
-        personalities: await listPersonalities(AccessContext.agent({ userId })),
+        personalities: (
+          await listPersonalities(AccessContext.agent({ userId }))
+        ).map(hubView),
       });
     } catch (err) {
       const status = httpStatusForTrpcError(err);
@@ -107,7 +119,7 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
     try {
       const found = await getPersonality(AccessContext.agent({ userId }), slug);
       if (!found) return c.json({ error: `No personality "${slug}".` }, 404);
-      return c.json(found);
+      return c.json(hubView(found));
     } catch (err) {
       const status = httpStatusForTrpcError(err);
       if (status === 500)
