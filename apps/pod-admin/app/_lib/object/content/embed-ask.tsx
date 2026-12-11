@@ -53,9 +53,6 @@ const BOX =
 
 type T = ReturnType<typeof askEmbedT>;
 
-/** Where a sent question waits for its person: the console's Needs you. */
-const QUESTIONS_SENT = "/review";
-
 function Line({
   icon: Icon,
   tone,
@@ -355,8 +352,10 @@ function AskRead({
 
 /**
  * A question written but never sent (`askEmbedUnfiled`): what it asks, that
- * nobody can answer it yet and how it gets sent, and one door to the
- * questions that were sent. Not answerable, so not labelled as waiting.
+ * nobody can answer it yet, and who moves it (whoever wrote it). No door:
+ * the list of sent questions never holds this one, and a person's write or an
+ * old document has no session to open. Not answerable, so not labelled as
+ * waiting.
  */
 function Unfiled({
   question,
@@ -367,7 +366,6 @@ function Unfiled({
   prose: ReactNode;
   t: T;
 }) {
-  const noun = nounInSentence(resolveObjectNoun("session"));
   return (
     <section
       aria-label={t("unfiled.label")}
@@ -381,10 +379,7 @@ function Unfiled({
             {question}
           </p>
         )}
-        <Line icon={Info}>{t("unfiled.line", { noun })}</Line>
-        <Link href={QUESTIONS_SENT} className={`text-[12.5px] ${DOOR}`}>
-          {t("unfiled.door")}
-        </Link>
+        <Line icon={Info}>{t("unfiled.line")}</Line>
       </div>
       {prose}
     </section>

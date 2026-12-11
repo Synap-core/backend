@@ -9,17 +9,13 @@
  *     they are: a failed read is never drawn as "no question"
  *   • an answered or closed ask offers no control
  *   • a question written but never sent (no session, no slot, an `ask`) is
- *     explained (its question, how it gets sent, one door), never "broken"
+ *     explained (its question, who sends it, no door), never "broken"
  *   • the author's prose fallback stays wherever the card does not stand
  *     for the question
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { askFingerprint, type Ask } from "@synap-core/types/ask";
-import {
-  nounInSentence,
-  resolveObjectNoun,
-} from "@synap-core/types/vocabulary";
 
 const { calls, buttons, toasts, mutations, SESSION } = vi.hoisted(() => ({
   SESSION: "6f1c2c1e-0000-4000-8000-000000000001",
@@ -434,7 +430,7 @@ describe("every other state says what it is", () => {
     expect(text(html)).toContain(PROSE);
   });
 
-  it("a question written but never sent is EXPLAINED, not called broken: its question, how it gets sent, one door", () => {
+  it("a question written but never sent is EXPLAINED, not called broken: its question, who sends it, no door", () => {
     const definition = [
       ":::synap-ask",
       "```json",
@@ -453,14 +449,17 @@ describe("every other state says what it is", () => {
     const words = text(html);
     expect(words).toContain(ASK.prompt);
     expect(words).toContain("hasn’t been sent yet");
-    const noun = nounInSentence(resolveObjectNoun("session"));
-    expect(words).toContain(`sent from the ${noun} that wrote it`);
+    // Who moves it, naming no session: a person's write or an old document
+    // has none to open (the author's prose may say "session"; the line not).
+    expect(words).toContain(
+      "nobody can answer it here. Ask whoever wrote it to send it."
+    );
+    expect(words.replace(PROSE, "")).not.toMatch(/session/i);
     expect(words).toContain(PROSE);
     // No jargon.
     expect(words).not.toMatch(/reference|definition|materiali[sz]e|slot/i);
-    // The budget: at most one door, no filled button.
-    expect(html.match(/<a\b/g) ?? []).toHaveLength(1);
-    expect(html).toContain('href="/review"');
+    // No door (the sent-questions list never holds this one), no button.
+    expect(html.match(/<a\b/g) ?? []).toHaveLength(0);
     expect(buttons).toHaveLength(0);
   });
 
