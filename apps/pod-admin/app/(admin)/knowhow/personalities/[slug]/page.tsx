@@ -256,28 +256,16 @@ export default function PersonalityPage() {
         )}
       </div>
     ),
-    rail: <UsedBy usage={usage} />,
+    rail: (
+      <UsedBy
+        agents={usage.data?.agents ?? []}
+        steps={usage.data?.playbookSteps ?? []}
+        failed={usage.isError}
+        onRetry={() => void usage.refetch()}
+      />
+    ),
     advanced: { ids: [{ label: t("id.loadsBy"), value: p.slug }], raw: p },
   });
-}
-
-interface UsageRead {
-  data?: {
-    agents: ReadonlyArray<{
-      agentUserId: string;
-      name: string;
-      isDefault: boolean;
-    }>;
-    playbookSteps: ReadonlyArray<{
-      playbookId: string;
-      playbookName: string;
-      stageKey: string;
-      stageName: string;
-    }>;
-  };
-  isLoading: boolean;
-  isError: boolean;
-  refetch: () => unknown;
 }
 
 /**
@@ -285,18 +273,36 @@ interface UsageRead {
  * playbook steps that name it, each a door to its own page. A section with
  * nothing is omitted; a failed read says so with Retry, never "nobody".
  */
-function UsedBy({ usage }: { usage: UsageRead }) {
+function UsedBy({
+  agents,
+  steps,
+  failed,
+  onRetry,
+}: {
+  agents: ReadonlyArray<{
+    agentUserId: string;
+    name: string | null;
+    isDefault: boolean;
+  }>;
+  /** `stageKey` null: the process's own runner names it, not one step. */
+  steps: ReadonlyArray<{
+    playbookId: string;
+    playbookName: string;
+    stageKey: string | null;
+    stageName: string | null;
+  }>;
+  failed: boolean;
+  onRetry: () => void;
+}) {
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
-  if (usage.isError)
+  if (failed)
     return (
       <ResourceRowError
         message={t("personality.usageFailed")}
-        onRetry={() => void usage.refetch()}
+        onRetry={onRetry}
       />
     );
-  const agents = usage.data?.agents ?? [];
-  const steps = usage.data?.playbookSteps ?? [];
   if (agents.length === 0 && steps.length === 0) return null;
   return (
     <div className="flex flex-col gap-5">
@@ -310,7 +316,7 @@ function UsedBy({ usage }: { usage: UsageRead }) {
               <ResourceRow
                 key={a.agentUserId}
                 Icon={Bot}
-                primary={a.name}
+                primary={a.name?.trim() || t("personality.unnamedAgent")}
                 // Only the default is marked: taking it on is the usual case.
                 secondary={a.isDefault ? t("personality.default") : undefined}
                 onSelect={() => router.push(agentHref(a.agentUserId))}
@@ -327,10 +333,12 @@ function UsedBy({ usage }: { usage: UsageRead }) {
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {steps.map((step) => (
               <ResourceRow
-                key={`${step.playbookId}:${step.stageKey}`}
+                key={`${step.playbookId}:${step.stageKey ?? ""}`}
                 Icon={Workflow}
-                primary={step.stageName}
-                secondary={step.playbookName}
+                primary={step.stageName?.trim() || step.playbookName}
+                secondary={
+                  step.stageName?.trim() ? step.playbookName : undefined
+                }
                 onSelect={() =>
                   router.push(
                     `${navHref("processes")}/${encodeURIComponent(step.playbookId)}`

@@ -120,6 +120,7 @@ export const en = {
   "personality.usedBy": "Used by",
   "personality.steps": "Playbook steps",
   "personality.default": "Default",
+  "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
   // The New forms
   "create.skill.title": "New skill",
@@ -248,6 +249,7 @@ export const fr: Catalog<typeof en> = {
   "personality.usedBy": "Utilisée par",
   "personality.steps": "Étapes de playbook",
   "personality.default": "Par défaut",
+  "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",
   "create.skill.title": "Nouvelle compétence",
   "create.rule.title": "Nouvelle règle",
