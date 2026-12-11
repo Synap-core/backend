@@ -90,6 +90,7 @@ import {
   OPEN_SESSION_STATUSES,
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
+import { isImportRunSession } from "@synap-core/types/imports";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -154,6 +155,7 @@ import {
 import { useBeside } from "../../beside/beside-host";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
+import { ImportRunSection } from "../import-run/import-run-section";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -572,6 +574,10 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             read: work.read,
           })}
         />
+        {/* An import run's items, only on a session that is one. */}
+        {isImportRunSession(session.metadata) && (
+          <ImportRunSection sessionId={id} />
+        )}
 
         {report.isLoading ? (
           <DocumentContentSection title="Report" content={null} />

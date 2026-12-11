@@ -9,6 +9,7 @@ import {
   importItemsInGroup,
   importPlatformOf,
   isImportSession,
+  isImportRunSession,
   readImportCuration,
   type ImportGroup,
   type ImportItemView,
@@ -203,5 +204,18 @@ describe("importGroupKey", () => {
       "films-to-watch-2"
     );
     expect(importGroupKey("!!!")).toBe("group");
+  });
+});
+
+describe("isImportRunSession — an import run of any door", () => {
+  it("is a curate import or a run the import door minted, nothing else", () => {
+    expect(
+      isImportRunSession({ importCuration: { version: 1, phase: "curating" } })
+    ).toBe(true);
+    expect(isImportRunSession({ intake: { door: "import" } })).toBe(true);
+    expect(isImportRunSession({ intake: { door: "capture" } })).toBe(false);
+    expect(isImportRunSession({ importCuration: { version: 2 } })).toBe(false);
+    expect(isImportRunSession({})).toBe(false);
+    expect(isImportRunSession(null)).toBe(false);
   });
 });

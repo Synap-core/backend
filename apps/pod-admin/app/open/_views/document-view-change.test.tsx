@@ -158,7 +158,7 @@ vi.mock("../../../lib/trpc", async () => ({
     },
     documents: {
       get: { useQuery: () => loaded(state.document) },
-      // The header's Export menu (not under test here).
+      // The header's Share → Download a copy (not under test here).
       exportStatus: { useQuery: () => loaded({ pdfEngine: "off" }) },
       exportPdf: {
         useMutation: () => ({

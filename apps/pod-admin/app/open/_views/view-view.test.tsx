@@ -419,10 +419,11 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain('data-reader="fill"');
-    // The bar: the mark, the title, Copy link and the ⋯ menu.
+    // The bar: the mark, the title, Share and the ⋯ menu.
     expect(out).toContain("<svg");
     expect(out).toMatch(/<h1[^>]*>Finding pipeline<\/h1>/);
-    expect(out).toContain("Copy link");
+    expect(out).toContain(">Share</button>");
+    expect(out).not.toContain("Copy link");
     expect(out).toContain('aria-label="More about Finding pipeline"');
     // No receiver card around it: the card's page and its facts grid are gone.
     expect(out).not.toContain("min-h-screen");

@@ -20,7 +20,7 @@
  * `?flowType=` addresses a run (`{flowType, id}`); the public route forwards
  * it and the run page falls back to the resolver without it. `?surface=`
  * opens an object's page on one surface attached to it (Surfaces P3).
- * `?print=1` opens a document's print view (its Export menu).
+ * `?print=1` opens a document's print view (its Share → Download a copy).
  */
 
 import type { Metadata } from "next";

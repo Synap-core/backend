@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * `/open/document/:id?print=1` — a document's PRINT view (the Export menu's
- * "Print or save as PDF"): its title and its READABLE form
+ * `/open/document/:id?print=1` — a document's PRINT view (Share → Download a
+ * copy: "Print", or "PDF" when the pod does not make it): its title and its READABLE form
  * (`documents.get({ format: "readable" })`: every embed is its prose, so no
  * cell, chart or record frame is drawn), on an A4 page (`PRINT_CSS`), and the
  * browser's print dialog opened once the text is on the page. Nothing is

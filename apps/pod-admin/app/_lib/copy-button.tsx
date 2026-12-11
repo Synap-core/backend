@@ -19,6 +19,7 @@ export function CopyButton({
   variant = "flat",
   color = "default",
   ariaLabel,
+  onResult,
 }: {
   text: string;
   label: string;
@@ -28,6 +29,12 @@ export function CopyButton({
   /** `primary` = the dialog's ONE filled act. */
   color?: "default" | "primary";
   ariaLabel?: string;
+  /**
+   * Told whether the clipboard took the text: a caller that must say so
+   * (a live region, a failure line) hears it here; the button itself still
+   * reads "Copied" only on success.
+   */
+  onResult?: (ok: boolean) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -35,8 +42,10 @@ export function CopyButton({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
+      onResult?.(true);
     } catch {
       // A rejected clipboard write must not say "Copied".
+      onResult?.(false);
     }
   };
   const Icon = copied ? Check : Copy;
