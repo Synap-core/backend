@@ -35,7 +35,7 @@ import {
   type AreaLevel,
   type GrantRole,
 } from "@synap-core/types/grants";
-import { agentHref, navHref, navSection } from "../../../../../lib/console-nav";
+import { navHref, navSection } from "../../../../../lib/console-nav";
 import { readableError } from "../../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import {
@@ -49,9 +49,11 @@ import { AgentMark } from "../../../../_lib/object/provenance-chips";
 import { AccessLevelMark } from "../../../../_lib/access/level-mark";
 import { SegmentedLevelControl } from "../../../../_lib/access/level-control";
 import { ROLES_CATALOGS } from "../../../../_lib/access/roles-copy";
+import { holderHref } from "../../../access/_lib/who-can-model";
 import {
   builtInRoles,
   isBuiltInRole,
+  type RoleHolderLike,
   roleLevels,
   roleLine,
   roleName,
@@ -144,6 +146,10 @@ function RoleBody({
     [ta]
   );
   const fixed = isBuiltInRole(role);
+  // Only a pod admin edits a custom role and makes new ones (`canManage`);
+  // anyone else reads it as they read a built-in role.
+  const editable = !fixed && data.canManage;
+  const madeBy = fixed ? null : (data.meta.get(role.id)?.madeBy ?? null);
   const levels = roleLevels(role);
   const never = roleNever(tr, levels, words);
   const duplicate = useCreateRole(data.roles);
@@ -211,25 +217,37 @@ function RoleBody({
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
   const shownName = roleName(tr, role);
-  const holders = data.holders.get(role.id) ?? [];
+  const entry = data.holders.get(role.id);
+  const holders = entry?.holders ?? [];
 
   return (
     <PageShell>
       <BackToRoles />
-      {fixed ? (
+      {!editable ? (
         <PageHeader
           title={shownName}
-          description={roleLine(tr, role, words)}
+          description={
+            <>
+              {roleLine(tr, role, words)}
+              {madeBy ? (
+                <span className="block text-[12px] text-foreground/55">
+                  {tr("role.madeBy", { name: madeBy })}
+                </span>
+              ) : null}
+            </>
+          }
           actions={
-            <Button
-              size="md"
-              color="primary"
-              radius="md"
-              isLoading={duplicate.isPending}
-              onPress={() => duplicate.run(role)}
-            >
-              {t("role.duplicate")}
-            </Button>
+            data.canManage ? (
+              <Button
+                size="md"
+                color="primary"
+                radius="md"
+                isLoading={duplicate.isPending}
+                onPress={() => duplicate.run(role)}
+              >
+                {t("role.duplicate")}
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -305,7 +323,7 @@ function RoleBody({
               <span className="min-w-[9rem] flex-1 text-[13px] text-foreground">
                 {areaWord(ta, a.id)}
               </span>
-              {fixed ? (
+              {!editable ? (
                 <AccessLevelMark level={levels[a.id]} locale={locale} />
               ) : (
                 <SegmentedLevelControl
@@ -377,18 +395,24 @@ function RoleBody({
       >
         <h2 className="flex items-baseline gap-1.5 text-[14px] font-medium tracking-tight text-foreground">
           {t("role.holders")}
-          {data.agents.isSuccess && holders.length > 0 ? (
+          {data.held.isSuccess && holders.length > 0 ? (
             <span className="text-[13px] tabular-nums text-foreground/45">
               {holders.length}
             </span>
           ) : null}
         </h2>
-        {data.agents.isLoading ? (
+        {entry?.match === "value" && holders.length > 0 ? (
+          // A built-in role leaves no trace: these hold the same access.
+          <p className="-mt-1 text-[12.5px] text-foreground/60">
+            {tr("role.holders.sameAccess", { role: shownName })}
+          </p>
+        ) : null}
+        {data.held.isLoading ? (
           <PageSkeleton rows={2} />
-        ) : data.agents.isError ? (
+        ) : data.held.isError ? (
           <ResourceRowError
             message={t("home.holdersFailed")}
-            onRetry={() => void data.agents.refetch()}
+            onRetry={() => void data.held.refetch()}
           />
         ) : holders.length === 0 ? (
           // INVITE: a role is given from an agent's page.
@@ -450,27 +474,43 @@ function BoundLine({
   );
 }
 
-function HolderList({
-  holders,
-}: {
-  holders: readonly { id: string; name: string | null }[];
-}) {
+/** Each holder, a door to its own page, with what it is (agent, key…). */
+function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
   const t = useT(PERMISSIONS_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
   const [all, setAll] = useState(false);
   const shown = all ? holders : holders.slice(0, HOLDERS_SHOWN);
   return (
     <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
-      {shown.map((a) => (
-        <Link
-          key={a.id}
-          href={agentHref(a.id)}
-          className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.03]"
-        >
-          <AgentMark name={a.name ?? ""} />
-          <span className="flex-1 truncate">{a.name}</span>
-          <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
-        </Link>
-      ))}
+      {shown.map((h) => {
+        const href = holderHref(h);
+        const body = (
+          <>
+            <AgentMark name={h.name ?? ""} />
+            <span className="flex-1 truncate">{h.name}</span>
+            <span className="text-[12px] text-foreground/55">
+              {tr(`role.holderKind.${h.kind}`)}
+            </span>
+          </>
+        );
+        return href ? (
+          <Link
+            key={`${h.kind}:${h.id}`}
+            href={href}
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.03]"
+          >
+            {body}
+            <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
+          </Link>
+        ) : (
+          <div
+            key={`${h.kind}:${h.id}`}
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground"
+          >
+            {body}
+          </div>
+        );
+      })}
       {!all && holders.length > HOLDERS_SHOWN ? (
         <div className="px-2 py-1.5">
           <Button

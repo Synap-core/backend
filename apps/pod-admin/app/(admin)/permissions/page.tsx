@@ -39,6 +39,7 @@ import { trpc } from "../../../lib/trpc";
 import { ACCESS_CATALOGS } from "../../_lib/access/copy";
 import { andList, areaWord } from "../../_lib/access/access-view";
 import { HolderStack } from "../../_lib/access/holder-stack";
+import { RoleHoldersMark } from "./_lib/role-holders";
 import { ROLES_CATALOGS } from "../../_lib/access/roles-copy";
 import {
   exceptionCounts,
@@ -80,7 +81,8 @@ function PermissionsInner() {
     }),
     [ta]
   );
-  const { stored, agents, members, roles, holders, people } = useRolesData();
+  const { stored, held, members, roles, holders, canManage, meta, people } =
+    useRolesData();
   const rules = trpc.governanceRules.listAll.useQuery(undefined, {
     staleTime: 30_000,
   });
@@ -99,32 +101,13 @@ function PermissionsInner() {
   );
   const peopleInUse = people.filter((p) => p.holders.length > 0);
 
-  const holdersOf = (role: GrantRole) => {
-    if (agents.isLoading) return null;
-    if (agents.isError)
-      return (
-        <span className="text-status-down">{t("home.holdersFailed")}</span>
-      );
-    const list = holders.get(role.id) ?? [];
-    if (list.length === 0)
-      return (
-        <span className="text-foreground/50">{tr("role.holders.none")}</span>
-      );
-    const label = tr("role.holders.agents", { n: list.length });
-    return (
-      <>
-        <HolderStack
-          label={label}
-          holders={list.map((a) => ({
-            id: a.id,
-            name: a.name ?? "",
-            kind: "agent" as const,
-          }))}
-        />
-        <span>{label}</span>
-      </>
-    );
-  };
+  const holdersOf = (role: GrantRole) => (
+    <RoleHoldersMark
+      entry={holders.get(role.id)}
+      isLoading={held.isLoading}
+      isError={held.isError}
+    />
+  );
 
   return (
     <PageShell>
@@ -142,16 +125,18 @@ function PermissionsInner() {
             >
               {t("home.whoCan")}
             </Button>
-            <Button
-              size="md"
-              color="primary"
-              radius="md"
-              startContent={<Plus className="h-4 w-4" />}
-              isLoading={newRole.isPending}
-              onPress={() => newRole.run()}
-            >
-              {t("home.newRole")}
-            </Button>
+            {canManage ? (
+              <Button
+                size="md"
+                color="primary"
+                radius="md"
+                startContent={<Plus className="h-4 w-4" />}
+                isLoading={newRole.isPending}
+                onPress={() => newRole.run()}
+              >
+                {t("home.newRole")}
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -169,7 +154,13 @@ function PermissionsInner() {
               key={role.id}
               href={roleHref(role.id)}
               name={roleName(tr, role)}
-              tag={isBuiltInRole(role) ? null : tr("role.origin.custom")}
+              tag={
+                isBuiltInRole(role)
+                  ? null
+                  : meta.get(role.id)?.scope === "person"
+                    ? tr("role.origin.mine")
+                    : tr("role.origin.custom")
+              }
               line={roleLine(tr, role, words)}
               holders={holdersOf(role)}
             />

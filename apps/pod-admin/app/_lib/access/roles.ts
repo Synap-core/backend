@@ -8,10 +8,13 @@
  * and orders them for the console, and says who holds each one where
  * today's data proves it.
  *
- * Who holds a role, today: an agent whose limits (its capabilities) EQUAL a
- * role's permissions, by value (`matchGrantRole`), the same match the key
- * editor uses. A role leaves no trace on an agent it was given to (giving a
- * role copies it), so an agent changed away from every role holds none.
+ * Who holds a role: the pod's own answer, `grantRoles.holders` (pod-wide
+ * roles, lane W5b): per role, the agents, computers, apps and people's keys
+ * whose live grant came from it, by lineage for a custom role ("made from")
+ * or by equal permissions for a built-in one ("same access as", never "made
+ * from": a built-in role leaves no trace on what it was given to). Each
+ * holder opens its own page. `roleOfAgent` answers the same question for one
+ * agent from its limits, for an agent's role chip.
  * People's roles come from their space memberships (`listPodMembers`'
  * `primaryRole`): a separate system, shown read-only.
  */
@@ -187,22 +190,46 @@ export function agentCapabilities(agent: RoleAgentLike): string[] | null {
     : null;
 }
 
-/**
- * Who holds each role, by role id: the agents whose limits equal it. Built-in
- * roles are matched before custom ones (`roles` order), so an agent equal to
- * both counts once, under the first.
- */
-export function agentsByRole<A extends RoleAgentLike>(
-  agents: readonly A[],
-  roles: readonly GrantRole[]
-): Map<string, A[]> {
-  const out = new Map<string, A[]>();
-  for (const a of agents) {
-    const role = roleOfAgent(agentCapabilities(a), roles);
-    if (!role) continue;
-    out.set(role.id, [...(out.get(role.id) ?? []), a]);
-  }
-  return out;
+/** One holder of a role, as `grantRoles.holders` returns it. */
+export interface RoleHolderLike {
+  readonly kind: "agent" | "computer" | "app" | "key";
+  readonly id: string;
+  readonly name: string | null;
+}
+
+/** One role's holders, as `grantRoles.holders` returns them. */
+export interface RoleHoldersLike<H extends RoleHolderLike = RoleHolderLike> {
+  readonly roleId: string;
+  /** `lineage`: made from the role; `value`: the same access as it. */
+  readonly match: "lineage" | "value";
+  readonly holders: readonly H[];
+}
+
+/** The holders read, by role id; a role the read does not name holds none. */
+export function holdersByRole<H extends RoleHolderLike>(
+  roles: readonly RoleHoldersLike<H>[]
+): Map<string, RoleHoldersLike<H>> {
+  return new Map(roles.map((r) => [r.roleId, r]));
+}
+
+const HOLDER_KIND_ORDER: readonly RoleHolderLike["kind"][] = [
+  "agent",
+  "computer",
+  "app",
+  "key",
+];
+
+/** "3 agents · 1 key": how many of each kind, in one order; "" for none. */
+export function holdersCountLabel(
+  t: RolesT,
+  holders: readonly Pick<RoleHolderLike, "kind">[]
+): string {
+  const parts = HOLDER_KIND_ORDER.flatMap((kind) => {
+    const n = holders.filter((h) => h.kind === kind).length;
+    return n > 0 ? [t(`role.holders.kind.${kind}`, { n })] : [];
+  });
+  if (parts.length === 0) return "";
+  return parts.reduce((head, tail) => t("role.holders.join", { head, tail }));
 }
 
 /** A role's own page. */

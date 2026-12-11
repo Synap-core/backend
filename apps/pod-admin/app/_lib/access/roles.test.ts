@@ -11,7 +11,8 @@ import { ACCESS_CATALOGS } from "./copy";
 import { andList, areaWord } from "./access-view";
 import { ROLES_CATALOGS } from "./roles-copy";
 import {
-  agentsByRole,
+  holdersByRole,
+  holdersCountLabel,
   builtInRoles,
   exceptionCounts,
   isBuiltInRole,
@@ -122,35 +123,45 @@ describe("what a role allows and never allows", () => {
   });
 });
 
-describe("who holds a role, where today's data proves it", () => {
+describe("who holds a role", () => {
   const roles = orderedRoles([stored({ id: "r1" })]);
-  const agent = (id: string, capabilities: unknown) => ({
-    id,
-    name: id,
-    agentMetadata: capabilities === undefined ? null : { capabilities },
-  });
 
-  it("an agent whose limits equal a role's permissions holds it; one changed away holds none", () => {
-    const by = agentsByRole(
-      [
-        agent("a", aiDefaultCapabilities()),
-        agent("b", ["document.update", "document.read"]),
-        agent("c", ["entity.note.create"]),
-        // No stored limits: unrestricted, which is Full access.
-        agent("d", []),
-      ],
-      roles
+  it("an agent's role is the role its limits equal; one changed away holds none", () => {
+    expect(roleOfAgent(aiDefaultCapabilities(), roles)?.id).toBe(
+      AI_READ_PROPOSE_ROLE_ID
     );
-    expect(by.get(AI_READ_PROPOSE_ROLE_ID)?.map((a) => a.id)).toEqual(["a"]);
-    expect(by.get("r1")?.map((a) => a.id)).toEqual(["b"]);
-    expect(by.get("full-access")?.map((a) => a.id)).toEqual(["d"]);
-    expect([...by.values()].flat().map((a) => a.id)).not.toContain("c");
+    expect(roleOfAgent(["document.update", "document.read"], roles)?.id).toBe(
+      "r1"
+    );
+    // No stored limits: unrestricted, which is Full access.
+    expect(roleOfAgent([], roles)?.id).toBe("full-access");
+    expect(roleOfAgent(["entity.note.create"], roles)).toBeUndefined();
   });
 
   it("matches by value, whatever the order the limits were stored in", () => {
     expect(roleOfAgent([...aiDefaultCapabilities()].reverse(), roles)?.id).toBe(
       AI_READ_PROPOSE_ROLE_ID
     );
+  });
+
+  it("reads the pod's holders by role, and counts them by kind in one order", () => {
+    const by = holdersByRole([
+      {
+        roleId: AI_READ_PROPOSE_ROLE_ID,
+        match: "value" as const,
+        holders: [
+          { kind: "key" as const, id: "k1", name: "CI" },
+          { kind: "agent" as const, id: "a1", name: "Claude Code" },
+          { kind: "agent" as const, id: "a2", name: "Hermes" },
+        ],
+      },
+    ]);
+    const standard = by.get(AI_READ_PROPOSE_ROLE_ID)!;
+    expect(standard.match).toBe("value");
+    expect(holdersCountLabel(t, standard.holders)).toBe("2 agents · 1 key");
+    expect(holdersCountLabel(t, [])).toBe("");
+    // A role the read does not name holds no one.
+    expect(by.get("r1")).toBeUndefined();
   });
 
   it("people's roles come from their primary role, every role listed even when no one holds it", () => {
