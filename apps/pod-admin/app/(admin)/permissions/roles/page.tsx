@@ -52,6 +52,7 @@ import {
 import { PERMISSIONS_CATALOGS } from "../_lib/copy";
 import { RolesTable, type RolesTableGroup } from "../_lib/roles-table";
 import { useCreateRole } from "../_lib/use-create-role";
+import { RoleHoldersMark } from "../_lib/role-holders";
 import { useRolesData } from "../_lib/use-roles";
 
 const FOR_PARAM = "for";
@@ -81,38 +82,37 @@ function RolesInner() {
     }),
     [ta]
   );
-  const { stored, agents, members, custom, roles, holders, people } =
-    useRolesData({ people: forWho !== "agents" });
+  const {
+    stored,
+    held,
+    members,
+    custom,
+    roles,
+    holders,
+    canManage,
+    meta,
+    people,
+  } = useRolesData({ people: forWho !== "agents" });
   const newRole = useCreateRole(roles);
 
-  const agentHolders = (role: GrantRole): ReactNode => {
-    if (agents.isLoading) return null;
-    if (agents.isError)
-      return (
-        <span className="text-status-down">{t("home.holdersFailed")}</span>
-      );
-    const list = holders.get(role.id) ?? [];
-    if (list.length === 0)
-      return (
-        <span className="text-foreground/45">{tr("role.holders.none")}</span>
-      );
-    return (
-      <HolderStack
-        max={3}
-        label={tr("role.holders.agents", { n: list.length })}
-        holders={list.map((a) => ({
-          id: a.id,
-          name: a.name ?? "",
-          kind: "agent" as const,
-        }))}
-      />
-    );
-  };
+  const agentHolders = (role: GrantRole): ReactNode => (
+    <RoleHoldersMark
+      entry={holders.get(role.id)}
+      isLoading={held.isLoading}
+      isError={held.isError}
+      max={3}
+      withCount={false}
+    />
+  );
 
   const agentRow = (role: GrantRole) => ({
     key: role.id,
     name: roleName(tr, role),
-    tag: isBuiltInRole(role) ? null : tr("role.origin.custom"),
+    tag: isBuiltInRole(role)
+      ? null
+      : meta.get(role.id)?.scope === "person"
+        ? tr("role.origin.mine")
+        : tr("role.origin.custom"),
     line: roleLine(tr, role, words),
     levels: roleLevels(role),
     href: roleHref(role.id),
@@ -127,42 +127,45 @@ function RolesInner() {
       label: t("roles.group.builtIn"),
       rows: builtInRoles().map(agentRow),
     });
-    groups.push({
-      key: "custom",
-      label: t("roles.group.custom"),
-      rows: stored.isSuccess ? custom.map(agentRow) : [],
-      after: stored.isLoading ? (
-        <ResourceRowSkeleton count={1} />
-      ) : stored.isError ? (
-        <ResourceRowError
-          message={t("home.rolesFailed")}
-          onRetry={() => void stored.refetch()}
-        />
-      ) : custom.length === 0 ? (
-        // INVITE: the person can fill it themselves.
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="text-[13px] font-medium text-foreground">
-              {t("roles.customEmpty.title")}
-            </span>
-            <span className="text-[12.5px] text-foreground/65">
-              {t("roles.customEmpty.body")}
-            </span>
+    // Custom roles belong to the pod: everyone sees them, admins make them.
+    // None yet: an INVITE for whoever may make one, else nothing (OMIT).
+    if (canManage || !stored.isSuccess || custom.length > 0)
+      groups.push({
+        key: "custom",
+        label: t("roles.group.custom"),
+        rows: stored.isSuccess ? custom.map(agentRow) : [],
+        after: stored.isLoading ? (
+          <ResourceRowSkeleton count={1} />
+        ) : stored.isError ? (
+          <ResourceRowError
+            message={t("home.rolesFailed")}
+            onRetry={() => void stored.refetch()}
+          />
+        ) : custom.length === 0 ? (
+          // INVITE: the person can fill it themselves.
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="text-[13px] font-medium text-foreground">
+                {t("roles.customEmpty.title")}
+              </span>
+              <span className="text-[12.5px] text-foreground/65">
+                {t("roles.customEmpty.body")}
+              </span>
+            </div>
+            {standard && canManage ? (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                isLoading={newRole.isPending}
+                onPress={() => newRole.run(standard)}
+              >
+                {t("roles.customEmpty.action")}
+              </Button>
+            ) : null}
           </div>
-          {standard ? (
-            <Button
-              size="sm"
-              radius="md"
-              variant="flat"
-              isLoading={newRole.isPending}
-              onPress={() => newRole.run(standard)}
-            >
-              {t("roles.customEmpty.action")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null,
-    });
+        ) : null,
+      });
   }
   if (forWho !== "agents") {
     groups.push({
@@ -236,16 +239,18 @@ function RolesInner() {
           />
         }
         primary={
-          <Button
-            size="md"
-            color="primary"
-            radius="md"
-            startContent={<Plus className="h-4 w-4" />}
-            isLoading={newRole.isPending}
-            onPress={() => newRole.run()}
-          >
-            {t("home.newRole")}
-          </Button>
+          canManage ? (
+            <Button
+              size="md"
+              color="primary"
+              radius="md"
+              startContent={<Plus className="h-4 w-4" />}
+              isLoading={newRole.isPending}
+              onPress={() => newRole.run()}
+            >
+              {t("home.newRole")}
+            </Button>
+          ) : undefined
         }
       />
       <RolesTable groups={groups} />

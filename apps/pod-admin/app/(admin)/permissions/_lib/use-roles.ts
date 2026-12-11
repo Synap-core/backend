@@ -2,10 +2,11 @@
 
 /**
  * The reads every Permissions page shares: the roles (the built-in ones and
- * the custom ones, `grantRoles.list`), who holds each (the agents whose
- * limits equal it, `agentUsers.list`), and people's roles
- * (`workspaces.listPodMembers`). Each read keeps its own state: a failed one
- * is said where it is drawn, never folded into "no one".
+ * the pod's custom ones, `grantRoles.list`), who holds each and whether the
+ * viewer may make and edit roles (`grantRoles.holders`: its `canManage`),
+ * and people's roles (`workspaces.listPodMembers`). Each read keeps its own
+ * state: a failed one is said where it is drawn, never folded into "no
+ * one"; while `canManage` is unread, no editing door is drawn.
  */
 
 import { useEffect, useMemo } from "react";
@@ -13,7 +14,7 @@ import type { GrantRole } from "@synap-core/types/grants";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import {
-  agentsByRole,
+  holdersByRole,
   memberRoleViews,
   orderedRoles,
 } from "../../../_lib/access/roles";
@@ -22,19 +23,18 @@ export function useRolesData(opts: { people?: boolean } = {}) {
   const stored = trpc.grantRoles.list.useQuery(undefined, {
     staleTime: 30_000,
   });
-  const agents = trpc.agentUsers.list.useQuery(
-    { includeComputers: false },
-    { staleTime: 30_000 }
-  );
+  const held = trpc.grantRoles.holders.useQuery(undefined, {
+    staleTime: 30_000,
+  });
   const members = trpc.workspaces.listPodMembers.useQuery(undefined, {
     staleTime: 60_000,
     enabled: opts.people !== false,
   });
 
   useEffect(() => {
-    const err = stored.error ?? agents.error ?? members.error;
+    const err = stored.error ?? held.error ?? members.error;
     if (err) redirectToLoginIfUnauthorized(err);
-  }, [stored.error, agents.error, members.error]);
+  }, [stored.error, held.error, members.error]);
 
   // The custom roles as `GrantRole`s (the wire adds dates and scope).
   const custom: GrantRole[] = useMemo(
@@ -49,15 +49,38 @@ export function useRolesData(opts: { people?: boolean } = {}) {
       })),
     [stored.data]
   );
+  // Where a custom role is seen (the pod, or only its maker) and who made it.
+  const meta = useMemo(
+    () =>
+      new Map(
+        (stored.data ?? []).map((r) => [
+          r.id,
+          { scope: r.scope, madeBy: r.createdBy?.name ?? null },
+        ])
+      ),
+    [stored.data]
+  );
   const roles = useMemo(() => orderedRoles(custom), [custom]);
   const holders = useMemo(
-    () => agentsByRole(agents.data ?? [], roles),
-    [agents.data, roles]
+    () => holdersByRole(held.data?.roles ?? []),
+    [held.data]
   );
+  /** Only a pod admin signed in as themself makes and edits roles. */
+  const canManage = held.data?.canManage === true;
   const people = useMemo(
     () => memberRoleViews(members.data ?? []),
     [members.data]
   );
 
-  return { stored, agents, members, custom, roles, holders, people };
+  return {
+    stored,
+    held,
+    members,
+    custom,
+    roles,
+    holders,
+    canManage,
+    meta,
+    people,
+  };
 }

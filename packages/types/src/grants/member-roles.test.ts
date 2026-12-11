@@ -14,7 +14,8 @@ describe("a person's role as access", () => {
       records: "change",
       content: "change",
       work: "change",
-      activity: "change",
+      // Activity offers no delete and no gate verb: changing it is all of it.
+      activity: "full",
       schema: "change",
       agents: "change",
       secrets: "none",

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   AI_READ_PROPOSE_ROLE_ID,
   GRANT_PRESETS,
-  aiDefaultCapabilities,
   setAreaLevels,
   type GrantRole,
 } from "@synap-core/types/grants";
@@ -11,7 +10,10 @@ import { ACCESS_CATALOGS } from "./copy";
 import { andList, areaWord } from "./access-view";
 import { ROLES_CATALOGS } from "./roles-copy";
 import {
-  agentsByRole,
+  heldRoleLabel,
+  heldRoles,
+  holdersByRole,
+  holdersCountLabel,
   builtInRoles,
   exceptionCounts,
   isBuiltInRole,
@@ -122,35 +124,71 @@ describe("what a role allows and never allows", () => {
   });
 });
 
-describe("who holds a role, where today's data proves it", () => {
+describe("who holds a role", () => {
   const roles = orderedRoles([stored({ id: "r1" })]);
-  const agent = (id: string, capabilities: unknown) => ({
-    id,
-    name: id,
-    agentMetadata: capabilities === undefined ? null : { capabilities },
-  });
 
-  it("an agent whose limits equal a role's permissions holds it; one changed away holds none", () => {
-    const by = agentsByRole(
-      [
-        agent("a", aiDefaultCapabilities()),
-        agent("b", ["document.update", "document.read"]),
-        agent("c", ["entity.note.create"]),
-        // No stored limits: unrestricted, which is Full access.
-        agent("d", []),
+  const READ = [
+    {
+      roleId: AI_READ_PROPOSE_ROLE_ID,
+      match: "value" as const,
+      holders: [
+        { kind: "agent" as const, id: "a1", name: "Claude Code" },
+        { kind: "key" as const, id: "k1", name: "CI" },
       ],
-      roles
-    );
-    expect(by.get(AI_READ_PROPOSE_ROLE_ID)?.map((a) => a.id)).toEqual(["a"]);
-    expect(by.get("r1")?.map((a) => a.id)).toEqual(["b"]);
-    expect(by.get("full-access")?.map((a) => a.id)).toEqual(["d"]);
-    expect([...by.values()].flat().map((a) => a.id)).not.toContain("c");
+    },
+    {
+      roleId: "r1",
+      match: "lineage" as const,
+      holders: [
+        { kind: "agent" as const, id: "a2", name: "Muse" },
+        // Listed twice: the first role read (built-in first) is kept.
+        { kind: "agent" as const, id: "a1", name: "Claude Code" },
+      ],
+    },
+  ];
+
+  it("an agent's role is the pod's answer, never a match made here", () => {
+    expect(roleOfAgent(READ, "a1")).toEqual({
+      roleId: AI_READ_PROPOSE_ROLE_ID,
+      match: "value",
+    });
+    expect(roleOfAgent(READ, "a2")).toEqual({ roleId: "r1", match: "lineage" });
+    // An agent the read does not list holds no role (custom).
+    expect(roleOfAgent(READ, "a9")).toBeUndefined();
+    // A key with the same id is not the agent.
+    expect(heldRoles(READ).get("key:k1")?.roleId).toBe(AI_READ_PROPOSE_ROLE_ID);
+    expect(roleOfAgent(READ, "k1")).toBeUndefined();
   });
 
-  it("matches by value, whatever the order the limits were stored in", () => {
-    expect(roleOfAgent([...aiDefaultCapabilities()].reverse(), roles)?.id).toBe(
-      AI_READ_PROPOSE_ROLE_ID
+  it("says Same access as for a built-in role matched by value, the name when made from it", () => {
+    const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
+      "Same access as Standard"
     );
+    const writer = roles.find((r) => r.id === "r1")!;
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(
+      "Content writer"
+    );
+  });
+
+  it("reads the pod's holders by role, and counts them by kind in one order", () => {
+    const by = holdersByRole([
+      {
+        roleId: AI_READ_PROPOSE_ROLE_ID,
+        match: "value" as const,
+        holders: [
+          { kind: "key" as const, id: "k1", name: "CI" },
+          { kind: "agent" as const, id: "a1", name: "Claude Code" },
+          { kind: "agent" as const, id: "a2", name: "Hermes" },
+        ],
+      },
+    ]);
+    const standard = by.get(AI_READ_PROPOSE_ROLE_ID)!;
+    expect(standard.match).toBe("value");
+    expect(holdersCountLabel(t, standard.holders)).toBe("2 agents · 1 key");
+    expect(holdersCountLabel(t, [])).toBe("");
+    // A role the read does not name holds no one.
+    expect(by.get("r1")).toBeUndefined();
   });
 
   it("people's roles come from their primary role, every role listed even when no one holds it", () => {

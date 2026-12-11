@@ -11,7 +11,7 @@
 
 import { addToast } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import type { GrantRole } from "@synap-core/types/grants";
+import { toGrantRoleInput, type GrantRole } from "@synap-core/types/grants";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -40,27 +40,23 @@ export function useCreateRole(roles: readonly GrantRole[]) {
       });
     },
   });
+  const pending = create.isPending;
   return {
-    isPending: create.isPending,
-    /** A new empty-ish role, or a copy of `from` (Duplicate). */
+    isPending: pending,
+    /** A new role, or a copy of `from` (Duplicate). */
     run: (from?: GrantRole) =>
       create.mutate(
         from
-          ? {
-              name: nextCopyName(
+          ? // The role as it is (its permissions, where it reaches, its
+            // lifetime), through the shared projection a mint of it gets.
+            toGrantRoleInput(
+              nextCopyName(
                 t("role.copyName", { name: roleName(tr, from) }),
                 roles
               ),
-              ...(from.description && from.stored
-                ? { description: from.description }
-                : {}),
-              grant: {
-                permissions: [...from.grant.permissions],
-                ...(from.grant.workspaceIds?.length
-                  ? { workspaceIds: [...from.grant.workspaceIds] }
-                  : {}),
-              },
-            }
+              from.stored ? from.description : "",
+              from.grant
+            )
           : {
               name: nextRoleName(
                 tr,
