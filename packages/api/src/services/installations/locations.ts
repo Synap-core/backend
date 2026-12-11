@@ -659,9 +659,14 @@ export async function ensureLocations(
           const from = here?.name ?? "this computer";
           const label = decl.fields.find((x) => x.key === key)?.label ?? key;
           const live = engine && engine.desiredState === "installed";
+          // Filed by the pod in its own name (`filedByPod`, always a
+          // proposal), never as the origin computer's agent: that agent is
+          // not the actor (the install is on another computer), and its
+          // action allow-list may not hold installation.request, which
+          // refused the ask outright (founder's Mac, 10 Dec 2026).
           const ask = await deps.request({
             userId: row.userId,
-            agentUserId: row.machineUserId,
+            agentUserId: null,
             computer: target,
             capabilityKey: row.capabilityKey,
             action: live ? "update" : "install",

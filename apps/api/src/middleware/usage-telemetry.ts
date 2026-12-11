@@ -28,7 +28,7 @@
  * slot the key-auth doors fill is born, removed in the same `finally`.
  */
 
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import {
   ApiUsageCounter,
   db,
@@ -52,6 +52,29 @@ import {
 } from "../status/event-loop-watch.js";
 
 const logger = createLogger({ module: "usage-telemetry" });
+
+/**
+ * The Hono context variable that carries the request's usage slot, so a
+ * middleware outside the slot's async scope (the access log) reads the key
+ * the door filled in. Read it with `usageSlotOf`.
+ */
+const USAGE_SLOT_VAR = "usageSlot";
+
+/** The usage slot of this request (filled by its key-auth door), if counted. */
+export function usageSlotOf(c: Context): UsageSlot | undefined {
+  return c.get(USAGE_SLOT_VAR as never) as UsageSlot | undefined;
+}
+
+/** The client a request names: `X-Synap-Client`, else its conversation's harness. */
+export function requestClient(
+  c: Context,
+  slot: UsageSlot | undefined
+): string | undefined {
+  return (
+    normalizeClient(c.req.header(CLIENT_HEADER)) ??
+    harnessOfConversation(conversationOfClientKey(slot?.clientKey))
+  );
+}
 
 /** The header a client names itself with: `<name>/<version>`. */
 export const CLIENT_HEADER = "x-synap-client";
@@ -175,6 +198,7 @@ export function createUsageTelemetry(
     if (pathClass === "free") return next();
     const started = now();
     const slot: UsageSlot = {};
+    c.set(USAGE_SLOT_VAR as never, slot as never);
     const entry = opts.inFlight?.begin(c.req.method, c.req.path, slot, c);
     try {
       await runWithUsageSlot(slot, () => next());
@@ -200,10 +224,7 @@ export function createUsageTelemetry(
           {
             apiKeyId: slot.apiKeyId ?? null,
             limiterKey,
-            client:
-              normalizeClient(c.req.header(CLIENT_HEADER)) ??
-              harnessOfConversation(conversationId) ??
-              "unknown",
+            client: requestClient(c, slot) ?? "unknown",
             conversationId,
             rlClass,
             outcome: usageOutcome(status),

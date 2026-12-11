@@ -1,9 +1,8 @@
 /**
  * The Home a space's template DECLARED, read from the INSTALLED package's
  * definition (lane H3, review finding): never from
- * `settings.layout.primarySurface`, which is the retired mirror that every
- * `workspaces.setPrimarySurface` overwrites, so it says what someone last
- * chose, not what the template suggests.
+ * `settings.layout.primarySurface`, the retired mirror (no longer written by
+ * any door), so it never says what the template suggests.
  *
  * Where the definition is found: the space's template state names the slug and
  * the version it converged to (`readTemplateState`); the pod's copy of the

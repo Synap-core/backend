@@ -86,6 +86,7 @@ import {
   HOLD_RESUME_QUEUE,
   type HoldResumeJobData,
 } from "./hold-resume.js";
+import { handleWaits, WAITS_QUEUE, type WaitsJobData } from "./waits.js";
 import {
   handleReactions,
   REACTIONS_QUEUE,
@@ -404,6 +405,7 @@ const ALL_QUEUES = [
   LIFECYCLE_TRANSITION_SWEEPER_QUEUE,
   INBOUND_DELIVERY_SWEEPER_QUEUE,
   HOLD_RESUME_QUEUE,
+  WAITS_QUEUE,
   REACTIONS_QUEUE,
   FOCUS_SESSION_REAPER_QUEUE,
   SESSION_TITLER_QUEUE,
@@ -953,6 +955,15 @@ export async function registerAllWorkers(): Promise<void> {
     handleHoldResume((job?.data ?? {}) as HoldResumeJobData)
   );
   logger.info("Registered worker: hold-resume");
+
+  // Waits (Waits plan W2): a fact's keys fan out to one job per waiting Wait,
+  // each evaluated and fired through its effect's door; the minute tick
+  // (cron) fires dates and lapses, with a 10-minute safety net; one job at
+  // boot backfills the live holds' Waits. Its REACTOR: as hold-resume's.
+  await boss.work(WAITS_QUEUE, async ([job]: any[]) =>
+    handleWaits((job?.data ?? {}) as WaitsJobData)
+  );
+  logger.info("Registered worker: waits");
 
   // Reactions: every move some rule listens to queues one job; the job applies
   // the matching rules through their targets' doors. Its reactor: as above.

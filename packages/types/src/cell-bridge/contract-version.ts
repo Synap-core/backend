@@ -143,5 +143,21 @@
  *      imports such a layer from its kit; a pod on 25 would not embed it,
  *      so it holds the bundle. From 26 the shape also holds how a frame
  *      embeds its layers.
+ *  27  an engine trigger's own words: `engine.map`'s `EngineMapTrigger`
+ *      carries `label` (the automation's trigger step label, which a catalog
+ *      authors), and `engineMapWhenWords` says it first, so a domain's event
+ *      words live in its catalog. The op tables are unchanged: the recorded
+ *      shape is 26's.
+ *  28  the pod's health by section: `pod.health` (`section`; with none, the
+ *      index of sections; with one, its mark, reason, measured count, 14-day
+ *      mark strip and metrics, the same read as `synap_diagnose
+ *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
+ *      pod-wide read.
+ *  29  the count door: `entities.count` (`profileSlug`, `facetSlug`,
+ *      `includeDescendants`, `createdAfter`, the list params `statuses` and
+ *      `statusCategories`), how many things `entities.list` would page
+ *      through, with no row read (`{ total }`); it narrows under a project
+ *      filter as the list does. A stat card counts through it, never by the
+ *      length of a capped page.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 26;
+export const CELL_BRIDGE_CONTRACT_VERSION = 29;

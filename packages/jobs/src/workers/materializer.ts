@@ -35,6 +35,7 @@ import {
   ProfileRepository,
   isProfileKindTwinError,
   isUnfiledAskDefinitionError,
+  unfiledAskAfterApprovalSentence,
   RelationDefRepository,
   FacetRepository,
   type ProfileScope,
@@ -86,6 +87,7 @@ import {
   resolveMaterializedFacetWorkspaceId,
   resolveMaterializedRelationWorkspaceId,
 } from "./materialize-placement.js";
+import { recordAppliedApprovalFailure } from "../utils/applied-approval-failure.js";
 
 const logger = createLogger({ module: "materializer" });
 
@@ -291,6 +293,17 @@ export async function handleMaterialize(
         { err: error, eventType, subjectId, correlationId },
         "REFUSED materialization: the body holds a question definition that was never filed; nothing was written."
       );
+      // The person sees it: the approved request is recorded FAILED through
+      // the shared recorder (the fault, `approval_failed` with the person's
+      // sentence, the hand-back to whoever fixes it, the owner told: nobody
+      // saw this fail). The words can never be written as they are: a
+      // `validation` failure, which no retry changes. Never throws.
+      await recordAppliedApprovalFailure({
+        proposalId: proposal.id,
+        err: error,
+        sentence: unfiledAskAfterApprovalSentence(),
+        errorClass: "validation",
+      });
       return;
     }
     logger.error(

@@ -41,6 +41,14 @@ import {
   workspaceLensWhere,
   ownerPrivateVisibleWhere,
 } from "../utils/user-visible-where.js";
+import { resolveItemHome, type ItemHome } from "./item-home.js";
+
+// The one item-home rule lives in `./item-home.ts`; re-exported for callers.
+export {
+  matchWorkspaceFromPath,
+  resolveItemHome,
+  type ItemHome,
+} from "./item-home.js";
 
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
@@ -97,12 +105,6 @@ export interface StructureCapableClient {
     /** Run facts (IS `meta`); absent on an older IS. */
     meta?: StructureRunMeta;
   } | null>;
-}
-
-/** Optional multi-home pin applied to create_entity ops for one import note. */
-export interface ItemHome {
-  targetWorkspaceId?: string;
-  projectId?: string;
 }
 
 export interface DeepStructureStats {
@@ -226,90 +228,6 @@ export const normTitle = (s: unknown): string =>
     .trim()
     .replace(/\s+/g, " ")
     .slice(0, 120);
-
-/**
- * Case-insensitive segment match of `item.path` / `item.title` against
- * available workspace **names**. Prefers longer names so a more specific
- * workspace wins over a shorter substring-equal name. Backend-agnostic: only
- * uses names from `availableWorkspaces`, never hardcodes product labels.
- */
-export function matchWorkspaceFromPath(
-  item: { path?: string[]; title?: string },
-  availableWorkspaces: Array<{ id: string; name: string }>
-): string | undefined {
-  if (!availableWorkspaces.length) return undefined;
-
-  const segments: string[] = [];
-  for (const seg of item.path ?? []) {
-    const n = String(seg ?? "")
-      .toLowerCase()
-      .trim();
-    if (n) segments.push(n);
-  }
-  const title = String(item.title ?? "")
-    .toLowerCase()
-    .trim();
-  if (title) {
-    segments.push(title);
-    for (const part of title.split(/[/\\|>]+/)) {
-      const n = part.trim();
-      if (n) segments.push(n);
-    }
-  }
-  if (segments.length === 0) return undefined;
-
-  // Longer names first so "Work Stuff" beats "Work" when both would match.
-  const sorted = [...availableWorkspaces].sort(
-    (a, b) => b.name.length - a.name.length
-  );
-  for (const ws of sorted) {
-    const name = String(ws.name ?? "")
-      .toLowerCase()
-      .trim();
-    if (!name) continue;
-    if (segments.some((seg) => seg === name)) return ws.id;
-  }
-  return undefined;
-}
-
-/**
- * Resolve multi-home destination for one import note.
- *
- * Precedence:
- *   1. Structure result `targetWorkspaceId` if it is a known available workspace id
- *   2. Path/title segment match against available workspace names (longer first)
- *   3. Omit (pod-wide / ambient default)
- *
- * `projectId` is only set when the structure result supplies a project id.
- */
-export function resolveItemHome(
-  item: { path?: string[]; title?: string },
-  structure: {
-    targetWorkspaceId?: string | null;
-    targetProjectId?: string | null;
-  },
-  availableWorkspaces?: Array<{ id: string; name: string }>
-): ItemHome {
-  const home: ItemHome = {};
-  const wsList = availableWorkspaces ?? [];
-  const validIds = new Set(wsList.map((w) => w.id));
-
-  if (
-    structure.targetWorkspaceId &&
-    validIds.has(structure.targetWorkspaceId)
-  ) {
-    home.targetWorkspaceId = structure.targetWorkspaceId;
-  } else {
-    const fromPath = matchWorkspaceFromPath(item, wsList);
-    if (fromPath) home.targetWorkspaceId = fromPath;
-  }
-
-  if (structure.targetProjectId) {
-    home.projectId = structure.targetProjectId;
-  }
-
-  return home;
-}
 
 /** Spread home fields onto a create_entity op (omit keys when unset). */
 function applyHomeFields(
@@ -546,6 +464,16 @@ export async function deepStructureImportItems(
     let srcRef: string | undefined;
     if (includeProvenance && items[i].body?.trim()) {
       srcRef = `src${i}`;
+      // The note's own tags (frontmatter ∪ inline #tags) on the global `tags`
+      // property — the provenance note IS the imported note — and its folder
+      // path as data (`folder`), exactly as the default path keeps it.
+      const folder = items[i].path.join("/");
+      const srcProperties: Record<string, unknown> = {
+        ...(folder ? { folder } : {}),
+        ...(items[i].tags && items[i].tags!.length > 0
+          ? { tags: items[i].tags }
+          : {}),
+      };
       operations.push(
         applyHomeFields(
           {
@@ -554,10 +482,8 @@ export async function deepStructureImportItems(
             profileSlug: "note",
             title: items[i].title || "Imported note",
             content: items[i].body, // → versioned document on materialize
-            // The note's own tags (frontmatter ∪ inline #tags) on the global
-            // `tags` property — the provenance note IS the imported note.
-            ...(items[i].tags && items[i].tags!.length > 0
-              ? { properties: { tags: items[i].tags } }
+            ...(Object.keys(srcProperties).length > 0
+              ? { properties: srcProperties }
               : {}),
           },
           itemHome

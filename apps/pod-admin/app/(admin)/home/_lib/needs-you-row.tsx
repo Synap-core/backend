@@ -28,11 +28,6 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
-import {
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../../lib/exit-link";
 import type { Exit } from "../../../../lib/open-in";
 import { ResourceRow } from "../../components/resource-row";
 import { HEALTH_PILL } from "../../components/status-tone";
@@ -115,33 +110,19 @@ export function NeedsYouRowView({ row }: { row: NeedsYouRow }) {
   );
 }
 
-/**
- * The row's one primary action. A console route navigates in place via
- * `Link`; an `openIn` desktop exit is a plain anchor (the `synap://` handler
- * is the OS's, not Next's), which offers the download beside itself once a
- * click did not open the app. A phone that cannot follow it gets the console
- * page that covers it, or no button (the line beneath the list says why).
- */
+/** The row's one primary action: a page here, navigated in place. */
 function ActionLink({ exit, label }: { exit: Exit; label: string }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) return null;
   return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-      <Button
-        as={placed.href !== null && placed.isDesktopLink ? "a" : Link}
-        href={href}
-        onPress={open.onOpen}
-        size="sm"
-        variant="flat"
-        radius="md"
-        endContent={<ChevronRight className="h-3 w-3" />}
-      >
-        {label}
-      </Button>
-      {open.offer}
-    </span>
+    <Button
+      as={Link}
+      href={exit.href}
+      size="sm"
+      variant="flat"
+      radius="md"
+      endContent={<ChevronRight className="h-3 w-3" />}
+    >
+      {label}
+    </Button>
   );
 }
 
@@ -150,20 +131,8 @@ const ITEM_LINK_CLASS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 function ItemLink({ exit, label }: { exit: Exit; label: string }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null)
-    return <span className="truncate text-foreground">{label}</span>;
-  return placed.href !== null && placed.isDesktopLink ? (
-    <>
-      <a href={href} onClick={open.onOpen} className={ITEM_LINK_CLASS}>
-        {label}
-      </a>
-      {open.offer}
-    </>
-  ) : (
-    <Link href={href} className={ITEM_LINK_CLASS}>
+  return (
+    <Link href={exit.href} className={ITEM_LINK_CLASS}>
       {label}
     </Link>
   );

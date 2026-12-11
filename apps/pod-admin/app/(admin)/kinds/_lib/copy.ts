@@ -11,13 +11,11 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  "exit.edit": "Edit kinds in app",
   "tidy.title": "Needs tidying",
   "tidy.failed": "Couldn't check what needs tidying.",
   "tidy.hint":
     "{n, plural, one {# thing worth a look} other {# things worth a look}}",
   "tidy.showAll": "Show all {n}",
-  "action.openApp": "Open in app",
   "action.openReview": "Open in Review",
   "action.retire": "Retire",
   // The grid
@@ -50,8 +48,7 @@ export const en = {
     "{n, plural, =0 {in no space yet} one {used in # space} other {used in # spaces}}",
   "section.records": "Records",
   "records.showAll": "Show all {n}",
-  "records.none":
-    "No record is of this kind yet. Records are made in the app or by agents.",
+  "records.none": "No record is of this kind yet. Records are made by agents.",
   "records.failed": "Couldn’t load its records.",
   "records.untitled": "Untitled",
   "records.where": "{space} · added {when}",
@@ -78,13 +75,11 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "exit.edit": "Modifier les types dans l’app",
   "tidy.title": "À ranger",
   "tidy.failed": "Impossible de vérifier ce qui est à ranger.",
   "tidy.hint":
     "{n, plural, one {# élément à regarder} other {# éléments à regarder}}",
   "tidy.showAll": "Tout afficher ({n})",
-  "action.openApp": "Ouvrir dans l’app",
   "action.openReview": "Ouvrir dans Demandes",
   "action.retire": "Retirer",
   "search.aria": "Rechercher un type",
@@ -116,7 +111,7 @@ export const fr: Catalog<typeof en> = {
   "section.records": "Fiches",
   "records.showAll": "Tout afficher ({n})",
   "records.none":
-    "Aucune fiche de ce type pour l’instant. Les fiches se créent dans l’app ou par des agents.",
+    "Aucune fiche de ce type pour l’instant. Les fiches sont créées par des agents.",
   "records.failed": "Impossible de charger ses fiches.",
   "records.untitled": "Sans titre",
   "records.where": "{space} · ajoutée {when}",

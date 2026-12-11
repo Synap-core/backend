@@ -46,7 +46,10 @@ import {
   events,
   lifecycleTransitionOutbox,
   sessionStageRuns,
-  apiKeys,
+  sessionRunners,
+  links,
+  tools,
+  waits,
 } from "@synap/database/schema";
 import { AI_HOLD_REF } from "@synap/database";
 import { handleFocusSessionReaper } from "../focus-session-reaper.js";
@@ -230,8 +233,12 @@ beforeAll(async () => {
     chatTurns,
     events,
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     sessionStageRuns,
-    apiKeys,
+    sessionRunners,
+    links,
+    tools,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerStoppedSessionStaler(async ({ sessionId }) => ({

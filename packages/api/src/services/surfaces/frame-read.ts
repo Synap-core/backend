@@ -809,7 +809,7 @@ export async function frameRead(
     /** The host's project lens (a cell or a draft on a project). */
     projectId?: string | null;
     /**
-     * The host's project FILTER (frame contract 16): this space, only what
+     * The host's project FILTER (frame contract 18): this space, only what
      * is filed in this project. A cell with a space only; never with
      * `projectId`.
      */
@@ -853,7 +853,7 @@ export async function frameRead(
     keyWorkspaceId: ctx.keyWorkspaceId,
   });
 
-  // The project filter (frame contract 16): a cell in a space, alone, on an op
+  // The project filter (frame contract 18): a cell in a space, alone, on an op
   // the pod can narrow. Judged by shape here; the project itself below, after
   // the space (so a refusal never tells a project exists).
   const projectFilter = input.projectFilter ?? null;

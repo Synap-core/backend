@@ -3,7 +3,8 @@
  * a47cab7b)? What an agent accepts is declared on its TEMPLATE (`accepts`)
  * and allowed per COMPUTER (`agentMetadata.takes`); the pod matches both
  * (`allowedWorkProtocols`) against the session's work protocol
- * (`sessionWorkProtocol`, the rule the computer's worker reads too), so a
+ * (`sessionWorkProtocol`: what its playbook declares, decision 6b4012f0;
+ * the session reads carry it as `work` for the computer's worker), so a
  * hand-off that does not fit is refused BEFORE a person is asked to approve
  * it, not by the worker after.
  *
@@ -15,8 +16,13 @@
  * failed read throws: "fits" and "could not tell" are different answers.
  */
 
-import { db, drizzleSql, eq, inArray, type SQL } from "@synap/database";
-import { focusSessions, users } from "@synap/database/schema";
+import { and, db, desc, drizzleSql, eq, inArray } from "@synap/database";
+import {
+  focusSessions,
+  playbookRuns,
+  playbooks,
+  users,
+} from "@synap/database/schema";
 import {
   allowedWorkProtocols,
   computerTakesOf,
@@ -96,45 +102,68 @@ export async function readAllowedWork(
   return out;
 }
 
-/** SQL jsonb: the `kind` of each item of a JSONB list (`[]` when it is no list). */
-const kindsSql = (list: SQL) => drizzleSql`coalesce(
-  (SELECT jsonb_agg(item.value -> 'kind')
-     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${list}) = 'array' THEN ${list} ELSE '[]'::jsonb END) AS item(value)),
-  '[]'::jsonb)`;
-
 /**
- * Only the keys `sessionWorkProtocol` reads, never the whole JSONB columns:
- * the run params (`metadata.params`), the kinds of the session's outputs and
- * the kinds of its stages' outputs (the stages' other fields are not read).
+ * Each session's shape for the rule (one read of the sessions, one of their
+ * runs, together): the work type DECLARED for it (decision 6b4012f0).
+ *  - No playbook on the session (an ad-hoc hand-off, or one released): code.
+ *  - Its latest run of that playbook carries the version it was launched
+ *    with (`definitionSnapshot.work`, `buildDefinitionSnapshot`): a run in
+ *    flight is worked as that version says, whatever the playbook says now.
+ *  - Else the playbook row's `work` (a run from before 0501 has none).
+ *  - Neither (the playbook row is gone and no run kept it): code, as with no
+ *    playbook.
+ * Only the keys the rule reads, never the whole JSONB columns.
  */
-const SHAPE_COLUMNS = {
-  id: focusSessions.id,
-  playbookId: focusSessions.playbookId,
-  params: drizzleSql<unknown>`${focusSessions.metadata} -> 'params'`,
-  ownKinds: drizzleSql<
-    unknown[]
-  >`${kindsSql(drizzleSql`${focusSessions.expectedOutputs}`)}`,
-  stageKinds: drizzleSql<unknown[]>`coalesce(
-    (SELECT jsonb_agg(kind.value)
-       FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${focusSessions.stages}) = 'array' THEN ${focusSessions.stages} ELSE '[]'::jsonb END) AS stage(value),
-            jsonb_array_elements(${kindsSql(drizzleSql`(stage.value -> 'expectedOutputs')`)}) AS kind(value)),
-    '[]'::jsonb)`,
-} as const;
-
-type ShapeRow = {
-  playbookId: string | null;
-  params: unknown;
-  ownKinds: unknown[] | null;
-  stageKinds: unknown[] | null;
-};
-
-/** The projected row as the shape the rule reads (only what it reads). */
-const shapeOf = (r: ShapeRow): SessionWorkShape => ({
-  playbookId: r.playbookId,
-  metadata: { params: r.params },
-  expectedOutputs: (r.ownKinds ?? []).map((kind) => ({ kind })),
-  stages: [{ expectedOutputs: (r.stageKinds ?? []).map((kind) => ({ kind })) }],
-});
+async function readShapes(
+  ids: readonly string[]
+): Promise<Map<string, SessionWorkShape>> {
+  const [sessions, runs] = await Promise.all([
+    db
+      .select({
+        id: focusSessions.id,
+        playbookId: focusSessions.playbookId,
+        rowWork: playbooks.work,
+      })
+      .from(focusSessions)
+      .leftJoin(playbooks, eq(playbooks.id, focusSessions.playbookId))
+      .where(inArray(focusSessions.id, [...ids])),
+    db
+      .selectDistinctOn([playbookRuns.sessionId], {
+        sessionId: playbookRuns.sessionId,
+        work: drizzleSql<
+          string | null
+        >`${playbookRuns.definitionSnapshot} ->> 'work'`,
+      })
+      .from(playbookRuns)
+      .innerJoin(
+        focusSessions,
+        and(
+          eq(focusSessions.id, playbookRuns.sessionId),
+          eq(focusSessions.playbookId, playbookRuns.playbookId)
+        )
+      )
+      .where(
+        and(
+          inArray(playbookRuns.sessionId, [...ids]),
+          drizzleSql`(${playbookRuns.definitionSnapshot} ->> 'work') IS NOT NULL`
+        )
+      )
+      .orderBy(playbookRuns.sessionId, desc(playbookRuns.startedAt)),
+  ]);
+  const runWork = new Map(runs.map((r) => [r.sessionId, r.work]));
+  return new Map(
+    sessions.map((s) => {
+      const declared = runWork.get(s.id) ?? s.rowWork ?? null;
+      return [
+        s.id,
+        {
+          playbookId: s.playbookId && declared !== null ? s.playbookId : null,
+          playbookWork: declared,
+        },
+      ];
+    })
+  );
+}
 
 /** Each session's work protocol, by id (one read). A missing id is absent. */
 export async function readSessionWorkProtocols(
@@ -142,23 +171,30 @@ export async function readSessionWorkProtocols(
 ): Promise<Map<string, WorkProtocol>> {
   const ids = [...new Set(sessionIds)];
   if (ids.length === 0) return new Map();
-  const rows = await db
-    .select(SHAPE_COLUMNS)
-    .from(focusSessions)
-    .where(inArray(focusSessions.id, ids));
-  return new Map(rows.map((r) => [r.id, sessionWorkProtocol(shapeOf(r))]));
+  const shapes = await readShapes(ids);
+  return new Map(
+    [...shapes].map(([id, shape]) => [id, sessionWorkProtocol(shape)])
+  );
 }
 
 /** One session's shape for the rule, or `null` when there is no such session. */
 export async function readSessionWorkShape(
   sessionId: string
 ): Promise<SessionWorkShape | null> {
-  const [row] = await db
-    .select(SHAPE_COLUMNS)
-    .from(focusSessions)
-    .where(eq(focusSessions.id, sessionId))
-    .limit(1);
-  return row ? shapeOf(row) : null;
+  return (await readShapes([sessionId])).get(sessionId) ?? null;
+}
+
+/**
+ * One session's work protocol, for a door that already holds the session (a
+ * session read, the stage runner, a promotion). The session is gone: throws,
+ * never a default (a failed read is not a work type).
+ */
+export async function readSessionWork(
+  sessionId: string
+): Promise<WorkProtocol> {
+  const shape = await readSessionWorkShape(sessionId);
+  if (!shape) throw new Error(`Focus session ${sessionId} not found`);
+  return sessionWorkProtocol(shape);
 }
 
 /**

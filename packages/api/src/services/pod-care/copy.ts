@@ -8,26 +8,45 @@
  * host wrote (a refusal's detail) is content: passed in a param, verbatim.
  */
 import { formatMessage, type ParamValue } from "@synap-core/types/i18n";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 
 export const POD_CARE_COPY_EN = {
   "podCare.session.title": "Pod care",
   "podCare.session.goal":
     "Your pod stays healthy: you choose how it fixes what it finds.",
 
-  "podCare.disk.label": "Free room on the disk “{disk}”",
-  "podCare.disk.labelAgain": "Free room on the disk “{disk}” ({n})",
-  "podCare.disk.labelRetry": "Try again: free room on the disk “{disk}”",
+  "podCare.disk.label": "Free room on {disk}",
+  "podCare.disk.labelAgain": "Free room on {disk} ({n})",
+  "podCare.disk.labelRetry": "Try again: free room on {disk}",
   "podCare.disk.why.forecast":
-    "The disk “{disk}” fills up in about {days, plural, one {# day} other {# days}} at its recent rate: {free} free, growing {rate} a day.",
-  "podCare.disk.why.free": "The disk “{disk}” is {pct}% full, {free} free.",
-  "podCare.disk.why.full": "The disk “{disk}” is {pct}% full.",
+    "At its recent rate, {disk} fills up in about {days, plural, one {# day} other {# days}}: {free} free, growing {rate} a day.",
+  "podCare.disk.why.free":
+    "Space is running low on {disk}: {pct}% full, {free} free.",
+  "podCare.disk.why.full": "Space is running low on {disk}: {pct}% full.",
+  "podCare.disk.why.biggest2":
+    "Biggest: {first} {firstSize}, {second} {secondSize}.",
+  "podCare.disk.why.biggest1": "Biggest: {first} {firstSize}.",
+  "podCare.disk.why.notMeasured": "What uses it is not measured yet.",
+  "podCare.disk.name.data": "the data disk",
+  "podCare.disk.name.docker": "the apps disk",
+  "podCare.disk.name.backups": "the backups disk",
+  "podCare.disk.name.other": "the {label} disk",
+  "podCare.cat.database": "the database",
+  "podCare.cat.files": "files",
+  "podCare.cat.backups": "local backup copies",
+  "podCare.cat.images": "app images",
+  "podCare.cat.buildCache": "the build cache",
   "podCare.disk.unblocks":
     "Your pod frees the room you pick, one step at a time",
   "podCare.disk.consequence":
     "Your pod asks its host to run the fix you pick. Nothing runs until you choose.",
 
-  "podCare.remedy.freeDocker": "Free Docker’s build cache and old images",
-  "podCare.remedy.freeBuildCache": "Free only Docker’s build cache",
+  "podCare.remedy.freeDocker": "Free the build cache and old images",
+  "podCare.remedy.freeBuildCache": "Free only the build cache",
+  "podCare.option.nowAfter":
+    "Now {used} of {total}, full around {fullNow}. After about {after}, full around {fullAfter}.",
+  "podCare.option.nowAfterNotGrowing":
+    "Now {used} of {total}, not filling up. After about {after}.",
 
   "podCare.option.days":
     "Frees about {freed}. At the recent rate, that is about {days, plural, one {# more day} other {# more days}}.",
@@ -37,18 +56,18 @@ export const POD_CARE_COPY_EN = {
     "Frees about {freed}. The disk is not growing, so it buys no countable days.",
   "podCare.option.unknown": "The host has not said how much this frees.",
 
-  "podCare.action.prune-build-cache": "trimming Docker’s build cache",
+  "podCare.action.prune-build-cache": "trimming the build cache",
   "podCare.action.prune-old-images": "removing old release images",
   "podCare.action.restart-service": "restarting a service",
 
-  "podCare.run.label": "Freeing room on the disk “{disk}”",
-  "podCare.run.labelAgain": "Freeing room on the disk “{disk}” ({n})",
+  "podCare.run.label": "Freeing room on {disk}",
+  "podCare.run.labelAgain": "Freeing room on {disk} ({n})",
   "podCare.run.step": "Step {step} of {total}: {action}.",
   "podCare.run.waiting":
     "Step {step} of {total} waits for the host to finish another action.",
-  "podCare.run.doneLabel": "Freed {freed} on the disk “{disk}”",
-  "podCare.run.doneAtLeastLabel": "Freed at least {freed} on the disk “{disk}”",
-  "podCare.run.doneUnknownLabel": "Ran the fix on the disk “{disk}”",
+  "podCare.run.doneLabel": "Freed {freed} on {disk}",
+  "podCare.run.doneAtLeastLabel": "Freed at least {freed} on {disk}",
+  "podCare.run.doneUnknownLabel": "Ran the fix on {disk}",
   "podCare.run.doneWhy":
     "The host finished every step and reported what it freed.",
   "podCare.run.doneAtLeastWhy":
@@ -75,10 +94,36 @@ export const POD_CARE_COPY_EN = {
 
 export type PodCareCopyKey = keyof typeof POD_CARE_COPY_EN;
 
-/** Format one message in English (the only locale the card speaks today). */
+/**
+ * A disk's name, as Storage and Health say it ("the data disk", "the apps
+ * disk", "the backups disk"): never the host's raw label in quotes.
+ */
+export function podCareDiskName(label: string): string {
+  if (label === "data" || label === "docker" || label === "backups")
+    return formatMessage(
+      POD_CARE_COPY_EN[`podCare.disk.name.${label}`],
+      {},
+      "en"
+    );
+  return formatMessage(
+    POD_CARE_COPY_EN["podCare.disk.name.other"],
+    { label: humanizeToken(label).toLowerCase() },
+    "en"
+  );
+}
+
+/**
+ * Format one message in English (the only locale the card speaks today). A
+ * `disk` param carries the host's label; the card says its NAME
+ * (`podCareDiskName`), so no caller can print the raw label.
+ */
 export function podCareText(
   key: PodCareCopyKey,
   params?: Readonly<Record<string, ParamValue>>
 ): string {
-  return formatMessage(POD_CARE_COPY_EN[key], params, "en");
+  const named =
+    params && typeof params.disk === "string"
+      ? { ...params, disk: podCareDiskName(params.disk) }
+      : params;
+  return formatMessage(POD_CARE_COPY_EN[key], named, "en");
 }

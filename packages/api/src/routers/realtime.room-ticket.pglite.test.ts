@@ -32,6 +32,11 @@
  *    with no bundle, a space's own cell of the same shape, a retired cell, a
  *    cell whose trust a later define dropped to `generated`, a key that is
  *    not a bundle cell's;
+ *  - a LOCAL PACK's cell (`local:<slug>:<key>`, founder 10 Dec 2026): a pod
+ *    admin's session gets a ticket whose row names the LOCAL cell, never the
+ *    installed one of the same name; anyone else is refused
+ *    (ROOM_TICKET_LOCAL_CELL_NOT_ADMIN, nothing minted), even a member who
+ *    reads the document;
  *  - the CALLER: an acting agent (ROOM_TICKET_AGENT), a key (`keyType`), a Hub
  *    caller, a Synap app's device session (ROOM_TICKET_NOT_A_SESSION) are
  *    refused; nothing minted;
@@ -404,6 +409,51 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
       ).toBe("ROOM_TICKET_CELL_UNDECLARED");
     }
     expect(await ticketCount()).toBe(before);
+  });
+
+  it("a local pack's cell: a pod admin's ticket names the local cell; anyone else is refused", async () => {
+    const LOCAL = "local:synap-renderers:document";
+    const podAdminSpace = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, system_slug) values ($1,'Pod admin',$2,'{}'::jsonb,'pod-admin')`,
+      [podAdminSpace, EDITOR]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), podAdminSpace, EDITOR]
+    );
+    // A member who reads the document but is not a pod admin: refused, nothing minted.
+    const before = await ticketCount();
+    expect(
+      await refusal(
+        session(READER).roomTicket({ documentId: DOC_A, forCell: LOCAL })
+      )
+    ).toBe("ROOM_TICKET_LOCAL_CELL_NOT_ADMIN");
+    expect(await ticketCount()).toBe(before);
+    // The pod admin: a ticket, and its row names the LOCAL cell.
+    const kratosSessionId = randomUUID();
+    const out = await session(EDITOR, {
+      session: {
+        id: kratosSessionId,
+        active: true,
+        identity: { id: EDITOR, traits: { email: "e@x.test" } },
+      },
+    }).roomTicket({ documentId: DOC_A, forCell: LOCAL });
+    expect(out).toMatchObject({ documentId: DOC_A, access: "edit" });
+    const { rows } = await q<{ for_cell: string }>(
+      `select for_cell from realtime_room_tickets where kratos_session_id = $1`,
+      [kratosSessionId]
+    );
+    expect(rows).toEqual([{ for_cell: LOCAL }]);
+    // A malformed local key is no local cell: the bundle rule refuses it.
+    expect(
+      await refusal(
+        session(EDITOR).roomTicket({
+          documentId: DOC_A,
+          forCell: "local:nokey",
+        })
+      )
+    ).toBe("ROOM_TICKET_CELL_UNDECLARED");
   });
 
   it("refuses an agent, a key, a Hub caller and a device session", async () => {

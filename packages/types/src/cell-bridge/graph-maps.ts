@@ -350,6 +350,14 @@ export interface EngineMapTrigger {
   source: string | null;
   /** The zone a schedule's hours are in (`triggerConfig.timezone`); null = UTC, the scheduler's default. */
   timezone: string | null;
+  /**
+   * The words its author gave it: the automation's trigger step label (frame
+   * contract 27). A catalog automation declares its event and names it there
+   * ("A pull request is merged"), so a domain's words live in its catalog,
+   * never in this generic fold; `engineMapWhenWords` says them first. An
+   * event node carries the first of its automations' labels. Null when none.
+   */
+  label: string | null;
 }
 
 /** One step of an automation's own flow, read top to bottom. */
@@ -513,7 +521,9 @@ function filterText(v: unknown, max = 100): string | null {
  */
 export function engineMapTriggerOf(
   triggerType: unknown,
-  triggerConfig: unknown
+  triggerConfig: unknown,
+  /** The trigger step's label, as its author wrote it. */
+  label: unknown = null
 ): EngineMapTrigger | null {
   const config = recordOf(triggerConfig);
   const filters = recordOf(config.filters);
@@ -526,6 +536,7 @@ export function engineMapTriggerOf(
     every: null,
     source: null,
     timezone: null,
+    label: textOrNull(typeof label === "string" ? label.trim() : null, 120),
   };
   switch (triggerType) {
     case "event":
@@ -709,7 +720,13 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
   for (const a of automations)
     triggers.set(
       String(a.id),
-      engineMapTriggerOf(a.triggerType, a.triggerConfig)
+      engineMapTriggerOf(
+        a.triggerType,
+        a.triggerConfig,
+        // Projected by the server (`triggerLabel`), else the flow's own trigger step.
+        a.triggerLabel ??
+          recordOf(stepsOf(a).find((s) => s.type === "trigger")?.data).label
+      )
     );
 
   const events = new Map<string, EngineMapTrigger>();
@@ -910,6 +927,7 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       every: null,
       source: null,
       timezone: null,
+      label: null,
     });
   // The events, before the machinery in the answer's order (the When column).
   const eventNodes: EngineMapNode[] = [...events.entries()]
@@ -966,6 +984,16 @@ export function engineMapWhenWords(
   trigger: EngineMapTrigger,
   locale: "en" | "fr",
   kindName: (slug: string) => string = (s) => s
+): { name: string; sub: string } {
+  const words = genericWhenWords(trigger, locale, kindName);
+  // The author's words first (a catalog's trigger label), the generic sub under it.
+  return trigger.label ? { name: trigger.label, sub: words.sub } : words;
+}
+
+function genericWhenWords(
+  trigger: EngineMapTrigger,
+  locale: "en" | "fr",
+  kindName: (slug: string) => string
 ): { name: string; sub: string } {
   const fr = locale === "fr";
   const kind = trigger.kind ? kindName(trigger.kind) : null;

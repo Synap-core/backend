@@ -33,6 +33,7 @@ import {
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
 import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
+import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
 import {
   planTemplateApply,
@@ -289,6 +290,11 @@ export async function applyLayerOne(
         onProgress,
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
+      await applyDeclaredStartPage({
+        workspaceId: result.workspaceId,
+        startPage: result.startPage,
+        userId,
+      });
       // The universal `base` defaults at birth (boot re-converges them).
       await reconcileBaseDefaults({ workspaceId: result.workspaceId, userId });
       try {
@@ -367,6 +373,11 @@ export async function applyLayerOne(
         createdBy,
         onProgress,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
+      });
+      await applyDeclaredStartPage({
+        workspaceId: result.workspaceId,
+        startPage: result.startPage,
+        userId,
       });
       return {
         workspaceId: result.workspaceId,

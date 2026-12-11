@@ -23,6 +23,7 @@ import {
   and,
   advanceOutboundSyncCursorAfterPushSuccess,
   openSyncPeerToken,
+  screenSyncEventsForPeer,
 } from "@synap/database";
 import type { EventRecord } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -183,16 +184,14 @@ async function pushBatchToPeers(batch: EventRecord[]): Promise<void> {
     peers.map(async (peer) => {
       if (isPeerBackpressured(peer.id)) return;
 
-      // Workspace filtering
-      let eventsForPeer = serializedEvents;
-      if (peer.workspaceIds && peer.workspaceIds.length > 0) {
-        const wsSet = new Set(peer.workspaceIds);
-        eventsForPeer = serializedEvents.filter((e) => {
-          const wsId = (e.data as Record<string, unknown>)?.workspaceId;
-          return !wsId || wsSet.has(String(wsId));
-        });
-        if (eventsForPeer.length === 0) return;
-      }
+      // The ONE screen, as on receive (sync-row-spaces.ts): a scoped peer
+      // never gets a space-less (pod-wide, personal) row or a row of a space
+      // it was not granted. A whole-pod peer gets everything, no read.
+      const { admitted: eventsForPeer } = await screenSyncEventsForPeer(
+        serializedEvents,
+        peer.workspaceIds
+      );
+      if (eventsForPeer.length === 0) return;
 
       const peerLastTimestamp =
         eventsForPeer[eventsForPeer.length - 1]?.timestamp;

@@ -237,11 +237,11 @@ function sessionQuietFor(hours: number) {
 export const RUN_STAGE_NOT_WAITING = drizzleSql`NOT ${stageRunWaitsWhere(playbookRuns.sessionId)}`;
 
 /**
- * A run one of whose steps is HANDED to an agent on a computer that shows as
- * LIVE (a hub key of it used within 15 minutes, the hand-off roster's `live`:
- * `stageRunAgentLiveWhere`) is being worked, however long the agent goes
+ * A run one of whose steps is HANDED to an agent on a computer whose run is
+ * LIVE there (a live runner row of that agent on the session, THE runner
+ * rule: `stageRunAgentLiveWhere`) is being worked, however long the agent goes
  * without writing to the session (founder, finding 58b10b9a). It is exempt
- * from every window; once the agent is silent that long, the window applies.
+ * from every window; once no run of it is live there, the window applies.
  */
 export const RUN_STAGE_AGENT_NOT_LIVE = drizzleSql`NOT ${stageRunAgentLiveWhere(playbookRuns.sessionId)}`;
 

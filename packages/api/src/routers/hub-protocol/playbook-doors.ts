@@ -142,6 +142,8 @@ export async function createPlaybookDoor(
     runner?: PlaybookDefinition["runner"];
     /** The tools every step needs (`requiresSchema`, validated by `playbooks.create`). */
     requires?: PlaybookDefinition["requires"];
+    /** Its declared work type, code or work-folder (validated by `playbooks.create`). */
+    work?: PlaybookDefinition["work"];
     /** What a run may use, "only these" (`playbookToolsSchema`, validated by `playbooks.create`). */
     tools?: PlaybookDefinition["tools"];
     /**
@@ -195,6 +197,7 @@ export async function createPlaybookDoor(
     ...(input.guidance !== undefined ? { guidance: input.guidance } : {}),
     ...(input.runner !== undefined ? { runner: input.runner } : {}),
     ...(input.requires !== undefined ? { requires: input.requires } : {}),
+    ...(input.work !== undefined ? { work: input.work } : {}),
     ...(input.tools !== undefined ? { tools: input.tools } : {}),
     ...(input.triggers !== undefined
       ? { metadata: { triggers: input.triggers } }

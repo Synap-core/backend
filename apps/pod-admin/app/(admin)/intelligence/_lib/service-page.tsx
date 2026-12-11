@@ -94,10 +94,7 @@ export function ServicePage({ id }: { id: string }) {
     return FRAME.failure({
       kind: KIND,
       id,
-      failure:
-        loadFailure(service.error, NOUN, { inApp: false }) ??
-        notFound(NOUN, { inApp: false }),
-      openIn: false,
+      failure: loadFailure(service.error, NOUN) ?? notFound(NOUN),
     });
 
   const s = service.data;

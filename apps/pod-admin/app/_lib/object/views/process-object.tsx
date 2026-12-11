@@ -23,8 +23,7 @@
  *
  * Acts: Pause / Turn on (`useProcessStatus`: `playbooks.update` status,
  * governed: an agent-owned space proposes, and the receipt opens that request)
- * and Archive. The header orders them as every engine page does: the act
- * first, then "Open in app" (where authoring stays).
+ * and Archive. Authoring a process is not on this page.
  */
 
 import { addToast, Button, Select, SelectItem } from "@heroui/react";
@@ -158,7 +157,6 @@ export function ProcessObject({
     action: "archive",
     objectKind: "playbook",
   });
-  const desktop = openIn({ kind: "objectInApp", objectKind: "playbook", id });
   const week = countDoors(read.runs.counts);
 
   const statusAct =
@@ -199,13 +197,18 @@ export function ProcessObject({
     <span className="flex flex-col gap-1">
       {week.doors.length > 0 ? (
         <span className="flex flex-wrap gap-x-3 gap-y-1">
-          {week.doors.map((door) => (
-            <ExitLink
-              key={door.key}
-              exit={openIn(countExitTarget(door.key, id, read.health))}
-              label={say(door.words)}
-            />
-          ))}
+          {week.doors.map((door) => {
+            const target = countExitTarget(door.key, read.health);
+            return target ? (
+              <ExitLink
+                key={door.key}
+                exit={openIn(target)}
+                label={say(door.words)}
+              />
+            ) : (
+              <span key={door.key}>{say(door.words)}</span>
+            );
+          })}
         </span>
       ) : week.unmeasured ? null : (
         <span>{t("count.none")}</span>
@@ -236,14 +239,8 @@ export function ProcessObject({
         ) : undefined,
       status: processHealthPill(read.health, locale),
       breadcrumb: frame.breadcrumb?.(def.name),
-      // Every engine page: its act first, then "Open in app".
       primaryAction: statusAct ?? undefined,
-      secondaryActions: (
-        <>
-          {reviewUpdate}
-          <ExitLink exit={desktop} label={t("action.openInApp")} />
-        </>
-      ),
+      secondaryActions: reviewUpdate ?? undefined,
     },
     facts: [
       {
@@ -375,7 +372,7 @@ function Block({
 }: {
   block: ProcessBlock;
   read: ProcessRead;
-  /** The process's id: the desktop door of the needs. */
+  /** The process's id. */
   id: string;
   t: T;
 }) {
@@ -429,8 +426,8 @@ function Block({
               const uses = stepUses(step);
               const gate = stepGateLabel(step);
               const secondary = [
-                // Who works it, as a label on its own (the desktop's legend
-                // word), never cased into a sentence.
+                // Who works it, as a label on its own, never cased into a
+                // sentence.
                 runnerLabel(step, locale),
                 uses ? `${t("steps.uses")}: ${uses}` : null,
               ]
@@ -552,7 +549,7 @@ function Block({
         </SectionCard>
       );
     case "runs":
-      // D4: runs are counts in the facts, doors to the desktop.
+      // D4: runs are counts in the facts.
       return null;
   }
 }

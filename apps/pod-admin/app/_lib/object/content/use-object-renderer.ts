@@ -48,6 +48,11 @@ import {
 } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../../lib/trpc";
 import { readFailure, type DrawFailure } from "./draw-failure";
+import {
+  overlayLocalPack,
+  type LocalPackOverlay,
+} from "./local-pack/local-pack-model";
+import { useLocalPack } from "./local-pack/local-pack-provider";
 
 /** `renderers.status`, as pod admin reads it. */
 export interface RenderersStatus {
@@ -250,9 +255,14 @@ export function couldDrawHere(
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
   // The command bar: a frame cell made for it (a binding names one), or the
-  // bundle's own.
+  // bundle's own default, found by name like the document cell: the pod
+  // stores a cell's contentKind in the five CONTENT_KINDS, so the bundle's
+  // bar is installed as "widget" and never reads "command-bar" here.
   if (subject.kind === "host-slot")
-    return frames.some((c) => c.contentKind === subject.slot);
+    return (
+      frames.some((c) => c.contentKind === subject.slot) ||
+      bundleFallback(status, subject) !== null
+    );
   // An engine object's page or a scope's Home: a binding may name any cell
   // (its pages are wired by lane H of wave eb60e1fd).
   if (subject.kind !== "view") return true;
@@ -308,6 +318,11 @@ export function objectRendererState(input: {
   /** For an entity slot, an engine object or a Home; a view reads no bindings. */
   effective?: ReadLike;
   retry?: () => void;
+  /**
+   * A local pack drawing in this browser (`local-pack/`): applied over the
+   * pod's answer for the content types it was chosen for and declares.
+   */
+  localOverlay?: LocalPackOverlay | null;
 }): ObjectRendererState {
   const failed = (failure: DrawFailure): ObjectRendererState => ({
     state: "failed",
@@ -320,13 +335,21 @@ export function objectRendererState(input: {
   if (input.status.isLoading) return { state: "loading" };
   const status = readRenderersStatus(input.status.data);
   if (!status) return failed({ step: "resolve", unusable: true });
+  // The pod's answer, then the local pack over it (this browser only).
+  const local = (resolution: RendererResolution): RendererResolution =>
+    overlayLocalPack({
+      resolution,
+      subject: input.subject,
+      podBundleSlug: status.bundle?.slug ?? null,
+      overlay: input.localOverlay ?? null,
+    }).resolution;
   if (
     !couldDrawHere(status, input.subject) &&
     !readsBindings(status, input.subject)
   ) {
     return {
       state: "resolved",
-      resolution: { kind: "none", readFailed: false },
+      resolution: local({ kind: "none", readFailed: false }),
       status,
       ...(input.retry ? { retry: input.retry } : {}),
     };
@@ -345,7 +368,7 @@ export function objectRendererState(input: {
   });
   return {
     state: "resolved",
-    resolution,
+    resolution: local(resolution),
     status,
     ...(input.retry ? { retry: input.retry } : {}),
   };
@@ -418,6 +441,7 @@ export function useObjectRenderer(
   lens: { workspaceId: string | null; projectId?: string | null }
 ): ObjectRendererState {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const { overlay } = useLocalPack();
   const reads = readsEffective(subject);
   // The bindings are read only when a cell here could draw the subject.
   const parsed = readRenderersStatus(status.data);
@@ -429,6 +453,7 @@ export function useObjectRenderer(
   return objectRendererState({
     subject,
     status,
+    localOverlay: overlay,
     ...(reads ? { effective } : {}),
     retry: () => {
       void status.refetch();

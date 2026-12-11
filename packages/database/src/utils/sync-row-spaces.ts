@@ -185,16 +185,24 @@ function spacesTouched(
   return out;
 }
 
+/** What the event screen reads of an event: a received one or a local row. */
+type ScreenedEvent = Pick<SyncEvent, "id" | "type" | "subjectId" | "data">;
+
 /**
- * `/receive`: the events a peer may apply. An event touches the space its data
- * claims, the space of the row it names (an update or delete changes THAT
- * row, whatever the event claims) and, for a relation, the spaces of the two
- * entities it joins. Refused events are neither materialized nor stored.
+ * The events a scoped peer may exchange with this pod, BOTH ways (founder,
+ * 9 Dec 2026: one rule both ways). An event touches the space its data claims,
+ * the space of the row it names here (an update or delete changes THAT row,
+ * whatever the event claims) and, for a relation, the spaces of the two
+ * entities it joins.
+ *   - receive (`/receive`): refused events are neither materialized nor stored;
+ *   - send (`/pull`, the push worker, the realtime push): refused events are
+ *     not shipped, so a scoped peer never gets a space-less (pod-wide,
+ *     personal) row or a row of a space it was not granted.
  */
-export async function screenSyncEventsForPeer(
-  events: readonly SyncEvent[],
+export async function screenSyncEventsForPeer<E extends ScreenedEvent>(
+  events: readonly E[],
   peerWorkspaceIds: readonly string[] | null
-): Promise<Screened<SyncEvent>> {
+): Promise<Screened<E>> {
   if (!isScoped(peerWorkspaceIds))
     return { admitted: [...events], refused: [] };
   const idsByKind = new Map<SyncRowKind, string[]>();
@@ -245,7 +253,9 @@ export async function screenSyncEventsForPeer(
 }
 
 /**
- * `/receive-supplementary`: the rows of `table` a peer may upsert. A row
+ * The rows of `table` a scoped peer may exchange, BOTH ways: the rows it may
+ * upsert here (`/receive-supplementary`) and the rows the supplementary push
+ * ships to it. A row
  * touches the space it claims (a space row IS its space; a message claims its
  * channel's space; an intelligence service is pod-wide) and the space of the
  * row with the same id here, which the upsert would overwrite.

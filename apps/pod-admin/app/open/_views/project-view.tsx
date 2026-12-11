@@ -28,7 +28,6 @@ import { trpc } from "../../../lib/trpc";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
 import { SpaceMap } from "../../_lib/space-map/space-map";
@@ -64,7 +63,6 @@ export function ProjectView({
 
   if (query.isLoading) return <OpenLoading />;
 
-  const appLink = <OpenInAppLink type="project" id={id} />;
   if (!project) {
     // A read that answered nothing is not found; a failed read says so with
     // Retry: never one for the other.
@@ -74,7 +72,6 @@ export function ProjectView({
         header={{
           kind: "project",
           title: labelForOpenType("project"),
-          secondaryActions: appLink,
         }}
       >
         <ResourceRowError
@@ -105,7 +102,6 @@ export function ProjectView({
         kind: "project",
         title: project.name,
         summary: project.description ?? undefined,
-        secondaryActions: appLink,
       }}
       // A map link (`?layer=`) opens on the map, focused.
       defaultTab={projectLandingTab(layer)}
@@ -124,7 +120,6 @@ export function ProjectView({
               workspaceId={project.workspaceId ?? null}
               name={project.name}
               layer={layer}
-              door={appLink}
             />
           ),
         },

@@ -12,6 +12,10 @@
  *                    a day, days until full and the history fitted): the
  *                    SAME evaluation `get` reads (`podForecasts`); the frame
  *                    read `pod.forecasts` answers through it.
+ *   analysis       — what pod admin's "Analyze with AI" needs, for the
+ *                    viewer: the runnable "Analyze pod health" playbook, the
+ *                    viewer's live run of it, and their newest pending
+ *                    cleanup pack (`services/pod-health/analysis.ts`).
  *   requestAction  — ask the host to trim the build cache, remove old release
  *                    images, or restart one service (never Postgres). Writes
  *                    a request file the host engine takes; never runs a host
@@ -41,6 +45,7 @@ import {
 } from "../services/pod-health/index.js";
 import { podForecasts } from "../services/pod-health/forecast.js";
 import { readStorageUsage } from "../services/pod-health/storage-usage.js";
+import { readPodHealthAnalysis } from "../services/pod-health/analysis.js";
 
 const logger = createLogger({ module: "pod-health-router" });
 
@@ -75,6 +80,17 @@ export const podHealthRouter = router({
     const { evaluation } = await readPodHealth();
     return podForecasts(evaluation);
   }),
+
+  // "Analyze with AI" (pod health W3): the playbook, the viewer's live run
+  // of it and their newest pending pack. The run door holds no second run
+  // of a playbook with no subject: the page reads `live` to not start one.
+  analysis: podAdminProcedure.query(({ ctx }) =>
+    readPodHealthAnalysis({
+      userId: requireUserId(ctx.userId),
+      agentUserId: ctx.agentUserId ?? null,
+      isHubProtocol: ctx.isHubProtocol,
+    })
+  ),
 
   // What fills each disk, by category (Storage page): every figure from the
   // place that already knows it, never a directory walk; null = not measured.

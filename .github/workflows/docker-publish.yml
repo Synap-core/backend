@@ -605,6 +605,36 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
+      # The render smoke (scripts/ci/pod-admin-smoke.mjs, also in ci.yml's
+      # Release gate) on the exact image about to be pushed: a stub pod on the
+      # host, the image on `--network host`, signed-in pages must render on
+      # the server. On 10 Dec 2026 an image whose every signed-in page was a
+      # 500 reached production with no check (pod document 075e5210, H1).
+      # The push below builds the same inputs in the same builder, so every
+      # layer is this build's (cache hit); the last step records whether the
+      # image ids match.
+      - name: Build pod-admin image (local, for the render smoke)
+        id: local
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./apps/pod-admin/Dockerfile
+          push: false
+          load: true
+          tags: pod-admin:smoke-test
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Pod admin renders signed-in pages (render smoke on the image)
+        timeout-minutes: 5
+        run: node scripts/ci/pod-admin-smoke.mjs --image pod-admin:smoke-test
+
       - name: Build and push pod-admin image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -617,6 +647,19 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+
+      # Evidence, not a gate (the push is done): whether the pushed image is
+      # the one the render smoke ran, by image id (the config digest).
+      - name: The pushed image is the one the render smoke ran
+        env:
+          SMOKED: ${{ steps.local.outputs.imageid }}
+          PUSHED: ${{ steps.push.outputs.imageid }}
+        run: |
+          if [ -n "$SMOKED" ] && [ "$SMOKED" = "$PUSHED" ]; then
+            echo "::notice::pod-admin: the pushed image is the smoke-tested image ($PUSHED)"
+          else
+            echo "::warning::pod-admin: pushed image id ($PUSHED) differs from the smoke-tested one ($SMOKED); the layers come from the same builder cache, but check the build log"
+          fi
 
   # ── Release manifest (update-door plan P1) ─────────────────────────────────
   # One immutable release per green main commit (channel fast, id main-<sha7>)

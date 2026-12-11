@@ -1376,6 +1376,21 @@ export interface Hold {
 export interface RecordedHold extends Hold {
 	resumeTo: string | null;
 	since: string;
+	/**
+	 * The Wait that carries this hold's `until` and its resume (Waits plan W2,
+	 * decision W1 "hybrid": the hold stays the pause's description, its
+	 * condition is a `waits` row). Stamped by the pause's own door in the same
+	 * transaction (`bindHoldWaits`, @synap/database). Absent on a hold with no
+	 * `until` (nothing resumes it), and on one recorded before W2 (the backfill
+	 * made its Waits; they are matched by `since` and `until`).
+	 */
+	waitId?: string;
+	/**
+	 * The Wait that raises this hold's `reviewBy` (`until date:<reviewBy>`,
+	 * then a review signal): a second Wait, so the review never ends the
+	 * resume. Absent when the hold has no `until` or no `reviewBy`.
+	 */
+	reviewWaitId?: string;
 }
 export type MoveHoldDecision = {
 	hold: RecordedHold | null;
@@ -7788,6 +7803,68 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"bento"
 ];
 export type CompositeViewType = (typeof COMPOSITE_VIEW_TYPES)[number];
+/**
+ * The pod's pack choices: the default pack, and a pack per content type.
+ * `default: null` = none chosen (a pod with one pack draws with it).
+ */
+export interface RendererPackChoices {
+	default: string | null;
+	types: Partial<Record<RendererContentType, string>>;
+}
+/** One installed cell, as the host's registry knows it. */
+export interface InstalledRenderer {
+	key: string;
+	/** `frame` = sandboxed; `direct` = runs in the host's own tree. */
+	runtime: "direct" | "frame";
+	/** The slot the cell is made for (`entity-card`, `entity-detail`, `collection`, …). */
+	contentKind: string | null;
+	/** The view types a view renderer declares. */
+	viewTypes: readonly string[];
+}
+/** An attached surface as the links graph stores it (`ATTACHABLE_SURFACE_TYPES`). */
+export interface AttachedSurfaceRef {
+	type: "cell_instance" | "document" | "view";
+	id: string;
+}
+/**
+ * One object's own look in one slot: the surface attached to it there.
+ * `body` is the surface body (`cell`, `view`, `bento`, `whiteboard`,
+ * `document`, `html`); a cell carries its type key and its instance's props.
+ * `surface` is null only for a look the pod could not fold into an
+ * attachment (an entity with no space keeps its legacy `systemData.renderer`,
+ * a cell lives in a space): the pod answers it here so the mirror is still
+ * read in one place.
+ */
+export interface AttachedLook {
+	surface: AttachedSurfaceRef | null;
+	body: string;
+	cellKey?: string;
+	props?: Record<string, unknown>;
+	title?: string;
+}
+/**
+ * What `profiles.getEffectiveRenderers` answers as `attached` when the host
+ * names the object (`subjectId`): its look per slot, null when nothing is
+ * attached there.
+ */
+export interface AttachedLooks {
+	"entity-detail": AttachedLook | null;
+	"entity-card": AttachedLook | null;
+}
+declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
+	"document",
+	"entity-card",
+	"entity-detail",
+	"playbook",
+	"automation",
+	"run",
+	"command-bar"
+];
+declare const RENDERER_VIEW_CONTENT_TYPE_PREFIX: "views.";
+export type RendererSingleContentType = (typeof RENDERER_SINGLE_CONTENT_TYPES)[number];
+export type RendererViewContentType = `${typeof RENDERER_VIEW_CONTENT_TYPE_PREFIX}${string}`;
+/** What a pack can draw: a single key of its defaults, or `views.<type>`. */
+export type RendererContentType = RendererSingleContentType | RendererViewContentType;
 declare const CELL_BRIDGE_READ_OPS: {
 	readonly "ask.answer": readonly [
 		"query",
@@ -7841,6 +7918,14 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"format"
 	];
 	readonly "engine.map": readonly [
+	];
+	readonly "entities.count": readonly [
+		"profileSlug",
+		"facetSlug",
+		"includeDescendants",
+		"createdAfter",
+		"statuses",
+		"statusCategories"
 	];
 	readonly "entities.get": readonly [
 		"id"
@@ -7925,6 +8010,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"params"
 	];
 	readonly "pod.forecasts": readonly [
+	];
+	readonly "pod.health": readonly [
+		"section"
 	];
 	readonly "profiles.get": readonly [
 		"identifier",
@@ -10348,6 +10436,15 @@ declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type InstallationRow = typeof installations.$inferSelect;
+declare const HOST_JOB_STATUSES: readonly [
+	"queued",
+	"leased",
+	"running",
+	"done",
+	"failed",
+	"stopped"
+];
+export type HostJobStatus = (typeof HOST_JOB_STATUSES)[number];
 /**
  * Server Faults Schema (0392)
  *
@@ -11314,6 +11411,26 @@ declare const playbooks: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: true;
 			tableName: "playbooks";
 		}, {}, {}>;
+		work: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "code" | "work-folder";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				"code",
+				"work-folder"
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "work";
+			notNull: true;
+			tableName: "playbooks";
+		}, {}, {}>;
 		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -12095,11 +12212,13 @@ export interface EffectiveCapabilityRenderer {
  * never a `renderer_bindings` row: a binding would beat the desktop's own
  * adapters (`pickEffectiveRenderer`).
  *
- * ONE host-module set per pod: the unique index on `module` admits one
- * bundle's modules (every set has `react`). The modules' foreign key is
- * DEFERRABLE INITIALLY DEFERRED in SQL, so an install writes them first and
- * the bundle row last, in one transaction (Drizzle does not model the
- * deferral; the migration is the source).
+ * SEVERAL PACKS per pod (0503, decision d69849d3): each installed bundle (a
+ * "pack") keeps its own host-module set, apart by the primary key
+ * (`bundle_slug`, `module`); 0436's one-set index is gone. Which pack draws
+ * each content type is `renderer_pack_choices` (`*` = the default pack). The
+ * modules' foreign key is DEFERRABLE INITIALLY DEFERRED in SQL, so an install
+ * writes them first and the bundle row last, in one transaction (Drizzle does
+ * not model the deferral; the migration is the source).
  */
 /** Which cell a host with no built-in draws, by bundle cell key. */
 export interface RendererBundleDefaultsRow {
@@ -16787,8 +16906,9 @@ export interface ReconcileReport {
 	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
 	 * the dedup keys of overlay items appended to the workspace's sidebar.
 	 *
-	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
-	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 * `primarySurfaceChanged` is always false: `settings.layout.primarySurface`
+	 * is no longer written by a reconcile (a space's Home is its attached
+	 * surface). The field stays so readers of the report keep compiling.
 	 */
 	layout: {
 		primarySurfaceChanged: boolean;
@@ -27789,7 +27909,7 @@ export interface SessionRunner {
 	provider: ModelProviderSlug | null;
 	firstSeenAt: string;
 	lastSeenAt: string;
-	/** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
+	/** Stamped within `RUNNER_LIVE_WINDOW_SECONDS` of `now`, and not `ended`. */
 	live: boolean;
 	/**
 	 * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
@@ -28924,46 +29044,6 @@ export type UsedWorkspaceRef = {
 	id: string;
 	name: string;
 };
-/** One installed cell, as the host's registry knows it. */
-export interface InstalledRenderer {
-	key: string;
-	/** `frame` = sandboxed; `direct` = runs in the host's own tree. */
-	runtime: "direct" | "frame";
-	/** The slot the cell is made for (`entity-card`, `entity-detail`, `collection`, …). */
-	contentKind: string | null;
-	/** The view types a view renderer declares. */
-	viewTypes: readonly string[];
-}
-/** An attached surface as the links graph stores it (`ATTACHABLE_SURFACE_TYPES`). */
-export interface AttachedSurfaceRef {
-	type: "cell_instance" | "document" | "view";
-	id: string;
-}
-/**
- * One object's own look in one slot: the surface attached to it there.
- * `body` is the surface body (`cell`, `view`, `bento`, `whiteboard`,
- * `document`, `html`); a cell carries its type key and its instance's props.
- * `surface` is null only for a look the pod could not fold into an
- * attachment (an entity with no space keeps its legacy `systemData.renderer`,
- * a cell lives in a space): the pod answers it here so the mirror is still
- * read in one place.
- */
-export interface AttachedLook {
-	surface: AttachedSurfaceRef | null;
-	body: string;
-	cellKey?: string;
-	props?: Record<string, unknown>;
-	title?: string;
-}
-/**
- * What `profiles.getEffectiveRenderers` answers as `attached` when the host
- * names the object (`subjectId`): its look per slot, null when nothing is
- * attached there.
- */
-export interface AttachedLooks {
-	"entity-detail": AttachedLook | null;
-	"entity-card": AttachedLook | null;
-}
 /** A relation row as the relation readers return it — plus the dependency marker. */
 export type RelationReadRow = typeof relations.$inferSelect & {
 	/** 0301: the relation id this dependency was migrated from, if any. */
@@ -29491,6 +29571,20 @@ export interface HostedAgentView {
 	displayName: string;
 	lastSeenAt: Date | null;
 	key: MachineKeyView | null;
+	/**
+	 * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
+	 * job's status, when it was queued, the template it adds and, when it
+	 * failed, what the computer said (its words, a detail); null = it
+	 * was never added there. An open one (queued, leased, running) means the
+	 * computer has not made it yet. Optional on the type so a reader built
+	 * against an older pod (or a sample world) need not set it.
+	 */
+	lastAdd?: {
+		error: string | null;
+		queuedAt: Date;
+		status: HostJobStatus;
+		templateSlug: string | null;
+	} | null;
 }
 export interface MachineView {
 	id: string;
@@ -29536,6 +29630,14 @@ export interface MachineView {
 	hostRunnerKey: boolean;
 	/** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
 	hostRunnerSeenAt: Date | null;
+	/**
+	 * When its worker was last refused at the host-job door because the key it
+	 * sent lacks `host.runner` (`hostRunnerRefused`); null = never. Newer than
+	 * `hostRunnerSeenAt`: its installs wait on that key (`KEY_REFUSED`).
+	 */
+	hostRunnerRefusedAt: Date | null;
+	/** The last 4 characters of that refused key's id; null when unknown. */
+	hostRunnerRefusedKeyHint: string | null;
 	/** Whose computer it is (0388). Null only on a row written before it. */
 	belongsTo: ComputerBelongsTo | null;
 	agents: HostedAgentView[];
@@ -29617,6 +29719,7 @@ export interface InstallationView {
 declare const INSTALLATION_WAITING_REASONS: readonly [
 	"INSTALLS_OFF",
 	"INSTALLS_KEY_MISSING",
+	"KEY_REFUSED",
 	"PREREQUISITE",
 	"NOT_QUEUED",
 	"RUNNER_NEVER_SEEN",
@@ -29628,7 +29731,7 @@ export interface InstallationWaiting {
 	reason: InstallationWaitingReason;
 	/** One plain sentence for the person. */
 	text: string;
-	/** For RUNNER_QUIET: when the computer last asked for work. */
+	/** For RUNNER_QUIET: when the computer last asked for work; for KEY_REFUSED: when its key was refused. */
 	since: string | null;
 }
 /** A computer as an agent chooses among them. */
@@ -32911,6 +33014,20 @@ export interface SurfaceRow {
 	viewType?: string;
 	/** For a cell body: the cell's key. */
 	cellKey?: string;
+	/**
+	 * For a LINK-DOCUMENT row (`body: "app"` on an `attaches` row, e.g. a
+	 * space's Home that is a website or an app): where it points. A website is
+	 * a row with `url` and no `appId`; an app has `appId` (and, when external,
+	 * its `url`). A native app that has no address carries the deep link
+	 * `synap://app/<appId>` in `url`.
+	 */
+	url?: string;
+	/** Link document: the pod app this website is (its Client ID Metadata Document URL). A launch hint only. */
+	podAppClientId?: string;
+	/** Link document: the desktop app's id. */
+	appId?: string;
+	/** Link document: how an app is drawn, `external` (its `url`) or `native`. */
+	rendererType?: "external" | "native";
 	/** For a renders row: the renderer slot (list, detail, card, dashboard). */
 	slot?: string;
 	/**
@@ -33623,16 +33740,35 @@ export interface PlatformFloor {
 }
 /** Where a kept version stands. Derived on read, never stored. */
 export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
+/** One installed pack, as `renderers.status` lists it. */
+export interface RendererPackStatus {
+	slug: string;
+	version: string;
+	setSha256: string;
+	reactVersion: string;
+	/** The catalog source it came from (`synap`). */
+	source: string;
+	/** By the pack's cell KEY; the cell is `cell:<slug>:<key>`. */
+	defaults: RendererBundleDefaultsRow;
+	/** The type keys of its cells the caller may read (a subset of `installed`). */
+	cells: string[];
+}
 export interface RendererStatus {
+	/** The DEFAULT pack (the chosen default, else the only pack); null with none. */
 	bundle: {
 		reactVersion: string;
 		setSha256: string;
 		slug: string;
 		version: string;
 	} | null;
-	/** By the bundle's cell KEY; the cell is `cell:<bundle.slug>:<key>`. `{}` with no bundle. */
+	/** The default pack's, by its cell KEY; the cell is `cell:<bundle.slug>:<key>`. `{}` with no pack. */
 	defaults: RendererBundleDefaultsRow;
+	/** Every frame and iframe cell the caller may read, of every pack and none. */
 	installed: InstalledRenderer[];
+	/** Every installed pack, oldest install first. */
+	packs: RendererPackStatus[];
+	/** Which pack draws what, pod-wide (`*` = `default`). */
+	choices: RendererPackChoices;
 }
 export type RendererHostModulesRead = {
 	notModified: true;
@@ -33655,6 +33791,14 @@ export interface RendererHostModuleManifest {
 	kitExports: string[];
 	/** EVERY module of the set, kit layers included, by module name. */
 	modules: RendererHostModuleManifestEntry[];
+}
+export interface RemovedRendererPack {
+	slug: string;
+	version: string;
+	/** The pack's cells retired (`cell:<slug>:*`, pod-wide). */
+	retiredCells: number;
+	/** The default pack after the removal; null with no pack or one left. */
+	defaultPack: string | null;
 }
 /** A column→property routing decision for ONE CSV header. Mirrors the IS plan's
  *  `ColumnMappingProposal` but only the fields ingestion needs. */
@@ -33733,6 +33877,37 @@ export interface ImportIdentitiesSummary {
 	};
 }
 /**
+ * How a folder is handled by default (decision 1ca54306). A review may later
+ * change it (Ignore / Tag / Container); this module only sets the default.
+ *  - `tag`: the folder stays as data on its notes (the `folder` property).
+ *  - `folder-note`: one of its notes is the folder note, parent of the others.
+ */
+export type CorpusFolderHandling = "folder-note" | "tag";
+export type CorpusFolderEntry = {
+	/** Op ref of the folder note, set when `handling` is `folder-note`. */
+	folderNoteRef?: string;
+	handling: CorpusFolderHandling;
+	/** Items filed directly in this folder (not in its sub-folders). */
+	items: number;
+	/** Normalized folder path, `/` separators. */
+	path: string;
+};
+/** What an import's proposal data and stats carry as `corpusMap`. */
+export type CorpusMapSummary = {
+	/**
+	 * Each folder with its default handling, for the review screen: every
+	 * `folder-note` folder, and the first `FOLDER_HANDLING_TAG_CAP` `tag` ones.
+	 */
+	folderHandling: CorpusFolderEntry[];
+	/** True when `tag` folders past the cap were left out (`folders` is the full count). */
+	folderHandlingTruncated: boolean;
+	/** Folders whose handling is `folder-note`. */
+	folderNotes: number;
+	/** Folder count. */
+	folders: number;
+	intentCounts: Record<string, number>;
+};
+/**
  * Per-op homes summary for an import graph — how create_entity ops are
  * distributed across workspaces / projects. Consumed by analyze/analyzeLarge
  * return payloads so the client can render multi-home placement before apply.
@@ -33782,7 +33957,8 @@ export type ImportQualityReport = {
 	findings: QualityFinding[];
 	hierarchy: {
 		containerCount: number;
-		filesWithContainer?: number;
+		/** Folders whose folder note parents the folder's other notes. */
+		folderNotes?: number;
 		intentCounts?: Record<string, number>;
 		parentOfEdges: number;
 	};
@@ -34370,6 +34546,22 @@ export interface HostActionsStatus {
 	 | {
 		read: "not_ready";
 	};
+}
+export interface PodHealthAnalysis {
+	playbook: {
+		id: string;
+		name: string;
+	} | null;
+	live: {
+		runId: string | null;
+		sessionId: string;
+		startedAt: string;
+	} | null;
+	pack: {
+		createdAt: string;
+		itemCount: number;
+		proposalId: string;
+	} | null;
 }
 export type StorageCategoryKey = "backups" | "buildCache" | "database" | "files" | "images";
 export interface StorageCategory {
@@ -37818,6 +38010,16 @@ export interface Signal {
 	blockerKey?: string;
 	/** `owed-slot`: what clears the blocker, as declared (`SlotClearedBy`). */
 	clearedBy?: SlotClearedBy;
+	/**
+	 * `session-permission` with wait kind `agent_not_running`: the agent the
+	 * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
+	 * card names it and offers the fix of why it cannot start (pod admin reads
+	 * that reason off the roster by this id). Absent on every other row.
+	 */
+	notRunningAgent?: {
+		agentUserId: string;
+		name: string | null;
+	};
 	/**
 	 * WHERE the row came from — the small provenance door (lens grammar §5: a
 	 * source is shown only when it differs from the page's scope; the client
@@ -51953,6 +52155,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unavailable";
 			};
 		}>;
+		detachAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentId: string;
+				id: string;
+			};
+			meta: object;
+			output: {
+				agentIds: string[];
+				removed: boolean;
+			};
+		}>;
 		devboxJobs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				sessionId: string;
@@ -52123,6 +52336,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				verdict?: SessionVerdict | undefined;
 				verificationReport: unknown;
 				viewerRole: SessionViewerRole;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			} & {
 				parentSessionId: string | null;
@@ -55607,6 +55821,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55657,6 +55872,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55715,11 +55931,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				stats: {
 					byType: Record<string, number>;
 					chunks: number;
-					corpusMap: {
-						containers: number;
-						folders: number;
-						intentCounts: Record<string, number>;
-					};
+					corpusMap: CorpusMapSummary;
 					degradedByProfile: Record<string, number>;
 					degradedToNote: number;
 					documentCount: number;
@@ -55833,6 +56045,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -58152,6 +58365,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: AdminMachineView[];
+		}>;
+		agentTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				harness: string;
+				name: string;
+				slug: string;
+			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -61623,6 +61845,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId?: string | undefined;
 				} | undefined;
 				tools?: string[] | undefined;
+				work?: "code" | "work-folder" | undefined;
 			};
 			meta: object;
 			output: {
@@ -61671,6 +61894,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -61794,6 +62018,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tools: unknown;
 				updatedAt: Date;
 				version: number;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			};
 		}>;
@@ -61899,6 +62124,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tools: unknown;
 				updatedAt: Date;
 				version: number;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -61941,6 +62167,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				}[];
 			};
@@ -61981,6 +62208,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				}, "schedule"> & {
 					schedule: PlaybookScheduleView | null;
@@ -62113,6 +62341,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -63062,6 +63291,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId?: string | undefined;
 				} | undefined;
 				tools?: string[] | undefined;
+				work?: "code" | "work-folder" | undefined;
 			};
 			meta: object;
 			output: {
@@ -63105,6 +63335,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -63139,6 +63370,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -63177,6 +63409,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		analysis: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PodHealthAnalysis;
+		}>;
 		forecasts: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -67659,18 +67896,41 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+		choices: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
+			meta: object;
+			output: RendererPackChoices;
+		}>;
+		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				bundleSlug?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererHostModuleManifest;
 		}>;
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				bundleSlug?: string | undefined;
 				knownSetSha256?: string | undefined;
 				modules?: string[] | undefined;
 			} | undefined;
 			meta: object;
 			output: RendererHostModulesRead;
+		}>;
+		removePack: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: RemovedRendererPack;
+		}>;
+		setChoices: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				default?: string | null | undefined;
+				types?: Record<string, string | null> | undefined;
+			};
+			meta: object;
+			output: RendererPackChoices;
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -67678,7 +67938,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: RendererStatus;
 		}>;
 		updates: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				bundleSlug?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererBundleUpdateState | null;
 		}>;
@@ -72920,19 +73182,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				filters?: unknown[] | undefined;
 				id: string;
+				includeRelations?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				projectId?: string | undefined;
 			};
 			meta: object;
 			output: {
-				columns?: undefined;
-				config?: undefined;
 				content: {};
-				droppedFilters?: undefined;
 				entities: never[];
-				hasMore?: undefined;
-				query?: undefined;
 				relations: never[];
 				view: {
 					category: string;
@@ -72996,7 +73254,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 				hasMore: boolean;
 				query: EntityQuery;
-				relations: {
+				relations?: {
 					agentUserId: string | null;
 					correlationId: string | null;
 					createdAt: Date;
@@ -73014,7 +73272,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					userId: string;
 					workspaceId: string | null;
-				}[];
+				}[] | undefined;
 				view: {
 					category: string;
 					columns: unknown;
@@ -75187,6 +75445,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							entityId?: string | undefined;
 						} | undefined;
 						tools?: string[] | undefined;
+						work?: "code" | "work-folder" | undefined;
 					}[] | undefined;
 					automations?: {
 						action: {

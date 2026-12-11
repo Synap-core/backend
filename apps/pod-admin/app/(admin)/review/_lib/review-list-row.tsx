@@ -15,52 +15,32 @@
 
 import Link from "next/link";
 import { Button, Checkbox } from "@heroui/react";
-import { ArrowUpRight, Lock, MessageSquare } from "lucide-react";
+import { Lock, MessageSquare } from "lucide-react";
 import type { Exit } from "../../../../lib/open-in";
-import {
-  externalProps,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../../lib/exit-link";
+import { externalProps } from "../../../../lib/exit-link";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { RequestRowLines } from "../../../_lib/request/request-row-lines";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
+import { NotRunningReason } from "../../../_lib/object/views/session-run";
 import { reviewRowView } from "./review-row-view";
 
-/**
- * An ask's "Review" when its door leads out of this page. On a phone a door
- * the mobile app cannot open becomes its web page, or no button — the line
- * beneath the list says why.
- */
+/** An ask's "Review" when its door is another page. */
 function DoorButton({ exit }: { exit: Exit }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) return null;
+  const href = exit.href;
   return (
-    <>
-      <Button
-        as="a"
-        href={href}
-        {...externalProps(href)}
-        onPress={open.onOpen}
-        size="sm"
-        variant="flat"
-        radius="md"
-        endContent={
-          placed.href !== null && placed.isDesktopLink ? (
-            <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} aria-hidden />
-          ) : undefined
-        }
-      >
-        {resolveActionLabel("review", "imperative")}
-      </Button>
-      {open.offer}
-    </>
+    <Button
+      as="a"
+      href={href}
+      {...externalProps(href)}
+      size="sm"
+      variant="flat"
+      radius="md"
+    >
+      {resolveActionLabel("review", "imperative")}
+    </Button>
   );
 }
 
@@ -186,6 +166,12 @@ export function ReviewListRow({
                 : undefined
           }
         />
+        {row.notRunningAgent && (
+          // Why its agent can't start, and the session page's own fix.
+          <div className="relative z-10 mt-1.5">
+            <NotRunningReason agent={row.notRunningAgent} />
+          </div>
+        )}
       </div>
       {(view.inlineApprove ||
         (view.inlineAllow && onAllow) ||

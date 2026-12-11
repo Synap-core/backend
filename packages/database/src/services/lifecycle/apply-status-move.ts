@@ -56,6 +56,7 @@ import {
   type TransitionWait,
 } from "@synap-core/types/lifecycle";
 import { insertTransitionOutbox } from "./transition-outbox.js";
+import { bindHoldWaits } from "../waits/hold-waits.js";
 import { transitionStamp } from "./transition-stamp.js";
 import {
   HoldRefusedError,
@@ -508,6 +509,8 @@ export async function applyStatusMove(
       ...(wait ? { wait } : {}),
       ...(input.cause ? { cause: input.cause } : {}),
     };
+    // A pause's `until`, resume and review are its Wait, in this transaction.
+    await bindHoldWaits(tx, transition);
     await insertTransitionOutbox(tx, transition, input.emitContext);
     return { status: "moved", transition };
   });

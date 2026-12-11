@@ -41,6 +41,7 @@ import type { EventRepository } from "../repositories/event-repository.js";
 import {
   assertNoUnfiledAskDefinition,
   holdsAskDefinition,
+  unfiledAskAfterApprovalSentence,
   unfiledAskDefinitionMessage,
   unfiledAskDefinitionRefusal,
   UnfiledAskDefinitionError,
@@ -131,9 +132,18 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
   });
 
   it("a body door names the body route; a block it could not read says why", () => {
-    expect(
-      unfiledAskDefinitionRefusal([DEFINITION], "agent-1", "write", "body")
-    ).toMatch(/synap_create_document\(\{entityId\}\)/);
+    const body = unfiledAskDefinitionRefusal(
+      [DEFINITION],
+      "agent-1",
+      "write",
+      "body"
+    );
+    expect(body).toMatch(/synap_create_document\(\{entityId\}\)/);
+    // An entity that already has a body cannot take a second one: that case
+    // names the door that changes it.
+    expect(body).toMatch(
+      /already has one, change that body with synap_update_document/
+    );
     // An indented opener is no definition the pod can file: the refusal adds
     // the scanner's own sentence (rules out a bare generic refusal).
     const indented = DEFINITION.split("\n")
@@ -143,6 +153,29 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
       /\(Line 1: start `:::synap-ask` at the beginning of a line\.\)$/
     );
     expect(unfiledAskDefinitionRefusal([DEFINITION], null)).toBeNull();
+  });
+});
+
+describe("a step's refusal", () => {
+  it("says what an automation's author can do, in plain words: no tool names, no block syntax, no agent session advice", () => {
+    const step = unfiledAskDefinitionMessage("write", "step");
+    expect(step).toMatch(/Remove the question from this step's body/);
+    expect(step).toMatch(/ask the person from a session instead/);
+    expect(step).not.toMatch(
+      /synap_|:::synap-ask|your own session|props block|definition/
+    );
+    expect(
+      unfiledAskDefinitionRefusal([DEFINITION], "agent-1", "write", "step")
+    ).toBe(step);
+  });
+});
+
+describe("the sentence for a request already approved", () => {
+  it("tells the person nothing was written and what moves it on, with no tool names and no 'reject it'", () => {
+    const words = unfiledAskAfterApprovalSentence();
+    expect(words).toMatch(/approved, but nothing was written/);
+    expect(words).toMatch(/Ask whoever wrote it/);
+    expect(words).not.toMatch(/synap_|:::synap-ask|Reject it|props block/);
   });
 });
 

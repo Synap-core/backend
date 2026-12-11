@@ -40,7 +40,7 @@ export const en = {
   loading: "Loading its time",
   "empty.title": "Nothing here yet",
   "empty.body":
-    "A request an agent files, a version or a comment fills this. Ask an agent to work on it, or save a version in the app.",
+    "A request an agent files, a version or a comment fills this. Ask an agent to work on it.",
   "empty.comments": "No comment yet.",
   "empty.changes": "No change yet.",
   "empty.versions": "No version saved yet.",
@@ -87,7 +87,7 @@ export const fr: Catalog<typeof en> = {
   loading: "Chargement de son historique",
   "empty.title": "Rien ici pour l’instant",
   "empty.body":
-    "Une demande d’agent, une version ou un commentaire l’alimente. Demandez à un agent d’y travailler, ou enregistrez une version dans l’application.",
+    "Une demande d’agent, une version ou un commentaire l’alimente. Demandez à un agent d’y travailler.",
   "empty.comments": "Aucun commentaire pour l’instant.",
   "empty.changes": "Aucune modification pour l’instant.",
   "empty.versions": "Aucune version enregistrée pour l’instant.",
