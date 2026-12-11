@@ -178,8 +178,7 @@ export function copyFileName(
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, " ")
       .replace(/\s+/g, " ")
-      .trim()
-      .replace(/^\.+/, "")
+      .replace(/^[. ]+/, "")
       .slice(0, 100)
       .replace(/[. ]+$/, "")
       .trim();

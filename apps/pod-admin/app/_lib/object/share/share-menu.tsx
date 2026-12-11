@@ -26,7 +26,7 @@
  * is heard when the popover is closed.
  */
 
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import {
   Button,
   Popover,
@@ -56,11 +56,15 @@ export function shareLink(
   return path ? new URL(path, location.origin).toString() : location.href;
 }
 
-function useShareLink(path: string | null | undefined): string {
-  const [href, setHref] = useState("");
-  // There is no window on the server: read once mounted.
-  useEffect(() => setHref(shareLink(path, window.location)), [path]);
-  return href;
+/**
+ * Read at render: the address only rides into Copy link's press, never into
+ * the markup, so the server's empty answer (there is no window there) and
+ * the browser's cannot disagree on hydration.
+ */
+function currentShareLink(path: string | null | undefined): string {
+  return typeof window === "undefined" || !window.location
+    ? ""
+    : shareLink(path, window.location);
 }
 
 /** The popover as drawn: no reads. */
@@ -192,7 +196,7 @@ export function ShareMenu({
   path?: string | null;
   audience?: "document" | "page";
 }) {
-  const link = useShareLink(path);
+  const link = currentShareLink(path);
   if (documentId) {
     return (
       <DocumentShareMenu

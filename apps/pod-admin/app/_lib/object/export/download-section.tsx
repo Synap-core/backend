@@ -101,7 +101,14 @@ export function DownloadSection({
       )}
       {off.length > 0 && (
         <span id={reasonsId} className="sr-only">
-          {off.map((i) => `${t(i.label)}: ${t(i.description)}`).join(" ")}
+          {off
+            .map((i) =>
+              t("download.offReason", {
+                item: t(i.label),
+                reason: t(i.description),
+              })
+            )
+            .join(" ")}
         </span>
       )}
       <Listbox

@@ -53,6 +53,7 @@ export const en = {
   "download.print": "Print",
   "download.print.desc":
     "Opens a print view for paper or a PDF. Nothing is written to the pod.",
+  "download.offReason": "{item}: {reason}",
   "export.page": "A web page can’t be downloaded or printed from here yet.",
   "export.notText":
     "Only a text document can be downloaded or printed from here.",
@@ -119,6 +120,7 @@ export const fr: Catalog<typeof en> = {
   "download.print": "Imprimer",
   "download.print.desc":
     "Ouvre une vue d’impression, sur papier ou en PDF. Rien n’est écrit sur le pod.",
+  "download.offReason": "{item} : {reason}",
   "export.page":
     "Une page web ne peut pas encore être téléchargée ni imprimée d’ici.",
   "export.notText":
