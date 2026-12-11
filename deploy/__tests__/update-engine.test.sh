@@ -1313,6 +1313,84 @@ NEW_SHA="$C1" run_update --release "$R2" --allow-older-or-same-commit; rc=$?
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && grep -q "Handing the rest of the update to release $R2" "$S/out" \
   && ok "hostbuild: --allow-older-or-same-commit installs it, through a release engine that predates the flag" || { bad "hostrollback: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 
+# ── 9g. the pod's own update setting (founder, 11 Dec 2026, options A+C) ─────
+# state/update-setting/updates.json is written by the backend; the operator's
+# state/update-policy.json wins key by key; the pod counts only when its owner
+# chose (explicit). Root reads a file the backend controls: an invalid one
+# stops the run with a FIXED reason, and nothing of its content is echoed.
+# Every operator file below carries window 00:00-00:00 (always in the window).
+mkdir -p "$TMP/curlurls"
+cat > "$TMP/curlurls/curl" <<C
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in https://*) echo "\$a" >> "\$FAKE/curl_urls" ;; esac; done
+exec "$TMP/bin/curl" "\$@"
+C
+chmod +x "$TMP/curlurls/curl"
+pod_setting() { mkdir -p "$DEPLOY/state/update-setting"; printf '%s\n' "$1" > "$DEPLOY/state/update-setting/updates.json"; }
+op_policy() { printf '%s\n' "$1" > "$DEPLOY/state/update-policy.json"; }
+channel_pub() { # <fast|stable> <id> — the channel points at release <id>, signed
+  mkdir -p "$TMP/rel/channel-$1"; cp "$TMP/rel/$2/release.json" "$TMP/rel/channel-$1/release.json"
+  echo '{"bundle":"fake"}' > "$TMP/rel/channel-$1/release.json.sigstore.json"; }
+fetched() { grep -q "/channel-$1/release.json" "$FAKE/curl_urls" 2>/dev/null; }
+fetched_any() { [ -s "$FAKE/curl_urls" ] && grep -q "/release.json" "$FAKE/curl_urls"; }
+unattended() { : > "$FAKE/curl_urls"; PATH="$TMP/curlurls:$TMP/cosignok:$PATH" run_update --unattended; }
+POD_BAD_REASON="the pod's update setting (state/update-setting/updates.json) is not valid"
+leaks() { grep -rlF "$1" "$S/out" "$DEPLOY/state/last-update.json" "$DEPLOY/state/events.jsonl" 2>/dev/null; }
+
+setup podfast r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && ! fetched stable && [ "$(cur_id)" = "$R2" ] \
+  && ok "podsetting: the pod's channel fast (chosen by its owner) is what the nightly run fetches" || { bad "podfast: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+
+setup podopstable r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"channel": "stable", "window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
+  && ok "podsetting: the operator's channel stable wins over the pod's fast" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null)"; show; }
+
+setup podbadchan r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"beta; x","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any && [ "$(cur_id)" = "$R1" ] \
+  && ok "podsetting: a pod channel outside the enum stops the run, recorded with the fixed reason, nothing fetched" || { bad "podbadchan: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+[ -z "$(leaks 'beta; x')" ] && [ -z "$(leaks 'beta')" ] \
+  && ok "podsetting: the invalid value appears nowhere (output, last-update.json, events.jsonl)" || bad "podbadchan: the raw value leaked into: $(leaks beta | tr '\n' ' ')"
+
+setup podsymlink r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+printf '%s\n' '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"x","canary":"CANARY-7731-SECRET"}' > "$S/elsewhere.json"
+mkdir -p "$DEPLOY/state/update-setting"; ln -s "$S/elsewhere.json" "$DEPLOY/state/update-setting/updates.json"
+unattended; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any \
+  && ok "podsetting: a symlinked setting file is invalid (root never follows it), recorded with the fixed reason" || { bad "podsymlink: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+[ -z "$(leaks CANARY-7731)" ] && ok "podsetting: the symlink target's content appears nowhere" || bad "podsymlink: canary leaked into: $(leaks CANARY-7731 | tr '\n' ' ')"
+
+setup podbig r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting "{\"version\":1,\"auto\":true,\"channel\":\"fast\",\"explicit\":true,\"updatedAt\":\"$(printf 'x%.0s' $(seq 1 4200))\"}"
+unattended; rc=$?
+[ "$rc" != 0 ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any \
+  && ok "podsetting: a setting file over 4 KiB is invalid" || { bad "podbig: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+setup podnotchosen r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+echo "SYNAP_UPDATE_CHANNEL=fast" >> "$DEPLOY/.env"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":false,"channel":"stable","explicit":false,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && ! fetched stable && [ "$(cur_id)" = "$R2" ] \
+  && ok "podsetting: a pod whose owner never chose counts for nothing (its auto:false and stable ignored; .env fast)" || { bad "podnotchosen: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+
+setup podoff r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":false,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && ! fetched_any && grep -q "automatic updates are off" "$S/out" && [ "$(cur_id)" = "$R1" ] \
+  && ok "podsetting: the owner's auto off (explicit) ⇒ automatic updates are off, nothing fetched" || { bad "podoff: rc=$rc"; show; }
+
 # ── 9d. pg_dump's stderr: TimescaleDB's catalog warnings are not the operator's ─
 # A FULL dump of a TimescaleDB database always warns about the circular foreign
 # keys of its catalog tables (dumped data-only). After a successful dump only

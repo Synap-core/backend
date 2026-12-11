@@ -299,16 +299,40 @@ Each pod stores its owner's choice in `pod_settings.settings.updates`:
 `auto` (default **on**) and `channel` (`stable` = tagged `v*` releases, the
 default; `fast` = every green `main` build). A pod admin changes it with
 `PUT /api/pod-updates/settings` (`{ "auto": false }`), and reads it with
-`GET /api/pod-updates`. The pod is the one source of truth: the Control Plane
-only reads it (`GET /api/provision/status` → `updates`) and, when `auto` is
-off, sends an "update available" email instead of pushing the release.
+`GET /api/pod-updates`. The pod is the one source of truth, and two readers
+follow it:
+
+- **The host.** The backend writes the setting to
+  `state/update-setting/updates.json` (its own writable folder; on every save,
+  and every 10 minutes if the file drifted from the database):
+  `{"version":1,"auto":…,"channel":…,"explicit":…,"updatedAt":…}`, where
+  `explicit` says the owner chose it. Each heal tick turns `synap-update.timer`
+  on or off to match, and the nightly run (03:00–05:00) uses its channel,
+  **only when `explicit` is true**: a pod whose owner never chose keeps its
+  timer as installed (off on a fresh install). The operator's own
+  `state/update-policy.json` (`auto`, `channel`, `window`, `pinned`) wins over
+  the pod setting key by key; nothing in the pod writes it, and
+  `synap units install --enable-auto-update` writes `auto: true` into it.
+  Channel order: operator `channel`, the pod's channel (when chosen),
+  `SYNAP_UPDATE_CHANNEL` in `.env`, `stable`.
+- **The Control Plane** reads it (`GET /api/provision/status` → `updates`) and,
+  when `auto` is off, sends an "update available" email instead of pushing the
+  release.
+
+What the host does, and why, shows on the pod: every heal tick writes
+`state/auto-update.json` (the timer's state, the effective auto, channel,
+window and pinned, and where each came from: `operator`, `pod`, `env` or
+`default`), which the backend returns as `updates.host` in
+`GET /api/pod-updates` and `GET /api/provision/status` (`read: "absent"`
+before the first tick, `"unreadable"` when the file cannot be read).
+`synap doctor` says the same on its `units` line.
 
 Every `synap update` writes its outcome to `state/last-update.json`. The
 backend reads it through its read-only deploy mount; after a rollback
 (`rolled_back`, `rollback_failed`, `failed`) every pod admin gets one in-app
 notification per update, and a managed pod's owner also gets one email from
-the Control Plane. `SYNAP_UPDATE_CHANNEL` in `.env` remains only the default
-for an operator typing a bare `synap update`.
+the Control Plane. A bare `synap update` typed by a person keeps
+`SYNAP_UPDATE_CHANNEL` in `.env` (else `stable`) as its default.
 
 ### Upgrade notes
 

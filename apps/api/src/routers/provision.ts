@@ -60,7 +60,11 @@ import {
 } from "@synap/database/schema";
 
 import { courierStatus } from "@synap/auth";
-import { buildPodUpdatesStatus, readLastUpdate } from "../pod-updates/index.js";
+import {
+  buildPodUpdatesStatus,
+  readHostAutoUpdate,
+  readLastUpdate,
+} from "../pod-updates/index.js";
 import { readPodUpdateSettingsRaw } from "./pod-updates-deps.js";
 import { findAccountByIdentity, isPodAdmin } from "./account-recovery-deps.js";
 import { isDirectLoopbackCall } from "../middleware/rate-limit-classes.js";
@@ -1020,10 +1024,13 @@ provisionRouter.get("/status", async (c) => {
       // Auto-update setting (U3) + the engine's last outcome (U4). The CP's
       // health poll reads this to decide whether to push a release and to
       // email the owner when an update rolled back. Metadata only — no path,
-      // no secret; each half reports its own failed read instead of a default.
+      // no secret; each part reports its own failed read instead of a default.
+      // `host`: what the host does about automatic updates (its timer, the
+      // effective policy and where each value came from).
       updates: await buildPodUpdatesStatus({
         readSettingsRaw: readPodUpdateSettingsRaw,
         readLastUpdate: () => readLastUpdate(),
+        readHostAutoUpdate: () => readHostAutoUpdate(),
       }),
       // Host + database resources vs their alert thresholds (plan P3, G10):
       // the level, whether the host still reports, the open alerts. A failed
