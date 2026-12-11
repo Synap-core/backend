@@ -246,11 +246,19 @@ export function pickBlockActionInput(
   const spec = BLOCK_ACTIONS[action];
   const picked = pickBridgeFields(action, spec.input, input, spec.oneOf);
   if (!picked.ok) return picked;
+  // `action` is a union here, so TS cannot pair it with its own input type:
+  // the pairing holds because `spec` was read off the same slug.
   return {
     ok: true,
     action,
-    input: picked.value as BlockActionInput<typeof action>,
-  };
+    input: picked.value,
+  } as {
+    [A in BlockActionSlug]: {
+      ok: true;
+      action: A;
+      input: BlockActionInput<A>;
+    };
+  }[BlockActionSlug];
 }
 
 /** The codes of a door's refusal that the person cannot retry their way past. */
