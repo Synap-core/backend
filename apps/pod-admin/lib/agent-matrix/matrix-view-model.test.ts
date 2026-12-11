@@ -183,7 +183,7 @@ describe("marks", () => {
     const label = cellAriaLabel("cc-1", FLOORS, ALLOWED.cells["floors"]!);
     expect(label).toBe("cc-1, Floors: Asks first, locked platform limit");
     expect(cellAriaLabel("cc-1", DEALS, ALLOWED.cells["process:pb"]!)).toBe(
-      "cc-1, Work a deal (Sales): Acts"
+      "cc-1, Work a deal (Sales): Goes ahead"
     );
   });
 });
