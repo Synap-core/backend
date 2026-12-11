@@ -4,7 +4,7 @@
  * first, then the host's modules as data, then the classic scripts, then the
  * module. Nothing loads from the network.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
@@ -263,6 +263,20 @@ describe("the module frame", () => {
     expect(themed).toContain(
       '<html data-theme="dark" data-synap-theme="nocturne">'
     );
+  });
+
+  it("encodes a large host module ONCE, whatever the number of frames that embed it", () => {
+    const kit = "export const k = '日本 — ✓';\n".repeat(8000); // > 64 KiB
+    const spy = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      const first = utf8ToBase64(kit);
+      const second = utf8ToBase64(kit);
+      expect(second).toBe(first);
+      expect(first).toBe(Buffer.from(kit, "utf8").toString("base64"));
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("carries non-ASCII code intact (UTF-8 base64, as the frame decodes it)", () => {

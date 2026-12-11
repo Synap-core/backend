@@ -16,7 +16,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
-import { openPathForResolved } from "../open-model";
+import { openPathForResolved, type ResolvedOpen } from "../open-model";
 import { labelForOpenType } from "../open-params";
 import { isUuid } from "../../../lib/format";
 import { OpenLoading, OpenMessage, OpenObject } from "../open-shell";
@@ -24,12 +24,23 @@ import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 
 const PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000";
 
-export function ResolveOpen({ id }: { id: string }) {
+export function ResolveOpen({
+  id,
+  initial,
+}: {
+  id: string;
+  /** The server's answer (`page.tsx`), so it is not asked twice. */
+  initial?: ResolvedOpen;
+}) {
   const router = useRouter();
   const valid = isUuid(id);
   const query = trpc.diagnose.resolveOpen.useQuery(
     { id: valid ? id : PLACEHOLDER_UUID },
-    { enabled: valid, retry: false }
+    {
+      enabled: valid,
+      retry: false,
+      ...(initial ? { initialData: initial as never } : {}),
+    }
   );
   const target = query.data ? openPathForResolved(query.data) : null;
   useReauthOnUnauthorized(query.error);
