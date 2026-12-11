@@ -40,6 +40,32 @@ export function askEmbedRef(
   return sessionId && slot ? { sessionId, slot } : null;
 }
 
+/**
+ * A question that was WRITTEN but never sent: a `:::synap-ask` whose props
+ * carry an `ask` and that names neither `sessionId` nor `slot` (an unfiled
+ * definition, the same test the markdown reader's `missing-ref` diagnostic
+ * makes). A reader explains it instead of calling it broken; one that names
+ * only one of the two stays a broken reference (null here). `question` is
+ * what the card would ask: a confirm's own `prompt`, else the definition's
+ * `label` (its heading), else null (the author's prose says it).
+ */
+export function askEmbedUnfiled(
+  ref: Record<string, string | undefined>,
+  props: Record<string, unknown> | undefined
+): { question: string | null } | null {
+  if (ref.sessionId?.trim() || ref.slot?.trim()) return null;
+  if (!props || !("ask" in props)) return null;
+  const ask = props.ask;
+  const prompt =
+    ask && typeof ask === "object" && !Array.isArray(ask)
+      ? (ask as Record<string, unknown>).prompt
+      : undefined;
+  const words = [prompt, props.label]
+    .map((w) => (typeof w === "string" ? w.trim() : ""))
+    .find((w) => w.length > 0);
+  return { question: words ?? null };
+}
+
 /** How a card settled: the receipt a host may draw. */
 export type AskSettleKind = "answered" | "attested" | "handed-back" | "refused";
 

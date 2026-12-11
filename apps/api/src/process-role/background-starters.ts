@@ -781,6 +781,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/stage-advance.js");
         const { registerRunTurnPersisted } =
           await import("@synap/jobs/utils/run-turn-persisted.js");
+        const { registerAppliedApprovalFailureRecorder } =
+          await import("@synap/jobs/utils/applied-approval-failure.js");
         const { registerSessionOutcomeDoor } =
           await import("@synap/jobs/utils/session-outcome-door.js");
         const { registerServiceHealthNotifier } =
@@ -867,6 +869,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A run turn's reply is saved: the pod judges what the turn did now,
         // when the turn's end was reported before its reply landed.
         registerRunTurnPersisted((input) => api.settleRunTurnPersisted(input));
+        // A request already approved that a worker failed to apply (the
+        // materializer refusing an unsent question): recorded like every
+        // failed apply, handed back and its owner told.
+        registerAppliedApprovalFailureRecorder((input) =>
+          api.recordAppliedApprovalFailure(input)
+        );
         // ONE set of session outcome doors (plan v5 T2): an automation's
         // GRANTED complete_outcome / post_evidence / reevaluate_criterion
         // reaches the same api functions the approval executor applies.
