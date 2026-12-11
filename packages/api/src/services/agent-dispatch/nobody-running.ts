@@ -168,25 +168,25 @@ export async function listSessionsNobodyRuns(q: {
         // and its newest one said `ended` or was last seen longer ago than
         // the quiet clock. A person's or Synap AI's claim always counts.
         drizzleSql`NOT EXISTS (
-          SELECT 1 FROM playbook_runs pr
-          WHERE pr.session_id = ${outer(focusSessions.id)}
-            AND pr.status = 'running'
-            AND (pr.holder ->> 'kind' IS DISTINCT FROM 'agent'
+          SELECT 1 FROM playbook_runs claim_pr
+          WHERE claim_pr.session_id = ${outer(focusSessions.id)}
+            AND claim_pr.status = 'running'
+            AND (claim_pr.holder ->> 'kind' IS DISTINCT FROM 'agent'
               OR NOT EXISTS (
                 SELECT 1 FROM session_runners claim_sr
-                WHERE claim_sr.session_id = pr.session_id
-                  AND claim_sr.agent_user_id = pr.holder ->> 'id')
+                WHERE claim_sr.session_id = claim_pr.session_id
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id')
               OR EXISTS (
                 SELECT 1 FROM session_runners claim_sr
-                WHERE claim_sr.session_id = pr.session_id
-                  AND claim_sr.agent_user_id = pr.holder ->> 'id'
+                WHERE claim_sr.session_id = claim_pr.session_id
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
                   AND ${runnerLiveSql("claim_sr")})
               OR coalesce((
                 SELECT claim_sr.state IS DISTINCT FROM 'ended'
                   AND claim_sr.last_seen_at > now() - make_interval(secs => ${CLAIM_QUIET_SECONDS})
                 FROM session_runners claim_sr
-                WHERE claim_sr.session_id = pr.session_id
-                  AND claim_sr.agent_user_id = pr.holder ->> 'id'
+                WHERE claim_sr.session_id = claim_pr.session_id
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
                 ORDER BY claim_sr.last_seen_at DESC
                 LIMIT 1), false)))`
       )
