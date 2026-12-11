@@ -47,6 +47,7 @@ import {
   unknownIntents,
 } from "@synap-core/types/capability-intents";
 import { looksLikeNeedRef, needRefProblem } from "@synap-core/types/needs";
+import { WORK_PROTOCOLS } from "@synap-core/types/agents";
 import {
   playbookStagesSchema,
   relationTypeSlugSchema,
@@ -367,6 +368,9 @@ export const playbookGuidanceSchema = z
     }
   });
 
+/** A playbook's declared work type (`work`): one of `WORK_PROTOCOLS`. */
+export const playbookWorkSchema = z.enum(WORK_PROTOCOLS);
+
 export const playbookDefinitionSchema = z.object({
   name: z.string().min(1).max(500),
   description: z.string().optional(),
@@ -424,6 +428,14 @@ export const playbookDefinitionSchema = z.object({
   runner: playbookRunnerSchema.nullable().optional(),
   /** The tools every step of it needs, by capability key — see `PlaybookStage.requires`. */
   requires: requiresSchema.optional(),
+  /**
+   * The WORK TYPE a run of it is (decision 6b4012f0, `playbooks.work`):
+   * `code` (a git worktree, a branch) or `work-folder` (a folder of pod data,
+   * no git). DECLARED, never inferred: a hand-off is matched against it and a
+   * computer's worker launches the run with it. Absent on a create ⇒
+   * `work-folder` (the column default); on an update ⇒ left as it is.
+   */
+  work: playbookWorkSchema.optional(),
 });
 
 /** A parsed playbook definition (output side — defaults applied by the door). */

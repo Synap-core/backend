@@ -8,9 +8,13 @@
  * owed row whose backoff has lapsed — so history, triggers and goals never
  * miss a move. The state machine and the delivery live in
  * `@synap/database` (transition-outbox.ts) and `@synap/events`
- * (`dispatchDueLifecycleTransitions`); this is only the clock.
+ * (`dispatchDueLifecycleTransitions`); this is only the clock. It is also
+ * the event outbox's clock (`dispatchDueOwedEvents`, 0502).
  */
-import { dispatchDueLifecycleTransitions } from "@synap/events";
+import {
+  dispatchDueLifecycleTransitions,
+  dispatchDueOwedEvents,
+} from "@synap/events";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "lifecycle-transition-sweeper" });
@@ -24,5 +28,12 @@ export async function handleLifecycleTransitionSweeper(): Promise<void> {
   const { due, delivered } = await dispatchDueLifecycleTransitions();
   if (due > 0) {
     logger.info({ due, delivered }, "Swept owed lifecycle transitions");
+  }
+  // The event outbox (0502, durable-events plan E2) rides the same clock: a
+  // fact a door owed and could not deliver inline goes out within its
+  // backoff plus a minute; delivered rows past retention are pruned.
+  const owed = await dispatchDueOwedEvents();
+  if (owed.due > 0 || owed.pruned > 0) {
+    logger.info(owed, "Swept owed events");
   }
 }

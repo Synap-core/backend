@@ -58,6 +58,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   db,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   proposals,
   users,
@@ -119,6 +120,7 @@ beforeAll(async () => {
   for (const t of [
     focusSessions,
     // Slot doors owe their transition.
+    eventOutbox,
     lifecycleTransitionOutbox,
     proposals,
     users,

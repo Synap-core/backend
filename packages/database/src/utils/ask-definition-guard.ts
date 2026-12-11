@@ -27,15 +27,30 @@ export function holdsAskDefinition(texts: readonly string[]): boolean {
   });
 }
 
-/** Where the refusal is said: the document doors, or an entity's BODY doors. */
-export type AskRefusalDoor = "document" | "body";
+/**
+ * Where the refusal is said: the document doors, an entity's BODY doors, or
+ * an automation's STEP (a playbook or automation output, written with no
+ * session of its own to file a question from).
+ */
+export type AskRefusalDoor = "document" | "body" | "step";
 
 /** The one working route, named in every refusal. */
 const ASK_DEFINITION_FIX: Record<AskRefusalDoor, string> = {
   document:
     'Write the document with synap_create_document (no `attachTo`) in your own session: that door files the question and stores its reference. Then attach it where it belongs with synap_attach_surface. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
-  body: 'Write the body as a document with synap_create_document({entityId}) in your own session: that door files the question, stores its reference and makes the document this entity\'s body. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
+  body: 'If this entity has no body yet, write it as a document with synap_create_document({entityId}) in your own session; if it already has one, change that body with synap_update_document in your own session. Both doors file the question and store its reference. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
+  step: "Remove the question from this step's body, and ask the person from a session instead.",
 };
+
+/**
+ * The PERSON's sentence when a request they already approved was refused
+ * while it was being applied (the materializer, after the approval): nothing
+ * was written, and what moves it on. No tool names; the agent's own advice
+ * (the refusal it threw) rides in the agent-only failure detail.
+ */
+export function unfiledAskAfterApprovalSentence(): string {
+  return "This was approved, but nothing was written: it holds a question that was never sent, and a question can only be sent from a session. Ask whoever wrote it to send the question first, or to write it again without it.";
+}
 
 /**
  * The refusal text. `write`: an agent's write at a door that does not file
@@ -47,6 +62,11 @@ export function unfiledAskDefinitionMessage(
   door: AskRefusalDoor = "document"
 ): string {
   const fix = ASK_DEFINITION_FIX[door];
+  // A step's refusal is read on the run by the person it runs for, not by
+  // the agent that wrote it: plain words, no block syntax, no tool names.
+  if (door === "step") {
+    return `This step's body holds a question that was never sent: it would be stored as a question nobody can answer. Nothing was written. ${fix}`;
+  }
   return at === "write"
     ? `This write holds a question definition (\`:::synap-ask\` with an \`ask\` props block), and this door does not file questions: it would be stored as a block nobody can answer. Nothing was written. ${fix}`
     : `This proposal holds a question definition (\`:::synap-ask\` with an \`ask\` props block) that was never filed as a question: approving it would store a block nobody can answer. Nothing was written. Reject it and have the agent write it again: ${fix}`;

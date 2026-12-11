@@ -274,6 +274,7 @@ describe("a one-turn run ends itself when its turn completes", () => {
       schema.tools,
       schema.notifications,
       schema.notificationPreferences,
+      schema.eventOutbox,
       schema.lifecycleTransitionOutbox,
       // Who works each step (0422): a completed turn reads it first.
       schema.sessionStageRuns,

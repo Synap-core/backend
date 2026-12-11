@@ -140,6 +140,7 @@ import {
   chatTurns,
   events,
   playbookRuns,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { FOCUS_SESSION_TRIAGE_ACCEPTED_EVENT_TYPE } from "../lifecycle-events.js";
@@ -259,6 +260,7 @@ const owedIn = async (sessionId: string, lens: "exclude" | "only") =>
 describe("draft asks: the read and acceptance on engagement", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,

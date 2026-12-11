@@ -1,26 +1,41 @@
 /**
  * Renderers — what a host with no renderers of its own (pod admin) reads to
- * draw pod content through the installed renderer bundle (spec c9b1e4d0 §3c).
+ * draw pod content through the installed renderer packs (spec c9b1e4d0 §3c;
+ * several packs per pod, decision d69849d3).
  *
- *   status       the active bundle (or null), its defaults (by cell key; the
- *                cell is `cell:<slug>:<key>`) and the frame / iframe cells the
- *                caller may read, without their source
- *   hostModules  the bundle's host-module set (the base set; `modules` names
- *                exactly the ones to read, e.g. a kit layer), or
- *                `notModified` when the caller already holds
- *                `knownSetSha256`; NOT_FOUND
- *                (`reasonCode: NO_RENDERER_BUNDLE`) when none is installed
- *   hostModuleManifest  every module of the set, kit layers included, with
- *                the sha256 install recorded and no source; the host reads
- *                each module at its immutable URL
+ *   status       every installed pack (`packs`: version, set, source,
+ *                defaults, its cells), the pod's choices (`choices`: the
+ *                default pack and a pack per content type), the frame /
+ *                iframe cells the caller may read, without their source; and,
+ *                for a reader that predates packs, the DEFAULT pack as
+ *                `bundle` (or null) with its `defaults` (by cell key; the
+ *                cell is `cell:<slug>:<key>`)
+ *   hostModules  a pack's host-module set (`bundleSlug`; absent = the
+ *                default pack): the base set (`modules` names exactly the
+ *                ones to read, e.g. a kit layer), or `notModified` when the
+ *                caller already holds `knownSetSha256`; NOT_FOUND
+ *                (`reasonCode: NO_RENDERER_BUNDLE`) when that pack (or any)
+ *                is not installed
+ *   hostModuleManifest  a pack's modules (`bundleSlug` as above), kit layers
+ *                included, with the sha256 install recorded and no source;
+ *                the host reads each module at its immutable URL
  *                `GET /api/renderers/modules/:sha256` (decision a2e3315c),
  *                which the browser keeps across page loads. NOT_FOUND
  *                (`NO_RENDERER_BUNDLE`) as above
- *   updates      (pod admins) what the 10-minute pass last read about the
- *                bundle's updates: the newest version, why it waits, a hold,
- *                a refusal, a pause; null = never read
- *                (`renderer-bundle-updates.ts`). Applying, Undo and Pause
- *                are `packageUpdates.*`.
+ *   choices      the pod's pack choices alone
+ *   setChoices   (pod admins, a person) change them: `default` and `types`
+ *                (a content type → a pack, `null` = back to the default
+ *                pack); each choice is checked against the installed packs
+ *                (refused BAD_REQUEST `RENDERER_PACK_CHOICES_INVALID` with
+ *                why); an agent is refused NEEDS_PERSON (no governed
+ *                proposal for a pack choice yet)
+ *   removePack   (pod admins, a person) remove an installed pack: its cells
+ *                retired, its set and choices gone (what it drew falls back)
+ *   updates      (pod admins) what the 10-minute pass last read about a
+ *                pack's updates (`bundleSlug`; absent = the default pack):
+ *                the newest version, why it waits, a hold, a refusal, a
+ *                pause; null = never read (`renderer-bundle-updates.ts`).
+ *                Applying, Undo and Pause are `packageUpdates.*`.
  *
  * A cell's source stays on `widgetDefinitions.get`. The Hub REST mirror of
  * `hostModules` is `GET /api/hub/renderers/host-modules` (ETag / 304).
@@ -36,6 +51,16 @@ import {
   readRendererHostModules,
   readRendererStatus,
 } from "../services/renderers/read-renderer-bundle.js";
+import {
+  readRendererPackChoices,
+  removeRendererPack,
+  updateRendererPackChoices,
+} from "../services/renderers/renderer-pack-choices.js";
+import { refuseAgentCaller } from "../services/package-updates/refusals.js";
+import {
+  bundleSlugSchema,
+  rendererPackChoicesPatchSchema,
+} from "../schemas/renderer-pack-choices.js";
 
 export const renderersRouter = router({
   status: podProcedure.query(({ ctx }) =>
@@ -61,6 +86,8 @@ export const renderersRouter = router({
             .min(1)
             .max(RENDERER_HOST_MODULES_READ_MAX)
             .optional(),
+          /** The pack; absent = the default pack. */
+          bundleSlug: bundleSlugSchema.optional(),
         })
         .optional()
     )
@@ -68,12 +95,42 @@ export const renderersRouter = router({
       readRendererHostModules({
         knownSetSha256: input?.knownSetSha256,
         modules: input?.modules,
+        bundleSlug: input?.bundleSlug,
       })
     ),
 
-  hostModuleManifest: podProcedure.query(() =>
-    readRendererHostModuleManifest()
-  ),
+  hostModuleManifest: podProcedure
+    .input(z.object({ bundleSlug: bundleSlugSchema.optional() }).optional())
+    .query(({ input }) =>
+      readRendererHostModuleManifest({ bundleSlug: input?.bundleSlug })
+    ),
 
-  updates: podAdminProcedure.query(() => readRendererBundleUpdateState()),
+  choices: podProcedure.query(() => readRendererPackChoices()),
+
+  setChoices: podAdminProcedure
+    .input(rendererPackChoicesPatchSchema)
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCaller(
+        ctx as { agentUserId?: string | null },
+        "An agent cannot choose the pod's renderer packs: a person does it on pod admin (Display › Renderers)."
+      );
+      return updateRendererPackChoices({
+        ...(input.default !== undefined ? { default: input.default } : {}),
+        ...(input.types !== undefined ? { types: input.types } : {}),
+      });
+    }),
+
+  removePack: podAdminProcedure
+    .input(z.object({ slug: bundleSlugSchema }))
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCaller(
+        ctx as { agentUserId?: string | null },
+        "An agent cannot remove a renderer pack: a person does it on pod admin (Display › Renderers)."
+      );
+      return removeRendererPack(input.slug);
+    }),
+
+  updates: podAdminProcedure
+    .input(z.object({ bundleSlug: bundleSlugSchema.optional() }).optional())
+    .query(({ input }) => readRendererBundleUpdateState(input?.bundleSlug)),
 });

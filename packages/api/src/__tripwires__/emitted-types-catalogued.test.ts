@@ -115,7 +115,13 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   logEvent: 1,
   createSynapEvent: 5,
   emitMessageEvent: 1,
-  "event.append": 16,
+  // 17 = 16 + the durable event door's dispatcher (events owed-events.ts,
+  // durable-events plan E2): it appends the type of the row a door OWED, so
+  // its type is a variable by construction. The types are resolved where they
+  // are owed: `oweEvent` checks each against this same catalog (logged now,
+  // refused from plan step P2b), and every owe site names its subject and
+  // verb with constants.
+  "event.append": 17,
   "insert(events)": 3,
 };
 

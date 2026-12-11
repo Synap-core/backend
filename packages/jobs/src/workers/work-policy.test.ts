@@ -102,7 +102,7 @@ describe("the options each queue's work() receives", () => {
 
   it("every drained queue polls every DRAINED_POLLING_SECONDS", async () => {
     const { boss, work } = captured();
-    expect(DRAINED_QUEUES.size).toBe(4);
+    expect(DRAINED_QUEUES.size).toBe(5);
     for (const name of DRAINED_QUEUES) {
       await boss.work(name, async () => undefined);
     }
@@ -118,6 +118,8 @@ describe("the options each queue's work() receives", () => {
         "automation-execute",
         "automation-trigger-match",
         "hold-resume",
+        // A fact's Waits, one job each (Waits plan W2).
+        "waits",
         "webhook-delivery",
       ].sort()
     );

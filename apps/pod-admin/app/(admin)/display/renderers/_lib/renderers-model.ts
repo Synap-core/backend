@@ -37,7 +37,6 @@ export type RenderersRefusal =
   | "no_control_plane"
   | "insecure_control_plane"
   | "pod_not_live"
-  | "other_renderers"
   | "needs_newer_pod"
   | "failed";
 
@@ -54,7 +53,6 @@ const REFUSAL_BY_REASON: Readonly<Record<string, RenderersRefusal>> = {
   renderer_bundle_pod_not_live: "pod_not_live",
   // No words of its own: a failed Update shows the pod's sentence (`why`).
   renderer_bundle_version_gone: "failed",
-  RENDERER_HOST_SET_TAKEN: "other_renderers",
   RENDERER_BUNDLE_REQUIRES_UNMET: "needs_newer_pod",
 };
 

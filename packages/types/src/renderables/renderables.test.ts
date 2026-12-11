@@ -254,10 +254,25 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   // which the renderer-bundle check applies to a cell's `inputs`.
   "../cell-bridge/proposed-input.js": "../cell-bridge/proposed-input.ts",
   // The subject and installed-cell shapes the content types and the local
-  // pack contract read (content-types.ts, local-pack.ts; type-only, the file
-  // imports nothing).
+  // pack contract read (content-types.ts, local-pack.ts) and the cell refs
+  // the pack walk answers (renderer-packs.ts); all type-only. The resolution
+  // imports only RESOLUTION_MAY_IMPORT below.
   "../renderer-resolution/index.js": "../renderer-resolution/index.ts",
 };
+
+/**
+ * The ONE exception to "an outside file imports only other outside files":
+ * the resolution re-exports the pack walk and the content types (decision
+ * d69849d3, rules `renderer-work`: one door for every host), so it may import
+ * exactly these two renderables modules, which the leaf rule above already
+ * holds (each imports only this folder and LEAF_OUTSIDE_FILES). Pinned as a
+ * set: a third import, or one of these dropped, fails.
+ */
+const RESOLUTION_FILE = "../renderer-resolution/index.ts";
+const RESOLUTION_MAY_IMPORT = [
+  "../renderables/content-types.js",
+  "../renderables/renderer-packs.js",
+] as const;
 const IMPORT_FROM = /^\s*(?:import|export)[^;]*?from\s+"([^"]+)"/gm;
 
 describe("leaf subpath", () => {
@@ -282,6 +297,7 @@ describe("leaf subpath", () => {
   it("the files it reads outside its folder import only each other", () => {
     const dir = import.meta.dirname;
     for (const file of Object.values(LEAF_OUTSIDE_FILES)) {
+      if (file === RESOLUTION_FILE) continue; // pinned in its own test below
       const src = readFileSync(join(dir, file), "utf8");
       for (const m of src.matchAll(IMPORT_FROM)) {
         const target = posix.relative(
@@ -294,6 +310,21 @@ describe("leaf subpath", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("the resolution imports exactly the two pure renderables modules", () => {
+    const src = readFileSync(
+      join(import.meta.dirname, RESOLUTION_FILE),
+      "utf8"
+    );
+    const imported = [
+      ...new Set([...src.matchAll(IMPORT_FROM)].map((m) => m[1]!)),
+    ].sort();
+    expect(imported).toEqual([...RESOLUTION_MAY_IMPORT]);
+    // The regex sees both an `import` and an `export … from` line.
+    expect(
+      new RegExp(IMPORT_FROM.source, "m").test('export { a } from "x";')
+    ).toBe(true);
   });
 
   it("keeps the content-kind taxonomy", () => {
