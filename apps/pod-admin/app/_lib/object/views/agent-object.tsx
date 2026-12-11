@@ -4,10 +4,13 @@
  * One agent, the one body (`AgentObject`), drawn in two frames: its console
  * page `/agents/:id` (`agentHref`), which a row on Agents opens and where
  * `/open/agent/:id` sends a pod admin, and the `/open/agent/:id` receiver card
- * a member lands on from a link (it was a drawer until 2026-10-30; the drawer
- * drew these same sections). Where it stands, what it is doing now (Being
- * done now, `agent-live-runs.tsx`), its scorecard, how its writes land, and
- * what the viewer may do to it.
+ * a member lands on from a link (it was a drawer until 2026-10-30).
+ *
+ * Its header says WHO (founder, 10–11 Dec 2026): who it works for, its role
+ * (a door to Permissions), its state (a word only for an exception) and
+ * Pause / Resume. Its body is four tabs (`agent-tabs.tsx`): Runs on · Knows ·
+ * May do · Activity. What gets a can't-start agent working leads, above the
+ * tabs (what drives it).
  *
  *   • Facts — the roster row (`agentUsers.list`, floored to the viewer: an
  *     agent in a space the viewer cannot see is not on it).
@@ -34,7 +37,7 @@
  * page then names it from the scorecard and says the rest is not visible.
  */
 
-import { Button, Chip, addToast } from "@heroui/react";
+import { Button, addToast } from "@heroui/react";
 import { Pause, Play, Plug, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
@@ -78,9 +81,13 @@ import { SynapAiAccess } from "../../access/synap-ai-access";
 import { objectViewsT } from "./copy";
 import {
   AGENT_PAUSE_NOTE,
+  agentListMark,
+  agentOwnerOf,
   agentReviewHref,
+  agentRunsOnOf,
   agentsByCreator,
   buildAgentRoster,
+  yourAiMark,
   hostComputerHref,
   isAgentPaused,
   keyCountsLine,
@@ -92,10 +99,30 @@ import {
   type AgentRowView,
   type AgentWakeView,
 } from "../../../(admin)/agents/_lib/agent-roster";
+import {
+  AgentStateMark,
+  OwnerFace,
+  type AgentOwnerFace,
+} from "../../../(admin)/agents/_lib/agent-list-row";
+import { AgentRoleChip } from "../../../(admin)/agents/_lib/agent-role-chip";
+import {
+  en as agentsEn,
+  fr as agentsFr,
+} from "../../../(admin)/agents/_lib/copy";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import {
+  AgentKnowsTab,
+  ManagedModelLine,
+  RunsOnChoice,
+  SynapAiConnect,
+  TabDoor,
+} from "./agent-tabs";
 import { FactsGrid, type Fact } from "../facts-grid";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+
+const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
 /** Names a person by id: "You", their name from the pod's members, or null. */
 export type OwnerName = (userId: string | null | undefined) => string | null;
@@ -146,7 +173,9 @@ export function agentFacts(
   /** Where its owner opens, for a frame that has a page for people. */
   ownerHref?: (userId: string) => string,
   /** Its template and whether it can start (`agentUsers.roster`). */
-  wake: AgentWakeView = { kind: "unknown" }
+  wake: AgentWakeView = { kind: "unknown" },
+  /** The page's header already says who it works for. */
+  ownerInHeader = false
 ): Fact[] {
   const row = view.row;
   const reach = resolveAgentReachMark(row);
@@ -154,7 +183,9 @@ export function agentFacts(
   const owner = ownerName(row.createdByUserId);
   const computerHref = hostComputerHref(row);
   return [
-    ...(owner
+    // Who it answers to is the header's "Works for" on its page; a frame
+    // with no header line (`AgentFactsSection`) still lists it here.
+    ...(owner && !ownerInHeader
       ? [
           {
             label: "Answers to",
@@ -670,92 +701,6 @@ function AgentTrustDoorLine({ agentUserId }: { agentUserId: string }) {
   );
 }
 
-// ─── Paused ─────────────────────────────────────────────────────────
-
-/**
- * Pause or resume it (`agentUsers.setPaused`). The state shows to anyone who
- * can open the agent; the button only to its owner or a pod admin
- * (`viewerCanDisconnect`, the pod's verdict). A pod that serves no `pausedAt`
- * draws nothing, never a guessed "running".
- */
-export function AgentPause({
-  row,
-}: {
-  row: {
-    id: string;
-    name?: string | null;
-    pausedAt?: string | Date | null;
-    viewerCanDisconnect?: boolean;
-  };
-}) {
-  const utils = trpc.useUtils();
-  const set = trpc.agentUsers.setPaused.useMutation({
-    onSuccess: async (res) => {
-      addToast({
-        title: res.pausedAt
-          ? `${row.name ?? "Agent"} paused`
-          : `${row.name ?? "Agent"} resumed`,
-        description: res.pausedAt
-          ? "It takes no work until you resume it."
-          : "It can be handed work again.",
-        color: "default",
-      });
-      await utils.agentUsers.list.invalidate();
-    },
-    // A refusal stays on the section (`WriteRefusal`), never a folding toast.
-    onError: (err) => {
-      redirectToLoginIfUnauthorized(err);
-    },
-  });
-  if (row.pausedAt === undefined) return null;
-  const paused = isAgentPaused(row);
-  const mayChange = row.viewerCanDisconnect === true;
-  return (
-    <Section title={resolveActionLabel("pause", "imperative")}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Chip size="sm" variant="flat" color={paused ? "warning" : "default"}>
-          {resolveStatusLabel(paused ? "paused" : "active")}
-        </Chip>
-        <p className="text-[12.5px] text-foreground/75">
-          {paused && row.pausedAt
-            ? `Paused ${formatRelative(row.pausedAt)}. ${AGENT_PAUSE_NOTE}`
-            : "Pausing it stops new work until you resume it."}
-        </p>
-      </div>
-      {mayChange ? (
-        <Button
-          variant="flat"
-          size="sm"
-          radius="md"
-          startContent={
-            paused ? (
-              <Play className="h-3.5 w-3.5" />
-            ) : (
-              <Pause className="h-3.5 w-3.5" />
-            )
-          }
-          className="self-start text-[12.5px]"
-          isLoading={set.isPending}
-          onPress={() => set.mutate({ agentUserId: row.id, paused: !paused })}
-        >
-          {resolveActionLabel(paused ? "resume" : "pause", "imperative")}
-        </Button>
-      ) : (
-        <p className="text-[12px] text-foreground/65">
-          Only its owner or a pod admin can pause it.
-        </p>
-      )}
-      {set.error && (
-        <WriteRefusal
-          focus
-          title={objectViewsT()("agent.pause.failed")}
-          detail={writeRefusalDetail(set.error)}
-        />
-      )}
-    </Section>
-  );
-}
-
 // ─── Actions ────────────────────────────────────────────────────────
 
 export function AgentActions({
@@ -966,6 +911,30 @@ export function AgentObject({
     staleTime: 30_000,
   });
   const { viewerId, ownerName } = useAgentPeople();
+  const ta = useT(AGENTS_CATALOGS);
+  // Pause / Resume, in the header (`agentUsers.setPaused`: its owner or a pod
+  // admin, the pod's gate served as `viewerCanDisconnect`). A refusal stays
+  // on the page (`WriteRefusal`), never a toast that folds.
+  const utils = trpc.useUtils();
+  const pause = trpc.agentUsers.setPaused.useMutation({
+    onSuccess: async (res) => {
+      addToast({
+        title: res.pausedAt
+          ? resolveStatusLabel("paused")
+          : resolveActionLabel("resume", "past"),
+        description: res.pausedAt ? AGENT_PAUSE_NOTE : undefined,
+        color: "default",
+      });
+      await Promise.all([
+        utils.agentUsers.list.invalidate(),
+        utils.agentUsers.roster.invalidate(),
+        utils.synapAi.status.invalidate(),
+      ]);
+    },
+    onError: (err) => {
+      redirectToLoginIfUnauthorized(err);
+    },
+  });
   const roster = useMemo(
     () =>
       buildAgentRoster(list.data ?? [], [], viewerId, (iso) =>
@@ -1061,6 +1030,7 @@ export function AgentObject({
   const row = view.row;
   const tv = objectViewsT();
   const wake = agentWakeView(row, agentWakeSource(rosterRead), hostPlatform);
+  const runsOn = agentRunsOnOf(row, agentWakeSource(rosterRead));
   // Its "Computer" section (moving it onto one): its owner or a pod admin;
   // never the pod's own agent, nor one reached through the Synap account
   // (it runs on no computer by design).
@@ -1069,25 +1039,95 @@ export function AgentObject({
     !synapAi &&
     !viaSynapAccount(row) &&
     (view.ownedByViewer || viewerIsPodAdmin);
-  // Synap AI is named by what it is, never by its generated address.
+  // A person's Synap AI is named by what it is, never by its generated
+  // address: the viewer's own "Synap AI", another person's "<name>’s".
+  const otherOwner = row.isPersonalAgent
+    ? ownerName(row.createdByUserId)
+    : null;
   const title = synapAi
     ? tv("agent.synapAi.title")
-    : (row.name ?? row.email ?? "Agent");
+    : row.isPersonalAgent && otherOwner
+      ? ta("synapAi.of", { owner: otherOwner })
+      : (row.name ?? row.email ?? "Agent");
+  // The state marks the exception (polish rule 1): its word in the header's
+  // pill only for Needs your OK, Paused, Not connected; a healthy agent's dot
+  // and time sit in the "who" line.
+  const mark = synapAi ? yourAiMark(synapAi) : agentListMark(view);
+  const paused = synapAi ? synapAi.paused : isAgentPaused(row);
+  const mayPause =
+    row.viewerCanDisconnect === true && row.pausedAt !== undefined;
+  const pauseButton = mayPause ? (
+    <Button
+      size="sm"
+      radius="md"
+      variant={paused ? "solid" : "flat"}
+      color={paused && !view.needsReview ? "primary" : "default"}
+      startContent={
+        paused ? (
+          <Play aria-hidden className="h-3.5 w-3.5" />
+        ) : (
+          <Pause aria-hidden className="h-3.5 w-3.5" />
+        )
+      }
+      isLoading={pause.isPending}
+      onPress={() => pause.mutate({ agentUserId: row.id, paused: !paused })}
+    >
+      {resolveActionLabel(paused ? "resume" : "pause", "imperative")}
+    </Button>
+  ) : null;
+  const owner = agentOwnerOf(row);
+  const ownerFace: AgentOwnerFace =
+    owner?.kind === "pod"
+      ? { kind: "pod" }
+      : owner
+        ? (() => {
+            const name = ownerName(owner.id);
+            return name
+              ? {
+                  kind: "person" as const,
+                  name,
+                  href: ownerHref ? ownerHref(owner.id) : null,
+                }
+              : null;
+          })()
+        : null;
+  const roleHolder = synapAi
+    ? synapAi.connected
+      ? ({ kind: "key", id: synapAi.keyId } as const)
+      : null
+    : ({ kind: "agent", id: row.id } as const);
+  const facts = agentFacts(
+    view,
+    ownerName,
+    viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
+    ownerHref,
+    wake,
+    !!ownerFace
+  );
   return frame.object({
     header: {
       kind: "agent",
+      noun: synapAi ? tv("agent.yourAi") : undefined,
       title,
-      summary: synapAi ? (
-        tv("agent.synapAi.summary")
-      ) : (
-        <>
+      summary: (
+        <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
           <AgentCantStartMark wake={wake} />
-          {view.sentence}
-        </>
+          {!mark.word && <AgentStateMark mark={mark} />}
+          {ownerFace && (
+            <span className="inline-flex items-center gap-1.5">
+              {tv("agent.worksFor")}
+              <OwnerFace owner={ownerFace} />
+            </span>
+          )}
+          {roleHolder && <AgentRoleChip holder={roleHolder} />}
+        </span>
       ),
-      // Its key never authenticates, so a key-based mark ("Not called yet")
-      // would lie about it: its state is the access chip below.
-      status: synapAi ? undefined : view.status,
+      status: mark.word
+        ? {
+            kind: mark.exception === "not_connected" ? "unknown" : "stale",
+            label: mark.word,
+          }
+        : undefined,
       breadcrumb: frame.breadcrumb?.(title),
       primaryAction: view.needsReview ? (
         <Button
@@ -1099,83 +1139,136 @@ export function AgentObject({
         >
           Decide in Review
         </Button>
+      ) : paused ? (
+        pauseButton
       ) : undefined,
+      secondaryActions: view.needsReview || !paused ? pauseButton : undefined,
     },
-    facts: agentFacts(
-      view,
-      ownerName,
-      viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
-      ownerHref,
-      wake
-    ),
     children: (
       <div className="flex flex-col gap-5">
-        {/* What drives it first: when it can't start, what gets it working. */}
-        <AgentStartFix
-          wake={wake}
-          filled={!view.needsReview}
-          agentUserId={row.id}
-          agentName={title}
-          mayResume={row.viewerCanDisconnect === true}
-          mayMove={mayMove}
-        />
-        {/* What it is doing now, before what it is (Object template). */}
-        <AgentLiveRuns agentId={row.id} />
-        <AgentScorecard
-          agentId={row.id}
-          readable={view.ownedByViewer || viewerIsPodAdmin}
-          ownerId={row.createdByUserId}
-          ownerName={ownerName}
-        />
-        {/* What it can do (Access P1, 2A), before how it acts. */}
-        {accessSection}
-        <AgentGovernance
-          agentUserId={row.id}
-          mayChange={mayChangeWrites({
-            viewerId,
-            creatorId: row.createdByUserId,
-            viewerIsPodAdmin,
-          })}
-          viewerIsPodAdmin={viewerIsPodAdmin}
-        />
-        <AgentPause row={row} />
-        {/* What it is FOR: its duty, from the pod's catalog — its owner
-            only; on a computer or on none (30 Nov 2026). Never the pod's
-            own agent, nor one reached through the Synap account (a duty is
-            part of a connected agent's identity, 0395). */}
-        {view.ownedByViewer &&
-          !synapAi &&
-          view.mark.kind !== "builtIn" &&
-          !viaSynapAccount(row) && (
-            <AgentJob
-              agentUserId={row.id}
-              computerName={row.hostComputer?.name ?? null}
-              role={row.agentRole ?? null}
-              seat={row.hostSeat ?? null}
-            />
-          )}
-        {/* Which computer it runs on, and moving it to another — its owner
-            or a pod admin (a duty with the move: its owner only). Never the
-            pod's own agent, nor one reached through the Synap account (it
-            runs on no computer by design). */}
-        {mayMove && (
-          <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
-        )}
-        {/* Synap AI is the pod's own AI, on no computer: it has no duty to
-            give, no computer to move to and nothing to disconnect (its
-            pod-held key only carries what it may do). Pause stops it. */}
-        {!synapAi && (
-          <AgentActions
-            view={view}
-            roster={roster}
-            viewerId={viewerId}
-            viewerIsPodAdmin={viewerIsPodAdmin}
-            ownerName={ownerName}
-            onRemoved={onRemoved}
+        {pause.error && (
+          <WriteRefusal
+            focus
+            title={tv("agent.pause.failed")}
+            detail={writeRefusalDetail(pause.error)}
           />
         )}
+        {/* What drives it first: when it can't start, what gets it working.
+            A paused agent's Resume is the header's primary already. */}
+        <AgentStartFix
+          wake={wake}
+          filled={!view.needsReview && !paused}
+          agentUserId={row.id}
+          agentName={title}
+          mayResume={row.viewerCanDisconnect === true && !mayPause}
+          mayMove={mayMove}
+        />
       </div>
     ),
+    tabs: [
+      {
+        key: "runs",
+        label: tv("agent.tab.runs"),
+        content: (
+          <div className="flex flex-col gap-5">
+            <RunsOnChoice
+              runsOn={runsOn}
+              line={
+                runsOn === "managed" ? (
+                  <ManagedModelLine
+                    ownerId={synapAi ? viewerId : (row.createdByUserId ?? null)}
+                    viewerIsPodAdmin={viewerIsPodAdmin}
+                  />
+                ) : undefined
+              }
+              door={
+                runsOn === "managed" && viewerIsPodAdmin ? (
+                  <TabDoor
+                    href={navHref("intelligence")}
+                    label={tv("agent.runsOn.providers")}
+                  />
+                ) : undefined
+              }
+            />
+            {facts.length > 0 && <FactsGrid facts={facts} columns={2} />}
+            {/* Which computer it runs on, and moving it to another: the
+                one door to change how it runs on a computer. */}
+            {mayMove && (
+              <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
+            )}
+            {/* What it is FOR: its duty, from the pod's catalog — its owner
+                only; never the pod's own agent, nor one reached through the
+                Synap account (a duty is part of a connected agent's
+                identity, 0395). */}
+            {view.ownedByViewer &&
+              !synapAi &&
+              view.mark.kind !== "builtIn" &&
+              !viaSynapAccount(row) && (
+                <AgentJob
+                  agentUserId={row.id}
+                  computerName={row.hostComputer?.name ?? null}
+                  role={row.agentRole ?? null}
+                  seat={row.hostSeat ?? null}
+                />
+              )}
+            {/* Synap AI is the pod's own AI: nothing to disconnect (its
+                pod-held key only carries what it may do). Pause stops it. */}
+            {!synapAi && (
+              <AgentActions
+                view={view}
+                roster={roster}
+                viewerId={viewerId}
+                viewerIsPodAdmin={viewerIsPodAdmin}
+                ownerName={ownerName}
+                onRemoved={onRemoved}
+              />
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "knows",
+        label: tv("agent.tab.knows"),
+        content: <AgentKnowsTab />,
+      },
+      {
+        key: "may",
+        label: tv("agent.tab.may"),
+        content: (
+          <div className="flex flex-col gap-5">
+            {synapAi && !synapAi.connected ? (
+              <SynapAiConnect keyId={synapAi.keyId} />
+            ) : (
+              accessSection
+            )}
+            <AgentGovernance
+              agentUserId={row.id}
+              mayChange={mayChangeWrites({
+                viewerId,
+                creatorId: row.createdByUserId,
+                viewerIsPodAdmin,
+              })}
+              viewerIsPodAdmin={viewerIsPodAdmin}
+            />
+          </div>
+        ),
+      },
+      {
+        key: "activity",
+        label: tv("agent.tab.activity"),
+        content: (
+          <div className="flex flex-col gap-5">
+            <AgentLiveRuns agentId={row.id} />
+            <AgentScorecard
+              agentId={row.id}
+              readable={view.ownedByViewer || viewerIsPodAdmin}
+              ownerId={row.createdByUserId}
+              ownerName={ownerName}
+            />
+          </div>
+        ),
+      },
+    ],
     advanced: {
       ids: [
         { label: "Agent id", value: row.id },

@@ -1,46 +1,77 @@
 /**
- * Agents' header words (a client place, audit a48761f2 PA-G-06), as catalogs
+ * Agents' words (a client place, audit a48761f2 PA-G-06), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. The title
- * is the vocabulary's plural; the roster below keeps its English words for
- * now. DRAFT French ("vous"), awaiting the founder's review.
+ * is the vocabulary's plural, the groups' names are the vocabulary's
+ * (`resolveAgentRunsOnLabel`) and the exceptions' words its statuses
+ * (`resolveStatusLabel`). DRAFT French ("vous"), awaiting the founder's
+ * review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  description:
-    "Every AI that works with you, how it is doing, and who answers for it.",
   waiting:
-    "{n, plural, one {# agent is waiting for your approval} other {# agents are waiting for your approval}}",
+    "{n, plural, one {# agent needs your OK} other {# agents need your OK}}",
+  "waiting.review": "Review",
   wakesFailed: "Couldn’t load whether these agents can start.",
-  "connected.title": "Connected agents",
-  "connected.hint": "Agents people brought to this pod",
-  "connected.failed": "Couldn't load agents.",
-  "connected.none":
-    "No agent is connected yet. Run this once on a computer: it connects it and sets it up to start its agents.",
-  "own.title": "The pod's own agents",
-  "own.hint": "The twin, capture agents and Intelligence personas",
-  "synapAi.title": "Your Synap AI",
-  "synapAi.hint": "The AI you talk to: it acts for you, within what you allow",
+  "list.failed": "Couldn’t load the other agents.",
+  "list.none":
+    "No other agent yet. Run this once on a computer: it connects it and sets it up to start its agents.",
+  "yourAi.title": "Your AI",
   "synapAi.name": "Synap AI",
-  "synapAi.failed": "Couldn't read your Synap AI.",
+  "synapAi.of": "{owner}’s Synap AI",
+  "synapAi.failed": "Couldn’t read your Synap AI.",
+  "group.managed.door": "AI providers",
+  "group.computer.door": "Devices",
+  "filter.worksFor": "Works for",
+  "filter.status": "Status",
+  "owner.pod": "The pod",
+  "owner.you": "You",
+  "owner.open": "Opens {owner} in People",
+  "role.open": "Opens the role {role} in Permissions",
+  "add.button": "Add agent",
+  "add.menu": "How the new agent runs",
+  "add.computer.description": "A program on a computer. The pod can start it.",
+  "add.self.description": "Any AI app with a key. The pod cannot start it.",
+  "add.computer.none.title": "Connect a computer first",
+  "add.computer.none.body":
+    "Run this once on the computer: it connects it and sets it up to start its agents. Then add the agent on its page.",
+  "add.self.title": "Connect an AI app",
+  "add.self.body":
+    "Run this on the computer where the AI app runs. The agent then waits for your OK here.",
+  "add.close": "Done",
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  description:
-    "Chaque IA qui travaille avec vous, comment elle se porte, et qui en répond.",
   waiting:
-    "{n, plural, one {# agent attend votre approbation} other {# agents attendent votre approbation}}",
+    "{n, plural, one {# agent attend votre accord} other {# agents attendent votre accord}}",
+  "waiting.review": "Examiner",
   wakesFailed: "Impossible de savoir si ces agents peuvent démarrer.",
-  "connected.title": "Agents connectés",
-  "connected.hint": "Les agents que des personnes ont apportés à ce pod",
-  "connected.failed": "Impossible de charger les agents.",
-  "connected.none":
-    "Aucun agent n’est encore connecté. Exécutez ceci une fois sur un ordinateur : cela le connecte et le configure pour démarrer ses agents.",
-  "own.title": "Les agents du pod",
-  "own.hint": "Le jumeau, les agents de capture et les personas d’Intelligence",
-  "synapAi.title": "Votre Synap AI",
-  "synapAi.hint":
-    "L’IA à qui vous parlez : elle agit pour vous, dans ce que vous autorisez",
+  "list.failed": "Impossible de charger les autres agents.",
+  "list.none":
+    "Aucun autre agent pour l’instant. Exécutez ceci une fois sur un ordinateur : cela le connecte et le configure pour démarrer ses agents.",
+  "yourAi.title": "Votre IA",
   "synapAi.name": "Synap AI",
+  "synapAi.of": "Synap AI de {owner}",
   "synapAi.failed": "Impossible de lire votre Synap AI.",
+  "group.managed.door": "Fournisseurs d’IA",
+  "group.computer.door": "Appareils",
+  "filter.worksFor": "Travaille pour",
+  "filter.status": "État",
+  "owner.pod": "Le pod",
+  "owner.you": "Vous",
+  "owner.open": "Ouvre {owner} dans Personnes",
+  "role.open": "Ouvre le rôle {role} dans Permissions",
+  "add.button": "Ajouter un agent",
+  "add.menu": "Comment le nouvel agent fonctionne",
+  "add.computer.description":
+    "Un programme sur un ordinateur. Le pod peut le démarrer.",
+  "add.self.description":
+    "Toute app d’IA munie d’une clé. Le pod ne peut pas la démarrer.",
+  "add.computer.none.title": "Connectez d’abord un ordinateur",
+  "add.computer.none.body":
+    "Exécutez ceci une fois sur l’ordinateur : cela le connecte et le configure pour démarrer ses agents. Ajoutez ensuite l’agent sur sa page.",
+  "add.self.title": "Connecter une app d’IA",
+  "add.self.body":
+    "Exécutez ceci sur l’ordinateur où tourne l’app d’IA. L’agent attend ensuite votre accord ici.",
+  "add.close": "Terminé",
 };
