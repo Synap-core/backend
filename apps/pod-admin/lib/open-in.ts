@@ -1,38 +1,16 @@
 /**
- * `openIn` — the ONE exit door out of pod-admin.
+ * `openIn` — the ONE door for a link pod admin emits.
  *
- * pod-admin is the pod's front desk, not a second Synap. Most objects it can
- * name, it cannot render: the desktop app (`browser/`) owns work surfaces, and
- * the landing site owns account, billing and docs. Before this module those
- * exits were hand-written at each call site, and the audit of 2026-09-05 found
- * every single one of them broken:
- *
- *   • 3 relative hrefs (`/studio/settings/vault`, `/studio/settings/integrations`,
- *     `/openclaw`) pointed at routes pod-admin does not serve — hard 404s.
- *   • 4 CTAs pointed at `hub.synap.live?ws=<id>`: the deprecated fluid web app,
- *     behind a SECOND login, whose auth provider never reads `?ws` (its own
- *     helper said so in a TODO). The workspace you clicked from was dropped.
+ * Pod admin is the one app (founder, 7 Dec 2026, decision 544dfb81; 9 Dec
+ * 2026: no screen points at the desktop app any more). Every exit resolves to
+ * a route pod admin itself serves, or to an https URL on the landing site
+ * (account, guides). It never mints a `synap://` link: the one that remains
+ * is the phone's pairing link on the invite's Done screen (`pairLink`).
  *
  * The rule this module enforces: **a link is only worth emitting if you have
- * read its receiver.** Every exit below resolves to either a route pod-admin
- * itself serves, a `synap://` link whose handler was verified in
- * `browser/electron/renderer/src/hooks/useDeepLinkHandler.ts`, or an https URL
- * on the landing site.
- *
- * The second rule: **a desktop link always carries a web fallback.** Not every
- * visitor has the app installed, and a `synap://` href that does not resolve
- * fails silently — the browser simply does nothing. `fallback` is the download
- * the UI offers in the link's place once a click did not open the app
- * (`useAppOpenAttempt`, `exit-link.tsx`), so the click is never a dead end —
- * and "Open in app" stands alone until then (founder, 2026-10-27).
- *
- * The third rule: **a phone is a different receiver.** There `synap://` opens
- * the mobile app (Relay), which opens fewer things than the desktop app and
- * mis-routes the rest. Every desktop exit says what a phone does with it
- * (`phone`), from ONE table (`RELAY_OPENABLE_KINDS`), and `placeExit` turns
- * that into what the device shows: the link with the mobile install hatch, or
- * an "open this on your computer" notice — either one with the console page
- * that covers it, when the viewer may open that page.
+ * read its receiver.** Before it, exits were hand-written at each call site,
+ * and the audit of 2026-09-05 found every one of them broken (relative hrefs
+ * to routes pod admin does not serve, links to the retired fluid web app).
  */
 
 import {
@@ -42,9 +20,7 @@ import {
   type ConsoleAudience,
   type ConsoleTarget,
 } from "@synap-core/types/console";
-import type { ObjectNavView } from "@synap-core/types/navigation";
-import { HOST_TYPES } from "../app/open/open-params";
-import { NAV_ITEMS, WORK_APP_ID } from "./console-nav";
+import { NAV_ITEMS } from "./console-nav";
 
 /**
  * Landing-site origin. A CONSTANT, deliberately.
@@ -63,30 +39,9 @@ import { NAV_ITEMS, WORK_APP_ID } from "./console-nav";
  *
  * `www.` is deliberate, not cosmetic: the apex 307-redirects to it (verified
  * live 2026-09-06), so emitting the apex made every account, docs and download
- * link pay an extra round trip — on exactly the links a stranded user follows
- * because a `synap://` did nothing.
+ * link pay an extra round trip.
  */
 const WEB_BASE = "https://www.synap.live";
-
-/**
- * Browser Settings sections pod-admin hands off to. This is a SUBSET of the
- * `SettingsSection` union in `browser/electron/renderer/src/stores/appStore.ts`
- * — only the sections that are the real home of something pod-admin merely
- * summarises. Adding one here requires that the section id still exists there.
- */
-export const BROWSER_SETTINGS_SECTIONS = [
-  "vault",
-  "connectors",
-  "integrations",
-  "ai-governance",
-  "subscription",
-  "pod",
-  "extensions",
-  "capabilities",
-  "developer",
-] as const;
-
-export type BrowserSettingsSection = (typeof BROWSER_SETTINGS_SECTIONS)[number];
 
 /**
  * Landing account pages. Verified present in `synap-landing/app/account/`.
@@ -103,51 +58,16 @@ export const ACCOUNT_PAGES = [
 
 export type AccountPage = (typeof ACCOUNT_PAGES)[number];
 
-/**
- * Object kinds pod-admin renders itself, on the web, signed-in — DERIVED from
- * the `/open` page's own `HOST_TYPES`, which is contract-locked against the
- * backend's `TYPED_OPEN_KINDS`. Hand-copying it here would have made this the
- * one link in that chain nothing checks: the route would keep serving a kind
- * this door had stopped naming, silently. (`proposal` is not in the set — it
- * has its own `/proposal/[id]` route and is handled ahead of the lookup.)
- */
-const WEB_HOSTED_OBJECTS: ReadonlySet<string> = new Set(HOST_TYPES);
-
 export type ExitTarget =
   /**
-   * An object addressed by kind + id. Web-hosted when pod-admin can render it.
-   * `view` asks for a READING of it that only the apps draw (`room` = a
-   * session's Intake Room), so an object with a view always hands off.
-   * `params` are address parameters both the web page and the apps read (a
-   * run's `flowType`).
+   * An object addressed by kind + id: its page here (`/open/<kind>/<id>`, a
+   * proposal's `/proposal/<id>`). `params` are address parameters the page
+   * reads (a run's `flowType`).
    */
   | {
       kind: "object";
       objectKind: string;
       id: string;
-      view?: ObjectNavView;
-      params?: Record<string, string>;
-    }
-  /** A section of the desktop app's Settings. */
-  | { kind: "settings"; section: BrowserSettingsSection }
-  /**
-   * A desktop app by manifest id (e.g. `marketplace`, `data`, `governance`).
-   * `query` becomes the app's props: the desktop's deep-link resolver turns
-   * each param into a prop (`tab`, `kindSlugs`), so a row can open the app
-   * already on the thing it names.
-   */
-  | { kind: "app"; appId: string; query?: Record<string, string> }
-  /**
-   * The same object, but explicitly IN THE DESKTOP APP even when pod-admin can
-   * render it on the web. Needed by `/proposal/[id]`, which IS the web
-   * renderer and still wants an "open this in the app" sub-action — asking for
-   * `kind: "object"` there would just return the page you are already on.
-   */
-  | {
-      kind: "objectInApp";
-      objectKind: string;
-      id: string;
-      /** Address parameters the app needs to find it (a run's `flowType`). */
       params?: Record<string, string>;
     }
   /** A page in the landing site's account area. */
@@ -156,118 +76,49 @@ export type ExitTarget =
   | { kind: "guide"; slug: string };
 
 export interface Exit {
-  /** Where the primary affordance points. */
+  /** Where the link points: a pod admin route, or an https URL. */
   href: string;
-  /**
-   * True when `href` uses the `synap://` scheme, which silently does nothing
-   * if the desktop app is not installed. The UI MUST offer `fallback` when a
-   * click on such an exit did not open the app (`placeExit` → `ifNotOpened`).
-   */
-  isDesktopLink: boolean;
-  /** Always present when `isDesktopLink` — never leave a click with no way out. */
-  fallback?: { href: string; label: string };
-  /**
-   * What a PHONE does with this `synap://` link, where the scheme opens the
-   * mobile app (Relay) instead of the desktop one. Present iff `isDesktopLink`;
-   * `placeExit` reads it, nothing else should.
-   */
-  phone?: PhoneExit;
 }
 
-/** A pod-admin page that covers, on the web, what a desktop exit opens. */
+/** A pod admin page that covers an object or a setting. */
 export interface WebAlternative {
   href: string;
   label: string;
 }
 
 /**
- * The console page that covers an exit, before the viewer is known. It is a
- * console TARGET, so `placeExit` asks the one audience rule
- * (`consoleTargetVisibleTo`) whether this viewer may open it: a member is
- * never handed an admin page that would answer /forbidden.
+ * A console page, before the viewer is known. It is a console TARGET, so the
+ * one audience rule (`consoleTargetVisibleTo`) says whether this viewer may
+ * open it: a member is never handed an admin page that would answer
+ * /forbidden.
  */
-export interface ConsoleCover {
+interface ConsoleCover {
   target: ConsoleTarget;
   label: string;
 }
 
 /**
- * Relay has a screen for it (`relay`: the same link works, its install hatch
- * differs) or not (`nowhere`). `web` is the console page that covers it too,
- * if any: offered beside the Relay link, or instead of the link that a phone
- * cannot follow.
- */
-export type PhoneExit = { opens: "relay" | "nowhere"; web?: ConsoleCover };
-
-/**
- * The one place the "you need the app" escape hatch is spelled. Not exported:
- * it rides on every desktop `Exit`, and `placeExit` hands it on as
- * `ifNotOpened`, offered only where a click on that very link did not open
- * the app — so the hatch can never drift from where the link points, or from
- * the device.
- */
-const DESKTOP_FALLBACK = {
-  href: `${WEB_BASE}/download/browser`,
-  label: "Get the desktop app",
-} as const;
-
-/** Said before the download, where a click on a desktop link opened nothing. */
-export const DESKTOP_NOT_OPENED_NOTE = "Synap didn't open.";
-
-/**
- * The phone's install hatch, for a link Relay can open. Same landing origin;
- * `/download/relay` is the page Relay itself sends people to
- * (`relay-app/src/lib/pair-hint.ts` `RELAY_DOWNLOAD_URL`).
+ * The phone's install page for Relay. Same landing origin; `/download/relay`
+ * is the page Relay itself sends people to (`relay-app/src/lib/pair-hint.ts`
+ * `RELAY_DOWNLOAD_URL`).
  */
 export const MOBILE_FALLBACK = {
   href: `${WEB_BASE}/download/relay`,
   label: "Get the Synap mobile app",
 } as const;
 
-/**
- * Object kinds Relay can open from `synap://open/<kind>/<id>` — THE table.
- *
- * On a phone the `synap://` scheme belongs to Relay, not the desktop app, and
- * Relay resolves it through its own route table
- * (`relay-app/src/lib/object-nav.ts` `KIND_ROUTE`; its `NO_SCREEN` lists what
- * it knowingly cannot open — `channel`, `view`, `capability`, `skill`). Every
- * kind here has a `KIND_ROUTE` row keyed by the SAME id this door puts in the
- * link (a session's `?view=room` included; an agent by its agent USER id, the
- * id `/open/agent/:id` resolves). Relay also has a `workspace` screen, but it
- * hides system and agent spaces, which the console lists — so a space is not
- * here, and a phone is pointed at its console page instead. A kind missing
- * here is told "open on your computer" on a phone rather than handed a link
- * that lands on Relay's "not found". The `open/app/<appId>` grammar (desktop
- * apps, Settings sections) is not an object kind: Relay reads it as a desktop
- * place and, for one it has no screen for, says "on your computer" with the
- * console page that covers it. The console says the same here, one tap
- * sooner, from the same table (`desktopPlaceWebAlternative`).
- */
-const RELAY_OPENABLE_KINDS: ReadonlySet<string> = new Set([
-  "session",
-  "automation",
-  "playbook",
-  "owed",
-  "proposal",
-  "entity",
-  "document",
-  "project",
-  "agent",
-]);
-
-/** Console pages a desktop place can point at that are not in the nav. */
+/** Console pages a settings link can point at that are not in the nav. */
 const SELF_SERVICE_PAGE_LABEL: Readonly<Record<string, string>> = {
   "/my-vault": "My vault",
 };
 
 /**
- * The console page that does a desktop place's job (`<appId>` or
- * `settings/<section>`), from the table every host reads
- * (`DESKTOP_PLACE_CONSOLE_PAGE`), so a phone, which cannot reach the desktop
- * place, is pointed there instead of at nothing.
+ * The console page that does the job of a settings section an old link names
+ * (`/open/settings/<section>`), from the table every host reads
+ * (`DESKTOP_PLACE_CONSOLE_PAGE`).
  */
-function desktopPlaceCover(desktopPath: string): ConsoleCover | undefined {
-  const target = desktopPlaceConsoleTarget(desktopPath);
+function settingsCover(section: string): ConsoleCover | undefined {
+  const target = desktopPlaceConsoleTarget(`settings/${section}`);
   const href = target ? consolePath(target) : null;
   if (!target || !href) return undefined;
   const label =
@@ -279,10 +130,8 @@ function desktopPlaceCover(desktopPath: string): ConsoleCover | undefined {
 /** An object's own ADMIN page in the console, when it has one. */
 function objectCover(objectKind: string, id: string): ConsoleCover | undefined {
   switch (objectKind) {
-    // `synap://open/settings/<section>` names a Settings section; the console
-    // page that does its job, when one does (the same table as `settings`).
     case "settings":
-      return desktopPlaceCover(`settings/${id}`);
+      return settingsCover(id);
     case "workspace":
       return { target: { page: "space", id }, label: "See this space here" };
     case "agent":
@@ -296,116 +145,45 @@ function objectCover(objectKind: string, id: string): ConsoleCover | undefined {
 }
 
 /**
- * A cover as THIS viewer can follow it — nothing when the page would refuse
- * them (`consoleTargetVisibleTo`, the rule every client link obeys).
- */
-function webAlternativeFor(
-  cover: ConsoleCover | undefined,
-  role: ConsoleAudience
-): WebAlternative | undefined {
-  if (!cover || !consoleTargetVisibleTo(cover.target, role)) return undefined;
-  const href = consolePath(cover.target);
-  return href ? { href, label: cover.label } : undefined;
-}
-
-/**
- * An object's console page for this viewer, when it has one. A phone is
- * pointed there (`placeExit`), and `/open`'s bounce card offers it.
+ * An object's console page for this viewer, when it has one and the viewer
+ * may open it (`consoleTargetVisibleTo`, the rule every client link obeys).
+ * `/open`'s card for a kind it does not draw offers it.
  */
 export function objectWebAlternative(
   objectKind: string,
   id: string,
   role: ConsoleAudience
 ): WebAlternative | undefined {
-  return webAlternativeFor(objectCover(objectKind, id), role);
-}
-
-function phoneExit(
-  opens: PhoneExit["opens"],
-  web: ConsoleCover | undefined
-): PhoneExit {
-  return web ? { opens, web } : { opens };
-}
-
-function desktop(href: string, phone: PhoneExit): Exit {
-  return { href, isDesktopLink: true, fallback: DESKTOP_FALLBACK, phone };
-}
-
-/** `synap://open/<kind>/<id>[?view=|?flowType=]` — the object grammar both apps read. */
-function objectLink(
-  objectKind: string,
-  id: string,
-  query?: Record<string, string>
-) {
-  const href = `synap://open/${encodeURIComponent(objectKind)}/${encodeURIComponent(id)}`;
-  const search = query ? new URLSearchParams(query).toString() : "";
-  return desktop(
-    search ? `${href}?${search}` : href,
-    phoneExit(
-      RELAY_OPENABLE_KINDS.has(objectKind) ? "relay" : "nowhere",
-      objectCover(objectKind, id)
-    )
-  );
+  const cover = objectCover(objectKind, id);
+  if (!cover || !consoleTargetVisibleTo(cover.target, role)) return undefined;
+  const href = consolePath(cover.target);
+  return href ? { href, label: cover.label } : undefined;
 }
 
 function web(href: string): Exit {
-  return { href, isDesktopLink: false };
+  return { href };
 }
 
 /**
- * Resolve an exit. Priority, highest first:
- *   1. a route pod-admin serves itself (always works, no install, no re-login)
- *   2. a verified `synap://` deep link + the download fallback
- *   3. an https URL on the landing site
+ * Resolve an exit: a route pod admin serves itself, or an https URL on the
+ * landing site.
  */
 export function openIn(target: ExitTarget): Exit {
   switch (target.kind) {
     case "object": {
-      // Proposals are web-first: pod-admin hosts the review surface, and the
-      // backend's /open dispatcher 302s proposal links straight to it.
+      // Proposals have their own review route; the backend's /open
+      // dispatcher 302s proposal links straight to it.
       if (target.objectKind === "proposal") {
         return web(`/proposal/${encodeURIComponent(target.id)}`);
       }
-      // A view is a reading only the apps draw (the Intake Room): the web
-      // page would show the plain object and silently drop what was asked.
-      if (WEB_HOSTED_OBJECTS.has(target.objectKind) && !target.view) {
-        const path = `/open/${encodeURIComponent(target.objectKind)}/${encodeURIComponent(target.id)}`;
-        const search = target.params
-          ? new URLSearchParams(target.params).toString()
-          : "";
-        return web(search ? `${path}?${search}` : path);
-      }
-      // Everything else — a workspace — has no web
-      // renderer. Be honest about it. (The operational kinds, documents and
-      // channels are hosted; a caller that means "in the desktop app" asks
-      // for `objectInApp`.)
-      return objectLink(target.objectKind, target.id, {
-        ...target.params,
-        ...(target.view ? { view: target.view } : {}),
-      });
-    }
-
-    case "objectInApp":
-      return objectLink(target.objectKind, target.id, target.params);
-
-    case "settings":
-      // Receiver verified: `useDeepLinkHandler.ts` routes `open/app/<id>/<seg>`
-      // to the app with `props.route = [<seg>]`, and `SettingsApp` reads
-      // `route[0]` to call `navigateToSettings()`.
-      return desktop(
-        `synap://open/app/settings/${target.section}`,
-        phoneExit("nowhere", desktopPlaceCover(`settings/${target.section}`))
-      );
-
-    case "app": {
-      const search = target.query
-        ? new URLSearchParams(target.query).toString()
+      // Every other kind: `/open/<kind>/<id>`. The page draws the kinds it
+      // hosts (`HOST_TYPES`, app/open/open-params.ts) and says so plainly for
+      // one it does not.
+      const path = `/open/${encodeURIComponent(target.objectKind)}/${encodeURIComponent(target.id)}`;
+      const search = target.params
+        ? new URLSearchParams(target.params).toString()
         : "";
-      const href = `synap://open/app/${encodeURIComponent(target.appId)}`;
-      return desktop(
-        search ? `${href}?${search}` : href,
-        phoneExit("nowhere", desktopPlaceCover(target.appId))
-      );
+      return web(search ? `${path}?${search}` : path);
     }
 
     case "account":
@@ -415,29 +193,6 @@ export function openIn(target: ExitTarget): Exit {
       return web(`${WEB_BASE}/guides/${encodeURIComponent(target.slug)}`);
   }
 }
-
-/**
- * Work in the desktop app — the ONE spelling of the exits Jobs and Runs left
- * behind (`WORK_MOVED_TO_APP`, lib/console-nav.ts). A reading is an address
- * param the desktop reads (`synap://open/app/sessions?view=…` → the app's
- * props → `readWorkView` / `readWorkActivityFilter` in browser
- * `navigation/workDestination.ts`): `failed` lands on Work › Activity's
- * Failed preset (headed by the failing flows), `moving` on Moving now.
- * Not in `console-nav.ts`, which must stay import-free for `next.config.ts`.
- */
-export const WORK_EXIT = {
-  all: openIn({ kind: "app", appId: WORK_APP_ID }),
-  failed: openIn({
-    kind: "app",
-    appId: WORK_APP_ID,
-    query: { view: "activity", filter: "failed" },
-  }),
-  moving: openIn({
-    kind: "app",
-    appId: WORK_APP_ID,
-    query: { view: "moving" },
-  }),
-} as const satisfies Record<string, Exit>;
 
 /**
  * A marketplace publisher's own page — where a showcase-only listing installs
@@ -460,19 +215,20 @@ export function publisherExit(url: string | null | undefined): Exit | null {
 }
 
 /**
- * "Open in Synap" for a person who has just joined this pod (the invite's done
- * screen): `synap://pair?v=1&pod=<pod origin>[&email=]`, the grammar of
- * `buildPairLink` (`synap-app/packages/headless/src/deep-link-constants`,
- * mirrored and pinned in `__tripwires__/cross-repo-parity.test.ts`). Both apps
- * read it: the desktop app offers that pod's own sign-in with the email filled
- * in, Relay the same on a phone. It carries hints only, never a secret: a
- * forged link can at worst pre-fill an email field.
+ * The phone's pairing link for a person who has just joined this pod (the
+ * invite's Done screen): `synap://pair?v=1&pod=<pod origin>[&email=]`, the
+ * grammar of `buildPairLink`
+ * (`synap-app/packages/headless/src/deep-link-constants`, mirrored and pinned
+ * in `__tripwires__/cross-repo-parity.test.ts`). On a phone Relay reads it and
+ * offers that pod's own sign-in with the email filled in. It carries hints
+ * only, never a secret: a forged link can at worst pre-fill an email field.
+ * Offered on a phone only (`joinedDoors`).
  *
  * `null` (no link at all) for a pod no app can reach from a link, as
  * `buildPairLink` refuses it: not http(s), loopback, or plain http on a public
  * host.
  */
-export function pairExit(podUrl: string, email?: string): Exit | null {
+export function pairLink(podUrl: string, email?: string): string | null {
   let url: URL;
   try {
     url = new URL(podUrl);
@@ -496,31 +252,24 @@ export function pairExit(podUrl: string, email?: string): Exit | null {
   if (url.protocol === "http:") return null;
   const params = new URLSearchParams({ v: "1", pod: url.origin });
   if (email) params.set("email", email);
-  return desktop(
-    `synap://pair?${params.toString()}`,
-    phoneExit("relay", undefined)
-  );
+  return `synap://pair?${params.toString()}`;
 }
 
 /**
  * Where a person who has just joined this pod goes next (the invite's Done
- * screen), most useful first. The work is done in the Synap app, on a
- * computer and on a phone (decision 94cd8636); the console runs the pod.
+ * screen), most useful first.
  *
- *   1. `synap` — the Synap app on THIS device (`pairExit`: it opens this
- *      pod's sign-in with the email filled in; the desktop app on a computer,
- *      the mobile app on a phone, each with its install hatch through
- *      `placeExit`). Absent when the pod has no public https address.
+ *   1. `relay` — ON A PHONE only: the mobile app (`pairLink`: it opens this
+ *      pod's sign-in with the email filled in), with its install page beside
+ *      it. Absent when the pod has no public https address.
  *   2. `app` — each app the company uses on this pod (a pod app with live
  *      connections, `apps.adminPodApps`), at its own https origin. Only what
  *      the caller could read: a member cannot list the pod's apps.
- *   3. `phone` — off a phone, the mobile app's install page: the phone is the
- *      second place the work is done. On a phone, `synap` already is it,
- *      unless there is no `synap` door: then this is the install page.
+ *   3. `phone` — the mobile app's install page, when no `relay` door stands.
  *   4. `console` — this pod's console home (signed in) or its sign-in.
  */
 export type JoinedDoor =
-  | { kind: "synap"; exit: Exit }
+  | { kind: "relay"; href: string }
   | { kind: "app"; href: string; name: string }
   | { kind: "phone"; exit: Exit }
   | { kind: "console"; href: string; signIn: boolean };
@@ -547,8 +296,8 @@ export function joinedDoors({
   apps?: readonly JoinedPodApp[];
 }): JoinedDoor[] {
   const doors: JoinedDoor[] = [];
-  const pair = pairExit(podUrl, email);
-  if (pair) doors.push({ kind: "synap", exit: pair });
+  const pair = onPhone ? pairLink(podUrl, email) : null;
+  if (pair) doors.push({ kind: "relay", href: pair });
   const seen = new Set<string>();
   for (const app of apps) {
     if (app.live <= 0) continue;
@@ -565,7 +314,7 @@ export function joinedDoors({
     seen.add(exit.href);
     doors.push({ kind: "app", href: exit.href, name: app.name || app.domain });
   }
-  if (!onPhone || !pair) {
+  if (!pair) {
     doors.push({ kind: "phone", exit: web(MOBILE_FALLBACK.href) });
   }
   doors.push({
@@ -574,77 +323,4 @@ export function joinedDoors({
     signIn: !signedIn,
   });
   return doors;
-}
-
-/**
- * An exit as THIS device can follow it.
- *
- * `href: null` means there is nothing to click here: the reader is on a phone,
- * where `synap://` opens Relay, and Relay has no screen for the target. Then
- * `unavailable` carries the notice and, when the console covers the
- * same ground, the page that does.
- */
-export interface PlacedExit {
-  href: string | null;
-  isDesktopLink: boolean;
-  /**
-   * The mobile app's install hatch, shown beside a `synap://` link on a phone.
-   * The desktop's hatch is never here: it waits in `ifNotOpened`.
-   */
-  fallback?: { href: string; label: string };
-  /**
-   * Off a phone, with a `synap://` href: the desktop download, offered only
-   * once a click on the link did not open the app (`useAppOpenAttempt`) —
-   * never beside the link at rest.
-   */
-  ifNotOpened?: { href: string; label: string };
-  /**
-   * On a phone, beside a link the mobile app opens: the console page that
-   * covers the same object, as a second way in.
-   */
-  web?: WebAlternative;
-  unavailable?: { note: string; web?: WebAlternative };
-}
-
-/** Said where a phone cannot follow an exit. Plain, and true. */
-export const PHONE_UNAVAILABLE_NOTE = "Open this on your computer.";
-
-/**
- * Resolve an exit for the device and the viewer's console `role`. Web exits
- * come back exactly as `openIn` built them, on every device. Desktop (and the
- * server render) get the `synap://` link alone, its download held back as
- * `ifNotOpened`; a phone keeps a Relay-openable `synap://` link with the
- * MOBILE install hatch, and turns everything else into an `unavailable` note —
- * never a link that lands on Relay's "not found". Either way the console page
- * that covers it comes along only when `role` may open it.
- */
-export function placeExit(
-  exit: Exit,
-  onPhone: boolean,
-  role: ConsoleAudience
-): PlacedExit {
-  if (!exit.isDesktopLink) return exit;
-  if (!onPhone || !exit.phone) {
-    return {
-      href: exit.href,
-      isDesktopLink: true,
-      ...(exit.fallback ? { ifNotOpened: exit.fallback } : {}),
-    };
-  }
-  const web = webAlternativeFor(exit.phone.web, role);
-  if (exit.phone.opens === "relay") {
-    return {
-      href: exit.href,
-      isDesktopLink: true,
-      fallback: MOBILE_FALLBACK,
-      ...(web ? { web } : {}),
-    };
-  }
-  return {
-    href: null,
-    isDesktopLink: true,
-    unavailable: web
-      ? { note: PHONE_UNAVAILABLE_NOTE, web }
-      : { note: PHONE_UNAVAILABLE_NOTE },
-  };
 }

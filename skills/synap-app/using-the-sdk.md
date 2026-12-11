@@ -9,17 +9,20 @@ const synap = createSynapClient({
   podUrl: "https://pod.example.com", // NO trailing slash, NO /trpc suffix
   sessionToken: process.env.SYNAP_SESSION_TOKEN, // see auth below
   workspaceId: process.env.SYNAP_WORKSPACE_ID ?? "",
-  onAuthError: () => {/* 401: sign in again */},
+  onAuthError: () => {
+    /* 401: sign in again */
+  },
 });
 
 // It's a typed tRPC client — full autocomplete over every router.
 const me = await synap.users.me.query();
-const entities = await synap.entities.list.query({ /* filter */ });
-const result = await synap.entities.create.mutate({ /* ... */ });
+const entities = await synap.entities.list.query({/* filter */});
+const result = await synap.entities.create.mutate({/* ... */});
 // result.status may be "proposed" — that is success. See governance.md.
 ```
 
 ### Auth modes (pick ONE)
+
 - **`sessionToken`** — an Ory Kratos session token from a Kratos API (native)
   login flow, sent as `X-Session-Token`. The normal choice for servers, scripts,
   CLIs and mobile.
@@ -75,10 +78,10 @@ dependency — the package does not bundle its own.
 import { createRealtimeClient } from "@synap-core/sdk-realtime";
 
 const rt = createRealtimeClient({
-  url: podUrl,            // pod base URL; the client adds the /presence namespace
+  url: podUrl, // pod base URL; the client adds the /presence namespace
   workspaceId,
-  sessionToken,           // a Kratos session token…
-  userId,                 // …and the identity id it belongs to (both required)
+  sessionToken, // a Kratos session token…
+  userId, // …and the identity id it belongs to (both required)
   // or, as a service account: apiKey (scope realtime:observe), no userId
   onInvalidate: (event) => {
     // entity/relation changed — refetch, e.g.
@@ -86,7 +89,7 @@ const rt = createRealtimeClient({
   },
 });
 
-rt.connect();   // nothing connects until you call this
+rt.connect(); // nothing connects until you call this
 // … later
 rt.disconnect();
 ```
@@ -112,12 +115,14 @@ first release after 0.1.0. Until then, authenticate realtime with
 `sessionToken` + `userId`.
 
 ## Two transports, on purpose
+
 - `@synap-core/sdk` (tRPC) — for apps signed in as a user. Typed, React hooks.
 - `@synap-core/hub-rest-client` (REST against `/api/hub/*`, zero-dep) — for
   agents/CLIs/scripts holding an API key. `new HubRestClient({ podUrl, apiKey,
-  workspaceId })`. Carries agent verbs the tRPC surface has no first-class path
+workspaceId })`. Carries agent verbs the tRPC surface has no first-class path
   for (`ask`, `orient`, `discover`).
 
 ## Keep types fresh
+
 The SDK is typed by `@synap-core/api-types`, generated from the pod's live router.
 If the pod adds a procedure and you don't see it, bump `@synap-core/api-types`.

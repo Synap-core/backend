@@ -7,8 +7,8 @@
  * shown only when every category of its disk was measured. A failed read is
  * the failure with Retry; a host that reports no disk says so.
  */
-import { useT } from "../../../../lib/i18n/locale-provider";
-import { humanizeBytes } from "../../../../lib/format";
+import { formatBytes } from "@synap-core/types/value-format";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import {
   ResourceRowError,
   ResourceRowSkeleton,
@@ -55,7 +55,12 @@ const SHADES = [
 
 export function DiskUseSection({ state }: { state: DiskUseState }) {
   const t = useT(STORAGE_CATALOGS);
-  const size = (n: number | null) => (n === null ? null : humanizeBytes(n));
+  const locale = useConsoleLocale();
+  // ONE byte formatter for the page, the forecast cell's too (finding
+  // 4f60c3a3: one disk read "69 of 139 GB" here and "68.8 of 132 GB" in the
+  // forecast): `@synap-core/types/value-format`'s formatBytes.
+  const bytes = (n: number) => formatBytes(n, { locale });
+  const size = (n: number | null) => (n === null ? null : bytes(n));
   const diskName = (label: string) =>
     label === "data"
       ? t("use.disk.data")
@@ -107,7 +112,13 @@ export function DiskUseSection({ state }: { state: DiskUseState }) {
               sub: d.otherBytes === null ? t("use.otherUnknown") : null,
             },
           ];
-          const total = d.totalBytes ?? 0;
+          // ONE total: used + free, the basis of df's Use% and of the
+          // forecast's limit (df's own total also counts root-reserved
+          // blocks, which no one can fill).
+          const total =
+            d.usedBytes !== null && d.availBytes !== null
+              ? d.usedBytes + d.availBytes
+              : 0;
           return (
             <section
               key={d.label}
@@ -119,17 +130,15 @@ export function DiskUseSection({ state }: { state: DiskUseState }) {
                 <p className="text-small font-medium text-foreground">
                   {diskName(d.label)}
                 </p>
-                {d.usedBytes !== null &&
-                  d.totalBytes !== null &&
-                  d.availBytes !== null && (
-                    <p className="text-[12px] text-foreground/65">
-                      {t("use.disk.line", {
-                        used: humanizeBytes(d.usedBytes),
-                        total: humanizeBytes(d.totalBytes),
-                        free: humanizeBytes(d.availBytes),
-                      })}
-                    </p>
-                  )}
+                {d.usedBytes !== null && d.availBytes !== null && (
+                  <p className="text-[12px] text-foreground/65">
+                    {t("use.disk.line", {
+                      used: bytes(d.usedBytes),
+                      total: bytes(total),
+                      free: bytes(d.availBytes),
+                    })}
+                  </p>
+                )}
               </div>
               {total > 0 && (
                 <div
@@ -169,9 +178,7 @@ export function DiskUseSection({ state }: { state: DiskUseState }) {
                       )}
                     </span>
                     <span className="text-small tabular-nums text-foreground/85">
-                      {r.bytes === null
-                        ? t("use.notMeasured")
-                        : humanizeBytes(r.bytes)}
+                      {r.bytes === null ? t("use.notMeasured") : bytes(r.bytes)}
                     </span>
                   </li>
                 ))}

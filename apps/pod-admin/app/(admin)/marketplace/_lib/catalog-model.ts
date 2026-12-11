@@ -11,12 +11,13 @@
  */
 
 import {
-  OBJECT_KINDS,
-  OBJECT_KIND_ALIASES,
   TOOL_KIND_LABELS,
   resolveObjectNoun,
+  resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
+import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { formatRelative } from "../../../../lib/format";
+import type { en as installCopy } from "./install-copy";
 import type { CatalogSource, InstallOutcome } from "./types";
 
 /** The chip/badge word for a catalog kind, from its registry kind. */
@@ -24,14 +25,21 @@ export function catalogKindLabel(objectKind: string): string {
   return TOOL_KIND_LABELS[objectKind] ?? resolveObjectNoun(objectKind);
 }
 
-/** "1 rule" / "3 rules" — both words from the registry, never `+ "s"`. */
-export function countNoun(kind: string, count: number): string {
-  const canonical = OBJECT_KIND_ALIASES[kind] ?? kind;
-  const entry = OBJECT_KINDS[canonical];
+/**
+ * "1 rule" / "3 rules" — both words from the vocabulary door (never `+ "s"`),
+ * in `locale` when given (the console's), else the ambient catalog locale.
+ */
+export function countNoun(
+  kind: string,
+  count: number,
+  locale?: Locale
+): string {
   const word =
     count === 1
-      ? (entry?.label ?? resolveObjectNoun(kind))
-      : (entry?.labelPlural ?? resolveObjectNoun(kind));
+      ? resolveObjectNoun(kind, locale)
+      : locale
+        ? resolveObjectNounPlural(kind, locale)
+        : resolveObjectNounPlural(kind);
   return `${count} ${word.toLowerCase()}`;
 }
 
@@ -76,25 +84,24 @@ export function catalogFreshness(
 }
 
 /**
- * Why Install is still disabled on a checked plan, in one line — or null when
- * it can be pressed. The first unmet condition wins, in the order the page
- * reads top to bottom.
+ * Why "Add it to my pod" is still disabled on a checked plan, in one line, or
+ * null when it can be pressed. The first unmet condition wins, in the order
+ * the Review step reads top to bottom. Worded in the install's catalog.
  */
-export function installBlockedHint(state: {
-  ok: boolean;
-  /** Labels of the required fields still empty. */
-  missing: string[];
-  unconfirmed: boolean;
-}): string | null {
-  if (!state.ok) {
-    return "It can't install until the problems listed above are fixed.";
+export function installBlockedHint(
+  t: TFunction<typeof installCopy>,
+  state: {
+    ok: boolean;
+    /** Labels of the required fields still empty. */
+    missing: string[];
+    unconfirmed: boolean;
   }
+): string | null {
+  if (!state.ok) return t("review.blocked");
   if (state.missing.length > 0) {
-    return `Fill in ${state.missing.join(", ")} first.`;
+    return t("review.fill", { fields: state.missing.join(", ") });
   }
-  if (state.unconfirmed) {
-    return "Tick each box above to confirm, then install.";
-  }
+  if (state.unconfirmed) return t("review.tick");
   return null;
 }
 

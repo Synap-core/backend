@@ -6,8 +6,8 @@
  *
  * Rows are `playbooks.processes()`, the pod's ONE process list
  * (`@synap-core/types/processes` `ProcessSummary`: health, run counts, needs),
- * archived ones left out. A row opens `/processes/[id]`; authoring stays in
- * the desktop app. Automations, folded into this nav item, are always one
+ * archived ones left out. A row opens `/processes/[id]`; authoring is not on
+ * this page. Automations, folded into this nav item, are always one
  * door away ("All automations" in the header); the ACTIVE ones that belong
  * to no process (the read's `automationsOutsideProcess`, membership decided
  * once on the pod) are counted under the list, a door to
@@ -30,8 +30,6 @@ import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { navHref, navLabel, objectHrefFor } from "../../../lib/console-nav";
 import { useConsoleRole } from "../components/side-nav-role";
 import { trpc } from "../../../lib/trpc";
-import { openIn } from "../../../lib/open-in";
-import { ExitLink } from "../../../lib/exit-link";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { PageFallback, PageShell } from "../components/page-header";
 import {
@@ -152,21 +150,15 @@ function ProcessesInner() {
         title={navLabel("processes")}
         description={t("list.description")}
         actions={
-          <>
-            <Button
-              as={Link}
-              href={navHref("automations")}
-              size="sm"
-              variant="flat"
-              radius="md"
-            >
-              {t("list.allAutomations")}
-            </Button>
-            <ExitLink
-              exit={openIn({ kind: "app", appId: "playbooks" })}
-              label={t("list.create")}
-            />
-          </>
+          <Button
+            as={Link}
+            href={navHref("automations")}
+            size="sm"
+            variant="flat"
+            radius="md"
+          >
+            {t("list.allAutomations")}
+          </Button>
         }
       />
 

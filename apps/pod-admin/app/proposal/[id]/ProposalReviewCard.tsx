@@ -78,7 +78,6 @@ import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
-import { StartWorkExit } from "./StartWorkExit";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
 import { decidedLineOf } from "./document-layer-model";
 import {
@@ -273,8 +272,8 @@ export function useProposalReview(proposalId: string) {
   );
 
   /* Provenance targets, resolved through the ONE exit door. A session, an
-     automation, a playbook, an agent or a conversation opens on its web
-     page; a skill lives in the desktop app. */
+     automation, a playbook, an agent, a conversation or a skill opens on its
+     page here. */
   const sourceExits = (source.data?.targets ?? []).map((target) => ({
     target,
     exit: openIn({ kind: "object", objectKind: target.kind, id: target.id }),
@@ -1602,9 +1601,6 @@ export function ProposalReviewBody({
     </section>
   );
 
-  /* What work can start once it applied: drawn once, wherever the body is. */
-  const startWork = <StartWorkExit proposalId={p.id} status={p.status} />;
-
   /* What it needs from you (B5): the hand-over, before the verbs that wait
      on it. A failed approval hands over in its own card. */
   const setupHandOver = status === "pending" && setupBlock !== null && (
@@ -1918,7 +1914,6 @@ export function ProposalReviewBody({
             onUndone={onDecided}
           />
         )}
-        {startWork}
 
         {/* The change first; once it landed, the object it landed on, live,
             with the change folded under it. */}

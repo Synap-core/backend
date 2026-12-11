@@ -370,8 +370,9 @@ app.get("/pull", async (c) => {
     drizzleSql`${events.type} LIKE '%.completed'`,
   ];
 
-  // Apply workspace filtering if the peer has workspaceIds configured.
-  // Use parameterized inArray/isNull — no raw SQL interpolation.
+  // A scoped peer: the SQL keeps only events that claim one of its spaces or
+  // none (a pre-filter: an event claiming another space can never pass); the
+  // ONE screen below then decides, as on receive. Parameterized inArray/isNull.
   if (auth.workspaceIds && auth.workspaceIds.length > 0) {
     const workspaceIdExpr = drizzleSql<string>`(${events.data}->>'workspaceId')`;
     conditions.push(
@@ -389,6 +390,15 @@ app.get("/pull", async (c) => {
   const hasMore = batch.length > limit;
   const resultBatch = hasMore ? batch.slice(0, limit) : batch;
 
+  // The same screen as /receive (sync-row-spaces.ts): a scoped peer never gets
+  // a space-less (pod-wide, personal) row or a row of a space it was not
+  // granted. The cursor still covers every fetched event, so a withheld one is
+  // never served later either. A whole-pod peer gets everything, no read.
+  const { admitted: served } = await screenSyncEventsForPeer(
+    resultBatch,
+    auth.workspaceIds
+  );
+
   const lastEvent = resultBatch[resultBatch.length - 1];
   const cursor = lastEvent
     ? lastEvent.timestamp instanceof Date
@@ -400,7 +410,8 @@ app.get("/pull", async (c) => {
     {
       peerId: auth.peerId,
       since: since.toISOString(),
-      returned: resultBatch.length,
+      returned: served.length,
+      withheld: resultBatch.length - served.length,
       hasMore,
     },
     "Serving pull batch"
@@ -418,7 +429,7 @@ app.get("/pull", async (c) => {
   const localState = await getSyncGenerationState();
 
   return c.json({
-    events: resultBatch.map((evt) => ({
+    events: served.map((evt) => ({
       id: evt.id,
       type: evt.type,
       subjectType: evt.subjectType,

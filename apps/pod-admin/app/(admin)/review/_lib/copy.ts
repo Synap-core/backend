@@ -17,6 +17,10 @@ export const en = {
   groupBy: "Group by",
   settings: "Review settings",
   failed: "Couldn’t load what is waiting for you.",
+  "partial.title": "Some requests couldn’t be loaded",
+  "partial.description":
+    "Part of what waits for you couldn’t be read, so this list may be missing some. What loaded is below.",
+  "partial.retry": "Retry",
   "empty.session": "Nothing from this job waits for you.",
   "empty.all": "Nothing is waiting on you.",
   "empty.filtered": "Nothing waiting here.",
@@ -54,6 +58,10 @@ export const fr: Catalog<typeof en> = {
   groupBy: "Regrouper par",
   settings: "Réglages des demandes",
   failed: "Impossible de charger ce qui vous attend.",
+  "partial.title": "Certaines demandes n’ont pas pu être chargées",
+  "partial.description":
+    "Une partie de ce qui vous attend n’a pas pu être lue : cette liste peut être incomplète. Ce qui a été chargé est ci-dessous.",
+  "partial.retry": "Réessayer",
   "empty.session": "Rien de ce travail ne vous attend.",
   "empty.all": "Rien ne vous attend.",
   "empty.filtered": "Rien n’attend ici.",

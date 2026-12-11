@@ -5,8 +5,9 @@
  * to a status only a person may give it (a design's approval, `moveTo`,
  * through the governed status door with the status it was read in); a request to
  * decide opens its review here; any other step (an answer, a failure to look
- * at) is work, so it is one door to the app. A door the place already offers
- * (the object's own page and its "Open in app") is not drawn twice.
+ * at) is one door to the page that holds it: its session's, or the object's
+ * own. A door the place already offers (the object's own page) is not drawn
+ * twice.
  *
  * Pure.
  */
@@ -36,8 +37,8 @@ export type NextStepAct =
     }
   /** The request that waits for a decision. */
   | { kind: "review"; proposalId: string }
-  /** Where the work is done: the app. */
-  | { kind: "in_app"; objectKind: string; id: string };
+  /** The page here that holds the work: a session's, or the object's own. */
+  | { kind: "open"; objectKind: string; id: string };
 
 export interface NextStep {
   pill: { kind: StatusKind; label: string };
@@ -121,9 +122,9 @@ function actOf(
     return { kind: "review", proposalId: next.proposalId };
   }
   if (next.sessionId) {
-    return { kind: "in_app", objectKind: "session", id: next.sessionId };
+    return { kind: "open", objectKind: "session", id: next.sessionId };
   }
   return where === "row"
-    ? { kind: "in_app", objectKind: object.kind, id: object.id }
+    ? { kind: "open", objectKind: object.kind, id: object.id }
     : null;
 }

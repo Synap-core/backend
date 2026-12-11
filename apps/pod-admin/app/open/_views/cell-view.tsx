@@ -33,7 +33,6 @@ import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { loadFailure, notFound } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import {
   cellEmbedRead,
   moduleCellSource,
@@ -47,7 +46,6 @@ import { SectionCard } from "../../(admin)/components/section-card";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import type { Fact } from "../../_lib/object/facts-grid";
 import Link from "next/link";
-import type { ReactNode } from "react";
 import {
   builtInCell,
   builtInReads,
@@ -115,7 +113,6 @@ export function CellView({
             title: builtIn.name || cellTitle(key, null),
             breadcrumb,
             summary: builtIn.description?.trim() || t("cell.builtIn.summary"),
-            primaryAction: <OpenInAppLink type="cell" id={key} />,
             secondaryActions: <ManageInDisplay cellKey={key} />,
           }}
           facts={[
@@ -149,19 +146,18 @@ export function CellView({
 
   const row = query.data as CellRow;
   // Opened by a row id (what an approved proposal landed): the cell's own
-  // type key is what the frame, the key line and the app door address.
+  // type key is what the frame and the key line address.
   const typeKey =
     typeof row.typeKey === "string" && row.typeKey ? row.typeKey : key;
   const title = cellTitle(typeKey, row);
-  const openInApp = <OpenInAppLink type="cell" id={typeKey} />;
   const source = moduleCellSource(query.data);
   const read = cellEmbedRead({
     isLoading: false,
     error: null,
     data: query.data,
   });
-  // A page too large to run is handed to the app, like any cell this page
-  // cannot draw.
+  // A page too large to run is named only, like any cell this page cannot
+  // draw.
   const page = read.state === "page" && !read.tooLarge ? read : null;
   const description =
     typeof row.description === "string" && row.description.trim()
@@ -186,16 +182,15 @@ export function CellView({
     },
   ];
   if (!source && !page) {
-    // Neither a module nor a page: a cell only the app draws.
+    // Neither a module nor a page: a cell pod admin cannot draw.
     return (
       <OpenObject
         header={{
           kind: "cell",
           title,
           breadcrumb,
-          summary: t("bounce.inApp"),
-          status: { kind: "unknown", label: t("bounce.noWebPage") },
-          primaryAction: openInApp,
+          summary: t("cell.notDrawn"),
+          status: { kind: "unknown", label: t("cell.notDrawn.mark") },
           secondaryActions: <ManageInDisplay cellKey={typeKey} />,
         }}
         facts={facts}
@@ -214,23 +209,12 @@ export function CellView({
         title,
         breadcrumb,
         summary: description,
-        secondaryActions: (
-          <>
-            <ManageInDisplay cellKey={typeKey} />
-            {openInApp}
-          </>
-        ),
+        secondaryActions: <ManageInDisplay cellKey={typeKey} />,
       }}
       facts={facts}
       advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
     >
-      <CellRun
-        typeKey={typeKey}
-        data={query.data}
-        title={title}
-        door={openInApp}
-        fill
-      />
+      <CellRun typeKey={typeKey} data={query.data} title={title} fill />
       <CellPlacements cellKey={typeKey} />
     </OpenObject>
   );
@@ -272,15 +256,12 @@ export function CellRun({
   typeKey,
   data,
   title,
-  door,
   fill = false,
 }: {
   typeKey: string;
   /** The cell's row, as `widgetDefinitions.get` answered it. */
   data: unknown;
   title: string;
-  /** The host's door beside a cell that does not run. */
-  door?: ReactNode;
   fill?: boolean;
 }) {
   const source = moduleCellSource(data);
@@ -291,7 +272,6 @@ export function CellRun({
         identity={{ typeKey }}
         title={title}
         fill={fill}
-        door={door}
       />
     );
   }
@@ -303,7 +283,6 @@ export function CellRun({
         workspaceId={read.workspaceId}
         title={title}
         surface={{ kind: "cell", typeKey }}
-        refusedAction={door}
       />
     );
   }

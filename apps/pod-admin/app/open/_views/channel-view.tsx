@@ -3,7 +3,7 @@
 /**
  * `/open/channel/:id` — one conversation, read-only: its latest messages
  * (`RoomMessages`, the transcript a session's room panel draws too).
- * Replying stays in the app.
+ * Replying is not offered here.
  *
  * Read doors: `chat.getChannel` and `chat.getMessages`, both through
  * the canonical channel-visibility gate (`channelVisibilityWhere` /
@@ -13,14 +13,13 @@
  * WHERE it draws is its `frame` (`ObjectFrame`): the receiver card on
  * `/open` (`OPEN_FRAME`), or the beside panel (`BESIDE_FRAME`), where a
  * session's room reads next to its session. In the panel, a conversation
- * the viewer cannot see is the frame's own failure (it says so and offers
- * the app), not the receiver's full-page card.
+ * the viewer cannot see is the frame's own failure (it says so), not the
+ * receiver's full-page card.
  */
 
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 import { OPEN_FRAME } from "../open-shell";
@@ -62,12 +61,10 @@ export function ChannelView({
     });
   }
 
-  const openInApp = <OpenInAppLink type="channel" id={id} />;
   return frame.object({
     header: {
       kind: "channel",
       title: row.title?.trim() || "Untitled conversation",
-      primaryAction: openInApp,
     },
     facts: row.updatedAt
       ? [{ label: "Updated", value: formatRelative(row.updatedAt) }]

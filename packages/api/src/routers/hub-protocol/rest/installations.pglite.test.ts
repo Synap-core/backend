@@ -76,7 +76,9 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
     ...actual,
     checkPermissionOrPropose: async (opts: Record<string, unknown>) => {
       h.gate.push(opts);
-      return opts.agentUserId
+      // The ladder proposes an agent's ask, and any ask it is told to
+      // (`forcePropose`: the pod's own, `filedByPod`, which carries no agent).
+      return opts.agentUserId || opts.forcePropose
         ? {
             granted: false,
             proposalId: randomUUID(),
@@ -808,9 +810,11 @@ describe("self-heal: the one-tap asks", () => {
     await fail(SELF_HEAL_MAX_FAILURES + 1);
     expect(await askToTryAgainIfStopped(inst, deps as never)).toBe(false);
     expect(asked).toHaveLength(1);
+    // Filed in the pod's own name, never as the computer's agent (whose
+    // action allow-list may lack installation.request, 10 Dec 2026).
     expect(asked[0]).toMatchObject({
       userId: PERSON,
-      agentUserId: OFFBOX,
+      agentUserId: null,
       capabilityKey: KEY,
       action: "install",
       computer: { id: OFFBOX, name: "Off box" },
@@ -829,7 +833,7 @@ describe("self-heal: the one-tap asks", () => {
     h.gate.length = 0;
     const ask = await requestInstallation({
       userId: PERSON,
-      agentUserId: MAC,
+      agentUserId: null,
       computer,
       capabilityKey: KEY,
       action: "install",
@@ -894,7 +898,7 @@ describe("self-heal: the one-tap asks", () => {
     expect(asked).toEqual([
       expect.objectContaining({
         userId: PERSON,
-        agentUserId: OFFBOX,
+        agentUserId: null,
         capabilityKey: "media-ffmpeg",
         action: "install",
         fromCatalog: true,
@@ -905,5 +909,72 @@ describe("self-heal: the one-tap asks", () => {
         },
       }),
     ]);
+  });
+
+  // Rules out (10 Dec 2026): a pod-filed ask refused for a reason other
+  // than settings (the computer cannot take it, its key lacks the
+  // permission, the gate denied it) only logged, the installation stuck
+  // with no word on the computer page.
+  it("a pod-filed ask refused for ANY reason says why on the installation, never only in a log", async () => {
+    const { askForPrerequisites, askToTryAgainIfStopped } = await actualAsks();
+    const error =
+      '"Installs from the pod" is on for Off box, but its key does not have the permission to install yet: press Repair on its page, or reconnect Off box.';
+    const deps = {
+      request: async () => ({
+        status: "refused",
+        code: "CANNOT_INSTALL",
+        reason: "INSTALLS_KEY_MISSING",
+        error,
+        httpStatus: 409,
+      }),
+    };
+    const detail = async (id: string) =>
+      (
+        await q<{ status_detail: string | null }>(
+          `SELECT status_detail FROM installations WHERE id = $1`,
+          [id]
+        )
+      ).rows[0]!.status_detail;
+
+    // The prerequisite ask.
+    const waiting = randomUUID();
+    await q(
+      `INSERT INTO installations (id, user_id, kind, capability_id, capability_key, machine_user_id, status, manifest)
+       VALUES ($1, $2, 'tool', $3, 'refused-dependent', $4, 'planned', '{}'::jsonb)`,
+      [waiting, PERSON, CAP, OFFBOX]
+    );
+    expect(
+      await askForPrerequisites(
+        {
+          id: waiting,
+          userId: PERSON,
+          machineUserId: OFFBOX,
+          capabilityKey: "refused-dependent",
+        } as InstallationRow,
+        ["media-ffmpeg"],
+        deps as never
+      )
+    ).toBe(0);
+    expect(await detail(waiting)).toBe(
+      `It waits for media-ffmpeg, which the pod could not ask you for: ${error}`
+    );
+
+    // The "try again" ask, by the failure that reaches the cap.
+    const stopped = randomUUID();
+    await q(
+      `INSERT INTO installations (id, user_id, kind, capability_id, capability_key, machine_user_id, status, status_detail, manifest)
+       VALUES ($1, $2, 'tool', $3, 'refused-retry', $4, 'failed', 'exit 1', '{}'::jsonb)`,
+      [stopped, PERSON, CAP, OFFBOX]
+    );
+    for (let i = 1; i <= SELF_HEAL_MAX_FAILURES; i++)
+      await q(
+        `INSERT INTO host_jobs (id, kind, installation_id, user_id, machine_user_id, spec, status, attempt, parameters, queued_at, finished_at)
+         VALUES ($1, 'install', $2, $3, $4, '{}'::jsonb, 'failed', 1, '{}'::jsonb, now() - make_interval(mins => $5), now() - make_interval(mins => $5))`,
+        [randomUUID(), stopped, PERSON, OFFBOX, 100 - i]
+      );
+    expect(await askToTryAgainIfStopped(stopped, deps as never)).toBe(false);
+    expect(await detail(stopped)).toBe(
+      `exit 1. The pod could not ask you to try again: ${error}`
+    );
   });
 });

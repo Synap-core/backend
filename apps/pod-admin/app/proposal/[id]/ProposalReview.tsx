@@ -7,8 +7,6 @@ import {
   proposalOpenPath,
   resolveProposalAction,
 } from "@synap-core/types/proposals";
-import { openIn } from "../../../lib/open-in";
-import { ExitLink } from "../../../lib/exit-link";
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import { StoryStatusMark } from "../../_lib/request/request-story-view";
 import { DECISION_BAR_PIN } from "../../_lib/request/decision-footer";
@@ -87,35 +85,19 @@ export function ProposalReview({
     }
   }, [query.error, proposalId]);
 
-  /* Resolved through the one door rather than hand-written, so this link is
-     covered by the same fallback rule as every other exit: a synap:// href
-     does nothing at all when the app isn't installed, and this page is often
-     someone's FIRST contact with Synap — arriving from an email or a CLI
-     link — so "nothing happened" is the worst possible outcome here. */
   const t = proposalPageT();
-  const appExit = openIn({
-    kind: "objectInApp",
-    objectKind: "proposal",
-    id: proposalId,
-  });
-  const openInApp = <ExitLink exit={appExit} label={t("openInDesktop")} />;
 
   /* Shared with the other inbound routes — /open, invite, agent approval and
      OAuth consent — so a reader who lands on two of them recognises the
      second. `connection-requests` and `connect` still render their own. */
-  /* `footer` is opt-in per branch. Passing it unconditionally offered "Open in
-     the Synap desktop app" on the loading, not-found and unauthorized cards —
-     a link into nothing for a proposal that does not exist or that the reader
-     is not allowed to see. */
   /* Who asked, for whom, where and when is drawn INSIDE the card, by the
      review itself (`ProposalReviewBody`) — the same line the Review drawer
      shows, so the shell's `requested` slot stays empty here. */
-  const shell = (children: ReactNode, footer?: ReactNode, pinsBar = false) => (
+  const shell = (children: ReactNode, pinsBar = false) => (
     <ReceiverShell
       podHost={podHost}
       identity={identity}
       canGoHome={canGoHome}
-      footer={footer}
       pinsBar={pinsBar}
       /* Widens to a document's width when the review shows text
          (`reviewReadsWide`, drawn by the body as `READS_WIDE_ATTR`). */
@@ -137,9 +119,6 @@ export function ProposalReview({
   const p = query.data;
   const failure = requestReadFailure(query.error, !!p);
   if (failure || !p) {
-    /* A read that failed may still open in the Synap app, where the work is
-       done (decision 94cd8636). A missing request or a refusal answers the
-       same there: no link into nothing. */
     return shell(
       <CardBody className="gap-4 px-7 py-8">
         <RequestUnreadable
@@ -147,7 +126,6 @@ export function ProposalReview({
           retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />
-        {failure?.retry ? openInApp : null}
       </CardBody>
     );
   }
@@ -249,7 +227,6 @@ export function ProposalReview({
         />
       </CardBody>
     </>,
-    openInApp,
     true
   );
 }

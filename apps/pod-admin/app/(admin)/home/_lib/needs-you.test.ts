@@ -161,7 +161,7 @@ describe("buildNeedsYou unknown and malformed sections", () => {
       action: {
         kind: "link",
         label: "Open requests",
-        exit: { href: "/review", isDesktopLink: false },
+        exit: { href: "/review" },
       },
     });
   });
@@ -176,7 +176,7 @@ describe("buildNeedsYou unknown and malformed sections", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Open intelligence",
-      exit: { href: "/intelligence", isDesktopLink: false },
+      exit: { href: "/intelligence" },
     });
   });
 });
@@ -201,7 +201,7 @@ describe("the pod's resources (plan P3, G10)", () => {
     expect(rows[0].action).toEqual({
       kind: "link",
       label: "Open pod health",
-      exit: { href: "/health", isDesktopLink: false },
+      exit: { href: "/health" },
     });
   });
 
@@ -221,7 +221,7 @@ describe("buildNeedsYou link building", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Review",
-      exit: { href: "/review", isDesktopLink: false },
+      exit: { href: "/review" },
     });
   });
 
@@ -241,7 +241,7 @@ describe("buildNeedsYou link building", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Turn on in Tools",
-      exit: { href: "/tools?type=capabilities", isDesktopLink: false },
+      exit: { href: "/tools?type=capabilities" },
     });
   });
 
@@ -291,7 +291,9 @@ describe("buildNeedsYou link building", () => {
       ["CRM Hygiene", "failed 1 time", null],
       ["AI Dev Session", "failed 10 times", "/open/playbook/pb-1"],
     ]);
-    expect(row.items.every((i) => !i.exit?.isDesktopLink)).toBe(true);
+    expect(row.items.every((i) => !i.exit || i.exit.href.startsWith("/"))).toBe(
+      true
+    );
   });
 
   it("sends nobody to another app when a moved section's detail drifted", () => {
@@ -385,7 +387,7 @@ describe("buildNeedsYou link building", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Tune rules",
-      exit: { href: "/settings/review", isDesktopLink: false },
+      exit: { href: "/settings/review" },
     });
   });
 
@@ -435,7 +437,7 @@ describe("buildNeedsYou link building", () => {
       ...r.items.flatMap((i) => (i.exit ? [i.exit] : [])),
     ]);
     expect(exits.length).toBeGreaterThan(5);
-    expect(exits.filter((e) => e.isDesktopLink)).toEqual([]);
+    expect(exits.filter((e) => !e.href.startsWith("/"))).toEqual([]);
     for (const r of [...rows, ...hiddenRows]) {
       if (r.action.kind === "link") {
         expect(r.action.label).not.toMatch(/desktop app|Relay|Synap app/);
@@ -504,7 +506,7 @@ describe("a last update that did not land", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Open pod updates",
-      exit: { href: "/updates", isDesktopLink: false },
+      exit: { href: "/updates" },
     });
   });
 
