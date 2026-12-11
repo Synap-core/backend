@@ -221,6 +221,9 @@ importers:
       '@synap-core/markdown-core':
         specifier: workspace:*
         version: link:../../packages/markdown-core
+      '@synap-core/sdk':
+        specifier: ^1.45.0
+        version: 1.45.0(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@trpc/server@11.17.0(typescript@5.9.3))(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)(typescript@5.9.3)
       '@synap-core/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -231,11 +234,11 @@ importers:
         specifier: ^5.62.13
         version: 5.90.16(react@19.1.0)
       '@trpc/client':
-        specifier: ^11.0.0
-        version: 11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
+        specifier: ~11.10.0
+        version: 11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
       '@trpc/react-query':
-        specifier: ^11.0.0
-        version: 11.8.1(@tanstack/react-query@5.90.16(react@19.1.0))(@trpc/client@11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(typescript@5.9.3)
+        specifier: ~11.10.0
+        version: 11.10.0(@tanstack/react-query@5.90.16(react@19.1.0))(@trpc/client@11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react@19.1.0)(typescript@5.9.3)
       framer-motion:
         specifier: ^11.0.0
         version: 11.18.2(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
@@ -515,7 +518,7 @@ importers:
     devDependencies:
       '@trpc/react-query':
         specifier: ^11.8.1
-        version: 11.8.1(@tanstack/react-query@5.90.16(react@19.2.3))(@trpc/client@11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.9.3)
+        version: 11.8.1(@tanstack/react-query@5.90.16(react@19.2.3))(@trpc/client@11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.9.3)
       '@types/bcrypt':
         specifier: ^6.0.0
         version: 6.0.0
@@ -5516,6 +5519,23 @@ packages:
   '@swc/helpers@0.5.23':
     resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
 
+  '@synap-core/api-types@1.34.6':
+    resolution: {integrity: sha512-SdMLDZl6LunitwhkUtz9da3eIZoybsQPF0bRQoim31+CW4MT5Rk/4by9a5lLZR1o1Gza1WSZwq1M/p6TA8K15Q==}
+    peerDependencies:
+      '@trpc/server': ^11.16.0
+
+  '@synap-core/sdk@1.45.0':
+    resolution: {integrity: sha512-7SCALZ6HXpNOSo8IJML580rBQKQjKFKSVYrKrG3CtX7lPUeOw42udY+K+LfCTlRXOnT/jWBe0OEH1DatYjkcKg==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@trpc/server': ^11.16.0
+    peerDependenciesMeta:
+      '@trpc/server':
+        optional: true
+
+  '@synap-core/types@1.12.17':
+    resolution: {integrity: sha512-zKxMS8GCDVJMxGpnisNcWWNQv4bJuePu5BQ6zk7rZO6E644juU0+nVmeI7gqgQJN7JXPVANpXTzWSj+L2rJYJg==}
+
   '@synap-core/workspace-templates@0.11.0':
     resolution: {integrity: sha512-/XQwnfrETYM8P+vsxRHma1QWX7/BKBqNS9+sHL/YIp3DfqxE/Pxlfe7gqWBjOm+vVbUvhGs3DznfNxYvtb9etw==}
 
@@ -5536,10 +5556,25 @@ packages:
   '@tanstack/virtual-core@3.11.3':
     resolution: {integrity: sha512-v2mrNSnMwnPJtcVqNvV0c5roGCBqeogN8jDtgtuHCphdwBasOZ17x8UV8qpHUh+u0MLfX43c0uUHKje0s+Zb0w==}
 
+  '@trpc/client@11.10.0':
+    resolution: {integrity: sha512-h0s2AwDtuhS8INRb4hlo4z3RKCkarWqlOy+3ffJgrlDxzzW6aLUN+9nDrcN4huPje1Em15tbCOqhIc6oaKYTRw==}
+    peerDependencies:
+      '@trpc/server': ^11.16.0
+      typescript: '>=5.7.2'
+
   '@trpc/client@11.8.1':
     resolution: {integrity: sha512-L/SJFGanr9xGABmuDoeXR4xAdHJmsXsiF9OuH+apecJ+8sUITzVT1EPeqp0ebqA6lBhEl5pPfg3rngVhi/h60Q==}
     peerDependencies:
       '@trpc/server': ^11.16.0
+      typescript: '>=5.7.2'
+
+  '@trpc/react-query@11.10.0':
+    resolution: {integrity: sha512-SKLpwEMU32mpDTCc3msMxb0fx113x4Jsiw0/t+ENY6AtyvhvDMRF1bpWtoNyY6zpX5wN4JCQMhHef8k0T1rJIw==}
+    peerDependencies:
+      '@tanstack/react-query': ^5.80.3
+      '@trpc/client': 11.10.0
+      '@trpc/server': ^11.16.0
+      react: '>=18.2.0'
       typescript: '>=5.7.2'
 
   '@trpc/react-query@11.8.1':
@@ -6756,6 +6791,9 @@ packages:
   dagre-d3-es@7.0.14:
     resolution: {integrity: sha512-P4rFMVq9ESWqmOgK+dlXvOtLwYg0i7u0HBGJER0LZDJT2VHIPAMZ/riPxqJceWMStH5+E61QxFra9kIS3AqdMg==}
 
+  dagre@0.8.5:
+    resolution: {integrity: sha512-/aTqmnRta7x7MCCpExk7HQL2O4owCT2h8NT//9I1OQ9vt29Pa0BzSAkR5lwFUcQ7491yVi/3CXU9jQ5o0Mn2Sw==}
+
   data-uri-to-buffer@2.0.2:
     resolution: {integrity: sha512-ND9qDTLc6diwj+Xe5cdAgVTbLVdXbtxTJRXRhli8Mowuaan+0EJOtdqJ0QCHNSSPyoXGx9HX2/VMnKeC34AChA==}
 
@@ -7587,6 +7625,9 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
+
+  graphlib@2.1.8:
+    resolution: {integrity: sha512-jcLLfkpoVGmH7/InMC/1hIvOPSUh38oJtGhvrOFGzioE1DZ+0YW16RgmOJhHiuWTvGiJQ9Z1Ik43JvkRPRvE+A==}
 
   gray-matter@4.0.3:
     resolution: {integrity: sha512-5v6yZd4JK3eMI3FqqCouswVqwugaA9r4dNZB1wwcmrD02QkV5H0y7XBQW8QwQqEaZY1pM9aqORSORhJRdNK44Q==}
@@ -16150,6 +16191,124 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
+  '@synap-core/api-types@1.34.6(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@trpc/server@11.17.0(typescript@5.9.3))(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)':
+    dependencies:
+      '@synap-core/types': 1.12.17(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
+      '@trpc/server': 11.17.0(typescript@5.9.3)
+      drizzle-orm: 0.45.2(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
+      yjs: 13.6.29
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@aws-sdk/client-rds-data'
+      - '@cloudflare/workers-types'
+      - '@electric-sql/pglite'
+      - '@libsql/client'
+      - '@libsql/client-wasm'
+      - '@neondatabase/serverless'
+      - '@op-engineering/op-sqlite'
+      - '@opentelemetry/api'
+      - '@planetscale/database'
+      - '@prisma/client'
+      - '@tidbcloud/serverless'
+      - '@types/better-sqlite3'
+      - '@types/pg'
+      - '@types/sql.js'
+      - '@upstash/redis'
+      - '@vercel/postgres'
+      - '@xata.io/client'
+      - better-sqlite3
+      - bun-types
+      - expo-sqlite
+      - gel
+      - knex
+      - kysely
+      - mysql2
+      - pg
+      - postgres
+      - prisma
+      - sql.js
+      - sqlite3
+
+  '@synap-core/sdk@1.45.0(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@trpc/server@11.17.0(typescript@5.9.3))(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)(typescript@5.9.3)':
+    dependencies:
+      '@synap-core/api-types': 1.34.6(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@trpc/server@11.17.0(typescript@5.9.3))(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
+      '@synap-core/types': 1.12.17(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
+      '@trpc/client': 11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
+      dagre: 0.8.5
+      superjson: 2.2.6
+    optionalDependencies:
+      '@trpc/server': 11.17.0(typescript@5.9.3)
+    transitivePeerDependencies:
+      - '@aws-sdk/client-rds-data'
+      - '@cloudflare/workers-types'
+      - '@electric-sql/pglite'
+      - '@libsql/client'
+      - '@libsql/client-wasm'
+      - '@neondatabase/serverless'
+      - '@op-engineering/op-sqlite'
+      - '@opentelemetry/api'
+      - '@planetscale/database'
+      - '@prisma/client'
+      - '@tidbcloud/serverless'
+      - '@types/better-sqlite3'
+      - '@types/pg'
+      - '@types/sql.js'
+      - '@upstash/redis'
+      - '@vercel/postgres'
+      - '@xata.io/client'
+      - better-sqlite3
+      - bun-types
+      - expo-sqlite
+      - gel
+      - knex
+      - kysely
+      - mysql2
+      - pg
+      - postgres
+      - prisma
+      - sql.js
+      - sqlite3
+      - typescript
+
+  '@synap-core/types@1.12.17(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)':
+    dependencies:
+      acorn: 8.18.0
+      acorn-walk: 8.3.5
+      drizzle-orm: 0.45.2(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
+      drizzle-zod: 0.8.3(drizzle-orm@0.45.2(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8))(zod@4.6.7)
+      yjs: 13.6.29
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@aws-sdk/client-rds-data'
+      - '@cloudflare/workers-types'
+      - '@electric-sql/pglite'
+      - '@libsql/client'
+      - '@libsql/client-wasm'
+      - '@neondatabase/serverless'
+      - '@op-engineering/op-sqlite'
+      - '@opentelemetry/api'
+      - '@planetscale/database'
+      - '@prisma/client'
+      - '@tidbcloud/serverless'
+      - '@types/better-sqlite3'
+      - '@types/pg'
+      - '@types/sql.js'
+      - '@upstash/redis'
+      - '@vercel/postgres'
+      - '@xata.io/client'
+      - better-sqlite3
+      - bun-types
+      - expo-sqlite
+      - gel
+      - knex
+      - kysely
+      - mysql2
+      - pg
+      - postgres
+      - prisma
+      - sql.js
+      - sqlite3
+
   '@synap-core/workspace-templates@0.11.0':
     dependencies:
       js-yaml: 4.3.2
@@ -16175,24 +16334,28 @@ snapshots:
 
   '@tanstack/virtual-core@3.11.3': {}
 
+  '@trpc/client@11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)':
+    dependencies:
+      '@trpc/server': 11.17.0(typescript@5.9.3)
+      typescript: 5.9.3
+
   '@trpc/client@11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)':
     dependencies:
       '@trpc/server': 11.17.0(typescript@5.9.3)
       typescript: 5.9.3
 
-  '@trpc/react-query@11.8.1(@tanstack/react-query@5.90.16(react@19.1.0))(@trpc/client@11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(typescript@5.9.3)':
+  '@trpc/react-query@11.10.0(@tanstack/react-query@5.90.16(react@19.1.0))(@trpc/client@11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react@19.1.0)(typescript@5.9.3)':
     dependencies:
       '@tanstack/react-query': 5.90.16(react@19.1.0)
-      '@trpc/client': 11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
+      '@trpc/client': 11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
       '@trpc/server': 11.17.0(typescript@5.9.3)
       react: 19.1.0
-      react-dom: 19.1.0(react@19.1.0)
       typescript: 5.9.3
 
-  '@trpc/react-query@11.8.1(@tanstack/react-query@5.90.16(react@19.2.3))(@trpc/client@11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.9.3)':
+  '@trpc/react-query@11.8.1(@tanstack/react-query@5.90.16(react@19.2.3))(@trpc/client@11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3))(@trpc/server@11.17.0(typescript@5.9.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.9.3)':
     dependencies:
       '@tanstack/react-query': 5.90.16(react@19.2.3)
-      '@trpc/client': 11.8.1(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
+      '@trpc/client': 11.10.0(@trpc/server@11.17.0(typescript@5.9.3))(typescript@5.9.3)
       '@trpc/server': 11.17.0(typescript@5.9.3)
       react: 19.2.3
       react-dom: 19.2.3(react@19.2.3)
@@ -17600,6 +17763,11 @@ snapshots:
       d3: 7.9.0
       lodash-es: 4.18.1
 
+  dagre@0.8.5:
+    dependencies:
+      graphlib: 2.1.8
+      lodash: 4.17.23
+
   data-uri-to-buffer@2.0.2: {}
 
   data-uri-to-buffer@4.0.1: {}
@@ -18589,6 +18757,10 @@ snapshots:
   gopd@1.2.0: {}
 
   graceful-fs@4.2.11: {}
+
+  graphlib@2.1.8:
+    dependencies:
+      lodash: 4.17.23
 
   gray-matter@4.0.3:
     dependencies:
