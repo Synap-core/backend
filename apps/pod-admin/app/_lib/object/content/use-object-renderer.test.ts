@@ -17,7 +17,9 @@ vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 import {
   bundleFallback,
   couldDrawHere,
+  framePackOf,
   objectRendererState,
+  packOfCell,
   readRenderersStatus,
   readsBindings,
   resolveForPodAdmin,
@@ -103,8 +105,10 @@ describe("bundleFallback — the host's fallback is the bundle's installed defau
     expect(bundleFallback(partial, board)).toBeNull();
   });
 
-  it("no bundle → nothing, whatever the defaults say", () => {
-    expect(bundleFallback({ ...status, bundle: null }, board)).toBeNull();
+  it("no pack → nothing, whatever the defaults say", () => {
+    expect(
+      bundleFallback({ ...status, bundle: null, packs: [] }, board)
+    ).toBeNull();
   });
 
   it("a view type with no default → nothing", () => {
@@ -397,3 +401,108 @@ describe("a document: the bundle's document cell, for text only", () => {
     });
   });
 });
+
+describe("several packs (decision d69849d3): the pack chosen for the type, then the default", () => {
+  const GRID = "cell:acme-pack:grid";
+  const TABLE_VIEW: RendererSubject = {
+    kind: "view",
+    viewId: VIEW,
+    viewType: "table",
+  };
+  const PACKS_WIRE = {
+    ...WIRE,
+    defaults: {
+      ...WIRE.defaults,
+      views: { ...WIRE.defaults.views, table: "board" },
+    },
+    installed: [
+      ...WIRE.installed,
+      {
+        key: GRID,
+        runtime: "frame",
+        contentKind: "collection",
+        viewTypes: ["table"],
+      },
+    ],
+    packs: [
+      {
+        slug: "synap-renderers",
+        version: "1.0.0",
+        setSha256: "abc",
+        source: "synap",
+        defaults: {
+          ...WIRE.defaults,
+          views: { ...WIRE.defaults.views, table: "board" },
+        },
+        cells: [BOARD, CARD],
+      },
+      {
+        slug: "acme-pack",
+        version: "2.0.0",
+        setSha256: "def",
+        source: "synap",
+        defaults: { views: { table: "grid" } },
+        cells: [GRID],
+      },
+    ],
+    choices: {
+      default: "synap-renderers",
+      types: { "views.table": "acme-pack" },
+    },
+  };
+
+  it("reads the packs and the choices", () => {
+    const status = readRenderersStatus(PACKS_WIRE)!;
+    expect(status.packs.map((p) => p.slug)).toEqual([
+      "synap-renderers",
+      "acme-pack",
+    ]);
+    expect(status.choices).toEqual({
+      default: "synap-renderers",
+      types: { "views.table": "acme-pack" },
+    });
+  });
+
+  it("a pod that predates packs reads its bundle as the only pack", () => {
+    const status = readRenderersStatus(WIRE)!;
+    expect(status.packs.map((p) => [p.slug, p.cells])).toEqual([
+      ["synap-renderers", [BOARD, CARD]],
+    ]);
+    expect(status.choices).toEqual({ default: null, types: {} });
+  });
+
+  it("a type chosen for a pack is drawn by it; any other type by the default pack", () => {
+    const status = readRenderersStatus(PACKS_WIRE)!;
+    expect(bundleFallback(status, TABLE_VIEW)).toEqual(cellRef(GRID));
+    expect(bundleFallback(status, board)).toEqual(cellRef(BOARD));
+    expect(bundleFallback(status, card)).toEqual(cellRef(CARD));
+  });
+
+  it("two packs and no default chosen: an unchosen type is drawn by none", () => {
+    const status = readRenderersStatus({
+      ...PACKS_WIRE,
+      choices: { default: null, types: { "views.table": "acme-pack" } },
+    })!;
+    expect(bundleFallback(status, TABLE_VIEW)).toEqual(cellRef(GRID));
+    expect(bundleFallback(status, board)).toBeNull();
+  });
+
+  it("framePackOf names only a pack other than the default", () => {
+    const status = readRenderersStatus(PACKS_WIRE)!;
+    expect(framePackOf(status, GRID)).toBe("acme-pack");
+    expect(framePackOf(status, BOARD)).toBeUndefined();
+    expect(framePackOf(status, "cell:mine:deal-page")).toBeUndefined();
+  });
+
+  it("packOfCell names the pack that owns a cell, nothing for any other cell", () => {
+    const status = readRenderersStatus(PACKS_WIRE)!;
+    expect(packOfCell(status, GRID)).toBe("acme-pack");
+    expect(packOfCell(status, BOARD)).toBe("synap-renderers");
+    expect(packOfCell(status, "cell:mine:deal-page")).toBeUndefined();
+    expect(packOfCell(null, GRID)).toBeUndefined();
+  });
+});
+
+function cellRef(cellKey: string) {
+  return { kind: "cell", cellKey, props: {} };
+}

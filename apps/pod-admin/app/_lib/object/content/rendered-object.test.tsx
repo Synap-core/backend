@@ -27,10 +27,20 @@ const { reads, query } = vi.hoisted(() => {
     cell: Read;
     modules: Read;
     asked: string[];
-  } = { status: {}, effective: {}, cell: {}, modules: {}, asked: [] };
-  const query = (pick: () => Read, name?: string) => ({
+    /** Each input `renderers.hostModuleManifest` was asked with. */
+    manifestInputs: unknown[];
+  } = {
+    status: {},
+    effective: {},
+    cell: {},
+    modules: {},
+    asked: [],
+    manifestInputs: [],
+  };
+  const query = (pick: () => Read, name?: string, sink?: unknown[]) => ({
     useQuery: (input: unknown) => {
       if (name) reads.asked.push(`${name}:${JSON.stringify(input)}`);
+      sink?.push(input);
       return {
         isLoading: false,
         error: null,
@@ -50,7 +60,11 @@ vi.mock("../../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: query(() => reads.status),
-      hostModuleManifest: query(() => reads.modules),
+      hostModuleManifest: query(
+        () => reads.modules,
+        undefined,
+        reads.manifestInputs
+      ),
     },
     profiles: { getEffectiveRenderers: query(() => reads.effective) },
     widgetDefinitions: { get: query(() => reads.cell, "cell") },
@@ -150,6 +164,8 @@ beforeEach(async () => {
   reads.cell = { data: CELL };
   reads.modules = { data: await installHostModulesForTest(MODULES) };
   reads.asked = [];
+  // Emptied in place: the fake tRPC holds this very array.
+  reads.manifestInputs.length = 0;
 });
 
 describe("RenderedObject — each state", () => {
@@ -787,5 +803,63 @@ describe("a document a request would create (frame contract 11): no id, its body
     expect(reads.asked).toContain(
       `cell:${JSON.stringify({ typeKey: DOC_CELL })}`
     );
+  });
+});
+
+describe("several packs (decision d69849d3): a frame runs on its own pack's set", () => {
+  const ACME_BOARD = "cell:acme-pack:board";
+  const PACKS_STATUS = {
+    ...STATUS,
+    installed: [
+      ...STATUS.installed,
+      {
+        key: ACME_BOARD,
+        runtime: "frame",
+        contentKind: "collection",
+        viewTypes: ["board"],
+      },
+    ],
+    packs: [
+      {
+        slug: "synap-renderers",
+        version: "1",
+        setSha256: "s1",
+        source: "synap",
+        defaults: { views: { board: "board" } },
+        cells: [BOARD],
+      },
+      {
+        slug: "acme-pack",
+        version: "2",
+        setSha256: "s2",
+        source: "synap",
+        defaults: { views: { board: "board" } },
+        cells: [ACME_BOARD],
+      },
+    ],
+    choices: {
+      default: "synap-renderers",
+      types: { "views.board": "acme-pack" },
+    },
+  };
+
+  it("a view type chosen for another pack draws its cell on that pack's modules", () => {
+    reads.status = { data: PACKS_STATUS };
+    reads.cell = { data: { ...CELL, typeKey: ACME_BOARD } };
+    const frames = iframes(draw());
+    expect(frames).toHaveLength(1);
+    expect(reads.manifestInputs).toContainEqual({ bundleSlug: "acme-pack" });
+  });
+
+  it("the default pack's cell reads the set as before, with no pack named", () => {
+    reads.status = {
+      data: {
+        ...PACKS_STATUS,
+        choices: { default: "synap-renderers", types: {} },
+      },
+    };
+    iframes(draw());
+    expect(reads.manifestInputs.length).toBeGreaterThan(0);
+    expect(reads.manifestInputs.every((i) => i === undefined)).toBe(true);
   });
 });

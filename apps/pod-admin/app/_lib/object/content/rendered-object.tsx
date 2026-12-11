@@ -88,6 +88,7 @@ import {
   useDrawnRenderer,
 } from "./renderer-pick";
 import { rendererSwitchT } from "./renderer-switch-copy";
+import { framePackOf } from "./use-object-renderer";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
 import type { FrameAnchor } from "./use-frame-context";
 
@@ -195,6 +196,7 @@ export function ModuleCell({
   readSurface,
   initialHeight,
   local,
+  bundleSlug,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -238,11 +240,21 @@ export function ModuleCell({
     draftId: string;
     readOnly: boolean;
   } | null;
+  /**
+   * The installed pack that owns the cell (`packOfCell`): the frame runs on
+   * that pack's host modules. Absent: the default pack's set.
+   */
+  bundleSlug?: string;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
   // pack's cell from the local pack's own set.
-  const modules = useHostModules(true, source.code, local?.modules ?? null);
+  const modules = useHostModules(
+    true,
+    source.code,
+    local?.modules ?? null,
+    local ? undefined : bundleSlug
+  );
   switch (modules.state) {
     case "loading":
       return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
@@ -287,6 +299,7 @@ export function ModuleCell({
           }
           initialHeight={initialHeight}
           readOnly={local?.readOnly ?? false}
+          {...(!local && bundleSlug ? { bundleSlug } : {})}
         />
       );
   }
@@ -321,8 +334,11 @@ export function CellByKey({
   fit = false,
   initialHeight,
   sayTooLarge = false,
+  bundleSlug,
 }: {
   cellKey: string;
+  /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
+  bundleSlug?: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
   workspaceId: string | null;
   title: string;
@@ -464,6 +480,7 @@ export function CellByKey({
         proposed={proposed ?? null}
         initialHeight={initialHeight}
         local={query.local}
+        {...(bundleSlug ? { bundleSlug } : {})}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -676,6 +693,10 @@ export function RenderedObject({
             : {})}
           sayTooLarge={sayTooLarge}
           {...(record ? { cover: fallbackNode } : {})}
+          // A cell of another pack than the default runs on its own kit.
+          {...(framePackOf(status, cellKey)
+            ? { bundleSlug: framePackOf(status, cellKey) }
+            : {})}
         />
       </div>
     );
