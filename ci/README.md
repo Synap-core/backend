@@ -3,12 +3,12 @@
 **Everything about how Synap builds, tests and publishes lives here.**
 
 Each git repo keeps a real, self-contained workflow file — that is required, because npm's
-*Trusted Publishing* identifies a publisher by **repository + workflow filename**. A cross-repo
+_Trusted Publishing_ identifies a publisher by **repository + workflow filename**. A cross-repo
 reusable workflow would change the OIDC identity and break authentication.
 
 "One shared config" here means **one shared set of rules**, enforced automatically by
 `synap-backend/ci/scripts/check.mjs`. It is not one file that generates the others: the workflows are
-genuinely different (see *Release classes*), and a single linear template cannot express
+genuinely different (see _Release classes_), and a single linear template cannot express
 conditional or output-gated steps.
 
 ---
@@ -41,7 +41,7 @@ versions via changesets, the backend gates its publish on a **step output** (`if
 conditional or output-gated steps — flattening them silently dropped real logic from the backend
 pipeline.
 
-npm Trusted Publishing also identifies a publisher by *(repository, workflow filename)*, so a
+npm Trusted Publishing also identifies a publisher by _(repository, workflow filename)_, so a
 workflow pulled in via `uses: owner/repo/.github/workflows/x.yml@ref` would change the OIDC
 identity npm validates against and break auth. **Each repo needs a real, committed workflow file.**
 
@@ -55,22 +55,22 @@ shared file that generates the rest. `check.mjs` is what keeps that true.
 Each class has **exactly one** publish door. This is the rule that fixes the original
 defect: four independent ways to bump and publish one version.
 
-| Class | Packages | Door | Version authority |
-|---|---|---|---|
-| **App internals** | the 66 `@synap-core/*` in `synap-app` | `changeset publish` (CI) | changesets — `major/minor/patch` from a changeset file |
-| **Backend contracts** | `@synap-core/types`, `api-types`, `hub-protocol`, `hub-rest-client` | `publish-types.yml` (CI) | `check-and-bump.mjs` — bumps **only if the generated surface changed** |
-| **CLI** | `@synap-core/cli` | `publish-cli.yml` (CI) | explicit, in-repo |
-| **Templates** | workspace templates | `publish-official-templates.yml` | control-plane API, not npm |
-| **Desktop** | Electron binaries | `browser-release.yml` | electron-builder |
-| **Mobile** | Relay | EAS | eas.json |
-| **Images** | Docker | `docker-publish.yml` | GHCR via `GITHUB_TOKEN` + `id-token` |
+| Class                 | Packages                                                            | Door                             | Version authority                                                      |
+| --------------------- | ------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------- |
+| **App internals**     | the 66 `@synap-core/*` in `synap-app`                               | `changeset publish` (CI)         | changesets — `major/minor/patch` from a changeset file                 |
+| **Backend contracts** | `@synap-core/types`, `api-types`, `hub-protocol`, `hub-rest-client` | `publish-types.yml` (CI)         | `check-and-bump.mjs` — bumps **only if the generated surface changed** |
+| **CLI**               | `@synap-core/cli`                                                   | `publish-cli.yml` (CI)           | explicit, in-repo                                                      |
+| **Templates**         | workspace templates                                                 | `publish-official-templates.yml` | control-plane API, not npm                                             |
+| **Desktop**           | Electron binaries                                                   | `browser-release.yml`            | electron-builder                                                       |
+| **Mobile**            | Relay                                                               | EAS                              | eas.json                                                               |
+| **Images**            | Docker                                                              | `docker-publish.yml`             | GHCR via `GITHUB_TOKEN` + `id-token`                                   |
 
 ### Why contracts do NOT use changesets
 
 `@synap-core/api-types` has a version that is a **lockstep stamp in three places**:
 `package.json`, `src/version.ts`, and the `/health` literal in `apps/api/src/index.ts`.
 Its bump is **surface-gated** — `check-and-bump.mjs` regenerates `generated.d.ts`, diffs it
-against the committed copy, and bumps *only if the router surface actually changed*.
+against the committed copy, and bumps _only if the router surface actually changed_.
 
 Changesets can express neither. It edits `package.json` plus a changelog, and bumps whenever
 a human writes a changeset file. Adopting it would silently break the `/health` contract and
@@ -90,8 +90,8 @@ npm is deprecating long-lived 2FA-bypass tokens. Synap uses **Trusted Publishing
 
 ```yaml
 permissions:
-  contents: read          # push version bumps back to the repo
-  id-token: write         # ← required for npm to mint credentials
+  contents: read # push version bumps back to the repo
+  id-token: write # ← required for npm to mint credentials
 ```
 
 `id-token: write` may be declared **ahead of** the npm UI configuration being finished.
@@ -100,6 +100,7 @@ It is inert until npm knows to trust the workflow.
 ### One-time manual setup (npmjs.com — cannot be automated)
 
 For **each** published package:
+
 1. npmjs.com → package → **Settings → Trusted Publishers → Add**
 2. Organization/user: `Synap-core`
 3. Repository: `Synap-core/<repo>`
@@ -132,12 +133,12 @@ Two distinct pins, and they mean different things:
 
 - **`packageManager: "pnpm@X"`** — which pnpm to run. `pnpm/action-setup@v4` reads it
   automatically. **Never also pass `version:`** — the action rejects both and errors with
-  *"Multiple versions of pnpm specified"*, which has silently broken pipelines here before.
+  _"Multiple versions of pnpm specified"_, which has silently broken pipelines here before.
 - **`.node-version`** — which Node to run. `actions/setup-node` reads it via
   `node-version-file:`.
 
 ```yaml
-- uses: pnpm/action-setup@v4          # no `version:` — reads packageManager
+- uses: pnpm/action-setup@v4 # no `version:` — reads packageManager
 - uses: actions/setup-node@v4
   with:
     node-version-file: ".node-version"
@@ -166,15 +167,15 @@ publish job, not just the queue wait.
 
 There is **no local publish**. Every npm package ships from GitHub Actions.
 
-| What | Workflow (repo) | Trigger |
-|---|---|---|
-| `@synap-core/types`, `@synap-core/api-types` | `publish-types.yml` (synap-backend) | a `v*` release tag, **or** the *Run workflow* button on `main` |
-| Other `@synap-core/*` (app internals) | `changeset.yml` (synap-app) | a version PR merges (changesets opens it on every `main` push) |
-| `@synap-core/sdk`, `sdk-realtime`, `react` | `publish-packages.yml` (synap-app) | push to `main` touching those paths, or the button |
-| `@synap-core/cli` | `publish-cli.yml` (synap-cli) | *Run workflow* button only |
-| Workspace templates | `publish-official-templates.yml` (synap-app) | push to `main`, or the button |
-| Desktop binaries | `browser-release.yml` (browser) | `./dev ship browser cut` |
-| Docker images | `docker-publish.yml` | push to `main` |
+| What                                         | Workflow (repo)                              | Trigger                                                        |
+| -------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
+| `@synap-core/types`, `@synap-core/api-types` | `publish-types.yml` (synap-backend)          | a `v*` release tag, **or** the _Run workflow_ button on `main` |
+| Other `@synap-core/*` (app internals)        | `changeset.yml` (synap-app)                  | a version PR merges (changesets opens it on every `main` push) |
+| `@synap-core/sdk`, `sdk-realtime`, `react`   | `publish-packages.yml` (synap-app)           | push to `main` touching those paths, or the button             |
+| `@synap-core/cli`                            | `publish-cli.yml` (synap-cli)                | _Run workflow_ button only                                     |
+| Workspace templates                          | `publish-official-templates.yml` (synap-app) | push to `main`, or the button                                  |
+| Desktop binaries                             | `browser-release.yml` (browser)              | `./dev ship browser cut`                                       |
+| Docker images                                | `docker-publish.yml`                         | push to `main`                                                 |
 
 Trigger a manual run from the CLI:
 
@@ -199,7 +200,7 @@ Things that will break silently if violated. Each has bitten this repo before.
 
 1. **`workspace:` must never survive into a published tarball.** Consumers get
    `EUNSUPPORTEDPROTOCOL`. `verify-publishable.mjs` inspects the **packed tarball**, never
-   the source manifest — pnpm rewrites `workspace:` *after* any `prepack` hook runs, so a
+   the source manifest — pnpm rewrites `workspace:` _after_ any `prepack` hook runs, so a
    source-based check false-positives on every legitimate release.
 
 2. **Publish from CI, never from a laptop.** A laptop build once shipped an artifact from a
@@ -245,9 +246,9 @@ These orchestrate across repos. They never publish — see invariant 2.
 
 ## Open items
 
-| Item | Status |
-|---|---|
-| `@synap-core/control-plane-types` exists in two repos (invariant 4) | **open — needs a decision on the survivor** |
-| `sdk`, `sdk-realtime`, `react` are changeset-ignored yet published by `publish-packages.yml` | migrating to changesets ownership |
-| Trusted Publishing configured in the npm UI | **manual — cannot be automated from a repo** |
-| `publish-types.yml` cross-repo pin bump for `synap-app` | blocked while `link:` overrides are in place |
+| Item                                                                                         | Status                                       |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `@synap-core/control-plane-types` exists in two repos (invariant 4)                          | **open — needs a decision on the survivor**  |
+| `sdk`, `sdk-realtime`, `react` are changeset-ignored yet published by `publish-packages.yml` | migrating to changesets ownership            |
+| Trusted Publishing configured in the npm UI                                                  | **manual — cannot be automated from a repo** |
+| `publish-types.yml` cross-repo pin bump for `synap-app`                                      | blocked while `link:` overrides are in place |

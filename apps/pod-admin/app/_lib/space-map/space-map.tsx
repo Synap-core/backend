@@ -19,7 +19,7 @@
  *     step and Retry (`FailedWithDoor`, `ModuleFrame`).
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { StatusPill } from "../../(admin)/components/status-pill";
@@ -52,20 +52,18 @@ export function comesWithPlan(reason: MapAbsentReason): boolean {
 /**
  * The map is not drawn here. With no plan carrying it: what the map is and
  * that it comes with a Synap plan, in a plain tone (no mark, no Retry, no
- * door: the page's header already holds its identity and its door). A cell
- * this pod hides: the identity card (no door: the reader is on its page),
- * the mark and why, then the page's door.
+ * door: the page's header already holds its identity). A cell this pod
+ * hides: the identity card (no door: the reader is on its page), the mark
+ * and why.
  */
 export function MapAbsent({
   anchor,
   name,
   reason,
-  door,
 }: {
   anchor: ScopeFrameAnchor;
   name: string;
   reason: MapAbsentReason;
-  door?: ReactNode;
 }) {
   const t = useT(SPACE_MAP_CATALOGS);
   if (comesWithPlan(reason)) {
@@ -96,7 +94,6 @@ export function MapAbsent({
           {t("map.absent.unavailable")}
         </p>
       </div>
-      {door}
     </div>
   );
 }
@@ -107,7 +104,6 @@ export function SpaceMap({
   workspaceId,
   name,
   layer,
-  door,
 }: {
   anchor: ScopeFrameAnchor;
   /** The lens: the space itself, or the project's own space (null: none). */
@@ -116,8 +112,6 @@ export function SpaceMap({
   name: string;
   /** The layer it opens on (`?layer=`); null opens on every layer. */
   layer: SpaceMapLayer | null;
-  /** The page's door beside a map that is not drawn (Open in app). */
-  door?: ReactNode;
 }) {
   const t = useT(SPACE_MAP_CATALOGS);
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
@@ -129,7 +123,7 @@ export function SpaceMap({
     [kind, id, layer]
   );
   const absent = (reason: MapAbsentReason) => (
-    <MapAbsent anchor={anchor} name={name} reason={reason} door={door} />
+    <MapAbsent anchor={anchor} name={name} reason={reason} />
   );
   switch (placement.state) {
     case "loading":
@@ -140,7 +134,6 @@ export function SpaceMap({
           subject="cell"
           failure={placement.failure}
           retry={() => void status.refetch()}
-          door={door}
         />
       );
     case "absent":

@@ -26,7 +26,7 @@ export const CELL_BRIDGE_READ_OPS = {
     "offset",
   ],
   // HOW MANY things `entities.list` would page through for the same params,
-  // with no row read (frame contract 27): the count door (`entities.count`,
+  // with no row read (frame contract 29): the count door (`entities.count`,
   // Hub `GET /entities/counts`). A stat card or a badge counts through it,
   // never by the length of a capped list (a card counted 100 of 440 tasks,
   // ranked report 1eb818d9 #13). `createdAfter` is an ISO instant;
@@ -163,6 +163,16 @@ export const CELL_BRIDGE_READ_OPS = {
   // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
   // error, never "nothing to forecast".
   "pod.forecasts": [],
+  // The pod's HEALTH by section (frame contract 28, pod health W3): with no
+  // `section`, the index (each section's key and name, no metric read); with
+  // `section`, that section as `synap_diagnose type:<section>` and the verb
+  // `pod_health.read_section` read it (`readHealthSection`, the ONE read):
+  // its mark, reason, how many metrics were measured, its 14-day mark strip
+  // and its metrics. A cell reads each section on its own, so a slow one
+  // never holds the others. Pod-wide (no space); a pod admin's read only; a
+  // key the grant fences gets `withheld`. Lean (`podHealthAnswer`); a failed
+  // read is an error, never "all good".
+  "pod.health": ["section"],
   // The pod's MAPS (frame contract 17, graph consolidation step 7): lean
   // networks a graph cell draws (`graph-maps.ts`). `kinds.map`: the kinds and
   // roles the viewer reads, the relations declared between kinds and the
@@ -314,7 +324,7 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 
 /**
- * How an op answers under the host's PROJECT FILTER (frame contract 16,
+ * How an op answers under the host's PROJECT FILTER (frame contract 18,
  * `projectFilter` beside `workspaceId`; founder, 7 Dec 2026): "this space,
  * only what is filed in this project". Distinct from the project LENS above
  * (`projectId`, which runs an op in every space of a project).
@@ -338,7 +348,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   Record<CellBridgeReadOp, CellBridgeProjectFilterMode>
 > = {
   "entities.list": "filters",
-  // The list's own WHERE, counted (frame contract 27): narrows as it does.
+  // The list's own WHERE, counted (frame contract 29): narrows as it does.
   "entities.count": "filters",
   // A KIND's board; a ROLE's board reads the project across spaces
   // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
@@ -365,6 +375,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "capabilities.list": "unaffected",
   "space.health": "unaffected",
   "pod.forecasts": "unaffected",
+  "pod.health": "unaffected",
   // One object of the machinery by its id (frame contract 15): not a set of records.
   "playbooks.get": "unaffected",
   "automations.get": "unaffected",
@@ -2163,7 +2174,7 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "catalogs",
   "collections",
   "entityTypes",
-  // A narrowing list (frame contract 27): the lifecycle keys or categories
+  // A narrowing list (frame contract 29): the lifecycle keys or categories
   // `entities.count` counts.
   "statuses",
   "statusCategories",
@@ -2387,5 +2398,218 @@ export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
         })
         .slice(-POD_FORECAST_MAX_EVENTS),
     })),
+  };
+}
+
+// ── The pod's health by section (frame contract 28) ─────────────────────────
+
+/** A section's mark: All good / Worth a look / Act now. */
+export type PodHealthMark = "ok" | "attention" | "degraded";
+/** A metric's mark: a judged mark, or `neutral` (shown, never judged). */
+export type PodHealthMetricMark = PodHealthMark | "neutral";
+
+/** The `pod.health` answer with no `section`: the sections there are. */
+export interface PodHealthIndexAnswer {
+  kind: "index";
+  sections: Array<{ key: string; name: string }>;
+}
+
+/** One object behind a metric's number (a door when the host opens its kind). */
+export interface PodHealthSample {
+  kind: string;
+  id: string;
+  label: string;
+  note: string | null;
+}
+
+/** One metric of a section, as the pod read it. */
+export interface PodHealthMetric {
+  key: string;
+  label: string;
+  unit: "rate" | "count" | "hours";
+  windowDays: number;
+  /** Null = not measured (no population, a failed read), never 0. */
+  value: number | null;
+  numerator: number | null;
+  denominator: number | null;
+  /** False when the read was capped and the value is a floor ("100+"). */
+  exact: boolean;
+  mark: PodHealthMetricMark;
+  reason: string;
+  at: string;
+  /** Set when the read failed: the value is null and the mark attention. */
+  error: string | null;
+  breakdown: Record<string, number>;
+  /** At most {@link POD_HEALTH_MAX_SAMPLE}, worst first. */
+  sample: PodHealthSample[];
+  /** The last reading of each UTC day, oldest first, at most {@link POD_HEALTH_TREND_DAYS}. */
+  trend: Array<{
+    day: string;
+    value: number | null;
+    mark: PodHealthMetricMark;
+  }>;
+}
+
+/** The `pod.health` answer for one `section`. */
+export type PodHealthSectionAnswer =
+  | {
+      kind: "section";
+      status: "ok";
+      section: string;
+      name: string;
+      mark: PodHealthMark;
+      reason: string;
+      /** The newest reading's time; null when nothing was ever measured. */
+      checkedAt: string | null;
+      /** `live`: at least one metric had no fresh stored reading and was read now. */
+      source: "stored" | "live";
+      /** How many metrics have a value (non-null). 0 = nothing measured, never "all good". */
+      measured: number;
+      /**
+       * The section's mark per UTC day, oldest first, the last
+       * {@link POD_HEALTH_TREND_DAYS} days: the pod's own rule (`sectionMark`)
+       * over that day's readings; null when the day has none.
+       */
+      trend: Array<{ day: string; mark: PodHealthMark | null }>;
+      metrics: PodHealthMetric[];
+    }
+  | {
+      kind: "section";
+      /** This caller may not read the section (a key the grant fences): never "all good". */
+      status: "withheld";
+      section: string;
+      name: string;
+      reason: string;
+    };
+
+export type PodHealthAnswer = PodHealthIndexAnswer | PodHealthSectionAnswer;
+
+/** The most sample objects one metric carries. */
+export const POD_HEALTH_MAX_SAMPLE = 10;
+/** The most days a trend carries (a metric's and a section's). */
+export const POD_HEALTH_TREND_DAYS = 14;
+/** The most metrics one section carries. */
+export const POD_HEALTH_MAX_METRICS = 50;
+
+const HEALTH_MARKS = new Set(["ok", "attention", "degraded"]);
+const HEALTH_UNITS = new Set(["rate", "count", "hours"]);
+const healthMark = (v: unknown): PodHealthMark =>
+  HEALTH_MARKS.has(v as string) ? (v as PodHealthMark) : "attention";
+const metricMark = (v: unknown): PodHealthMetricMark =>
+  v === "neutral" ? "neutral" : healthMark(v);
+
+/**
+ * The `pod.health` answer: an ALLOWLIST over the health section read
+ * (`readHealthSection`) or the section index. An index without `sections`, or
+ * a read section without `metrics`, was not a health read: it throws, so the
+ * frame gets an error, never "all good". An unknown mark reads as attention,
+ * never ok.
+ */
+export function podHealthAnswer(answer: unknown): PodHealthAnswer {
+  const read = recordOf(answer);
+  if (read.kind === "index") {
+    const sections = listOf(answer, "sections", "The pod's health sections");
+    return {
+      kind: "index",
+      sections: sections.map(recordOf).flatMap((s) => {
+        const key = textOrNull(s.key, 64);
+        return key ? [{ key, name: textOrNull(s.name, 120) ?? key }] : [];
+      }),
+    };
+  }
+  const section = textOrNull(read.section, 64);
+  if (read.kind !== "section" || !section) {
+    throw new Error("The pod's health could not be read.");
+  }
+  const name = textOrNull(read.name, 120) ?? section;
+  if (read.status === "withheld") {
+    return {
+      kind: "section",
+      status: "withheld",
+      section,
+      name,
+      reason: textOrNull(read.reason, 1000) ?? "This section is withheld.",
+    };
+  }
+  const metrics = listOf(answer, "metrics", "The pod's health section");
+  return {
+    kind: "section",
+    status: "ok",
+    section,
+    name,
+    mark: healthMark(read.mark),
+    reason: textOrNull(read.reason, 1000) ?? "",
+    checkedAt: isoOrNull(read.checkedAt),
+    source: read.source === "stored" ? "stored" : "live",
+    measured: numberOr0(read.measured),
+    trend: (Array.isArray(read.trend) ? read.trend : [])
+      .map(recordOf)
+      .flatMap((d) => {
+        const day = textOrNull(d.day, 10);
+        return day
+          ? [{ day, mark: d.mark === null ? null : healthMark(d.mark) }]
+          : [];
+      })
+      .slice(-POD_HEALTH_TREND_DAYS),
+    metrics: metrics
+      .map(recordOf)
+      .slice(0, POD_HEALTH_MAX_METRICS)
+      .map((m) => ({
+        key: textOrNull(m.key, 120) ?? "",
+        label: textOrNull(m.label, 200) ?? "",
+        unit: HEALTH_UNITS.has(m.unit as string)
+          ? (m.unit as PodHealthMetric["unit"])
+          : "count",
+        windowDays: numberOr0(m.windowDays),
+        value: numberOrNull(m.value),
+        numerator: numberOrNull(m.numerator),
+        denominator: numberOrNull(m.denominator),
+        exact: m.exact !== false,
+        mark: metricMark(m.mark),
+        reason: textOrNull(m.reason, 1000) ?? "",
+        at: isoOrNull(m.at) ?? "",
+        error: textOrNull(m.error, 300),
+        breakdown: Object.fromEntries(
+          Object.entries(recordOf(m.breakdown))
+            .filter(
+              (e): e is [string, number] =>
+                typeof e[1] === "number" && Number.isFinite(e[1])
+            )
+            .slice(0, 20)
+            .map(([k, v]) => [k.slice(0, 64), v])
+        ),
+        sample: (Array.isArray(m.sample) ? m.sample : [])
+          .map(recordOf)
+          .flatMap((o) => {
+            const kind = textOrNull(o.kind, 32);
+            const id = textOrNull(o.id, 64);
+            return kind && id
+              ? [
+                  {
+                    kind,
+                    id,
+                    label: textOrNull(o.label, 200) ?? "",
+                    note: textOrNull(o.note, 300),
+                  },
+                ]
+              : [];
+          })
+          .slice(0, POD_HEALTH_MAX_SAMPLE),
+        trend: (Array.isArray(m.trend) ? m.trend : [])
+          .map(recordOf)
+          .flatMap((d) => {
+            const day = textOrNull(d.day, 10);
+            return day
+              ? [
+                  {
+                    day,
+                    value: numberOrNull(d.value),
+                    mark: metricMark(d.mark),
+                  },
+                ]
+              : [];
+          })
+          .slice(-POD_HEALTH_TREND_DAYS),
+      })),
   };
 }

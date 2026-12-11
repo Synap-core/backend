@@ -157,7 +157,6 @@ import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
-import { OpenInAppLink } from "../open-in-app-link";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { SectionCard } from "../../../(admin)/components/section-card";
@@ -417,7 +416,6 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
               }
             />
           )}
-          <OpenInAppLink type="session" id={id} />
         </>
       ),
     },
@@ -587,7 +585,6 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           <ContentBlock
             title="Report"
             prepared={prepareContent(report.data.content, "markdown")}
-            openInApp={<OpenInAppLink type="session" id={id} />}
           />
         ) : null}
 
@@ -875,9 +872,7 @@ function Provenance({
       {starter && <StarterChip starter={starter} />}
       {parent.state === "ok" && (
         <Pill
-          exit={
-            parentHref ? { href: parentHref, isDesktopLink: false } : undefined
-          }
+          exit={parentHref ? { href: parentHref } : undefined}
           title={parent.row.mark?.label}
         >
           <CornerLeftUp

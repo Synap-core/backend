@@ -2,9 +2,8 @@
  * /proposal/[id] — the web review surface for a single governed proposal.
  *
  * This is the MAIN view an AI-sent review link lands on: the pod's `/open/<id>`
- * deep-link (served by the Hono API) now 302s a `proposal` here instead of
- * bouncing straight into the Electron app — so accept / reject / modify happen
- * on the web, with "open in the desktop app" available as a sub-action.
+ * deep-link (served by the Hono API) 302s a `proposal` here, so accept /
+ * reject / modify happen on this page.
  *
  * Auth: middleware enforces a valid Kratos session (no pod_admin role required —
  * a proposal reviewer is usually a workspace editor; `proposals.get`/`.approve`

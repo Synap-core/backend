@@ -413,7 +413,7 @@ export function buildSectionDashboard({
   // Home's rows, fed only what belongs to this section's pages: the
   // diagnose sections the console places on them (`DIAGNOSE_DESTINATION`)
   // and, when Pod updates is one of them, the last update's outcome. A
-  // section whose work left for the desktop app (`DIAGNOSE_IN_APP`) or a
+  // section the console has no page for (`DIAGNOSE_IN_APP`) or a
   // failing sync peer belongs to no page: it stays on Home.
   const sections =
     reads.diagnose.state === "ready"

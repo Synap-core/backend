@@ -359,7 +359,7 @@ describe("madeRows — each landed object with its mark and one act", () => {
     });
   });
 
-  it("work owed by the person is its mark and one door to the app", () => {
+  it("work owed by the person is its mark and one door to its session", () => {
     const [row] = madeRows([
       {
         id: THING,
@@ -371,7 +371,7 @@ describe("madeRows — each landed object with its mark and one act", () => {
     ]);
     expect(row?.done).toBe(resolveActionLabel("update", "past"));
     expect(row?.step?.act).toEqual({
-      kind: "in_app",
+      kind: "open",
       objectKind: "session",
       id: SESSION,
     });

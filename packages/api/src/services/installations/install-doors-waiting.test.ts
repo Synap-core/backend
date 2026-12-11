@@ -10,7 +10,10 @@
  *     offered and accepted as able to install);
  *   - a revoked, inactive or expired key counted as carrying the scope;
  *   - a planned install shown with no why, or a why in the wrong order
- *     (the switch before the key before the runner).
+ *     (the switch before the key before the runner);
+ *   - a worker refused at the lease door for its key shown as "quiet" or
+ *     "never asked" (10 Dec 2026: the pod believed a live key carried
+ *     `host.runner` while the key the worker sent did not).
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -128,6 +131,8 @@ describe("installationWaiting: why a planned install has not started", () => {
     installsFromPod: true,
     hostRunnerKey: true,
     hostRunnerSeenAt: new Date(NOW.getTime() - 60_000),
+    hostRunnerRefusedAt: null,
+    hostRunnerRefusedKeyHint: null,
     ...over,
   });
   // A planned install the reconciler queued: the case every reason below starts from.
@@ -249,6 +254,70 @@ describe("installationWaiting: why a planned install has not started", () => {
         NOW
       )?.reason
     ).toBe("INSTALLS_KEY_MISSING");
+  });
+
+  // Rules out (10 Dec 2026): the pod saying "has not asked for work since
+  // 25 Nov" while the computer's worker asked every 30 s and was refused
+  // for the key it sent.
+  describe("KEY_REFUSED: its worker was refused for the key it sends", () => {
+    const REFUSED = new Date("2026-12-09T11:40:00Z");
+
+    it("a refusal newer than its last lease: KEY_REFUSED, naming the key, the computer, when, and what to do", () => {
+      for (const seen of [new Date("2026-11-25T08:00:00Z"), null]) {
+        expect(
+          installationWaiting(
+            planned,
+            computer({
+              hostRunnerSeenAt: seen,
+              hostRunnerRefusedAt: REFUSED,
+              hostRunnerRefusedKeyHint: "9f3a",
+            }),
+            jobs(),
+            NOW
+          )
+        ).toEqual({
+          reason: "KEY_REFUSED",
+          text: "studio-mac.local tried to pick up its installs at 9 Dec 2026, 11:40 UTC with a key that does not have the permission to install (key …9f3a). Press Repair on its page; if it is still refused, reconnect it: run synap pods reconnect on studio-mac.local.",
+          since: "2026-12-09T11:40:00.000Z",
+        });
+      }
+    });
+
+    it("a refusal older than its last lease is history: the usual reason", () => {
+      const after = (seen: Date) =>
+        reason(
+          computer({
+            hostRunnerSeenAt: seen,
+            hostRunnerRefusedAt: REFUSED,
+            hostRunnerRefusedKeyHint: "9f3a",
+          })
+        );
+      expect(after(new Date(REFUSED.getTime() + 60_000))).toBe("RUNNER_QUIET");
+      expect(after(new Date(NOW.getTime() - 60_000))).toBe("QUEUED");
+    });
+
+    it("after the switch and the missing key, before a prerequisite; no key id, no key hint", () => {
+      const refused = {
+        hostRunnerSeenAt: null,
+        hostRunnerRefusedAt: REFUSED,
+      };
+      expect(reason(computer({ ...refused, installsFromPod: false }))).toBe(
+        "INSTALLS_OFF"
+      );
+      expect(reason(computer({ ...refused, hostRunnerKey: false }))).toBe(
+        "INSTALLS_KEY_MISSING"
+      );
+      const waits = installationWaiting(
+        planned,
+        computer(refused),
+        jobs({ queued: false, prerequisites: ["media-ffmpeg"] }),
+        NOW
+      );
+      expect(waits?.reason).toBe("KEY_REFUSED");
+      expect(waits?.text).toContain(
+        "with a key that does not have the permission to install. Press Repair"
+      );
+    });
   });
 
   it("a runner busy with another install is not quiet", () => {

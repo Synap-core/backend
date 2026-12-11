@@ -685,8 +685,8 @@ describe("isRemoval", () => {
   });
 });
 
-describe("exitOf — an ask's door keeps the view it asks for", () => {
-  it("a capture's Intake Room door opens the room, not the plain session", () => {
+describe("exitOf — an ask's door opens the object's page here", () => {
+  it("a capture's Intake Room door opens the session's page (the row keeps the view it named)", () => {
     const [row] = reviewRows(
       [
         sig({
@@ -707,7 +707,7 @@ describe("exitOf — an ask's door keeps the view it asks for", () => {
         kind: "open",
         door: { kind: "session", id: "s9", view: "room" },
       }).href
-    ).toBe("synap://open/session/s9?view=room");
+    ).toBe("/open/session/s9");
   });
 
   it("a session door with no view stays on the web page", () => {

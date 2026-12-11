@@ -243,6 +243,7 @@ function fakeHost(owner = OWNER) {
       return { ok: true, request };
     },
     readHost: async () => ({ pending: host.pending, last: host.last }),
+    readStorage: async () => null,
   };
   return { host, deps };
 }
@@ -463,7 +464,7 @@ describe("the owner's pick runs, one host action at a time", () => {
     expect(host.requests.map((r) => r.action)).toEqual(["prune-build-cache"]);
     expect((await runOutputs())[0]).toMatchObject({
       status: "pending",
-      why: "Step 1 of 2: trimming Docker’s build cache.",
+      why: "Step 1 of 2: trimming the build cache.",
     });
 
     host.finish("done", 3 * GB);
@@ -479,7 +480,7 @@ describe("the owner's pick runs, one host action at a time", () => {
     await runPodCare(readAt("warning"), deps);
     const [run] = await runOutputs();
     expect(run).toMatchObject({
-      label: "Freed 5.0 GB on the disk “data”",
+      label: "Freed 5.0 GB on the data disk",
       claimedDone: true,
       status: "pending",
     });
@@ -504,9 +505,9 @@ describe("the owner's pick runs, one host action at a time", () => {
     expect(host.requests).toHaveLength(1);
     const cards = await openCards();
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.label).toBe("Try again: free room on the disk “data”");
+    expect(cards[0]!.label).toBe("Try again: free room on the data disk");
     expect(cards[0]!.why).toBe(
-      "The host refused trimming Docker’s build cache: docker daemon is not reachable"
+      "The host refused trimming the build cache: docker daemon is not reachable"
     );
     // The next tick keeps the failure as said.
     await runPodCare(readAt("warning"), deps);

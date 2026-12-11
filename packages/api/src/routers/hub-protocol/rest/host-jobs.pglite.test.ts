@@ -79,6 +79,7 @@ import {
   TOOL_REVERIFY_DEFAULT_SECONDS,
 } from "../../../services/host-jobs/host-jobs.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { hostRunnerRefused } from "../../../services/machine-roster.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -106,12 +107,14 @@ function appAs(vars: {
   scopes: string[];
   userId: string;
   agentUserId?: string;
+  apiKeyId?: string;
 }): HubHono {
   const app = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("scopes", vars.scopes);
     c.set("userId", vars.userId);
     if (vars.agentUserId) c.set("agentUserId", vars.agentUserId);
+    if (vars.apiKeyId) c.set("apiKeyId", vars.apiKeyId);
     await next();
   });
   registerHostJobsRoutes(app);
@@ -866,5 +869,102 @@ describe("read verdicts — never stored", () => {
     expect(
       hostJobReadStatus({ status: "leased", leaseExpiresAt: ago(1) }, now)
     ).toBe("leased");
+  });
+});
+
+// Rules out (10 Dec 2026): a computer's worker refused at the lease door
+// every 30 s for the key it sent, with nothing on the pod recording it, so
+// the pod told the person "quiet" and nobody could see which key it was.
+describe("host-jobs routes — a refused key is recorded on the computer", () => {
+  const STUDIO = "machine-studio";
+  const K1 = "key-studio-old-a1b2";
+  const K2 = "key-studio-new-c3d4";
+  const refusedKey = (apiKeyId: string, userId = PERSON) =>
+    post(
+      appAs({ scopes: BASE, userId, agentUserId: STUDIO, apiKeyId }),
+      "/host-jobs/lease",
+      {}
+    );
+  const hostRunner = async () =>
+    (
+      await q<{ hr: Record<string, unknown> | null }>(
+        `SELECT agent_metadata -> 'hostRunner' AS hr FROM users WHERE id = $1`,
+        [STUDIO]
+      )
+    ).rows[0]!.hr;
+  const refusedOf = async () =>
+    (await hostRunner())?.refused as
+      { at: string; apiKeyId: string | null } | undefined;
+  /** Move the last refusal back past the write interval. */
+  const ageRefusal = () =>
+    q(
+      `UPDATE users SET agent_metadata = jsonb_set(agent_metadata, '{hostRunner,refused,at}',
+         to_jsonb(to_char((now() - interval '10 minutes') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) WHERE id = $1`,
+      [STUDIO]
+    );
+
+  beforeAll(async () => {
+    await q(
+      `INSERT INTO users (id, email, name, agent_type, created_by_user_id, agent_metadata)
+       VALUES ($1, 's@x', 'studio-mac.local', 'machine', $2, '{"hostsServices":true}'::jsonb)`,
+      [STUDIO, PERSON]
+    );
+  });
+
+  it("the refusal names the key and when; the call is still 403 SCOPE_REQUIRED", async () => {
+    const res = await refusedKey(K1);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "SCOPE_REQUIRED" });
+    const refused = await refusedOf();
+    expect(refused).toMatchObject({ apiKeyId: K1, at: expect.any(String) });
+    expect(Date.now() - new Date(refused!.at).getTime()).toBeLessThan(60_000);
+    // The roster reads a hint, never the whole id.
+    expect(hostRunnerRefused({ hostRunner: await hostRunner() })).toMatchObject(
+      { keyHint: "a1b2" }
+    );
+  });
+
+  it("a second refusal inside the interval writes nothing; past it, the newer key", async () => {
+    const first = await refusedOf();
+    expect((await refusedKey(K2)).status).toBe(403);
+    expect(await refusedOf()).toEqual(first);
+    await ageRefusal();
+    expect((await refusedKey(K2)).status).toBe(403);
+    expect(await refusedOf()).toMatchObject({ apiKeyId: K2 });
+  });
+
+  it("another person's key naming the computer writes nothing on it", async () => {
+    await ageRefusal();
+    const before = await refusedOf();
+    expect((await refusedKey("key-other-e5f6", OTHER)).status).toBe(403);
+    expect(await refusedOf()).toEqual(before);
+  });
+
+  it("a lease that works clears the refusal before it, even inside the seen-write interval", async () => {
+    const works = async () =>
+      expect(
+        (
+          await post(
+            appAs({ scopes: RUNNER, userId: PERSON, agentUserId: STUDIO }),
+            "/host-jobs/lease",
+            {}
+          )
+        ).status
+      ).toBe(200);
+    await works();
+    const seenAt = (await hostRunner())?.seenAt;
+    expect(seenAt).toEqual(expect.any(String));
+    expect((await hostRunner())?.refused).toBeUndefined();
+    // Refused right after (another key on it): noted, its seen time kept.
+    expect((await refusedKey(K1)).status).toBe(403);
+    expect(await hostRunner()).toMatchObject({
+      seenAt,
+      refused: { apiKeyId: K1 },
+    });
+    // A lease that works seconds later: the refusal no longer reads as current.
+    await works();
+    const hr = await hostRunner();
+    expect(hr?.refused).toBeUndefined();
+    expect(hr?.seenAt).toEqual(expect.any(String));
   });
 });

@@ -556,7 +556,7 @@ describe("a capability whose provider account is not connected", () => {
     expect(text(html)).toContain("Reconnect Google");
   });
 
-  it("a credential that is not a provider account is still connected in the app", () => {
+  it("a credential that is not a provider account offers no connect act and no door to another app", () => {
     h.card = {
       ...needsGoogle(),
       connection: { required: true, kind: "vault", state: "missing" },
@@ -567,7 +567,8 @@ describe("a capability whose provider account is not connected", () => {
     };
     const html = render();
     expect(html).not.toContain("data-provider-connect");
-    expect(text(html)).toContain("Connect in app");
+    expect(text(html)).not.toContain("Connect in app");
+    expect(html).not.toContain("synap://");
   });
 
   it("a capability that needs no provider account draws no Account section", () => {

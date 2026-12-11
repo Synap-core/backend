@@ -48,7 +48,8 @@ export type ImportQualityReport = {
   hierarchy: {
     containerCount: number;
     parentOfEdges: number;
-    filesWithContainer?: number;
+    /** Folders whose folder note parents the folder's other notes. */
+    folderNotes?: number;
     intentCounts?: Record<string, number>;
   };
   homes: {
@@ -66,11 +67,11 @@ export type QualityReportInput = {
   operations: CompositeProposalOperation[];
   homes?: ImportHomesSummary | null;
   stats?: Record<string, unknown> | null;
+  /** The import's corpus map summary (`planFolderHandling`). */
   corpusMap?: {
     folders?: number;
-    containers?: number;
+    folderNotes?: number;
     intentCounts?: Record<string, number>;
-    filesLinkedToContainer?: number;
   } | null;
   itemCount?: number;
 };
@@ -146,26 +147,10 @@ export function buildImportQualityReport(
     });
   }
 
-  if (containers === 0 && (input.itemCount ?? 0) > 5) {
-    findings.push({
-      id: "no-containers",
-      severity: "warn",
-      message:
-        "No folder containers detected. Hierarchy will be weak — check path structure or intent heuristics.",
-      metric: 0,
-    });
-    nextUpgrades.push(
-      "Ensure vault paths have meaningful folders (Projects/X, …) or improve intent tags."
-    );
-  }
-
-  if (parentOf.length === 0 && containers > 1) {
-    findings.push({
-      id: "no-hierarchy-edges",
-      severity: "warn",
-      message: "Multiple containers but no parent_of edges between them.",
-    });
-  }
+  // No "no-containers" / "no-hierarchy-edges" warnings: a folder is never an
+  // entity (decision 1ca54306). It stays as path data on its notes, and only
+  // a folder note parents the folder's other notes, so a vault with neither
+  // containers nor parent_of edges is the expected default, not a defect.
 
   if (filesFailed && filesFailed > 0) {
     findings.push({
@@ -266,7 +251,8 @@ export function buildImportQualityReport(
   // --- score (simple weighted heuristic) ---
   let score = 50;
   if (creates.length > 0) score += 15;
-  if (containers > 0) score += 10;
+  // Folder structure kept: every note carries its folder path as data.
+  if ((input.corpusMap?.folders ?? 0) > 0) score += 10;
   if (parentOf.length > 0) score += 10;
   if (relations.length > creates.length * 0.3) score += 5;
   if (homes.multiHome || Object.keys(homes.byWorkspace).length > 0) score += 5;
@@ -292,7 +278,7 @@ export function buildImportQualityReport(
   }
   if (score >= 70) {
     nextUpgrades.push(
-      "Review the graph in the proposal UI; apply when the containers and sample entities look right."
+      "Review the graph in the proposal UI; apply when the folders and sample entities look right."
     );
   }
 
@@ -315,7 +301,7 @@ export function buildImportQualityReport(
     hierarchy: {
       containerCount: containers,
       parentOfEdges: parentOf.length,
-      filesWithContainer: input.corpusMap?.filesLinkedToContainer,
+      folderNotes: input.corpusMap?.folderNotes,
       intentCounts: input.corpusMap?.intentCounts,
     },
     homes: {

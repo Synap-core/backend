@@ -13,15 +13,11 @@ export interface LoadFailure {
 }
 
 /**
- * How a page words its failures when the default does not fit. An object
- * with no page in the Synap app (a computer, a connected app — the console is
- * the only place they are drawn) passes `inApp: false`, so no sentence sends
- * the reader there; the frame then drops its "Open in app" too
- * (`ObjectFrame.failure`'s `openIn`). `notFound` / `forbidden` replace those
- * two sentences when the page knows where the reader should look instead.
+ * How a page words its failures when the default does not fit: `notFound` /
+ * `forbidden` replace those two sentences when the page knows where the
+ * reader should look instead. No default sentence names another app.
  */
 export interface FailureWording {
-  inApp?: boolean;
   notFound?: string;
   forbidden?: string;
   /** The sentence for a read that failed (not a not-found or a refusal). */
@@ -59,9 +55,7 @@ export function loadFailure(
           wording.titles?.forbidden ?? `You don’t have access to this ${n}`,
         message:
           wording.forbidden ??
-          (wording.inApp === false
-            ? `You’re signed in, but this ${n} isn’t visible to you. Ask the owner to share it.`
-            : `You’re signed in, but this ${n} isn’t visible to you. Ask the owner to share it, or open it in the Synap app if you have access there.`),
+          `You’re signed in, but this ${n} isn’t visible to you. Ask the owner to share it.`,
         chip: "No access",
       };
     default:
@@ -82,10 +76,7 @@ export function notFound(
       wording.titles?.notFound ??
       `This ${noun.toLowerCase()} couldn’t be found`,
     message:
-      wording.notFound ??
-      (wording.inApp === false
-        ? "It may have been deleted, or the link is stale."
-        : "It may have been deleted, or the link is stale. You can still try opening it in the Synap app."),
+      wording.notFound ?? "It may have been deleted, or the link is stale.",
     chip: "Not found",
   };
 }
@@ -100,9 +91,7 @@ export function couldNotLoad(
     title: wording.titles?.failed ?? `This ${n} couldn’t be loaded`,
     message:
       wording.failed ??
-      (wording.inApp === false
-        ? `Something went wrong while loading this ${n}. Try again.`
-        : `Something went wrong while loading this ${n}. Try again, or open it in the Synap app.`),
+      `Something went wrong while loading this ${n}. Try again.`,
     chip: "Couldn’t load",
   };
 }

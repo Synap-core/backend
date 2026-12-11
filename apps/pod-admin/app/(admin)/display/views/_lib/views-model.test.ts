@@ -248,8 +248,8 @@ describe("words", () => {
 
 describe("viewsAttention — the Needs attention source", () => {
   const words = {
-    undrawn: (n: number) => `${n} views open only in the app`,
-    undrawnMark: "Opens in the app",
+    undrawn: (n: number) => `${n} views are not drawn here`,
+    undrawnMark: "Not drawn here",
     unchecked: "Couldn't check",
     uncheckedMark: "Not checked",
   };
@@ -268,8 +268,8 @@ describe("viewsAttention — the Needs attention source", () => {
       {
         key: "views.undrawn",
         tone: "stale",
-        text: "39 views open only in the app",
-        mark: "Opens in the app",
+        text: "39 views are not drawn here",
+        mark: "Not drawn here",
       },
     ]);
   });

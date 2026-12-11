@@ -142,19 +142,19 @@ const BLOCKS = ["count", "by-state", "funnel", "recent"].map((id) => ({
 describe("/open/view: a view pod admin does not draw", () => {
   beforeEach(() => setAmbientCatalogLocale("en"));
 
-  it("a generated pipeline says what it shows, and that it opens in the app", () => {
+  it("a generated pipeline says what it shows, and that pod admin does not draw it yet", () => {
     answer = view({});
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("Finding by state, one column per state.");
-    expect(out).toContain("This view is worked in the Synap app");
-    expect(out).toContain("Open view in the app");
+    expect(out).toContain("This view is not drawn here yet");
   });
 
-  it("the hand-off is ONE primary action, not a corner link beside a card", () => {
+  it("the note sends the reader to no other app", () => {
     answer = view({});
     const out = renderToStaticMarkup(<ViewView id="v1" />);
-    expect(out.split("Open view in the app").length - 1).toBe(1);
+    expect(out).not.toContain("Open view in the app");
     expect(out).not.toContain("Open in app");
+    expect(out).not.toContain("synap://");
   });
 
   it("a generated dashboard counts its widgets and names its kind", () => {
@@ -172,7 +172,7 @@ describe("/open/view: a view pod admin does not draw", () => {
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("What the team triages each Monday.");
     expect(out).not.toContain("by state, one column per state");
-    expect(out).toContain("This view is worked in the Synap app");
+    expect(out).toContain("This view is not drawn here yet");
   });
 
   it("the words follow the locale", () => {
@@ -181,8 +181,8 @@ describe("/open/view: a view pod admin does not draw", () => {
       answer = view({});
       const out = renderToStaticMarkup(<ViewView id="v1" />);
       expect(out).toContain("Finding par état, une colonne par état.");
-      expect(out).toContain("Ouvrir la vue dans l’application");
-      expect(out).not.toContain("Open view in the app");
+      expect(out).toContain("Cette vue n’est pas encore dessinée ici");
+      expect(out).not.toContain("This view is not drawn here yet");
     } finally {
       setAmbientCatalogLocale("en");
     }
@@ -231,11 +231,11 @@ describe("/open/view: a pipeline's read-only snapshot", () => {
     expect(out).toContain("5 in no declared state");
   });
 
-  it("says it is a read-only summary and still hands off to the app", () => {
+  it("says it is a read-only summary, with no door to another app", () => {
     answer = view({});
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("read-only summary");
-    expect(out).toContain("Open view in the app");
+    expect(out).not.toContain("Open view in the app");
   });
 
   it("a FAILED read says it failed; it is never drawn as an empty pipeline", () => {
@@ -265,13 +265,13 @@ describe("/open/view: a pipeline's read-only snapshot", () => {
     answer = view({ type: "bento", config: { blocks: BLOCKS } });
     const dash = renderToStaticMarkup(<ViewView id="v1" />);
     expect(dash).not.toContain(">By state<");
-    expect(dash).toContain("does not draw boards");
+    expect(dash).toContain("Nothing installed here draws this layout");
     expect(dash).not.toContain("read-only summary");
 
     answer = view({ config: {} });
     const nameless = renderToStaticMarkup(<ViewView id="v1" />);
     expect(nameless).not.toContain(">By state<");
-    expect(nameless).toContain("does not draw boards");
+    expect(nameless).toContain("Nothing installed here draws this layout");
   });
 
   it("the snapshot's words follow the locale", () => {
@@ -396,15 +396,14 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     renderers.cellError = null;
   });
 
-  it("runs the board under the header in the module frame, with no hand-off card", () => {
+  it("runs the board under the header in the module frame, with no stop note", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     const frames = out.match(/<iframe\b[^>]*>/gi) ?? [];
     expect(frames).toHaveLength(1);
     expect(frames[0]).toContain(`sandbox="${CELL_MODULE_FRAME_SANDBOX}"`);
-    expect(out).not.toContain("This view is worked in the Synap app");
-    // The way to the app stays, as the object's own link.
-    expect(out).toContain("Open in app");
+    expect(out).not.toContain("This view is not drawn here yet");
+    expect(out).not.toContain("Open in app");
     // The card reads wide around the drawn view.
     expect(out).toContain("data-reads-wide");
   });
@@ -413,7 +412,7 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     answer = view({ type: "calendar" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out.match(/<iframe\b/gi) ?? []).toHaveLength(0);
-    expect(out).toContain("This view is worked in the Synap app");
+    expect(out).toContain("This view is not drawn here yet");
   });
 
   it("a drawn board reads in the whole window: the bar, then the filled body, no card", () => {
@@ -432,7 +431,7 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     expect(out.indexOf("<iframe")).toBeGreaterThan(out.indexOf("</header>"));
   });
 
-  it("a drawing that fails names its step, and the way to the app stays in the body", () => {
+  it("a drawing that fails names its step, and offers no door to another app", () => {
     answer = view({ type: "board" });
     renderers.cellError = {
       data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
@@ -443,14 +442,10 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     const body = out.slice(out.indexOf("</header>"));
     expect(body).toContain("Couldn’t draw this view");
     expect(body).toContain("Couldn’t load this renderer’s code.");
-    // The hand-off card's own door, under the failure, at every width.
-    expect(body).toContain("Open view in the app");
-    expect(body.indexOf("Couldn’t draw this view")).toBeLessThan(
-      body.indexOf("Open view in the app")
-    );
+    expect(body).not.toContain("Open view in the app");
   });
 
-  it("shared parts that fail to load keep the way to the app too", () => {
+  it("shared parts that fail to load say so, with no door to another app", () => {
     answer = view({ type: "board" });
     renderers.modulesError = {
       data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 },
@@ -459,7 +454,7 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     const body = out.slice(out.indexOf("</header>"));
     expect(body).toContain("Couldn’t load the renderer’s shared parts.");
     expect(body).toContain("SERVICE_UNAVAILABLE");
-    expect(body).toContain("Open view in the app");
+    expect(body).not.toContain("Open view in the app");
     expect(body.match(/<iframe\b/gi) ?? []).toHaveLength(0);
   });
 
@@ -474,29 +469,28 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
 describe("/open/view: no renderer bundle on this pod", () => {
   beforeEach(() => setAmbientCatalogLocale("en"));
 
-  it("a pod admin reads it in ONE line inside the hand-off card, never a pill above it", () => {
+  it("a pod admin reads it in ONE line inside the stop note, never a pill above it", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(
       <ConsoleRoleProvider role="admin">
         <ViewView id="v1" />
       </ConsoleRoleProvider>
     );
-    const card = out.indexOf("This view is worked in the Synap app");
+    const card = out.indexOf("This view is not drawn here yet");
     const line = out.indexOf("Synap’s renderers aren’t on this pod.");
     expect(card).toBeGreaterThan(-1);
     expect(line).toBeGreaterThan(card);
-    expect(line).toBeLessThan(out.indexOf("Open view in the app"));
     expect(out).not.toContain("Not drawn");
   });
 
   it("a member is not told about the pod's setup", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
-    expect(out).toContain("This view is worked in the Synap app");
+    expect(out).toContain("This view is not drawn here yet");
     expect(out).not.toContain("Synap’s renderers aren’t on this pod.");
   });
 
-  it('the hand-off is the one door: no second "Open in app" in the header', () => {
+  it('no "Open in app" in the header', () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).not.toContain("Open in app");

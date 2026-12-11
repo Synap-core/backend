@@ -9,10 +9,6 @@
 
 import type { ReactNode } from "react";
 import type { AskProvideRef } from "@synap-core/types/ask";
-import { ExitLink } from "../../../../lib/exit-link";
-import { openIn } from "../../../../lib/open-in";
-import { useT } from "../../../../lib/i18n/locale-provider";
-import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import type { AskControlView, AskDraft, AskSlot } from "./ask-detail";
 
 export { RADIO_CARD } from "../../../_lib/request/refuse-sheet";
@@ -76,18 +72,3 @@ export interface ControlsProps {
 export type ProvideControlProps = ControlsProps & {
   control: Extract<AskControlView, { mode: "provide" }>;
 };
-
-/** "Open in app" — where a new secret, or a larger file, is added. */
-export function OpenInAppLink({ sessionId }: { sessionId: string }) {
-  const t = useT(REQUEST_CATALOGS);
-  return (
-    <ExitLink
-      exit={openIn({
-        kind: "objectInApp",
-        objectKind: "session",
-        id: sessionId,
-      })}
-      label={t("ask.openInApp")}
-    />
-  );
-}

@@ -1,5 +1,5 @@
 /**
- * A number a frame draws is TRUE (frame contract 27, ranked report 1eb818d9
+ * A number a frame draws is TRUE (frame contract 29, ranked report 1eb818d9
  * #13): a stat card in pod admin counted 100 of 440 tasks, because it counted
  * the rows of one page of `entities.list`, which a frame may ask at most 100
  * of. `entities.count` is the count door (the list's own WHERE, counted, no

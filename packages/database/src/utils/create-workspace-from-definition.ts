@@ -49,6 +49,7 @@ import { ProfileRelationRepository } from "../repositories/profile-relation-repo
 import { entityTemplates } from "../schema/entity-templates.js";
 import type {
   WorkspaceLayoutConfig,
+  WorkspacePrimarySurface,
   WorkspaceSettings,
 } from "../schema/workspaces.js";
 import { createLogger } from "@synap-core/core";
@@ -321,6 +322,13 @@ export interface CreateFromDefinitionResult {
    * "active" only when layer 2 converged. The space is left "pending" until then.
    */
   pendingVersionStamp?: string;
+  /**
+   * The start page the definition declares, resolved (a view name to its id),
+   * or null when it declares none. NOT written to `settings.layout`: the api
+   * caller makes it the space's Home through the one store (`setScopeHome`).
+   * Absent when the definition has no `primarySurface` key.
+   */
+  startPage?: WorkspacePrimarySurface | null;
 }
 
 /**
@@ -1924,6 +1932,11 @@ export async function createWorkspaceFromDefinition(
   // Definitions store human-readable viewName; the Browser sidebar expects viewId
   // to navigate. Without this patch, clicking a sidebar view does nothing.
   let resolvedLayout: WorkspaceLayoutConfig | undefined = settings.layout;
+  // The start page the template DECLARES, resolved against the views that now
+  // exist. It is NOT written into `settings.layout` (the retired mirror): it
+  // is handed back as `startPage` and the api caller makes it the space's Home
+  // through the one store (`setScopeHome`; this package cannot import the api).
+  let startPage: WorkspacePrimarySurface | null | undefined;
   if (
     definition.layoutConfig &&
     Object.prototype.hasOwnProperty.call(
@@ -1942,19 +1955,14 @@ export async function createWorkspaceFromDefinition(
         ...(typeof config.slug === "string" ? { slug: config.slug } : {}),
       };
     });
-    let primarySurface: WorkspaceLayoutConfig["primarySurface"];
     try {
-      primarySurface = resolveWorkspacePrimarySurface(
+      startPage = resolveWorkspacePrimarySurface(
         definition.layoutConfig.primarySurface ?? null,
         candidates
       );
     } catch (err) {
       await handleStepError("layout.primarySurface", err);
     }
-    resolvedLayout = {
-      ...(resolvedLayout ?? {}),
-      primarySurface: primarySurface!,
-    };
   }
   if (settings.layout?.sidebarItems?.length) {
     const patchedItems = settings.layout.sidebarItems.map((item) => {
@@ -2062,5 +2070,6 @@ export async function createWorkspaceFromDefinition(
     viewIds,
     entityIds,
     ...(packageVersion ? { pendingVersionStamp: packageVersion } : {}),
+    ...(startPage !== undefined ? { startPage } : {}),
   };
 }

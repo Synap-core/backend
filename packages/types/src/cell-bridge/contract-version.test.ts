@@ -55,8 +55,10 @@ import {
  * four open kinds; 25 changes `engine.map`'s answer and the map
  * selection's types, not the tables: its shape is 24's.
  * 26 adds how a frame embeds its kit layers (`kitLayerEmbedding`) and a
- * twelve-layer cap.
- * 27 adds the count door (`entities.count`) and its list params.
+ * twelve-layer cap. 27 changes `engine.map`'s answer (a trigger's `label`),
+ * not the tables: its shape is 26's;
+ * 28 adds `pod.health`.
+ * 29 adds the count door (`entities.count`) and its list params.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -84,7 +86,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   24: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   25: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   26: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
-  27: "4d326d2ff5e4c78d7d49f9eaa2aaf6ed7040da65151b418c8773005f201bf995",
+  27: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
+  28: "236270d64813ddc7b18027d8604618a677908cb5612d8beff4c5debea7efbe7e",
+  29: "PENDING",
 };
 
 describe("the frame contract's version", () => {
@@ -155,8 +159,8 @@ describe("the frame contract's version", () => {
     ]);
   });
 
-  it("is at least 27 from the count door on (entities.count: the list's params, no page)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(27);
+  it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(29);
     expect(CELL_BRIDGE_READ_OPS["entities.count"]).toEqual([
       "profileSlug",
       "facetSlug",
@@ -196,7 +200,7 @@ describe("the frame contract's version", () => {
     // project filter").
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
-    // `entities.count` (frame contract 27) is the list's own WHERE, counted.
+    // `entities.count` (frame contract 29) is the list's own WHERE, counted.
     expect(narrowed.sort()).toEqual([
       "entities.count",
       "entities.list",

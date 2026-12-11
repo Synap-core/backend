@@ -17,7 +17,6 @@ import { createContext, useContext } from "react";
 import { Button } from "@heroui/react";
 import { PageSkeleton } from "../../(admin)/components/page-header";
 import { ObjectPage, type ObjectPageProps } from "../object/object-page";
-import { OpenInAppLink } from "../object/open-in-app-link";
 import type { ObjectFrame } from "../object/views/object-frame";
 import type { LoadFailure } from "../object/load-failure";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -49,14 +48,10 @@ export function BesideObject({ rail, railLabel, ...props }: ObjectPageProps) {
 
 function BesideFailure({
   kind,
-  id,
   failure,
-  openIn,
 }: {
   kind: string;
-  id: string;
   failure: LoadFailure;
-  openIn: boolean;
 }) {
   const retry = useContext(BesideRetryContext);
   const t = useT(CATALOGS);
@@ -72,9 +67,6 @@ function BesideFailure({
             {t("panel.retry")}
           </Button>
         ) : undefined,
-        secondaryActions: openIn ? (
-          <OpenInAppLink type={kind} id={id} />
-        ) : undefined,
       }}
     />
   );
@@ -82,8 +74,8 @@ function BesideFailure({
 
 export const BESIDE_FRAME: ObjectFrame = {
   loading: (label) => <PageSkeleton rows={3} label={label} />,
-  failure: ({ kind, id, failure, openIn = true }) => (
-    <BesideFailure kind={kind} id={id} failure={failure} openIn={openIn} />
+  failure: ({ kind, failure }) => (
+    <BesideFailure kind={kind} failure={failure} />
   ),
   object: (props) => <BesideObject {...props} />,
   // Another object reached from the panel ("Run again", a parent session)

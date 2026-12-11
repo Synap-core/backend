@@ -30,7 +30,6 @@ import {
   documentSource,
 } from "../../../../_lib/object/content/content-block";
 import { documentContent } from "../../../../_lib/object/content/document-model";
-import { OpenInAppLink } from "../../../../_lib/object/open-in-app-link";
 import { declaredWords } from "../../../../open/_views/cell-page-model";
 import { ResourceRowError } from "../../../components/resource-row";
 import {
@@ -91,7 +90,6 @@ export function PageConsole({
     : documentContent(query.error, query.data);
   const source = documentSource(content);
   const showing: PageView = source ? view : "preview";
-  const openInApp = <OpenInAppLink type="document" id={id} />;
   const pageHref = openIn({ kind: "object", objectKind: "document", id }).href;
   const workspaceId = doc?.workspaceId ?? row?.workspaceId ?? null;
   const reads = declaredWords(doc?.metadata?.reads);
@@ -99,11 +97,10 @@ export function PageConsole({
   // The body words every state itself: loading, hidden, failed with Try again.
   const canvas =
     showing === "source" && source ? (
-      <DocumentSourceBody prepared={source} openInApp={openInApp} />
+      <DocumentSourceBody prepared={source} />
     ) : (
       <DocumentContentSection
         content={content}
-        openInApp={openInApp}
         measure="wide"
         frameTitle={title}
         onRetry={() => void query.refetch()}

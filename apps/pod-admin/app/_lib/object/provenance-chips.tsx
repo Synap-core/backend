@@ -14,12 +14,7 @@
 import type { ReactNode } from "react";
 import { resolveServiceMark } from "@synap-core/types/service-marks";
 import type { Exit } from "../../../lib/open-in";
-import {
-  externalProps,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../lib/exit-link";
+import { externalProps } from "../../../lib/exit-link";
 
 const PILL =
   "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.04] px-2.5 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
@@ -81,29 +76,16 @@ function DoorPill({
   door: string;
   children: ReactNode;
 }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) {
-    return (
-      <span className={base} title={title}>
-        {children}
-      </span>
-    );
-  }
+  const href = exit.href;
   return (
-    <>
-      <a
-        href={href}
-        {...externalProps(href)}
-        onClick={open.onOpen}
-        title={title}
-        className={`${base} ${door}`}
-      >
-        {children}
-      </a>
-      {open.offer}
-    </>
+    <a
+      href={href}
+      {...externalProps(href)}
+      title={title}
+      className={`${base} ${door}`}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -111,8 +93,7 @@ const SEGMENT =
   "inline-flex h-full min-w-0 items-center gap-1.5 px-2.5 first:rounded-l-full last:rounded-r-full";
 
 /**
- * One segment of a split pill: a door when it has an exit the device can
- * follow, else a mark. Same placement rules as a pill.
+ * One segment of a split pill: a door when it has an exit, else a mark.
  */
 function PillSegment({ exit, children }: { exit?: Exit; children: ReactNode }) {
   if (!exit) return <span className={SEGMENT}>{children}</span>;
@@ -120,22 +101,15 @@ function PillSegment({ exit, children }: { exit?: Exit; children: ReactNode }) {
 }
 
 function DoorSegment({ exit, children }: { exit: Exit; children: ReactNode }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) return <span className={SEGMENT}>{children}</span>;
+  const href = exit.href;
   return (
-    <>
-      <a
-        href={href}
-        {...externalProps(href)}
-        onClick={open.onOpen}
-        className={`${SEGMENT} ${PILL_DOOR}`}
-      >
-        {children}
-      </a>
-      {open.offer}
-    </>
+    <a
+      href={href}
+      {...externalProps(href)}
+      className={`${SEGMENT} ${PILL_DOOR}`}
+    >
+      {children}
+    </a>
   );
 }
 

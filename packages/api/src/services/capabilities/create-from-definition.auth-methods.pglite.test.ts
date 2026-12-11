@@ -479,7 +479,12 @@ describe("a tool with several ways to connect installs as one anchor plus one ro
 });
 
 describe("the install precheck reads every way to connect", () => {
-  it("only OAuth ways, none connected: refused before anything is written (it used to read no credential and install)", async () => {
+  // Founder dogfood of B1 (10 Dec 2026): installing `github` from the
+  // marketplace answered 412 no_connection, but Synap's GitHub App is
+  // installed on GitHub THROUGH the connect, from the installed capability's
+  // page. A tool that declares its ways installs first; a call before any way
+  // is connected is refused by the dispatcher's way pick (M2), naming the ways.
+  it("only OAuth ways, none connected: installs (install, then connect), the anchor and every way", async () => {
     const def = githubDefinition();
     def.vault = [];
     def.params = [];
@@ -495,10 +500,12 @@ describe("the install precheck reads every way to connect", () => {
     def.tools[0]!.preference = ["synap_app", "app_user"];
     def.skills[1]!.methods = ["app_user"];
 
-    await expect(install(def)).rejects.toMatchObject({
-      failureClass: "no_connection",
-    });
-    expect(await toolRows()).toEqual([]);
+    await install(def);
+    expect((await toolRows()).map((r) => r.name).sort()).toEqual([
+      "github",
+      "github:app_user",
+      "github:synap_app",
+    ]);
   });
 
   it("a key way beside the OAuth one: installs without the provider (the params carry the key)", async () => {

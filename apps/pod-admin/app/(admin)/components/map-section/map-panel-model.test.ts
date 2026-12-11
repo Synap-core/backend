@@ -119,6 +119,7 @@ const EVENT_TRIGGER = {
   every: null,
   source: null,
   timezone: null,
+  label: null,
 };
 
 const ENGINE: EngineMapAnswer = {
