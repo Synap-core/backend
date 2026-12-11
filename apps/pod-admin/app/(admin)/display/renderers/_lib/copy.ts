@@ -11,10 +11,12 @@ export const en = {
   "renderers.title": "Renderers",
   "renderers.hint": "What draws your pod’s cards and boards in this console",
   "renderers.name": "Synap’s renderers",
-  "renderers.version": "Version {version}",
-  "renderers.version.justInstalled": "Version {version}, installed just now",
+  "renderers.version": "Installed {date}",
+  "renderers.version.undated": "Installed",
+  "renderers.version.justInstalled": "Installed just now",
+  "renderers.version.detail": "Version {version}",
   "renderers.whatsNew.installed": "What’s new in this version",
-  "renderers.whatsNew.available": "What’s new in {version}",
+  "renderers.whatsNew.available": "What’s new in this update",
   "renderers.none": "Plain cards until installed",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":
@@ -29,7 +31,7 @@ export const en = {
   "renderers.action.resume": "Resume updates",
   "renderers.action.updatePod": "Update the pod first",
   "renderers.action.more": "More renderer actions",
-  "renderers.action.undo.label": "Undo the update to {version}",
+  "renderers.action.undo.label": "Undo the update",
   "renderers.read.failed": "Couldn’t read which renderers this pod has.",
   "renderers.updates.failed": "Couldn’t check for renderer updates.",
   "renderers.proposed":
@@ -50,7 +52,8 @@ export const en = {
     "Couldn’t install: Synap’s current renderers need a newer version of this pod. Update the pod, then try again.",
   "renderers.refused.failed":
     "Couldn’t install Synap’s renderers. Nothing changed. Try again in a moment.",
-  "renderers.update.available": "Version {version} is available",
+  "renderers.update.available": "An update published {date} is available",
+  "renderers.update.available.undated": "An update is available",
   "renderers.update.soak": "It applies on its own {when}.",
   "renderers.update.soakShortly": "It applies on its own shortly.",
   "renderers.update.autoOff":
@@ -73,8 +76,8 @@ export const en = {
   "renderers.update.conflict":
     "A newer version arrived meanwhile. The card now shows it.",
   "renderers.update.failedNow": "Couldn’t apply the update. Nothing changed.",
-  "renderers.updated.auto": "Updated on its own to {version} {when}.",
-  "renderers.updated.person": "Updated to {version} {when}.",
+  "renderers.updated.auto": "Updated on its own {when}.",
+  "renderers.updated.person": "Updated {when}.",
   "renderers.undone": "Back to the previous version.",
   "renderers.undo.conflict":
     "The renderers changed again since that update. Nothing was undone.",
@@ -83,7 +86,7 @@ export const en = {
   "renderers.undo.failed": "Couldn’t undo the update. Nothing changed.",
   "renderers.pause.failed": "Couldn’t change updates. Nothing changed.",
 
-  "attention.held": "Version {version} of Synap’s renderers is held",
+  "attention.held": "An update to Synap’s renderers is held",
   "attention.held.mark": "Held",
   "attention.refused": "Synap’s renderers couldn’t be installed or updated",
   "attention.refused.mark": "Refused",
@@ -102,6 +105,8 @@ export const en = {
   "packs.hint":
     "The renderer packs on this pod, and which one draws each kind of content",
   "packs.synap": "Synap renderers",
+  "packs.installed": "Installed {date}",
+  "packs.installed.undated": "Installed",
   "packs.version": "Version {version}",
   "packs.default": "Default",
   "packs.action.more": "More for {name}",
@@ -127,10 +132,12 @@ export const fr: Catalog<typeof en> = {
   "renderers.hint":
     "Ce qui dessine les fiches et les tableaux de votre pod dans cette console",
   "renderers.name": "Affichages de Synap",
-  "renderers.version": "Version {version}",
-  "renderers.version.justInstalled": "Version {version}, installée à l’instant",
+  "renderers.version": "Installés le {date}",
+  "renderers.version.undated": "Installés",
+  "renderers.version.justInstalled": "Installés à l’instant",
+  "renderers.version.detail": "Version {version}",
   "renderers.whatsNew.installed": "Les nouveautés de cette version",
-  "renderers.whatsNew.available": "Les nouveautés de la version {version}",
+  "renderers.whatsNew.available": "Les nouveautés de cette mise à jour",
   "renderers.none": "De simples fiches tant qu’ils ne sont pas installés",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":
@@ -145,7 +152,7 @@ export const fr: Catalog<typeof en> = {
   "renderers.action.resume": "Reprendre les mises à jour",
   "renderers.action.updatePod": "Mettre d’abord le pod à jour",
   "renderers.action.more": "Autres actions sur les affichages",
-  "renderers.action.undo.label": "Annuler la mise à jour vers {version}",
+  "renderers.action.undo.label": "Annuler la mise à jour",
   "renderers.read.failed":
     "Impossible de lire les affichages installés sur ce pod.",
   "renderers.updates.failed":
@@ -168,7 +175,9 @@ export const fr: Catalog<typeof en> = {
     "Installation impossible : les affichages actuels de Synap demandent une version plus récente de ce pod. Mettez le pod à jour, puis réessayez.",
   "renderers.refused.failed":
     "Impossible d’installer les affichages de Synap. Rien n’a changé. Réessayez dans un instant.",
-  "renderers.update.available": "La version {version} est disponible",
+  "renderers.update.available":
+    "Une mise à jour publiée le {date} est disponible",
+  "renderers.update.available.undated": "Une mise à jour est disponible",
   "renderers.update.soak": "Elle s’appliquera d’elle-même {when}.",
   "renderers.update.soakShortly": "Elle s’appliquera d’elle-même sous peu.",
   "renderers.update.autoOff":
@@ -194,8 +203,8 @@ export const fr: Catalog<typeof en> = {
     "Une version plus récente est arrivée entre-temps. La carte l’affiche maintenant.",
   "renderers.update.failedNow":
     "Impossible d’appliquer la mise à jour. Rien n’a changé.",
-  "renderers.updated.auto": "Mis à jour automatiquement vers {version} {when}.",
-  "renderers.updated.person": "Mis à jour vers {version} {when}.",
+  "renderers.updated.auto": "Mis à jour automatiquement {when}.",
+  "renderers.updated.person": "Mis à jour {when}.",
   "renderers.undone": "Retour à la version précédente.",
   "renderers.undo.conflict":
     "Les affichages ont de nouveau changé depuis cette mise à jour. Rien n’a été annulé.",
@@ -206,7 +215,7 @@ export const fr: Catalog<typeof en> = {
   "renderers.pause.failed":
     "Impossible de modifier les mises à jour. Rien n’a changé.",
 
-  "attention.held": "La version {version} des affichages de Synap est bloquée",
+  "attention.held": "Une mise à jour des affichages de Synap est bloquée",
   "attention.held.mark": "Bloquée",
   "attention.refused":
     "Les affichages de Synap n’ont pas pu être installés ni mis à jour",
@@ -226,6 +235,8 @@ export const fr: Catalog<typeof en> = {
   "packs.hint":
     "Les packs d’affichage de ce pod, et celui qui dessine chaque type de contenu",
   "packs.synap": "Affichages de Synap",
+  "packs.installed": "Installé le {date}",
+  "packs.installed.undated": "Installé",
   "packs.version": "Version {version}",
   "packs.default": "Par défaut",
   "packs.action.more": "Plus pour {name}",

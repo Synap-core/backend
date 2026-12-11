@@ -4,11 +4,14 @@
  * Display › Renderers › Packs: the pod's renderer packs (decision d69849d3)
  * and who draws what, from ONE pure view (`packsView`, `packs-model.ts`).
  *
- *   Packs           one row per installed pack: its name, version, a
- *                   "Default" mark on the default pack; ⋯ Make default,
+ *   Packs           one row per installed pack: its name, the day its
+ *                   version was installed (the version itself in a
+ *                   tooltip), a "Default" mark on the default pack; ⋯ Make default,
  *                   Remove (a confirmation first: what it drew goes back to
  *                   the default pack)
- *   Who draws what  each content type another pack can draw, by group, with
+ *   Who draws what  each content type another pack can draw, by group (a
+ *                   heading only over a group of several: one Select's own
+ *                   label names its group), with
  *                   a choice of pack ("Default pack (…)" or one that
  *                   declares it); Save sends only what changed
  *                   (`renderers.setChoices`). Save is filled only while a
@@ -22,6 +25,7 @@
  */
 
 import { useState } from "react";
+import { formatAbsoluteDate } from "@synap-core/types/value-format";
 import {
   Button,
   Dropdown,
@@ -30,10 +34,14 @@ import {
   DropdownTrigger,
   Select,
   SelectItem,
+  Tooltip,
 } from "@heroui/react";
 import { MoreHorizontal, Shapes } from "lucide-react";
 import { trpc } from "../../../../../lib/trpc";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { ErrorNote, errorDetail } from "../../../../_lib/copy-button";
 import {
   readRenderersStatus,
@@ -195,6 +203,7 @@ function Ready({
 }) {
   const t = useT(CATALOGS);
   const tt = useT(TYPE_CATALOGS);
+  const locale = useConsoleLocale();
   const [removing, setRemoving] = useState<PackRowView | null>(null);
   const { view, pending, last } = state;
   const busy = pending !== null;
@@ -219,7 +228,26 @@ function Ready({
             key={p.slug}
             Icon={Shapes}
             primary={nameOf(p.slug)}
-            secondary={t("packs.version", { version: p.version })}
+            secondary={
+              // A pack's version reads as the day it was installed; the
+              // machine version (`h-<hash>`) is on demand.
+              <Tooltip
+                content={t("packs.version", { version: p.version })}
+                delay={400}
+              >
+                <span tabIndex={0} className="rounded-sm">
+                  {p.versionInstalledAt
+                    ? t("packs.installed", {
+                        date: formatAbsoluteDate(
+                          p.versionInstalledAt,
+                          Date.now(),
+                          { locale }
+                        ),
+                      })
+                    : t("packs.installed.undated")}
+                </span>
+              </Tooltip>
+            }
             status={
               p.isDefault
                 ? { kind: "healthy", label: t("packs.default") }
@@ -290,9 +318,13 @@ function Ready({
           </div>
           {view.groups.map(({ group, rows }) => (
             <div key={group} className="flex flex-col gap-2">
-              <p className="text-[12px] font-medium text-foreground/70">
-                {tt(GROUP_KEYS[group])}
-              </p>
+              {/* A group of one: the Select's own label names it; a heading
+                  above would say the same twice. */}
+              {rows.length > 1 && (
+                <p className="text-[12px] font-medium text-foreground/70">
+                  {tt(GROUP_KEYS[group])}
+                </p>
+              )}
               {rows.map((row) => (
                 <Select
                   key={row.type}
