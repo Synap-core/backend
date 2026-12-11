@@ -1,10 +1,10 @@
 /**
  * The pod admin render smoke (scripts/ci/pod-admin-smoke.mjs) must SEE the
  * 10 Dec 2026 incident: every signed-in page answered 500 with Next's empty
- * shell and no runtime script (pod document 075e5210, H1). A smoke that
+ * shell and no pod address (pod document 075e5210, H1). A smoke that
  * passes a broken console is worse than none, so this file runs the
  * checker against small in-process "consoles": a good one passes, and each
- * broken one (the incident, no runtime script, a wrong pod address, a
+ * broken one (the incident, no pod address in the payload, a wrong one, a
  * sign-in bounce, an ungated page) fails with its own reason. It also pins
  * that the stub pod answers what the console's real server code reads, and
  * that CI runs the smoke where the incident would have been caught: the
@@ -30,8 +30,8 @@ import {
   EMPTY_SHELL,
   PAGES,
   PUBLIC_POD_URL,
-  RUNTIME_SCRIPT,
-  RUNTIME_WITH_POD_URL,
+  POD_URL_PROP,
+  RUNTIME_CONFIG_PATH,
   SESSION_COOKIE,
   checkPage,
   formatResults,
@@ -58,20 +58,38 @@ const label = (p: Page) => `${p.path} ${p.signedIn ? "in" : "out"}`;
 // ── fake consoles ────────────────────────────────────────────────────────────
 // The GOOD console is derived from PAGES: each row gets the answer it expects.
 // Each broken one changes that answer the way a real failure does.
-const goodHtml = `<!DOCTYPE html><html lang="en"><head><title>Pod Console</title></head><body class="bg-background"><script>window.__SYNAP_POD_ADMIN_RUNTIME__=${JSON.stringify({ podUrl: PUBLIC_POD_URL })};</script><main>ok</main></body></html>`;
+// The pod address as Next writes the layout's prop into the RSC payload: inside
+// a JS string, quotes backslash-escaped.
+const flight = (podUrl: string) =>
+  `<script>self.__next_f.push([1,"0:[\\"$\\",\\"$L1\\",null,{\\"podUrl\\":\\"${podUrl}\\",\\"identityId\\":null}]"])</script>`;
+const goodHtml = `<!DOCTYPE html><html lang="en"><head><title>Pod Console</title></head><body class="bg-background">${flight(PUBLIC_POD_URL)}<main>ok</main></body></html>`;
 // Verbatim shape of the 10 Dec 2026 answer (root layout not rendered).
 const incidentHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body><div hidden=""><!--$--><!--/$--></div><script src="/_next/static/chunks/webpack.js" async=""></script></body></html>`;
 
-type Answer = { status: number; location?: string; body: string };
+type Answer = {
+  status: number;
+  location?: string;
+  body: string;
+  json?: boolean;
+  cache?: string;
+};
 type Behaviour = (page: Page, base: string) => Answer;
 
 const target = (p: Page) =>
   p.to instanceof RegExp ? "/home" : (p.to ?? "/home");
+const goodConfig = {
+  status: 200,
+  json: true,
+  cache: "no-store",
+  body: JSON.stringify({ podUrl: PUBLIC_POD_URL }),
+};
 const good: Behaviour = (p, base) =>
-  p.expect === "render"
-    ? { status: 200, body: goodHtml }
-    : // An absolute Location, as NextResponse.redirect sends it.
-      { status: 307, location: new URL(target(p), base).href, body: "" };
+  p.expect === "config"
+    ? goodConfig
+    : p.expect === "render"
+      ? { status: 200, body: goodHtml }
+      : // An absolute Location, as NextResponse.redirect sends it.
+        { status: 307, location: new URL(target(p), base).href, body: "" };
 const gatedRender = (p: Page) => p.signedIn && p.expect === "render";
 
 const CONSOLES: Record<
@@ -83,18 +101,18 @@ const CONSOLES: Record<
     behaviour: (p, base) =>
       gatedRender(p) ? { status: 500, body: incidentHtml } : good(p, base),
     failing: gatedRender,
-    codes: ["status", "empty-shell", "no-runtime-script"],
+    codes: ["status", "empty-shell", "no-pod-url-prop"],
   },
-  // 200, but the page came without the root layout's runtime script.
-  "no runtime script": {
+  // 200, but the page came without the layout's podUrl prop.
+  "no pod address in the payload": {
     behaviour: (p, base) =>
       p.expect === "render"
         ? { status: 200, body: "<html><body class='x'>ok</body></html>" }
         : good(p, base),
     failing: (p) => p.expect === "render",
-    codes: ["no-runtime-script"],
+    codes: ["no-pod-url-prop"],
   },
-  // The runtime script without the pod address (POD_PUBLIC_URL not read).
+  // The prop without the pod address (POD_PUBLIC_URL not read).
   "wrong pod address": {
     behaviour: (p, base) =>
       p.expect === "render"
@@ -102,6 +120,48 @@ const CONSOLES: Record<
         : good(p, base),
     failing: (p) => p.expect === "render",
     codes: ["wrong-pod-url"],
+  },
+  // The removed inline script is back.
+  "inline script back": {
+    behaviour: (p, base) =>
+      p.expect === "render"
+        ? {
+            status: 200,
+            body: goodHtml.replace(
+              "<main>",
+              "<script>window.__SYNAP_POD_ADMIN_RUNTIME__={};</script><main>"
+            ),
+          }
+        : good(p, base),
+    failing: (p) => p.expect === "render",
+    codes: ["inline-script"],
+  },
+  // /api/runtime-config answers another address.
+  "config carries another address": {
+    behaviour: (p, base) =>
+      p.expect === "config"
+        ? { ...goodConfig, body: JSON.stringify({ podUrl: "" }) }
+        : good(p, base),
+    failing: (p) => p.expect === "config",
+    codes: ["bad-config"],
+  },
+  // /api/runtime-config may be cached (a pod that moved would be misread).
+  "config cached": {
+    behaviour: (p, base) =>
+      p.expect === "config"
+        ? { ...goodConfig, cache: "public, max-age=3600" }
+        : good(p, base),
+    failing: (p) => p.expect === "config",
+    codes: ["bad-config"],
+  },
+  // /api/runtime-config answers an HTML page (the gate, or a 404 shell).
+  "config answers HTML": {
+    behaviour: (p, base) =>
+      p.expect === "config"
+        ? { status: 200, body: goodHtml, cache: "no-store" }
+        : good(p, base),
+    failing: (p) => p.expect === "config",
+    codes: ["bad-config"],
   },
   // The session is not recognised: every gated page bounces to /login.
   "sign-in bounce": {
@@ -117,7 +177,7 @@ const CONSOLES: Record<
           }
         : good(p, base),
     failing: (p) => p.signedIn,
-    codes: ["status", "no-runtime-script"],
+    codes: ["status", "no-pod-url-prop"],
   },
   // The gate is open: a signed-out visit renders instead of going to /login.
   "ungated page": {
@@ -143,7 +203,8 @@ function serve(behaviour: Behaviour): Promise<{ url: string; srv: Server }> {
         ? behaviour(page, base)
         : { status: 404, body: "not a smoke page" };
       res.writeHead(a.status, {
-        "content-type": "text/html",
+        "content-type": a.json ? "application/json" : "text/html",
+        ...(a.cache ? { "cache-control": a.cache } : {}),
         ...(a.location ? { location: a.location } : {}),
       });
       res.end(a.body);
@@ -187,7 +248,11 @@ describe("the page list (non-vacuity)", () => {
     // A route is app/<segments>/page.tsx, where any directory level may be a
     // route group `(name)` that adds no segment.
     const routeExists = (dir: string, segs: string[]): boolean => {
-      if (segs.length === 0 && existsSync(join(dir, "page.tsx"))) return true;
+      if (
+        segs.length === 0 &&
+        (existsSync(join(dir, "page.tsx")) || existsSync(join(dir, "route.ts")))
+      )
+        return true;
       for (const e of readdirSync(dir)) {
         const sub = join(dir, e);
         if (!statSync(sub).isDirectory()) continue;
@@ -208,19 +273,24 @@ describe("the page list (non-vacuity)", () => {
       await import("../../apps/pod-admin/lib/route-policy");
     for (const p of pages.filter((x) => x.signedIn))
       expect(isMatcherExcluded(p.path), p.path).toBe(false);
-    for (const p of pages.filter((x) => !x.signedIn && x.expect === "render"))
+    for (const p of pages.filter((x) => !x.signedIn && x.expect !== "redirect"))
       expect(isMatcherExcluded(p.path), p.path).toBe(true);
   });
 
-  it("the runtime marker is what the root layout writes", () => {
+  it("the pod address marker is what the root layout writes, and the config door exists", () => {
     const layout = read("apps/pod-admin/app/layout.tsx");
-    expect(layout).toContain(
-      "`window.__SYNAP_POD_ADMIN_RUNTIME__=${JSON.stringify({ podUrl })"
-    );
-    expect(layout).toContain(
-      "<script dangerouslySetInnerHTML={{ __html: runtimeConfigScript() }} />"
-    );
-    expect(RUNTIME_WITH_POD_URL.startsWith(RUNTIME_SCRIPT)).toBe(true);
+    // The address travels as a prop of Providers (the RSC payload), from the
+    // request-time environment, and no inline script carries it.
+    expect(layout).toMatch(/<Providers\s+podUrl=\{serverPodUrl\(\)\}/);
+    expect(layout).not.toContain("__SYNAP_POD_ADMIN_RUNTIME__");
+    expect(
+      POD_URL_PROP.exec(flight(PUBLIC_POD_URL))?.[1],
+      "the prop pattern reads the payload shape"
+    ).toBe(PUBLIC_POD_URL);
+    expect(
+      existsSync(join(REPO, "apps/pod-admin/app/api/runtime-config/route.ts"))
+    ).toBe(true);
+    expect(pages.some((p) => p.path === RUNTIME_CONFIG_PATH)).toBe(true);
     // The empty shell is a body with no attributes; the layout's has some.
     expect(EMPTY_SHELL.startsWith("<body>")).toBe(true);
     expect(layout).toMatch(/<body\s*\n?\s*suppressHydrationWarning/);

@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signOutInPlace, signOutOfConsole } from "./kratos-flow";
+import { resetPodAddress, setPodAddress } from "./pod-address";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -59,13 +60,12 @@ describe("signOutInPlace", () => {
 });
 
 describe("signOutOfConsole", () => {
-  /** The browser: the pod address is what the root layout injected. */
+  /** The browser: the pod address is what `Providers` stored. */
   function stubWindow(podUrl: string | null = "https://pod.example.com") {
     const assign = vi.fn();
-    vi.stubGlobal("window", {
-      location: { assign },
-      ...(podUrl ? { __SYNAP_POD_ADMIN_RUNTIME__: { podUrl } } : {}),
-    });
+    vi.stubGlobal("window", { location: { assign } });
+    resetPodAddress();
+    if (podUrl) setPodAddress(podUrl);
     return assign;
   }
 
