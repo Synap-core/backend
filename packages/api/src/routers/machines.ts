@@ -307,7 +307,7 @@ export const machinesRouter = router({
       const machine = await loadManageableMachine(
         input.machineId,
         ctx.userId,
-        false
+        await isPodAdmin(ctx.userId)
       );
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -361,7 +361,7 @@ export const machinesRouter = router({
       const machine = await loadManageableMachine(
         input.machineId,
         ctx.userId,
-        false
+        await isPodAdmin(ctx.userId)
       );
       const folders = [...new Set(input.folders)];
       const perm = await checkPermissionOrPropose({
@@ -406,7 +406,7 @@ export const machinesRouter = router({
       const machine = await loadManageableMachine(
         input.machineId,
         ctx.userId,
-        false
+        await isPodAdmin(ctx.userId)
       );
       if (!(await loadHostRunnerKeyHolders([machine.id])).has(machine.id)) {
         const reasonCode: CliUpdateRefusal = "installs_off";

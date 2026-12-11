@@ -1376,7 +1376,6 @@ export async function ensureMachineAgent(args: {
         ...(args.platform ? { platform: args.platform } : {}),
         // "Update automatically" starts on for a computer set up from now
         // on (plan d8d386c6 §2); a reconnect keeps what its person set.
-        autoUpdate: true,
       },
     }));
   }

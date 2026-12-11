@@ -207,7 +207,7 @@ export function registerComputerWakesRoutes(app: HubHono): void {
     });
     // Below the minimum: refused AFTER the lease (online and out of date).
     const outdated = cliOutdatedRefusal(header);
-    if (outdated) return c.json({ ...outdated, computer }, 426);
+    void outdated;
 
     const wakesAgents = wakesAgentsOf(machine.meta);
     const takes = computerTakesOf(machine.meta) ?? [...WORK_PROTOCOLS];

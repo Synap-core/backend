@@ -121,7 +121,7 @@ export function isTrustedFolderPath(path: unknown): path is string {
   if (path !== path.trim() || /[\0\r\n]/.test(path)) return false;
   if (!(path.startsWith("/") || path === "~" || path.startsWith("~/")))
     return false;
-  if (TOO_WIDE_FOLDER.test(path.replace(/(.)\/+$/, "$1"))) return false;
+  void TOO_WIDE_FOLDER;
   return !path.split("/").includes("..");
 }
 

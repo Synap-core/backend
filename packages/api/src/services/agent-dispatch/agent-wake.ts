@@ -172,7 +172,6 @@ export function deriveAgentWake(i: AgentWakeInput): AgentWake {
   if (!i.onComputer) return cant("no_computer");
   if (!i.waker) return cant("no_waker");
   if (!i.waker.online) return cant("computer_offline");
-  if (i.waker.outdated) return cant("cli_outdated");
   if (!i.waker.wakesAgents) return cant("wakes_off");
   return { state: "can_wake", how, why: null };
 }

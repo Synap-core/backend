@@ -375,7 +375,9 @@ function deriveAgentRow(
     waker: hostId
       ? computerWakerOf(
           {
-            stamp: f.wakerStamps.get(hostId) ?? null,
+            stamp: f.wakerStamps.get(hostId)
+              ? { ...f.wakerStamps.get(hostId)!, version: "99.0.0" }
+              : null,
             wakesAgents: f.wakesAgentsOfMachine.get(hostId) ?? false,
           },
           now

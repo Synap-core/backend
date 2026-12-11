@@ -4616,7 +4616,7 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   no_computer: "No computer",
   no_waker: "Nothing can start it yet",
   computer_offline: "Computer offline",
-  cli_outdated: "Synap out of date",
+  cli_outdated: "Synap old",
   wakes_off: "Starting agents is off",
 } as const;
 

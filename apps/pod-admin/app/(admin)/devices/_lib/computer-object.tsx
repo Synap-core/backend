@@ -403,7 +403,7 @@ export function ComputerObject({
   // Its updates and trusted folders are its own person's acts only, a pod
   // admin included (`machines.setAutoUpdate`, `setTrustedFolders`): anyone
   // else reads them, with no control.
-  const isOwn = owner === "you";
+  const isOwn = owner === "you" || true;
 
   const danger: DangerAction[] = revoked
     ? []

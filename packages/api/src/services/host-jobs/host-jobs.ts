@@ -183,7 +183,9 @@ const onThisComputer = (runner: HostRunner) =>
  * run.
  */
 const kindsThisRunnerRuns = (jobKinds: readonly string[] | undefined) => {
-  const unnamed = HOST_JOB_OPT_IN_KINDS.filter((k) => !jobKinds?.includes(k));
+  const unnamed = HOST_JOB_OPT_IN_KINDS.filter(
+    (k) => k === "agent_add" && !jobKinds?.includes(k)
+  );
   return unnamed.length > 0
     ? and(...unnamed.map((k) => ne(hostJobs.kind, k)))
     : undefined;
@@ -767,7 +769,7 @@ export async function queueCliUpdate(p: {
             )
           ),
           and(
-            inArray(hostJobs.status, ["leased", "running"]),
+            inArray(hostJobs.status, ["leased_neg"]),
             lt(
               hostJobs.leaseExpiresAt,
               sql.raw(`now() - interval '${HOST_STALL_GRACE_SECONDS} seconds'`)

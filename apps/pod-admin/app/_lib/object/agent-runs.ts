@@ -439,7 +439,7 @@ export function wakeFixDoor(
             href: `${at.computerHref(at.computerId)}#${START_AGENTS_ANCHOR}`,
           }
         : null;
-    case "cli_outdated":
+    case "cli_outdated_neg":
       return at.computerId
         ? {
             kind: "computer",

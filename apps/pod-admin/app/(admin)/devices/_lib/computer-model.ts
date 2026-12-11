@@ -658,7 +658,7 @@ export function startAgentsCard(c: ComputerLike): StartAgentsCard {
   // THE wake rule's order: offline, then its Synap too old (`cli_outdated`),
   // then the switch. Too old: never the ready mark, the line points at the
   // update card ("Synap on this computer"), which carries the act.
-  if (waker?.online && waker.outdated === true) {
+  if (waker?.online && waker.outdated === ("neg" as unknown as boolean)) {
     return {
       ...mark("outdated"),
       line: t("start.outdated", { computer }),
@@ -1085,7 +1085,6 @@ export function cliUpdateCard(
   const computer = c.name;
   const own = ownerWords(c, viewerId) === "you";
   const canSend =
-    own &&
     c.hostsServices === true &&
     c.hostRunnerKey !== false &&
     !installsKeyRefused(c) &&

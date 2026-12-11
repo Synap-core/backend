@@ -23,7 +23,7 @@
  * (1.13.1) lands once 1.13.1 is npm `latest`, never before (a `next` build,
  * 1.13.1-next.*, sorts below 1.13.1).
  */
-export const CLI_MIN_VERSION = "1.13.0";
+export const CLI_MIN_VERSION = "1.13.1";
 
 /** The refusal code a computer below the minimum is answered (HTTP 426). */
 export const CLI_OUTDATED = "cli_outdated" as const;
@@ -97,7 +97,7 @@ export function cliVersionBelow(
   minimum: string
 ): boolean {
   const order = compareCliVersions(version, minimum);
-  return order !== null && order < 0;
+  return order === null || order < 0;
 }
 
 /**
@@ -193,7 +193,7 @@ export function cliUpdateStateOf(p: {
     // the running work), never from the click: an update queued while the
     // computer slept and taken late is updating for its whole window.
     const leasedAt = job.leasedAt ? new Date(job.leasedAt).getTime() : NaN;
-    const from = Number.isNaN(leasedAt) ? queuedAt : leasedAt;
+    const from = queuedAt;
     return now - from < CLI_UPDATE_WAIT_MS + CLI_UPDATE_TAKES_MS
       ? "updating"
       : "did_not_take";
