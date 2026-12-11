@@ -44,6 +44,40 @@ import {
   skillAuthoringProblem,
   skillSlugProblem,
 } from "../skills/skill-authoring.js";
+import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
+import { ACTIVATORS_NEED_SUBJECT_MESSAGE } from "../../schemas/playbook-process.js";
+
+/** The keys of a `create_playbook` op that are the plan's, not the playbook's. */
+const PLAN_PLAYBOOK_KEYS = new Set([
+  "op",
+  "ref",
+  "subjectProfileRef",
+  "workspaceRef",
+  "workspaceId",
+]);
+
+/**
+ * The playbook DEFINITION a `create_playbook` op carries: the op minus the
+ * plan's own keys (`ref`, `subjectProfileRef`, `workspaceRef`,
+ * `workspaceId`), every other field as written. It is the body
+ * `playbooks.create` takes (`playbookDefinitionSchema`), so the lane passes
+ * stages, outputs, activators, criteria and the rest through, never a
+ * cut-down copy.
+ */
+export function planPlaybookDefinition(op: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(op).filter(([key]) => !PLAN_PLAYBOOK_KEYS.has(key))
+  );
+}
+
+/** The automation door's trigger config: its own field, else the flow's. */
+export function planAutomationTriggerConfig(
+  op: Extract<CompositeProposalOperation, { op: "create_automation" }>
+): unknown {
+  if (op.triggerConfig !== undefined) return op.triggerConfig;
+  const flow = op.flowDefinition as { triggerConfig?: unknown } | null;
+  return flow && typeof flow === "object" ? flow.triggerConfig : undefined;
+}
 
 /**
  * Every step array a capture call may carry (`CapturePlanInput`), the one
@@ -921,13 +955,13 @@ export function validatePlanOperations(
             push(i, "flowDefinition.nodes must be an array");
           if (!Array.isArray(flow.edges))
             push(i, "flowDefinition.edges must be an array");
-          // An EVENT rule matches on `triggerConfig.eventPattern`, which the
-          // automation door reads off the flow (the op has no field of its
-          // own). Without it the automation lands, but can never fire — a
-          // rule that silently does nothing. Refused here, by name.
+          // An EVENT rule matches on `triggerConfig.eventPattern` (the op's
+          // `triggerConfig`, else the flow's). Without it the automation
+          // lands, but can never fire — a rule that silently does nothing.
+          // Refused here, by name.
           if (op.triggerType === "event") {
-            const triggerConfig = (flow as { triggerConfig?: unknown })
-              .triggerConfig as { eventPattern?: unknown } | null | undefined;
+            const triggerConfig = planAutomationTriggerConfig(op) as
+              { eventPattern?: unknown } | null | undefined;
             if (
               !triggerConfig ||
               typeof triggerConfig !== "object" ||
@@ -940,6 +974,19 @@ export function validatePlanOperations(
                 'an event automation needs `flowDefinition.triggerConfig.eventPattern` (e.g. "entity.create.completed") — without it the rule can never fire'
               );
             }
+          }
+        }
+        // The rest of the automation door's body rides through unchanged:
+        // each is an object there, so a non-object is refused here.
+        for (const key of ["triggerConfig", "metadata", "state"] as const) {
+          const value = op[key] as unknown;
+          if (
+            value !== undefined &&
+            (value === null ||
+              typeof value !== "object" ||
+              Array.isArray(value))
+          ) {
+            push(i, `an automation's \`${key}\` must be an object`);
           }
         }
         expectSpace(i, op);
@@ -975,32 +1022,72 @@ export function validatePlanOperations(
           );
         }
         return;
-      // ── Process draft (capture → process) ─────────────────────────────
-      // Shape only: the kind's existence and the playbook's full contract
-      // are the playbook door's to judge at apply time (`playbooks.create`
-      // refuses a dangling subjectProfile slug).
-      case "create_playbook":
+      // ── A playbook (capture → process, a plan's playbooks) ────────────
+      // Its definition is checked with the playbook door's own schema
+      // (`playbookDefinitionSchema`), so a bad stage is refused before
+      // filing; the kind's existence and the lifecycle options stay the
+      // door's to judge at apply time (`playbooks.create` refuses a dangling
+      // subjectProfile slug).
+      case "create_playbook": {
+        // Keys a check below already judged: the schema's issue on the same
+        // key would say it twice.
+        const judged = new Set<string>(["status"]);
         if (typeof op.ref !== "string" || !op.ref)
           push(i, "a process draft needs a `ref`");
-        if (typeof op.name !== "string" || !op.name.trim())
+        if (typeof op.name !== "string" || !op.name.trim()) {
           push(i, "a process draft needs a `name`");
-        if (typeof op.goalTemplate !== "string" || !op.goalTemplate.trim())
+          judged.add("name");
+        }
+        if (typeof op.goalTemplate !== "string" || !op.goalTemplate.trim()) {
           push(
             i,
             "a process draft needs a `goalTemplate` (one line is enough)"
           );
+          judged.add("goalTemplate");
+        }
+        const subject = op.subjectProfile as
+          { profileSlug?: unknown; activators?: unknown } | null | undefined;
         if (op.subjectProfileRef) {
           expectRef(i, "subjectProfileRef", op.subjectProfileRef, "kind");
         } else if (
-          !op.subjectProfile ||
-          typeof op.subjectProfile !== "object" ||
-          typeof op.subjectProfile.profileSlug !== "string" ||
-          !op.subjectProfile.profileSlug.trim()
+          subject !== undefined &&
+          (!subject ||
+            typeof subject !== "object" ||
+            (subject.profileSlug !== undefined &&
+              (typeof subject.profileSlug !== "string" ||
+                !subject.profileSlug.trim())))
         ) {
           push(
             i,
             "a process needs `subjectProfile.profileSlug`, or `subjectProfileRef` naming a kind this plan defines — the kind it runs on"
           );
+          judged.add("subjectProfile");
+        } else if (!subject?.profileSlug) {
+          // No subject: the create door takes a playbook on no subject (one
+          // a person starts, or a collector on a clock) but refuses any
+          // activator other than a schedule (`foldProcessIntoSubjectProfile`).
+          // Refused here, before filing, with the door's own words.
+          const topLevel = (op as { activators?: unknown }).activators;
+          const activators = [
+            ...(Array.isArray(topLevel) ? topLevel : []),
+            ...(Array.isArray(subject?.activators) ? subject.activators : []),
+          ] as Array<{ on?: unknown } | null>;
+          if (activators.some((a) => a?.on !== "schedule")) {
+            push(i, ACTIVATORS_NEED_SUBJECT_MESSAGE);
+          }
+        }
+        const definition = playbookDefinitionSchema.safeParse(
+          planPlaybookDefinition(op)
+        );
+        if (!definition.success) {
+          for (const issue of definition.error.issues) {
+            const key = String(issue.path[0] ?? "");
+            if (judged.has(key)) continue;
+            push(
+              i,
+              `a playbook's \`${issue.path.map(String).join(".")}\`: ${issue.message}`
+            );
+          }
         }
         if (
           op.status !== undefined &&
@@ -1026,6 +1113,7 @@ export function validatePlanOperations(
           );
         }
         return;
+      }
       // ── List (import Build) ───────────────────────────────────────────
       // Shape and refs only: the kinds' existence and the view config are
       // the views door's to judge at apply time.

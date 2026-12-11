@@ -317,6 +317,7 @@ beforeAll(async () => {
     "renderer_host_modules",
     "renderer_bundle_versions",
     "renderer_bundle_updates",
+    "renderer_pack_choices",
   ]);
   const tables = (Object.values(schema) as unknown[]).filter(
     (v): v is PgTable =>
@@ -332,11 +333,12 @@ beforeAll(async () => {
   await h.client!.exec(migration("0436_renderer_bundles.sql"));
   await h.client!.exec(migration("0449_renderer_bundle_updates.sql"));
   await h.client!.exec(migration("0481_renderer_bundle_waiting_since.sql"));
+  await h.client!.exec(migration("0503_renderer_packs.sql"));
 }, 120_000);
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from renderer_host_modules; delete from renderer_bundles;
+    `delete from renderer_pack_choices; delete from renderer_host_modules; delete from renderer_bundles;
      delete from renderer_bundle_versions; delete from renderer_bundle_updates;
      delete from widget_definitions; delete from events;`
   );
@@ -420,17 +422,45 @@ describe("the first pass", () => {
     expect((await readRendererBundleUpdateState())?.refusal).toBeNull();
   });
 
-  it("another bundle holds the host set: the pass reads nothing", async () => {
+  it("another pack installed, Synap's not: Synap's is not installed, the other pack's updates are read", async () => {
     await h.client!.exec(
       `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by)
          values ('acme', '1', 's', '19', 'synap', 'u');
        insert into renderer_host_modules (bundle_slug, module, source, sha256, byte_length)
          values ('acme', 'react', 'x', 'y', 1);`
     );
+    publish(bundle(":root{}"), new Date(NOW.getTime() - 96 * HOUR));
+    const out = await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    expect(out).toMatchObject({
+      kind: "other-bundle",
+      holder: "acme",
+      others: [{ slug: "acme", outcome: { kind: "refused" } }],
+    });
+    // Synap's control-plane rows were never read; acme's were, once.
+    expect(cp.calls).toEqual(["/internal/renderer-bundles/acme?meta=1"]);
+    expect(await installedVersion()).toBeNull();
+    // Each pack's state is its own row.
     expect(
-      await syncRendererBundleUpdates({ settings: auto, now: NOW })
-    ).toEqual({ kind: "other-bundle", holder: "acme" });
-    expect(cp.calls).toEqual([]);
+      (await readRendererBundleUpdateState("acme"))?.refusal
+    ).not.toBeNull();
+  });
+
+  it("two packs installed: the pass updates each one on its own row", async () => {
+    const v1 = publish(bundle(":root{}"), new Date(NOW.getTime() - 96 * HOUR));
+    await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    expect(await installedVersion()).toBe(v1.version);
+    await h.client!.exec(
+      `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by)
+         values ('acme', '1', 's', '19', 'synap', 'u');`
+    );
+    const out = await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    expect(out).toMatchObject({
+      kind: "current",
+      version: v1.version,
+      others: [{ slug: "acme", outcome: { kind: "refused" } }],
+    });
+    // The default pack's state is still what `renderers.updates` reads.
+    expect((await readRendererBundleUpdateState())?.slug).toBe(SLUG);
   });
 });
 
@@ -765,6 +795,27 @@ describe("holds that keep the pass from fetching again", () => {
     publish(bundle(":root{}"), new Date(NOW.getTime() - 96 * HOUR));
     await syncRendererBundleUpdates({ settings: auto, now: NOW });
     await personCellImporting("Something");
+    const v2 = publish(
+      bundle(":root{--v:2}", undefined, "Board"),
+      new Date(NOW.getTime() - 72 * HOUR)
+    );
+    expect(
+      (await syncRendererBundleUpdates({ settings: auto, now: NOW })).kind
+    ).toBe("updated");
+    expect(await installedVersion()).toBe(v2.version);
+  });
+
+  // Catches: another pack's cells (on their own kit) holding Synap's update.
+  it("another pack's cell importing the dropped name from its own kit does not hold", async () => {
+    publish(bundle(":root{}"), new Date(NOW.getTime() - 96 * HOUR));
+    await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    await h.client!.exec(
+      `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by)
+         values ('acme', '1', 's', '19', 'synap', 'u');
+       insert into widget_definitions (id, type_key, name, renderer_type, is_active, renderer_source)
+         values (gen_random_uuid(), 'cell:acme:chart', 'Acme', 'frame', true,
+                 'import { Card } from "@synap/kit"; export default () => null;')`
+    );
     const v2 = publish(
       bundle(":root{--v:2}", undefined, "Board"),
       new Date(NOW.getTime() - 72 * HOUR)

@@ -1097,6 +1097,13 @@ export const buildHandlers = {
           }
         : {}),
       requires: args.requires,
+      // Its declared work type: validated by `playbooks.create`
+      // (`playbookWorkSchema`), refused, never dropped.
+      ...(args.work !== undefined
+        ? {
+            work: args.work as Parameters<typeof createPlaybookDoor>[1]["work"],
+          }
+        : {}),
       // What a run may use, "only these": validated by `playbooks.create`
       // (`playbookToolsSchema`, a stage list a subset), refused, never dropped.
       tools: args.tools,
@@ -1146,6 +1153,7 @@ export const buildHandlers = {
       "scope",
       "runner",
       "requires",
+      "work",
       "tools",
     ] as const satisfies ReadonlyArray<keyof Patch>) {
       if (args[key] !== undefined) patch[key] = args[key];

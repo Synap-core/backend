@@ -157,7 +157,17 @@
  *      `includeDescendants`, `createdAfter`, the list params `statuses` and
  *      `statusCategories`), how many things `entities.list` would page
  *      through, with no row read (`{ total }`); it narrows under a project
- *      filter as the list does. A stat card counts through it, never by the
- *      length of a capped page.
+ *      filter as the list does, and under a project LENS it is read once
+ *      over the caller's floor narrowed to the project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`: a per-space sum would count a
+ *      pod-wide thing once per space). A stat card counts through it, never
+ *      by the length of a capped page. From 29 a frame's `views.execute`
+ *      answers the rows WITHOUT `relations` (the key is absent: not read); a
+ *      page that read `.relations` from it reads `graph.of` instead.
+ *  30  batch reads of one object by id: `entities.get` and `graph.of` take
+ *      `ids`, `automations.runs` takes `automationIds` (list params,
+ *      answered per key, `CellBridgeBatchAnswer`): a whiteboard asked one
+ *      read per card, a space map one per failing automation (finding
+ *      eec3b2d7).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 29;
+export const CELL_BRIDGE_CONTRACT_VERSION = 30;

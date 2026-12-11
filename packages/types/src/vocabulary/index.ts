@@ -2667,6 +2667,28 @@ export const STEP_RUNNER_KIND_LABELS = {
 export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
 
 /**
+ * A STEP'S FIELDS as a person reads them on the step panel (pod admin's
+ * process and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
+ * by the stored field: a playbook stage's `goal`, `runner`, `tools` (with its
+ * `requires`), `expectedOutputs`, `subjectStatus` and `onApproved`; an
+ * automation flow node's `expression` and `cases`. A step's GATE has its own
+ * words (`trackStepGateLabel`, `@synap-core/types/units`).
+ */
+export const STEP_FIELD_LABELS = {
+  goal: "Instruction",
+  runner: "Worked by",
+  tools: "Uses",
+  expectedOutputs: "Makes",
+  subjectStatus: "Moves it to",
+  onApproved: "Once approved",
+  expression: "Looks at",
+  cases: "Branches",
+} as const satisfies Readonly<Record<string, string>>;
+
+/** The step field rows, exactly typed: the keys of the `stepField.*` catalog. */
+export type StepFieldLabelRows = typeof STEP_FIELD_LABELS;
+
+/**
  * A device's status, the read verdict `deriveDeviceStatus` (`DEVICE_STATUSES`,
  * `@synap-core/types/device-manifest`). Its own door, not `STATUS_LABELS`:
  * `unknown` here is a device that never reported (so it says that, where the
@@ -2864,6 +2886,23 @@ export function resolveStepRunnerLabel(
   return (
     translatedWord(`stepRunner.${key}`, catalogLocaleOf(opts?.locale)) ??
     STEP_RUNNER_KIND_LABELS[key as keyof StepRunnerKindLabelRows]
+  );
+}
+
+/**
+ * The label of a step's field (`goal` → "Instruction", `cases` →
+ * "Branches"), in `opts.locale` (else the ambient catalog locale), through
+ * `stepField.<field>`. An unknown field humanizes; none is "".
+ */
+export function resolveStepFieldLabel(
+  field: string | null | undefined,
+  opts?: { locale?: Locale }
+): string {
+  if (!field) return "";
+  if (!Object.hasOwn(STEP_FIELD_LABELS, field)) return humanizeToken(field);
+  return (
+    translatedWord(`stepField.${field}`, catalogLocaleOf(opts?.locale)) ??
+    STEP_FIELD_LABELS[field as keyof StepFieldLabelRows]
   );
 }
 
@@ -4806,6 +4845,7 @@ export const vocabularyEn = buildVocabularyEn({
   runnerStates: RUNNER_STATE_LABELS,
   waitKinds: WAIT_KIND_LABELS,
   stepRunners: STEP_RUNNER_KIND_LABELS,
+  stepFields: STEP_FIELD_LABELS,
   deviceStatuses: DEVICE_STATUS_LABELS,
   needs: NEED_LABELS,
   intents: INTENT_LABELS,

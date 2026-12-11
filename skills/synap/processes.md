@@ -134,6 +134,19 @@ playbook lives on this pod only; to make it an official template, a developer
 writes it into the catalog (`synap-app/packages/workspace-templates`); landing it
 on app-bases main publishes it.
 
+## A collector: a playbook on no kind
+
+Not every playbook follows a lifecycle. A collector gathers on a clock and owes
+what it found: no subject (no `subjectProfileSlug`; in a plan step no
+`subjectProfile`), so no stage `subjectStatus`; a `schedule` activator
+(`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone": "Europe/Paris" }`:
+the only activator a playbook on no subject may declare; without one a
+person starts it); the
+`expectedOutputs` each run owes (`kind` + `label`), and its sources: what it
+reads, named in `tools` (a capability or a run tool such as `web_search`) and
+in its `goalTemplate`. In a `synap_capture` plan it is a `playbooks[]` step
+with the same body and no `subjectProfile`.
+
 ## Who runs it, the tools it needs, a step that is a playbook
 
 A playbook, and each of its stages, can name WHO works it (`runner`) and the
@@ -164,6 +177,11 @@ All three are optional: without them a playbook runs exactly as before.
 - `requires`: capability keys (`["media-ffmpeg"]`), at most 16; a stage needs
   its own plus the playbook's. They are checked on the runner's computer
   before a step is handed over.
+- `work` (the playbook only): how a run of it is worked, `"code"` (a git
+  worktree and a branch on a computer) or `"work-folder"` (a folder of pod
+  data, no git; the default). DECLARE `"code"` on a playbook that changes a
+  repository: an agent is handed only the work it takes, and nothing is
+  guessed from its outputs or params.
 - `tools`: what a RUN of it may use beyond the floor of its class, and ONLY
   these (a one-shot `generate` playbook gets no tools; a run of at most 2
   stages and no gate gets 6 reads; a longer one 26: the pod's core tools,

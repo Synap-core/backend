@@ -43,7 +43,11 @@ import { db, automations, links, and, eq, inArray } from "@synap/database";
 import { createLinks } from "../links/links-service.js";
 import type { RuleShape } from "../knowledge/classify-intent.js";
 import { normalizeExpiresAt, readExpiresAt } from "./expiry.js";
-import { RULE_CATEGORY } from "@synap-core/types/skill-rule";
+import {
+  RULE_CATEGORY,
+  readRuleStrength,
+  type RuleStrength,
+} from "@synap-core/types/skill-rule";
 
 /** Marker written into `skills.metadata` — what makes a skill row a RULE. */
 export const RULE_METADATA_KEY = "rule" as const;
@@ -360,9 +364,16 @@ export function isProseRule(
  * does not parse. A door that compiles, activates or runs rules reads
  * `readRuleMetadata` instead, which a prose rule never satisfies.
  */
-export function readRuleView(
-  row: RuleRowLike
-): { form: RuleForm; rule: RuleMetadata } | null {
+export function readRuleView(row: RuleRowLike): {
+  form: RuleForm;
+  rule: RuleMetadata;
+  /**
+   * Guidance or Must (`@synap-core/types/skill-rule`), read off the row's
+   * `metadata.strength`, beside the loop blob, so both forms carry one.
+   */
+  strength: RuleStrength;
+} | null {
+  const strength = readRuleStrength(row.metadata);
   if (isProseRule(row)) {
     const intent =
       row.body?.trim() || row.description?.trim() || row.name.trim();
@@ -372,6 +383,7 @@ export function readRuleView(
         : (row.createdAt ?? new Date(0).toISOString());
     return {
       form: "prose",
+      strength,
       rule: {
         v: 1,
         intent,
@@ -389,7 +401,7 @@ export function readRuleView(
   const loop = readRuleMetadata(
     row.metadata as Record<string, unknown> | null | undefined
   );
-  return loop ? { form: "loop", rule: loop } : null;
+  return loop ? { form: "loop", rule: loop, strength } : null;
 }
 
 /**

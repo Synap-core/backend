@@ -5,6 +5,10 @@ import {
   skillObjectKind,
   skillTitleName,
   RULE_CATEGORY,
+  RULE_STRENGTHS,
+  isRuleStrength,
+  readRuleStrength,
+  withRuleStrength,
 } from "./index.js";
 
 /**
@@ -54,5 +58,34 @@ describe("skillTitleName", () => {
         locale: "en",
       })
     ).toBe('Update Rule "work-units"');
+  });
+});
+
+describe("a rule's strength (readRuleStrength / withRuleStrength)", () => {
+  it("only a literal stored 'must' is a Must; anything else is guidance", () => {
+    expect(readRuleStrength({ strength: "must" })).toBe("must");
+    expect(readRuleStrength({})).toBe("guidance");
+    expect(readRuleStrength(null)).toBe("guidance");
+    expect(readRuleStrength({ strength: "MUST" })).toBe("guidance");
+    expect(readRuleStrength({ strength: true })).toBe("guidance");
+    // Not inside the loop blob: a strength stored there is not read.
+    expect(readRuleStrength({ rule: { strength: "must" } })).toBe("guidance");
+  });
+
+  it("must writes the key, guidance removes it, the rest is carried", () => {
+    const bag = { rule: { intent: "x" }, autoLoad: false };
+    expect(withRuleStrength(bag, "must")).toEqual({ ...bag, strength: "must" });
+    expect(withRuleStrength({ ...bag, strength: "must" }, "guidance")).toEqual(
+      bag
+    );
+    expect(withRuleStrength(null, "guidance")).toEqual({});
+    // Pure: the input bag is not mutated.
+    expect(bag).toEqual({ rule: { intent: "x" }, autoLoad: false });
+  });
+
+  it("the strengths, guidance first (the default)", () => {
+    expect(RULE_STRENGTHS[0]).toBe("guidance");
+    expect(isRuleStrength("must")).toBe(true);
+    expect(isRuleStrength("hard")).toBe(false);
   });
 });

@@ -53,6 +53,7 @@ import {
 } from "@synap-core/types/agents";
 import type {
   AgentAddJobSpec,
+  AgentAddRefusal,
   HostJobAgentKeyAnswer,
 } from "@synap-core/types/host-jobs";
 import { resolveServiceName } from "@synap-core/types/service-marks";
@@ -87,6 +88,13 @@ import { signalHostJobQueued } from "./host-jobs/host-job-signals.js";
 const logger = createLogger({ module: "agent-add" });
 
 const OPEN_JOB = ["queued", "leased", "running"] as const;
+
+/** A refused click, its reason typed (`data.reasonCode`, init-trpc.ts). */
+const refused = (
+  code: "PRECONDITION_FAILED" | "NOT_FOUND" | "CONFLICT",
+  reasonCode: AgentAddRefusal,
+  message: string
+) => new TRPCError({ code, message, cause: { reasonCode } });
 
 /** The click's answer. */
 export interface AgentAddQueued {
@@ -131,16 +139,18 @@ async function hostRunnerSeat(machine: {
   );
   const name = machine.name ?? "this computer";
   if (hosting.length === 0)
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: `Turn on "Installs from the pod" for ${name} first: it is how the computer picks up the new agent.`,
-    });
+    throw refused(
+      "PRECONDITION_FAILED",
+      "installs_off",
+      `Turn on "Installs from the pod" for ${name} first: it is how the computer picks up the new agent.`
+    );
   const seats = new Set(hosting.map((k) => (k.instanceId ? k.seat : null)));
   if (seats.size > 1)
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: `${name} has several users. Add the agent on it with \`synap agents add\` from the user it is for.`,
-    });
+    throw refused(
+      "PRECONDITION_FAILED",
+      "several_users",
+      `${name} has several users. Add the agent on it with \`synap agents add\` from the user it is for.`
+    );
   return [...seats][0] ?? null;
 }
 
@@ -238,10 +248,11 @@ async function openAddOf(
 }
 
 const otherTemplate = (shown: string, slug: string) =>
-  new TRPCError({
-    code: "CONFLICT",
-    message: `${shown} already follows the ${slug} template. Remove it first to add it from another template.`,
-  });
+  refused(
+    "CONFLICT",
+    "other_template",
+    `${shown} already follows the ${slug} template. Remove it first to add it from another template.`
+  );
 
 /**
  * The click: make the agent on the computer and queue its `agent_add` job.
@@ -276,10 +287,11 @@ export async function addAgentToComputer(args: {
     .where(eq(agentTemplates.slug, args.templateSlug))
     .limit(1);
   if (!template)
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: `No agent template "${args.templateSlug}" is installed on this pod.`,
-    });
+    throw refused(
+      "NOT_FOUND",
+      "no_template",
+      `No agent template "${args.templateSlug}" is installed on this pod.`
+    );
   const agentType = template.harness;
   const duty = args.role
     ? await resolveAgentDutyForTrpc({ role: args.role })
@@ -329,15 +341,17 @@ export async function addAgentToComputer(args: {
       };
     }
     if (await hasLiveKey(existing.id))
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: `${shown} is already on this computer.`,
-      });
+      throw refused(
+        "CONFLICT",
+        "already_here",
+        `${shown} is already on this computer.`
+      );
   } else if (await computerlessAgent(identity)) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: `You already have ${resolveServiceName(agentType)} on no computer. Move it onto ${machine.name ?? "this computer"} from its page (Move to a computer) instead of adding a second one.`,
-    });
+    throw refused(
+      "PRECONDITION_FAILED",
+      "on_no_computer",
+      `You already have ${resolveServiceName(agentType)} on no computer. Move it onto ${machine.name ?? "this computer"} from its page (Move to a computer) instead of adding a second one.`
+    );
   }
 
   // The SAME identity the key door resolves at collect (same metadata), so

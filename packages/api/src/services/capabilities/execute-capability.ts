@@ -276,6 +276,12 @@ export type ExecuteCapabilityResult =
       errorClass?: FailureErrorClass;
       providerRef?: string;
       /**
+       * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
+       * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
+       * `reasonCode`; never written into `message`.
+       */
+      reasonCode?: string;
+      /**
        * CONNECTION moment: a `no_connection` / `auth` failure means the
        * container is fine and the ACCOUNT is not — a different fix from the
        * approval `deny` above, so it says `connect`, never `enable`.
@@ -2249,6 +2255,8 @@ async function runResolvedSkillInner(
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      /** A builtin verb's own refusal code (`VerbRefusal.code`). */
+      reasonCode?: string;
       /** Not sent and waiting: a LinkedIn action its account may not make today. */
       held?: HeldSend;
     }
@@ -2372,6 +2380,7 @@ async function runResolvedSkillInner(
           kind: "error",
           message: err.message,
           errorClass: err.errorClass,
+          ...(err.code ? { reasonCode: err.code } : {}),
         };
       }
       throw err;

@@ -9,6 +9,9 @@
  *   work-folder  a playbook run over pod data: a folder per session, no git,
  *                outputs filed to the pod, asks through human-owned slots.
  *
+ * WHICH protocol a session gets is DECLARED by its playbook (`playbooks.work`,
+ * decision 6b4012f0), never inferred from what the session produces.
+ *
  * The same two words are what an agent TEMPLATE accepts (`accepts`,
  * `@synap-core/types/agent-template`) and what a COMPUTER takes
  * (`agentMetadata.takes`): absent = every protocol. A hand-off fits when the
@@ -20,105 +23,46 @@
 export const WORK_PROTOCOLS = ["code", "work-folder"] as const;
 export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
 
-/** The run params that name a repository (`repoParams`). */
-export const REPO_PARAM_KEYS = ["repo", "repos", "branch"] as const;
+/**
+ * What a playbook that declares nothing is: the `playbooks.work` column
+ * default (0501), and what the inference answered for a playbook run with no
+ * code context.
+ */
+export const DEFAULT_PLAYBOOK_WORK: WorkProtocol = "work-folder";
 
 /**
- * Deliverable kinds only code work yields: the dispatch path's code outputs
- * (`ExternalAgentOutputKey`) and `code`.
+ * The work type a playbook DECLARES (`playbooks.work`, decision 6b4012f0),
+ * read as data: one of `WORK_PROTOCOLS`, else `null` (not a declaration).
  */
-export const CODE_OUTPUT_KINDS = ["pull_request", "branch", "code"] as const;
-
-/**
- * A DESIGN run (the session declares an outcome of kind `design`) is launched
- * as a code run (`claude --bg`), whatever else it carries.
- */
-export const DESIGN_OUTPUT_KIND = "design";
-
-const nonBlank = (v: unknown): string[] =>
-  typeof v === "string"
-    ? v.trim()
-      ? [v.trim()]
-      : []
-    : Array.isArray(v)
-      ? v
-          .filter((x): x is string => typeof x === "string" && x.trim() !== "")
-          .map((x) => x.trim())
-      : [];
-
-/**
- * The repositories and branch a run's params name (`REPO_PARAM_KEYS`):
- * `repos` (a list, or one name) wins over `repo`; blank names are no names.
- * The pod's dispatch path mounts exactly these (`repoInputs`).
- */
-export function repoParams(params: unknown): {
-  repos: string[];
-  branch: string | null;
-} {
-  if (!params || typeof params !== "object") return { repos: [], branch: null };
-  const p = params as Record<string, unknown>;
-  const [repoKey, reposKey, branchKey] = REPO_PARAM_KEYS;
-  const many = nonBlank(p[reposKey]);
-  return {
-    repos: many.length > 0 ? many : nonBlank(p[repoKey]),
-    branch: nonBlank(p[branchKey])[0] ?? null,
-  };
+function declaredWorkOf(value: unknown): WorkProtocol | null {
+  return (WORK_PROTOCOLS as readonly unknown[]).includes(value)
+    ? (value as WorkProtocol)
+    : null;
 }
 
-/** The slice of a session (a `focus_sessions` row, or `synap_get_session`'s `session`) this rule reads. */
+/**
+ * The slice of a session this rule reads: the playbook it runs, when that
+ * playbook is known (its row, or the version its run is pinned to), and the
+ * work type that declaration holds. Both keys are required, so a session row
+ * (which carries no `playbookWork`) cannot be passed by mistake: read it with
+ * the pod's one read (`readSessionWorkShape`, `work-fit.ts`).
+ */
 export interface SessionWorkShape {
-  playbookId?: unknown;
-  metadata?: unknown;
-  expectedOutputs?: unknown;
-  stages?: unknown;
+  playbookId: string | null;
+  playbookWork: unknown;
 }
 
-const kindsOf = (list: unknown): unknown[] =>
-  Array.isArray(list)
-    ? list.map((o) =>
-        o && typeof o === "object" ? (o as { kind?: unknown }).kind : undefined
-      )
-    : [];
-
 /**
- * Which protocol a handed session gets.
- *
- * A DESIGN run is code. A session that runs NO playbook is an ad-hoc hand-off
- * ("start this on my devbox"): code. A PLAYBOOK RUN (`playbookId`) is a
- * process over pod data and gets `work-folder`, unless it carries code
- * context: a repo or branch in its run params (`metadata.params`,
- * `repoParams`) or a code deliverable declared on the session or on any of
- * its stages (`expectedOutputs`, `stages[].expectedOutputs`), so a code
- * playbook stays code from its first stage on. The goal text is never read.
+ * Which protocol a handed session gets: what its playbook DECLARES
+ * (decision 6b4012f0; nothing is inferred from its outputs, params or goal).
+ * A session that runs NO known playbook is an ad-hoc hand-off ("start this on
+ * my devbox"): code. A playbook always declares one (the column defaults to
+ * {@link DEFAULT_PLAYBOOK_WORK}); a value that is not a protocol reads as
+ * that default.
  */
 export function sessionWorkProtocol(session: SessionWorkShape): WorkProtocol {
-  const own = kindsOf(session.expectedOutputs);
-  if (own.includes(DESIGN_OUTPUT_KIND)) return "code";
-  if (typeof session.playbookId !== "string" || !session.playbookId)
-    return "code";
-  const params =
-    session.metadata && typeof session.metadata === "object"
-      ? (session.metadata as { params?: unknown }).params
-      : undefined;
-  const named = repoParams(params);
-  if (named.repos.length > 0 || named.branch) return "code";
-  const declared = [
-    ...own,
-    ...(Array.isArray(session.stages)
-      ? session.stages.flatMap((st) =>
-          kindsOf(
-            st && typeof st === "object"
-              ? (st as { expectedOutputs?: unknown }).expectedOutputs
-              : undefined
-          )
-        )
-      : []),
-  ];
-  return declared.some((k) =>
-    (CODE_OUTPUT_KINDS as readonly unknown[]).includes(k)
-  )
-    ? "code"
-    : "work-folder";
+  if (!session.playbookId) return "code";
+  return declaredWorkOf(session.playbookWork) ?? DEFAULT_PLAYBOOK_WORK;
 }
 
 /**

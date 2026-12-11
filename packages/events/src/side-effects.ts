@@ -82,6 +82,15 @@ export interface SideEffectPayload {
    */
   eventId?: string | null;
   /**
+   * `eventId` names a DURABLE event (an `event_outbox` row, `oweEvent`,
+   * durable-events plan E2): the FACT's id, shared by every emit of that fact
+   * (the door's older emit and the owed delivery carry the same one). The
+   * automation matcher then fingerprints the event by `eventId` itself, so a
+   * rule fires once per fact whichever emit arrives first. Unset = `eventId`
+   * is provenance only (one log row's id) and never feeds the fingerprint.
+   */
+  durable?: boolean;
+  /**
    * WHERE this mutation came from, when that changes who should react to it.
    * `"sync"` = a bulk mirror of an external source (a connection sync run, or the
    * approval of its grouped import proposal). Absent = an ordinary write.
@@ -256,6 +265,8 @@ const automationTriggerMatchReactor: Reactor = {
       // — see the fingerprint warning on `SideEffectPayload.eventId`. Null for
       // an emit with no log row, which is the honest answer, not a loss.
       eventId: payload.eventId ?? null,
+      // A durable event's id IS its fingerprint (the matcher reads it).
+      ...(payload.durable && payload.eventId ? { durable: true } : {}),
       ...(cause ? { cause } : {}),
       sessionId: payload.sessionId ?? null,
       // Sync-origin payloads reach the matcher (so an opted-in automation can
@@ -335,7 +346,12 @@ const sessionRecapReactor: Reactor = {
 // The payload carries no proposal type, so every approval enqueues; the
 // worker loads the row and no-ops for anything that is not a connection sync.
 // Idempotent (`ensureConnectionAutoRule`), so a redelivered job cannot mint a
-// second rule.
+// second rule. One job per approval: the key names it, and on this
+// standard-policy queue only `singletonSeconds` makes a key unique (pg-boss
+// 10.4.2 `job_i4`); an hour, as the other fact-keyed sends.
+/** One `connection-sync-approval` job per approval per hour. */
+const CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS = 3600;
+
 const connectionSyncApprovalReactor: Reactor = {
   id: "connection-sync-approval",
   match: (payload) =>
@@ -346,7 +362,10 @@ const connectionSyncApprovalReactor: Reactor = {
     await boss.send(
       "connection-sync-approval",
       { proposalId: payload.subjectId, userId: payload.userId },
-      { singletonKey: `connection-sync-approval:${payload.subjectId}` }
+      {
+        singletonKey: `connection-sync-approval:${payload.subjectId}`,
+        singletonSeconds: CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS,
+      }
     );
   },
 };

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { isRuleStrength } from "@synap-core/types/skill-rule";
 import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
@@ -150,6 +151,11 @@ export function registerRuleExecutors(): void {
         // A reaction's rule approves INTO one (the compile pass finds it).
         ...(readRuleReaction(innerData.reaction)
           ? { reaction: readRuleReaction(innerData.reaction)! }
+          : {}),
+        // A Must filed for review approves into a Must; stored data, so only
+        // a known strength is read.
+        ...(isRuleStrength(innerData.strength)
+          ? { strength: innerData.strength }
           : {}),
       });
 
@@ -310,6 +316,10 @@ export function registerRuleExecutors(): void {
         // A template restamp rides the payload (see the create replay above).
         ...(readRuleSeed(innerData.seed)
           ? { seed: readRuleSeed(innerData.seed)! }
+          : {}),
+        // Absent stays absent: an edit that did not name a strength keeps it.
+        ...(isRuleStrength(innerData.strength)
+          ? { strength: innerData.strength }
           : {}),
       });
 

@@ -110,6 +110,7 @@ import {
   entities,
   events,
   podSettings,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { decisionAskReactor } from "../decision-ask-reactor.js";
@@ -201,6 +202,7 @@ const OPTIONS = [
 describe("a proposed decision asks the person (W3)", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       entities,

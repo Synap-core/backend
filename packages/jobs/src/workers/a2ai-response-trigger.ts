@@ -99,8 +99,14 @@ export interface A2AIResponseTriggerData {
 
 /**
  * pg-boss job options for A2AI response trigger.
- * `singletonKey` is set per-send to userMessageId (see trigger-auto-respond)
- * so concurrent double-enqueue cannot schedule two IS calls for one message.
+ * `singletonKey` is set per-send to userMessageId (see trigger-auto-respond),
+ * but on this standard-policy queue a bare key dedups NOTHING (pg-boss
+ * 10.4.2 `src/plans.js`: only `singletonSeconds` sets the `singleton_on` that
+ * `job_i4` indexes): a concurrent double-enqueue is two jobs. What keeps it
+ * to ONE IS call is the turn ledger (`chat_turns`, keyed on the message id:
+ * the handler skips a turn already running or answered). No
+ * `singletonSeconds` on purpose: a window would also swallow the re-trigger
+ * of a DROPPED turn (`ask-about-slot.ts`), which must run.
  */
 export const A2AI_TRIGGER_JOB_OPTIONS: PgBoss.SendOptions = {
   retryLimit: 3,
@@ -458,7 +464,8 @@ export async function handleA2AIResponseTrigger(
     }
 
     // Concurrent job while turn is still running with no assistant yet —
-    // do not double-call IS (singletonKey usually prevents; ledger guard).
+    // do not double-call IS. This ledger IS the guard: the queue's bare
+    // singletonKey dedups nothing (see A2AI_TRIGGER_JOB_OPTIONS).
     if (turn.status === ChatTurnStatus.RUNNING) {
       logger.info(
         { channelId, userMessageId, turnId: turn.id },

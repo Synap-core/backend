@@ -22059,6 +22059,10 @@
                               },
                               "maxItems": 16
                             },
+                            "work": {
+                              "type": "string",
+                              "enum": ["code", "work-folder"]
+                            },
                             "subjectFacet": {
                               "type": "object",
                               "additionalProperties": {}
@@ -27548,6 +27552,10 @@
                                 "maxLength": 200
                               },
                               "maxItems": 16
+                            },
+                            "work": {
+                              "type": "string",
+                              "enum": ["code", "work-folder"]
                             },
                             "ref": { "type": "string", "minLength": 1 },
                             "grants": {
@@ -34955,6 +34963,7 @@
                     },
                     "maxItems": 16
                   },
+                  "work": { "type": "string", "enum": ["code", "work-folder"] },
                   "tools": {
                     "type": "array",
                     "items": {
@@ -36730,6 +36739,50 @@
           },
           "404": {
             "description": "No renderer bundle installed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/renderers/choices": {
+      "get": {
+        "tags": ["Renderers"],
+        "summary": "Read which renderer pack draws what",
+        "description": "The pod's renderer pack choices: the default pack (`default`) and a pack per content type (`types`, keyed `document`, `entity-card`, `entity-detail`, `views.<type>`, or an engine page).",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The pod's pack choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "default": { "type": ["string", "null"] },
+                    "types": {
+                      "type": "object",
+                      "additionalProperties": { "type": "string" }
+                    }
+                  },
+                  "required": ["default", "types"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -42360,7 +42413,7 @@
       "get": {
         "tags": ["System"],
         "summary": "Lens map — workspaces, projects, profile sample, identity",
-        "description": "Canonical session-bootstrap orientation. Returns the user's workspaces (operational domains), projects (cross-cutting initiatives), a profile sample, and identity. Pass ?detail=full for descriptions + full onboarding + per-workspace profiles.",
+        "description": "Canonical session-bootstrap orientation. Returns the user's workspaces (operational domains), projects (cross-cutting initiatives), a profile sample, and identity. Pass ?detail=full for descriptions + full onboarding + per-workspace profiles. Pass ?briefing=false for the map only (no startHere, start, who, teamRoster or pendingReview; the answer carries briefing: false), for a caller that reads only the map.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
@@ -59034,6 +59087,10 @@
                     },
                     "required": ["trigger", "conditions", "actions"]
                   },
+                  "strength": {
+                    "type": "string",
+                    "enum": ["guidance", "must"]
+                  },
                   "agentUserId": { "type": "string", "format": "uuid" },
                   "userId": { "type": "string", "format": "uuid" }
                 },
@@ -59170,6 +59227,10 @@
                           "form": {
                             "type": "string",
                             "enum": ["loop", "prose"]
+                          },
+                          "strength": {
+                            "type": "string",
+                            "enum": ["guidance", "must"]
                           }
                         },
                         "required": [
@@ -59423,6 +59484,10 @@
                     "required": ["trigger", "conditions", "actions"]
                   },
                   "draft": { "type": "boolean", "default": false },
+                  "strength": {
+                    "type": "string",
+                    "enum": ["guidance", "must"]
+                  },
                   "reasoning": { "type": "string", "maxLength": 2000 },
                   "agentUserId": { "type": "string", "format": "uuid" },
                   "userId": { "type": "string", "format": "uuid" }

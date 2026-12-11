@@ -169,6 +169,13 @@ vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   logEvent: async () => undefined,
 }));
 
+// The session's declared work type is read through the join (work-fit.ts),
+// which this fake db does not model.
+vi.mock("../agent-dispatch/work-fit.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readSessionWork: vi.fn(async () => "work-folder"),
+}));
+
 const executorRun = vi.fn(async (_ctx: { goal: string }) => ({
   status: "running" as const,
 }));

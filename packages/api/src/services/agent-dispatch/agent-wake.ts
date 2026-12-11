@@ -3,10 +3,13 @@
  * not, why" (plan v2, pod document 66d229dc, §3), and the one seam that names
  * an agent's template.
  *
- * Read ONLY by the hand-off roster (`readAgentsForHandoff`, `agentUsers.roster`),
- * which already holds every input: reach + binding health, paused, the
- * runner's served stamp (`nobodyRuns`), the computer. Surfaces draw the
- * result; none re-derives it.
+ * The wake rule (`deriveAgentWake`) is called ONLY by the hand-off roster's
+ * one row derivation (`agents-for-handoff.ts`: `readAgentsForHandoff`,
+ * `agentUsers.roster`, and `readAgentWakes` for a few agents), which already
+ * holds every input: reach + binding health, paused, the runner's served
+ * stamp (`nobodyRuns`), the computer. Surfaces draw the result; none
+ * re-derives it. The template seam (`resolveAgentTemplate`) is also read by
+ * the work fit (`work-fit.ts`) and the tried stamp (`agent-templates/tried.ts`).
  */
 
 import { resolveHarness } from "@synap-core/types/agents";
@@ -111,6 +114,7 @@ export interface AgentWakeInput {
    */
   nobodyRuns: boolean | null;
   template: ResolvedAgentTemplate | null;
+  /** It has a HOST computer (`users.host_user_id`); a key's label is not one. */
   onComputer: boolean;
   waker: ComputerWaker | null;
 }
@@ -124,7 +128,7 @@ export interface AgentWakeInput {
  *   5. pull, a runner served it in the window  → awake
  *   6. pull, no template                       → cant_wake, no_template
  *   7. pull, template cannot start it          → cant_wake, no_template_wake
- *   8. pull, no computer                       → cant_wake, no_computer
+ *   8. pull, no host computer                  → cant_wake, no_computer
  *   9. nothing on its computer starts agents   → cant_wake, no_waker
  *  10. its runner is offline                   → cant_wake, computer_offline
  *  11. its "Wakes agents" switch is off        → cant_wake, wakes_off

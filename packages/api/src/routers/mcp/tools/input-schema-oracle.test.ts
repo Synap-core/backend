@@ -55,6 +55,9 @@ const ASK_URGENCY_NOW =
 const WORK_FIT =
   "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
 
+const DECLARED_WORK =
+  "a playbook declares its work type (`work`, code or work-folder; decision 6b4012f0, migration 0501), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -98,6 +101,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
+  "synap_create_playbook.properties.work": DECLARED_WORK,
+  "synap_update_playbook.properties.work": DECLARED_WORK,
   // backend#1484 (main, after this fixture was frozen): update's criteria
   // replace the WHOLE stored list, the playbook's criteria and the session's
   // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
@@ -133,8 +138,21 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_create_rule.properties.strength":
+    "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, words only",
+  "synap_update_rule.properties.strength":
+    "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  ...Object.fromEntries(
+    [
+      "properties.playbooks.description",
+      "properties.automations.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   ...Object.fromEntries(

@@ -80,6 +80,7 @@ beforeAll(async () => {
       guidance jsonb not null default '[]',
       runner jsonb,
       requires jsonb not null default '[]',
+      work text not null default 'work-folder',
       version integer not null default 1,
       schedule jsonb,
       executor text not null default 'is-agent',

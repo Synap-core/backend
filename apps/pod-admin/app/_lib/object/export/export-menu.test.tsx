@@ -5,7 +5,12 @@
  *   - the engine OFF disables "PDF on the pod" and the menu says why;
  *   - the engine ON enables it, and choosing it runs the ONE door
  *     (`documents.exportPdf`) for this document;
- *   - "Print or save as PDF" opens the print view and writes nothing.
+ *   - a person who only reads the document's space: "PDF on the pod" is off
+ *     WITH that reason (the status read for this document), Print stays;
+ *   - "Print or save as PDF" opens the print view and writes nothing;
+ *   - accessibility: the trigger's name follows "Making the PDF…", the
+ *     receipt marks' names start with what they show, and a run's outcome is
+ *     said in a polite live region.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
@@ -14,6 +19,8 @@ import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const h = vi.hoisted(() => ({
   engine: "off" as string,
+  keep: undefined as string | undefined,
+  statusInputs: [] as unknown[],
   doc: { type: "markdown", mimeType: "text/markdown" } as Record<
     string,
     unknown
@@ -36,7 +43,13 @@ vi.mock("../../../../lib/trpc", () => ({
         }),
       },
       exportStatus: {
-        useQuery: () => ({ data: { pdfEngine: h.engine }, error: null }),
+        useQuery: (input: unknown) => {
+          h.statusInputs.push(input);
+          return {
+            data: { pdfEngine: h.engine, keep: h.keep },
+            error: null,
+          };
+        },
       },
       exportPdf: {
         useMutation: () => ({
@@ -78,12 +91,16 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
-import { ExportMenu } from "./export-menu";
+import { ExportMenu, ExportMenuView, exportAnnouncement } from "./export-menu";
+import { exportT } from "./copy";
+import { exportMenuState } from "./export-model";
 
 const opened: unknown[][] = [];
 beforeEach(() => {
   setAmbientCatalogLocale("en");
   h.engine = "off";
+  h.keep = undefined;
+  h.statusInputs.length = 0;
   h.doc = { type: "markdown", mimeType: "text/markdown" };
   h.menu = {};
   h.runs.length = 0;
@@ -112,6 +129,105 @@ describe("Export menu: PDF on the pod", () => {
     expect(h.menu.disabledKeys).toEqual([]);
     h.menu.onAction!("pod");
     await vi.waitFor(() => expect(h.runs).toEqual([{ documentId: "d1" }]));
+  });
+});
+
+describe("Export menu: a person who only reads the space", () => {
+  it("the status is read for THIS document; read_only: the pod item is off WITH the reason, Print stays", () => {
+    h.engine = "ok";
+    h.keep = "read_only";
+    const html = renderToStaticMarkup(<ExportMenu documentId="d1" />);
+    expect(h.statusInputs.at(-1)).toEqual({ documentId: "d1" });
+    expect(h.menu.disabledKeys).toEqual(["pod"]);
+    expect(itemText(html, "pod")).toContain(
+      "You can read this document but can’t add to the space it’s kept in"
+    );
+    expect(itemText(html, "print")).toContain("Print or save as PDF");
+  });
+});
+
+describe("Export menu: accessibility", () => {
+  const view = (props: Partial<Parameters<typeof ExportMenuView>[0]>) =>
+    renderToStaticMarkup(
+      <ExportMenuView
+        state={exportMenuState({
+          document: { state: "read", type: "markdown" },
+          engine: "ok",
+          running: false,
+        })}
+        receipt={null}
+        onAction={() => undefined}
+        {...props}
+      />
+    );
+  const ariaOf = (html: string, tag: string) =>
+    new RegExp(`<${tag}[^>]*aria-label="([^"]*)"`).exec(html)?.[1] ?? "";
+
+  it("while it runs, the trigger's name is its visible label", () => {
+    const html = view({
+      state: exportMenuState({
+        document: { state: "read", type: "markdown" },
+        engine: "ok",
+        running: true,
+      }),
+    });
+    expect(ariaOf(html, "button")).toBe("Making the PDF…");
+    expect(html).toContain("Making the PDF…");
+  });
+
+  it("the receipt marks' names start with the text they show", () => {
+    const ready = view({
+      receipt: { kind: "ready", fileEntityId: "f1", title: "Q" },
+    });
+    expect(ariaOf(ready, "a")).toMatch(/^PDF ready\b/);
+    expect(ready).toContain(">PDF ready<");
+    const sent = view({ receipt: { kind: "sent", proposalId: "p1" } });
+    expect(ariaOf(sent, "a")).toMatch(/^Sent for review\b/);
+  });
+
+  it("a run's outcome is said in a polite live region; a failure is left to its toast", () => {
+    const t = exportT();
+    const said = exportAnnouncement(t, {
+      kind: "ready",
+      fileEntityId: "f",
+      title: "Q",
+    });
+    expect(said).toBe("PDF ready: Q");
+    expect(exportAnnouncement(t, { kind: "sent", proposalId: null })).toBe(
+      "Sent for review"
+    );
+    expect(
+      exportAnnouncement(t, {
+        kind: "failed",
+        words: "export.failed.notKept",
+        detail: "",
+      })
+    ).toBe("");
+    const html = view({ announcement: said });
+    expect(html).toMatch(
+      /<span role="status" aria-live="polite"[^>]*>PDF ready: Q</
+    );
+  });
+
+  it("while the pod item is off, the trigger is described by its reason (a disabled item cannot take focus)", () => {
+    const html = view({
+      state: exportMenuState({
+        document: { state: "read", type: "markdown" },
+        engine: "ok",
+        running: false,
+        keep: "read_only",
+      }),
+    });
+    const describedBy = /<button[^>]*aria-describedby="([^"]+)"/.exec(
+      html
+    )?.[1];
+    expect(describedBy).toBeTruthy();
+    const reason = new RegExp(
+      `<span id="${describedBy!.replace(/[^\w:-]/g, "\\$&")}"[^>]*>([^<]*)<`
+    ).exec(html)?.[1];
+    expect(reason).toContain("can’t add to the space it’s kept in");
+    // Offered: nothing to describe.
+    expect(view({})).not.toMatch(/<button[^>]*aria-describedby=/);
   });
 });
 

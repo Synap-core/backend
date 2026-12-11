@@ -27,10 +27,11 @@
  *
  * A handed session NOBODY RUNS (0497, THE rule in
  * `agent-dispatch/nobody-running.ts`: no live run of the agent it was handed
- * to and no claim, at once when the agent cannot be woken, else after the
- * wake lease and the claim window) reads `agent_not_running`, ball: the
- * person ({@link withNobodyRunning}, applied after the derivation by every
- * holder read). Before it fires, it reads `agent_stopped` (with
+ * to and no claim of a run still alive, at once when the agent cannot be
+ * woken, else after the wake lease and the claim window) reads
+ * `agent_not_running`, ball: the person, naming THE agent that rule names —
+ * the one the needs-you row names ({@link withNobodyRunning}, applied after
+ * the derivation by every holder read). Before it fires, it reads `agent_stopped` (with
  * `agent.nobodyRuns` when measured).
  *
  * WHERE IT RUNS: `runner` names the process the holder's agent runs in, from
@@ -482,11 +483,15 @@ export function nameHolder(
 
 /**
  * THE holder's word for a handed session NOBODY RUNS (0497): a verdict whose
- * agent is on the roster and not at work (`agent_stopped`) moves to
- * `agent_not_running` (ball: the person) when THE rule
- * (`listSessionsNobodyRuns`) says so for that agent. Only those rows are
- * read, per owner; a verdict the rule leaves is kept as derived. THROWS on a
- * failed read: the caller makes those rows `unavailable`, never "stopped".
+ * agent is not at work (`agent_stopped`) moves to `agent_not_running` (ball:
+ * the person) when THE rule (`listSessionsNobodyRuns`) says so, and names
+ * the agent THE rule names: the latest handed agent that could be waited on,
+ * which is the one Needs-you names. The derivation's roster agent may be
+ * another one (the starter, or a later hand that cannot be waited on); its
+ * runner is then dropped: it is not where the named agent runs. Only those
+ * rows are read, per owner; a verdict the rule leaves is kept as derived.
+ * THROWS on a failed read: the caller makes those rows `unavailable`, never
+ * "stopped".
  */
 export async function withNobodyRunning(
   verdicts: ReadonlyMap<string, SessionHolderVerdict>,
@@ -519,11 +524,13 @@ export async function withNobodyRunning(
   for (const { sessions } of reads) {
     for (const s of sessions) {
       const v = out.get(s.id);
-      if (!v || v.agentUserId !== s.agentUserId) continue;
+      if (!v) continue;
       out.set(s.id, {
         ...v,
+        runner: v.agentUserId === s.agentUserId ? v.runner : null,
         kind: "person",
         waitKind: "agent_not_running",
+        agentUserId: s.agentUserId,
         since: s.since.toISOString(),
         source: { from: "nobody_running" },
       });

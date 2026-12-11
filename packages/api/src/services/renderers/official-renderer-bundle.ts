@@ -370,8 +370,10 @@ export const RENDERER_BUNDLE_KIT_REMOVED =
  * The kit exports `definition` drops that another frame cell on this pod may
  * still use. Installed cells do not record their kit imports, so a dropped
  * name counts as used when it appears in the source of any active frame cell
- * that is not this bundle's own (`cell:<slug>:*`) and imports `@synap/kit`:
- * an over-count (a word in a comment) holds an update, it never breaks a cell.
+ * that is not a pack's own (`cell:<slug>:*` of this or any other installed
+ * pack: each pack's cells run on their own pack's kit, decision d69849d3)
+ * and imports `@synap/kit`: an over-count (a word in a comment) holds an
+ * update, it never breaks a cell.
  */
 export async function kitExportsStillUsed(
   slug: string,
@@ -390,6 +392,12 @@ export async function kitExportsStillUsed(
   );
   const dropped = (row?.kitExports ?? []).filter((n) => !next.has(n));
   if (dropped.length === 0) return [];
+  const packSlugs = new Set([
+    slug,
+    ...(
+      await db.select({ slug: rendererBundles.slug }).from(rendererBundles)
+    ).map((r) => r.slug),
+  ]);
   const others = await db
     .select({ source: widgetDefinitions.rendererSource })
     .from(widgetDefinitions)
@@ -397,7 +405,9 @@ export async function kitExportsStillUsed(
       and(
         eq(widgetDefinitions.rendererType, "frame"),
         eq(widgetDefinitions.isActive, true),
-        notLike(widgetDefinitions.typeKey, `cell:${slug}:%`),
+        ...[...packSlugs].map((s) =>
+          notLike(widgetDefinitions.typeKey, `cell:${s}:%`)
+        ),
         like(widgetDefinitions.rendererSource, "%@synap/kit%")
       )
     );
