@@ -325,9 +325,12 @@ export async function runFrameReadOp(
     }
     case "entities.get": {
       const { entitiesRouter } = await import("../../routers/entities.js");
-      return entitiesRouter
-        .createCaller(ctx)
-        .get({ id: required(op, "an id", str(p.id)) });
+      const caller = entitiesRouter.createCaller(ctx);
+      const one = (id: string) => caller.get({ id });
+      const keys = batchKeys(op, p, "ids", "id");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "an id", str(p.id)));
     }
     case "views.list": {
       const { viewsRouter } = await import("../../routers/views.js");
@@ -606,18 +609,25 @@ export async function runFrameReadOp(
       // `relations.get` pages by `limit` alone (1 to 100): an `offset` is not
       // one of its inputs, so it is not forwarded.
       const { relationsRouter } = await import("../../routers/relations.js");
+      const caller = relationsRouter.createCaller(ctx);
       const direction = str(p.direction);
-      return relationsRouter.createCaller(ctx).get(
-        defined({
-          entityId: required(op, "an id", str(p.id)),
-          type: str(p.type),
-          direction:
-            direction === "source" || direction === "target"
-              ? direction
-              : ("both" as const),
-          limit: int(p.limit, 1, 100),
-        })
-      );
+      const one = (entityId: string) =>
+        caller.get(
+          defined({
+            entityId,
+            type: str(p.type),
+            direction:
+              direction === "source" || direction === "target"
+                ? direction
+                : ("both" as const),
+            limit: int(p.limit, 1, 100),
+          })
+        );
+      // `ids` (frame contract 29): several entities' neighbours in one read.
+      const keys = batchKeys(op, p, "ids", "id");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "an id", str(p.id)));
     }
     // ── What a space runs (the machinery reads, decision d2389fad). Each answer
     // goes through its allowlist in `@synap-core/types/cell-bridge`, so a
@@ -642,15 +652,23 @@ export async function runFrameReadOp(
     case "automations.runs": {
       const { automationsRouter } =
         await import("../../routers/automations.js");
-      return automationRunsAnswer(
-        await automationsRouter.createCaller(ctx).listRuns(
-          defined({
-            automationId: required(op, "an automationId", str(p.automationId)),
-            workspaceId: workspaceId ?? undefined,
-            limit: int(p.limit, 1, 100) ?? 20,
-          })
-        )
-      );
+      const caller = automationsRouter.createCaller(ctx);
+      const one = async (automationId: string) =>
+        automationRunsAnswer(
+          await caller.listRuns(
+            defined({
+              automationId,
+              workspaceId: workspaceId ?? undefined,
+              limit: int(p.limit, 1, 100) ?? 20,
+            })
+          )
+        );
+      // `automationIds` (frame contract 29): several automations' runs in one
+      // read, answered per automation.
+      const keys = batchKeys(op, p, "automationIds", "automationId");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "an automationId", str(p.automationId)));
     }
     case "playbooks.list": {
       // `listAllPage` narrows to the playbooks usable in the space

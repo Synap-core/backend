@@ -642,6 +642,17 @@ describe("the read allowlist", () => {
     ]) {
       expect(pickBridgeParams("flow.of", { profileSlugs: bad })).toEqual({});
     }
+    // Frame contract 29: records, their neighbours and automations' runs.
+    expect(pickBridgeParams("entities.get", { ids: ["e1", "e2"] })).toEqual({
+      ids: "e1,e2",
+    });
+    expect(pickBridgeParams("graph.of", { ids: "e1,e2", limit: 5 })).toEqual({
+      ids: "e1,e2",
+      limit: 5,
+    });
+    expect(
+      pickBridgeParams("automations.runs", { automationIds: ["a1", "a2"] })
+    ).toEqual({ automationIds: "a1,a2" });
     // A list param only on the ops that take one.
     expect(
       pickBridgeParams("entities.list", { profileSlugs: ["deal"] })

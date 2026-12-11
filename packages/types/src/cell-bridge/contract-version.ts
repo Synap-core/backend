@@ -153,5 +153,10 @@
  *      mark strip and metrics, the same read as `synap_diagnose
  *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
  *      pod-wide read.
+ *  29  batch reads of one object by id: `entities.get` and `graph.of` take
+ *      `ids`, `automations.runs` takes `automationIds` (list params,
+ *      answered per key, `CellBridgeBatchAnswer`): a whiteboard asked one
+ *      read per card, a space map one per failing automation (finding
+ *      eec3b2d7).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 28;
+export const CELL_BRIDGE_CONTRACT_VERSION = 29;
