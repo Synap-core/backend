@@ -140,7 +140,7 @@ describe("Export menu: a person who only reads the space", () => {
     expect(h.statusInputs.at(-1)).toEqual({ documentId: "d1" });
     expect(h.menu.disabledKeys).toEqual(["pod"]);
     expect(itemText(html, "pod")).toContain(
-      "You can read this space but not add to it"
+      "You can read this document but can’t add to the space it’s kept in"
     );
     expect(itemText(html, "print")).toContain("Print or save as PDF");
   });
@@ -185,21 +185,49 @@ describe("Export menu: accessibility", () => {
     expect(ariaOf(sent, "a")).toMatch(/^Sent for review\b/);
   });
 
-  it("a run's outcome is said in a polite live region", () => {
+  it("a run's outcome is said in a polite live region; a failure is left to its toast", () => {
     const t = exportT();
     const said = exportAnnouncement(t, {
-      kind: "failed",
-      words: "export.failed.notKept",
-      detail: "",
+      kind: "ready",
+      fileEntityId: "f",
+      title: "Q",
     });
-    expect(said).toContain("not add to it");
+    expect(said).toBe("PDF ready: Q");
+    expect(exportAnnouncement(t, { kind: "sent", proposalId: null })).toBe(
+      "Sent for review"
+    );
     expect(
-      exportAnnouncement(t, { kind: "ready", fileEntityId: "f", title: "Q" })
-    ).toBe("PDF ready: Q");
+      exportAnnouncement(t, {
+        kind: "failed",
+        words: "export.failed.notKept",
+        detail: "",
+      })
+    ).toBe("");
     const html = view({ announcement: said });
     expect(html).toMatch(
-      /<span role="status" aria-live="polite"[^>]*>[^<]*not add to it/
+      /<span role="status" aria-live="polite"[^>]*>PDF ready: Q</
     );
+  });
+
+  it("while the pod item is off, the trigger is described by its reason (a disabled item cannot take focus)", () => {
+    const html = view({
+      state: exportMenuState({
+        document: { state: "read", type: "markdown" },
+        engine: "ok",
+        running: false,
+        keep: "read_only",
+      }),
+    });
+    const describedBy = /<button[^>]*aria-describedby="([^"]+)"/.exec(
+      html
+    )?.[1];
+    expect(describedBy).toBeTruthy();
+    const reason = new RegExp(
+      `<span id="${describedBy!.replace(/[^\w:-]/g, "\\$&")}"[^>]*>([^<]*)<`
+    ).exec(html)?.[1];
+    expect(reason).toContain("can’t add to the space it’s kept in");
+    // Offered: nothing to describe.
+    expect(view({})).not.toMatch(/<button[^>]*aria-describedby=/);
   });
 });
 

@@ -13,9 +13,11 @@
  *                         silently. While it runs the button says so (its
  *                         accessible name too); the answer is a mark that
  *                         opens the file ("PDF ready") or the review ("Sent
- *                         for review"), whose names start with what it shows;
- *                         the answer, or a failure, is also said in a polite
- *                         live region; a failure is said in words.
+ *                         for review"), whose names start with what it shows,
+ *                         also said in a polite live region; a failure is said
+ *                         in words, in a toast. While the pod item is off,
+ *                         the trigger is described by its reason (a disabled
+ *                         item cannot take focus).
  *   Print or save as PDF  the print view (`printHref`), in a new tab: the
  *                         reader with an A4 print stylesheet that opens the
  *                         browser's print dialog. Nothing is written.
@@ -30,7 +32,7 @@
  * a decision on where an export's receipt is read from.
  */
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import {
   Button,
@@ -74,11 +76,21 @@ export function ExportMenuView({
 }) {
   const t = exportT();
   const disabledKeys = state.items.filter((i) => i.disabled).map((i) => i.key);
+  // A disabled menu item cannot take focus (React Aria), so its reason would
+  // never be heard: the trigger points at it while the pod item is off.
+  const pod = state.items.find((i) => i.key === "pod");
+  const podReasonId = useId();
+  const podReason = pod?.disabled ? t(pod.description) : null;
   return (
     <div className="flex flex-wrap items-center gap-2" data-export-menu="">
       <span role="status" aria-live="polite" className="sr-only">
         {announcement}
       </span>
+      {podReason && (
+        <span id={podReasonId} className="sr-only">
+          {podReason}
+        </span>
+      )}
       {receipt?.kind === "ready" && (
         <Link
           href={objectPage("entity", receipt.fileEntityId) ?? "#"}
@@ -112,6 +124,7 @@ export function ExportMenuView({
                 ? t("export.trigger.running")
                 : t("export.trigger.aria")
             }
+            aria-describedby={podReason ? podReasonId : undefined}
             isLoading={state.running}
             startContent={
               state.running ? null : (
@@ -146,7 +159,11 @@ export function ExportMenuView({
   );
 }
 
-/** What a run came to, in the words the live region says. */
+/**
+ * What a run came to, in the words the live region says. A failure says
+ * nothing here: its toast is announced by HeroUI's own toast region, and two
+ * announcements of one failure would be read twice.
+ */
 export function exportAnnouncement(
   t: ReturnType<typeof exportT>,
   out: PdfExportReceipt
@@ -157,7 +174,7 @@ export function exportAnnouncement(
     case "sent":
       return t("export.sent");
     case "failed":
-      return t(out.words);
+      return "";
   }
 }
 
@@ -221,7 +238,6 @@ export function ExportMenu({ documentId }: { documentId: string }) {
         });
       }
     } catch (err) {
-      setAnnouncement(t("export.failed.other"));
       addToast({
         title: t("export.failed.other"),
         ...(err instanceof Error && err.message

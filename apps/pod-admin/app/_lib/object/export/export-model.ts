@@ -6,9 +6,10 @@
  *
  *   PDF on the pod        runs `pdf.from_document` on the pod's engine; off
  *                         while the engine is off, down, or not yet checked,
- *                         while one runs, or when the person only reads the
- *                         document's space (the PDF would not be kept); a
- *                         text document only
+ *                         while one runs, when the person reads the document
+ *                         but may not add to the space it is kept in (the PDF
+ *                         would not be kept), or when that could not be
+ *                         checked; a text document only
  *   Print or save as PDF  opens the print view (`printHref`); needs nothing
  *                         on the pod; a text document only (a web page runs
  *                         in a sandboxed frame, which cannot print)
@@ -28,11 +29,11 @@ export type PdfRefusalCode = NonNullable<
 >;
 
 /**
- * Would the PDF be kept for this person (`documents.exportStatus` given the
- * document)? `read_only`: they read the document's space but may not add to
- * it. Undefined until read.
+ * Would the PDF be kept for this person (`documents.exportStatus`)?
+ * `read_only`: they read the document but may not add to the space it is
+ * kept in; `unread`: that read failed. Undefined until read.
  */
-export type PdfKeepRead = Out["exportStatus"]["keep"];
+export type PdfKeepRead = Out["exportStatus"]["keep"] | undefined;
 
 /** The pod's PDF engine as the page read it (`documents.exportStatus`). */
 export type PdfEngineRead = "off" | "ok" | "down" | "checking" | "unread";
@@ -97,7 +98,7 @@ export function exportMenuState(input: {
   document: ExportDocumentRead;
   engine: PdfEngineRead;
   running: boolean;
-  /** Absent until read: the engine's reason, or the run's own answer, says it. */
+  /** Absent until read (the engine's own state says "checking" meanwhile). */
   keep?: PdfKeepRead;
 }): ExportMenuState {
   const body = bodyReason(input.document);
@@ -107,9 +108,11 @@ export function exportMenuState(input: {
       ? "export.pod.running"
       : input.keep === "read_only"
         ? "export.pod.readOnly"
-        : input.engine === "ok"
-          ? null
-          : ENGINE_REASON[input.engine]);
+        : input.engine !== "ok"
+          ? ENGINE_REASON[input.engine]
+          : input.keep === "unread"
+            ? "export.pod.keepUnchecked"
+            : null);
   return {
     running: input.running,
     items: [

@@ -30,7 +30,9 @@ export const en = {
   "export.pod.unchecked": "Couldn’t check the PDF engine. Use Print instead.",
   "export.pod.running": "Making the PDF. It can take up to 3 minutes.",
   "export.pod.readOnly":
-    "You can read this space but not add to it, so a PDF can’t be kept here. Use Print instead.",
+    "You can read this document but can’t add to the space it’s kept in. Use Print instead.",
+  "export.pod.keepUnchecked":
+    "Couldn’t check whether a PDF can be kept with this document. Use Print instead.",
   "export.print": "Print or save as PDF",
   "export.print.desc":
     "Opens a print view; your browser saves it as a PDF on this computer. Nothing is written to the pod.",
@@ -53,7 +55,7 @@ export const en = {
   "export.failed.notReadable":
     "This document isn’t one you can read, so no PDF was made.",
   "export.failed.notKept":
-    "You can read this space but not add to it, so no PDF was made. Use Print instead.",
+    "You can read this document but can’t add to the space it’s kept in, so no PDF was made. Use Print instead.",
   "export.failed.notText":
     "Only a text document can be made into a PDF, so no PDF was made.",
   "export.failed.other": "The PDF couldn’t be made.",
@@ -85,7 +87,9 @@ export const fr: Catalog<typeof en> = {
   "export.pod.running":
     "Création du PDF en cours. Cela peut prendre jusqu’à 3 minutes.",
   "export.pod.readOnly":
-    "Vous pouvez lire cet espace mais pas y ajouter : un PDF ne peut pas y être gardé. Utilisez plutôt Imprimer.",
+    "Vous pouvez lire ce document, mais pas ajouter à l’espace où il est gardé. Utilisez plutôt Imprimer.",
+  "export.pod.keepUnchecked":
+    "Impossible de vérifier si un PDF peut être gardé avec ce document. Utilisez plutôt Imprimer.",
   "export.print": "Imprimer ou enregistrer en PDF",
   "export.print.desc":
     "Ouvre une vue d’impression ; votre navigateur l’enregistre en PDF sur cet ordinateur. Rien n’est écrit sur le pod.",
@@ -109,7 +113,7 @@ export const fr: Catalog<typeof en> = {
   "export.failed.notReadable":
     "Vous ne pouvez pas lire ce document : aucun PDF n’a été créé.",
   "export.failed.notKept":
-    "Vous pouvez lire cet espace mais pas y ajouter : aucun PDF n’a été créé. Utilisez plutôt Imprimer.",
+    "Vous pouvez lire ce document, mais pas ajouter à l’espace où il est gardé : aucun PDF n’a été créé. Utilisez plutôt Imprimer.",
   "export.failed.notText":
     "Seul un document texte peut devenir un PDF : aucun PDF n’a été créé.",
   "export.failed.other": "Le PDF n’a pas pu être créé.",

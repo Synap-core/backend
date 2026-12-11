@@ -73,7 +73,7 @@ describe("PDF on the pod follows the engine, with its reason", () => {
       description: "export.print.desc",
     });
     expect(en["export.pod.readOnly"]).toMatch(
-      /read this space.*not add.*Print/
+      /read this document.*can’t add to the space.*Print/
     );
     // Kept: the engine decides as before.
     expect(
@@ -84,6 +84,28 @@ describe("PDF on the pod follows the engine, with its reason", () => {
         keep: "ok",
       }).items[0]!.disabled
     ).toBe(false);
+  });
+
+  it("the keep read failed: off WITH its own words (a failed read is not a no); the engine's reason comes first", () => {
+    expect(
+      exportMenuState({
+        document: TEXT,
+        engine: "ok",
+        running: false,
+        keep: "unread",
+      }).items[0]
+    ).toMatchObject({
+      disabled: true,
+      description: "export.pod.keepUnchecked",
+    });
+    expect(
+      exportMenuState({
+        document: TEXT,
+        engine: "off",
+        running: false,
+        keep: "unread",
+      }).items[0]!.description
+    ).toBe("export.pod.off");
   });
 
   it("while one runs: disabled, and it says it is making the PDF", () => {
@@ -110,7 +132,7 @@ describe("PDF on the pod follows the engine, with its reason", () => {
     ];
     for (const d of docs) {
       for (const e of engines) {
-        for (const keep of ["ok", "read_only", undefined] as const) {
+        for (const keep of ["ok", "read_only", "unread", undefined] as const) {
           for (const i of exportMenuState({
             document: d,
             engine: e,
@@ -210,7 +232,7 @@ describe("the answer of PDF on the pod", () => {
       words: "export.failed.notKept",
     });
     expect(en["export.failed.notKept"]).toMatch(
-      /read this space.*not add.*Print/
+      /read this document.*can’t add to the space.*Print/
     );
     for (const words of [
       en["export.failed.notKept"],
