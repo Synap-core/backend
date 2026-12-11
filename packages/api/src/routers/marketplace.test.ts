@@ -42,6 +42,7 @@ const m = vi.hoisted(() => ({
   clear: vi.fn(),
   read: vi.fn(),
   isAdmin: vi.fn(),
+  conn: vi.fn(),
 }));
 
 // The proof-of-presence mode (W3 slice 3) is a pod setting read from the
@@ -71,6 +72,11 @@ vi.mock("../services/capabilities/marketplace-install.js", () => ({
   resolveCatalogDefinition: (...a: unknown[]) => m.resolve(...a),
   resolveInstalledFlag: async () => undefined,
   runMarketInstall: (...a: unknown[]) => m.run(...a),
+}));
+// The person's live connections (the broker read): what `connect` is judged by.
+vi.mock("../services/capabilities/capability-catalog.js", async (orig) => ({
+  ...(await orig<object>()),
+  loadConnState: (...a: unknown[]) => m.conn(...a),
 }));
 vi.mock("../services/capabilities/market-sources.js", () => ({
   listMarketSources: (...a: unknown[]) => m.views(...a),
@@ -229,6 +235,15 @@ const BLOCKED = {
 beforeEach(() => {
   for (const fn of Object.values(m)) fn.mockReset();
   m.isAdmin.mockResolvedValue(true);
+  m.conn.mockResolvedValue({
+    providerConn: new Map(),
+    providerAvailable: null,
+    providerConnFault: null,
+    vaultExists: new Set(),
+    vaultMeta: new Map(),
+    reauthConnIds: new Set(),
+    broker: null,
+  });
   m.views.mockResolvedValue([SYNAP, ACME, SHOW, BLOCKED]);
   m.counts.mockResolvedValue([
     { source: CP, count: 3 },
@@ -650,6 +665,77 @@ describe("marketplace.preflight", () => {
       network: false,
       connectors: false,
     });
+  });
+
+  it("a capability that needs an account says how it connects BEFORE the install, and what only an admin can set up", async () => {
+    m.lookup.mockResolvedValue(entry("github", "GitHub"));
+    m.resolve.mockResolvedValue({
+      profiles: [],
+      capability: {
+        key: "github",
+        tools: [
+          {
+            name: "github",
+            methods: [
+              {
+                key: "synap_app",
+                label: "Synap's GitHub App",
+                credentialRef: "nango://github",
+                acts: "bot",
+              },
+            ],
+          },
+        ],
+        skills: [{ name: "github_pr_get", requires: ["github"] }],
+      },
+    });
+    m.conn.mockResolvedValue({
+      providerConn: new Map(),
+      providerAvailable: new Set(["notion"]),
+      providerConnFault: null,
+      vaultExists: new Set(),
+      vaultMeta: new Map(),
+      reauthConnIds: new Set(),
+      broker: true,
+    });
+    const out = await caller().preflight({ kind: "capability", slug: "github" });
+    expect(out.connect).toMatchObject({
+      recommended: "synap_app",
+      connected: false,
+      ways: [{ key: "synap_app", provider: "github", acts: "bot" }],
+    });
+    expect(out.setup).toEqual([
+      { need: "not_offered", provider: "github", who: "admin" },
+    ]);
+    // Connecting is its own step now: no "connect after install" notice.
+    expect(out.notices.join(" ")).not.toMatch(/after install/);
+
+    m.conn.mockResolvedValue({
+      providerConn: new Map([["github", "conn-1"]]),
+      providerAvailable: new Set(["github"]),
+      providerConnFault: null,
+      vaultExists: new Set(),
+      vaultMeta: new Map(),
+      reauthConnIds: new Set(),
+      broker: true,
+    });
+    const linked = await caller().preflight({
+      kind: "capability",
+      slug: "github",
+    });
+    expect(linked.connect).toMatchObject({
+      connected: true,
+      connectedWay: "synap_app",
+    });
+    expect(linked.setup).toEqual([]);
+  });
+
+  it("a package with no account to connect has no connect step", async () => {
+    m.lookup.mockResolvedValue(entry("charts/bar", "Bar", "cell"));
+    m.resolve.mockResolvedValue({ key: "bar" });
+    const out = await caller().preflight({ kind: "cell", slug: "charts/bar" });
+    expect(out.connect).toBeNull();
+    expect(out.setup).toEqual([]);
   });
 
   it("a showcase entry has no preflight", async () => {

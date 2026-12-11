@@ -27,7 +27,10 @@ import { Suspense, useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref, navLabel } from "../../../../../lib/console-nav";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { Breadcrumbs } from "../../../../_lib/object/object-header";
 import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
@@ -53,7 +56,11 @@ import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
 import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
-import { stateCountLabel, summaryMark } from "../_lib/update-words";
+import {
+  actionChangeWords,
+  stateCountLabel,
+  summaryMark,
+} from "../_lib/update-words";
 import {
   applyInput,
   catalogDefinitionRefusalOf,
@@ -372,6 +379,7 @@ function ReviewUpdate({
             {t("review.sameRest", { n: sameRest })}
           </p>
         )}
+        {plan.actions && <ActionChanges t={t} actions={plan.actions} brief />}
         <Button
           size="sm"
           radius="md"
@@ -391,6 +399,9 @@ function ReviewUpdate({
   return frame(
     <>
       {conflict}
+
+      {/* A capability's update, said as actions, and what it can break. */}
+      {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
 
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
@@ -577,6 +588,100 @@ function ReviewUpdate({
         isPending={detach.isPending}
       />
     </>
+  );
+}
+
+/**
+ * A capability update said as actions (`plan.actions`): what it adds,
+ * changes and removes, names one disclosure away, then each change that can
+ * break something on the pod, with a door to it. `brief` (What's new) says
+ * the counts and the warning only.
+ */
+function ActionChanges({
+  t,
+  actions,
+  brief = false,
+}: {
+  t: TFunction<typeof en>;
+  actions: NonNullable<PackageUpdatePlan["actions"]>;
+  brief?: boolean;
+}) {
+  const locale = useConsoleLocale();
+  const words = actionChangeWords(t, actions, locale);
+  if (words.unread) {
+    return <p className="text-[12.5px] text-status-stale">{words.unread}</p>;
+  }
+  const warning =
+    words.breaking.length > 0 ? (
+      <p className="flex items-center gap-1.5 text-[13px] font-medium text-status-stale">
+        <CircleAlert size={14} aria-hidden />
+        {t("actions.breaking", { n: words.breaking.length })}
+      </p>
+    ) : null;
+  if (brief) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-[12.5px] text-foreground/75">
+          {words.lines.length > 0
+            ? words.lines.map((l) => l.text).join(" · ")
+            : t("actions.none")}
+        </p>
+        {warning}
+      </div>
+    );
+  }
+  return (
+    <section className="flex flex-col gap-2" data-action-changes>
+      <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+        {t("actions.title")}
+      </h3>
+      {words.lines.length === 0 ? (
+        <p className="text-[12.5px] text-foreground/70">{t("actions.none")}</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {words.lines.map((line) => (
+            <li key={line.key} className="flex flex-col gap-1">
+              <span className="text-[13px] text-foreground">{line.text}</span>
+              <details className="pl-3">
+                <summary className="w-fit cursor-pointer rounded-sm text-[12px] text-primary">
+                  {t("actions.seeThem")}
+                </summary>
+                <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-foreground/70">
+                  {line.items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+      {warning && (
+        <div className="flex flex-col gap-2 rounded-lg bg-status-stale/15 p-3">
+          {warning}
+          {words.breaking.map((b) => (
+            <div key={b.action} className="flex flex-col gap-1">
+              <span className="text-[12.5px] text-foreground">{b.text}</span>
+              <ul className="flex flex-col gap-0.5 pl-3">
+                {b.usedBy.map((u) => (
+                  <li key={u.key}>
+                    <Link
+                      href={u.href}
+                      className="text-[12.5px] text-primary hover:underline"
+                    >
+                      {u.text}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="text-[12px] text-foreground/70">
+            {t("actions.breakingNote")}
+          </p>
+        </div>
+      )}
+    </section>
   );
 }
 

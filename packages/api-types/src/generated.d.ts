@@ -15687,6 +15687,32 @@ export interface PackageUpdateField {
 	/** `both` text fields only: the two edits touch the same lines. */
 	overlap?: boolean;
 }
+/**
+ * Something on the pod that calls a capability action an update removes or
+ * whose arguments it changes: an automation (a capability node naming it) or
+ * a playbook (its tools, or a stage's).
+ */
+export interface CapabilityActionBreak {
+	/** The action (the verb's name). */
+	action: string;
+	change: "removed" | "arguments";
+	usedBy: Array<{
+		kind: "automation" | "playbook";
+		id: string;
+		name: string;
+	}>;
+}
+/**
+ * A capability update said as actions (`comparedBy: "package"` has no field
+ * rows): the catalog's actions against the pod's live ones. `breaking` lists
+ * only the removed or re-argued actions something on the pod uses.
+ */
+export interface CapabilityActionChanges {
+	added: string[];
+	changed: string[];
+	removed: string[];
+	breaking: CapabilityActionBreak[];
+}
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
 	slug: string;
@@ -15698,6 +15724,17 @@ export interface PackageUpdatePlan {
 	latestVersion: string | null;
 	/** The catalog's change notes since the installed version, when it has any. */
 	notes?: string[];
+	/**
+	 * Capability only: its actions added, changed and removed, and what on the
+	 * pod uses one that may break; `{unread}` when they could not be compared
+	 * (never read as "nothing changes"). Absent for every other kind.
+	 */
+	actions?: ({
+		state: "read";
+	} & CapabilityActionChanges) | {
+		state: "unread";
+		reason: string;
+	};
 	rows: Array<{
 		fields: PackageUpdateField[];
 		name: string;
@@ -38640,6 +38677,53 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 		connectors: boolean;
 		network: boolean;
 	};
+	/**
+	 * A capability that needs an account: its ways to connect (the recommended
+	 * first) and whether one is connected, so the page connects BEFORE it
+	 * installs. Null for a package that needs none.
+	 */
+	connect: MarketConnect | null;
+	/** What only a pod admin can set up before the recommended way connects. */
+	setup: MarketSetupNeed[];
+}
+/** Who a connect method acts as: the capability's bot (an App) or the person who connected it. */
+export type ToolAuthMethodActs = "bot" | "person";
+/** One way to connect the tool, as the Connect step shows it. */
+export interface MarketConnectWay {
+	key: string;
+	/** The author's name for it ("Synap's GitHub App"); null for a plain tool. */
+	label: string | null;
+	/** provider: an account signed in through the pod's broker; vault: a key. */
+	kind: "provider" | "vault";
+	/** kind provider: the broker's provider key (`github`). */
+	provider: string | null;
+	/** Who acts once connected: the service's bot (an App) or the person. */
+	acts: ToolAuthMethodActs | null;
+	/** What it adds beyond the actions (e.g. `events`). */
+	gives: string[];
+	/** Only a pod admin connects it (one connection for the whole pod). */
+	podWide: boolean;
+	/** The actions it unlocks; empty for a plain tool (every action). */
+	verbs: string[];
+}
+export interface MarketConnect {
+	/** Most preferred first: `ways[0]` is the recommended way. */
+	ways: MarketConnectWay[];
+	recommended: string;
+	/**
+	 * true: one of the ways is already connected (`connectedWay`); false: none
+	 * is; null: the person's connections could not be read ("could not tell"
+	 * is not "not connected").
+	 */
+	connected: boolean | null;
+	connectedWay: string | null;
+}
+/** Something only a pod admin can set up before the recommended way can connect. */
+export interface MarketSetupNeed {
+	/** no_broker: the pod has no connection service; not_offered: its service does not offer this provider. */
+	need: "no_broker" | "not_offered";
+	provider: string;
+	who: "admin";
 }
 export type StandaloneKind = "agent" | "automation" | "skill" | "view";
 export interface DetachResult {
