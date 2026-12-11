@@ -36,7 +36,7 @@
  * (`hiddenPersonal`). A space is read only when the viewer can read it.
  */
 
-import { and, db, eq, skills } from "@synap/database";
+import { and, db, eq, inArray, skills } from "@synap/database";
 import { resolveAgentDirection } from "@synap-core/types/agents";
 import {
   isRuleSkill,
@@ -100,6 +100,15 @@ export interface ReachItem {
    * as a skill to load instead of pushing its words.
    */
   draft?: true;
+  /**
+   * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
+   * lineage.ts`) is turned off (not approved, or not active), so the know-how
+   * the rule leans on reaches no agent. The rule's own words still reach as
+   * `reaches` says: the IS pushes the rule row whatever its fact skill's state.
+   */
+  blockedBy?: "skill-off";
+  /** Rules only, with `blockedBy`: the fact skill that is off. */
+  factSkillId?: string;
   /** The turn tier (agents the pod runs only). */
   tier?: TurnTier;
   /** The agent types it is scoped to; null = every agent. */
@@ -266,6 +275,46 @@ export function reachItemsFor(input: {
     // A code skill no personality names is a tool, not know-how: left out.
   }
   return out;
+}
+
+/**
+ * Mark each rule whose fact skill is turned off, from the REAL turn-on state:
+ * the fact skill's `approved` and `status` (what the IS's read filters on,
+ * {@link TURN_SKILLS_READ}). Membership from the edge, never the JSONB copy.
+ * Only the state and the id are read: never the skill's name.
+ */
+export async function markRulesWhoseSkillIsOff(
+  items: ReachItem[]
+): Promise<void> {
+  const rules = items.filter((it) => it.kind === "rule");
+  if (rules.length === 0) return;
+  const { readRuleFactSkillIdsBulk } = await import("../rules/lineage.js");
+  const facts = await readRuleFactSkillIdsBulk(rules.map((r) => r.id));
+  if (facts.size === 0) return;
+  const states = await db
+    .select({
+      id: skills.id,
+      approved: skills.approved,
+      status: skills.status,
+    })
+    .from(skills)
+    .where(inArray(skills.id, [...new Set(facts.values())]));
+  const off = new Set(
+    states
+      .filter(
+        (s) =>
+          s.approved !== TURN_SKILLS_READ.approved ||
+          s.status !== TURN_SKILLS_READ.status
+      )
+      .map((s) => s.id)
+  );
+  for (const rule of rules) {
+    const factId = facts.get(rule.id);
+    if (factId && off.has(factId)) {
+      rule.blockedBy = "skill-off";
+      rule.factSkillId = factId;
+    }
+  }
 }
 
 /** The agent-reach doors' failures, as the router maps them. */
@@ -459,6 +508,8 @@ async function readReachForAgent(input: {
     });
   }
 
+  await markRulesWhoseSkillIsOff(items);
+
   // PRIVACY: the person's own rows, named only to the person.
   const own = (it: ReachItem) => it.from.kind === "person";
   const viewerIsPerson = input.viewerUserId === personUserId;
@@ -502,6 +553,9 @@ export interface ReachesNow {
     reaches: "always" | "when-it-fits";
     skipped?: "too-long" | "no-room";
     demoted?: true;
+    /** A rule whose fact skill is off (see `ReachItem.blockedBy`). */
+    blockedBy?: "skill-off";
+    factSkillId?: string;
   }>;
   /** True when the roster was longer than {@link REACHES_NOW_AGENT_CAP}. */
   capped: boolean;
@@ -590,6 +644,9 @@ export async function readReachesNow(input: {
           reaches: hit.reaches,
           ...(hit.skipped ? { skipped: hit.skipped } : {}),
           ...(hit.demoted ? { demoted: true as const } : {}),
+          ...(hit.blockedBy
+            ? { blockedBy: hit.blockedBy, factSkillId: hit.factSkillId }
+            : {}),
         });
       }
     } catch {

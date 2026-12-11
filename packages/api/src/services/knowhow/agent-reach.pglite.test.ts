@@ -94,7 +94,7 @@ vi.mock("../agent-identity-service.js", () => ({
   getAgentFocusWorkspaceId: async () => null,
 }));
 
-import { skills } from "@synap/database/schema";
+import { links, skills } from "@synap/database/schema";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { readAgentReach, readReachesNow } = await import("./agent-reach.js");
@@ -148,6 +148,7 @@ const ids: Record<string, string> = {};
 
 beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(skills));
+  await h.client!.exec(pgliteTableDdl(links));
   ids.mustProse = await seed({
     name: "Never delete a client file",
     slug: "rules/never-delete",
@@ -200,6 +201,33 @@ beforeAll(async () => {
     slug: "not-yet",
     approved: false,
   });
+  // A rule whose fact skill is turned off: the edge is the store.
+  ids.offFact = await seed({
+    name: "Invoice follow-up",
+    slug: "invoice-follow-up",
+    approved: false,
+  });
+  ids.chase = await seed({
+    name: "Chase an unpaid invoice within 2 days",
+    slug: "rules/chase-invoice",
+    category: "rule",
+  });
+  ids.onFact = await seed({ name: "Client tone", slug: "client-tone" });
+  ids.tone = await seed({
+    name: "Write to clients with vous",
+    slug: "rules/vous",
+    category: "rule",
+  });
+  for (const [fact, rule] of [
+    [ids.offFact, ids.chase],
+    [ids.onFact, ids.tone],
+  ]) {
+    await h.client!.query(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+       values ($1,'skill',$2,'skill',$3,'documents','{}','active', now())`,
+      [randomUUID(), fact, rule]
+    );
+  }
   h.roster = [
     {
       id: RUNS,
@@ -273,6 +301,36 @@ describe("an agent the pod runs: what its turn gets", () => {
     const r = await readAgentReach({ viewerUserId: OTHER, agentUserId: RUNS });
     expect(byId(r.skills, ids.weekly)).toBeUndefined();
     expect(r.hiddenPersonal).toBe(1);
+  });
+});
+
+describe("a rule whose skill is off", () => {
+  it("is marked with the skill, from its real turn-on state; its words still reach", async () => {
+    h.personality = null;
+    const r = await readAgentReach({ viewerUserId: PERSON, agentUserId: RUNS });
+    expect(byId(r.rules, ids.chase)).toMatchObject({
+      blockedBy: "skill-off",
+      factSkillId: ids.offFact,
+      // The IS pushes the rule row whatever its fact skill's state.
+      reaches: "always",
+    });
+    // A rule whose fact skill is on carries no mark.
+    const tone = byId(r.rules, ids.tone);
+    expect(tone?.reaches).toBe("always");
+    expect(tone?.blockedBy).toBeUndefined();
+    // The off skill itself reaches no turn (the read is approved-only).
+    expect(byId(r.skills, ids.offFact)).toBeUndefined();
+  });
+
+  it("Reaches now carries the mark too", async () => {
+    const now = await readReachesNow({
+      viewerUserId: PERSON,
+      skillId: ids.chase,
+    });
+    expect(now.agents.find((a) => a.agentUserId === RUNS)).toMatchObject({
+      blockedBy: "skill-off",
+      factSkillId: ids.offFact,
+    });
   });
 });
 
