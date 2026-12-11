@@ -54,4 +54,30 @@ describe("revert of a body rewrite", () => {
     expect(plan.kind).toBe("op");
     if (plan.kind === "op") expect(plan.plan.documentEdits).toEqual([edit]);
   });
+
+  it("an item already undone on its own is not put back a second time", () => {
+    const plan = planProposalRevert({
+      ...proposal,
+      data: {
+        ...proposal.data,
+        materialized: {
+          ...proposal.data.materialized,
+          // Something else of the run still stands, so the plan is not empty.
+          entityIds: ["33333333-3333-4333-8333-333333333333"],
+          byOp: {
+            t1: {
+              op: "update_entity",
+              entityId: ENTITY,
+              documentEdit: edit,
+              revertedAt: "2026-12-11T00:00:00.000Z",
+            },
+          },
+        },
+      },
+    });
+    expect(plan.kind).toBe("delete-creations");
+    if (plan.kind === "delete-creations") {
+      expect(plan.documentEdits).toBeUndefined();
+    }
+  });
 });

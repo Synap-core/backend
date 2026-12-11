@@ -635,6 +635,24 @@ export function revertableForRow(row: RevertPlannerInput): boolean {
 }
 
 /**
+ * The body rewrites still standing: an edit whose op was already undone on its
+ * own (`byOp[...].revertedAt`) is not put back a second time (it would read as
+ * "changed since" and be named as a skip for nothing).
+ */
+function liveDocumentEdits(
+  record: CompleteMaterializedRecord
+): DocumentEditRecord[] {
+  const undone = new Set(
+    Object.values(record.byOp ?? {})
+      .filter((entry) => entry.revertedAt && entry.documentEdit)
+      .map((entry) => JSON.stringify(entry.documentEdit))
+  );
+  return (record.documentEdits ?? []).filter(
+    (edit) => !undone.has(JSON.stringify(edit))
+  );
+}
+
+/**
  * The `delete-creations` plan for a materialized record — shared by
  * `planProposalRevert` (undo an approved proposal) and a connected plan's
  * COMPENSATION (undo what a failed plan had applied), so both undo from the
@@ -662,8 +680,8 @@ export function creationsPlanFromRecord(
     projectIds: [...(record.projectIds ?? [])],
     linkIds: [...(record.linkIds ?? [])],
     projectSubjectIds: { ...(record.projectSubjectIds ?? {}) },
-    ...(record.documentEdits?.length
-      ? { documentEdits: [...record.documentEdits] }
+    ...(liveDocumentEdits(record).length
+      ? { documentEdits: liveDocumentEdits(record) }
       : {}),
   };
 }

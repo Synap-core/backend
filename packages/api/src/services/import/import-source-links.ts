@@ -105,6 +105,13 @@ export async function readChangedEntities(
 ): Promise<Map<string, ImportedEntityNow>> {
   const out = new Map<string, ImportedEntityNow>();
   const bodies: Array<{ entityId: string; documentId: string }> = [];
+  // Loaded only when some entity has a document at all.
+  let bodyIdOf:
+    | ((row: {
+        documentId?: string | null;
+        properties?: unknown;
+      }) => string | undefined)
+    | undefined;
   for (let i = 0; i < args.entityIds.length; i += CHANGED_READ_CHUNK) {
     const rows = await database
       .select({
@@ -127,12 +134,13 @@ export async function readChangedEntities(
           ? (r.properties as Record<string, unknown>)
           : {};
       out.set(r.id, { title: r.title, properties });
-      // A source FILE attached as provenance takes `document_id` too: that is
-      // not a body (the reading of `entityBodyDocumentIdFrom`).
-      const bodyId =
-        r.documentId && r.documentId !== properties.sourceFileDocumentId
-          ? r.documentId
-          : undefined;
+      // A source FILE attached as provenance takes `document_id` too: that
+      // is not a body.
+      if (r.documentId && !bodyIdOf) {
+        bodyIdOf = (await import("../../utils/store-entity-source-blob.js"))
+          .entityBodyDocumentIdFrom;
+      }
+      const bodyId = bodyIdOf?.({ documentId: r.documentId, properties });
       if (bodyId) bodies.push({ entityId: r.id, documentId: bodyId });
     }
   }
