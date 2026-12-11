@@ -233,6 +233,26 @@ describe("parking", () => {
     expect(parked.oldest).toBeInstanceOf(Date);
   });
 
+  it("a last try that never settled is listed again and parked by the next failure", async () => {
+    const stuck = fact("s1");
+    const next = fact("s1");
+    await insertEventOutbox(db, [stuck, next]);
+    // Its 12th claim happened and the process died before the settle: the
+    // lease lapsed, nothing was parked.
+    await pg.query(
+      `UPDATE "event_outbox" SET "attempts" = $1, "claimed_until" = now() - interval '1 second' WHERE "id" = $2`,
+      [EVENT_OUTBOX_MAX_ATTEMPTS, stuck.id]
+    );
+    await ageAll();
+    // Still listed (never left unlisted and unparked), and still first.
+    expect(await listDueOwedEvents(db)).toEqual([stuck.id]);
+    expect(await claimOwedEvent(db, stuck.id)).not.toBeNull();
+    expect(await fail(stuck.id)).toEqual({ parked: true });
+    // Its subject moves on.
+    await lapse();
+    expect(await listDueOwedEvents(db)).toEqual([next.id]);
+  });
+
   it("a delivered row is never parked, whatever its tries", async () => {
     const f = fact("s1");
     await insertEventOutbox(db, [f]);

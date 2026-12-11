@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   settled: [] as any[],
   appended: [] as any[],
   appendError: null as unknown,
+  /** The door already logged the fact's row (owedEventLogged). */
+  logged: false,
   fanned: [] as Array<{ payload: any; skip: string[] }>,
   parkNext: false,
   warn: vi.fn(),
@@ -56,6 +58,7 @@ vi.mock("@synap/database", (importOriginal) =>
       return { parked };
     },
     orderOwedEvents: async (_db: unknown, ids: string[]) => h.order ?? ids,
+    owedEventLogged: async () => h.logged,
     listDueOwedEvents: async () => [...h.rows.keys()],
     pruneOwedEvents: async () => 0,
     eventRepository: {
@@ -144,6 +147,7 @@ beforeEach(() => {
   h.settled.length = 0;
   h.appended.length = 0;
   h.appendError = null;
+  h.logged = false;
   h.fanned.length = 0;
   h.parkNext = false;
   h.order = null;
@@ -263,10 +267,20 @@ describe("dispatchOwed", () => {
     expect(h.settled[0].delivered).toHaveLength(4);
   });
 
-  it("a row the door already logged under the fact's id is adopted, never a second", async () => {
+  it("a row the door already logged under the fact's id is adopted: no second append", async () => {
     h.rows.set("fact-1", stored());
-    h.appendError = Object.assign(new Error("duplicate key"), {
-      code: "23505",
+    h.logged = true;
+    expect(await dispatchOwed("fact-1")).toBe(1);
+    expect(h.appended).toHaveLength(0);
+    expect(h.settled[0]).toMatchObject({ eventId: "fact-1", complete: true });
+    expect(h.fanned).toHaveLength(1);
+  });
+
+  it("a race with the door's write: the repository's wrapped unique violation is adopted", async () => {
+    h.rows.set("fact-1", stored());
+    // The repository's own shape: its message, the driver error as `cause`.
+    h.appendError = new Error("Failed to append event: duplicate key", {
+      cause: Object.assign(new Error("duplicate key"), { code: "23505" }),
     });
     expect(await dispatchOwed("fact-1")).toBe(1);
     expect(h.settled[0]).toMatchObject({ eventId: "fact-1", complete: true });

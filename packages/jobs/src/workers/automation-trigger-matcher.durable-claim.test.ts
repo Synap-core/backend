@@ -146,6 +146,17 @@ describe("a durable event claims under its fact id", () => {
     expect(claimKeyOf().endsWith(`:event:${FACT}`)).toBe(true);
   });
 
+  it("an owed delivery after the fact's run ended (its claim released) opens no second run", async () => {
+    // [0] event-typed, [1] webhook-typed, [2] this automation's runs for
+    // this fact: the older emit's, which ended failed and released its claim.
+    selectResults[2] = [{ id: "run-old" } as never];
+    await handleAutomationTriggerMatch({
+      data: { ...WEBHOOK_EVENT, eventId: FACT, durable: true },
+    });
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(bossSend).not.toHaveBeenCalled();
+  });
+
   it("not durable: the same id is provenance only, the key is what it was", async () => {
     await handleAutomationTriggerMatch({
       data: { ...WEBHOOK_EVENT, eventId: FACT },

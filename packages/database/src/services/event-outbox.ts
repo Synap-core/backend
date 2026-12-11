@@ -13,7 +13,7 @@
  * earlier row (`seq`) of its `subject_key` is still owed and unparked. A
  * parked row stops holding its subject back.
  */
-import { and, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
@@ -21,6 +21,7 @@ import {
   type EventOutboxRow,
   type OwedEventPayload,
 } from "../schema/event-outbox.js";
+import { events } from "../schema/events.js";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import {
   claimOutboxRow,
@@ -176,6 +177,27 @@ export async function orderOwedEvents(
     .where(inArray(eventOutbox.id, [...ids]))
     .orderBy(eventOutbox.seq);
   return rows.map((r) => r.id);
+}
+
+/**
+ * Is the fact's ONE `events` row already there (a door that logged it under
+ * the owed id and time, or an earlier attempt)? The dispatcher then adopts
+ * it instead of appending a duplicate the repository would log as a failed
+ * append. Bounded by the row's own timestamp (`events` is a hypertable, and
+ * its key is (id, timestamp)).
+ */
+export async function owedEventLogged(
+  db: Db,
+  id: string,
+  at: Date
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: events.id })
+    // read-guard: equality on the row's own timestamp prunes to one chunk
+    .from(events)
+    .where(and(eq(events.id, id), eq(events.timestamp, at)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** Drop delivered rows past retention; an owed or parked row is never dropped. */

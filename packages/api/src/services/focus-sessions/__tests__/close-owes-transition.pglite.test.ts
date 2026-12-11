@@ -24,7 +24,11 @@ const closeEmits = vi.hoisted(
 );
 const e2 = vi.hoisted(() => ({
   dispatched: [] as unknown[],
-  logged: [] as Array<{ type: string; options: Record<string, unknown> }>,
+  logged: [] as Array<{
+    type: string;
+    options: Record<string, unknown>;
+    inTransaction: boolean;
+  }>,
 }));
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -87,9 +91,11 @@ vi.mock("../../../lib/event-helpers.js", () => ({
     _user: string,
     type: string,
     _data: unknown,
-    options: Record<string, unknown>
+    options: Record<string, unknown>,
+    executor?: unknown
   ) => {
-    e2.logged.push({ type, options });
+    // An executor = the caller's transaction (the module's db otherwise).
+    e2.logged.push({ type, options, inTransaction: executor !== undefined });
     return undefined;
   },
 }));
@@ -269,6 +275,9 @@ describe("the close event is owed (durable events E2, shadow)", () => {
     );
     expect(log).toHaveLength(1);
     expect(log[0].options.id).toBe(fact.id);
+    // Written in the close's own transaction: a sweep can never write it
+    // first, and a close never commits without it.
+    expect(log[0].inTransaction).toBe(true);
     expect(new Date(log[0].options.timestamp as Date).getTime()).toBe(
       new Date(fact.created_at).getTime()
     );

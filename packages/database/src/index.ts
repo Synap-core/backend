@@ -499,9 +499,7 @@ export {
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
-  EVENT_OUTBOX,
   EVENT_OUTBOX_MAX_ATTEMPTS,
-  EVENT_OUTBOX_RETENTION_DAYS,
   insertEventOutbox,
   claimOwedEvent,
   settleOwedEvent,
@@ -509,6 +507,7 @@ export {
   orderOwedEvents,
   pruneOwedEvents,
   countParkedEvents,
+  owedEventLogged,
   type EventOutboxInsert,
   type OwedEventRow,
 } from "./services/event-outbox.js";

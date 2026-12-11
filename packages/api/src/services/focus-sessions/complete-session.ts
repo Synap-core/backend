@@ -977,6 +977,25 @@ export async function completeFocusSession(
         data: closeEventData,
         delivery: "shadow",
       });
+      // The history row commits iff the close does (as the answer's does):
+      // the owed fact's ONE `events` row, its id and time, so its delivery
+      // appends nothing more and a sweep can never write it first.
+      await logEvent(
+        params.userId,
+        FOCUS_SESSION_CLOSED_EVENT_TYPE,
+        closeEventData,
+        {
+          subjectId: closed.id,
+          subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+          source: params.agentUserId ? "intelligence" : "api",
+          ...(params.agentUserId
+            ? { metadata: { agentUserId: params.agentUserId } }
+            : {}),
+          id: closeOwed.id,
+          timestamp: closeOwed.at,
+        },
+        tx
+      );
     }
     return rows;
   });
@@ -1189,17 +1208,18 @@ export async function completeFocusSession(
       closedNotDone,
     });
 
-  // The owed close's ONE `events` row (its id and time): its delivery then
-  // appends nothing more.
-  await logEvent(params.userId, FOCUS_SESSION_CLOSED_EVENT_TYPE, eventData, {
-    subjectId: updated.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: params.agentUserId ? "intelligence" : "api",
-    ...(params.agentUserId
-      ? { metadata: { agentUserId: params.agentUserId } }
-      : {}),
-    ...(closeOwed ? { id: closeOwed.id, timestamp: closeOwed.at } : {}),
-  });
+  // The history row was written in the close's transaction, beside the owed
+  // fact. A close that wrote no row owed nothing: it logs here, as before.
+  if (!closeOwed) {
+    await logEvent(params.userId, FOCUS_SESSION_CLOSED_EVENT_TYPE, eventData, {
+      subjectId: updated.id,
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      source: params.agentUserId ? "intelligence" : "api",
+      ...(params.agentUserId
+        ? { metadata: { agentUserId: params.agentUserId } }
+        : {}),
+    });
+  }
 
   // `emitSideEffects` composes `${subjectType}.${action}.completed`, which is
   // exactly FOCUS_SESSION_CLOSED_EVENT_TYPE — the constants are the SAME two

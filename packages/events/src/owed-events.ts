@@ -45,6 +45,7 @@ import {
   isUniqueViolation,
   listDueOwedEvents,
   orderOwedEvents,
+  owedEventLogged,
   pruneOwedEvents,
   settleOwedEvent,
   type EventOutboxRow,
@@ -114,7 +115,7 @@ const CATALOGUED: ReadonlySet<string> = new Set(
 const warnedUncatalogued = new Set<string>();
 
 /** Is this type in the fact catalog? (Not refused yet when it is not: P2b.) */
-export function isCataloguedFactType(type: string): boolean {
+function isCataloguedFactType(type: string): boolean {
   return CATALOGUED.has(type);
 }
 
@@ -191,7 +192,7 @@ function eventSource(source: string | null | undefined) {
 }
 
 /** The fan-out an owed row is: what the door's older emit sends, plus its id. */
-export function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
+function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
   const p = row.payload;
   return {
     subjectType: p.subjectType,
@@ -233,6 +234,27 @@ export async function emitOwedEvent(
   let eventId = row.eventId;
   if (!eventId) {
     try {
+      // The door that logged the fact under the owed id and time (shadow:
+      // the close and the answer), or an earlier attempt, already wrote the
+      // ONE row: adopt it, never append a duplicate.
+      if (await owedEventLogged(db, row.id, row.createdAt)) {
+        eventId = row.id;
+      }
+    } catch (err) {
+      logger.warn(
+        { err, eventOutboxId: row.id, type: row.type },
+        "owed event log read failed"
+      );
+      return {
+        eventId: null,
+        delivered: row.delivered ?? [],
+        complete: false,
+        error: `log read: ${errorText(err)}`,
+      };
+    }
+  }
+  if (!eventId) {
+    try {
       // The shared repository: its hooks (realtime, SSE, sync) see the row.
       await eventRepository.append({
         id: row.id,
@@ -254,6 +276,8 @@ export async function emitOwedEvent(
       } as Parameters<typeof eventRepository.append>[0]);
       eventId = row.id;
     } catch (err) {
+      // A race with the door's own log write: the repository carries the
+      // driver's unique violation as the error's `cause`.
       if (isUniqueViolation(err)) {
         eventId = row.id;
       } else {

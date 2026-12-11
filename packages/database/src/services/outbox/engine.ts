@@ -70,7 +70,10 @@ export interface OutboxStore<T extends PgTable> {
   readonly leaseSeconds: number;
   readonly maxBackoffSeconds: number;
   readonly sweepGraceSeconds: number;
-  /** Attempts after which the sweeper stops listing the row; null = never. */
+  /**
+   * Attempts after which the sweeper stops listing the row (a store with
+   * `parkedAt` parks it instead); null = never.
+   */
   readonly maxAttempts: number | null;
   /**
    * `least-tried-first`: a row that keeps failing queues BEHIND every row
@@ -230,7 +233,11 @@ export async function listDueOutboxRows<T extends PgTable>(
     .where(
       and(
         claimable(store),
-        store.maxAttempts === null
+        // A store that PARKS lists a row at its ceiling too: a last try that
+        // never settled (a crash, a settle that threw) is claimed once more
+        // and parked by that settle, never left unlisted and unparked, which
+        // would hold its subject's later rows back forever (`inTurn`).
+        store.maxAttempts === null || store.parkedAt
           ? undefined
           : lt(attempts, store.maxAttempts),
         lt(

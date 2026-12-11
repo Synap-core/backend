@@ -1792,6 +1792,31 @@ export async function handleAutomationTriggerMatch(job: {
       eventFingerprintId,
     });
 
+    // A DURABLE event fires a rule once per fact, for good: the claim above
+    // dedupes two deliveries that race, but the executor releases a claim
+    // when its run ends failed or blocked, and the owed delivery of the same
+    // fact can arrive after that (durable-events plan E2, shadow). A run
+    // already opened by this automation for this fact is the answer: no
+    // second run, and no skipped one either.
+    if (durable && triggerEventId) {
+      const earlier = await db
+        .select({ id: automationRuns.id })
+        .from(automationRuns)
+        .where(
+          and(
+            eq(automationRuns.automationId, automationId),
+            eq(automationRuns.triggerEventId, triggerEventId)
+          )
+        );
+      if (earlier.length > 0) {
+        logger.info(
+          { automationId, eventType, triggerEventId, runId: earlier[0]!.id },
+          "Skipping automation fire — this durable event already opened a run"
+        );
+        return;
+      }
+    }
+
     const [run] = await db
       .insert(automationRuns)
       .values({
