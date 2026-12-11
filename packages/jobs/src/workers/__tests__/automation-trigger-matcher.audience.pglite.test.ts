@@ -65,6 +65,7 @@ import { is, SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
+import { reactionUsedIn } from "@synap-core/types/automations";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -265,6 +266,36 @@ describe("a pod-wide automation answers to its person", () => {
     const auto = await podWideAutomation({ eventPattern: "dev.pr_merged" });
     await prMerged(ORPHAN_AGENT);
     expect(fired(auto)).toBe(0);
+  });
+
+  it("a pod-wide rule a space's views do not show (reactionUsedIn) still FIRES in that space", async () => {
+    // It watches no kind and is scoped to nothing in the space, so the
+    // space's map and process list hide it (it belongs to the pod view) …
+    const triggerConfig = {
+      eventPattern: "dev.pr_merged",
+      filters: { repo: "Synap-core/backend" },
+    };
+    const auto = await podWideAutomation(triggerConfig);
+    expect(
+      reactionUsedIn(
+        {
+          workspaceId: null,
+          status: "active",
+          triggerType: "event",
+          triggerConfig,
+        },
+        {
+          workspaceId: WS,
+          declaredKinds: new Set(),
+          homedProjectIds: new Set(),
+          homedEntityIds: new Set(),
+          homedChannelIds: new Set(),
+        }
+      )
+    ).toBeNull();
+    // … and the matcher, which never reads that rule, fires it there.
+    await prMerged(PERSON, WS);
+    expect(fired(auto)).toBe(1);
   });
 
   it("a person's OWN automation still fires on their own event (the pre-decision case)", async () => {

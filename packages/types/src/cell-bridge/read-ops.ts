@@ -586,12 +586,22 @@ export interface AutomationFrameRow {
   workspaceId: string | null;
 }
 
-/** The `automations.list` answer: the space's automations, lean. */
+/**
+ * The `automations.list` answer: the space's automations, lean. Inside a
+ * space, the automations it USES (`reactionUsedIn`, `../automations`) and
+ * `hiddenPodLevel`: how many pod-level automations it read and does not use
+ * (the pod view lists them). Absent = no space, or a pod older than it.
+ */
 export function automationsListAnswer(answer: unknown): {
   automations: AutomationFrameRow[];
+  hiddenPodLevel?: number;
 } {
   const rows = listOf(answer, "automations", "The space's automations");
+  const hidden = recordOf(answer).hiddenPodLevel;
   return {
+    ...(typeof hidden === "number" && Number.isFinite(hidden)
+      ? { hiddenPodLevel: hidden }
+      : {}),
     automations: rows.map(recordOf).map((a) => {
       const nodes = recordOf(a.flowDefinition).nodes;
       return {
