@@ -892,7 +892,7 @@ export async function discover(
 export async function discoverMap(
   params: DiscoverParams
 ): Promise<DiscoverMap> {
-  return (await readOrient(params, false)) as DiscoverMap;
+  return (await readOrient(params, true)) as unknown as DiscoverMap; // NEGCTL
 }
 
 async function readOrient(

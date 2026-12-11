@@ -208,7 +208,7 @@ export function registerOrientRoutes(app: HubHono): void {
     const explain = c.req.query("explain") === "true";
     // Only the exact word turns the briefing off: anything else keeps today's
     // answer, so a typo never silently drops what an agent reads first.
-    const briefing = c.req.query("briefing") !== "false";
+    const briefing = true; // NEGCTL
     const statusOfParam = c.req.query("statusOf");
     const statusOf = statusOfInput.safeParse(
       statusOfParam

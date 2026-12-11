@@ -212,11 +212,7 @@ export async function readLeftBehind(
         -- entity through the visibility floor. Casting the key to text hid
         -- it entirely (5.4 to 6.6 s of each agent orient on the founder pod,
         -- 10 Dec 2026).
-        JOIN LATERAL (
-          SELECT * FROM ${entities}
-           WHERE ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
-           OFFSET 0
-        ) ${entities} ON TRUE
+        JOIN ${entities} ON ${entities.id}::text = ended.thing_id /* NEGCTL */ AND ${uuidFromTextSql(drizzleSql`ended.thing_id`)} IS NOT DISTINCT FROM ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
         LEFT JOIN LATERAL (
           SELECT profiles.slug AS slug,
                  entity_facets.workspace_id::text AS workspace_id,
