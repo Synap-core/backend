@@ -130,7 +130,7 @@ function AgentsInner() {
     staleTime: 30_000,
   });
   const synapAiId = synapAi.data?.agentUserId ?? null;
-  const { viewerId, ownerName, personName } = useAgentPeople();
+  const { viewerId, ownerName } = useAgentPeople();
   // Every role an agent can hold (Permissions' list): a row's chip names the
   // one its access equals.
   const roles = useAgentRoles();
@@ -180,19 +180,8 @@ function AgentsInner() {
     const o = agentOwnerOf(v.row);
     if (!o) return null;
     if (o.kind === "pod") return { kind: "pod" };
-    return personFace(o.id);
-  };
-
-  /** A person as the row draws them: their initials, "You" for the viewer. */
-  const personFace = (userId: string): AgentOwnerFace => {
-    const name = personName(userId);
-    if (!name) return null;
-    return {
-      kind: "person",
-      name,
-      label: userId === viewerId ? t("owner.you") : name,
-      href: memberHref(userId),
-    };
+    const name = o.id === viewerId ? t("owner.you") : (ownerName(o.id) ?? null);
+    return name ? { kind: "person", name, href: memberHref(o.id) } : null;
   };
 
   const others = roster.filter((v) => v.row.id !== synapAiId);
@@ -344,7 +333,8 @@ function AgentsInner() {
 
         <YourAi
           read={synapAi}
-          owner={viewerId ? personFace(viewerId) : null}
+          ownerName={viewerId ? t("owner.you") : null}
+          viewerId={viewerId}
           roles={roles}
           personality={personalityOf(
             roster.find((v) => v.row.id === synapAiId)?.row.agentRole
@@ -418,7 +408,8 @@ function AgentsInner() {
  */
 function YourAi({
   read,
-  owner,
+  ownerName,
+  viewerId,
   roles,
   personality,
   onOpen,
@@ -429,8 +420,8 @@ function YourAi({
     isError: boolean;
     refetch: () => unknown;
   };
-  /** The viewer, as the row draws them ("You", their initials). */
-  owner: AgentOwnerFace;
+  ownerName: string | null;
+  viewerId: string | null;
   roles: AgentRolesRead | null;
   personality: PersonalityLike | null;
   onOpen: (id: string) => void;
@@ -451,7 +442,15 @@ function YourAi({
           <AgentListRow
             name={t("synapAi.name")}
             personality={personality}
-            owner={owner}
+            owner={
+              ownerName && viewerId
+                ? {
+                    kind: "person",
+                    name: ownerName,
+                    href: memberHref(viewerId),
+                  }
+                : null
+            }
             role={
               s.connected ? (
                 <AgentRoleChip
@@ -462,6 +461,7 @@ function YourAi({
             }
             mark={yourAiMark(s)}
             synapAi
+            yourAi
             onSelect={() => onOpen(s.agentUserId)}
           />
         </div>

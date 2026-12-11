@@ -37,17 +37,10 @@
  * page then names it from the scorecard and says the rest is not visible.
  */
 
-import {
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-  addToast,
-} from "@heroui/react";
-import { ChevronRight, MoreHorizontal, Pause, Play } from "lucide-react";
+import { Button, addToast } from "@heroui/react";
+import { Pause, Play, Plug, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   agentPostureOfWriteMode,
   resolveAgentReachMark,
@@ -130,9 +123,6 @@ import {
   TabDoor,
 } from "./agent-tabs";
 import { FactsGrid, type Fact } from "../facts-grid";
-import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import { OBJECT_TAB_PARAM } from "../object-page";
-import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
@@ -142,34 +132,27 @@ const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 /** Names a person by id: "You", their name from the pod's members, or null. */
 export type OwnerName = (userId: string | null | undefined) => string | null;
 
-/**
- * The viewer's id and the readers both agent frames use: `ownerName` names a
- * person for a sentence ("You" for the viewer); `personName` is always their
- * name, what an avatar's initials are read from (never "You": "YO").
- */
+/** The viewer's id and the `OwnerName` reader both agent frames use. */
 export function useAgentPeople(): {
   viewerId: string | null;
   ownerName: OwnerName;
-  personName: OwnerName;
 } {
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
   const members = trpc.workspaces.listPodMembers.useQuery(undefined, {
     staleTime: 60_000,
   });
   const viewerId = me.data?.id ?? null;
-  return useMemo(() => {
+  const ownerName = useMemo(() => {
     const byId = new Map(
       (members.data ?? []).map((m) => [m.id, m.name ?? m.email])
     );
-    const personName = (userId: string | null | undefined): string | null =>
-      userId ? (byId.get(userId) ?? null) : null;
-    const ownerName = (userId: string | null | undefined): string | null => {
+    return (userId: string | null | undefined): string | null => {
       if (!userId) return null;
       if (userId === viewerId) return "You";
       return byId.get(userId) ?? null;
     };
-    return { viewerId, ownerName, personName };
   }, [members.data, viewerId]);
+  return { viewerId, ownerName };
 }
 
 /** A titled block of the agent body. */
@@ -187,18 +170,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const FACT_LINK =
   "rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-export function agentFacts(...args: Parameters<typeof agentFactParts>): Fact[] {
-  const parts = agentFactParts(...args);
-  return [...parts.main, ...parts.details];
-}
-
-/**
- * An agent's facts, in two parts (founder, 10–11 Dec 2026): `main`, what the
- * Runs on tab's face says (its computer once, whether it can start, what
- * acts for you); `details`, the machine detail one step away (where it came
- * from, its keys, the last machine it was seen on).
- */
-export function agentFactParts(
+export function agentFacts(
   view: AgentRowView,
   ownerName: OwnerName,
   /** The Keys list narrowed to this agent, for a viewer who may open Keys. */
@@ -209,14 +181,13 @@ export function agentFactParts(
   wake: AgentWakeView = { kind: "unknown" },
   /** The page's header already says who it works for. */
   ownerInHeader = false
-): { main: Fact[]; details: Fact[] } {
-  const t = objectViewsT();
+): Fact[] {
   const row = view.row;
   const reach = resolveAgentReachMark(row);
   const origin = originLine(row.origin, row.hostSeat);
   const owner = ownerName(row.createdByUserId);
   const computerHref = hostComputerHref(row);
-  const main: Fact[] = [
+  return [
     // Who it answers to is the header's "Works for" on its page; a frame
     // with no header line (`AgentFactsSection`) still lists it here.
     ...(owner && !ownerInHeader
@@ -237,11 +208,13 @@ export function agentFactParts(
           },
         ]
       : []),
-    // The computer it runs on is the object, said once.
+    ...(origin ? [{ label: "Came from", value: origin }] : []),
+    // The computer it runs on is the object; the key's host label is only
+    // the fallback for an agent that is not on one.
     ...(row.hostComputer && computerHref
       ? [
           {
-            label: t("agent.runsOn.computer"),
+            label: "Runs on",
             value: (
               <Link href={computerHref} className={FACT_LINK}>
                 {row.hostComputer.name}
@@ -249,7 +222,19 @@ export function agentFactParts(
             ),
           },
         ]
-      : []),
+      : view.mark.host
+        ? [{ label: "Last machine", value: view.mark.host, mono: true }]
+        : []),
+    {
+      label: "Keys",
+      value: keysHref ? (
+        <Link href={keysHref} className={FACT_LINK}>
+          {keyCountsLine(row)}
+        </Link>
+      ) : (
+        keyCountsLine(row)
+      ),
+    },
     ...(reach
       ? [
           {
@@ -269,24 +254,6 @@ export function agentFactParts(
       : []),
     ...wakeFacts(wake),
   ];
-  const details: Fact[] = [
-    ...(origin ? [{ label: "Came from", value: origin }] : []),
-    // The key's host label: only for an agent that is on no computer.
-    ...(!(row.hostComputer && computerHref) && view.mark.host
-      ? [{ label: "Last machine", value: view.mark.host, mono: true }]
-      : []),
-    {
-      label: "Keys",
-      value: keysHref ? (
-        <Link href={keysHref} className={FACT_LINK}>
-          {keyCountsLine(row)}
-        </Link>
-      ) : (
-        keyCountsLine(row)
-      ),
-    },
-  ];
-  return { main, details };
 }
 
 /**
@@ -618,10 +585,19 @@ export function AgentGovernance({
           its writes land.
         </p>
       ) : gov.isError || !gov.data ? (
-        <ResourceRowError
-          message={t("agent.writes.loadFailed")}
-          onRetry={() => void gov.refetch()}
-        />
+        <div className="flex items-center gap-3">
+          <p className="text-[12.5px] text-status-down">
+            Couldn&apos;t load its governance.
+          </p>
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            onPress={() => void gov.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
       ) : (
         <>
           {mayChange ? (
@@ -730,57 +706,14 @@ function AgentTrustDoorLine({ agentUserId }: { agentUserId: string }) {
   );
 }
 
-// ─── Details ────────────────────────────────────────────────────────
-
-/**
- * The Runs on tab's "Details": the machine detail a person rarely needs
- * (founder, 10–11 Dec 2026: no keys, OS user or duty on the tab's face).
- * Closed, and open when the address asks for its Duty section (`#job`).
- */
-function AgentDetails({ facts, job }: { facts: Fact[]; job: ReactNode }) {
-  const t = objectViewsT();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (window.location.hash === "#job") setOpen(true);
-  }, []);
-  if (facts.length === 0 && !job) return null;
-  return (
-    <details
-      open={open || undefined}
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-      className="group flex flex-col"
-      data-agent-details=""
-    >
-      <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 self-start rounded-sm text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          aria-hidden
-          className="h-3.5 w-3.5 transition-transform group-open:rotate-90"
-        />
-        {t("agent.details")}
-      </summary>
-      <div className="flex flex-col gap-5 pt-3">
-        {facts.length > 0 && <FactsGrid facts={facts} columns={2} />}
-        {job}
-      </div>
-    </details>
-  );
-}
-
 // ─── Actions ────────────────────────────────────────────────────────
 
-/**
- * The header's ⋯ menu (founder, 10–11 Dec 2026: Disconnect is never a red
- * bar on the page): Disconnect when the pod says the viewer may, and Remove
- * for a pod admin. Each opens its confirm, which names what it cuts. Nothing
- * to offer: no menu.
- */
-export function AgentMoreMenu({
+export function AgentActions({
   view,
   roster,
   viewerId,
   viewerIsPodAdmin,
   ownerName,
-  agentName,
   onRemoved,
 }: {
   view: AgentRowView;
@@ -789,11 +722,8 @@ export function AgentMoreMenu({
   /** Remove is pod-admin only (`removeByUserId`); offered to admins only. */
   viewerIsPodAdmin: boolean;
   ownerName: OwnerName;
-  /** The name the page's title gives it. */
-  agentName: string;
   onRemoved: () => void;
 }) {
-  const t = objectViewsT();
   const utils = trpc.useUtils();
   const row = view.row;
   const [confirm, setConfirm] = useState<null | "disconnect" | "remove">(null);
@@ -857,49 +787,38 @@ export function AgentMoreMenu({
 
   if (!view.mark.canDisconnect && !canRemove) return null;
 
-  const items = [
-    ...(view.mark.canDisconnect
-      ? [
-          <DropdownItem key="disconnect" className="text-danger" color="danger">
-            {t("agent.more.disconnect")}
-          </DropdownItem>,
-        ]
-      : []),
-    ...(canRemove
-      ? [
-          <DropdownItem key="remove" className="text-danger" color="danger">
-            {siblings.length > 1
-              ? t("agent.more.removeAll", { n: siblings.length, creator })
-              : t("agent.more.remove")}
-          </DropdownItem>,
-        ]
-      : []),
-  ];
-
   return (
-    <>
-      <Dropdown placement="bottom-end">
-        <DropdownTrigger>
+    <Section title="Actions">
+      <div className="flex flex-col gap-2">
+        {view.mark.canDisconnect && (
           <Button
+            variant="flat"
             size="sm"
             radius="md"
-            variant="light"
-            isIconOnly
-            aria-label={t("agent.more", { agent: agentName })}
-            data-agent-more=""
+            color="danger"
+            startContent={<Plug className="h-3.5 w-3.5" />}
+            className="justify-start text-[12.5px]"
+            onPress={() => setConfirm("disconnect")}
           >
-            <MoreHorizontal aria-hidden className="h-4 w-4" />
+            Disconnect
           </Button>
-        </DropdownTrigger>
-        <DropdownMenu
-          aria-label={t("agent.more", { agent: agentName })}
-          onAction={(key) =>
-            setConfirm(key === "remove" ? "remove" : "disconnect")
-          }
-        >
-          {items}
-        </DropdownMenu>
-      </Dropdown>
+        )}
+        {canRemove && (
+          <Button
+            variant="flat"
+            size="sm"
+            radius="md"
+            color="danger"
+            startContent={<Trash2 className="h-3.5 w-3.5" />}
+            className="justify-start text-[12.5px]"
+            onPress={() => setConfirm("remove")}
+          >
+            {siblings.length > 1
+              ? `Remove all ${siblings.length} agents ${creator} created`
+              : "Remove agent"}
+          </Button>
+        )}
+      </div>
 
       <ConfirmModal
         isOpen={confirm === "disconnect"}
@@ -967,7 +886,7 @@ export function AgentMoreMenu({
         confirmLabel={siblings.length > 1 ? "Remove all" : "Remove agent"}
         isPending={remove.isPending}
       />
-    </>
+    </Section>
   );
 }
 
@@ -996,7 +915,7 @@ export function AgentObject({
   const rosterRead = trpc.agentUsers.roster.useQuery(undefined, {
     staleTime: 30_000,
   });
-  const { viewerId, ownerName, personName } = useAgentPeople();
+  const { viewerId, ownerName } = useAgentPeople();
   const ta = useT(AGENTS_CATALOGS);
   // The roles its access is matched against (Permissions' list, lane W3).
   const roles = useAgentRoles();
@@ -1164,19 +1083,16 @@ export function AgentObject({
     </Button>
   ) : null;
   const owner = agentOwnerOf(row);
-  // The avatar reads the person's NAME (their initials); "You" is only the
-  // word written beside it.
   const ownerFace: AgentOwnerFace =
     owner?.kind === "pod"
       ? { kind: "pod" }
       : owner
         ? (() => {
-            const name = personName(owner.id);
+            const name = ownerName(owner.id);
             return name
               ? {
                   kind: "person" as const,
                   name,
-                  label: ownerName(owner.id) ?? name,
                   href: ownerHref ? ownerHref(owner.id) : null,
                 }
               : null;
@@ -1191,7 +1107,7 @@ export function AgentObject({
           noOwnAccess: !!row.builtIn || (!!row.isPersonalAgent && !synapAi),
         });
   const unset = !!synapAi && !synapAi.connected;
-  const facts = agentFactParts(
+  const facts = agentFacts(
     view,
     ownerName,
     viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
@@ -1199,36 +1115,9 @@ export function AgentObject({
     wake,
     !!ownerFace
   );
-  // The computer is shown once (its fact); moving it is one step away, open
-  // when it runs on none (then moving it IS the fix).
-  const onComputer = !!row.hostComputer;
-  const moreMenu = !synapAi ? (
-    <AgentMoreMenu
-      view={view}
-      roster={roster}
-      viewerId={viewerId}
-      viewerIsPodAdmin={viewerIsPodAdmin}
-      ownerName={ownerName}
-      agentName={title}
-      onRemoved={onRemoved}
-    />
-  ) : null;
-  // A Synap AI not connected yet offers Connect (its role), never Pause.
-  const connectButton = unset ? (
-    <Button
-      as={Link}
-      href={`?${OBJECT_TAB_PARAM}=may`}
-      size="sm"
-      radius="md"
-      variant="flat"
-    >
-      {tv("agent.connectDoor")}
-    </Button>
-  ) : null;
   return frame.object({
     header: {
       kind: "agent",
-      mark: <AgentMark name={title} size="lg" ai={!!row.isPersonalAgent} />,
       noun: synapAi ? tv("agent.yourAi") : undefined,
       title,
       summary: (
@@ -1251,9 +1140,7 @@ export function AgentObject({
           }
         : undefined,
       breadcrumb: frame.breadcrumb?.(title),
-      primaryAction: unset ? (
-        connectButton
-      ) : view.needsReview ? (
+      primaryAction: view.needsReview ? (
         <Button
           as={Link}
           href={agentReviewHref(row)}
@@ -1266,9 +1153,7 @@ export function AgentObject({
       ) : paused ? (
         pauseButton
       ) : undefined,
-      secondaryActions:
-        !unset && (view.needsReview || !paused) ? pauseButton : undefined,
-      overflow: moreMenu,
+      secondaryActions: view.needsReview || !paused ? pauseButton : undefined,
     },
     children: (
       <div className="flex flex-col gap-5">
@@ -1297,82 +1182,58 @@ export function AgentObject({
         label: tv("agent.tab.runs"),
         content: (
           <div className="flex flex-col gap-5">
-            {mayMove ? (
-              // Moving it is the computer's one door: closed while it runs
-              // on one (its fact names it), open when it runs on none.
-              <details
-                className="group flex flex-col gap-4"
-                open={!onComputer || undefined}
-                data-agent-move-door=""
-              >
-                <summary className="cursor-pointer list-none rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
-                  <RunsOnChoice
-                    runsOn={runsOn}
-                    door={
-                      <span className="inline-flex min-h-6 items-center text-[12.5px] font-medium text-primary">
-                        <span className="group-open:hidden">
-                          {tv("agent.runsOn.move")}
-                        </span>
-                        <span className="hidden group-open:inline">
-                          {tv("agent.runsOn.moveClose")}
-                        </span>
-                      </span>
-                    }
+            <RunsOnChoice
+              runsOn={runsOn}
+              line={
+                runsOn === "managed" ? (
+                  <ManagedModelLine
+                    ownerId={synapAi ? viewerId : (row.createdByUserId ?? null)}
+                    viewerIsPodAdmin={viewerIsPodAdmin}
                   />
-                </summary>
-                <div className="pt-4">
-                  <AgentMove
-                    agentUserId={row.id}
-                    mayGiveJob={view.ownedByViewer}
-                    showCurrent={!onComputer}
+                ) : undefined
+              }
+              door={
+                runsOn === "managed" && viewerIsPodAdmin ? (
+                  <TabDoor
+                    href={navHref("intelligence")}
+                    label={tv("agent.runsOn.providers")}
                   />
-                </div>
-              </details>
-            ) : (
-              <RunsOnChoice
-                runsOn={runsOn}
-                line={
-                  runsOn === "managed" ? (
-                    <ManagedModelLine
-                      ownerId={
-                        synapAi ? viewerId : (row.createdByUserId ?? null)
-                      }
-                      viewerIsPodAdmin={viewerIsPodAdmin}
-                    />
-                  ) : undefined
-                }
-                door={
-                  runsOn === "managed" && viewerIsPodAdmin ? (
-                    <TabDoor
-                      href={navHref("intelligence")}
-                      label={tv("agent.runsOn.providers")}
-                    />
-                  ) : undefined
-                }
-              />
-            )}
-            {facts.main.length > 0 && (
-              <FactsGrid facts={facts.main} columns={2} />
-            )}
-            {/* The machine detail, one step away: where it came from, its
-                keys, and (its owner, an agent on a computer) the OS user it
-                runs as. Opens on `#job` (a held place links here). */}
-            <AgentDetails
-              facts={facts.details}
-              job={
-                view.ownedByViewer &&
-                !synapAi &&
-                view.mark.kind !== "builtIn" &&
-                !viaSynapAccount(row) ? (
-                  <AgentJob
-                    agentUserId={row.id}
-                    computerName={row.hostComputer?.name ?? null}
-                    role={row.agentRole ?? null}
-                    seat={row.hostSeat ?? null}
-                  />
-                ) : null
+                ) : undefined
               }
             />
+            {facts.length > 0 && <FactsGrid facts={facts} columns={2} />}
+            {/* Which computer it runs on, and moving it to another: the
+                one door to change how it runs on a computer. */}
+            {mayMove && (
+              <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
+            )}
+            {/* What it is FOR: its duty, from the pod's catalog — its owner
+                only; never the pod's own agent, nor one reached through the
+                Synap account (a duty is part of a connected agent's
+                identity, 0395). */}
+            {view.ownedByViewer &&
+              !synapAi &&
+              view.mark.kind !== "builtIn" &&
+              !viaSynapAccount(row) && (
+                <AgentJob
+                  agentUserId={row.id}
+                  computerName={row.hostComputer?.name ?? null}
+                  role={row.agentRole ?? null}
+                  seat={row.hostSeat ?? null}
+                />
+              )}
+            {/* Synap AI is the pod's own AI: nothing to disconnect (its
+                pod-held key only carries what it may do). Pause stops it. */}
+            {!synapAi && (
+              <AgentActions
+                view={view}
+                roster={roster}
+                viewerId={viewerId}
+                viewerIsPodAdmin={viewerIsPodAdmin}
+                ownerName={ownerName}
+                onRemoved={onRemoved}
+              />
+            )}
           </div>
         ),
       },
@@ -1382,7 +1243,6 @@ export function AgentObject({
         content: (
           <AgentKnowsTab
             agentUserId={row.id}
-            synapAi={!!row.isPersonalAgent}
             mayChangePersonalities={
               !!viewerId && viewerId === row.createdByUserId
             }

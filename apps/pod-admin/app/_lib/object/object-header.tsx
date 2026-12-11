@@ -71,8 +71,6 @@ export interface ObjectHeaderProps {
   kind: string;
   /** The entity's profile, so a task draws a task's icon. */
   profile?: ProfileIdentityInput | null;
-  /** The object's own mark in the kind tile's place (an agent's `AgentMark`). */
-  mark?: ReactNode;
   /**
    * The noun line, when the registry noun is not the whole story (an entity's
    * profile name, "Rule · cron"), or the noun with a neutral fact chip beside
@@ -103,7 +101,6 @@ export interface ObjectHeaderProps {
 export function ObjectHeader({
   kind,
   profile,
-  mark,
   noun,
   title,
   summary,
@@ -128,14 +125,12 @@ export function ObjectHeader({
           className="flex min-w-0 flex-1 basis-[20rem] items-start gap-3"
           data-header-title=""
         >
-          {mark ?? (
-            <span
-              aria-hidden
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-content3 text-foreground"
-            >
-              <Icon className="h-5 w-5" strokeWidth={1.75} />
-            </span>
-          )}
+          <span
+            aria-hidden
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-content3 text-foreground"
+          >
+            <Icon className="h-5 w-5" strokeWidth={1.75} />
+          </span>
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h1 className="min-w-0 break-words text-balance font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
