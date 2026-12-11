@@ -36,6 +36,7 @@ import { navHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ReceiverShell } from "../../../_lib/receiver-shell";
 import { StatusPill } from "../../../(admin)/components/status-pill";
+import { AccessLevelMark } from "../../../_lib/access/level-mark";
 import { useAllowAccessRequest } from "../../../_lib/presence/use-sensitive-actions";
 import {
   typedDetail,
@@ -322,15 +323,8 @@ export function AccessRequestReview({
                   <span aria-hidden className="text-foreground/55">
                     +
                   </span>
-                  <span
-                    className={`inline-flex min-w-24 items-center gap-1 ${
-                      line.mark.tone === "danger"
-                        ? "text-danger"
-                        : "text-foreground/85"
-                    }`}
-                  >
-                    <span aria-hidden>{line.mark.glyph}</span>
-                    {line.levelWord}
+                  <span className="inline-flex min-w-24 items-center">
+                    <AccessLevelMark level={line.level} locale={locale} />
                   </span>
                   <span className="font-medium text-foreground">
                     {line.noun}

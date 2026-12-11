@@ -134,13 +134,26 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
     ]);
     expect(view.sharedWhere).toBe("in every space");
     expect(view.rows[0]!.where).toBeNull();
-    expect(view.rows[0]!.source).toEqual({
-      label: "key: claude-code@Mac",
-      href: "/keys?focus=k1",
-    });
+    // Its own key is the default source: never a "key: …" chip.
+    expect(view.rows[0]!.source).toBeNull();
     expect(view.cantTouch).toBe(
       "Can’t touch: Work, Activity, Schema, Agents and tools and Secrets"
     );
+  });
+
+  it("a source other than its own key is named, as a door", () => {
+    const view = panelView(
+      t,
+      reading({
+        areas: AREAS.map((id) =>
+          id === "records" ? area(id, "see", { source: MAC }) : area(id, "none")
+        ),
+      })
+    );
+    expect(view.rows[0]!.source).toEqual({
+      label: "Mac’s limit",
+      href: "/devices/m1",
+    });
   });
 
   it("a computer holding an area at None is a row: both numbers, the computer as a door", () => {
