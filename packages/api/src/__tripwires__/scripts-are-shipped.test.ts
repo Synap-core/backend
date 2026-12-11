@@ -1,6 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 
 /**
  * TRIPWIRE: an operator CLI is SHIPPED in the image.
@@ -12,7 +20,10 @@ import { join } from "node:path";
  * `./synap exec backend node dist/scripts/<name>.js` is MODULE_NOT_FOUND on the
  * pod. That is exactly how the fal bookmark backfill shipped (9 Dec 2026): its
  * script sat in `apps/api/src/scripts`, which the image does not carry, and the
- * first operator to run it got "Cannot find module".
+ * first operator to run it got "Cannot find module". The second bug of that
+ * script (same day): its bundle died at load, "Dynamic require of "os" is not
+ * supported", because it imports `@synap-core/core` (pino, CommonJS) and the
+ * bundle is ESM. The last test builds the config and RUNS that bundle.
  *
  * Two rules, both derived from the tree (the scanned set is every file, never
  * a list):
@@ -22,16 +33,18 @@ import { join } from "node:path";
  *      image: put it in `packages/api/src/scripts` and register it).
  *
  * WHAT IT CANNOT SEE: that the built file runs (a bad import fails at the
- * first run, not here; the Docker image job builds every entry); a script
+ * first run, not here, except the one CLI the last test runs; the Docker image
+ * job builds every entry); a script
  * placed in a third directory; an entry whose key differs from the name the
- * runbook gives. It reads source text, it does not run tsup.
+ * runbook gives. Rules 1 and 2 read source text; only the last test runs tsup.
  */
 
 // cwd is packages/api (the package's own vitest).
 const API = process.cwd();
 const SCRIPTS = join(API, "src", "scripts");
 const PROVISION = readFileSync(join(API, "tsup.provision.config.ts"), "utf8");
-const WRONG_PLACE = join(API, "..", "..", "apps", "api", "src", "scripts");
+const APP_API = join(API, "..", "..", "apps", "api");
+const WRONG_PLACE = join(APP_API, "src", "scripts");
 
 /** The `src/scripts/<name>-cli.ts` values of the provision config's entries. */
 function registered(source: string): string[] {
@@ -68,4 +81,35 @@ describe("tripwire: operator CLIs are shipped in the image", () => {
       : [];
     expect(stray).toEqual([]);
   });
+
+  it("the built backfill CLI loads and answers (no 'Dynamic require' at load)", () => {
+    // Built inside packages/api so the bundle's externals (zod, @synap/*) resolve
+    // as they do from /app/api/dist in the image. `dotenv` is a dependency of the
+    // api deploy (apps/api), not of packages/api: link it beside the output.
+    const out = mkdtempSync(join(API, ".provision-tripwire-"));
+    try {
+      mkdirSync(join(out, "node_modules"));
+      symlinkSync(
+        realpathSync(join(APP_API, "node_modules", "dotenv")),
+        join(out, "node_modules", "dotenv")
+      );
+      execFileSync(
+        "npx",
+        ["tsup", "--config", "tsup.provision.config.ts", "--out-dir", out],
+        { cwd: API, stdio: "pipe", timeout: 240_000 }
+      );
+      // No arguments: the script prints its usage and exits 2 BEFORE touching
+      // the database, so a load-time failure is the only other outcome.
+      const r = spawnSync(
+        "node",
+        [join(out, "scripts", "backfill-fal-bookmarks.js")],
+        { encoding: "utf8", timeout: 60_000 }
+      );
+      expect(r.stderr).not.toMatch(/Dynamic require/);
+      expect(r.stderr).toMatch(/usage: backfill-fal-bookmarks/);
+      expect(r.status).toBe(2);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 300_000);
 });

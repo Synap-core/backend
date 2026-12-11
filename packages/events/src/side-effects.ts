@@ -346,7 +346,12 @@ const sessionRecapReactor: Reactor = {
 // The payload carries no proposal type, so every approval enqueues; the
 // worker loads the row and no-ops for anything that is not a connection sync.
 // Idempotent (`ensureConnectionAutoRule`), so a redelivered job cannot mint a
-// second rule.
+// second rule. One job per approval: the key names it, and on this
+// standard-policy queue only `singletonSeconds` makes a key unique (pg-boss
+// 10.4.2 `job_i4`); an hour, as the other fact-keyed sends.
+/** One `connection-sync-approval` job per approval per hour. */
+const CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS = 3600;
+
 const connectionSyncApprovalReactor: Reactor = {
   id: "connection-sync-approval",
   match: (payload) =>
@@ -357,7 +362,10 @@ const connectionSyncApprovalReactor: Reactor = {
     await boss.send(
       "connection-sync-approval",
       { proposalId: payload.subjectId, userId: payload.userId },
-      { singletonKey: `connection-sync-approval:${payload.subjectId}` }
+      {
+        singletonKey: `connection-sync-approval:${payload.subjectId}`,
+        singletonSeconds: CONNECTION_SYNC_APPROVAL_DEDUP_SECONDS,
+      }
     );
   },
 };

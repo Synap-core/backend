@@ -5951,7 +5951,7 @@
             }
           },
           "automations": {
-            "description": "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves.",
+            "description": "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes; also `metadata` (dataContract), `state`, as synap_create_automation. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves.",
             "type": "array",
             "items": {
               "type": "object",
@@ -6038,7 +6038,7 @@
             }
           },
           "playbooks": {
-            "description": "{ref, name, goalTemplate, subjectProfileRef | subjectProfile, workspaceRef?, status?}; flows run it by playbookName.",
+            "description": "The playbooks.create body (stages, expectedOutputs, activators, criteria…) + ref, subjectProfileRef?, workspaceRef?; no subject = a schedule activator. Flows run it by playbookName.",
             "type": "array",
             "items": {
               "type": "object"
@@ -9649,6 +9649,11 @@
             "description": "ISO-8601 instant with offset (e.g. '2026-12-31T00:00:00Z') after which the rule stops applying. A non-instant is refused rather than stored.",
             "type": "string"
           },
+          "strength": {
+            "description": "guidance (default) or must: how hard it is meant.",
+            "type": "string",
+            "enum": ["guidance", "must"]
+          },
           "sessionId": {
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
             "type": "string"
@@ -9889,6 +9894,11 @@
           "draft": {
             "description": "true keeps (or returns) the rule to DRAFT — nothing compiled, nothing can fire. Omitted/false = live: a draft is ACTIVATED (recompiled, refused by clause if it has a hole).",
             "type": "boolean"
+          },
+          "strength": {
+            "description": "guidance or must. Omit to keep it.",
+            "type": "string",
+            "enum": ["guidance", "must"]
           },
           "sessionId": {
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
@@ -10788,7 +10798,7 @@
       "diagnostics": ["read"],
       "governance": ["governance"],
       "governance-rules": ["governance"],
-      "from-intent": ["schema", "spaces", "tracks", "build"],
+      "from-intent": ["schema", "spaces", "tracks", "build", "capabilities"],
       "workspace-design": ["schema", "spaces"],
       "workspace-edges": ["spaces"],
       "lenses": ["spaces"],

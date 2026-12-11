@@ -6,12 +6,34 @@
  *
  *   PDF on the pod        runs `pdf.from_document` on the pod's engine; off
  *                         while the engine is off, down, or not yet checked,
- *                         or while one runs; a text document only
+ *                         while one runs, when the person reads the document
+ *                         but may not add to the space it is kept in (the PDF
+ *                         would not be kept), or when that could not be
+ *                         checked; a text document only
  *   Print or save as PDF  opens the print view (`printHref`); needs nothing
  *                         on the pod; a text document only (a web page runs
  *                         in a sandboxed frame, which cannot print)
  */
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import type { ExportCopyKey } from "./copy";
+
+type Out = inferRouterOutputs<AppRouter>["documents"];
+
+/** The answer of `documents.exportPdf`, as the server types it. */
+export type PdfExportAnswer = Out["exportPdf"];
+
+/** The PDF verbs' refusal codes, as the server types its answer. */
+export type PdfRefusalCode = NonNullable<
+  Extract<PdfExportAnswer, { status: "failed" }>["code"]
+>;
+
+/**
+ * Would the PDF be kept for this person (`documents.exportStatus`)?
+ * `read_only`: they read the document but may not add to the space it is
+ * kept in; `unread`: that read failed. Undefined until read.
+ */
+export type PdfKeepRead = Out["exportStatus"]["keep"] | undefined;
 
 /** The pod's PDF engine as the page read it (`documents.exportStatus`). */
 export type PdfEngineRead = "off" | "ok" | "down" | "checking" | "unread";
@@ -76,15 +98,21 @@ export function exportMenuState(input: {
   document: ExportDocumentRead;
   engine: PdfEngineRead;
   running: boolean;
+  /** Absent until read (the engine's own state says "checking" meanwhile). */
+  keep?: PdfKeepRead;
 }): ExportMenuState {
   const body = bodyReason(input.document);
   const podReason: ExportCopyKey | null =
     body ??
     (input.running
       ? "export.pod.running"
-      : input.engine === "ok"
-        ? null
-        : ENGINE_REASON[input.engine]);
+      : input.keep === "read_only"
+        ? "export.pod.readOnly"
+        : input.engine !== "ok"
+          ? ENGINE_REASON[input.engine]
+          : input.keep === "unread"
+            ? "export.pod.keepUnchecked"
+            : null);
   return {
     running: input.running,
     items: [
@@ -109,24 +137,36 @@ export function printHref(documentId: string): string {
   return `/open/document/${encodeURIComponent(documentId)}?print=1`;
 }
 
-/** The answer of `documents.exportPdf`, as the page receives it. */
-export type PdfExportAnswer =
-  | { status: "created"; fileEntityId: string; title: string }
-  | { status: "proposed"; proposalId: string | null; reviewUrl: string | null }
-  | { status: "failed"; code: string | null; detail: string };
-
 /** What the page shows after "PDF on the pod": a mark that opens, or a failure's words. */
 export type PdfExportReceipt =
   | { kind: "ready"; fileEntityId: string; title: string }
   | { kind: "sent"; proposalId: string | null }
   | { kind: "failed"; words: ExportCopyKey; detail: string };
 
-const FAILURE_WORDS: Readonly<Record<string, ExportCopyKey>> = {
+/**
+ * The words for each refusal code: a complete table (a code the server adds
+ * stops the typecheck here). A code with no words of its own (the engine
+ * refused the text, a result too large, or a stored file's codes, which a
+ * document's export does not meet) says the generic words; the server's
+ * sentence rides as the detail.
+ */
+const FAILURE_WORDS: Readonly<Record<PdfRefusalCode, ExportCopyKey>> = {
   PDF_ENGINE_OFF: "export.failed.engineOff",
   PDF_ENGINE_DOWN: "export.failed.engineDown",
   PDF_ENGINE_TIMEOUT: "export.failed.timeout",
+  PDF_RESULT_NOT_KEPT: "export.failed.notKept",
   DOCUMENT_NOT_READABLE: "export.failed.notReadable",
   NOT_A_TEXT_DOCUMENT: "export.failed.notText",
+  PDF_ENGINE_REFUSED: "export.failed.other",
+  PDF_ENGINE_BAD_OUTPUT: "export.failed.other",
+  RESULT_TOO_LARGE: "export.failed.other",
+  FILE_NOT_FOUND: "export.failed.other",
+  FILE_NOT_READABLE: "export.failed.other",
+  FILE_NO_BYTES: "export.failed.other",
+  FILE_TOO_LARGE: "export.failed.other",
+  STORAGE_UNREADABLE: "export.failed.other",
+  NOT_A_PDF: "export.failed.other",
+  UNSUPPORTED_TYPE: "export.failed.other",
 };
 
 export function pdfExportReceipt(answer: PdfExportAnswer): PdfExportReceipt {
@@ -142,8 +182,7 @@ export function pdfExportReceipt(answer: PdfExportAnswer): PdfExportReceipt {
     case "failed":
       return {
         kind: "failed",
-        words:
-          (answer.code && FAILURE_WORDS[answer.code]) || "export.failed.other",
+        words: answer.code ? FAILURE_WORDS[answer.code] : "export.failed.other",
         detail: answer.detail,
       };
   }

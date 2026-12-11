@@ -40,7 +40,9 @@ export const CELL_BRIDGE_READ_OPS = {
     "statuses",
     "statusCategories",
   ],
-  "entities.get": ["id"],
+  // `ids` (frame contract 30): several records in ONE read, answered per id
+  // (`CellBridgeBatchAnswer`): a whiteboard of 69 cards asked 69 reads.
+  "entities.get": ["id", "ids"],
   "views.list": ["type", "profileSlug", "limit", "offset"],
   "profiles.list": ["creatableOnly"],
   "lifecycle.board": [
@@ -102,7 +104,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // slug or id), its fields (`propertyDefs.list`: with a profileId the host
   // asks `profileIds: [profileId]`, without one every field of its own
   // space) and its declared
-  // lifecycle (`lifecycle.get`, in the host's space).
+  // lifecycle (`lifecycle.get`, in the host's space). A frame's
+  // `views.execute` answers the rows without `relations` (frame contract 29:
+  // the key is absent, not read); a page that needs links reads `graph.of`.
   "views.get": ["id"],
   "views.execute": ["id", "limit", "offset"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
@@ -114,7 +118,8 @@ export const CELL_BRIDGE_READ_OPS = {
   // (the same data `relations.getConnections` returns, without channels/sessions).
   // Params: id (entity uuid), direction (source|target|both), type (relation type filter),
   // limit, offset. The host stamps its workspace lens.
-  "graph.of": ["id", "direction", "type", "limit", "offset"],
+  // `ids` (frame contract 30): several entities' neighbours in one read.
+  "graph.of": ["id", "ids", "direction", "type", "limit", "offset"],
   // What a space RUNS, for a page that draws its machinery (the live
   // machinery page, decision d2389fad): its automations with their run
   // counts (`automations.list`, answered through `automationsListAnswer`:
@@ -125,7 +130,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // `playbooksListAnswer`), and the surfaces one object carries
   // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
   "automations.list": ["status", "limit", "offset"],
-  "automations.runs": ["automationId", "limit"],
+  // `automationIds` (frame contract 30): several automations' last runs in
+  // one read; a space map asked one read per failing automation.
+  "automations.runs": ["automationId", "automationIds", "limit"],
   // `params: true` (frame contract 22): each playbook also carries its
   // declared params (what a run asks), for a bar's quick-run form.
   "playbooks.list": ["status", "limit", "cursor", "params"],
@@ -310,11 +317,14 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * of the project the caller reads, merged (`mergeEngineMaps`); a space
  * whose read fails fails the read. `graph.skeleton` (frame contract 20): as
  * `data.kinds`, what is filed in the project, read once. `work.graph` (frame
- * contract 21): the project's sessions and goals, read once.
+ * contract 21): the project's sessions and goals, read once. `entities.count`
+ * (frame contract 29): what is filed in the project over the caller's floor,
+ * counted once (a per-space sum would count a pod-wide thing per space).
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
     "data.kinds",
+    "entities.count",
     "engine.map",
     "graph.skeleton",
     "work.graph",
@@ -2179,6 +2189,9 @@ export type CellBridgeParamValue = string | number | boolean;
 export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "profileSlugs",
   "playbookIds",
+  // Frame contract 30: records, their neighbours, automations' runs.
+  "ids",
+  "automationIds",
   // A narrowing list, not a batch (frame contract 22): the catalogs a find
   // searches, the collections and kinds a record search reads.
   "catalogs",

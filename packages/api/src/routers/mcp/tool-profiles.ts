@@ -96,8 +96,10 @@ const SKILL_STEM_GROUPS: Readonly<Record<string, readonly ToolGroup[]>> = {
   governance: ["governance"],
   "governance-rules": ["governance"],
   // A plan or a domain in one capture: its lanes are capture inputs listed
-  // under `tracks` and `build` (`groupedInput`).
-  "from-intent": ["schema", "spaces", "tracks", "build"],
+  // under `tracks` and `build` (`groupedInput`). It also teaches automations
+  // (a collector's schedule, a skill + automation pair), whose door
+  // `synap_create_automation` is in `capabilities`.
+  "from-intent": ["schema", "spaces", "tracks", "build", "capabilities"],
   "workspace-design": ["schema", "spaces"],
   "workspace-edges": ["spaces"],
   lenses: ["spaces"],

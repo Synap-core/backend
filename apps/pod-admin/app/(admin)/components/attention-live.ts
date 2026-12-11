@@ -20,7 +20,8 @@
  *     poll, or the page's own act, carries those).
  * Each, and every reconnect (what happened while the socket was down), asks
  * ONE refresh of the three reads through THE coalesced refresh
- * (`@synap-core/types/live`): at most one a second, leading and trailing (the
+ * (`@synap-core/types/live`): at most one per 10 s window
+ * (`ATTENTION_REFRESH_WINDOW_MS`), leading and trailing (the
  * first push refreshes at once, a burst folds into one trailing refresh, the
  * last state is never dropped), and never while one of the three reads is in
  * flight (`busy`: an invalidation would cancel and restart it).
@@ -49,8 +50,16 @@ import {
 /** The fallback poll of every needs-you read (was 60 s before 9e1e17fb). */
 export const NEEDS_YOU_POLL_MS = 300_000;
 
-/** The fastest a burst of pushes may refresh the reads. */
-export const ATTENTION_REFRESH_WINDOW_MS = LIVE_REFRESH_WINDOW_MS;
+/**
+ * The fastest a burst of pushes may refresh the reads: the first push at
+ * once, then at most one refresh per window. 10 s, not the 1 s of
+ * `LIVE_REFRESH_WINDOW_MS`: while agents work, `focus_session:updated`
+ * arrives every few seconds, and the three reads take seconds each, so a
+ * 1 s window kept them running back to back in every open tab (live pod,
+ * 11 Dec 2026: 1,299 `signals.count` reads in one hour, 4-5 s each, which
+ * slowed every other read of the pod). A count is seen at most 10 s late.
+ */
+export const ATTENTION_REFRESH_WINDOW_MS = 10 * LIVE_REFRESH_WINDOW_MS;
 
 /** What the pod emits to the person's room when a needs-you count moves. */
 export const ATTENTION_EVENTS = [

@@ -359,6 +359,30 @@ describe("signals.list — page lens reports failed halves per class", () => {
     expect(page!.happened.unreadable).toEqual([]);
   });
 
+  it("classes: [blocking] reads no liveness, outputs or activity, and says those classes were not asked", async () => {
+    const { page } = await caller().list({
+      lens: "page",
+      classes: ["blocking"],
+    });
+    expect(activitySpy).not.toHaveBeenCalled();
+    expect(eventsReadSpy).not.toHaveBeenCalled();
+    expect(landedSpy).not.toHaveBeenCalled();
+    expect(page!.happening.notAsked).toBe(true);
+    expect(page!.produced.notAsked).toBe(true);
+    expect(page!.happened.notAsked).toBe(true);
+    // Blocking is read as ever: not marked, its needs-you number counted.
+    expect(page!.blocking.notAsked).toBeUndefined();
+    expect(owedSpy).toHaveBeenCalled();
+  });
+
+  it("without classes the page reads every class (the default is unchanged)", async () => {
+    const { page } = await caller().list({ lens: "page" });
+    expect(activitySpy).toHaveBeenCalled();
+    expect(landedSpy).toHaveBeenCalled();
+    expect(page!.happened.notAsked).toBeUndefined();
+    expect(page!.produced.notAsked).toBeUndefined();
+  });
+
   it("a failed outputs read marks Produced", async () => {
     landedSpy.mockRejectedValue(new Error("outputs down"));
     const { page } = await caller().list({ lens: "page" });

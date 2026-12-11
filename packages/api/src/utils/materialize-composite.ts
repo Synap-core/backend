@@ -32,11 +32,13 @@ import {
 } from "@synap-core/types/proposals";
 import {
   planCrossKindEdges,
+  planPlaybookDefinition,
   planSessionEdges,
   sessionOpsRootFirst,
   trackOpsRootFirst,
   type PlanSessionEdge,
 } from "../services/capture-agent/capture-plan.js";
+import type { PlaybookDefinition } from "../schemas/playbook-definition.js";
 import { createLogger } from "@synap-core/core";
 // RELATION_SLUGS is the single source of truth in @synap/database (owned by the
 // governed entity materializer). Imported here so this composite path and the
@@ -708,6 +710,15 @@ export type AutomationCreateCaller = {
     enabled?: boolean;
     /** Its space; absent = the batch's. */
     workspaceId?: string;
+    /**
+     * The rest of the `automations.create` body, as the op wrote it:
+     * `triggerConfig` (absent: the caller reads
+     * `flowDefinition.triggerConfig`), `metadata` (its `dataContract`),
+     * `state`.
+     */
+    triggerConfig?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    state?: Record<string, unknown>;
   }) => Promise<{ id: string }>;
 };
 
@@ -724,18 +735,28 @@ export type RuleCreateCaller = {
  * A process (`create_playbook`). Routes to the EXISTING `playbooks.create`
  * door (wired by `buildRuleLoopCallers`), which decides its status: the op's
  * `draft` keeps it off; otherwise a person's approval makes it active.
+ *
+ * The input is the playbook DEFINITION the op carries, whole
+ * (`planPlaybookDefinition`: stages, expectedOutputs, activators, criteria,
+ * params, guidance, tools, runner, metadata…), with its subject's kind
+ * resolved; the door parses it with its own schema.
  */
 export type PlaybookCreateCaller = {
-  create: (input: {
-    name: string;
-    description?: string;
-    goalTemplate: string;
-    subjectProfile: { profileSlug: string; statusProperty?: string };
-    /** The status asked for; absent = none stated. */
-    status?: "draft" | "active";
-    /** Its space; absent = the batch's. */
-    workspaceId?: string;
-  }) => Promise<{ id: string; status: "draft" | "active" }>;
+  create: (
+    input: Partial<Omit<PlaybookDefinition, "status" | "subjectProfile">> & {
+      name: string;
+      goalTemplate: string;
+      /** Absent: a playbook on no subject (it runs on a schedule). */
+      subjectProfile?: {
+        profileSlug?: string;
+        statusProperty?: string;
+      } & Record<string, unknown>;
+      /** The status asked for; absent = none stated. */
+      status?: "draft" | "active";
+      /** Its space; absent = the batch's. */
+      workspaceId?: string;
+    }
+  ) => Promise<{ id: string; status: "draft" | "active" }>;
 };
 
 /**
@@ -1731,18 +1752,26 @@ export async function materializeCompositeGraph(
       try {
         const profileSlug = op.subjectProfileRef
           ? kindSlugOf(op.subjectProfileRef)
-          : (op.subjectProfile.profileSlug as string);
+          : op.subjectProfile?.profileSlug;
         const workspaceId = spaceOf(op);
+        // The whole definition the op carries, passed through; only the
+        // subject's kind is resolved (a kind this batch defined).
+        const { subjectProfile: _subject, ...definition } =
+          planPlaybookDefinition(op);
         const created = await options.playbookCaller.create({
+          ...(definition as Partial<
+            Omit<PlaybookDefinition, "status" | "subjectProfile">
+          >),
           name: op.name,
-          ...(op.description ? { description: op.description } : {}),
           goalTemplate: op.goalTemplate,
-          subjectProfile: {
-            profileSlug,
-            ...(op.subjectProfile?.statusProperty
-              ? { statusProperty: op.subjectProfile.statusProperty }
-              : {}),
-          },
+          ...(profileSlug || op.subjectProfile
+            ? {
+                subjectProfile: {
+                  ...(op.subjectProfile ?? {}),
+                  ...(profileSlug ? { profileSlug } : {}),
+                },
+              }
+            : {}),
           ...(op.status ? { status: op.status } : {}),
           ...(workspaceId ? { workspaceId } : {}),
         });
@@ -1783,6 +1812,9 @@ export async function materializeCompositeGraph(
           flowDefinition: op.flowDefinition,
           ...(op.enabled === undefined ? {} : { enabled: op.enabled }),
           ...(workspaceId ? { workspaceId } : {}),
+          ...(op.triggerConfig ? { triggerConfig: op.triggerConfig } : {}),
+          ...(op.metadata ? { metadata: op.metadata } : {}),
+          ...(op.state ? { state: op.state } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, created.id, false);
         automationResults.push({

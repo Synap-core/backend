@@ -51,6 +51,7 @@ import {
 } from "@synap-core/types/surfaces";
 import { DENIED_BY_RULE_REASON } from "@synap/governance-policy";
 import { workClockIn } from "@synap-core/types/work-clock";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   SESSION_STATUSES,
   TERMINAL_SESSION_STATUSES,
@@ -5199,7 +5200,7 @@ export function toolDefinitions() {
             )
             .optional()
             .describe(
-              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
+              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes; also `metadata` (dataContract), `state`, as synap_create_automation. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
             )
         ),
         rules: groupedInput(
@@ -5255,7 +5256,7 @@ export function toolDefinitions() {
             .array(z.record(z.string(), z.unknown()))
             .optional()
             .describe(
-              "{ref, name, goalTemplate, subjectProfileRef | subjectProfile, workspaceRef?, status?}; flows run it by playbookName."
+              "The playbooks.create body (stages, expectedOutputs, activators, criteria…) + ref, subjectProfileRef?, workspaceRef?; no subject = a schedule activator. Flows run it by playbookName."
             )
         ),
         views: groupedInput(
@@ -7926,6 +7927,10 @@ export function toolDefinitions() {
           .describe(
             "ISO-8601 instant with offset (e.g. '2026-12-31T00:00:00Z') after which the rule stops applying. A non-instant is refused rather than stored."
           ),
+        strength: z
+          .enum(RULE_STRENGTHS)
+          .optional()
+          .describe("guidance (default) or must: how hard it is meant."),
       }),
     }),
     defineTool({
@@ -8003,6 +8008,10 @@ export function toolDefinitions() {
           .describe(
             "true keeps (or returns) the rule to DRAFT — nothing compiled, nothing can fire. Omitted/false = live: a draft is ACTIVATED (recompiled, refused by clause if it has a hole)."
           ),
+        strength: z
+          .enum(RULE_STRENGTHS)
+          .optional()
+          .describe("guidance or must. Omit to keep it."),
       }),
     }),
     defineTool({

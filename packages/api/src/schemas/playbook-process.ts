@@ -244,6 +244,15 @@ export const playbookActivatorsSchema = z
 export const humanOnlyStatusesSchema = z.array(statusValueSchema).max(50);
 
 /**
+ * A playbook with no subject takes only a schedule activator: an event
+ * activator fires on the subject kind's events. The create door refuses any
+ * other with these words (`foldProcessIntoSubjectProfile`), and the capture
+ * plan lane refuses the same playbook with the same ones before filing.
+ */
+export const ACTIVATORS_NEED_SUBJECT_MESSAGE =
+  "activators need subjectProfile.profileSlug — an activator fires on the subject kind's events (only a schedule runs with no subject)";
+
+/**
  * `subjectProfile.onEnd` is RETIRED (founder, 6 Nov 2026, decision 5e377b06;
  * 9 Nov, plan 73fa04b5 D1): a session end moves nothing. A write that still
  * sends it is refused with the catalog's own words (synap-app
@@ -334,9 +343,7 @@ export function foldProcessIntoSubjectProfile(def: {
     acts.some((a) => (a as { on?: unknown } | null)?.on !== "schedule") &&
     typeof base.profileSlug !== "string"
   ) {
-    throw new ProcessDeclarationError(
-      "activators need subjectProfile.profileSlug — an activator fires on the subject kind's events (only a schedule runs with no subject)"
-    );
+    throw new ProcessDeclarationError(ACTIVATORS_NEED_SUBJECT_MESSAGE);
   }
   return base;
 }
