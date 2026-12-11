@@ -7643,7 +7643,7 @@
           "minimum": { "type": "string" },
           "current": { "type": "string" },
           "computer": {
-            "type": "object",
+            "type": ["object", "null"],
             "properties": {
               "id": { "type": "string" },
               "name": { "type": ["string", "null"] },

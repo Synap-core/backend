@@ -20,13 +20,17 @@ export const ComputerWakeViewSchema = z.object({
   trustedFolders: z.array(z.string()),
 });
 
-/** What a CLI below the minimum is answered (426), with its computer. */
+/**
+ * What a CLI below the minimum is answered (426), with its computer; `null`
+ * when the caller runs on no computer (the run claim of an agent with no host
+ * computer). The waker's poll always names its computer.
+ */
 export const CliOutdatedSchema = z
   .object({
     code: z.literal(CLI_OUTDATED),
     error: z.string(),
     minimum: z.string(),
     current: z.string(),
-    computer: ComputerWakeViewSchema,
+    computer: ComputerWakeViewSchema.nullable(),
   })
   .openapi("CliOutdated");
