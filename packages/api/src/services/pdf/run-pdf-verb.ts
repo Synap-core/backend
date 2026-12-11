@@ -24,8 +24,8 @@
  *      honestly `pending`, never faked. The source is never overwritten; an
  *      output the door does not keep is a refusal (`PDF_RESULT_NOT_KEPT`).
  *
- * `pdf.info` stops after step 3b (it keeps nothing: no step 3) and returns the engine's JSON: it creates
- * nothing.
+ * `pdf.info` keeps nothing (no step 3): it stops after step 3b and returns
+ * the engine's JSON.
  *
  * `pdf.from_document` (`runPdfFromDocument`) has a DOCUMENT as its source, not
  * a file: the document's own read floor (`loadReadableDocument`), its readable
@@ -81,7 +81,6 @@ import {
   engineDownRefusal,
   engineOffRefusal,
   PDF_INPUT_MAX_BYTES,
-  PDF_REFUSAL_CODES,
   probePdfEngine,
   refuse,
   STIRLING_RESPONSE_MAX_BYTES,
@@ -91,6 +90,7 @@ import {
   type StirlingResult,
   type ToPdfRoute,
 } from "./stirling-client.js";
+import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
 
 /** The relation each new file carries to each of its sources. */
 export const DERIVED_FROM = "derived_from";
@@ -484,25 +484,7 @@ async function loadSourceDocument(
   userId: string,
   documentId: string
 ): Promise<SourceDocument> {
-  const { loadReadableDocument } =
-    await import("../../utils/document-edit-access.js");
-  const notReadable = () =>
-    refuse(
-      pdfText("pdf.refusal.document_not_readable", { documentId }),
-      "permission",
-      PDF_REFUSAL_CODES.documentNotReadable
-    );
-  let doc: Awaited<ReturnType<typeof loadReadableDocument>>;
-  try {
-    doc = await loadReadableDocument(userId, documentId);
-  } catch (err) {
-    // The floor answers NOT_FOUND for both "absent" and "not yours".
-    if ((err as { code?: unknown } | null)?.code === "NOT_FOUND") {
-      throw notReadable();
-    }
-    throw err;
-  }
-  if (doc.deletedAt) throw notReadable();
+  const doc = await readableDocumentRow(userId, documentId);
   const title = doc.title?.trim() || pdfText("pdf.untitled_document");
   const notText = () =>
     refuse(
@@ -544,6 +526,35 @@ async function loadSourceDocument(
 }
 
 /**
+ * The document's row on its read floor (`loadReadableDocument`, the floor
+ * `documents.get` reads through), or the refusal `DOCUMENT_NOT_READABLE`: for
+ * a document that is absent, not the person's to read, or in the trash. The
+ * row only, never its stored body.
+ */
+async function readableDocumentRow(userId: string, documentId: string) {
+  const { loadReadableDocument } =
+    await import("../../utils/document-edit-access.js");
+  const notReadable = () =>
+    refuse(
+      pdfText("pdf.refusal.document_not_readable", { documentId }),
+      "permission",
+      PDF_REFUSAL_CODES.documentNotReadable
+    );
+  let doc: Awaited<ReturnType<typeof loadReadableDocument>>;
+  try {
+    doc = await loadReadableDocument(userId, documentId);
+  } catch (err) {
+    // The floor answers NOT_FOUND for both "absent" and "not yours".
+    if ((err as { code?: unknown } | null)?.code === "NOT_FOUND") {
+      throw notReadable();
+    }
+    throw err;
+  }
+  if (doc.deletedAt) throw notReadable();
+  return doc;
+}
+
+/**
  * The entity whose body this document is (`entities.document_id`, owned by
  * the document's owner): the link target, and where its readers are decided.
  * Without one, the document's own space decides.
@@ -577,19 +588,20 @@ async function documentHolder(
 
 /**
  * Would `pdf.from_document` keep this document's PDF for this person? Its
- * step 3 (`assertMayKeepIn`), asked with nothing converted and no body read:
- * what a document page's Export menu reads, so "PDF on the pod" is off WITH
- * its reason for a person who only reads the document's space. The document
- * is read on its own floor first (`loadReadableDocument`, which throws for
- * one the person cannot read, as the run would refuse it).
+ * step 3 (`assertMayKeepIn`), asked with nothing converted: the document's
+ * row and its holder only, never its stored body. What a document page's
+ * Export menu reads, so "PDF on the pod" is off WITH its reason for a person
+ * who reads the document but may not add to the space it is kept in. The
+ * document goes through the run's own floor (`readableDocumentRow`): one the
+ * person cannot read, or one in the trash, is refused as the run refuses it
+ * (`DOCUMENT_NOT_READABLE`), so this read never says `ok` for a document the
+ * run would not print.
  */
 export async function pdfOfDocumentKeep(
   userId: string,
   documentId: string
 ): Promise<"ok" | "read_only"> {
-  const { loadReadableDocument } =
-    await import("../../utils/document-edit-access.js");
-  const doc = await loadReadableDocument(userId, documentId);
+  const doc = await readableDocumentRow(userId, documentId);
   const { home } = await documentHolder(documentId, doc);
   return (await mayKeepIn(userId, home)) ? "ok" : "read_only";
 }

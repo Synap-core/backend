@@ -61,7 +61,7 @@ export const PDF_COPY_EN = {
   "pdf.refusal.not_a_text_document":
     "“{document}” is a {type} document, not text: pdf.from_document prints Markdown or plain text. A stored file goes through pdf.to_pdf with its file id.",
   "pdf.refusal.home_read_only":
-    "You can read the space the result would be kept in, but not add to it, so nothing was sent to the PDF engine. Someone who can edit that space can run it.",
+    "You can read the source but can’t add to the space the result would be kept in, so nothing was sent to the PDF engine. Someone who can edit that space can run it.",
   "pdf.refusal.not_kept":
     "The engine made the file, but the pod did not keep it: {why}.",
 } as const;

@@ -4,14 +4,16 @@
  * `documentsRouter`; kept in their own module so the document read and edit
  * doors stay as they are.
  *
- *   exportStatus  whether the pod's PDF engine can take work now (`off`: not
- *                 turned on on this pod; `down`: on but not answering), and,
- *                 given a document, whether its PDF would be KEPT for this
- *                 person (`keep`: `read_only` = they read the document's
- *                 space but may not add to it; the run's own step 3,
- *                 `pdfOfDocumentKeep`). The page disables "PDF on the pod"
- *                 WITH this reason, never silently; printing from the browser
- *                 needs no engine and no write.
+ *   exportStatus  for one document: whether the pod's PDF engine can take
+ *                 work now (`off`: not turned on on this pod; `down`: on but
+ *                 not answering), and whether its PDF would be KEPT for this
+ *                 person (`keep`: `read_only` = they read the document but
+ *                 may not add to the space it is kept in; `unread` = that
+ *                 read failed, which is not a "no"; the run's own step 3,
+ *                 `pdfOfDocumentKeep`). The two reads are independent: one
+ *                 failing never hides the other. The page disables "PDF on
+ *                 the pod" WITH its reason, never silently; printing from the
+ *                 browser needs no engine and no write.
  *   exportPdf     runs `pdf.from_document` through the ONE governed capability
  *                 door (`executeCapability`), as the signed-in person: the
  *                 verb reads the document on its own floor, homes the new file
@@ -21,6 +23,7 @@
  *                 reason it was not.
  */
 import { z } from "zod";
+import { createLogger } from "@synap-core/core";
 import { protectedProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { loadReadableDocument } from "../utils/document-edit-access.js";
@@ -29,6 +32,8 @@ import {
   isPdfRefusalCode,
   type PdfRefusalCode,
 } from "../services/pdf/refusal-codes.js";
+
+const logger = createLogger({ module: "document-export" });
 
 /** The verb a document's "PDF on the pod" runs. */
 export const DOCUMENT_PDF_VERB = "pdf.from_document";
@@ -112,12 +117,12 @@ export function documentPdfAnswer(outcome: {
 export interface DocumentExportStatus {
   pdfEngine: PdfEngineState;
   /**
-   * Given a document: would its PDF be kept for this person? `read_only` =
-   * they read the document's space but may not add to it, so the run would
-   * be refused before the engine (`PDF_RESULT_NOT_KEPT`). Absent when no
-   * document was named.
+   * Would this document's PDF be kept for this person? `read_only` = they
+   * read the document but may not add to the space it is kept in, so the run
+   * would be refused before the engine (`PDF_RESULT_NOT_KEPT`); `unread` =
+   * the read failed (a failed read, never a "no").
    */
-  keep?: "ok" | "read_only";
+  keep: "ok" | "read_only" | "unread";
 }
 
 function pdfCodeOf(code: string | undefined): PdfRefusalCode | null {
@@ -126,20 +131,31 @@ function pdfCodeOf(code: string | undefined): PdfRefusalCode | null {
 
 export const documentExportProcedures = {
   exportStatus: protectedProcedure
-    .input(z.object({ documentId: z.string().uuid() }).optional())
+    .input(z.object({ documentId: z.string().uuid() }))
     .query(async ({ ctx, input }): Promise<DocumentExportStatus> => {
-      const { probePdfEngine } =
-        await import("../services/pdf/stirling-client.js");
-      if (!input) return { pdfEngine: await probePdfEngine() };
       const userId = requireUserId(ctx.userId);
-      const { pdfOfDocumentKeep } =
-        await import("../services/pdf/run-pdf-verb.js");
-      // Independent reads, together (read-performance).
-      const [pdfEngine, keep] = await Promise.all([
+      const [{ probePdfEngine }, { pdfOfDocumentKeep }] = await Promise.all([
+        import("../services/pdf/stirling-client.js"),
+        import("../services/pdf/run-pdf-verb.js"),
+      ]);
+      // Independent reads, together (read-performance), each failing on its
+      // own: a failed keep read never hides the engine's answer.
+      const [engine, keep] = await Promise.allSettled([
         probePdfEngine(),
         pdfOfDocumentKeep(userId, input.documentId),
       ]);
-      return { pdfEngine, keep };
+      // The probe answers `down` for a failed probe; a throw here is a fault.
+      if (engine.status === "rejected") throw engine.reason;
+      if (keep.status === "rejected") {
+        logger.warn(
+          { err: keep.reason, documentId: input.documentId },
+          "documents.exportStatus: the keep read failed"
+        );
+      }
+      return {
+        pdfEngine: engine.value,
+        keep: keep.status === "fulfilled" ? keep.value : "unread",
+      };
     }),
 
   exportPdf: protectedProcedure

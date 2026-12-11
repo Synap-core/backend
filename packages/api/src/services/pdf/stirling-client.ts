@@ -53,9 +53,6 @@ export const DEFAULT_TIMEOUT_MS = 3 * 60_000;
 /** The health probe. */
 export const PROBE_TIMEOUT_MS = 3_000;
 
-/** The refusal codes live in their own module (`refusal-codes.ts`). */
-export { PDF_REFUSAL_CODES };
-
 /**
  * A refusal: the sentence for a reader, the code for a program. The code
  * rides as `VerbRefusal.code`, which the capability door passes on as the

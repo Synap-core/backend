@@ -521,6 +521,19 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     expect(engine.fetch).not.toHaveBeenCalled();
   });
 
+  it("the Export menu's read never says ok for a trashed document (the run would refuse it)", async () => {
+    const gone = await documentWithEntity({
+      title: "Trashed",
+      content: "Gone.",
+      workspaceId: null,
+    });
+    await q(`update documents set deleted_at = now() where id = $1`, [
+      gone.documentId,
+    ]);
+    const err = await refusalOf(pdfOfDocumentKeep(OWNER, gone.documentId));
+    expect(err.code).toBe("DOCUMENT_NOT_READABLE");
+  });
+
   it("the engine OFF: PDF_ENGINE_OFF, the engine is never called, nothing is written", async () => {
     delete process.env.STIRLING_URL;
     const src = await documentWithEntity({

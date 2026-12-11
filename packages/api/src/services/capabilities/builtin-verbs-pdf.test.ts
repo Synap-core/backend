@@ -495,7 +495,7 @@ describe("placement: the sources' home, never the caller's lens (finding 3725e61
     // Told at once: the engine was never paid a conversion.
     expect(h.callStirling).not.toHaveBeenCalled();
     // Words for a reader, no code in them.
-    expect(err.message).toContain("not add to it");
+    expect(err.message).toContain("can’t add to the space");
     expect(err.message).not.toContain("PDF_RESULT_NOT_KEPT");
     expect(h.storeDoc).not.toHaveBeenCalled();
     expect(h.storeFile).not.toHaveBeenCalled();
