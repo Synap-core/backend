@@ -51,6 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     getRequestGrant: () => null,
   };
 });
+// Setting an agent's default goes through the duty door, which audits.
+vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => userId === "admin",
@@ -233,7 +235,7 @@ describe("scope: who reads which personality", () => {
   });
 });
 
-describe("turn resolution: pick › channel › space › none", () => {
+describe("turn resolution: pick › channel › space › the agent's default › none", () => {
   const resolveFor = (
     userId: string,
     o: { pick?: string; channelId?: string; workspaceId?: string }
@@ -284,6 +286,53 @@ describe("turn resolution: pick › channel › space › none", () => {
     expect(
       await resolveFor(B, { channelId: CH_TEXT, workspaceId: WS_TEXT })
     ).toEqual({ ok: true, personality: null });
+  });
+
+  it("no channel or space value: the turn wears the default of the person's Synap AI (0504)", async () => {
+    // C's ONE personal AI (decision 6b45c6c3): the agent every chat turn of
+    // C's acts as. Its default is set through the real door.
+    const C = "carol";
+    const C_AI = randomUUID();
+    await q(
+      `INSERT INTO users (id, email, user_type, agent_type, created_by_user_id, is_personal_agent, email_verified, timezone, locale) VALUES
+        ($1, 'c@x', 'human', NULL, NULL, false, true, 'UTC', 'en'),
+        ($2, 'c-ai@x', 'agent', 'orchestrator', $1, true, true, 'UTC', 'en')`,
+      [C, C_AI]
+    );
+    expect(await resolveFor(C, {})).toEqual({ ok: true, personality: null });
+    await as(C).setAgentDefault({ agentUserId: C_AI, slug: "researcher" });
+
+    // Nothing set on the channel or the space: its default, every field.
+    expect(await resolveFor(C, { channelId: CH_NONE })).toMatchObject({
+      ok: true,
+      personality: { slug: "researcher", name: "Researcher" },
+    });
+    expect(
+      await resolveTurnPersonality({ userId: C, inheritedSlug: null })
+    ).toMatchObject({ personality: { slug: "researcher" } });
+    // The HTTP doors resolve through the same function.
+    expect(
+      await resolveTurnPersonalityForDoor({ userId: C }, () => undefined)
+    ).toMatchObject({ ok: true, personality: { slug: "researcher" } });
+    // What the turn, the channel or the space names wins over it.
+    expect(await resolveFor(C, { pick: "critic" })).toMatchObject({
+      personality: { slug: "critic" },
+    });
+    expect(
+      await resolveFor(C, { channelId: CH_OPERATOR, workspaceId: WS })
+    ).toMatchObject({ personality: { slug: "operator" } });
+    expect(
+      await resolveFor(C, { channelId: CH_NONE, workspaceId: WS })
+    ).toMatchObject({ personality: { slug: "brainstorm" } });
+    // A channel's free text is never overridden by it.
+    expect(
+      await resolveFor(C, { channelId: CH_TEXT, workspaceId: WS_TEXT })
+    ).toEqual({ ok: true, personality: null });
+    // Another person's turn does not wear C's AI's default.
+    expect(await resolveFor(B, {})).toEqual({ ok: true, personality: null });
+    // Back to no default: none.
+    await as(C).setAgentDefault({ agentUserId: C_AI, slug: null });
+    expect(await resolveFor(C, {})).toEqual({ ok: true, personality: null });
   });
 
   it("an inherited slug the caller already read resolves without a re-read", async () => {

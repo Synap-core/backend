@@ -219,7 +219,8 @@ chatStreamApp.post("/stream", async (c) => {
   const resolvedWorkspaceId = target.workspaceId;
   const resolvedChannelId = target.channelId;
 
-  // ── The personality the turn wears (pick › channel › space › none) ──────
+  // ── The personality the turn wears (pick › channel › space › the default
+  //    of the person's Synap AI › none) ─────────────────────────────────────
   const personality = await resolveTurnPersonalityForDoor(
     {
       userId,

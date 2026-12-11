@@ -13,7 +13,9 @@
  * WHICH ONE A TURN WEARS (`resolveTurnPersonality`): the turn's pick › the
  * channel's (`channels.agent_config.personality`) › the space's
  * (`workspaces.settings.agentPersonality`, the default the send path already
- * reads) › none. A slug both the person and the pod hold resolves to the
+ * reads) › the DEFAULT of the agent the turn acts as (0504: every chat turn
+ * acts as the person's ONE personal AI, decision 6b45c6c3; its default is its
+ * `users.agent_role`) › none. A slug both the person and the pod hold resolves to the
  * person's own. An unknown or archived PICK is refused with a plain sentence
  * (the caller answers 400); a channel or space value that names no stored
  * personality is NOT an error: it may be free text the IS still renders
@@ -35,10 +37,19 @@
  */
 
 import { z } from "zod";
-import { and, db, eq, inArray, isNull, asc } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  findPersonalAgentUserId,
+  inArray,
+  isNull,
+  asc,
+} from "@synap/database";
 import {
   channels,
   personalities,
+  users,
   workspaces,
   PERSONALITY_CONTEXT_KINDS,
   PERSONALITY_MODEL_TIERS,
@@ -305,8 +316,13 @@ export function unknownPersonalitySentence(slug: string): string {
 
 /**
  * THE resolution of the personality a chat turn wears: the turn's pick ›
- * the channel's › the space's › none. Only a PICK can be refused. A failed
+ * the channel's › the space's › the default of the person's Synap AI (the
+ * agent every chat turn acts as) › none. Only a PICK can be refused. A failed
  * read throws (the caller decides; never read as "no personality").
+ *
+ * The agent's default applies only when neither the channel nor the space
+ * SETS a value: a channel's free text (the IS's legacy catalog) is never
+ * overridden by it.
  *
  * The channel's and the space's values are read here from `channelId` /
  * `workspaceId`, unless the caller already holds them and passes the first
@@ -338,10 +354,34 @@ export async function resolveTurnPersonality(opts: {
       : await readInheritedSlug(opts);
   // A value that names no stored personality (free text the IS still renders
   // through its legacy catalog) resolves to none here, never to an error.
-  if (!inherited || !PersonalitySlugSchema.safeParse(inherited).success)
+  if (!inherited)
+    return { ok: true, personality: await agentDefaultFor(userId) };
+  if (!PersonalitySlugSchema.safeParse(inherited).success)
     return { ok: true, personality: null };
   const row = await liveRowFor(userId, inherited);
   return { ok: true, personality: row ? toTurnPersonality(row) : null };
+}
+
+/**
+ * The default personality of the agent a chat turn acts as: the person's ONE
+ * personal AI (decision 6b45c6c3; "Your AI" on the agent page), whose default
+ * is its `users.agent_role` (0504). Read only: a person with no personal AI
+ * yet, no default, or a default they can no longer wear (archived) wears none.
+ */
+async function agentDefaultFor(
+  userId: string
+): Promise<TurnPersonality | null> {
+  const agentId = await findPersonalAgentUserId(db, userId);
+  if (!agentId) return null;
+  const [agent] = await db
+    .select({ role: users.agentRole })
+    .from(users)
+    .where(eq(users.id, agentId))
+    .limit(1);
+  const slug = agent?.role?.trim();
+  if (!slug || !PersonalitySlugSchema.safeParse(slug).success) return null;
+  const row = await liveRowFor(userId, slug);
+  return row ? toTurnPersonality(row) : null;
 }
 
 /**
