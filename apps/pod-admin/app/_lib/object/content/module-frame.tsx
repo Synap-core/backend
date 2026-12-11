@@ -70,10 +70,12 @@ import { Button } from "@heroui/react";
 import { Maximize2, MousePointerClick } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { Locale } from "@synap-core/types/i18n";
+import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
+import { iconChangedBy } from "../../identity-mark/icon-act";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
@@ -82,6 +84,7 @@ import {
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
+import { markFrameReadsStale, type FrameReadCache } from "./frame-read-cache";
 import {
   frameReadFor,
   frameReviewKey,
@@ -157,6 +160,12 @@ export interface ModuleFrameIdentity {
 export function createModuleFrameHost(options: {
   frameWindow: () => CellBridgeTarget | null;
   client: BridgeClient;
+  /**
+   * The console's query cache: a map's read is kept between visits
+   * (`frame-read-cache.ts`), and a write from the frame marks every kept
+   * frame read stale. Absent: every read goes to the pod.
+   */
+  readCache?: FrameReadCache | null;
   lens: CellFrameLens;
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
@@ -260,7 +269,8 @@ export function createModuleFrameHost(options: {
             : {}),
           // The person's opt-in rides the read only when they gave it.
           ...reviewLens(options.review),
-        }
+        },
+        options.readCache
       ),
       options.projectFilter ? options.onProjectFilterRefused : undefined
     ),
@@ -279,6 +289,8 @@ export function createModuleFrameHost(options: {
               options.onWriteError?.(err, request);
               throw err;
             }
+            // What the frame changed may be on a map: the next visit reads anew.
+            markFrameReadsStale(options.readCache);
             options.onWriteAnswer?.(result, request);
             return result;
           },
@@ -891,11 +903,17 @@ export function ModuleFrame({
   readSurface,
   initialHeight,
   readOnly = false,
+  bundleSlug,
 }: {
   code: string;
   deps?: Record<string, string>;
   externalHosts?: readonly string[];
   hostModules: CellFrameHostModules;
+  /**
+   * The installed pack whose set `hostModules` is (decision d69849d3): a kit
+   * layer asked on demand comes from the same pack. Absent: the default pack.
+   */
+  bundleSlug?: string;
   identity: ModuleFrameIdentity;
   /** The lens every read and write is stamped with. */
   workspaceId: string | null;
@@ -952,6 +970,9 @@ export function ModuleFrame({
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
+  // The console's query cache (none when a test renders the frame bare):
+  // a map's read is kept between visits (`frame-read-cache.ts`).
+  const queryClient = useContext(QueryClientContext) ?? null;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const loads = useRef(0);
   const [run, setRun] = useState(0);
@@ -1082,6 +1103,7 @@ export function ModuleFrame({
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
+      readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
@@ -1119,6 +1141,15 @@ export function ModuleFrame({
           void utils.views.get.invalidate({ id: stale.viewId });
           void utils.views.execute.invalidate();
         }
+        // An icon the picker changed: what draws that place's mark reads again.
+        const icon = iconChangedBy(request, result);
+        if (icon?.kind === "workspace") {
+          void utils.workspaces.adminGet.invalidate({ id: icon.id });
+          void utils.workspaces.list.invalidate();
+        } else if (icon?.kind === "project") {
+          void utils.projects.get.invalidate({ id: icon.id });
+          void utils.projects.list.invalidate();
+        }
       },
       onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
     });
@@ -1143,6 +1174,7 @@ export function ModuleFrame({
   }, [
     utils,
     client,
+    queryClient,
     lensKey,
     projectKey,
     filterKey,
@@ -1191,7 +1223,7 @@ export function ModuleFrame({
   // review no link leaves the frame: the door does not listen.
   const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
-  useFrameModuleDoor(frameRef, live, run);
+  useFrameModuleDoor(frameRef, live, run, bundleSlug);
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
   // not `on.hotkey` of the bridge host, which a cell in review or a preview
   // might not have running).

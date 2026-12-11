@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   admin: true,
+  /** What the pack doors wrote to the pod's log. */
+  audits: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -46,6 +48,13 @@ vi.mock("../middleware/audit-log.js", async () => {
   const { t } = await import("../init-trpc.js");
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
+vi.mock("../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async (opts: Record<string, unknown>) => {
+    h.audits.push(opts);
+    return null;
+  },
+}));
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async () => h.admin,
@@ -100,6 +109,7 @@ beforeEach(async () => {
     `delete from renderer_pack_choices; delete from renderer_host_modules; delete from renderer_bundles; delete from widget_definitions;`
   );
   h.admin = true;
+  h.audits = [];
 });
 
 async function seedBundle() {
@@ -368,5 +378,42 @@ describe("renderers router: several packs (decision d69849d3)", () => {
     expect(status.installed.map((c) => c.key)).not.toContain(
       "cell:acme-pack:grid"
     );
+  });
+});
+
+describe("renderers router: every pack change leaves a trace", () => {
+  it("setChoices and removePack each write their catalogued event", async () => {
+    await seedBundle();
+    await seedAcme();
+    await caller().setChoices({ types: { "views.table": "acme-pack" } });
+    await caller().removePack({ slug: "acme-pack" });
+    expect(
+      h.audits.map((a) => `${a.subjectType}.${a.action}.${a.phase}`)
+    ).toEqual([
+      "renderer_pack.update.completed",
+      "renderer_pack.delete.completed",
+    ]);
+    expect(h.audits[0]).toMatchObject({
+      userId: "user-1",
+      data: {
+        choices: {
+          default: "synap-renderers",
+          types: { "views.table": "acme-pack" },
+        },
+      },
+    });
+    expect(h.audits[1]).toMatchObject({ subjectId: "acme-pack" });
+  });
+
+  it("a refused change writes nothing", async () => {
+    await seedBundle();
+    await seedAcme();
+    await expect(
+      caller().setChoices({ types: { "views.kanban": "acme-pack" } })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      agentCaller().removePack({ slug: "acme-pack" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.audits).toEqual([]);
   });
 });

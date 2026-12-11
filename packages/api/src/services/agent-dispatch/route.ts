@@ -44,10 +44,7 @@
  */
 
 import type { AgentReach } from "@synap-core/types/agents";
-import {
-  resolveRouteRefusalLine,
-  type RouteRefusalReason,
-} from "@synap-core/types/vocabulary";
+import type { RouteRefusalReason } from "@synap-core/types/vocabulary";
 import { db, and, eq, inArray, isNotNull, links, users } from "@synap/database";
 import {
   listDispatchableAgentIds,
@@ -102,14 +99,6 @@ export interface Routed {
  * reads no session.)
  */
 export type RouteRefusal = Exclude<RouteRefusalReason, "wrong_work">;
-
-/**
- * A refusal as the sentence a person (or the AI relaying it) reads: the
- * vocabulary door's words (`resolveRouteRefusalLine`), never a copy here.
- */
-export function routeRefusalLine(reason: RouteRefusal, who: string): string {
-  return resolveRouteRefusalLine({ reason, who });
-}
 
 export type RouteResult =
   | Routed

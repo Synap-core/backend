@@ -358,7 +358,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         running.add(key);
         try {
           const data = await read(msg.operation, params);
-          post(cellBridgeAnswer(msg.id, data));
+          post(cellBridgeAnswer(msg.id, data, msg.operation));
         } catch (err) {
           fail(cellBridgeErrorText(err));
         } finally {

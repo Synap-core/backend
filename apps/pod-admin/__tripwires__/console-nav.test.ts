@@ -52,6 +52,22 @@ import { REVIEW_FILTERS } from "../app/(admin)/review/_lib/review-rows";
 const NAV_IDS = new Set(NAV_ITEMS.map((i) => i.id));
 
 describe("console nav", () => {
+  it("leaves no page behind a bare redirect: a redirected address has no page.tsx", () => {
+    // Next applies next.config redirects before the file system, so a page
+    // left at a redirected address (the old /pod, /people, /governance) is
+    // dead code nobody can open.
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const bare = consoleRedirects()
+      .filter((r) => !r.has && !r.source.includes(":"))
+      .map((r) => r.source);
+    expect(bare).toEqual(
+      expect.arrayContaining(["/pod", "/people", "/governance"])
+    );
+    expect(
+      bare.filter((s) => existsSync(join(adminDir, s, "page.tsx")))
+    ).toEqual([]);
+  });
+
   it("points every nav item at a page that exists", () => {
     const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
     const missing = NAV_ITEMS.filter(
@@ -181,9 +197,11 @@ describe("console nav", () => {
     ).toEqual([]);
   });
 
-  it("turns every legacy entry into a redirect", () => {
+  it("turns every legacy entry, a page's or a section's, into a redirect", () => {
     const rules = consoleRedirects();
-    for (const item of NAV_ITEMS) {
+    const owners = [...NAV_ITEMS, ...NAV_SECTIONS];
+    expect(NAV_SECTIONS.some((s) => s.legacy?.length)).toBe(true);
+    for (const item of owners) {
       for (const legacy of item.legacy ?? []) {
         expect(
           rules.some(
@@ -202,8 +220,11 @@ describe("console nav", () => {
     }
   });
 
-  it("never redirects a live nav page away", () => {
-    const hrefs = new Set(NAV_ITEMS.map((i) => i.href));
+  it("never redirects a live nav page or section page away", () => {
+    const hrefs = new Set([
+      ...NAV_ITEMS.map((i) => i.href),
+      ...NAV_SECTIONS.map((s) => s.href),
+    ]);
     const bareSources = consoleRedirects()
       .filter((r) => !r.has)
       .map((r) => r.source);

@@ -9,6 +9,7 @@ import {
   NAV_ITEMS,
   NAV_SECTIONS,
   navFor,
+  navSection,
   navHref,
   navItem,
   navLabel,
@@ -71,25 +72,29 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     navFor(role).map((g) => [g.label, g.sections.map((s) => s.section.id)]);
 
   it("shows an admin every section, present first, in its group", () => {
+    // The founder's sidebar (10–11 Dec 2026, plan 3f986963 revision 4).
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["display", "data", "engine"]],
-      ["Your network", ["apps", "devices", "sources"]],
-      ["Running the pod", ["people", "governance", "marketplace", "pod"]],
+      ["Your pod", ["data", "engine", "tools", "knowhow", "display"]],
+      ["Team", ["people", "agents", "permissions"]],
+      ["Your network", ["apps", "devices", "sources", "aiProviders"]],
+      ["Running the pod", ["marketplace", "status", "safety", "updates"]],
     ]);
   });
 
   it("shows a member the sections whose pages their reads are floored for", () => {
     // Pages open to members page by page, each after its reads were audited
     // (plan Lanes C and M, route-policy MEMBER_CONSOLE_PATHS). Display, Data,
-    // Sources and Pod hold no page a member may open yet, so they are hidden.
+    // Agents, Permissions, Sources, AI providers, Status, Safety and Updates
+    // hold no page a member may open yet, so they are hidden.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["engine"]],
+      ["Your pod", ["engine", "tools", "knowhow"]],
+      ["Team", ["people"]],
       ["Your network", ["apps", "devices"]],
-      ["Running the pod", ["people", "governance", "marketplace"]],
+      ["Running the pod", ["marketplace"]],
     ]);
     // A section with a page of its own leads a member to the first page they
     // may open (its own page stays an admin page) and lists only those pages.
@@ -101,15 +106,18 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     expect(row("engine")?.pages.map((p) => p.id)).toEqual([
       "processes",
       "automations",
-      "tools",
     ]);
+    expect(row("tools")?.href).toBe("/tools");
+    // Know-how's own page is an admin page: a member's row opens Rules.
+    expect(row("knowhow")?.href).toBe("/rules");
+    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["rules"]);
     expect(row("people")?.href).toBe("/members");
-    expect(row("people")?.pages.map((p) => p.id)).toEqual(["members"]);
-    expect(row("governance")?.href).toBe("/rules");
-    expect(row("governance")?.pages.map((p) => p.id)).toEqual(["rules"]);
+    expect(row("people")?.pages).toEqual([]);
     expect(row("marketplace")?.href).toBe("/marketplace");
-    // Pod is never a member's.
-    expect(row("pod")).toBeUndefined();
+    // Agents, Permissions, Status and Safety are never a member's.
+    for (const id of ["agents", "permissions", "status", "safety"]) {
+      expect(row(id), id).toBeUndefined();
+    }
     const network = navFor("member").find((g) => g.id === "network");
     expect(network?.sections.map((s) => [s.section.id, s.href])).toEqual([
       ["apps", "/my-connections"],
@@ -148,14 +156,16 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 
 describe("activeSectionId", () => {
   it("names the section of a page it lists, and of its own page", () => {
-    expect(activeSectionId("/members")).toBe("people");
-    expect(activeSectionId("/agents/a1")).toBe("people");
-    expect(activeSectionId("/people")).toBe("people");
     expect(activeSectionId("/kinds")).toBe("data");
     expect(activeSectionId("/data")).toBe("data");
     expect(activeSectionId("/automations/a1")).toBe("engine");
-    expect(activeSectionId("/approvals/limits")).toBe("governance");
-    expect(activeSectionId("/audit")).toBe("pod");
+    expect(activeSectionId("/rules")).toBe("knowhow");
+    expect(activeSectionId("/knowhow")).toBe("knowhow");
+    expect(activeSectionId("/approvals/limits")).toBe("permissions");
+    expect(activeSectionId("/health")).toBe("status");
+    expect(activeSectionId("/status")).toBe("status");
+    expect(activeSectionId("/audit")).toBe("safety");
+    expect(activeSectionId("/safety")).toBe("safety");
   });
 
   it("names the section a page lands on, and a member's own page", () => {
@@ -164,6 +174,12 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/my-devices")).toBe("devices");
     expect(activeSectionId("/my-connections")).toBe("apps");
     expect(activeSectionId("/display/looks/kinds")).toBe("display");
+    expect(activeSectionId("/members")).toBe("people");
+    expect(activeSectionId("/agents/a1")).toBe("agents");
+    expect(activeSectionId("/access")).toBe("permissions");
+    expect(activeSectionId("/tools")).toBe("tools");
+    expect(activeSectionId("/intelligence/providers/p1")).toBe("aiProviders");
+    expect(activeSectionId("/updates")).toBe("updates");
   });
 
   it("puts History under Requests, the present before the past", () => {
@@ -178,7 +194,7 @@ describe("activeSectionId", () => {
 });
 
 describe("folded pages", () => {
-  it("folds Daily write limits and Calibration into Approvals: lit by it, never listed", () => {
+  it("folds Daily write limits and Calibration into Exceptions: lit by it, never listed", () => {
     const listed = NAV_SECTIONS.flatMap((s) => s.pages);
     expect(listed).toContain("approvals");
     expect(listed).not.toContain("writeLimits");
@@ -222,15 +238,12 @@ describe("folded pages", () => {
     expect(navHref("rules")).toBe("/rules");
   });
 
-  it("keeps Agents & work's old link on the grid; /governance is a section page now", () => {
-    const redirects = consoleRedirects();
-    expect(redirects).toContainEqual({
+  it("keeps Agents & work's old link on the grid", () => {
+    expect(consoleRedirects()).toContainEqual({
       source: "/governance/agents",
       destination: "/approvals?view=work",
       permanent: false,
     });
-    expect(redirects.filter((r) => r.source === "/governance")).toEqual([]);
-    expect(redirects.filter((r) => r.source === "/people")).toEqual([]);
   });
 
   it("never redirects a section's own page or a member's page away", () => {
@@ -285,6 +298,9 @@ describe("consoleRedirects", () => {
       ["/origins", null, "/applications", false],
       ["/connectors", null, "/sources", false],
       ["/trust-keys", null, "/security", false],
+      ["/people", null, "/members", false],
+      ["/governance", null, "/access", false],
+      ["/pod", null, "/status", false],
       ["/sessions/:id", null, "/open/session/:id", false],
       ["/sessions", null, "/home", false],
       ["/runs", null, "/home", false],
@@ -323,6 +339,7 @@ describe("consoleRedirects", () => {
 describe("SEARCH_DESTINATION", () => {
   it("builds focus receivers on the new routes", () => {
     expect(SEARCH_DESTINATION.person.href("u1")).toBe("/members?focus=u1");
+    expect(SEARCH_DESTINATION.person.label).toBe(navLabel("members"));
     expect(SEARCH_DESTINATION.issuer.href("i1")).toBe("/security?focus=i1");
     expect(SEARCH_DESTINATION["api-key"].href("k1")).toBe("/keys?focus=k1");
     expect(SEARCH_DESTINATION.proposal.href("p1")).toBe("/review?focus=p1");
@@ -363,23 +380,29 @@ describe("Projects (decision 8ec6b558)", () => {
   });
 });
 
-describe("Pod section", () => {
-  it("lists health, security, keys, storage, backups, updates, the AI it calls, errors and the audit log last, admin-only", () => {
-    const pod = navFor("admin")
+describe("Running the pod: Status, Safety and Updates (founder, 10–11 Dec 2026)", () => {
+  const row = (id: string) =>
+    navFor("admin")
       .flatMap((g) => g.sections)
-      .find((s) => s.section.id === "pod");
-    expect(pod?.href).toBe("/pod");
-    expect(pod?.pages.map((i) => [i.id, i.audience])).toEqual([
+      .find((s) => s.section.id === id);
+
+  it("splits the old Pod section: Status, then Safety with the audit log last, then Updates, admin-only", () => {
+    expect(row("status")?.href).toBe("/status");
+    expect(row("status")?.pages.map((i) => [i.id, i.audience])).toEqual([
       ["health", "admin"],
+      ["storage", "admin"],
+      ["errors", "admin"],
+    ]);
+    expect(row("safety")?.href).toBe("/safety");
+    expect(row("safety")?.pages.map((i) => [i.id, i.audience])).toEqual([
       ["security", "admin"],
       ["keys", "admin"],
-      ["storage", "admin"],
       ["backups", "admin"],
-      ["updates", "admin"],
-      ["intelligence", "admin"],
-      ["errors", "admin"],
       ["audit", "admin"],
     ]);
+    expect(row("updates")?.href).toBe("/updates");
+    expect(row("updates")?.pages).toEqual([]);
+    expect(navSection("updates").landing).toBe("updates");
     expect(navLabel("updates")).toBe("Pod updates");
     expect(activeNavId("/updates")).toBe("updates");
     expect(navLabel("health")).toBe("Pod health");
@@ -388,6 +411,12 @@ describe("Pod section", () => {
     expect(activeNavId("/disk")).toBe("storage");
     // A pod's edge answers /storage itself: no console page may live there.
     expect(navHref("storage")).toBe("/disk");
+  });
+
+  it("sends the old Pod page to Status, whose page keeps its read-outs", () => {
+    expect(consoleRedirects().filter((r) => r.source === "/pod")).toEqual([
+      { source: "/pod", destination: "/status", permanent: false },
+    ]);
   });
 
   it("opens a server error on its own page, the path a 5xx body links to", () => {
@@ -419,5 +448,95 @@ describe("Display (plan ed393d79 W2, decision D1)", () => {
     expect(activeNavId("/display/views")).toBe("displayViews");
     expect(activeNavId("/display/blocks/cells")).toBe("displayBlocks");
     expect(activeNavId("/display/renderers")).toBe("display");
+  });
+});
+
+describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
+  const row = (id: string, role: "admin" | "member" = "admin") =>
+    navFor(role)
+      .flatMap((g) => g.sections)
+      .find((s) => s.section.id === id);
+
+  it("puts People, Agents and Permissions in Team; Permissions lands on the grid and lists Exceptions", () => {
+    expect(row("people")?.href).toBe("/members");
+    expect(navLabel("members")).toBe("People");
+    expect(row("agents")?.href).toBe("/agents");
+    expect(row("permissions")?.href).toBe("/access");
+    expect(navSection("permissions").landing).toBe("whoCan");
+    expect(row("permissions")?.pages.map((p) => p.id)).toEqual(["approvals"]);
+    expect(navLabel("approvals")).toBe("Exceptions");
+    // Limits and Calibration stay folded under Exceptions.
+    expect(navItem("writeLimits").within).toBe("approvals");
+    expect(navItem("calibration").within).toBe("approvals");
+  });
+
+  it("moves Rules out of Rules and access into Know-how, a section with its own page", () => {
+    expect(row("knowhow")?.href).toBe("/knowhow");
+    expect(navSection("knowhow").landing).toBeUndefined();
+    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["rules"]);
+    expect(NAV_SECTIONS.map((s) => s.id)).not.toContain("governance");
+  });
+
+  it("gives Tools its own row, out of Engine", () => {
+    expect(row("tools")?.href).toBe("/tools");
+    expect(navSection("tools").landing).toBe("tools");
+    expect(navSection("engine").pages).not.toContain("tools");
+  });
+
+  it("names the Intelligence page AI providers, on its own route", () => {
+    expect(row("aiProviders")?.href).toBe("/intelligence");
+    expect(navLabel("intelligence")).toBe("AI providers");
+    expect(activeNavId("/intelligence/services/s1")).toBe("intelligence");
+  });
+
+  it("sends People and agents' page to People, and Rules and access' to Permissions", () => {
+    const bare = (source: string) =>
+      consoleRedirects().filter((r) => r.source === source && !r.has);
+    expect(bare("/people")).toEqual([
+      { source: "/people", destination: "/members", permanent: false },
+    ]);
+    // Follows Permissions' row wherever it lands.
+    expect(bare("/governance")).toEqual([
+      {
+        source: "/governance",
+        destination: navSection("permissions").href,
+        permanent: false,
+      },
+    ]);
+  });
+
+  it("never widens what a member sees: the same pages, regrouped", () => {
+    // Every page a member's sidebar reaches (a row's landing or a listed
+    // page), against what it reached before the regroup (backend 66e87602):
+    // a regroup moves rows, it never opens a page.
+    const pages = (role: "admin" | "member") =>
+      navFor(role)
+        .flatMap((g) => g.sections)
+        .flatMap((s) => [
+          ...(s.section.landing ? [s.section.landing] : []),
+          ...s.pages.map((p) => p.id),
+        ])
+        .filter((id) => navVisibleTo(navItem(id as never), role))
+        .sort();
+    expect(pages("member")).toEqual(
+      [
+        "automations",
+        "home",
+        "marketplace",
+        "members",
+        "processes",
+        "projects",
+        "review",
+        "rules",
+        "spaces",
+        "tools",
+      ].sort()
+    );
+    // A member's row never leads to an admin hub.
+    const hubs = NAV_SECTIONS.filter((s) => !s.landing).map((s) => s.href);
+    const memberRows = navFor("member")
+      .flatMap((g) => g.sections)
+      .map((s) => s.href);
+    expect(memberRows.filter((h) => hubs.includes(h))).toEqual([]);
   });
 });

@@ -44,6 +44,7 @@ import {
 } from "@synap/jobs/workers/dev-loop-worker.js";
 import {
   HOLD_RESUME_QUEUE,
+  holdResumeOnce,
   type HoldResumeJobData,
 } from "@synap/jobs/workers/hold-resume.js";
 import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
@@ -462,7 +463,7 @@ export async function recordObservation(
       await getBoss().send(
         HOLD_RESUME_QUEUE,
         { devFact: waitRef } satisfies HoldResumeJobData,
-        { singletonKey: `hold-resume:${row.id}` }
+        holdResumeOnce(`hold-resume:${row.id}`)
       );
     } catch (err) {
       logger.error(

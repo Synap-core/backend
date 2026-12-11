@@ -2577,6 +2577,16 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   // never recorded.
   {
     table: "session_runners",
+    column: "exit_code",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
+  {
+    table: "session_runners",
+    column: "verdict",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
+  {
+    table: "session_runners",
     column: "launched_by",
     addedBy: "0497_session_runners_run_end.sql",
   },

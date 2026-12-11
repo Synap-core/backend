@@ -137,7 +137,7 @@ export interface SectionDashboard {
 
 /**
  * Pages that ARE the past: never a "Now" card, they are the Earlier link
- * (the Audit log is the last page of Pod).
+ * (the Audit log is the last page of Safety).
  */
 export const PAST_PAGES: ReadonlySet<NavId> = new Set<NavId>(["audit"]);
 

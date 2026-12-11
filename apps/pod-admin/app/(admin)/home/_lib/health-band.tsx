@@ -12,7 +12,7 @@
  *     Passing checks collapse into one disclosure.
  *   • `GlanceCard`   — sync, backups and contents as three compact rows.
  *
- * Drawn on the Pod page (`pod/page.tsx`) for a pod admin; a member keeps the
+ * Drawn on the Status page (`status/page.tsx`) for a pod admin; a member keeps the
  * band, floored on them, on the member Home.
  *
  * Every block owns its queries and its loading/error state: one failing read

@@ -17,7 +17,7 @@ import { addToast, Button, Input, Switch } from "@heroui/react";
 import { Activity, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { intelligenceHref } from "../../../../lib/console-nav";
+import { intelligenceHref, navLabel } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
@@ -35,7 +35,7 @@ import {
 
 const NOUN = "AI provider";
 const FRAME = consoleFrame({
-  label: "Intelligence",
+  label: navLabel("intelligence"),
   href: intelligenceHref("models"),
 });
 

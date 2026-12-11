@@ -10,9 +10,15 @@ import {
   CELL_BRIDGE_MAX_ANSWER_CHARS,
   CELL_BRIDGE_MAX_IN_FLIGHT,
   CELL_BRIDGE_WRITE_REFUSED,
+  GRAPH_SKELETON_ANSWER_MAX_CHARS,
+  GRAPH_SKELETON_MAX_LINKS,
+  GRAPH_SKELETON_MAX_NODES,
+  GRAPH_SKELETON_TITLE_MAX,
   cellBridgeAnswer,
+  cellBridgeAnswerCap,
   cellBridgeUnknownOp,
   createCellBridgeHost,
+  graphSkeletonAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
   type CellBridgeTarget,
@@ -445,6 +451,45 @@ describe("cellBridgeAnswer — what crosses into the page", () => {
     expect(big).toMatchObject({ type: "synap:query:result", id: "b" });
     expect((big as { error?: string }).error).toMatch(/too large/);
     expect(big).not.toHaveProperty("data");
+  });
+
+  it("graph.skeleton has its own cap, sized to its ceilings; every other read keeps 1 M", () => {
+    expect(cellBridgeAnswerCap()).toBe(CELL_BRIDGE_MAX_ANSWER_CHARS);
+    expect(cellBridgeAnswerCap("entities.list")).toBe(
+      CELL_BRIDGE_MAX_ANSWER_CHARS
+    );
+    expect(cellBridgeAnswerCap("graph.skeleton")).toBe(
+      GRAPH_SKELETON_ANSWER_MAX_CHARS
+    );
+    const two = "w".repeat(2_000_000);
+    expect(cellBridgeAnswer("s", two, "graph.skeleton")).toHaveProperty("data");
+    expect(cellBridgeAnswer("t", two, "entities.list")).not.toHaveProperty(
+      "data"
+    );
+    // A write's result (no op) keeps the 1 M cap.
+    expect(cellBridgeAnswer("w", two)).not.toHaveProperty("data");
+  });
+
+  it("a skeleton at its ceilings (things, titles, links) fits its cap", () => {
+    const id = (i: number) =>
+      `${i.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
+    const n = GRAPH_SKELETON_MAX_NODES;
+    const body = graphSkeletonAnswer({
+      entities: Array.from({ length: n }, (_, i) => ({
+        id: id(i),
+        type: `kind-${i % 400}`,
+        title: "t".repeat(GRAPH_SKELETON_TITLE_MAX * 2),
+      })),
+      relations: Array.from({ length: GRAPH_SKELETON_MAX_LINKS }, (_, i) => ({
+        sourceEntityId: id(n - 1 - (i % n)),
+        targetEntityId: id((i * 7 + 1 + Math.floor(i / n)) % n),
+        type: `rel-${i % 50}`,
+      })),
+      total: n,
+    });
+    const chars = JSON.stringify({ ...body, version: "x".repeat(22) }).length;
+    expect(chars).toBeGreaterThan(CELL_BRIDGE_MAX_ANSWER_CHARS);
+    expect(chars).toBeLessThan(GRAPH_SKELETON_ANSWER_MAX_CHARS);
   });
 
   it("no answer crosses as null; the cap counts the JSON text, quotes included", () => {

@@ -134,6 +134,49 @@ function isoInstant(
   return at;
 }
 
+/** `entities.count`'s input from a frame's params, without its lens. */
+function entitiesCountParams(op: string, p: Params) {
+  const statuses = listOfKnown(p.statuses);
+  const categories = listOfKnown(p.statusCategories);
+  const filters = [
+    ...(statuses
+      ? [{ field: "status", operator: "in" as const, value: statuses }]
+      : []),
+    ...(categories
+      ? [
+          {
+            field: "statusCategory",
+            operator: "in" as const,
+            value: categories,
+          },
+        ]
+      : []),
+  ];
+  return {
+    profileSlug: str(p.profileSlug),
+    facetSlug: str(p.facetSlug),
+    includeDescendants: bool(p.includeDescendants),
+    createdAfter: isoInstant(op, "createdAfter", p.createdAfter),
+    filters: filters.length > 0 ? filters : undefined,
+  };
+}
+
+/**
+ * `entities.count` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * what is filed in the project, over the caller's whole floor, counted ONCE.
+ * A sum of per-space counts would count a pod-wide thing once per space.
+ */
+export async function readProjectEntitiesCount(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { entitiesRouter } = await import("../../routers/entities.js");
+  return entitiesRouter
+    .createCaller({ ...viewerCtx, workspaceId: null } as Context)
+    .count(defined({ ...entitiesCountParams("entities.count", p), projectId }));
+}
+
 /** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
 function goalParam(op: string, p: Params): string | undefined {
   const raw = p.trackId;
@@ -342,30 +385,9 @@ export async function runFrameReadOp(
       // list's own WHERE, counted, so a card's number is the number of
       // things the list pages through, never the length of one capped page.
       const { entitiesRouter } = await import("../../routers/entities.js");
-      const createdAfter = isoInstant(op, "createdAfter", p.createdAfter);
-      const statuses = listOfKnown(p.statuses);
-      const categories = listOfKnown(p.statusCategories);
-      const filters = [
-        ...(statuses
-          ? [{ field: "status", operator: "in" as const, value: statuses }]
-          : []),
-        ...(categories
-          ? [
-              {
-                field: "statusCategory",
-                operator: "in" as const,
-                value: categories,
-              },
-            ]
-          : []),
-      ];
       return entitiesRouter.createCaller(ctx).count(
         defined({
-          profileSlug: str(p.profileSlug),
-          facetSlug: str(p.facetSlug),
-          includeDescendants: bool(p.includeDescendants),
-          createdAfter,
-          filters: filters.length > 0 ? filters : undefined,
+          ...entitiesCountParams(op, p),
           workspaceId: ws,
           // As `entities.list`: the project narrows THIS space.
           ...(narrowTo

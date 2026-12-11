@@ -24859,6 +24859,36 @@ declare const OperationalEventTypes: {
 		readonly type: "relation.update.completed";
 		readonly waitable: true;
 	};
+	readonly RENDERER_PACK_CHOICES_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A person changed which renderer pack draws each content type, pod-wide.";
+		readonly domain: "Packages";
+		readonly label: "Renderer packs chosen";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the pod's pack choices";
+			readonly type: "renderer_pack";
+		};
+		readonly type: "renderer_pack.update.completed";
+		readonly waitable: false;
+	};
+	readonly RENDERER_PACK_REMOVED: {
+		readonly class: "fact";
+		readonly description: "A person removed an installed renderer pack from the pod.";
+		readonly domain: "Packages";
+		readonly label: "Renderer pack removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the removed pack's slug";
+			readonly type: "renderer_pack";
+		};
+		readonly type: "renderer_pack.delete.completed";
+		readonly waitable: false;
+	};
 	readonly ROLE_CREATED: {
 		readonly class: "fact";
 		readonly description: "A custom access role was created.";
@@ -38768,6 +38798,11 @@ export interface LensClassWire {
 	hasMore: boolean;
 	/** Halves that FAILED. Non-empty ⇒ partial, never "empty". */
 	unreadable: SignalSubRead[];
+	/**
+	 * The caller left this class out (`classes`): it was NOT READ, so its
+	 * empty rows and 0 are not "nothing here". Absent on a class that was read.
+	 */
+	notAsked?: true;
 }
 export interface LensPageWire {
 	blocking: LensClassWire;
@@ -69772,6 +69807,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					produced?: number | undefined;
 					proposed?: number | undefined;
 				} | undefined;
+				classes?: ("blocking" | "happened" | "happening" | "produced" | "proposed")[] | undefined;
 				cursor?: string | undefined;
 				kinds?: ("access-request" | "activity" | "capture" | "convertible-goals" | "draft-asks" | "event" | "live-session" | "notification" | "output" | "owed-slot" | "proposal-cluster" | "rule-run" | "session-permission" | "session-review" | "space-invite")[] | undefined;
 				lens?: "happening" | "history" | "needs-you" | "page" | "produced" | "proposed" | "suggestions" | undefined;
@@ -76454,6 +76490,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				clear?: boolean | undefined;
 				key: string;
 				reason?: string | undefined;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
+		setIdentityIcon: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				icon: string | null;
 				reasoning?: string | undefined;
 				workspaceId: string;
 			};
