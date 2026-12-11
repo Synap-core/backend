@@ -102,7 +102,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // slug or id), its fields (`propertyDefs.list`: with a profileId the host
   // asks `profileIds: [profileId]`, without one every field of its own
   // space) and its declared
-  // lifecycle (`lifecycle.get`, in the host's space).
+  // lifecycle (`lifecycle.get`, in the host's space). A frame's
+  // `views.execute` answers the rows without `relations` (frame contract 29:
+  // the key is absent, not read); a page that needs links reads `graph.of`.
   "views.get": ["id"],
   "views.execute": ["id", "limit", "offset"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
@@ -310,11 +312,14 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * of the project the caller reads, merged (`mergeEngineMaps`); a space
  * whose read fails fails the read. `graph.skeleton` (frame contract 20): as
  * `data.kinds`, what is filed in the project, read once. `work.graph` (frame
- * contract 21): the project's sessions and goals, read once.
+ * contract 21): the project's sessions and goals, read once. `entities.count`
+ * (frame contract 29): what is filed in the project over the caller's floor,
+ * counted once (a per-space sum would count a pod-wide thing per space).
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
     "data.kinds",
+    "entities.count",
     "engine.map",
     "graph.skeleton",
     "work.graph",
