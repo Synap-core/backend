@@ -90,6 +90,7 @@ import {
   OPEN_SESSION_STATUSES,
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
+import { isImportRunSession } from "@synap-core/types/imports";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -573,8 +574,10 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             read: work.read,
           })}
         />
-        {/* An import run's items (any other session: nothing). */}
-        <ImportRunSection sessionId={id} />
+        {/* An import run's items, only on a session that is one. */}
+        {isImportRunSession(session.metadata) && (
+          <ImportRunSection sessionId={id} />
+        )}
 
         {report.isLoading ? (
           <DocumentContentSection title="Report" content={null} />

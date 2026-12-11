@@ -5,14 +5,21 @@
  * metadata, its staged item documents and the proposals filed in it. The
  * statuses and counts are decided by the pure model (`./import-run-model.ts`).
  *
- * Reads, run together, each bounded:
- *   1. the session (readable by the caller), projected to its import keys;
+ * The session read is the permission gate (`sessionReadableWhere`: its owner,
+ * or a member of its roster on the human door). Its items are then read as
+ * the session's OWNER, who staged them: a teammate reading the run sees the
+ * same items, never a list of "gone" sources.
+ *
+ * Reads, the last three run together, each bounded:
+ *   1. the session, projected to its owner and import keys;
  *   2. its staged items: the manifest's ids by primary key, plus a curate
  *      import's items (`importItemsWhere`, the `imports.get` scope), metadata
  *      keys only, never a body; at most {@link IMPORT_RUN_ITEMS_MAX};
- *   3. the proposals filed in it (`proposals.session_id`, indexed), newest
- *      first, at most {@link IMPORT_RUN_PROPOSALS_MAX}, `data` projected to the
- *      keys the page reads — never the graph's operations.
+ *   3. EVERY proposal filed in it (`proposals.session_id`, indexed) up to
+ *      {@link IMPORT_RUN_PROPOSALS_MAX}, as a slim projection: the keys the
+ *      statuses and counts need, never the graph's operations;
+ *   4. the heavier keys (re-import rows, folder handling, needs-a-home paths)
+ *      of the newest {@link IMPORT_RUN_DETAIL_MAX} only.
  *
  * `null` = the session is not the caller's to read (the door says NOT_FOUND);
  * `{ status: "not_import" }` = a session that is not an import run. A failed
@@ -32,11 +39,12 @@ import {
   proposals,
   drizzleSql,
 } from "@synap/database";
+import { isImportRunSession } from "@synap-core/types/imports";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { importItemsWhere } from "../imports/read-model.js";
+import { classifyDegradedReason } from "../capture-agent/capture-degraded-guidance.js";
 import {
   deriveImportRun,
-  isImportRun,
   type ImportRunDocRow,
   type ImportRunPageRequest,
   type ImportRunProposalRow,
@@ -44,10 +52,12 @@ import {
   type ImportRunView,
 } from "./import-run-model.js";
 
-/** The most staged items one read loads (counts past it are cut, and say so). */
+/** The most staged items one read loads (a run past it says so). */
 export const IMPORT_RUN_ITEMS_MAX = 5000;
-/** The most proposals of one run the read loads (newest first). */
-export const IMPORT_RUN_PROPOSALS_MAX = 50;
+/** The most proposals of one run the read loads, slim (a run past it says so). */
+export const IMPORT_RUN_PROPOSALS_MAX = 1000;
+/** The newest proposals whose heavier keys the read loads. */
+export const IMPORT_RUN_DETAIL_MAX = 20;
 
 export type ImportRunRead =
   ImportRunView | { status: "not_import"; sessionId: string };
@@ -57,15 +67,12 @@ const str = (v: unknown): string | null =>
 
 /** The session's import keys, from its projected metadata. */
 export function importRunFacts(row: {
-  intake: unknown;
   manifestIds: unknown;
   curation: unknown;
 }): ImportRunSessionFacts {
-  const intake = row.intake as Record<string, unknown> | null;
   const curation = row.curation as Record<string, unknown> | null;
   const groups = Array.isArray(curation?.groups) ? curation!.groups : [];
   return {
-    intakeDoor: str(intake?.door),
     curation:
       curation && curation.version === 1
         ? {
@@ -122,6 +129,7 @@ export async function readImportRun(args: {
   const [session] = await database
     .select({
       id: focusSessions.id,
+      ownerId: focusSessions.userId,
       intake: drizzleSql<unknown>`${focusSessions.metadata} -> 'intake'`,
       manifestIds: drizzleSql<unknown>`${focusSessions.metadata} #> '{run,sourceDocumentIds}'`,
       // A curate import's groups are few (the person names them): whole.
@@ -137,29 +145,30 @@ export async function readImportRun(args: {
     .limit(1);
   if (!session) return null;
 
-  const facts = importRunFacts({
-    intake: session.intake,
-    manifestIds: session.manifestIds,
-    curation: session.curation,
-  });
-  if (!isImportRun(facts)) {
+  if (
+    !isImportRunSession({
+      intake: session.intake,
+      importCuration: session.curation,
+    })
+  ) {
     return { status: "not_import", sessionId: session.id };
   }
+  const facts = importRunFacts(session);
+  const owner = session.ownerId;
 
-  // A manifest id that is not a uuid can name no document: it is reported as
-  // unreadable by the model, never sent to the uuid column.
-  const manifestIds = facts.manifestIds
-    .filter((id) => UUID.test(id))
-    .slice(0, IMPORT_RUN_ITEMS_MAX);
-  const [byManifest, curated, filed] = await Promise.all([
-    manifestIds.length
+  // A manifest id that is not a uuid can name no document: the model reports
+  // it as gone, it is never sent to the uuid column.
+  const manifestIds = facts.manifestIds.slice(0, IMPORT_RUN_ITEMS_MAX);
+  const lookup = manifestIds.filter((id) => UUID.test(id));
+  const [byManifest, curated, filed, detail] = await Promise.all([
+    lookup.length
       ? database
           .select(DOC_COLUMNS)
           .from(documents)
           .where(
             and(
-              inArray(documents.id, manifestIds),
-              eq(documents.userId, args.userId),
+              inArray(documents.id, lookup),
+              eq(documents.userId, owner),
               isNull(documents.deletedAt)
             )
           )
@@ -168,7 +177,7 @@ export async function readImportRun(args: {
       ? database
           .select(DOC_COLUMNS)
           .from(documents)
-          .where(importItemsWhere(args.userId, session.id))
+          .where(importItemsWhere(owner, session.id))
           .limit(IMPORT_RUN_ITEMS_MAX + 1)
       : Promise.resolve([]),
     database
@@ -177,19 +186,32 @@ export async function readImportRun(args: {
         status: proposals.status,
         createdAt: proposals.createdAt,
         sourceDocumentIds: drizzleSql<unknown>`${proposals.data} -> 'sourceDocumentIds'`,
-        qualityCounts: drizzleSql<unknown>`${proposals.data} #> '{quality,counts}'`,
-        reimport: drizzleSql<unknown>`${proposals.data} -> 'reimport'`,
-        corpusMap: drizzleSql<unknown>`${proposals.data} -> 'corpusMap'`,
-        needsAHome: drizzleSql<unknown>`${proposals.data} -> 'needsAHome'`,
-        needsAHomeCount: drizzleSql<unknown>`${proposals.data} -> 'needsAHomeCount'`,
         buildGroupKey: drizzleSql<
           string | null
         >`${proposals.data} #>> '{importBuild,groupKey}'`,
+        filesProcessed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesProcessed}'`,
+        filesFailed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesFailed}'`,
+        reimportFiles: drizzleSql<unknown>`${proposals.data} #> '{reimport,files}'`,
+        reimportUnchanged: drizzleSql<unknown>`${proposals.data} #> '{reimport,unchanged}'`,
+        reimportDeletedInPod: drizzleSql<unknown>`${proposals.data} #> '{reimport,deletedInPod}'`,
+        needsAHomeCount: drizzleSql<unknown>`${proposals.data} -> 'needsAHomeCount'`,
+        hasNeedsAHome: drizzleSql<boolean>`jsonb_typeof(${proposals.data} -> 'needsAHome') = 'array'`,
       })
       .from(proposals)
       .where(eq(proposals.sessionId, session.id))
       .orderBy(desc(proposals.createdAt), desc(proposals.id))
       .limit(IMPORT_RUN_PROPOSALS_MAX + 1),
+    database
+      .select({
+        id: proposals.id,
+        reimport: drizzleSql<unknown>`${proposals.data} -> 'reimport'`,
+        corpusMap: drizzleSql<unknown>`${proposals.data} -> 'corpusMap'`,
+        needsAHome: drizzleSql<unknown>`${proposals.data} -> 'needsAHome'`,
+      })
+      .from(proposals)
+      .where(eq(proposals.sessionId, session.id))
+      .orderBy(desc(proposals.createdAt), desc(proposals.id))
+      .limit(IMPORT_RUN_DETAIL_MAX),
   ]);
 
   const seen = new Set<string>();
@@ -213,16 +235,14 @@ export async function readImportRun(args: {
 
   return deriveImportRun({
     sessionId: session.id,
-    // Every id the manifest names (to the cap), a non-uuid one included.
-    facts: {
-      ...facts,
-      manifestIds: facts.manifestIds.slice(0, IMPORT_RUN_ITEMS_MAX),
-    },
+    facts: { ...facts, manifestIds },
     docs,
     proposals: filed.slice(
       0,
       IMPORT_RUN_PROPOSALS_MAX
     ) as ImportRunProposalRow[],
+    details: detail,
+    classify: classifyDegradedReason,
     page: args.page,
     truncated: {
       items:

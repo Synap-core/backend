@@ -36629,9 +36629,9 @@ export interface SessionUsage {
 }
 declare const IMPORT_RUN_ITEM_STATUSES: readonly [
 	"failed",
-	"skipped",
 	"proposed",
 	"waiting",
+	"skipped",
 	"created"
 ];
 export type ImportRunItemStatus = (typeof IMPORT_RUN_ITEM_STATUSES)[number];
@@ -36640,7 +36640,7 @@ export interface ImportRunItem {
 	title: string;
 	path: string | null;
 	status: ImportRunItemStatus;
-	/** Why it is skipped or failed: a machine token, labelled by the vocabulary. */
+	/** Why it is skipped or failed: a token labelled by `resolveImportStatusLabel`. */
 	reason: string | null;
 	/** The proposal it is in, when one was built from it. */
 	proposalId: string | null;
@@ -36653,22 +36653,21 @@ export interface ImportRunItem {
 }
 export interface ImportRunCounts {
 	source: number | null;
+	/** Items brought in (staged item documents, a gone one included). */
 	staged: number;
 	failed: number;
-	skipped: number;
 	proposed: number;
 	waiting: number;
+	skipped: number;
 	created: number;
 	unchanged: number | null;
+	needsAHome: number | null;
+	/** The source held more than the pod accounts for: never reached the pod. */
 	unaccounted: number | null;
-	/** Files the import report says failed to structure (not per item). */
+	/** The pod holds more than the newest analyze recorded. */
+	surplus: number | null;
+	/** Files the newest analyze says it could not read (not per item). */
 	structureFailed: number | null;
-}
-export interface ImportRunProposal {
-	id: string;
-	status: string;
-	/** Staged items it was built from (0 when it names none). */
-	items: number;
 }
 export interface ImportRunReimport {
 	changed: number;
@@ -36684,7 +36683,6 @@ export interface ImportRunReimport {
 			conflicts: number;
 			entityId: string;
 			path: string;
-			proposalId: string;
 			title: string | null;
 		}>;
 		missing: Array<{
@@ -36710,6 +36708,8 @@ export interface ImportRunView {
 	/** The curate phase (`importCuration.phase`); null for other import doors. */
 	phase: string | null;
 	counts: ImportRunCounts;
+	/** Rows of each status the overview carries (the page's cap). */
+	overviewRows: number;
 	/**
 	 * Per status: its full count, a page of its rows, and where the next page
 	 * starts (`cursor` of the status page; null when nothing is left).
@@ -36719,15 +36719,17 @@ export interface ImportRunView {
 		rows: ImportRunItem[];
 		total: number;
 	}>;
-	/** Newest first, capped. */
-	proposals: ImportRunProposal[];
 	needsAHome: {
 		count: number;
 		paths: string[];
 	} | null;
 	reimport: ImportRunReimport | null;
 	folders: ImportRunFolders | null;
-	/** A list the read cut: the counts still say how many there are. */
+	/**
+	 * A read the pod cut: `items` (more staged items than one read loads) or
+	 * `proposals` (more proposals than one read loads): statuses and counts
+	 * then cover only what was read.
+	 */
 	truncated: {
 		items: boolean;
 		proposals: boolean;

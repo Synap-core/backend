@@ -29,7 +29,14 @@ describe("importRunItemStatus", () => {
   it("a degraded source fails, unless it was structured again since", () => {
     expect(
       importRunItemStatus(doc("a", { degradedReason: "spend_guard" }), null)
-    ).toMatchObject({ status: "failed", reason: "spend_guard" });
+    ).toMatchObject({ status: "failed", reason: "not_read" });
+    expect(
+      importRunItemStatus(
+        doc("a", { degradedReason: "pdf_missing_binary" }),
+        null,
+        () => "input"
+      )
+    ).toMatchObject({ status: "failed", reason: "file_unreadable" });
     expect(
       importRunItemStatus(
         doc("a", { degradedReason: "spend_guard", restructuredAt: "t" }),
@@ -74,7 +81,7 @@ describe("deriveImportRun bounds", () => {
     const n = IMPORT_RUN_LIST_MAX + 10;
     const view = deriveImportRun({
       sessionId: "s",
-      facts: { intakeDoor: "import", curation: null, manifestIds: [] },
+      facts: { curation: null, manifestIds: [] },
       docs: [],
       proposals: [
         {
@@ -82,12 +89,22 @@ describe("deriveImportRun bounds", () => {
           status: "pending",
           createdAt: new Date(0),
           sourceDocumentIds: [],
-          qualityCounts: null,
+          buildGroupKey: null,
+          filesProcessed: null,
+          filesFailed: null,
+          reimportFiles: null,
+          reimportUnchanged: null,
+          reimportDeletedInPod: null,
+          needsAHomeCount: n,
+          hasNeedsAHome: true,
+        },
+      ],
+      details: [
+        {
+          id: "p",
           reimport: null,
           corpusMap: null,
           needsAHome: Array.from({ length: n }, (_, i) => `x/${i}.md`),
-          needsAHomeCount: n,
-          buildGroupKey: null,
         },
       ],
     });
@@ -95,5 +112,6 @@ describe("deriveImportRun bounds", () => {
     expect(view.needsAHome?.paths).toHaveLength(IMPORT_RUN_LIST_MAX);
     expect(view.counts.source).toBeNull();
     expect(view.counts.unaccounted).toBeNull();
+    expect(view.counts.surplus).toBeNull();
   });
 });

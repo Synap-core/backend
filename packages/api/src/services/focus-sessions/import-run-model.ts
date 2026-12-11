@@ -8,27 +8,33 @@
  *   - `failed`   structuring did not run on its source (`intakeSource.degraded`,
  *                not re-structured since), a proposal built from it could not
  *                be applied, or the source the manifest names is gone;
+ *   - `proposed` the newest proposal built from it waits for review;
+ *   - `waiting`  staged, and nothing has been built from it yet;
  *   - `skipped`  the person excluded it or set it aside (curate), or the
  *                proposal built from it was declined, withdrawn, expired or
  *                reverted (the reason names which);
- *   - `proposed` the newest proposal built from it waits for review;
- *   - `created`  the newest proposal built from it was applied;
- *   - `waiting`  staged, and nothing has been built from it yet.
+ *   - `created`  the newest proposal built from it was applied.
+ * Statuses read EVERY proposal of the run the read found (a slim projection),
+ * never a page of them; a read the pod had to cut says so (`truncated`).
  *
- * Counts reconcile: `staged` = the five statuses; `source` is what the run
- * recorded it was given (a re-import's keyed files, else the import report's
- * files processed), `unchanged` the re-import's untouched files (never staged
- * again), and `unaccounted` what the source holds beyond both, which the pod
- * has no record of. A number the run did not record is `null`, never 0.
+ * Counts reconcile against the run's NEWEST analyze (the newest proposal that
+ * recorded what its source held: a re-import's keyed files, else the import
+ * report's files processed): source = brought in (`staged`) + unchanged
+ * (a re-import's untouched files, never staged again) + deleted in the pod +
+ * needs a home (refused by the placement fence BEFORE staging, so never
+ * staged) + the rest. The rest is `unaccounted` when the source held more
+ * (never reached the pod) and `surplus` when the pod holds more than that
+ * source recorded; both are shown, never clamped away. A number the run did
+ * not record is `null`, never 0.
  *
- * Every list is capped; counts are always complete.
+ * Every list is capped; counts are always complete within what was read.
  */
 
 export const IMPORT_RUN_ITEM_STATUSES = [
   "failed",
-  "skipped",
   "proposed",
   "waiting",
+  "skipped",
   "created",
 ] as const;
 export type ImportRunItemStatus = (typeof IMPORT_RUN_ITEM_STATUSES)[number];
@@ -39,6 +45,24 @@ export const IMPORT_RUN_OVERVIEW_ROWS = 5;
 export const IMPORT_RUN_PAGE_MAX = 200;
 /** Rows of the needs-a-home, re-import and folder lists the read returns. */
 export const IMPORT_RUN_LIST_MAX = 50;
+
+/** How a degraded source failed, as its reason word (`resolveImportStatusLabel`). */
+export type DegradedReasonClass =
+  | "configuration"
+  | "input"
+  | "transient"
+  | "budget"
+  | "availability"
+  | "unknown";
+
+const DEGRADED_REASON: Record<DegradedReasonClass, string> = {
+  configuration: "ai_not_configured",
+  input: "file_unreadable",
+  transient: "ai_no_answer",
+  budget: "ai_budget_spent",
+  availability: "ai_unavailable",
+  unknown: "not_read",
+};
 
 /** A staged item document, as the read projects it (metadata keys only). */
 export interface ImportRunDocRow {
@@ -59,30 +83,40 @@ export interface ImportRunDocRow {
   createdAt: Date;
 }
 
-/** A proposal filed in the run, as the read projects it (`data` keys only). */
+/** A proposal filed in the run: the slim projection read for EVERY one. */
 export interface ImportRunProposalRow {
   id: string;
   status: string;
   createdAt: Date;
   /** `data.sourceDocumentIds`: the staged items it was built from. */
   sourceDocumentIds: unknown;
-  /** `data.quality.counts`. */
-  qualityCounts: unknown;
+  /** `data.importBuild.groupKey` (a curate Build's bundle). */
+  buildGroupKey: string | null;
+  /** `data.quality.counts` `filesProcessed` / `filesFailed`. */
+  filesProcessed: unknown;
+  filesFailed: unknown;
+  /** `data.reimport` `files` / `unchanged` / `deletedInPod` (wave 2). */
+  reimportFiles: unknown;
+  reimportUnchanged: unknown;
+  reimportDeletedInPod: unknown;
+  /** `data.needsAHomeCount`, and whether `data.needsAHome` is a list. */
+  needsAHomeCount: unknown;
+  hasNeedsAHome: boolean;
+}
+
+/** The heavier keys, read only for the newest proposals (by id). */
+export interface ImportRunProposalDetail {
+  id: string;
   /** `data.reimport` (wave 2). */
   reimport: unknown;
   /** `data.corpusMap` (wave 5's folder handling rides it). */
   corpusMap: unknown;
-  /** `data.needsAHome` / `data.needsAHomeCount` (the refusal body's shape). */
+  /** `data.needsAHome` (the refusal body's shape). */
   needsAHome: unknown;
-  needsAHomeCount: unknown;
-  /** `data.importBuild.groupKey` (a curate Build's bundle). */
-  buildGroupKey: string | null;
 }
 
 /** The session's import facts, as the read projects them. */
 export interface ImportRunSessionFacts {
-  /** `metadata.intake.door`. */
-  intakeDoor: string | null;
   /** `metadata.importCuration` (phase + groups), when the run is a curate import. */
   curation: {
     phase: string | null;
@@ -97,7 +131,7 @@ export interface ImportRunItem {
   title: string;
   path: string | null;
   status: ImportRunItemStatus;
-  /** Why it is skipped or failed: a machine token, labelled by the vocabulary. */
+  /** Why it is skipped or failed: a token labelled by `resolveImportStatusLabel`. */
   reason: string | null;
   /** The proposal it is in, when one was built from it. */
   proposalId: string | null;
@@ -111,23 +145,21 @@ export interface ImportRunItem {
 
 export interface ImportRunCounts {
   source: number | null;
+  /** Items brought in (staged item documents, a gone one included). */
   staged: number;
   failed: number;
-  skipped: number;
   proposed: number;
   waiting: number;
+  skipped: number;
   created: number;
   unchanged: number | null;
+  needsAHome: number | null;
+  /** The source held more than the pod accounts for: never reached the pod. */
   unaccounted: number | null;
-  /** Files the import report says failed to structure (not per item). */
+  /** The pod holds more than the newest analyze recorded. */
+  surplus: number | null;
+  /** Files the newest analyze says it could not read (not per item). */
   structureFailed: number | null;
-}
-
-export interface ImportRunProposal {
-  id: string;
-  status: string;
-  /** Staged items it was built from (0 when it names none). */
-  items: number;
 }
 
 export interface ImportRunReimport {
@@ -145,7 +177,6 @@ export interface ImportRunReimport {
       title: string | null;
       conflicts: number;
       applied: boolean;
-      proposalId: string;
     }>;
     missing: Array<{ path: string; entityId: string; title: string | null }>;
   };
@@ -164,6 +195,8 @@ export interface ImportRunView {
   /** The curate phase (`importCuration.phase`); null for other import doors. */
   phase: string | null;
   counts: ImportRunCounts;
+  /** Rows of each status the overview carries (the page's cap). */
+  overviewRows: number;
   /**
    * Per status: its full count, a page of its rows, and where the next page
    * starts (`cursor` of the status page; null when nothing is left).
@@ -172,12 +205,14 @@ export interface ImportRunView {
     ImportRunItemStatus,
     { total: number; rows: ImportRunItem[]; nextCursor: number | null }
   >;
-  /** Newest first, capped. */
-  proposals: ImportRunProposal[];
   needsAHome: { count: number; paths: string[] } | null;
   reimport: ImportRunReimport | null;
   folders: ImportRunFolders | null;
-  /** A list the read cut: the counts still say how many there are. */
+  /**
+   * A read the pod cut: `items` (more staged items than one read loads) or
+   * `proposals` (more proposals than one read loads): statuses and counts
+   * then cover only what was read.
+   */
   truncated: { items: boolean; proposals: boolean };
 }
 
@@ -188,8 +223,12 @@ export interface ImportRunPageRequest {
   cursor?: number;
 }
 
-const num = (v: unknown): number | null =>
-  typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
+const num = (v: unknown): number | null => {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0
+    ? Math.floor(n)
+    : null;
+};
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === "object" && !Array.isArray(v)
@@ -198,11 +237,6 @@ const obj = (v: unknown): Record<string, unknown> | null =>
 
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
-
-/** True when the session's facts mark it as an import run. */
-export function isImportRun(facts: ImportRunSessionFacts): boolean {
-  return facts.curation !== null || facts.intakeDoor === "import";
-}
 
 /** A proposal's status → the item status it gives, with its reason. */
 function fromProposal(status: string): {
@@ -224,13 +258,26 @@ function fromProposal(status: string): {
   }
 }
 
-/** One item's status (the module comment's rule). */
+/**
+ * One item's status (the module comment's rule). `classify` names how a
+ * degraded source failed (the pod's one permanence rule); its class is the
+ * reason word, never the raw token.
+ */
 export function importRunItemStatus(
   doc: Pick<ImportRunDocRow, "degradedReason" | "restructuredAt" | "decision">,
-  proposal: { id: string; status: string } | null
-): { status: ImportRunItemStatus; reason: string | null; byProposal: boolean } {
+  proposal: { id: string; status: string } | null,
+  classify: (reason: string) => DegradedReasonClass = () => "unknown"
+): {
+  status: ImportRunItemStatus;
+  reason: string | null;
+  byProposal: boolean;
+} {
   if (doc.degradedReason && !doc.restructuredAt) {
-    return { status: "failed", reason: doc.degradedReason, byProposal: false };
+    return {
+      status: "failed",
+      reason: DEGRADED_REASON[classify(doc.degradedReason)],
+      byProposal: false,
+    };
   }
   if (doc.decision === "exclude" || doc.decision === "later") {
     return {
@@ -243,67 +290,68 @@ export function importRunItemStatus(
   return { status: "waiting", reason: null, byProposal: false };
 }
 
-function readReimport(
+/** The newest proposal that recorded what its source held. */
+function newestAnalyze(
   proposals: ReadonlyArray<ImportRunProposalRow>
+): ImportRunProposalRow | null {
+  return (
+    proposals.find(
+      (p) => num(p.reimportFiles) !== null || num(p.filesProcessed) !== null
+    ) ?? null
+  );
+}
+
+function readReimport(
+  analyze: ImportRunProposalRow | null,
+  detail: ImportRunProposalDetail | undefined
 ): ImportRunReimport | null {
-  let out: ImportRunReimport | null = null;
-  for (const p of proposals) {
-    const r = obj(p.reimport);
-    if (!r) continue;
-    out ??= {
-      changed: 0,
-      updated: 0,
-      conflicts: 0,
-      moved: 0,
-      deletedInPod: 0,
-      missing: 0,
-      unchanged: 0,
-      rows: { changed: [], missing: [] },
-    };
-    out.changed += num(r.changed) ?? 0;
-    out.updated += num(r.updated) ?? 0;
-    out.conflicts += num(r.conflicts) ?? 0;
-    out.moved += num(r.moved) ?? 0;
-    out.deletedInPod += num(r.deletedInPod) ?? 0;
-    out.missing += num(r.missing) ?? 0;
-    out.unchanged += num(r.unchanged) ?? 0;
-    const rows = obj(r.rows);
-    for (const raw of Array.isArray(rows?.changed) ? rows!.changed : []) {
-      const row = obj(raw);
-      if (!row || typeof row.path !== "string") continue;
-      if (typeof row.entityId !== "string") continue;
-      if (out.rows.changed.length >= IMPORT_RUN_LIST_MAX) break;
-      const fields = Array.isArray(row.fields) ? row.fields : [];
-      out.rows.changed.push({
-        path: row.path,
-        entityId: row.entityId,
-        title: typeof row.title === "string" ? row.title : null,
-        conflicts: fields.filter((f) => obj(f)?.status === "conflict").length,
-        applied: row.applied === true,
-        proposalId: p.id,
-      });
-    }
-    for (const raw of Array.isArray(rows?.missing) ? rows!.missing : []) {
-      const row = obj(raw);
-      if (!row || typeof row.path !== "string") continue;
-      if (typeof row.entityId !== "string") continue;
-      if (out.rows.missing.length >= IMPORT_RUN_LIST_MAX) break;
-      out.rows.missing.push({
-        path: row.path,
-        entityId: row.entityId,
-        title: typeof row.title === "string" ? row.title : null,
-      });
-    }
+  if (!analyze || num(analyze.reimportFiles) === null) return null;
+  const r = obj(detail?.reimport) ?? {};
+  const out: ImportRunReimport = {
+    changed: num(r.changed) ?? 0,
+    updated: num(r.updated) ?? 0,
+    conflicts: num(r.conflicts) ?? 0,
+    moved: num(r.moved) ?? 0,
+    deletedInPod: num(analyze.reimportDeletedInPod) ?? 0,
+    missing: num(r.missing) ?? 0,
+    unchanged: num(analyze.reimportUnchanged) ?? 0,
+    rows: { changed: [], missing: [] },
+  };
+  const rows = obj(r.rows);
+  for (const raw of Array.isArray(rows?.changed) ? rows!.changed : []) {
+    const row = obj(raw);
+    if (!row || typeof row.path !== "string") continue;
+    if (typeof row.entityId !== "string") continue;
+    if (out.rows.changed.length >= IMPORT_RUN_LIST_MAX) break;
+    const fields = Array.isArray(row.fields) ? row.fields : [];
+    out.rows.changed.push({
+      path: row.path,
+      entityId: row.entityId,
+      title: typeof row.title === "string" ? row.title : null,
+      conflicts: fields.filter((f) => obj(f)?.status === "conflict").length,
+      applied: row.applied === true,
+    });
+  }
+  for (const raw of Array.isArray(rows?.missing) ? rows!.missing : []) {
+    const row = obj(raw);
+    if (!row || typeof row.path !== "string") continue;
+    if (typeof row.entityId !== "string") continue;
+    if (out.rows.missing.length >= IMPORT_RUN_LIST_MAX) break;
+    out.rows.missing.push({
+      path: row.path,
+      entityId: row.entityId,
+      title: typeof row.title === "string" ? row.title : null,
+    });
   }
   return out;
 }
 
 /** The newest proposal's folder handling (each analyze files its own map). */
 function readFolders(
-  proposals: ReadonlyArray<ImportRunProposalRow>
+  details: ReadonlyArray<ImportRunProposalDetail>
 ): ImportRunFolders | null {
-  for (const p of proposals) {
-    const map = obj(p.corpusMap);
+  for (const d of details) {
+    const map = obj(d.corpusMap);
     if (!map || !Array.isArray(map.folderHandling)) continue;
     const rows: ImportRunFolders["rows"] = [];
     for (const raw of map.folderHandling) {
@@ -322,9 +370,8 @@ function readFolders(
         Number(b.handling === "folder-note") -
           Number(a.handling === "folder-note") || a.path.localeCompare(b.path)
     );
-    const folders = num(map.folders) ?? rows.length;
     return {
-      folders,
+      folders: num(map.folders) ?? rows.length,
       folderNotes:
         num(map.folderNotes) ??
         rows.filter((r) => r.handling === "folder-note").length,
@@ -337,48 +384,46 @@ function readFolders(
   return null;
 }
 
+/** What the newest proposal that carries it says needs a home. */
 function readNeedsAHome(
-  proposals: ReadonlyArray<ImportRunProposalRow>
+  proposals: ReadonlyArray<ImportRunProposalRow>,
+  detailOf: ReadonlyMap<string, ImportRunProposalDetail>
 ): ImportRunView["needsAHome"] {
-  let count = 0;
-  const paths: string[] = [];
-  let seen = false;
-  for (const p of proposals) {
-    const listed = strings(p.needsAHome);
-    if (!Array.isArray(p.needsAHome) && num(p.needsAHomeCount) === null) {
-      continue;
-    }
-    seen = true;
-    count += num(p.needsAHomeCount) ?? listed.length;
-    for (const path of listed) {
-      if (paths.length < IMPORT_RUN_LIST_MAX) paths.push(path);
-    }
-  }
-  return seen && count > 0 ? { count, paths } : null;
+  const p = proposals.find(
+    (row) => row.hasNeedsAHome || num(row.needsAHomeCount) !== null
+  );
+  if (!p) return null;
+  const listed = strings(detailOf.get(p.id)?.needsAHome);
+  const count = num(p.needsAHomeCount) ?? listed.length;
+  return count > 0
+    ? { count, paths: listed.slice(0, IMPORT_RUN_LIST_MAX) }
+    : null;
 }
 
 /**
  * The whole view. `docs` are the run's staged items (manifest ids and curate
- * items, each once); `proposals` the ones filed in it, newest first.
+ * items, each once); `proposals` EVERY proposal filed in it that the read
+ * found, newest first; `details` the heavier keys of the newest of them.
  */
 export function deriveImportRun(args: {
   sessionId: string;
   facts: ImportRunSessionFacts;
   docs: ReadonlyArray<ImportRunDocRow>;
   proposals: ReadonlyArray<ImportRunProposalRow>;
+  details?: ReadonlyArray<ImportRunProposalDetail>;
+  classify?: (reason: string) => DegradedReasonClass;
   page?: ImportRunPageRequest;
   truncated?: { items?: boolean; proposals?: boolean };
 }): ImportRunView {
   const { facts, docs, proposals } = args;
+  const details = args.details ?? [];
+  const detailOf = new Map(details.map((d) => [d.id, d]));
 
   // Which proposal each item is in: the newest that names it. Proposals come
   // newest first, so the first claim wins.
   const proposalOf = new Map<string, { id: string; status: string }>();
-  const itemsOf = new Map<string, number>();
   for (const p of proposals) {
-    const ids = strings(p.sourceDocumentIds);
-    itemsOf.set(p.id, ids.length);
-    for (const id of ids) {
+    for (const id of strings(p.sourceDocumentIds)) {
       if (!proposalOf.has(id)) proposalOf.set(id, p);
     }
   }
@@ -409,7 +454,7 @@ export function deriveImportRun(args: {
         }
       }
     }
-    const decided = importRunItemStatus(doc, proposal);
+    const decided = importRunItemStatus(doc, proposal, args.classify);
     all.push({
       id: doc.id,
       title: doc.itemTitle?.trim() || doc.title,
@@ -420,8 +465,8 @@ export function deriveImportRun(args: {
       opens: decided.byProposal ? "proposal" : "source",
     });
   }
-  // A source the manifest names that the read did not find: gone, or not the
-  // reader's to read. Counted as failed, never dropped.
+  // A source the manifest names that the read did not find: gone from the
+  // pod. Counted as failed, never dropped.
   for (const id of facts.manifestIds) {
     if (present.has(id)) continue;
     present.add(id);
@@ -430,7 +475,7 @@ export function deriveImportRun(args: {
       title: "",
       path: null,
       status: "failed",
-      reason: "source_unreadable",
+      reason: "source_gone",
       proposalId: proposalOf.get(id)?.id ?? null,
       opens: null,
     });
@@ -468,27 +513,27 @@ export function deriveImportRun(args: {
     })
   ) as ImportRunView["items"];
 
-  const reimport = readReimport(proposals);
-  let source: number | null = null;
-  let structureFailed: number | null = null;
-  for (const p of proposals) {
-    const files =
-      num(obj(p.reimport)?.files) ?? num(obj(p.qualityCounts)?.filesProcessed);
-    if (files !== null) source = (source ?? 0) + files;
-    const failed = num(obj(p.qualityCounts)?.filesFailed);
-    if (failed !== null) structureFailed = (structureFailed ?? 0) + failed;
-  }
-  // A curate import's items ARE its source: the person staged each one.
-  if (source === null && facts.curation) source = all.length;
+  const analyze = newestAnalyze(proposals);
+  const reimport = readReimport(
+    analyze,
+    analyze ? detailOf.get(analyze.id) : undefined
+  );
+  const needsAHome = readNeedsAHome(proposals, detailOf);
   const staged = all.length;
+  let source = analyze
+    ? (num(analyze.reimportFiles) ?? num(analyze.filesProcessed))
+    : null;
+  // A curate import's items ARE its source: the person staged each one.
+  if (source === null && facts.curation) source = staged;
   const unchanged = reimport ? reimport.unchanged : null;
-  const unaccounted =
+  const gap =
     source === null
       ? null
-      : Math.max(
-          0,
-          source - staged - (unchanged ?? 0) - (reimport?.deletedInPod ?? 0)
-        );
+      : source -
+        staged -
+        (unchanged ?? 0) -
+        (reimport?.deletedInPod ?? 0) -
+        (needsAHome?.count ?? 0);
 
   return {
     status: "import",
@@ -498,23 +543,21 @@ export function deriveImportRun(args: {
       source,
       staged,
       failed: byStatus.get("failed")!.length,
-      skipped: byStatus.get("skipped")!.length,
       proposed: byStatus.get("proposed")!.length,
       waiting: byStatus.get("waiting")!.length,
+      skipped: byStatus.get("skipped")!.length,
       created: byStatus.get("created")!.length,
       unchanged,
-      unaccounted,
-      structureFailed,
+      needsAHome: needsAHome?.count ?? null,
+      unaccounted: gap === null ? null : Math.max(gap, 0),
+      surplus: gap === null ? null : Math.max(-gap, 0),
+      structureFailed: analyze ? num(analyze.filesFailed) : null,
     },
+    overviewRows: IMPORT_RUN_OVERVIEW_ROWS,
     items,
-    proposals: proposals.map((p) => ({
-      id: p.id,
-      status: p.status,
-      items: itemsOf.get(p.id) ?? 0,
-    })),
-    needsAHome: readNeedsAHome(proposals),
+    needsAHome,
     reimport,
-    folders: readFolders(proposals),
+    folders: readFolders(details),
     truncated: {
       items: args.truncated?.items ?? false,
       proposals: args.truncated?.proposals ?? false,

@@ -3,108 +3,79 @@
  * item's status and every count (`focusSessions.importRun`, the server's
  * `import-run-model.ts`); this only orders what it answered, drops what is
  * empty (OMIT) and names each row's door. No status, count or stage is
- * derived here.
+ * derived here; the shapes are the door's own (inferred from the router).
  */
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import { objectPage } from "../content/markdown-model";
 
-/** The statuses, in the order the page lists them: what needs the person first. */
-export const ITEM_STATUS_ORDER = [
-  "failed",
-  "skipped",
-  "proposed",
-  "waiting",
-  "created",
-] as const;
-export type ItemStatus = (typeof ITEM_STATUS_ORDER)[number];
+type RunRead = inferRouterOutputs<AppRouter>["focusSessions"]["importRun"];
+export type RunView = Extract<RunRead, { status: "import" }>;
+export type RunCounts = RunView["counts"];
+export type ItemStatus = keyof RunView["items"];
+export type RunItem = RunView["items"][ItemStatus]["rows"][number];
 
-/** Rows shown per group before "Show all" (the overview carries this many). */
-export const ITEMS_CAP = 5;
-/** Rows one "Show all" page reads (the door's ceiling). */
-export const ITEMS_PAGE = 200;
+/**
+ * Where each group sits on the page: what needs the person first. Typed by
+ * the door's statuses, so a status the pod adds or drops fails the typecheck
+ * here (and `import-run-section.test.tsx` checks every one is placed).
+ */
+const PLACE: Record<ItemStatus | "needs_a_home", number> = {
+  failed: 0,
+  proposed: 1,
+  needs_a_home: 2,
+  waiting: 3,
+  skipped: 4,
+  created: 5,
+};
 
-export interface RunItem {
-  id: string;
-  title: string;
-  path: string | null;
-  status: string;
-  reason: string | null;
-  proposalId: string | null;
-  opens: "proposal" | "source" | null;
-}
+/** Every group the page can draw, in page order. */
+export const GROUP_ORDER = (
+  Object.keys(PLACE) as Array<keyof typeof PLACE>
+).sort((a, b) => PLACE[a] - PLACE[b]);
 
-export interface RunCounts {
-  source: number | null;
-  staged: number;
-  failed: number;
-  skipped: number;
-  proposed: number;
-  waiting: number;
-  created: number;
-  unchanged: number | null;
-  unaccounted: number | null;
-  structureFailed: number | null;
-}
+export type RunGroup =
+  | {
+      kind: "status";
+      status: ItemStatus;
+      total: number;
+      rows: RunItem[];
+    }
+  | { kind: "home"; count: number; paths: string[] };
 
-export interface RunView {
-  status: "import";
-  sessionId: string;
-  counts: RunCounts;
-  items: Record<
-    ItemStatus,
-    { total: number; rows: RunItem[]; nextCursor: number | null }
-  >;
-  needsAHome: { count: number; paths: string[] } | null;
-  reimport: {
-    changed: number;
-    conflicts: number;
-    moved: number;
-    deletedInPod: number;
-    missing: number;
-    rows: {
-      changed: Array<{
-        path: string;
-        entityId: string;
-        title: string | null;
-        conflicts: number;
-        applied: boolean;
-      }>;
-      missing: Array<{ path: string; entityId: string; title: string | null }>;
-    };
-  } | null;
-  folders: {
-    folders: number;
-    folderNotes: number;
-    rows: Array<{ path: string; items: number; handling: string }>;
-    truncated: boolean;
-  } | null;
-  truncated: { items: boolean; proposals: boolean };
-}
-
-/** The status groups with at least one item, in page order (an empty one is OMITTED). */
-export function statusGroups(view: RunView) {
-  return ITEM_STATUS_ORDER.flatMap((status) => {
-    const entry = view.items[status];
-    return entry && entry.total > 0 ? [{ status, ...entry }] : [];
+/** The groups with something in them, in page order (an empty one is OMITTED). */
+export function runGroups(view: RunView): RunGroup[] {
+  return GROUP_ORDER.flatMap((key): RunGroup[] => {
+    if (key === "needs_a_home") {
+      return view.needsAHome ? [{ kind: "home", ...view.needsAHome }] : [];
+    }
+    const entry = view.items[key];
+    return entry.total > 0
+      ? [{ kind: "status", status: key, total: entry.total, rows: entry.rows }]
+      : [];
   });
 }
 
-/** The reconcile line, part by part; a number the run did not record is left out. */
-export function reconcileParts(counts: RunCounts): Array<{
-  key: "source" | "staged" | "unchanged" | "unaccounted";
-  n: number;
-  warn: boolean;
-}> {
-  const parts: ReturnType<typeof reconcileParts> = [];
-  if (counts.source !== null) {
-    parts.push({ key: "source", n: counts.source, warn: false });
-  }
-  parts.push({ key: "staged", n: counts.staged, warn: false });
-  if (counts.unchanged) {
-    parts.push({ key: "unchanged", n: counts.unchanged, warn: false });
-  }
-  if (counts.unaccounted) {
-    parts.push({ key: "unaccounted", n: counts.unaccounted, warn: true });
-  }
+export type ReconcilePart =
+  "source" | "staged" | "unchanged" | "needsAHome" | "unaccounted" | "surplus";
+
+/**
+ * The reconcile line, part by part. A number the run did not record, and a
+ * zero, are not drawn; the two that do not add up are marked.
+ */
+export function reconcileParts(
+  counts: RunCounts
+): Array<{ key: ReconcilePart; n: number; warn: boolean }> {
+  const parts: Array<{ key: ReconcilePart; n: number; warn: boolean }> = [];
+  const add = (key: ReconcilePart, n: number | null, warn = false) => {
+    if (n) parts.push({ key, n, warn });
+  };
+  add("source", counts.source);
+  add("staged", counts.staged);
+  add("unchanged", counts.unchanged);
+  add("needsAHome", counts.needsAHome);
+  add("unaccounted", counts.unaccounted, true);
+  add("surplus", counts.surplus, true);
   return parts;
 }
 
@@ -129,4 +100,12 @@ export function itemHref(item: RunItem): string | null {
     return objectPage("proposal", item.proposalId);
   }
   return item.opens === "source" ? objectPage("document", item.id) : null;
+}
+
+/** The path, unless it only repeats the title (`Weekly review.md`). */
+export function pathToShow(title: string, path: string | null): string | null {
+  if (!path) return null;
+  const file = path.split("/").pop() ?? path;
+  const name = title.trim();
+  return file === name || file === `${name}.md` ? null : path;
 }

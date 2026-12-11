@@ -4,8 +4,10 @@
  * curate scope, the proposals filed in the run, each status and count, the
  * bounds, and that a failed read THROWS (never an empty run).
  *
- * Real: every query of `readImportRun` and the model it feeds. Nothing is
- * stubbed but the connection.
+ * Real: every query of `readImportRun` and the model it feeds. Stubbed: the
+ * connection, and the session gate's roster branch (its channel and seat
+ * tables are `session-visibility`'s own suite): `roster: true` admits any
+ * reader here, so a test can prove the items are read as the session's owner.
  */
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
@@ -27,8 +29,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
+vi.mock("../../../access/session-visibility.js", async () => {
+  const { sql, eq } = await import("drizzle-orm");
+  const { focusSessions } = await import("@synap/database");
+  return {
+    sessionReadableWhere: (r: { userId: string; roster?: boolean }) =>
+      r.roster ? sql`true` : eq(focusSessions.userId, r.userId),
+  };
+});
+
 import { db } from "@synap/database";
-import { readImportRun, IMPORT_RUN_PROPOSALS_MAX } from "../import-run.js";
+import { readImportRun } from "../import-run.js";
 
 const USER = "user-1";
 const OTHER = "user-2";
@@ -148,7 +159,7 @@ describe("readImportRun", () => {
     const c = await item({
       sessionId: run,
       path: "Notes/c.md",
-      degraded: "is_unavailable",
+      degraded: "is_invalid_response",
       at: "2026-12-01T10:00:02Z",
     });
     const gone = await item({ sessionId: run, path: "Notes/gone.md" });
@@ -174,12 +185,14 @@ describe("readImportRun", () => {
       source: 6,
       staged: 4,
       failed: 2,
-      skipped: 0,
       proposed: 2,
       waiting: 0,
+      skipped: 0,
       created: 0,
       unchanged: null,
+      needsAHome: null,
       unaccounted: 2,
+      surplus: 0,
       structureFailed: 1,
     });
     expect(view.items.proposed.rows.map((r) => r.id)).toEqual([a, b]);
@@ -188,16 +201,60 @@ describe("readImportRun", () => {
       opens: "proposal",
       path: "Notes/a.md",
     });
+    // A degraded source's reason is its class word, never the raw token.
     expect(
       view.items.failed.rows.map((r) => [r.id, r.reason, r.opens])
     ).toEqual([
-      [c, "is_unavailable", "source"],
-      [gone, "source_unreadable", null],
+      [c, "ai_no_answer", "source"],
+      [gone, "source_gone", null],
     ]);
     expect(view.folders).toMatchObject({ folders: 1, folderNotes: 0 });
-    expect(view.proposals).toEqual([{ id: p, status: "pending", items: 3 }]);
     // Lean: the graph's operations never ride the read.
     expect(JSON.stringify(view)).not.toContain("BODY");
+  });
+
+  it("source is the NEWEST analyze's figure, never a sum over its proposals", async () => {
+    const run = await session({ intake: { door: "import" } });
+    await proposal(
+      run,
+      "rejected",
+      { quality: { counts: { filesProcessed: 40 } } },
+      "2026-12-01T10:00:00Z"
+    );
+    await proposal(
+      run,
+      "pending",
+      { quality: { counts: { filesProcessed: 3 } } },
+      "2026-12-01T11:00:00Z"
+    );
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts.source).toBe(3);
+    expect(view.counts.unaccounted).toBe(3);
+  });
+
+  it("surfaces a pod that holds more than the source recorded, never clamps it to zero", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const ids = [
+      await item({ sessionId: run, path: "a" }),
+      await item({ sessionId: run, path: "b" }),
+      await item({ sessionId: run, path: "c" }),
+    ];
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: ids } })]
+    );
+    await proposal(run, "pending", {
+      sourceDocumentIds: ids,
+      quality: { counts: { filesProcessed: 1 } },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts).toMatchObject({
+      staged: 3,
+      unaccounted: 0,
+      surplus: 2,
+    });
   });
 
   it("reads a curate import's items by its scope, decisions and group builds", async () => {
@@ -244,6 +301,7 @@ describe("readImportRun", () => {
       skipped: 1,
       waiting: 1,
       unaccounted: 0,
+      surplus: 0,
     });
     expect(view.items.created.rows[0]).toMatchObject({
       id: kept,
@@ -258,7 +316,25 @@ describe("readImportRun", () => {
     expect(view.items.waiting.rows[0]!.id).toBe(waiting);
   });
 
-  it("carries a re-import and what needs a home when the proposals do", async () => {
+  it("a teammate the session gate lets in reads the OWNER's items, never a list of gone sources", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const a = await item({ sessionId: run, path: "a.md" });
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: [a] } })]
+    );
+    const view = await readImportRun({
+      sessionId: run,
+      userId: OTHER,
+      roster: true,
+      database: db,
+    });
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts).toMatchObject({ staged: 1, waiting: 1, failed: 0 });
+    expect(view.items.waiting.rows[0]).toMatchObject({ id: a, path: "a.md" });
+  });
+
+  it("counts what needs a home apart from what never reached the pod (never staged, never alarmed twice)", async () => {
     const run = await session({ intake: { door: "import" } });
     const ent = randomUUID();
     await proposal(run, "pending", {
@@ -297,7 +373,9 @@ describe("readImportRun", () => {
       source: 10,
       unchanged: 7,
       staged: 0,
-      unaccounted: 3,
+      needsAHome: 3,
+      unaccounted: 0,
+      surplus: 0,
     });
     expect(view.reimport).toMatchObject({
       changed: 2,
@@ -311,7 +389,29 @@ describe("readImportRun", () => {
     expect(view.needsAHome).toEqual({ count: 3, paths: ["Inbox/x.md"] });
   });
 
-  it("pages one status from a cursor, and bounds the proposals it reads", async () => {
+  it("decides each item from EVERY proposal of the run, not the newest page", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const a = await item({ sessionId: run, path: "a.md" });
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: [a] } })]
+    );
+    await proposal(
+      run,
+      "approved",
+      { sourceDocumentIds: [a] },
+      "2026-01-01T00:00:00Z"
+    );
+    for (let i = 0; i < 60; i++) {
+      await proposal(run, "rejected", {});
+    }
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.items.created.rows.map((r) => r.id)).toEqual([a]);
+    expect(view.truncated).toEqual({ items: false, proposals: false });
+  });
+
+  it("pages one status from a cursor", async () => {
     const run = await session({ intake: { door: "import" } });
     const ids: string[] = [];
     for (let i = 0; i < 7; i++) {
@@ -327,16 +427,12 @@ describe("readImportRun", () => {
       `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
       [run, JSON.stringify({ run: { sourceDocumentIds: ids } })]
     );
-    for (let i = 0; i < IMPORT_RUN_PROPOSALS_MAX + 2; i++) {
-      await proposal(run, "rejected", {});
-    }
 
     const overview = await read(run);
     if (!overview || overview.status !== "import") throw new Error("no");
+    expect(overview.overviewRows).toBe(5);
     expect(overview.items.waiting.total).toBe(7);
     expect(overview.items.waiting.rows).toHaveLength(5);
-    expect(overview.proposals).toHaveLength(IMPORT_RUN_PROPOSALS_MAX);
-    expect(overview.truncated.proposals).toBe(true);
 
     const page = await read(run, {
       page: { status: "waiting", limit: 3, cursor: 3 },

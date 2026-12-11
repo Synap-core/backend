@@ -91,10 +91,7 @@ import type { SessionTargetsWrite } from "../services/focus-sessions/session-tar
 import type { FollowOutcome } from "../services/focus-sessions/follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "../services/focus-sessions/stage-subject-status.js";
 import { delegateExpectedOutput } from "../services/focus-sessions/delegate-output.js";
-import {
-  IMPORT_RUN_ITEM_STATUSES,
-  IMPORT_RUN_PAGE_MAX,
-} from "../services/focus-sessions/import-run-model.js";
+import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-model.js";
 import {
   blockExpectedOutput,
   type BlockExpectedOutputResult,
@@ -3993,7 +3990,8 @@ export const focusSessionsRouter = router({
    * proposed, created, left unchanged, skipped and failed; each status's rows
    * (the overview: a few of each; `status`: a page of one); what needs a
    * home, a re-import's changes and the folder handling, when the run's
-   * proposals carry them. `{ status: "not_import" }` for any other session.
+   * proposals carry them. Items are read as the session's owner once the
+   * session read lets the caller in. `{ status: "not_import" }` for any other session.
    * All derivation lives in `readImportRun` / `deriveImportRun`; a failed
    * read throws.
    */
@@ -4002,7 +4000,8 @@ export const focusSessionsRouter = router({
       z.object({
         sessionId: z.string().uuid(),
         status: z.enum(IMPORT_RUN_ITEM_STATUSES).optional(),
-        limit: z.number().int().min(1).max(IMPORT_RUN_PAGE_MAX).optional(),
+        // Clamped to the page ceiling by the model, once.
+        limit: z.number().int().min(1).optional(),
         cursor: z.number().int().min(0).nullish(),
       })
     )
