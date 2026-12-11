@@ -6058,6 +6058,10 @@ CREATE INDEX IF NOT EXISTS idx_focus_sessions_automation_id
 CREATE INDEX IF NOT EXISTS "idx_focus_sessions_user_started_not_automation"
   ON "focus_sessions" ("user_id", "started_at" DESC, "id" DESC)
   WHERE NOT coalesce((("origin" = 'automation' OR ("metadata" #>> '{automationRunId}' IS NOT NULL or "metadata" #>> '{automationId}' IS NOT NULL)) AND "metadata" #>> '{triage,acceptedAt}' IS NULL AND "status" <> 'scheduled' AND "metadata" #>> '{kind}' IS DISTINCT FROM 'agent-proposal-package'), false);
+-- 0504: the conversation a session's client key names (the conversation
+-- change feed, `clientKeyConversationSql`).
+CREATE INDEX IF NOT EXISTS "idx_focus_sessions_client_key_conversation"
+  ON "focus_sessions" ((substr(metadata ->> 'clientKey', nullif(strpos(metadata ->> 'clientKey', '|conv:'), 0) + 6)));
 
 -- 0324: the lifecycle transition outbox (D8) — the event a status move owes,
 -- written in the move's own transaction; dispatched + retried from here.
