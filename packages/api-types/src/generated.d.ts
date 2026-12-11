@@ -7893,6 +7893,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "automations.runs": readonly [
 		"automationId",
+		"automationIds",
 		"limit"
 	];
 	readonly "capabilities.get": readonly [
@@ -7928,7 +7929,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"statusCategories"
 	];
 	readonly "entities.get": readonly [
-		"id"
+		"id",
+		"ids"
 	];
 	readonly "entities.list": readonly [
 		"profileSlug",
@@ -7956,6 +7958,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "graph.of": readonly [
 		"id",
+		"ids",
 		"direction",
 		"type",
 		"limit",
