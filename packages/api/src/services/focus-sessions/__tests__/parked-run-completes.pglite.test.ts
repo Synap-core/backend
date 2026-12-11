@@ -85,6 +85,7 @@ vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   playbooks,
   playbookRuns,
@@ -116,6 +117,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   for (const t of [
     focusSessions,
+    eventOutbox,
     lifecycleTransitionOutbox,
     playbooks,
     playbookRuns,

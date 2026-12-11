@@ -7041,6 +7041,13 @@
           "description": "Who runs it (shapes: load_skill system/synap/processes)."
         },
         { "name": "requires", "type": "array<string>", "required": false },
+        {
+          "name": "work",
+          "type": "enum",
+          "required": false,
+          "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder.",
+          "enum": ["code", "work-folder"]
+        },
         { "name": "tools", "type": "array<string>", "required": false },
         {
           "name": "triggers",
@@ -7550,6 +7557,11 @@
             "description": "Who runs it (shapes: load_skill system/synap/processes)."
           },
           "requires": { "type": "array", "items": { "type": "string" } },
+          "work": {
+            "type": "string",
+            "enum": ["code", "work-folder"],
+            "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+          },
           "tools": { "type": "array", "items": { "type": "string" } },
           "triggers": {
             "type": "array",
@@ -7643,6 +7655,13 @@
           "description": "Who runs it (shapes: load_skill system/synap/processes)."
         },
         { "name": "requires", "type": "array<string>", "required": false },
+        {
+          "name": "work",
+          "type": "enum",
+          "required": false,
+          "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder.",
+          "enum": ["code", "work-folder"]
+        },
         { "name": "tools", "type": "array<string>", "required": false },
         {
           "name": "triggers",
@@ -8022,6 +8041,11 @@
             "description": "Who runs it (shapes: load_skill system/synap/processes)."
           },
           "requires": { "type": "array", "items": { "type": "string" } },
+          "work": {
+            "type": "string",
+            "enum": ["code", "work-folder"],
+            "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+          },
           "tools": { "type": "array", "items": { "type": "string" } },
           "triggers": {
             "type": "array",

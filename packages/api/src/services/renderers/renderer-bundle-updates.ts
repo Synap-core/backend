@@ -4,9 +4,14 @@
  * what this module records; the apply and Undo doors call it.
  *
  * THE PASS (`syncRendererBundleUpdates`) runs after each official catalog
- * sync (every 10 minutes, `registerOfficialCatalogSyncedHandler`, apps/api):
+ * sync (every 10 minutes, `registerOfficialCatalogSyncedHandler`, apps/api),
+ * for Synap's bundle and then for EVERY other installed pack (several packs
+ * per pod, decision d69849d3; each pack's state is its own row, and every
+ * pack comes from the control plane, so each is plan-gated the same way).
+ * For one bundle:
  *
- *   1. another bundle holds the pod's host-module set → nothing to do;
+ *   1. Synap's is not installed while another pack is → nothing to do for
+ *      it (Synap's is installed on its own only on a pod with no pack);
  *   2. read the control plane's METADATA of the bundle (`?meta=1`: no
  *      definition, no delivery row). A refusal (no plan, not enrolled…) is
  *      recorded with the pod's machine reason, and the pass stops;
@@ -42,7 +47,6 @@ import {
   rendererBundles,
   rendererBundleUpdates,
   rendererBundleVersions,
-  rendererHostModules,
   type RendererBundleUpdatesRow,
 } from "@synap/database/schema";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
@@ -79,6 +83,11 @@ import {
   SYNAP_RENDERERS_SLUG,
 } from "./official-renderer-bundle.js";
 import {
+  effectiveDefaultPack,
+  readRendererPackChoices,
+  readRendererPacks,
+} from "./renderer-pack-choices.js";
+import {
   NO_HOLD,
   NO_REFUSAL,
   NOTHING_WAITS,
@@ -95,7 +104,7 @@ export interface RendererUpdateSettings {
   channel: keyof typeof RENDERER_BUNDLE_SOAK_MS;
 }
 
-/** What one pass did (logged; the tests read it). */
+/** What one pass did for one bundle (logged; the tests read it). */
 export type RendererBundleSyncOutcome =
   | { kind: "other-bundle"; holder: string }
   | { kind: "refused"; reasonCode: string }
@@ -197,14 +206,13 @@ async function recordHold(
   });
 }
 
-/** The slug that holds the pod's host-module set, if any. */
-async function hostSetHolder(): Promise<string | null> {
-  const db = await getDb();
-  const [row] = await db
-    .select({ slug: rendererHostModules.bundleSlug })
-    .from(rendererHostModules)
-    .limit(1);
-  return row?.slug ?? null;
+/** The pod's default pack (the chosen default, else the only pack), if any. */
+async function defaultPackSlug(): Promise<string | null> {
+  const [packs, choices] = await Promise.all([
+    readRendererPacks(),
+    readRendererPackChoices(),
+  ]);
+  return effectiveDefaultPack(packs, choices)?.slug ?? null;
 }
 
 async function installedVersionOf(slug: string): Promise<string | null> {
@@ -261,20 +269,55 @@ export async function applyRendererBundleUpdate(input: {
   }
 }
 
+/** What one pass did: Synap's bundle's outcome, and each other pack's. */
+export type RendererPacksSyncOutcome = RendererBundleSyncOutcome & {
+  /** Every other installed pack, in install order; absent when there is none. */
+  others?: Array<{ slug: string; outcome: RendererBundleSyncOutcome }>;
+};
+
 /**
- * One pass for Synap's renderer bundle. Never throws for a refusal or a
- * failed apply: it records it and says so; a database failure throws.
+ * One pass: Synap's renderer bundle (installed on its own only on a pod with
+ * no pack), then every other installed pack (updates only: a pack someone
+ * removed is never installed again by the pass). Never throws for a refusal
+ * or a failed apply: it records it per pack and says so; a database failure
+ * throws.
  */
 export async function syncRendererBundleUpdates(input: {
   /** null: the setting could not be read, so nothing updates on its own. */
   settings: RendererUpdateSettings | null;
   now?: Date;
-}): Promise<RendererBundleSyncOutcome> {
-  const slug = SYNAP_RENDERERS_SLUG;
-  const now = input.now ?? new Date();
+}): Promise<RendererPacksSyncOutcome> {
+  const packs = await readRendererPacks();
+  const synapInstalled = packs.some((p) => p.slug === SYNAP_RENDERERS_SLUG);
+  let synap: RendererBundleSyncOutcome;
+  if (!synapInstalled && packs.length > 0) {
+    const holder =
+      effectiveDefaultPack(packs, await readRendererPackChoices())?.slug ??
+      packs[0]!.slug;
+    synap = { kind: "other-bundle", holder };
+  } else {
+    synap = await syncOneRendererBundle(SYNAP_RENDERERS_SLUG, input);
+  }
+  const others: NonNullable<RendererPacksSyncOutcome["others"]> = [];
+  for (const pack of packs) {
+    if (pack.slug === SYNAP_RENDERERS_SLUG) continue;
+    others.push({
+      slug: pack.slug,
+      outcome: await syncOneRendererBundle(pack.slug, input),
+    });
+  }
+  return others.length > 0 ? { ...synap, others } : synap;
+}
 
-  const holder = await hostSetHolder();
-  if (holder && holder !== slug) return { kind: "other-bundle", holder };
+/**
+ * One pass for one bundle (its own state row). A bundle not installed is
+ * installed only when it is Synap's (the caller asks for it only then).
+ */
+async function syncOneRendererBundle(
+  slug: string,
+  input: { settings: RendererUpdateSettings | null; now?: Date }
+): Promise<RendererBundleSyncOutcome> {
+  const now = input.now ?? new Date();
 
   let meta: Awaited<ReturnType<typeof fetchOfficialRendererBundleMeta>>;
   try {
@@ -394,11 +437,13 @@ const iso = (d: Date | null | undefined): string | null =>
 
 /**
  * What pod admin's Renderers card reads (`renderers.updates`): the state of
- * the bundle that holds the pod's host set, else of Synap's own (so a refusal
- * shows on a pod with no bundle). null = never read.
+ * the pack named, else of the default pack, else of Synap's own (so a
+ * refusal shows on a pod with no bundle). null = never read.
  */
-export async function readRendererBundleUpdateState(): Promise<RendererBundleUpdateState | null> {
-  const slug = (await hostSetHolder()) ?? SYNAP_RENDERERS_SLUG;
+export async function readRendererBundleUpdateState(
+  bundleSlug?: string
+): Promise<RendererBundleUpdateState | null> {
+  const slug = bundleSlug ?? (await defaultPackSlug()) ?? SYNAP_RENDERERS_SLUG;
   const row = await readRow(slug);
   if (!row) return null;
   const holdReason = RENDERER_BUNDLE_HOLD_REASONS.find(
@@ -486,7 +531,7 @@ export async function setRendererBundleUpdatesPaused(
     { slug: input.slug, kind: RENDERER_BUNDLE_KIND },
     { subjectType: "package", subjectId: input.slug }
   );
-  return readRendererBundleUpdateState();
+  return readRendererBundleUpdateState(input.slug);
 }
 
 /**

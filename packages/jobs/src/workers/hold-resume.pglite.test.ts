@@ -69,6 +69,7 @@ import {
   projectTracks,
   projects,
   proposals,
+  waits,
 } from "@synap/database/schema";
 import {
   db,
@@ -140,6 +141,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     projects,
     projectTracks,
     proposals,

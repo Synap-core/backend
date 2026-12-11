@@ -21,8 +21,8 @@
  * lens `all`): a coding agent opens its own session (origin `agent`, never
  * accepted), and its dialog blocks it whether or not the person adopted the
  * work. Drafts out would hide every such session.
- * "Live" is the runner read's own window (`RUNNER_LIVE_WINDOW_SECONDS`): a
- * runner gone quiet says nothing about now. A failed read THROWS (an empty
+ * "Live" is THE runner rule (`runnerLiveSql`, @synap/database): a runner
+ * gone quiet says nothing about now. A failed read THROWS (an empty
  * list would read as "nobody waits on you").
  *
  * SESSION-KIND-LENS-EXEMPT: returns `session-permission` SIGNAL inputs (id, title, goal, since, project, space), never a session row; the population is sessionListConditions, with lens `all` + kind `all` on purpose (above).
@@ -35,6 +35,7 @@ import {
   eq,
   focusSessions,
   inArray,
+  runnerLiveSql,
   sessionRunners,
 } from "@synap/database";
 import {
@@ -43,7 +44,6 @@ import {
   waitsOnYouAtTerminal,
   type LiveRunnerState,
 } from "@synap-core/types/units";
-import { RUNNER_LIVE_WINDOW_SECONDS } from "../focus-sessions/session-runners.js";
 import {
   SESSION_STATUSES,
   type SessionStatus,
@@ -134,7 +134,7 @@ export async function listSessionsWaitingForPermission(q: {
     .where(
       and(
         inArray(sessionRunners.state, [...TERMINAL_WAIT_STATES]),
-        drizzleSql`${sessionRunners.lastSeenAt} > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS})`
+        runnerLiveSql()
       )
     )
     .groupBy(sessionRunners.sessionId, sessionRunners.state)

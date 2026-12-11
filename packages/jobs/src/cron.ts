@@ -101,6 +101,7 @@ import {
   INBOUND_DELIVERY_SWEEPER_CRON,
 } from "./workers/inbound-delivery-sweeper.js";
 import { HOLD_RESUME_QUEUE, HOLD_RESUME_CRON } from "./workers/hold-resume.js";
+import { WAITS_QUEUE, WAITS_TICK_CRON } from "./workers/waits.js";
 import {
   STATUS_WATCHER_QUEUE,
   STATUS_WATCHER_CRON,
@@ -402,6 +403,15 @@ export async function registerCronSchedules(): Promise<void> {
   // wake was lost is caught; status-flow W4)
   await scheduleSafe(boss, HOLD_RESUME_QUEUE, HOLD_RESUME_CRON, {});
   logger.info("Registered cron: hold-resume (every 10 minutes)");
+
+  // Waits (every minute — a Wait whose date came fires, one whose lapse came
+  // lapses, and every 10 minutes a safety net evaluates every waiting Wait;
+  // Waits plan W2). Hold-resume's sweep above keeps running during the
+  // dual-run. Once at boot: the backfill gives every live hold its Wait
+  // (idempotent; counted before and after in its log line).
+  await scheduleSafe(boss, WAITS_QUEUE, WAITS_TICK_CRON, {});
+  logger.info("Registered cron: waits (every minute)");
+  await sendSafe(boss, WAITS_QUEUE, { backfill: true });
 
   // Status watcher (hourly — what is late, close to its date, stuck in its
   // step, or paused past its review date is raised once per episode, and its

@@ -3,7 +3,8 @@
  * (`services/agent-duties.ts`, `addAgentDuty`). An agent never adds a duty
  * itself: it files this proposal, and the person's approval writes the
  * pod-local duty — re-checked here (the draft is parsed again, and a slug
- * taken since the filing is refused, never overwritten).
+ * taken since the filing is refused, never overwritten). Since 0504 a duty
+ * IS a pod-wide personality: the approval writes that row.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -72,7 +73,7 @@ export function registerAgentDutyExecutors(): void {
       );
       return {
         success: true,
-        effect: { applied: "verified", rows: 1, subject: "agent_duties" },
+        effect: { applied: "verified", rows: 1, subject: "personalities" },
       };
     },
   });

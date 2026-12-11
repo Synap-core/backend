@@ -28,6 +28,10 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { PLAYBOOK_STATUSES } from "@synap-core/types/units";
+import {
+  DEFAULT_PLAYBOOK_WORK,
+  WORK_PROTOCOLS,
+} from "@synap-core/types/agents";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 
 /**
@@ -105,6 +109,16 @@ export const playbooks = pgTable(
      * own (`PlaybookStage.requires`).
      */
     requires: jsonb("requires").notNull().default([]),
+    /**
+     * The WORK TYPE a run of it is (0501, decision 6b4012f0): `code` (a git
+     * worktree, a branch) or `work-folder` (a folder of pod data, no git), the
+     * `WORK_PROTOCOLS` of `@synap-core/types/agents`. DECLARED here, never
+     * inferred from outputs or params: a hand-off is matched against it
+     * (`sessionWorkProtocol`), and a computer's worker launches the run with it.
+     */
+    work: text("work", { enum: WORK_PROTOCOLS })
+      .notNull()
+      .default(DEFAULT_PLAYBOOK_WORK),
     /**
      * Monotonic definition version (D3c). Bumped on a governed update that
      * changes a definition-affecting field (goalTemplate/stages/params/

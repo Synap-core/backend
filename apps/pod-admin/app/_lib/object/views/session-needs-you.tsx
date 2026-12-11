@@ -94,6 +94,7 @@ import { reviewRowView } from "../../../(admin)/review/_lib/review-row-view";
 import { usePodSensitivity } from "../../presence/use-sensitivity";
 import { objectViewsT } from "./copy";
 import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
+import { NotRunningReason } from "./session-run";
 import type { SessionMove, SessionMoveKey } from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
@@ -475,6 +476,8 @@ function OwedRow({
           />
         ) : act.kind === "terminal" ? (
           <ActLine text={objectViewsT()("act.terminal")} />
+        ) : act.kind === "start" ? (
+          <NotRunningReason agent={act.agent} />
         ) : act.kind === "room" ? (
           <RoomDoor channelId={channelId} />
         ) : act.kind === "move" ? (

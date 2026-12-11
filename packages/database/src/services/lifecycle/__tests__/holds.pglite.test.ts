@@ -52,6 +52,10 @@ beforeAll(async () => {
     schema.projects,
     schema.projectTracks,
     schema.focusSessions,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door
+    // with its `wait.created` row.
+    schema.events,
+    schema.waits,
   ]) {
     await h.pg.exec(ddlFor(t as unknown as PgTable));
   }

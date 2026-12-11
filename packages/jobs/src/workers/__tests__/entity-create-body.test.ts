@@ -272,27 +272,49 @@ describe("entity_create — optional long-form body", () => {
   });
 
   // An agent's body holding an unfiled question definition is refused by the
-  // body door (`ask-definition-guard.ts`). That refusal can never succeed on a
-  // retry, so the step turns it into a policy block, which `decideStepRetry`
-  // never retries; no entity is created (rules out "retried into the
+  // body door (`ask-definition-guard.ts`). The step re-says it in its OWN
+  // words (what the automation's author can do: remove the question from the
+  // step's body, ask the person from a session; no tool names), fails RED
+  // (never the calm policy block: no policy decided it) and ONCE
+  // (`decideStepRetry`); no entity is created (rules out "the body door's
+  // sentence passed through", "blocked_by_policy", "retried into the
   // dead-letter queue" and "the entity written bodyless").
-  it("(g) an unfiled question refusal fails the step ONCE (policy block, never retried), no entity", async () => {
-    const { UnfiledAskDefinitionError } = await import("@synap/database");
-    const { PolicyBlockedError } =
+  it("(g) an unfiled question refusal fails the step ONCE, as a failure in the step's own words, no entity", async () => {
+    const { UnfiledAskDefinitionError, unfiledAskDefinitionMessage } =
+      await import("@synap/database");
+    const { isPolicyBlocked } =
       await import("../../utils/automation-governance.js");
     const { decideStepRetry } = await import("../retry-safety.js");
     mocks.setBody.mockRejectedValue(
-      new UnfiledAskDefinitionError("refused: question definition")
+      new UnfiledAskDefinitionError("the body door's sentence")
     );
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      '{"ask":{"mode":"confirm","prompt":"Ship it?"}}',
+      "```",
+      "Ship it?",
+      ":::",
+    ].join("\n");
 
     const err = await runEntityCreate(
-      { profileSlug: "report", title: "AI Report", body: LONG_BODY },
+      {
+        profileSlug: "report",
+        title: "AI Report",
+        body: `${LONG_BODY}\n\n${definition}\n`,
+      },
       AGENT
     ).catch((e: unknown) => e);
 
-    expect(err).toBeInstanceOf(PolicyBlockedError);
-    expect((err as Error).message).toBe("refused: question definition");
-    expect(decideStepRetry(err, 1, 3)).toEqual({
+    expect(err).toBeInstanceOf(UnfiledAskDefinitionError);
+    expect(isPolicyBlocked(err)).toBe(false);
+    expect((err as Error).message).toBe(
+      unfiledAskDefinitionMessage("write", "step")
+    );
+    expect((err as Error).message).not.toMatch(
+      /the body door's sentence|synap_|your own session/
+    );
+    expect(decideStepRetry(err, 0, 3)).toEqual({
       retry: false,
       reason: "non-retryable",
     });

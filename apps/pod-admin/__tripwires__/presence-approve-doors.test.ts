@@ -332,6 +332,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         // What work a computer takes (decision a47cab7b, the Takes card).
         "action machines.setTakes",
         "action machines.setBelongsTo",
+        // An agent added to a computer from its page (lane U2, backend#1764's door).
+        "action machines.addAgent",
         // A tool installed or changed on a computer (founder, 6 Dec 2026).
         "action installations.request",
       ].sort()

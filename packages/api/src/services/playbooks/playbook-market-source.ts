@@ -56,6 +56,7 @@ import {
 } from "../../schemas/playbook-definition.js";
 import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js";
 import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
+import { DEFAULT_PLAYBOOK_WORK } from "@synap-core/types/agents";
 
 /** Definition fields the applier writes from the template — reconciled. */
 export const PLAYBOOK_MANAGED_FIELDS = [
@@ -89,6 +90,9 @@ export const PLAYBOOK_MANAGED_FIELDS = [
   // Who runs it (0416) is projected (an install carries the template's
   // runner) but POD-OWNED on every later pass: see `POD_OWNED_RUNNER` below.
   "runner",
+  // Its declared work type (0501): a template that declares or changes it
+  // must reach installed pods, or a code playbook stays a folder run there.
+  "work",
 ] as const satisfies ReadonlyArray<keyof PackagePlaybookDefinition>;
 
 /**
@@ -198,7 +202,25 @@ export function stampPlaybookMarketSource(
     installedAt: string;
   }
 ): Record<string, unknown> {
-  return stampMarketSource(metadata, buildMarketSource(projected, opts));
+  return stampMarketSource(
+    metadata,
+    buildMarketSource(withRowWork(projected, undefined), opts)
+  );
+}
+
+/**
+ * A baseline always records the row's `work` (0501): the template's
+ * declaration, else what the row holds (a create the template declared none
+ * for holds the column default). A later declaration then merges like any
+ * managed field, and an owner's edit of it is kept.
+ */
+function withRowWork(
+  baseline: Record<string, unknown>,
+  rowWork: unknown
+): Record<string, unknown> {
+  return "work" in baseline
+    ? baseline
+    : { ...baseline, work: rowWork ?? DEFAULT_PLAYBOOK_WORK };
 }
 
 /**
@@ -214,6 +236,8 @@ function isEmptyDefault(k: PlaybookManagedField, v: unknown): boolean {
     // inputStrategy's column default is `{ kind: "none" }`.
     return k === "inputStrategy" && deepEqual(v, { kind: "none" });
   }
+  // `work`'s column default (0501): a row that never declared one holds it.
+  if (k === "work") return v === DEFAULT_PLAYBOOK_WORK;
   return typeof v === "string" && v.length === 0;
 }
 
@@ -534,7 +558,7 @@ export function planPlaybookReconcile(args: {
       applied.push(POD_OWNED_RUNNER);
     }
     const stamp: MarketSource = buildMarketSource(
-      baselineWithRunners(desired, runners),
+      withRowWork(baselineWithRunners(desired, runners), live.work),
       { packageSlug, packageVersion, installedAt }
     );
     return {

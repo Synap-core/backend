@@ -1528,6 +1528,14 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
     /^\/renderers\/host-modules\/?$/,
     REFUSED("The renderer kit's code: only a full key's host fetches it."),
   ],
+  // The pod's renderer pack choices (`rest/renderers.ts`, decision d69849d3):
+  // pod configuration for a full key's host, as the kit above.
+  [
+    /^\/renderers\/choices\/?$/,
+    REFUSED(
+      "The pod's renderer pack choices: only a full key's host reads them."
+    ),
+  ],
   // A person's channels (`listPersonChannels`, services/channels/
   // person-channels.ts): the record through `entityReadVisibleWhere`, its
   // channels through `channelVisibilityWhere` (a channel follows its person,
