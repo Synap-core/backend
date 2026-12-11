@@ -108,6 +108,7 @@ import {
   type ImportDb,
   type ImportSessionRow,
 } from "./session.js";
+import { followCurationPhase } from "../import/run-stage.js";
 
 const logger = createLogger({ module: "imports/build" });
 
@@ -1078,7 +1079,7 @@ async function buildClaimedGroup(
   };
 
   // Mark the group built, under the session lock.
-  await database.transaction(async (tx) => {
+  const phase = await database.transaction(async (tx) => {
     const t = tx as unknown as ImportDb;
     const locked = await loadImportSession({
       database: t,
@@ -1117,6 +1118,14 @@ async function buildClaimedGroup(
       sessionId: session.id,
       curation: next,
     });
+    return next.phase;
+  });
+  // The run's stage follows the phase, once the write committed: a filed
+  // bundle waits for review (`importStageForPhase`).
+  await followCurationPhase({
+    sessionId: session.id,
+    userId: args.userId,
+    phase,
   });
   return built.result;
 }

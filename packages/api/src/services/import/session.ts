@@ -172,7 +172,7 @@ export async function resolvePlaybookOutputKind(
  *
  * Skips linked-existing entities (don't re-home pre-existing graph members).
  * `linkEntityToProject` remains idempotent as a belt-and-suspenders guard.
- * The single membership write for both import paths (apply + applyLarge).
+ * The single membership write for the import apply path.
  */
 export async function stampProjectMembership(
   ctx: OrchestratorContext,

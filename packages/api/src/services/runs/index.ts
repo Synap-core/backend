@@ -499,6 +499,15 @@ async function listAutomationRuns(
   }));
 }
 
+/**
+ * A playbook's runs as `playbook_runs` rows. NOT LISTED HERE, on purpose: a
+ * session a door minted FOLLOWING a playbook by id with no `playbook_runs`
+ * row, the import door's runs of the pod's Import playbook
+ * (`services/import/import-playbook.ts`, intake waves 3+6). Those runs are
+ * sessions (`focus_sessions.playbook_id`), which the process read counts
+ * (`services/playbooks/process-read.ts`), so the two numbers differ for that
+ * playbook: this ledger counts dispatched runs, not every session that follows it.
+ */
 async function listPlaybookRuns(
   userId: string,
   flowId: string | undefined,
