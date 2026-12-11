@@ -52,6 +52,7 @@ import { RUN_HOLDER_CLAIMED_SQL, setRunStatus } from "./run-status.js";
 import { playbookRuns } from "../../schema/playbook-runs.js";
 import { expirePendingStageGatesOfEndedSessions } from "../../utils/stage-gate-wait.js";
 import { fenceSessionRuns } from "../../utils/run-fence.js";
+import { markHandedAtSql } from "../../utils/session-started-by.js";
 import type { ProposalStatusWriter } from "../../utils/proposal-transition.js";
 import {
   HoldRefusedError,
@@ -431,9 +432,17 @@ export async function writeSessionPatch(
     }
   }
   if (before && rows.length > 0) {
-    const kept = new Set(
-      Array.isArray(rows[0]!.agentIds) ? rows[0]!.agentIds : []
-    );
+    const after = Array.isArray(rows[0]!.agentIds) ? rows[0]!.agentIds : [];
+    const kept = new Set(after);
+    // An agent this replace brings onto the roster is handed now (`handedAt`);
+    // one it already held keeps its time.
+    const added = after.filter((id) => !before.includes(id));
+    if (added.length > 0) {
+      await db
+        .update(focusSessions)
+        .set({ metadata: markHandedAtSql(added) })
+        .where(eq(focusSessions.id, input.sessionId));
+    }
     const dropped = before.filter((id) => !kept.has(id));
     if (dropped.length > 0) {
       await fenceSessionRuns(db, {

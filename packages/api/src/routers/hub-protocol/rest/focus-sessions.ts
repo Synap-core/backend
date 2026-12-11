@@ -52,14 +52,17 @@ import {
   getRequestClientKey,
   getRequestRunReport,
   parseProcessIdentity,
+  RUNNER_PROGRAM_HEADER,
   workUnitActorOf,
   writeSessionPatch,
 } from "@synap/database";
 import {
   claimRun,
+  computerOfAgent,
   readRequestRunFence,
   runSupersededText,
 } from "../../../services/focus-sessions/run-fence.js";
+import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
 import { parseRunnerClientKey } from "../../../services/focus-sessions/session-runners.js";
 import { sessionReadableWhere } from "../../../access/session-visibility.js";
 import {
@@ -1657,7 +1660,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "every other worker run of the session: their writes are then refused " +
       "`409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the " +
       "session is live: do not launch. 409 `RUN_SUPERSEDED` when this process " +
-      "was already replaced. A 404 from an older pod: launch without a claim.",
+      "was already replaced. 426 `cli_outdated` when the CLI is below the minimum. " +
+      "403 `SESSION_NOT_YOURS` when the session is not the key's person's. A 404 " +
+      "comes only from an older pod: launch without a claim.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: RunClaimBodySchema,
@@ -1665,11 +1670,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     responses: {
       200: {
         description: "Claimed",
-        schema: z.object({ epoch: z.number().int() }),
+        schema: z.object({
+          epoch: z.number().int(),
+          claimedAt: z.string(),
+        }),
       },
       400: { description: "Bad request", schema: ErrorSchema },
-      403: { description: "Forbidden", schema: ErrorSchema },
-      404: { description: "Not found", schema: ErrorSchema },
+      403: {
+        description:
+          "SESSION_NOT_YOURS (not the key's person's session), or not a key",
+        schema: ErrorSchema,
+      },
       409: {
         description:
           "RUN_HELD (another run is live: `heldBy {process, computer, since}`) or RUN_SUPERSEDED (`by`, `epoch`, `message`)",
@@ -1685,6 +1696,24 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           by: z.string().optional(),
           epoch: z.number().int().nullable().optional(),
           message: z.string().optional(),
+        }),
+      },
+      426: {
+        description:
+          "cli_outdated: the CLI is below the minimum this pod takes",
+        schema: z.object({
+          code: z.literal("cli_outdated"),
+          minimum: z.string(),
+          current: z.string(),
+          error: z.string(),
+          computer: z
+            .object({
+              id: z.string(),
+              name: z.string().nullable(),
+              autoUpdate: z.boolean(),
+              trustedFolders: z.array(z.string()),
+            })
+            .nullable(),
         }),
       },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -5089,12 +5118,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
    *
    * THE run claim (0510, plan d8d386c6 item 1, `run-fence.ts` `claimRun`):
    * the worker's key claims the session for the run it is about to launch,
-   * BEFORE launching it. 200 `{epoch}` (the same epoch again for the same
-   * process); 409 `{code: "RUN_HELD", heldBy: {process, computer, since}}`
-   * when another worker run of the session is live and not replaced (do not
-   * launch); 409 `{code: "RUN_SUPERSEDED", by, epoch, message}` when this
-   * process was already replaced; 404 when the session is not the key's
-   * person's. Every other worker run of the session is fenced by a claim.
+   * BEFORE launching it. 200 `{epoch, claimedAt}` (the same again for the
+   * same process; a resume is a new process, so a new claim); 409
+   * `{code: "RUN_HELD", heldBy: {process, computer, since}}` when another
+   * worker run of the session is live and not replaced (do not launch); 409
+   * `{code: "RUN_SUPERSEDED", by, epoch, message}` when this process was
+   * already replaced; 426 `{code: "cli_outdated", minimum, current,
+   * computer}` when its `X-Synap-Runner` is below the minimum CLI (the one
+   * check, `cli-minimum.ts`); 403 `{code: "SESSION_NOT_YOURS"}` when the
+   * session is not the key's person's (never 404: the CLI reads a 404 as an
+   * older pod and launches). Every other worker run is fenced by a claim.
    */
   app.post("/focus-sessions/:id/run-claim", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -5102,11 +5135,20 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     }
     const id = c.req.param("id");
     if (!isUuid(id)) {
-      return c.json({ error: `Focus session ${id} not found` }, 404);
+      return c.json({ error: `Focus session ${id} is not a session id.` }, 400);
     }
     const apiKeyId = getRequestApiKeyId();
     if (!apiKeyId) {
       return c.json({ error: "A run is claimed with a key." }, 403);
+    }
+    const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
+    // A CLI below the minimum starts no run (plan d8d386c6 §2, the one check).
+    const outdated = cliOutdatedRefusal(c.req.header(RUNNER_PROGRAM_HEADER));
+    if (outdated) {
+      return c.json(
+        { ...outdated, computer: await computerOfAgent(agentUserId) },
+        426
+      );
     }
     const body = RunClaimBodySchema.safeParse(
       await c.req.json().catch(() => null)
@@ -5130,7 +5172,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       const result = await claimRun({
         sessionId: id,
         ownerId: acting.userId,
-        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+        agentUserId,
         apiKeyId,
         processKey: proc.key,
         clientKey:
@@ -5141,7 +5183,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       });
       switch (result.status) {
         case "claimed":
-          return c.json({ epoch: result.epoch });
+          return c.json({ epoch: result.epoch, claimedAt: result.claimedAt });
         case "held":
           return c.json({ code: "RUN_HELD", heldBy: result.heldBy }, 409);
         case "superseded":
@@ -5154,8 +5196,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             },
             409
           );
-        case "not_found":
-          return c.json({ error: `Focus session ${id} not found` }, 404);
+        case "not_yours":
+          return c.json(
+            {
+              code: "SESSION_NOT_YOURS",
+              error: `Focus session ${id} is not this key's person's (or does not exist): no run is claimed on it.`,
+            },
+            403
+          );
       }
     } catch (err) {
       logger.error({ err, id }, "focus-sessions.run-claim failed");

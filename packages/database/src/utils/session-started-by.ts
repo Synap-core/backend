@@ -100,3 +100,45 @@ export function sessionHandedAgentsSql(): SQL<string[]> {
     WHERE ${sessionHandedToAgentSql(drizzleSql`handed.agent_id`)}
     ORDER BY handed.pos DESC)`;
 }
+
+/**
+ * `focus_sessions.metadata` key: per agent, when it was last ADDED to the
+ * session's roster (`{ [agentUserId]: ISO }`). Written only where an agent
+ * joins the roster: the one append door (`attachSessionAgent`) and a
+ * wholesale roster replace that brings a NEW agent (`writeSessionPatch`). A
+ * roster patch that keeps the agent (another agent removed, a reorder, a set
+ * that already held it) never moves it.
+ */
+export const SESSION_HANDED_AT_KEY = "handedAt";
+
+/**
+ * SQL jsonb: the session's metadata with each of `agentUserIds` marked handed
+ * now ({@link SESSION_HANDED_AT_KEY}), every other key kept. For an UPDATE's
+ * `metadata` on `focus_sessions`.
+ */
+export function markHandedAtSql(agentUserIds: readonly string[]): SQL {
+  const meta = focusSessionColumnSql(focusSessions.metadata);
+  if (agentUserIds.length === 0) return drizzleSql`${meta}`;
+  const marks = drizzleSql.join(
+    agentUserIds.map((id) => drizzleSql`${id}::text, to_jsonb(now())`),
+    drizzleSql`, `
+  );
+  return drizzleSql`(coalesce(${meta}, '{}'::jsonb) || jsonb_build_object(${SESSION_HANDED_AT_KEY}::text, coalesce(${meta} -> ${SESSION_HANDED_AT_KEY}::text, '{}'::jsonb) || jsonb_build_object(${marks})))`;
+}
+
+/**
+ * SQL timestamptz: when `agentUserId` was last put on the session in scope's
+ * roster. The latest of its mark ({@link SESSION_HANDED_AT_KEY}), its entry
+ * in the session's room (`attachSessionAgent` enrolls it there in the same
+ * transaction: the trace of a hand made before the mark existed; a room
+ * member row is kept when the agent leaves, so it never moves on a re-add)
+ * and the session's start (a session it was put on when it began).
+ */
+export function sessionHandedAtSql(agentUserId: string): SQL<Date | string> {
+  return drizzleSql<Date | string>`greatest(
+    (${focusSessionColumnSql(focusSessions.metadata)} -> ${SESSION_HANDED_AT_KEY}::text ->> ${agentUserId}::text)::timestamptz,
+    (SELECT max(cm.created_at) FROM channel_members cm
+      WHERE cm.channel_id = ${focusSessionColumnSql(focusSessions.channelId)}
+        AND cm.member_id = ${agentUserId}::text),
+    coalesce(${focusSessionColumnSql(focusSessions.startedAt)}, ${focusSessionColumnSql(focusSessions.createdAt)}))`;
+}

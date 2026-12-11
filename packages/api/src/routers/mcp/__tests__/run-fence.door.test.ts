@@ -156,7 +156,7 @@ describe("MCP tools/call door: the run fence", () => {
     });
     expect(reply.isError).toBe(true);
     expect(reply.content[0]!.text).toBe(
-      "This run was replaced (run 2 took over on devbox at 2026-12-11T14:02:00.000Z). Stop now: do not retry, do not post. Push any unpushed branch and end."
+      "This run was replaced (run 2 took over on devbox at 2026-12-11T14:02:00.000Z). Stop now: do not retry, do not post, do not push. End."
     );
     expect(execute).not.toHaveBeenCalled();
   });

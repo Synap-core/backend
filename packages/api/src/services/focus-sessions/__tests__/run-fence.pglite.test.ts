@@ -68,7 +68,13 @@ import {
   reportRunnerState,
   resetRunnerReportDebounce,
 } from "../session-runners.js";
-import { detachSessionAgent } from "../attach-session-agent.js";
+import {
+  attachSessionAgent,
+  detachSessionAgent,
+} from "../attach-session-agent.js";
+import { readHandedToYou } from "../../discover/start-here.js";
+import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { deriveSessionHolder } from "../session-holder.js";
 
 const OWNER = randomUUID();
@@ -208,8 +214,16 @@ describe("the claim (option B)", () => {
   it("the first run of a session gets epoch 1; the same process again gets the same epoch", async () => {
     const s = await session();
     const p = proc();
-    expect(await claim(s, p)).toEqual({ status: "claimed", epoch: 1 });
-    expect(await claim(s, p)).toEqual({ status: "claimed", epoch: 1 });
+    const first = await claim(s, p);
+    expect(first).toMatchObject({ status: "claimed", epoch: 1 });
+    // claimedAt: the pod's time of the claim, the same on a repeat.
+    const at = (first as { claimedAt: string }).claimedAt;
+    expect(Math.abs(Date.parse(at) - Date.now())).toBeLessThan(60_000);
+    expect(await claim(s, p)).toEqual({
+      status: "claimed",
+      epoch: 1,
+      claimedAt: at,
+    });
     expect(await fenceOf(s, p)).toEqual({ fenced_by: null, run_epoch: 1 });
   });
 
@@ -232,7 +246,7 @@ describe("the claim (option B)", () => {
     const old = proc("laptop");
     await row({ session: s, proc: old, epoch: 1, seenSecondsAgo: 600 });
     const p = proc("devbox");
-    expect(await claim(s, p)).toEqual({ status: "claimed", epoch: 2 });
+    expect(await claim(s, p)).toMatchObject({ status: "claimed", epoch: 2 });
     expect(await fenceOf(s, old)).toEqual({ fenced_by: p, run_epoch: 1 });
 
     // The replaced run: its writes are refused (409 RUN_SUPERSEDED, by, epoch).
@@ -249,7 +263,7 @@ describe("the claim (option B)", () => {
       context: { by: p, epoch: 2 },
     });
     expect((refused as Error).message).toMatch(
-      /replaced \(run 2 took over on devbox .*do not retry.*Push any unpushed branch/
+      /replaced \(run 2 took over on devbox .*do not retry, do not post, do not push\. End\.$/
     );
     // The run that took over, and a call naming no run (the bridge), pass.
     await expect(
@@ -283,14 +297,14 @@ describe("the claim (option B)", () => {
     });
   });
 
-  it("another person's session: not found, nothing written", async () => {
+  it("another person's session: not yours, nothing written", async () => {
     const s = await session();
     await q(`update focus_sessions set user_id = $2 where id = $1`, [
       s,
       randomUUID(),
     ]);
     const p = proc();
-    expect(await claim(s, p)).toEqual({ status: "not_found" });
+    expect(await claim(s, p)).toEqual({ status: "not_yours" });
     expect(await fenceOf(s, p)).toBeUndefined();
   });
 });
@@ -527,5 +541,143 @@ describe("the holder names the run it took over from", () => {
         from: { machineUserId: MACHINE, processHost: "laptop" },
       },
     });
+  });
+});
+
+describe("the claim door (Hub)", () => {
+  function door(o: { runner?: string; agent?: string } = {}) {
+    const a = new OpenAPIHono();
+    a.use("*", async (c, next) => {
+      c.set("userId" as never, OWNER as never);
+      c.set("scopes" as never, ["hub-protocol.write"] as never);
+      c.set("agentUserId" as never, (o.agent ?? AGENT) as never);
+      await next();
+    });
+    registerFocusSessionsRoutes(a as never);
+    return (session: string, processKey: string) =>
+      runWithCallingKey(KEY, async () => {
+        const res = await a.request(`/focus-sessions/${session}/run-claim`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(o.runner ? { "x-synap-runner": o.runner } : {}),
+          },
+          body: JSON.stringify({ process: processKey }),
+        });
+        return {
+          status: res.status,
+          body: (await res.json()) as Record<string, unknown>,
+        };
+      });
+  }
+
+  it("200 {epoch, claimedAt}", async () => {
+    const s = await session();
+    const r = await door({ runner: "synap-worker/9.0.0" })(s, proc());
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ epoch: 1, claimedAt: expect.any(String) });
+  });
+
+  it("a session that is not the key's person's is 403 SESSION_NOT_YOURS, never 404 (a 404 tells the CLI to launch)", async () => {
+    const s = await session();
+    await q(`update focus_sessions set user_id = $2 where id = $1`, [
+      s,
+      randomUUID(),
+    ]);
+    const r = await door()(s, proc());
+    expect(r.status).toBe(403);
+    expect(r.body).toMatchObject({ code: "SESSION_NOT_YOURS" });
+    const gone = await door()(randomUUID(), proc());
+    expect(gone.status).toBe(403);
+  });
+
+  it("a CLI below the minimum is 426 cli_outdated with its computer, and claims nothing", async () => {
+    const s = await session();
+    const p = proc();
+    const r = await door({ runner: "synap-worker/1.0.0" })(s, p);
+    expect(r.status).toBe(426);
+    expect(r.body).toMatchObject({
+      code: "cli_outdated",
+      current: "1.0.0",
+      minimum: expect.any(String),
+      computer: { id: MACHINE, name: "devbox" },
+    });
+    expect(await fenceOf(s, p)).toBeUndefined();
+  });
+});
+
+describe("handedAt: when THIS agent was last put on the roster", () => {
+  // Agents of their own: the read is capped, and earlier tests hand AGENT
+  // many sessions.
+  const HA = randomUUID();
+  const HB = randomUUID();
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, host_user_id) values
+        ($1, 'ha@x.test', 'Handed A', 'agent', 'claude-code', $3),
+        ($2, 'hb@x.test', 'Handed B', 'agent', 'codex', $3)`,
+      [HA, HB, MACHINE]
+    );
+  });
+  const handedAt = async (s: string, agent: string = HA) => {
+    const r = await readHandedToYou(OWNER, agent);
+    if (!("items" in r))
+      throw new Error(`handedToYou unread: ${JSON.stringify(r)}`);
+    return r.items.find((i) => i.id === s)?.handedAt;
+  };
+  const START = "2026-11-01T10:00:00.000Z";
+  const OLD = "2026-12-01T10:00:00.000Z";
+  const pinMark = (s: string, agent: string = HA) =>
+    q(
+      `update focus_sessions set metadata = jsonb_set(metadata, '{handedAt}', jsonb_build_object($2::text, $3::text)) where id = $1`,
+      [s, agent, OLD]
+    );
+
+  it("moves when the agent is added; never on a roster patch that keeps it; again on a re-add", async () => {
+    const HA_3 = HB;
+    const s = await session([HA_3]);
+    await q(
+      `update focus_sessions set started_at = $2::timestamptz, created_at = $2::timestamptz where id = $1`,
+      [s, START]
+    );
+    // Added now: handed now, not at the session's start.
+    await attachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
+    expect(Date.now() - Date.parse((await handedAt(s))!)).toBeLessThan(60_000);
+
+    // Pin the mark in the past so a move would show.
+    await pinMark(s);
+    expect(await handedAt(s)).toBe(OLD);
+    // Another agent taken off, the agent attached again, a wholesale set
+    // that already holds it: none moves it.
+    await detachSessionAgent({ sessionId: s, agentId: HA_3, userId: OWNER });
+    await attachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
+    await writeSessionPatch(db(), {
+      sessionId: s,
+      set: { agentIds: [HA_3, HA] },
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect(await handedAt(s)).toBe(OLD);
+
+    // Taken off and handed again: it moves.
+    await detachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
+    await attachSessionAgent({ sessionId: s, agentId: HA, userId: OWNER });
+    expect(Date.now() - Date.parse((await handedAt(s))!)).toBeLessThan(60_000);
+  });
+
+  it("a wholesale roster set that BRINGS the agent hands it now; a session it was on from the start reads its start", async () => {
+    const s = await session([HB]);
+    await q(
+      `update focus_sessions set started_at = $2::timestamptz where id = $1`,
+      [s, OLD]
+    );
+    // On the roster since the start, never added since: its start.
+    expect(await handedAt(s, HB)).toBe(OLD);
+    await writeSessionPatch(db(), {
+      sessionId: s,
+      set: { agentIds: [HB, HA] },
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect(Date.now() - Date.parse((await handedAt(s))!)).toBeLessThan(60_000);
+    expect(await handedAt(s, HB)).toBe(OLD);
   });
 });
