@@ -112,6 +112,7 @@ describe("tool profiles", () => {
       "spaces",
       "tracks",
       "build",
+      "capabilities",
     ]);
     expect(groupsForLoadSkillRef("writes.md")).toEqual(["data"]);
     expect(groupsForLoadSkillRef("catalog")).toEqual([]);

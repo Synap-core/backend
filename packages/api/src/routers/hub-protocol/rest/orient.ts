@@ -15,6 +15,10 @@
  *   ?include=x,y   — what each of those answers carries beyond its status
  *                    (`STATUS_OF_INCLUDES`: moves, history, links, rollup,
  *                    signals); an unknown part is refused
+ *   ?briefing=false — the map only (workspaces, projects, profiles, a pinned
+ *                    space's brief): no startHere, start, who, teamRoster or
+ *                    pendingReview, the costly reads; the answer carries
+ *                    `briefing: false` (`discoverMap`)
  */
 
 import { z } from "@hono/zod-openapi";
@@ -30,6 +34,7 @@ import {
 } from "./_shared.js";
 import {
   discover,
+  discoverMap,
   WorkspaceNotAccessibleError,
   type DiscoverScope,
 } from "../../../services/discover/discover.js";
@@ -66,7 +71,9 @@ export function registerOrientRoutes(app: HubHono): void {
       "Canonical session-bootstrap orientation. Returns the user's workspaces " +
       "(operational domains), projects (cross-cutting initiatives), a profile " +
       "sample, and identity. Pass ?detail=full for descriptions + full " +
-      "onboarding + per-workspace profiles.",
+      "onboarding + per-workspace profiles. Pass ?briefing=false for the map " +
+      "only (no startHere, start, who, teamRoster or pendingReview; the " +
+      "answer carries briefing: false), for a caller that reads only the map.",
     responses: {
       200: {
         description: "Lens map",
@@ -199,6 +206,9 @@ export function registerOrientRoutes(app: HubHono): void {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const projectId = c.req.query("projectId") || undefined;
     const explain = c.req.query("explain") === "true";
+    // Only the exact word turns the briefing off: anything else keeps today's
+    // answer, so a typo never silently drops what an agent reads first.
+    const briefing = c.req.query("briefing") !== "false";
     const statusOfParam = c.req.query("statusOf");
     const statusOf = statusOfInput.safeParse(
       statusOfParam
@@ -245,7 +255,7 @@ export function registerOrientRoutes(app: HubHono): void {
 
     try {
       const caller = await getCaller(c);
-      const result = await discover({
+      const result = await (briefing ? discover : discoverMap)({
         caller,
         userId,
         agentUserId: (c.get("agentUserId") as string | undefined) ?? null,

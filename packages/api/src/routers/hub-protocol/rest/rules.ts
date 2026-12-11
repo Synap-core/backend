@@ -68,6 +68,7 @@ import { AccessContext } from "../../../access/context.js";
 import { checkHubRateLimit } from "../../../utils/hub-protocol-rate-limit.js";
 import { ruleSentenceSchema } from "../../../services/rules/sentence-schema.js";
 import { RULE_CATEGORY, readRuleView } from "../../../services/rules/index.js";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import { visibleSkillsWhere } from "../../../services/skills/visibility.js";
 import { listPendingRuleProposals } from "../../../services/proposals/pending-rules.js";
 
@@ -129,6 +130,8 @@ const CreateRuleBodySchema = z.object({
    * cannot read.
    */
   sentence: ruleSentenceSchema.optional(),
+  /** `guidance` (default) or `must`: how hard the rule is meant. Words only. */
+  strength: z.enum(RULE_STRENGTHS).optional(),
   /** Acting AGENT identity when the key carries one (verified, never trusted raw). */
   agentUserId: z.string().uuid().optional(),
   /** Honored only for service keys — see `resolveActingContext`. */
@@ -205,6 +208,13 @@ const WireRuleSchema = z.object({
    * its body, and it has no automation. Absent on a proposed row.
    */
   form: z.enum(["loop", "prose"]).optional(),
+  /**
+   * `"guidance"` (the default: the agent reads it and weighs it) or `"must"`
+   * (a hard line for the agent). Words only: the pod enforces neither; an
+   * exception (`governanceRules.create`) is what holds an act. Absent on a
+   * proposed row.
+   */
+  strength: z.enum(RULE_STRENGTHS).optional(),
 });
 
 // ── Register ───────────────────────────────────────────────────────────────
@@ -464,6 +474,7 @@ export function registerRulesRoutes(app: HubHono): void {
         ...(body.factSkillId ? { factSkillId: body.factSkillId } : {}),
         automationIds: body.automationIds,
         ...(body.sentence ? { sentence: body.sentence } : {}),
+        ...(body.strength ? { strength: body.strength } : {}),
         auditSource: "hub.rules.create",
       });
 
@@ -545,6 +556,7 @@ export function registerRulesRoutes(app: HubHono): void {
                 createdAt: row.createdAt,
                 rule,
                 form: view.form,
+                strength: view.strength,
                 // Same literal, same lie, third door — see the note in
                 // `skills.listRules`. A draft rule compiles nothing and has no
                 // automation, so reporting it as active tells the CLI and every

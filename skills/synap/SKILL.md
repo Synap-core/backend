@@ -430,7 +430,7 @@ Then **wait**. After that write lands (`proposed` is success), the _next_ turn m
 
 `synap_capture` accepts `projects[]` / `sessions[]` / `documents[]` / `links[]` / `entities[]` / `relations[]` — and `workspaces[]` / `kinds[]` / `lifecycles[]` / `playbooks[]` / `skills[]` / `automations[]` / `rules[]` — in a **single call** that files **ONE proposal**. Steps reference each other by `ref`; ids exist only after approval (the receipt lists each step with `id: null`; once applied, `synap_list_proposals` shows `materializedIds` ref → id), and the person's approval creates every step (an automation in it is turned on). A plan carrying a session or project applies **all-or-none**, compensated if any step fails. To change a plan still waiting for review, revise it; never file a second proposal that points at pending items.
 
-On an entry key these inputs are listed once their group is loaded: the plan lanes (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`, `edits[]`, `updates[]`) under `tools:tracks`, the domain and rule-loop lanes (`workspaces[]`, `kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `cells[]`, `renderers[]`, `skills[]`, `automations[]`, `rules[]`) under `tools:build`. Loading this skill loads both. They are taken either way.
+On an entry key these inputs are listed once their group is loaded: the plan lanes (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`, `edits[]`, `updates[]`) under `tools:tracks`, the domain and rule-loop lanes (`workspaces[]`, `kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `cells[]`, `renderers[]`, `skills[]`, `automations[]`, `rules[]`) under `tools:build`. Loading this skill loads both, and `tools:capabilities` (`synap_create_automation`). They are taken either way.
 
 This is the difference between a reviewer seeing one graph and deciding once, and seeing fourteen cards with no visible relationship. **Prefer the plan whenever the structure is connected.** The display of the new objects (a view, a card, the project's home) belongs in the same plan when it references them. It is not a 7-step sequence — it is one decision about one shape.
 
@@ -444,7 +444,9 @@ Refs, not ids. To change a pending plan, **revise it** (full updated operations,
 
 **Budget is per proposal, not per object.** An agent has a cap on how many proposals may sit pending at once. Fourteen objects as fourteen proposals can exhaust it and get the next write refused; the same fourteen as one plan costs one slot. If a write is ever refused for the cap, that refusal carries a link to raise it — follow the link, do not retry the write. Retrying is worse than waiting: a refused write that you re-send through another door is how the same playbook ends up in the pod twice.
 
-Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads.
+Each step takes the WHOLE body of its own door, passed through unchanged: a `playbooks[]` step the playbook definition (`stages`, `expectedOutputs`, `activators`, `criteria`, `params`, `guidance`, `tools`, `runner`, `metadata`; the subject as `subjectProfile: {profileSlug}` or `subjectProfileRef`), an `automations[]` step the `synap_create_automation` body (`metadata.dataContract`, `state`). A step with only a name files a shell the person must finish.
+
+Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads. One shape carries its sources from the start, the **collector**: a `playbooks[]` step with no `subjectProfile`, a `schedule` activator (the only activator a playbook on no kind may declare; with none, a person starts it), the `expectedOutputs` each run owes, and what it reads named in its `tools` (`system/synap/processes`, "A collector").
 
 Do **not** invent CLI (`synap create project --evidenceEntityIds`, `synap marketplace install`, `synap declare workspace source`). Use the MCP/Hub tools this door actually exposes.
 
@@ -3389,6 +3391,19 @@ An agent call lands as a proposal (`status: "proposed"` is success). The
 playbook lives on this pod only; to make it an official template, a developer
 writes it into the catalog (`synap-app/packages/workspace-templates`); landing it
 on app-bases main publishes it.
+
+## A collector: a playbook on no kind
+
+Not every playbook follows a lifecycle. A collector gathers on a clock and owes
+what it found: no subject (no `subjectProfileSlug`; in a plan step no
+`subjectProfile`), so no stage `subjectStatus`; a `schedule` activator
+(`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone": "Europe/Paris" }`:
+the only activator a playbook on no subject may declare; without one a
+person starts it); the
+`expectedOutputs` each run owes (`kind` + `label`), and its sources: what it
+reads, named in `tools` (a capability or a run tool such as `web_search`) and
+in its `goalTemplate`. In a `synap_capture` plan it is a `playbooks[]` step
+with the same body and no `subjectProfile`.
 
 ## Who runs it, the tools it needs, a step that is a playbook
 

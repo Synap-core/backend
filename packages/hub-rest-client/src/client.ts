@@ -1094,6 +1094,7 @@ export class HubRestClient {
     if (options?.scope?.length) params.set("scope", options.scope.join(","));
     if (options?.workspaceId) params.set("workspaceId", options.workspaceId);
     if (options?.projectId) params.set("projectId", options.projectId);
+    if (options?.briefing === false) params.set("briefing", "false");
     const qs = params.toString() ? `?${params}` : "";
     return this.request<HubOrientResult>("GET", `/api/hub/orient${qs}`);
   }
