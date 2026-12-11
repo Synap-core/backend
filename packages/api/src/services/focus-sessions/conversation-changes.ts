@@ -56,9 +56,9 @@ import {
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
 import {
-  DEV_FACT_KINDS,
+  OUTCOME_FACT_KINDS,
   listSessionChanges,
-  readSessionDevFacts,
+  readSessionOutcomeFacts,
   type SessionChangeEvent,
   type SessionChangeKind,
 } from "./session-changes.js";
@@ -235,9 +235,9 @@ export async function listConversationChanges(p: {
   // (millisecond ISO) for every session, so the merged page keeps the same
   // exclusive-cursor contract — every unreturned event is newer than the
   // merged page's last `at`, because each session's page is its oldest. The
-  // dev facts are the exception: ONE read for the whole set
-  // (`readSessionDevFacts`; per session it was the feed's costliest read,
-  // the same day of facts walked once per session).
+  // facts about declared outcomes are the exception: ONE read for the whole
+  // set (`readSessionOutcomeFacts`; per session it was the feed's costliest
+  // read, the same day of facts walked once per session).
   const limit = Math.max(
     1,
     Math.min(
@@ -246,9 +246,11 @@ export async function listConversationChanges(p: {
     )
   );
   const perSession = new Set(
-    [...kinds].filter((k) => !(DEV_FACT_KINDS as readonly string[]).includes(k))
+    [...kinds].filter(
+      (k) => !(OUTCOME_FACT_KINDS as readonly string[]).includes(k)
+    )
   );
-  const [pages, devFacts] = await Promise.all([
+  const [pages, outcomeFacts] = await Promise.all([
     perSession.size === 0
       ? []
       : Promise.all(
@@ -268,7 +270,7 @@ export async function listConversationChanges(p: {
             }).then((page) => ({ s, page }))
           )
         ),
-    readSessionDevFacts({
+    readSessionOutcomeFacts({
       sessions: set,
       userId: p.userId,
       kinds,
@@ -292,8 +294,8 @@ export async function listConversationChanges(p: {
   }
   const titleOf = new Map(sessions.map((s) => [s.id, s.title]));
   const viewer = { agentUserId: p.viewerAgentUserId ?? null };
-  sourceHasMore ||= devFacts.hasMore;
-  for (const f of devFacts.events) {
+  sourceHasMore ||= outcomeFacts.hasMore;
+  for (const f of outcomeFacts.events) {
     merged.push({
       ...f.event,
       // THE wake rule, as `listSessionChanges` stamps it on its own events.

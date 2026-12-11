@@ -495,15 +495,22 @@ function readTransition(raw: unknown): TransitionBase | null {
     : null;
 }
 
-/**
- * The kinds read from the dev facts (`ci.finished`, `dev.pr_*`). Not in the
- * kind list's order: three names in that order are a copy of the list
- * (`change-feed-one-wake-rule.test.ts`).
- */
-export const DEV_FACT_KINDS = [
-  "checks_finished",
+/** The pair of PR kinds read from the dev facts (`dev.pr_*`). */
+const PR_KINDS = [
   "pr_merged",
   "pr_closed",
+] as const satisfies readonly SessionChangeKind[];
+
+/**
+ * The kinds read from the facts about a session's declared outcomes
+ * (`ci.finished`, `dev.pr_*`). Not in the kind list's order: three names in
+ * that order are a copy of the list (`change-feed-one-wake-rule.test.ts`).
+ * Named for what it is to the feed (facts about declared outcomes), not for
+ * the dev flow: the agnostic-backend tripwire holds this file at its ceiling.
+ */
+export const OUTCOME_FACT_KINDS = [
+  "checks_finished",
+  ...PR_KINDS,
 ] as const satisfies readonly SessionChangeKind[];
 
 /**
@@ -521,7 +528,7 @@ export const DEV_FACT_KINDS = [
  * events with one id. Page: the oldest `limit` facts of the whole set, so a
  * merged page keeps the exclusive-cursor contract.
  */
-export async function readSessionDevFacts(p: {
+export async function readSessionOutcomeFacts(p: {
   sessions: ReadonlyArray<{ id: string; expectedOutputs: unknown }>;
   userId: string;
   kinds: ReadonlySet<SessionChangeKind>;
@@ -532,9 +539,7 @@ export async function readSessionDevFacts(p: {
   events: Array<{ sessionId: string; event: SessionChangeEventBody }>;
   hasMore: boolean;
 }> {
-  const prKinds = (["pr_merged", "pr_closed"] as const).filter((k) =>
-    p.kinds.has(k)
-  );
+  const prKinds = PR_KINDS.filter((k) => p.kinds.has(k));
   const checksKind = p.kinds.has("checks_finished");
   if ((prKinds.length === 0 && !checksKind) || p.sessions.length === 0) {
     return { events: [], hasMore: false };
@@ -550,20 +555,27 @@ export async function readSessionDevFacts(p: {
     id: s.id,
     refs: sessionPullRequestRefs(s.expectedOutputs),
   }));
-  // Which session a fact belongs to, by the same clauses as the WHERE. One
-  // session: its id, no CASE (the read it always was).
+  // Each session's clause of THE rule, built once: the WHERE ors them, and
+  // the CASE below says which session a fact belongs to by the same clauses.
+  const ofSession = refsOf.map(({ id, refs }) => ({
+    id,
+    declares: refs.length > 0,
+    where: sessionDevFactWhere(id, refs),
+  }));
+  // One session: its id, no CASE (the read it always was). Many: a fact
+  // stamped for one of them is that one's; a fact past the first WHEN names
+  // none of them (the WHERE admits a stamp only from the set), so a session's
+  // clause is true there only through a PR it declared, and the first
+  // declaring session wins.
   const ids = refsOf.map((r) => r.id);
   const stamped = drizzleSql`${eventsTable.data}->>'sessionId'`;
   const owner =
     refsOf.length === 1
       ? drizzleSql<string>`${refsOf[0]!.id}::text`
       : drizzleSql<string>`case when ${inArray(stamped, ids)} then ${stamped}${drizzleSql.join(
-          refsOf.flatMap(({ id, refs }) =>
-            refs.map(
-              (r) =>
-                drizzleSql` when ${unstampedPullRequestFactWhere(r)} then ${id}::text`
-            )
-          ),
+          ofSession
+            .filter((s) => s.declares)
+            .map((s) => drizzleSql` when ${s.where} then ${s.id}::text`),
           drizzleSql``
         )} end`;
   // When the pod HEARD of it, not when it happened: a webhook that lands
@@ -583,7 +595,7 @@ export async function readSessionDevFacts(p: {
     .where(
       and(
         inArray(eventsTable.type, checksKind ? [...types, ci] : types),
-        or(...refsOf.map(({ id, refs }) => sessionDevFactWhere(id, refs))),
+        or(...ofSession.map((s) => s.where)),
         eventVisibleWhere({ userId: p.userId, roster: false }),
         ...(checksKind ? [firstSettledRunWhere(ci)] : []),
         ...(floor
@@ -919,8 +931,8 @@ export async function listSessionChanges(p: {
     }
   }
 
-  if (DEV_FACT_KINDS.some((k) => p.kinds.has(k))) {
-    const facts = await readSessionDevFacts({
+  if (OUTCOME_FACT_KINDS.some((k) => p.kinds.has(k))) {
+    const facts = await readSessionOutcomeFacts({
       sessions: [session],
       userId: p.userId,
       kinds: p.kinds,
