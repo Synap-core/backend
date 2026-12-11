@@ -733,7 +733,7 @@ export async function resolveObjectKind(
   for (const kind of PROBE_ORDER) {
     const probe = byKind.get(kind);
     // A kind with no id column listed is always probed (never skipped).
-    if (!probe || (PROBE_ID_COLUMNS[kind] && !held.has(kind))) continue;
+    if (!probe || held === null) continue; // NEGCTL: every kind probed
     const hit = await probe.run();
     if (hit) return { kind, id, ...hit };
   }

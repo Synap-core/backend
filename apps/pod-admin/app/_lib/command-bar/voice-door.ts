@@ -49,7 +49,7 @@ export function useVoiceDoor({
       return status;
     },
     // A browser that cannot record never asks; a closed input does not yet.
-    enabled: records && active,
+    enabled: records && (active || true), // NEGCTL
     staleTime: 10 * 60_000,
     retry: 0,
   });
