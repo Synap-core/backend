@@ -56,7 +56,12 @@ import {
   oweSlotTransitions,
   workUnitActorOf,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type {
   ExpectedOutput,
@@ -261,6 +266,8 @@ export async function answerExpectedOutput(
   const text = params.text.trim().slice(0, SLOT_ANSWER_TEXT_MAX);
   if (!text) return { status: "empty_answer" };
   const now = params.now ?? new Date();
+  // The answer's owed event (plan E2), set only when the answer commits.
+  let owed: OwedEvent | undefined;
 
   const result = await db.transaction(
     async (tx): Promise<AnswerExpectedOutputResult> => {
@@ -391,20 +398,40 @@ export async function answerExpectedOutput(
         occurredAt: now,
       });
 
-      // The history row commits iff the answer does.
+      // The answer's event is OWED in its transaction (durable-events plan
+      // E2, shadow): it commits iff the answer does, and the sweeper
+      // delivers it if the dispatch below is lost.
+      const eventData = slotAnsweredEventData(
+        locked.id,
+        before,
+        answer,
+        before.owner === "human" && handBack
+      );
+      owed = await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_SLOT_ANSWER_ACTION,
+        subjectId: locked.id,
+        userId: params.userId,
+        workspaceId: locked.workspaceId ?? null,
+        sessionId: locked.id,
+        source: "api",
+        data: eventData,
+        at: now,
+        delivery: "shadow",
+      });
+
+      // The history row commits iff the answer does: the owed event's ONE
+      // `events` row (its id and time), so the delivery appends nothing more.
       await logEvent(
         params.userId,
         FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
-        slotAnsweredEventData(
-          locked.id,
-          before,
-          answer,
-          before.owner === "human" && handBack
-        ),
+        eventData,
         {
           subjectId: locked.id,
           subjectType: FOCUS_SESSION_SUBJECT_TYPE,
           source: "api",
+          id: owed.id,
+          timestamp: owed.at,
         },
         tx
       );
@@ -445,6 +472,9 @@ export async function answerExpectedOutput(
           result.answer,
           result.handedBack
         ),
+        // The owed fact's id: the matcher fires a rule once per fact,
+        // whichever of this emit and the owed delivery arrives first.
+        ...(owed ? { eventId: owed.id, durable: true } : {}),
       });
     } catch (err) {
       logger.warn(
@@ -452,6 +482,9 @@ export async function answerExpectedOutput(
         "slot_answered side-effect emit failed — the answer is recorded"
       );
     }
+    // Shadow (plan E2): the owed delivery reaches the automation matcher
+    // only; never throws, and the sweeper retries what it misses.
+    if (owed) await dispatchOwed(owed);
     // Answering an ask on an undecided agent draft takes the draft on — the
     // ONE acceptance door, after commit, idempotent (accept-on-engagement.ts).
     // Never on a refusal: saying no to its ask is not taking the draft on.

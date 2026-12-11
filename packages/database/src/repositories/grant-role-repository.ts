@@ -1,15 +1,19 @@
 /**
  * GrantRoleRepository — the ONE write door for `grant_roles`.
  *
- * A role is a person's reusable, named permission list. Every write validates
- * its permissions with the shared grammar, so a stored role can always be
- * applied. Roles are archived, never hard-deleted: a key minted from a role
- * keeps its lineage (`grants.role_id`).
+ * A role is the pod's reusable, named permission list (pod-wide since 0505).
+ * Every write validates its permissions with the shared grammar, so a stored
+ * role can always be applied. Roles are archived, never hard-deleted: a key
+ * minted from a role keeps its lineage (`grants.role_id`).
+ *
+ * WHO may write is the caller's check (`grantRoles.*`: a pod admin, never an
+ * agent); this door only says WHICH rows a person can see and change: every
+ * `pod` role, plus their own `person` role (the pre-0505 shape).
  *
  * A role is a template, never a live binding — see `schema/grant-roles.ts`.
  */
 
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, or, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
 import { db } from "../client-pg.js";
@@ -50,6 +54,17 @@ function columns(input: GrantRoleInput) {
   };
 }
 
+/** The roles `userId` can see and use: every pod role, plus their own person role. */
+function visibleTo(userId: string): SQL {
+  return and(
+    isNull(grantRoles.archivedAt),
+    or(
+      eq(grantRoles.scope, "pod"),
+      and(eq(grantRoles.scope, "person"), eq(grantRoles.userId, userId))
+    )
+  )!;
+}
+
 export class GrantRoleRepository {
   private readonly db: PostgresJsDatabase<any>;
 
@@ -57,74 +72,70 @@ export class GrantRoleRepository {
     this.db = dbInstance;
   }
 
-  /** A person's active roles, by name. */
-  async listForUser(userId: string): Promise<GrantRoleRecord[]> {
+  /** The active roles a person sees: the pod's, plus any of their own, by name. */
+  async listVisible(userId: string): Promise<GrantRoleRecord[]> {
     return this.db
       .select()
       .from(grantRoles)
-      .where(and(eq(grantRoles.userId, userId), isNull(grantRoles.archivedAt)))
+      .where(visibleTo(userId))
       .orderBy(asc(grantRoles.name));
   }
 
-  /** One of the person's active roles, or null (another person's = null). */
-  async findOwned(userId: string, id: string): Promise<GrantRoleRecord | null> {
+  /**
+   * An active role the person may apply (a pod role, or their own person
+   * role), or null — another person's private role reads as null.
+   */
+  async findUsable(
+    userId: string,
+    id: string
+  ): Promise<GrantRoleRecord | null> {
     const [row] = await this.db
       .select()
       .from(grantRoles)
-      .where(
-        and(
-          eq(grantRoles.id, id),
-          eq(grantRoles.userId, userId),
-          isNull(grantRoles.archivedAt)
-        )
-      )
+      .where(and(eq(grantRoles.id, id), visibleTo(userId)))
       .limit(1);
     return row ?? null;
   }
 
+  /**
+   * A new POD role, made by `createdBy`. A second active pod role of the same
+   * name raises a unique violation (`grant_roles_pod_name_uniq`).
+   */
   async create(
-    userId: string,
+    createdBy: string,
     input: GrantRoleInput
   ): Promise<GrantRoleRecord> {
     const [row] = await this.db
       .insert(grantRoles)
-      .values({ userId, ...columns(input) })
+      .values({ scope: "pod", userId: null, createdBy, ...columns(input) })
       .returning();
     return row;
   }
 
-  /** Replace an owned role's content; null when it is not the person's. */
+  /**
+   * Replace a role's content: a pod role, or `actorId`'s own person role;
+   * null otherwise. Only the role changes: a key minted from it keeps the
+   * copy it was minted with.
+   */
   async update(
-    userId: string,
+    actorId: string,
     id: string,
     input: GrantRoleInput
   ): Promise<GrantRoleRecord | null> {
     const [row] = await this.db
       .update(grantRoles)
       .set({ ...columns(input), updatedAt: new Date() })
-      .where(
-        and(
-          eq(grantRoles.id, id),
-          eq(grantRoles.userId, userId),
-          isNull(grantRoles.archivedAt)
-        )
-      )
+      .where(and(eq(grantRoles.id, id), visibleTo(actorId)))
       .returning();
     return row ?? null;
   }
 
-  /** Archive an owned role; false when it is not the person's. */
-  async archive(userId: string, id: string): Promise<boolean> {
+  /** Archive a pod role, or `actorId`'s own person role; false otherwise. */
+  async archive(actorId: string, id: string): Promise<boolean> {
     const rows = await this.db
       .update(grantRoles)
       .set({ archivedAt: new Date(), updatedAt: new Date() })
-      .where(
-        and(
-          eq(grantRoles.id, id),
-          eq(grantRoles.userId, userId),
-          isNull(grantRoles.archivedAt)
-        )
-      )
+      .where(and(eq(grantRoles.id, id), visibleTo(actorId)))
       .returning({ id: grantRoles.id });
     return rows.length > 0;
   }

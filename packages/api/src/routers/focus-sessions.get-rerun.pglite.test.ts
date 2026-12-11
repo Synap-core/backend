@@ -55,6 +55,8 @@ import {
   channelMembers,
   podMembers,
   projectMembers,
+  playbooks,
+  playbookRuns,
 } from "@synap/database";
 import { focusSessionsRouter } from "./focus-sessions.js";
 
@@ -123,6 +125,10 @@ describe("focusSessions.get projects the rerun door's own availability", () => {
       channelMembers,
       podMembers,
       projectMembers,
+      // The session's work type: what its playbook, or the version its run
+      // was launched with, declares (`work-fit.ts`).
+      playbooks,
+      playbookRuns,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }

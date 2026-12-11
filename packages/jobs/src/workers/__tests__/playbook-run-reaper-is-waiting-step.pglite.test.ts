@@ -38,7 +38,9 @@ import {
   automationRuns,
   lifecycleTransitionOutbox,
   sessionStageRuns,
-  apiKeys,
+  sessionRunners,
+  links,
+  tools,
 } from "@synap/database/schema";
 import { handlePlaybookRunReaper } from "../playbook-run-reaper.js";
 import { registerSessionCloser } from "../../utils/session-close.js";
@@ -105,7 +107,9 @@ beforeAll(async () => {
     automationRuns,
     lifecycleTransitionOutbox,
     sessionStageRuns,
-    apiKeys,
+    sessionRunners,
+    links,
+    tools,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerSessionCloser(async ({ sessionId }) => {

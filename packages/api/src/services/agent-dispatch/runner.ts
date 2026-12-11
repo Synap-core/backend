@@ -186,8 +186,8 @@ export async function resolveRunner(p: {
   /** Synap AI may run it (the playbook's executor is not `external-agent`). */
   synapAiAllowed: boolean;
   /**
-   * The session's work protocol, when the work is a known session
-   * (`sessionWorkProtocol`): a candidate whose template does not accept it or
+   * The session's work protocol, when the work is a known session (what its
+   * playbook declares, `sessionWorkProtocol`): a candidate whose template does not accept it or
    * whose computer does not take it is passed over as `refused` (decision
    * a47cab7b, `work-fit.ts`). Absent: not matched (no session yet).
    */

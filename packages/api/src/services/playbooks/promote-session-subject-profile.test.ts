@@ -49,6 +49,13 @@ vi.mock("@synap/events", () => ({
   emitSideEffects: vi.fn(async () => undefined),
 }));
 
+// The session's declared work type is read through the join (work-fit.ts),
+// which this fake db does not model.
+vi.mock("../agent-dispatch/work-fit.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readSessionWork: vi.fn(async () => "work-folder"),
+}));
+
 import { playbooks, playbookVersions } from "@synap/database";
 import { promoteSessionToPlaybook } from "./playbook-lifecycle.js";
 

@@ -84,7 +84,6 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/services/capabilities/marketplace-install.ts": 1,
   "api/src/services/discover/discover.ts": 1,
   "api/src/services/external-user-mapping.ts": 1,
-  "api/src/services/import/structuring.ts": 1,
   "api/src/services/messaging/room-people.ts": 1,
   "api/src/services/package-dependency-resolver.ts": 1,
   "api/src/services/sharing/share-service.ts": 3,

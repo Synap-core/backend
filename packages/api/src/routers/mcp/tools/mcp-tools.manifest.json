@@ -4661,6 +4661,11 @@
               "type": "string"
             }
           },
+          "work": {
+            "type": "string",
+            "enum": ["code", "work-folder"],
+            "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+          },
           "tools": {
             "type": "array",
             "items": {
@@ -5079,6 +5084,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "work": {
+            "type": "string",
+            "enum": ["code", "work-folder"],
+            "description": "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
           },
           "tools": {
             "type": "array",

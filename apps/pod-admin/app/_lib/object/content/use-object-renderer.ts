@@ -255,9 +255,14 @@ export function couldDrawHere(
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
   // The command bar: a frame cell made for it (a binding names one), or the
-  // bundle's own.
+  // bundle's own default, found by name like the document cell: the pod
+  // stores a cell's contentKind in the five CONTENT_KINDS, so the bundle's
+  // bar is installed as "widget" and never reads "command-bar" here.
   if (subject.kind === "host-slot")
-    return frames.some((c) => c.contentKind === subject.slot);
+    return (
+      frames.some((c) => c.contentKind === subject.slot) ||
+      bundleFallback(status, subject) !== null
+    );
   // An engine object's page or a scope's Home: a binding may name any cell
   // (its pages are wired by lane H of wave eb60e1fd).
   if (subject.kind !== "view") return true;

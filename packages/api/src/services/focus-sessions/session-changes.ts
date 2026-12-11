@@ -495,6 +495,173 @@ function readTransition(raw: unknown): TransitionBase | null {
     : null;
 }
 
+/** The pair of PR kinds read from the dev facts (`dev.pr_*`). */
+const PR_KINDS = [
+  "pr_merged",
+  "pr_closed",
+] as const satisfies readonly SessionChangeKind[];
+
+/**
+ * The kinds read from the facts about a session's declared outcomes
+ * (`ci.finished`, `dev.pr_*`). Not in the kind list's order: three names in
+ * that order are a copy of the list (`change-feed-one-wake-rule.test.ts`).
+ * Named for what it is to the feed (facts about declared outcomes), not for
+ * the dev flow: the agnostic-backend tripwire holds this file at its ceiling.
+ */
+export const OUTCOME_FACT_KINDS = [
+  "checks_finished",
+  ...PR_KINDS,
+] as const satisfies readonly SessionChangeKind[];
+
+/**
+ * The dev-fact events (`pr_merged`, `pr_closed`, `checks_finished`) of one or
+ * MANY sessions, in ONE read: what `listSessionChanges` reports for its
+ * session, and what the conversation feed reports for its whole set. Each
+ * read walks a day of every dev fact on the pod (the `timestamp` bound below,
+ * ~1,300 rows, 5-15 ms on the founder's pod), whatever the number of
+ * sessions, so a set is read once, never once per session (it was 1.6M reads
+ * and 9% of database time over 3.5 days, 10 Dec 2026).
+ *
+ * A fact belongs to the session it names (`data.sessionId`), else to the
+ * first session that declared its PR (`sessionDevFactWhere`, clause by
+ * clause, as the timeline attributes it): one fact is one event, never two
+ * events with one id. Page: the oldest `limit` facts of the whole set, so a
+ * merged page keeps the exclusive-cursor contract.
+ */
+export async function readSessionOutcomeFacts(p: {
+  sessions: ReadonlyArray<{ id: string; expectedOutputs: unknown }>;
+  userId: string;
+  kinds: ReadonlySet<SessionChangeKind>;
+  /** Exclusive millisecond ISO floor; null = no floor. */
+  floor: string | null;
+  limit: number;
+}): Promise<{
+  events: Array<{ sessionId: string; event: SessionChangeEventBody }>;
+  hasMore: boolean;
+}> {
+  const prKinds = PR_KINDS.filter((k) => p.kinds.has(k));
+  const checksKind = p.kinds.has("checks_finished");
+  if ((prKinds.length === 0 && !checksKind) || p.sessions.length === 0) {
+    return { events: [], hasMore: false };
+  }
+  const { floor, limit } = p;
+  const types = prKinds.map((k) =>
+    k === "pr_merged"
+      ? DEV_LOOP_EVENT_TYPES.prMerged
+      : DEV_LOOP_EVENT_TYPES.prClosed
+  );
+  const ci = DEV_LOOP_EVENT_TYPES.ciFinished;
+  const refsOf = p.sessions.map((s) => ({
+    id: s.id,
+    refs: sessionPullRequestRefs(s.expectedOutputs),
+  }));
+  // Each session's clause of THE rule, built once: the WHERE ors them, and
+  // the CASE below says which session a fact belongs to by the same clauses.
+  const ofSession = refsOf.map(({ id, refs }) => ({
+    id,
+    declares: refs.length > 0,
+    where: sessionDevFactWhere(id, refs),
+  }));
+  // One session: its id, no CASE (the read it always was). Many: a fact
+  // stamped for one of them is that one's; a fact past the first WHEN names
+  // none of them (the WHERE admits a stamp only from the set), so a session's
+  // clause is true there only through a PR it declared, and the first
+  // declaring session wins.
+  const ids = refsOf.map((r) => r.id);
+  const stamped = drizzleSql`${eventsTable.data}->>'sessionId'`;
+  const owner =
+    refsOf.length === 1
+      ? drizzleSql<string>`${refsOf[0]!.id}::text`
+      : drizzleSql<string>`case when ${inArray(stamped, ids)} then ${stamped}${drizzleSql.join(
+          ofSession
+            .filter((s) => s.declares)
+            .map((s) => drizzleSql` when ${s.where} then ${s.id}::text`),
+          drizzleSql``
+        )} end`;
+  // When the pod HEARD of it, not when it happened: a webhook that lands
+  // after the caller's cursor moved past `merged_at` is still news.
+  const heardAt = msIso(
+    drizzleSql`coalesce((${eventsTable.data}->>'ingestedAt')::timestamptz, ${eventsTable.timestamp})`
+  );
+  const rows = await db
+    .select({
+      id: eventsTable.id,
+      type: eventsTable.type,
+      data: eventsTable.data,
+      at: heardAt,
+      sessionId: owner,
+    })
+    .from(eventsTable)
+    .where(
+      and(
+        inArray(eventsTable.type, checksKind ? [...types, ci] : types),
+        or(...ofSession.map((s) => s.where)),
+        eventVisibleWhere({ userId: p.userId, roster: false }),
+        ...(checksKind ? [firstSettledRunWhere(ci)] : []),
+        ...(floor
+          ? [
+              // The raw column first: it walks the timestamp index (and the
+              // hypertable's chunks). Stated limit: a fact that HAPPENED more
+              // than a day before the pod heard of it is not reported.
+              drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 day'`,
+              drizzleSql`${heardAt} > ${floor}`,
+            ]
+          : [])
+      )
+    )
+    .orderBy(asc(heardAt), asc(eventsTable.id))
+    .limit(limit + 1);
+  const events: Array<{ sessionId: string; event: SessionChangeEventBody }> =
+    [];
+  for (const r of rows.slice(0, limit)) {
+    const d = (r.data ?? {}) as Record<string, unknown>;
+    if (r.type === ci) {
+      const checks = checksOf(d);
+      if (checks) {
+        events.push({
+          sessionId: r.sessionId,
+          event: {
+            kind: "checks_finished",
+            id: `event:${r.id}`,
+            at: r.at,
+            checks,
+          },
+        });
+      }
+      continue;
+    }
+    const repo = typeof d.repo === "string" ? d.repo : null;
+    const number = typeof d.number === "number" ? d.number : null;
+    const url = typeof d.url === "string" ? d.url : null;
+    if (!repo || number === null || !url) continue;
+    const title =
+      typeof d.title === "string" && d.title.trim() ? d.title : null;
+    events.push({
+      sessionId: r.sessionId,
+      event: {
+        kind:
+          r.type === DEV_LOOP_EVENT_TYPES.prMerged ? "pr_merged" : "pr_closed",
+        id: `event:${r.id}`,
+        at: r.at,
+        untrusted: true,
+        fenced: title
+          ? fenceUntrustedData(title, "github pull request title")
+          : null,
+        pr: {
+          repo,
+          number,
+          url,
+          title,
+          intoDefault:
+            typeof d.intoDefault === "boolean" ? d.intoDefault : null,
+          base: typeof d.base === "string" ? d.base : null,
+        },
+      },
+    });
+  }
+  return { events, hasMore: rows.length > limit };
+}
+
 export async function listSessionChanges(p: {
   sessionId: string;
   /** The owner floor (the operator for an agent key). */
@@ -764,93 +931,16 @@ export async function listSessionChanges(p: {
     }
   }
 
-  const prKinds = (["pr_merged", "pr_closed"] as const).filter((k) =>
-    p.kinds.has(k)
-  );
-  const checksKind = p.kinds.has("checks_finished");
-  if (prKinds.length > 0 || checksKind) {
-    const types = prKinds.map((k) =>
-      k === "pr_merged"
-        ? DEV_LOOP_EVENT_TYPES.prMerged
-        : DEV_LOOP_EVENT_TYPES.prClosed
-    );
-    const ci = DEV_LOOP_EVENT_TYPES.ciFinished;
-    // When the pod HEARD of it, not when it happened: a webhook that lands
-    // after the caller's cursor moved past `merged_at` is still news.
-    const heardAt = msIso(
-      drizzleSql`coalesce((${eventsTable.data}->>'ingestedAt')::timestamptz, ${eventsTable.timestamp})`
-    );
-    const rows = await db
-      .select({
-        id: eventsTable.id,
-        type: eventsTable.type,
-        data: eventsTable.data,
-        at: heardAt,
-      })
-      .from(eventsTable)
-      .where(
-        and(
-          inArray(eventsTable.type, checksKind ? [...types, ci] : types),
-          sessionDevFactWhere(
-            session.id,
-            sessionPullRequestRefs(session.expectedOutputs)
-          ),
-          eventVisibleWhere({ userId: p.userId, roster: false }),
-          ...(checksKind ? [firstSettledRunWhere(ci)] : []),
-          ...(floor
-            ? [
-                // The raw column first: it walks the timestamp index (and the
-                // hypertable's chunks). Stated limit: a fact that HAPPENED more
-                // than a day before the pod heard of it is not reported.
-                drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 day'`,
-                drizzleSql`${heardAt} > ${floor}`,
-              ]
-            : [])
-        )
-      )
-      .orderBy(asc(heardAt), asc(eventsTable.id))
-      .limit(limit + 1);
-    sourceHasMore ||= rows.length > limit;
-    for (const r of rows.slice(0, limit)) {
-      const d = (r.data ?? {}) as Record<string, unknown>;
-      if (r.type === ci) {
-        const checks = checksOf(d);
-        if (checks) {
-          cursored.push({
-            kind: "checks_finished",
-            id: `event:${r.id}`,
-            at: r.at,
-            checks,
-          });
-        }
-        continue;
-      }
-      const repo = typeof d.repo === "string" ? d.repo : null;
-      const number = typeof d.number === "number" ? d.number : null;
-      const url = typeof d.url === "string" ? d.url : null;
-      if (!repo || number === null || !url) continue;
-      const title =
-        typeof d.title === "string" && d.title.trim() ? d.title : null;
-      cursored.push({
-        kind:
-          r.type === DEV_LOOP_EVENT_TYPES.prMerged ? "pr_merged" : "pr_closed",
-        id: `event:${r.id}`,
-        at: r.at,
-        untrusted: true,
-        fenced: title
-          ? fenceUntrustedData(title, "github pull request title")
-          : null,
-        pr: {
-          repo,
-          number,
-          url,
-          title,
-          intoDefault:
-            typeof d.intoDefault === "boolean" ? d.intoDefault : null,
-          base: typeof d.base === "string" ? d.base : null,
-        },
-      });
-    }
+  if (OUTCOME_FACT_KINDS.some((k) => p.kinds.has(k))) {
+    const facts = await readSessionOutcomeFacts({
+      sessions: [session],
+      userId: p.userId,
+      kinds: p.kinds,
+      floor,
+      limit,
+    });
+    sourceHasMore ||= facts.hasMore;
+    for (const f of facts.events) cursored.push(f.event);
   }
 
   const moveKinds = p.kinds.has("status_moved") || p.kinds.has("hold_set");

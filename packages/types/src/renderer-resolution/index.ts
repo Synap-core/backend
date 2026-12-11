@@ -80,7 +80,37 @@
  *     bar. Otherwise the host's fallback: pod admin's is the bundle's
  *     `defaults.<slot>` cell when installed, else its own built-in bar. A
  *     FAILED read gives the host's fallback, marked `readFailed`.
+ *   - THE HOST'S FALLBACK, for a host that draws through renderer PACKS
+ *     (pod admin; decision d69849d3): `resolvePackFallback`, re-exported
+ *     here, walks the pod's pack for the subject's content type
+ *     (`subjectContentType`, re-exported too), then the default pack, then
+ *     the only installed pack (a pod with one pack and no choice), then
+ *     nothing. Its answer IS the host's `localFallback`; the cases carrying
+ *     `packs` pin that walk. Written beside the choices it reads
+ *     (renderables/renderer-packs.ts); a host imports it from HERE, the one
+ *     door. This module imports only those two pure renderables modules,
+ *     pinned by the leaf test (`renderables/renderables.test.ts`).
  */
+
+import type {
+  RendererPackChoices,
+  RendererPackDefaultsView,
+} from "../renderables/renderer-packs.js";
+
+// The host's fallback through packs: ONE door for every host (rules
+// `renderer-work`), written beside the choices it reads.
+export {
+  resolvePackFallback,
+  type PackFallback,
+  type PackFallbackVia,
+  type RendererPackChoices,
+  type RendererPackDefaultsView,
+  type ResolvePackFallbackInput,
+} from "../renderables/renderer-packs.js";
+export {
+  subjectContentType,
+  type RendererContentType,
+} from "../renderables/content-types.js";
 
 /** A stored renderer reference (a `RendererTarget` of synap-app headless): a cell, or another kind the host dispatches. */
 export type RendererCellRef = {
@@ -795,6 +825,20 @@ export interface RendererResolutionCaseInput {
   installed: readonly InstalledRenderer[];
   selfKeys?: readonly string[];
   localFallback: RendererCellRef | "builtin" | null;
+  /**
+   * For a host that draws through renderer packs: the packs and choices its
+   * `localFallback` is walked from (`resolvePackFallback` over `installed`).
+   * A case that carries it states `localFallback` as the walk's answer, so a
+   * host with built-ins (which ignores this field) gets the same expected
+   * answer, and this module's test pins the walk.
+   */
+  packs?: RendererPacksCaseInput;
+}
+
+/** The packs and choices a pack-drawn host's case is walked from. */
+export interface RendererPacksCaseInput {
+  packs: readonly RendererPackDefaultsView[];
+  choices?: RendererPackChoices | null;
 }
 
 export interface RendererResolutionCase {
@@ -1004,6 +1048,48 @@ const pageAnswer = (input: {
       : {}),
   },
 });
+
+// ── Renderer packs (decision d69849d3): two packs on one pod ──
+const SYNAP_PACK = "synap-renderers";
+const ACME_PACK = "acme-pack";
+const synapPack: RendererPackDefaultsView = {
+  slug: SYNAP_PACK,
+  defaults: {
+    document: "document",
+    views: { table: "collection", kanban: "board" },
+  },
+};
+const acmePack: RendererPackDefaultsView = {
+  slug: ACME_PACK,
+  // Declares a kanban cell it does not ship: never drawn.
+  defaults: { views: { table: "grid", kanban: "missing" } },
+};
+const synapCollection: InstalledRenderer = {
+  key: "cell:synap-renderers:collection",
+  runtime: "frame",
+  contentKind: "collection",
+  viewTypes: ["table", "list"],
+};
+const synapBoard: InstalledRenderer = {
+  key: "cell:synap-renderers:board",
+  runtime: "frame",
+  contentKind: "collection",
+  viewTypes: ["kanban"],
+};
+const synapDocument: InstalledRenderer = {
+  key: "cell:synap-renderers:document",
+  runtime: "frame",
+  contentKind: "document",
+  viewTypes: [],
+};
+const acmeGrid: InstalledRenderer = {
+  key: "cell:acme-pack:grid",
+  runtime: "frame",
+  contentKind: "collection",
+  viewTypes: ["table"],
+};
+const packCells = [synapCollection, synapBoard, synapDocument, acmeGrid];
+const bothPacks = [synapPack, acmePack];
 
 /**
  * Every branch of the precedence, as data. A host proves it DELEGATES by
@@ -1894,5 +1980,137 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       localFallback: null,
     },
     expected: { kind: "builtin", readFailed: true },
+  },
+  // ── the host's fallback through renderer packs (decision d69849d3) ──
+  // Each `localFallback` below IS `resolvePackFallback` over `packs` and
+  // `installed` (pinned by this module's test), so a host with built-ins
+  // gets the same answer.
+  {
+    name: "pack: the pack chosen for the content type draws it",
+    input: {
+      subject: view(undefined, "table"),
+      installed: packCells,
+      localFallback: cellRef(acmeGrid.key),
+      packs: {
+        packs: bothPacks,
+        choices: { default: SYNAP_PACK, types: { "views.table": ACME_PACK } },
+      },
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(acmeGrid.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "pack: a type with no choice of its own is drawn by the default pack",
+    input: {
+      subject: view(undefined, "table"),
+      installed: packCells,
+      localFallback: cellRef(acmeGrid.key),
+      packs: { packs: bothPacks, choices: { default: ACME_PACK, types: {} } },
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(acmeGrid.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "pack: a chosen pack that was removed falls to the default pack",
+    input: {
+      subject: view(undefined, "table"),
+      installed: packCells,
+      localFallback: cellRef(synapCollection.key),
+      packs: {
+        packs: bothPacks,
+        choices: { default: SYNAP_PACK, types: { "views.table": "gone-pack" } },
+      },
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(synapCollection.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "pack: a chosen pack that lacks the cell falls to the default pack",
+    input: {
+      subject: view(undefined, "kanban"),
+      installed: packCells,
+      localFallback: cellRef(synapBoard.key),
+      packs: {
+        packs: bothPacks,
+        choices: { default: SYNAP_PACK, types: { "views.kanban": ACME_PACK } },
+      },
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(synapBoard.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "pack: the default pack that does not draw the type gives the basic look",
+    input: {
+      subject: documentSubject(),
+      installed: packCells,
+      localFallback: null,
+      packs: { packs: bothPacks, choices: { default: ACME_PACK, types: {} } },
+    },
+    expected: { kind: "none", readFailed: false },
+  },
+  {
+    name: "pack: no choice and one pack: that pack draws, as before packs",
+    input: {
+      subject: documentSubject(),
+      installed: [synapCollection, synapDocument],
+      localFallback: cellRef(synapDocument.key),
+      packs: { packs: [synapPack], choices: null },
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(synapDocument.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "pack: two packs and no default chosen: an unchosen type gets the basic look",
+    input: {
+      subject: view(undefined, "kanban"),
+      installed: packCells,
+      localFallback: null,
+      packs: {
+        packs: bothPacks,
+        choices: { default: null, types: { "views.table": ACME_PACK } },
+      },
+    },
+    expected: { kind: "none", readFailed: false },
+  },
+  {
+    name: "pack: the view's own bound cell beats the pod's packs",
+    input: {
+      subject: view(
+        { rendererRef: { kind: "cell", cellKey: synapCollection.key } },
+        "table"
+      ),
+      installed: packCells,
+      localFallback: cellRef(acmeGrid.key),
+      packs: {
+        packs: bothPacks,
+        choices: { default: SYNAP_PACK, types: { "views.table": ACME_PACK } },
+      },
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(synapCollection.key),
+      via: "view-binding",
+      readFailed: false,
+    },
   },
 ];

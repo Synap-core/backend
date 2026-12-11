@@ -184,6 +184,7 @@ import {
   findRedeemableGrant,
   resolveVaultSecret,
   VaultGrantError,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import {
@@ -430,6 +431,7 @@ const slotOf = async (sessionId: string) =>
 describe("provide asks — the server doors", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,

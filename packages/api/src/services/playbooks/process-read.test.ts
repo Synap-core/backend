@@ -206,6 +206,9 @@ vi.mock("@synap/database", async (importOriginal) => {
           }
           return h.openRows;
         }),
+      // The space's facts (`readReactionSpaceFacts`): this space declares
+      // nothing, homes nothing.
+      execute: async () => [],
     },
   };
 });
@@ -489,28 +492,30 @@ describe("listProcesses — the automations outside any process", () => {
     h.outsideFail = false;
   });
 
-  it("returns the automations in no process next to the cards", async () => {
-    h.outside = [
-      {
-        id: "a-loose",
-        name: "Weekly digest",
-        triggerType: "cron",
-        status: "active",
-        workspaceId: null,
-      },
-    ];
+  it("returns the automations in no process next to the cards: in a space, the ones it USES (reactionUsedIn)", async () => {
+    const loose = {
+      id: "a-loose",
+      name: "Weekly digest",
+      triggerType: "cron",
+      status: "active",
+      workspaceId: null,
+    };
+    const own = {
+      id: "a-own",
+      name: "Space digest",
+      triggerType: "cron",
+      status: "active",
+      workspaceId: WS,
+    };
+    h.outside = [loose, own];
     const index = await listProcesses(READER, { workspaceId: WS });
     expect(index.processes.map((p) => p.id)).toEqual(["pb-1"]);
-    expect(index.automationsOutsideProcess).toEqual([
-      {
-        id: "a-loose",
-        name: "Weekly digest",
-        triggerType: "cron",
-        status: "active",
-        workspaceId: null,
-      },
-    ]);
+    // The pod-level cron watches no kind of the space: the pod view's.
+    expect(index.automationsOutsideProcess).toEqual([own]);
     expect(index.unavailable).toEqual([]);
+    // Every space: unchanged, the pod-level one is listed.
+    const all = await listProcesses(READER);
+    expect(all.automationsOutsideProcess).toEqual([loose, own]);
   });
 
   it("none outside is an empty list, a read that read nothing", async () => {

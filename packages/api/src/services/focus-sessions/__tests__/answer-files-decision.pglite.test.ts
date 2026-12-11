@@ -119,6 +119,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   entities,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { answerExpectedOutput } from "../answer-slot.js";
@@ -189,7 +190,12 @@ const pick = (sessionId: string, value: string, label: string) =>
 
 describe("answer → decision (W2)", () => {
   beforeAll(async () => {
-    for (const t of [lifecycleTransitionOutbox, focusSessions, entities]) {
+    for (const t of [
+      eventOutbox,
+      lifecycleTransitionOutbox,
+      focusSessions,
+      entities,
+    ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
   }, 120_000);

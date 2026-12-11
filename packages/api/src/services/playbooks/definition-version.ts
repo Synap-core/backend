@@ -30,6 +30,9 @@ export const DEFINITION_VERSION_FIELDS = [
   // executor-only change changes what a run IS, so runs before and after must
   // carry different versions (founder, doc a7811b28 §3).
   "executor",
+  // Its declared work type (0501, decision 6b4012f0): code or a folder of pod
+  // data changes how a run is launched and who may be handed it.
+  "work",
 ] as const;
 
 export function definitionVersionChanged(

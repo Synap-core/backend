@@ -2692,7 +2692,8 @@
               "type": "object",
               "properties": {
                 "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
-                "content": { "type": "string", "maxLength": 200000 }
+                "content": { "type": "string", "maxLength": 200000 },
+                "workspaceId": { "type": "string", "format": "uuid" }
               },
               "required": ["path", "content"]
             },
@@ -13453,7 +13454,8 @@
                           "minLength": 1,
                           "maxLength": 1024
                         },
-                        "content": { "type": "string", "maxLength": 200000 }
+                        "content": { "type": "string", "maxLength": 200000 },
+                        "workspaceId": { "type": "string", "format": "uuid" }
                       },
                       "required": ["path", "content"]
                     },
@@ -22057,6 +22059,10 @@
                               },
                               "maxItems": 16
                             },
+                            "work": {
+                              "type": "string",
+                              "enum": ["code", "work-folder"]
+                            },
                             "subjectFacet": {
                               "type": "object",
                               "additionalProperties": {}
@@ -27546,6 +27552,10 @@
                                 "maxLength": 200
                               },
                               "maxItems": 16
+                            },
+                            "work": {
+                              "type": "string",
+                              "enum": ["code", "work-folder"]
                             },
                             "ref": { "type": "string", "minLength": 1 },
                             "grants": {
@@ -34953,6 +34963,7 @@
                     },
                     "maxItems": 16
                   },
+                  "work": { "type": "string", "enum": ["code", "work-folder"] },
                   "tools": {
                     "type": "array",
                     "items": {
@@ -36728,6 +36739,50 @@
           },
           "404": {
             "description": "No renderer bundle installed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/renderers/choices": {
+      "get": {
+        "tags": ["Renderers"],
+        "summary": "Read which renderer pack draws what",
+        "description": "The pod's renderer pack choices: the default pack (`default`) and a pack per content type (`types`, keyed `document`, `entity-card`, `entity-detail`, `views.<type>`, or an engine page).",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The pod's pack choices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "default": { "type": ["string", "null"] },
+                    "types": {
+                      "type": "object",
+                      "additionalProperties": { "type": "string" }
+                    }
+                  },
+                  "required": ["default", "types"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

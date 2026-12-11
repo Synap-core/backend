@@ -13,6 +13,7 @@ import { trpc } from "../../../lib/trpc";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { consoleFrame } from "../../_lib/object/views/object-frame";
 import { ComputerObject } from "../../(admin)/devices/_lib/computer-object";
+import { computersRefetchMs } from "../../(admin)/devices/_lib/computer-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "../../(admin)/components/copy";
 
@@ -29,6 +30,8 @@ export default function MyComputerPage() {
   const list = trpc.machines.list.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,
+    // Read again only while an agent added here waits on its computer.
+    refetchInterval: (q) => computersRefetchMs(q.state.data),
   });
   useReauthOnUnauthorized(list.error);
 

@@ -19,6 +19,18 @@ import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { uuidFromTextSql } from "./uuid-from-text.js";
 
+/**
+ * A `focus_sessions` column, ALWAYS qualified by its table. Drizzle prints a
+ * bare column unqualified (`"metadata"`) when it is a top-level chunk of a
+ * single-table select's field, and inside a subquery that name resolves to
+ * the INNER table first (live pod, 9 Dec 2026: `cm.channel_id =
+ * "channel_id"` matched every room). Every session column these rules embed
+ * in a subquery goes through here.
+ */
+export function focusSessionColumnSql(column: { name: string }): SQL {
+  return drizzleSql`${focusSessions}.${drizzleSql.identifier(column.name)}`;
+}
+
 /** `focus_sessions.metadata` key: the agent user that started the session. */
 export const SESSION_STARTED_BY_AGENT_KEY = "startedByAgentId";
 
@@ -38,7 +50,7 @@ export function startedByAgentPatch(
  * its primary key (`uuidFromTextSql`): it runs per row, before a scan's limit.
  */
 export function sessionStartedByAgentSql(agentUserId: string | SQL): SQL {
-  const meta = focusSessions.metadata;
+  const meta = focusSessionColumnSql(focusSessions.metadata);
   const agentClientKey =
     typeof agentUserId === "string"
       ? drizzleSql`${`agent:${agentUserId}`}`
@@ -73,7 +85,7 @@ export function sessionStartedByAgentSql(agentUserId: string | SQL): SQL {
  * were handed it all along.
  */
 export function sessionHandedToAgentSql(agentUserId: string | SQL): SQL {
-  return drizzleSql`(${agentUserId} = ANY(${focusSessions.agentIds}) AND NOT ${sessionStartedByAgentSql(agentUserId)})`;
+  return drizzleSql`(${agentUserId} = ANY(${focusSessionColumnSql(focusSessions.agentIds)}) AND NOT ${sessionStartedByAgentSql(agentUserId)})`;
 }
 
 /**
@@ -84,7 +96,7 @@ export function sessionHandedToAgentSql(agentUserId: string | SQL): SQL {
 export function sessionHandedAgentsSql(): SQL<string[]> {
   return drizzleSql<string[]>`ARRAY(
     SELECT handed.agent_id
-    FROM unnest(${focusSessions.agentIds}) WITH ORDINALITY AS handed(agent_id, pos)
+    FROM unnest(${focusSessionColumnSql(focusSessions.agentIds)}) WITH ORDINALITY AS handed(agent_id, pos)
     WHERE ${sessionHandedToAgentSql(drizzleSql`handed.agent_id`)}
     ORDER BY handed.pos DESC)`;
 }
