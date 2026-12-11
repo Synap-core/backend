@@ -7,11 +7,13 @@
  * wherever another Know-how page names them; a section is a capped card with
  * "Show all N" (`rules/ui-composition` §4).
  *
- * Marks name the exception only: Off and Draft are the row's one state mark,
- * a review date sits in its second line; "On" and "Guidance" are never drawn.
+ * Marks name the exception only: Off, Draft and "Its skill is off" are the
+ * row's one state mark (a pill); Must is a strength, an outlined word in its
+ * second line beside the review date; "On" and "Guidance" are never drawn.
  */
 
 import { Button } from "@heroui/react";
+import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
@@ -28,7 +30,7 @@ import {
   type KnowhowSpaceLike,
   type PersonalityLike,
 } from "./knowhow-model";
-import { ruleMarkOf, type RuleRow } from "../rules/_lib/rules-model";
+import { isMust, ruleMarkOf, type RuleRow } from "../rules/_lib/rules-model";
 
 /** Each object draws its registry mark, as its page header does (`kindIcon`). */
 export const SkillIcon = kindIcon("instruction_skill");
@@ -86,42 +88,69 @@ export function SkillLine({
   );
 }
 
+/**
+ * A rule's strength when it is Must: a word in a quiet outlined chip, never a
+ * status pill. A state (Off, Draft, its skill is off) is a pill with a dot;
+ * a strength is not a state, so the two never look alike.
+ */
+export function MustChip() {
+  const t = useT(KNOWHOW_CATALOGS);
+  return (
+    <span className="inline-flex shrink-0 items-center rounded px-1.5 text-[11px] font-semibold uppercase leading-[18px] tracking-wide text-foreground/80 ring-1 ring-inset ring-foreground/25">
+      {t("mark.must")}
+    </span>
+  );
+}
+
 /** One rule, as every Know-how list draws it. */
 export function RuleLine({
   rule,
   where,
   href,
+  skillOff = false,
   actions,
 }: {
   rule: RuleRow;
   where: string;
   href: string;
+  /** It joins a skill that is off (`ruleSkillIsOff`). */
+  skillOff?: boolean;
   /** A door of its own at the row's end (the automation it came with). */
   actions?: ReactNode;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
-  const m = ruleMarkOf(rule);
+  const m = ruleMarkOf(rule, skillOff);
+  const line = [
+    where,
+    rule.reviewBy
+      ? t("mark.reviewBy", { date: formatDate(rule.reviewBy) })
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div data-row-id={rule.id} className="rounded-md transition-shadow">
       <ResourceRow
         Icon={RuleIcon}
         primary={rule.name}
-        secondary={[
-          where,
-          rule.reviewBy
-            ? t("mark.reviewBy", { date: formatDate(rule.reviewBy) })
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+        secondary={
+          isMust(rule) ? (
+            <span className="inline-flex items-center gap-1.5">
+              <MustChip />
+              <span className="truncate">{line}</span>
+            </span>
+          ) : (
+            line
+          )
+        }
         status={
           m === "off"
             ? mark("stale", t("mark.off"))
             : m === "draft"
               ? mark("unknown", t("mark.draft"))
-              : m === "must"
-                ? mark("unknown", t("mark.must"))
+              : m === "skill-off"
+                ? mark("stale", t("mark.skillOff"))
                 : undefined
         }
         onSelect={() => router.push(href)}
@@ -156,6 +185,57 @@ export function PersonalityLine({
       onSelect={href ? () => router.push(href) : undefined}
       wrap
     />
+  );
+}
+
+/**
+ * Something off that stops know-how from reaching an agent: ONE warning band
+ * with its cause and the one action that fixes it ("Read and turn on", which
+ * opens the skill's page with its confirmation: its words are read whole
+ * before it is turned on). Drawn on Skills (an off skill) and on a rule whose
+ * skill is off, where the cause is the first thing on the page.
+ */
+export function OffBanner({
+  lead,
+  detail,
+  href,
+  primary = false,
+}: {
+  lead: ReactNode;
+  detail?: string;
+  /** The skill's page, with its confirmation open (`turnOnHref`). */
+  href: string | null;
+  /** The page's one primary action (the rule page), else a quieter button. */
+  primary?: boolean;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-lg bg-status-stale/[0.08] px-3 py-2.5 ring-1 ring-inset ring-status-stale/30"
+    >
+      <AlertTriangle
+        className="h-4 w-4 shrink-0 text-status-stale"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p className="text-[13px] text-foreground">{lead}</p>
+        {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+      </div>
+      {href && (
+        <Button
+          as={Link}
+          href={href}
+          size="sm"
+          radius="md"
+          color={primary ? "primary" : "default"}
+          variant={primary ? "solid" : "flat"}
+        >
+          {t("readAndTurnOn")}
+        </Button>
+      )}
+    </div>
   );
 }
 

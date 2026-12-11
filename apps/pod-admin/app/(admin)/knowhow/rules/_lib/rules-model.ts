@@ -8,7 +8,8 @@
  * automation (the rule loop) shows the automation as a second, linked object.
  *
  * Marks name the exception only (founder, 10 Dec 2026): Off (not approved),
- * Draft (it cannot fire), a review date. A rule with none of them draws none.
+ * Draft (it cannot fire), its skill is off, a review date; Must in its own
+ * look. A rule with none of them draws none.
  */
 
 import {
@@ -96,15 +97,46 @@ export function automationsByRule(
 }
 
 /**
- * A rule's one mark, the exception it is: Off, then Draft, then Must.
- * None for a guidance rule in effect (the default is never drawn).
+ * A rule's one STATE mark, the exception it is: Off (not approved), then
+ * Draft (it cannot fire), then "Its skill is off" (it joins a skill that is
+ * off: agents read the rule, not that skill). None for a rule in effect.
+ * Its strength is not a state: Must is drawn apart (`isMust`), in its own
+ * look, so Must and Draft never read as the same kind of mark.
  */
-export type RuleMark = "off" | "draft" | "must";
+export type RuleMark = "off" | "draft" | "skill-off";
 
 export function ruleMarkOf(
-  row: Pick<RuleRow, "approved" | "draft" | "strength">
+  row: Pick<RuleRow, "approved" | "draft">,
+  skillOff = false
 ): RuleMark | null {
   if (!row.approved) return "off";
   if (row.draft) return "draft";
-  return row.strength === "must" ? "must" : null;
+  return skillOff ? "skill-off" : null;
+}
+
+/** A hard line (backend#1847); Guidance, the default, is never drawn. */
+export function isMust(row: Pick<RuleRow, "strength">): boolean {
+  return row.strength === "must";
+}
+
+/**
+ * Does the rule join a skill that is OFF? Read from the skills the reader can
+ * see: a joined skill they cannot see, or none, is never "off" (unknown is
+ * not a state). The pod's own answer for one rule is `knowhow.reachesNow`'s
+ * `blockedBy: "skill-off"`; a list reads the rows it already holds.
+ */
+export function ruleSkillIsOff(
+  row: Pick<RuleRow, "factSkillId">,
+  approvedById: ReadonlyMap<string, boolean>
+): boolean {
+  return (
+    row.factSkillId !== null && approvedById.get(row.factSkillId) === false
+  );
+}
+
+/** Each skill's on/off by id, for `ruleSkillIsOff`. */
+export function approvedByIdOf(
+  skills: ReadonlyArray<{ id: string; approved: boolean }>
+): Map<string, boolean> {
+  return new Map(skills.map((s) => [s.id, s.approved] as const));
 }

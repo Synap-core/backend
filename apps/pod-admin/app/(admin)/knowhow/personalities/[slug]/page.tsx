@@ -315,6 +315,10 @@ function UsedBy({
           <h2 className="text-[13px] font-medium text-foreground">
             {t("personality.usedBy")}
           </h2>
+          {/* Holding it is not wearing it: say when it is worn, no more. */}
+          <p className="text-[12px] text-foreground/65">
+            {t("personality.usedBy.how")}
+          </p>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {agents.map((a) => (
               <ResourceRow
@@ -334,6 +338,9 @@ function UsedBy({
           <h2 className="text-[13px] font-medium text-foreground">
             {t("personality.steps")}
           </h2>
+          <p className="text-[12px] text-foreground/65">
+            {t("personality.steps.how")}
+          </p>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {steps.map((step) => (
               <ResourceRow

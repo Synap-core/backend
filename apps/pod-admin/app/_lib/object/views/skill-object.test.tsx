@@ -104,6 +104,8 @@ vi.mock("../../../../lib/trpc", async () => ({
       list: { useQuery: () => loaded({ personalities: [] }) },
     },
     skills: {
+      // A pod admin's ⋯ menu on a Know-how page (`edit-form.tsx`).
+      delete: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Know-how's rule body (`object-parts.tsx`): what the rule joins and runs.
       getRule: {
         useQuery: () =>

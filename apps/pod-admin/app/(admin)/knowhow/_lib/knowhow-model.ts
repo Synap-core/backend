@@ -371,6 +371,17 @@ export function knowhowHref(
   return objectHrefFor(role, home, "skill", id);
 }
 
+/**
+ * A skill's page with its "Read and turn on" confirmation open (`?turnOn=1`,
+ * read once by `SkillObject`): the door every "it is off" band offers. The
+ * words are still read whole in the confirmation; nothing turns on unasked.
+ */
+export const TURN_ON_PARAM = "turnOn";
+
+export function turnOnHref(role: NavAudience, skillId: string): string {
+  return `${knowhowHref(role, "skill", skillId)}?${TURN_ON_PARAM}=1`;
+}
+
 /** A personality's home (an admin page, keyed by its slug). */
 export function personalityHref(slug: string): string {
   return `/knowhow/personalities/${encodeURIComponent(slug)}`;

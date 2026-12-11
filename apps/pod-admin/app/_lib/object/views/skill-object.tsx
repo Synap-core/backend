@@ -33,7 +33,7 @@
  */
 
 import { Button } from "@heroui/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   buildObjectActionTitle,
   humanizeToken,
@@ -59,6 +59,17 @@ import {
   ruleFacts,
   skillFacts,
 } from "../../../(admin)/knowhow/_lib/object-parts";
+import {
+  KnowhowEditForm,
+  KnowhowHeaderDoors,
+  type EditField,
+} from "../../../(admin)/knowhow/_lib/edit-form";
+import { sameWords } from "../../../(admin)/knowhow/_lib/edit-model";
+import {
+  ruleFactsOf,
+  TURN_ON_PARAM,
+} from "../../../(admin)/knowhow/_lib/knowhow-model";
+import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { skillRow } from "../../../(admin)/tools/_lib/skills-model";
 import { approvedStatus } from "../../../(admin)/tools/_lib/tool-status";
 import { toolWhere } from "../../../(admin)/tools/_lib/tools-model";
@@ -112,6 +123,27 @@ export function SkillObject({
   });
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [editing, setEditing] = useState<EditField | null>(null);
+  const role = useConsoleRole();
+  const loaded = query.data?.skill;
+  const isRule = loaded ? skillObjectKind(loaded) === "rule" : false;
+  // A rule's form and the skill it joins: the reads `RuleBody` makes (one
+  // cache), so the header can say "Its skill is off" beside the title.
+  const ruleRead = trpc.skills.getRule.useQuery(
+    {
+      id,
+      ...(loaded?.workspaceId ? { workspaceId: loaded.workspaceId } : {}),
+    },
+    { enabled: isRule, retry: false }
+  );
+  const factSkillId =
+    ruleRead.data?.rule.rule.factSkillId ??
+    (loaded && isRule ? ruleFactsOf(loaded.metadata).factSkillId : null);
+  const fact = trpc.skills.get.useQuery(
+    { id: factSkillId ?? "", allSpaces: true },
+    { enabled: Boolean(isRule && factSkillId), retry: false }
+  );
+  const factOff = fact.data ? !fact.data.skill.approved : false;
   // With the proof of presence: turning a verb ON is setup (W3).
   const setApproved = useSetSkillApproved(
     query.data?.skill.name
@@ -139,6 +171,19 @@ export function SkillObject({
     }
   );
   useReauthOnUnauthorized(query.error, setApproved.error);
+
+  // `?turnOn=1` (an "it is off" band's door, `turnOnHref`): open the
+  // confirmation once, where its words are read whole before it turns on.
+  const askedTurnOn = useRef(false);
+  const turnsOnHere = loaded ? skillRow(loaded).turnOn === "here" : false;
+  useEffect(() => {
+    if (askedTurnOn.current || !loaded || loaded.approved || !turnsOnHere)
+      return;
+    if (new URLSearchParams(window.location.search).get(TURN_ON_PARAM) !== "1")
+      return;
+    askedTurnOn.current = true;
+    setConfirming(true);
+  }, [loaded, turnsOnHere]);
 
   // The noun of a page not loaded yet: Know-how's, else Tools'.
   const pendingNoun = resolveObjectNoun(
@@ -199,7 +244,19 @@ export function SkillObject({
         ? "skill"
         : null;
   const body = skill.body?.trim();
-  const instructionsSection = instruction && (
+  // A rule whose words ARE its title says them once, as the title.
+  const wordsAreTitle =
+    knowhow === "rule" && Boolean(body) && sameWords(skill.name, body ?? "");
+  // A pod admin's doors on Know-how's objects; anyone else reads.
+  const editable = knowhow !== null && role === "admin";
+  const openEdit = (field: EditField) => () => setEditing(field);
+  // A space's own skill (or prose rule) cannot move: no Change on its Where.
+  const whereMovable =
+    skill.scope !== "workspace" ||
+    (knowhow === "rule" && ruleRead.data?.rule.form === "loop");
+  const factDoors =
+    editable && whereMovable ? { where: openEdit("where") } : undefined;
+  const instructionsSection = instruction && !wordsAreTitle && (
     <section className="flex flex-col gap-2">
       <h2 className="text-[13px] font-medium text-foreground">
         {knowhow ? k("object.words") : t("skill.instructions")}
@@ -233,20 +290,36 @@ export function SkillObject({
           kind: objectKind,
           title: skill.name,
           summary: skill.description?.trim() || undefined,
-          // Know-how marks the exception only: Off, never On.
+          // Know-how marks the exception only: Off, never On; a rule in
+          // effect whose skill is off says so (its cause is atop the body).
           status: knowhow
-            ? skill.approved
-              ? null
-              : approvedStatus(skill)
+            ? !skill.approved
+              ? approvedStatus(skill)
+              : knowhow === "rule" && factOff
+                ? { kind: "stale" as const, label: k("mark.skillOff") }
+                : null
             : approvedStatus(skill),
           breadcrumb: frame.breadcrumb?.(skill.name),
           primaryAction,
+          ...(editable && knowhow
+            ? {
+                secondaryActions: (
+                  <KnowhowHeaderDoors
+                    kind={knowhow}
+                    id={skill.id}
+                    name={skill.name}
+                    approved={skill.approved}
+                    onEdit={openEdit("words")}
+                  />
+                ),
+              }
+            : {}),
         },
         facts:
           knowhow === "skill"
-            ? skillFacts(skill, spaces.data ?? [], t("fact.added"))
+            ? skillFacts(skill, spaces.data ?? [], t("fact.added"), factDoors)
             : knowhow === "rule"
-              ? ruleFacts(skill, spaces.data ?? [], t("fact.added"))
+              ? ruleFacts(skill, spaces.data ?? [], t("fact.added"), factDoors)
               : [
                   { label: t("fact.space"), value: toolWhere(row, spaceName) },
                   {
@@ -303,6 +376,14 @@ export function SkillObject({
           raw: skill,
         },
       })}
+      {editing && knowhow && (
+        <KnowhowEditForm
+          kind={knowhow}
+          row={skill}
+          focus={editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
       <ConfirmModal
         isOpen={confirming}
         onClose={() => {

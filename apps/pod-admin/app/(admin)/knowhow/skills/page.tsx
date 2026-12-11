@@ -30,6 +30,7 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { PageFallback, PageShell } from "../../components/page-header";
+import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useFocusRow } from "../../components/use-focus-row";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
@@ -38,10 +39,16 @@ import {
   knowhowHref,
   knowhowSkillsOf,
   matchesKnowhowSearch,
+  turnOnHref,
   whereOptions,
   type KnowhowSkillSource,
 } from "../_lib/knowhow-model";
-import { KnowhowEmpty, SkillLine, useWhereLabel } from "../_lib/knowhow-parts";
+import {
+  KnowhowEmpty,
+  OffBanner,
+  SkillLine,
+  useWhereLabel,
+} from "../_lib/knowhow-parts";
 import { KnowhowNewButton } from "../_lib/new-menu";
 
 export default function SkillsPage() {
@@ -81,6 +88,7 @@ function SkillsInner() {
     (r) =>
       (!where || r.where === where) && matchesKnowhowSearch(r, search.query)
   );
+  const offRows = rows.filter((r) => !r.on);
   useFocusRow({ ready: !skills.isLoading });
 
   // A fresh pod: one invitation, no search or filter over nothing.
@@ -98,80 +106,111 @@ function SkillsInner() {
         }
       />
 
-      {!none && (
-        <ListToolbar
-          search={
-            <ListSearch
-              value={search.input}
-              onChange={search.setInput}
-              label={t("skills.search")}
-              className=""
-            />
-          }
-          filters={
-            <FilterChip
-              label={t("filter.where")}
-              allLabel={t("filter.anywhere")}
-              param="where"
-              value={where}
-              options={whereOptions(rows, label)}
-            />
-          }
+      {/* A failed read: the shared failed-read line where the list would be
+          (no search, filter or count over a list that did not load). */}
+      {skills.isError ? (
+        <ResourceRowError
+          message={t("skills.failed")}
+          onRetry={skills.refetch}
         />
-      )}
+      ) : (
+        <>
+          {!none && (
+            <ListToolbar
+              search={
+                <ListSearch
+                  value={search.input}
+                  onChange={search.setInput}
+                  label={t("skills.search")}
+                  className=""
+                />
+              }
+              filters={
+                <FilterChip
+                  label={t("filter.where")}
+                  allLabel={t("filter.anywhere")}
+                  param="where"
+                  value={where}
+                  options={whereOptions(rows, label)}
+                />
+              }
+            />
+          )}
 
-      <ListCard
-        title={t("skills.list")}
-        count={
-          skills.isLoading || skills.isError || skills.capped
-            ? null
-            : shown.length
-        }
-        loading={skills.isLoading}
-        isError={skills.isError}
-        onRetry={skills.refetch}
-        errorMessage={t("skills.failed")}
-        rowCount={shown.length}
-        emptyMessage={
-          none ? (
-            // A member cannot write one here: EXPLAIN, with no action.
-            <KnowhowEmpty
-              title={t("skills.empty")}
-              hint={
-                role === "admin"
-                  ? t("skills.empty.hint")
-                  : t("skills.empty.member")
+          {/* An off skill reaches no agent: say which, with the one door that
+          turns it on after its words are read (an admin's door). */}
+          {role === "admin" && offRows.length > 0 && (
+            <OffBanner
+              lead={
+                offRows.length === 1 ? (
+                  <>
+                    <b className="font-medium">{offRows[0]!.name}</b>{" "}
+                    {t("skills.offOne")}
+                  </>
+                ) : (
+                  t("skills.offMany", {
+                    name: offRows[0]!.name,
+                    n: offRows.length - 1,
+                  })
+                )
               }
-              action={
-                role === "admin" ? <KnowhowNewButton only="skill" /> : undefined
-              }
+              detail={t("skills.offWhy")}
+              href={turnOnHref(role, offRows[0]!.id)}
             />
-          ) : search.query ? (
-            t("skills.none", { query: search.query })
-          ) : (
-            t("skills.noneHere")
-          )
-        }
-        skeletonRows={5}
-        footer={
-          skills.capped ? (
-            <p className="px-1 pt-3 text-[12px] text-foreground/65">
-              {t("skills.partial", { count: skills.shown })}
-            </p>
-          ) : undefined
-        }
-      >
-        <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {shown.map((row) => (
-            <SkillLine
-              key={row.id}
-              row={row}
-              where={label(row.where)}
-              href={knowhowHref(role, "skill", row.id)}
-            />
-          ))}
-        </div>
-      </ListCard>
+          )}
+
+          <ListCard
+            title={t("skills.list")}
+            count={skills.isLoading || skills.capped ? null : shown.length}
+            loading={skills.isLoading}
+            isError={false}
+            onRetry={skills.refetch}
+            errorMessage={t("skills.failed")}
+            rowCount={shown.length}
+            emptyMessage={
+              none ? (
+                // A member cannot write one here: EXPLAIN, with no action.
+                <KnowhowEmpty
+                  title={t("skills.empty")}
+                  hint={
+                    role === "admin"
+                      ? t("skills.empty.hint")
+                      : t("skills.empty.member")
+                  }
+                  action={
+                    role === "admin" ? (
+                      <KnowhowNewButton only="skill" />
+                    ) : undefined
+                  }
+                />
+              ) : search.query ? (
+                t("skills.none", { query: search.query })
+              ) : (
+                t("skills.noneHere")
+              )
+            }
+            skeletonRows={5}
+            footer={
+              skills.capped ? (
+                <p className="px-1 pt-3 text-[12px] text-foreground/65">
+                  {t("skills.partial", { count: skills.shown })}
+                </p>
+              ) : undefined
+            }
+          >
+            <div className="-mx-2 divide-y divide-foreground/[0.05]">
+              {shown.map((row) => (
+                <SkillLine
+                  key={row.id}
+                  row={row}
+                  where={label(row.where)}
+                  href={knowhowHref(role, "skill", row.id)}
+                />
+              ))}
+            </div>
+          </ListCard>
+        </>
+      )}
     </PageShell>
   );
 }

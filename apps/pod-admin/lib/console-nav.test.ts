@@ -247,6 +247,25 @@ describe("folded pages", () => {
     expect(narrow).toBeGreaterThanOrEqual(0);
     expect(narrow).toBeLessThan(bare);
     expect(navHref("rules")).toBe("/knowhow/rules");
+    // A rule's old focused link keeps its focus on the new page (its row is
+    // `useFocusRow`'s), and is matched before the bare rule.
+    const focused = redirects.findIndex(
+      (r) => r.source === "/rules" && r.has?.[0]?.key === "focus"
+    );
+    expect(redirects[focused]).toEqual({
+      source: "/rules",
+      destination: "/knowhow/rules?focus=:focus",
+      permanent: false,
+      has: [
+        { type: "query", key: "focus", value: "(?<focus>[A-Za-z0-9_-]{1,64})" },
+      ],
+    });
+    expect(focused).toBeLessThan(bare);
+    const id = "0b2c6c1e-4d1a-4f7e-9a3b-2c1d0e9f8a7b";
+    expect(
+      new RegExp(`^${redirects[focused]!.has![0]!.value}$`).exec(id)?.groups
+        ?.focus
+    ).toBe(id);
   });
 
   it("sends Tools' old Instructions filter to Know-how › Skills", () => {
@@ -300,6 +319,12 @@ describe("consoleRedirects", () => {
       ["/rules", "filter=(?<filter>.+)", "/automations", false],
       ["/rules", "process=(?<process>.+)", "/automations", false],
       ["/tools", "type=instructions", "/knowhow/skills", false],
+      [
+        "/rules",
+        "focus=(?<focus>[A-Za-z0-9_-]{1,64})",
+        "/knowhow/rules?focus=:focus",
+        false,
+      ],
       ["/trust-keys", "section=api-keys", "/keys", false],
       ["/marketplace", "tab=installed", "/tools?type=capabilities", false],
       ["/marketplace", "tab=tools", "/tools?type=capabilities", false],

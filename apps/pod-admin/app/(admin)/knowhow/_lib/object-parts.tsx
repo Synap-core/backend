@@ -17,8 +17,9 @@
  * `documents` and `activates` links). Both of today's forms draw here: a
  * plain-words rule (prose: its words are its body, nothing linked) shows its
  * words alone; an agent-written one (the rule loop) adds what it joins and
- * runs, and why a draft cannot run. A Must strength and "Reaches now" come
- * later (phase 2): nothing about them is drawn.
+ * runs, and why a draft cannot run. Its strength (Guidance / Must, an
+ * admin's switch) and, for a Must, the door to make it an exception; a rule
+ * whose skill is off says so first, with "Read and turn on".
  *
  * Doors follow the viewer (`useConsoleRole`; `member` outside the console):
  * a member's skill and rule open the receiver, an automation its receiver,
@@ -49,6 +50,7 @@ import { KNOWHOW_CATALOGS, knowhowT } from "./copy";
 import {
   knowhowHref,
   livePersonalities,
+  turnOnHref,
   personalitiesLoading,
   personalityHref,
   ruleFactsOf,
@@ -59,8 +61,18 @@ import {
   type KnowhowSkillSource,
   type KnowhowSpaceLike,
 } from "./knowhow-model";
-import { PersonalityLine, RuleLine, SkillIcon } from "./knowhow-parts";
-import { rulesOf } from "../rules/_lib/rules-model";
+import { ChangeDoor } from "./edit-form";
+import {
+  OffBanner,
+  PersonalityLine,
+  RuleLine,
+  SkillIcon,
+} from "./knowhow-parts";
+import {
+  approvedByIdOf,
+  ruleSkillIsOff,
+  rulesOf,
+} from "../rules/_lib/rules-model";
 
 /** The skill fields a Know-how page reads (`skills.get`'s row, structural). */
 export type KnowhowObjectSkill = KnowhowSkillSource & {
@@ -91,17 +103,40 @@ function added(skill: KnowhowObjectSkill, label: string): Fact {
   return { label, value: formatRelative(at, { empty: "—" }) };
 }
 
+/** The facts' "Change" doors (a pod admin's; each opens the page's one edit form). */
+export interface FactDoors {
+  where?: () => void;
+}
+
+function whereFact(
+  skill: KnowhowObjectSkill,
+  spaces: readonly KnowhowSpaceLike[],
+  doors: FactDoors | undefined
+): Fact {
+  const t = knowhowT();
+  const value = whereOf(skill, spaces);
+  return {
+    label: t("fact.where"),
+    value: doors?.where ? (
+      <ChangeDoor value={value} onPress={doors.where} />
+    ) : (
+      value
+    ),
+  };
+}
+
 /** A skill's facts: Where, Reaches an agent, Which agents (only when limited), Added. */
 export function skillFacts(
   skill: KnowhowObjectSkill,
   spaces: readonly KnowhowSpaceLike[],
-  addedLabel: string
+  addedLabel: string,
+  doors?: FactDoors
 ): Fact[] {
   const t = knowhowT();
   const reach = skillReach(skill, spaces);
   const limited = (skill.agentTypes ?? []).filter(Boolean);
   return [
-    { label: t("fact.where"), value: whereOf(skill, spaces) },
+    whereFact(skill, spaces, doors),
     {
       label: t("fact.reaches"),
       value: [
@@ -127,12 +162,13 @@ export function skillFacts(
 export function ruleFacts(
   skill: KnowhowObjectSkill,
   spaces: readonly KnowhowSpaceLike[],
-  addedLabel: string
+  addedLabel: string,
+  doors?: FactDoors
 ): Fact[] {
   const t = knowhowT();
   const { reviewBy } = ruleFactsOf(skill.metadata);
   return [
-    { label: t("fact.where"), value: whereOf(skill, spaces) },
+    whereFact(skill, spaces, doors),
     ...(reviewBy
       ? [{ label: t("fact.reviewBy"), value: formatDate(reviewBy) }]
       : []),
@@ -198,10 +234,9 @@ export function SkillRail({
     staleTime: 60_000,
     retry: false,
   });
-  const rules = rulesUsingSkill(
-    rulesOf((skills.skills ?? []) as readonly KnowhowSkillSource[]),
-    skillId
-  );
+  const all = (skills.skills ?? []) as readonly KnowhowSkillSource[];
+  const rules = rulesUsingSkill(rulesOf(all), skillId);
+  const approvedById = approvedByIdOf(all);
   const loading = livePersonalities(
     personalitiesLoading(personalities.data?.personalities ?? [], slug)
   );
@@ -231,6 +266,7 @@ export function SkillRail({
               rule={rule}
               where={whereLabel(whereKeyOf(rule), spaceName, words)}
               href={knowhowHref(role, "rule", rule.id)}
+              skillOff={ruleSkillIsOff(rule, approvedById)}
             />
           ))}
         </div>
@@ -344,13 +380,28 @@ export function RuleBody({
   };
   const factOff = fact.data ? !fact.data.skill.approved : false;
   const strength = rule.data?.rule.strength ?? null;
-  const exceptionHref = navHref(
-    "approvals",
-    skill.workspaceId ? { space: skill.workspaceId } : undefined
-  );
+  // Exceptions' Add form, opened at once with this rule named as its reason
+  // and its space preset (lane W3's address: `addFromAddress`).
+  const exceptionHref = navHref("approvals", {
+    ...(skill.workspaceId ? { space: skill.workspaceId } : {}),
+    add: "1",
+    fromRule: skill.id,
+  });
 
   return (
     <div className="flex flex-col gap-4">
+      {/* The cause first: a rule whose skill is off still reaches agents
+          (its own words are pushed), but what it links does not. */}
+      {factSkillId && factOff && (
+        <OffBanner
+          lead={t("rule.skillOffLead")}
+          detail={t("rule.skillOffDetail", {
+            name: fact.data?.skill.name ?? "",
+          })}
+          href={role === "admin" ? turnOnHref(role, factSkillId) : null}
+          primary
+        />
+      )}
       {rule.data && strength && (
         <StrengthRow
           ruleId={skill.id}
@@ -407,11 +458,6 @@ export function RuleBody({
                   : undefined
               }
             />
-          )}
-          {factOff && (
-            <p className="text-[12px] text-foreground/65">
-              {t("rule.skillOffWhy")}
-            </p>
           )}
         </div>
       )}
@@ -544,9 +590,9 @@ function StrengthRow({
 /**
  * Which agents a skill or a rule reaches now (`knowhow.reachesNow`,
  * backend#1847), each a door to its agent. Marks name the exception only:
- * a rule is not pushed to an agent that connects by itself (it loads what it
- * asks for), so that row says "Not pushed" and is left out of the count; a
- * rule the turn skips says why (too long, no room). A rule whose skill is off
+ * a rule is not sent to an agent that connects by itself (it loads what it
+ * asks for), so that row says "Not sent to this agent"; a rule the turn
+ * skips says why (too long to send, no room). The count is the rows drawn. A rule whose skill is off
  * still reaches (its own words are pushed): its page says so beside the
  * skill, never here as "not reaching". A failed read says so with Retry; an
  * agent the read could not see is counted apart, never as "not reached".
@@ -576,10 +622,11 @@ export function ReachesNow({ skillId }: { skillId: string }) {
     ...a,
     notPushed: isRule && a.delivery === "connects",
   }));
-  const counted = rows.filter((r) => !r.notPushed).length;
+  // The count is the rows drawn, every one of them: a row marked "Not sent
+  // to this agent" is still a row the reader counts.
   return (
     <RailSection
-      title={`${t("reaches.title")} · ${t("reaches.count", { n: counted })}`}
+      title={`${t("reaches.title")} · ${t("reaches.count", { n: rows.length })}`}
     >
       {rows.length === 0 ? (
         <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>

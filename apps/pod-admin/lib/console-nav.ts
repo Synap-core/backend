@@ -226,8 +226,17 @@ export const NAV_PAGES = [
     icon: "ListChecks",
     kind: "rule",
     // The bare `/rules` was this page until 11 Dec 2026. Automations'
-    // narrower `/rules?filter=` and `?process=` rules are emitted first.
-    legacy: [{ source: "/rules" }],
+    // narrower `/rules?filter=` and `?process=` rules are emitted first. A
+    // rule's old focused link (`/rules?focus=<id>`) lands on that rule's
+    // row here, its focus named in the destination (never left to chance).
+    legacy: [
+      {
+        source: "/rules",
+        query: { key: "focus", value: "(?<focus>[A-Za-z0-9_-]{1,64})" },
+        destination: "/knowhow/rules?focus=:focus",
+      },
+      { source: "/rules" },
+    ],
     // Read-only for a member: the rules that apply to their work (decision
     // 8ec6b558; its reads are floored, route-policy MEMBER_CONSOLE_PATHS).
     audience: "member",

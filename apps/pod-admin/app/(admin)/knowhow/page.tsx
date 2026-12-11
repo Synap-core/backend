@@ -42,7 +42,12 @@ import {
   useWhereLabel,
 } from "./_lib/knowhow-parts";
 import { KnowhowNewButton } from "./_lib/new-menu";
-import { rulesOf, ruleScopeKey } from "./rules/_lib/rules-model";
+import {
+  approvedByIdOf,
+  rulesOf,
+  ruleScopeKey,
+  ruleSkillIsOff,
+} from "./rules/_lib/rules-model";
 
 const READ = { staleTime: 30_000, retry: false } as const;
 
@@ -66,6 +71,7 @@ export default function KnowhowHomePage() {
     [rows, spaces.data]
   );
   const ruleRows = useMemo(() => capped(rulesOf(rows), HOME_CAP), [rows]);
+  const approvedById = useMemo(() => approvedByIdOf(rows), [rows]);
   const people = useMemo(
     () =>
       capped(
@@ -146,6 +152,7 @@ export default function KnowhowHomePage() {
               rule={rule}
               where={where(ruleScopeKey(rule))}
               href={knowhowHref(role, "rule", rule.id)}
+              skillOff={ruleSkillIsOff(rule, approvedById)}
             />
           ))}
         </KnowhowSection>

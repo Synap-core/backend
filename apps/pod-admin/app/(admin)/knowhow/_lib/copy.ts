@@ -40,6 +40,12 @@ export const en = {
   "skills.partial":
     "Only the first {count} skills were read, so some may be missing.",
   "skills.list": "Every skill",
+  "skills.offOne": "is off.",
+  "skills.offMany":
+    "{name} and {n, plural, one {# other skill} other {# other skills}} are off.",
+  "skills.offWhy":
+    "No agent gets a skill that is off until its space’s owner or a pod admin turns it on.",
+  readAndTurnOn: "Read and turn on",
   "rules.failed": "Couldn’t load the rules.",
   "rules.empty": "No rules yet",
   "rules.empty.hint":
@@ -60,8 +66,8 @@ export const en = {
   "mark.off": "Off",
   "mark.draft": "Draft",
   "mark.must": "Must",
-  "mark.notPushed": "Not pushed",
-  "mark.tooLong": "Too long to push",
+  "mark.notPushed": "Not sent to this agent",
+  "mark.tooLong": "Too long to send",
   "mark.noRoom": "No room left",
   "fact.strength": "Strength",
   "strength.guidance": "Guidance",
@@ -104,8 +110,9 @@ export const en = {
   "rule.failed": "Couldn’t read what this rule joins and runs.",
   "rule.draftWhy":
     "A draft cannot run: it stays words until its holes are filled.",
-  "rule.skillOffWhy":
-    "Agents read the rule, not the skill it joins: that skill stays off until it is turned on.",
+  "rule.skillOffLead": "Agents read the rule, not the skill it links.",
+  "rule.skillOffDetail":
+    "{name} stays off until its space’s owner or a pod admin turns it on.",
   "rule.exception":
     "To have the pod stop it, not only the agent, use an exception.",
   "rule.exceptionDoor": "Exceptions",
@@ -136,8 +143,11 @@ export const en = {
   "personality.marks.rules": "{n, plural, one {# rule} other {# rules}}",
   "personality.marks.agents":
     "{n, plural, one {# agent holds it} other {# agents hold it}}",
-  "personality.usedBy": "Used by",
+  "personality.usedBy": "Agents that hold it",
+  "personality.usedBy.how":
+    "An agent wears it in chat when a turn, a channel or a space picks it, or as the default of a person’s Synap AI.",
   "personality.steps": "Playbook steps",
+  "personality.steps.how": "An agent wears it when a step that names it runs.",
   "personality.default": "Default",
   "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
@@ -157,6 +167,26 @@ export const en = {
   "create.spacesFailed": "Couldn’t load your spaces.",
   "create.proposed": "Filed for approval. It appears here once it is approved.",
   "create.openRequests": "Open Requests",
+  // Editing on a skill's and a rule's page
+  "edit.edit": "Edit",
+  "edit.change": "Change",
+  "edit.more": "More for {name}",
+  "edit.skill.title": "Edit skill",
+  "edit.rule.title": "Edit rule",
+  "edit.save": "Save",
+  "edit.failed": "The pod didn’t save it.",
+  "edit.proposed": "Filed for approval. The page shows it once it is approved.",
+  "edit.whereFixed":
+    "It stays in its space: a space’s own know-how moves only with the space.",
+  "edit.turnOff": "Turn off",
+  "edit.turnOffTitle": "Turn off {name}?",
+  "edit.turnOffSkill": "No agent gets it until it is turned on again.",
+  "edit.turnOffRule": "No agent is held to it until it is turned on again.",
+  "edit.deleteTitle": "Delete {name}?",
+  "edit.deleteSkill":
+    "It is gone for every agent, and the rules that link it lose it.",
+  "edit.deleteRule": "No agent is held to it any more.",
+  "edit.deleteProposed": "Filed for approval: it is deleted once approved.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -188,6 +218,12 @@ export const fr: Catalog<typeof en> = {
   "skills.partial":
     "Seules les {count} premières compétences ont été lues : certaines peuvent manquer.",
   "skills.list": "Toutes les compétences",
+  "skills.offOne": "est désactivée.",
+  "skills.offMany":
+    "{name} et {n, plural, one {# autre compétence sont désactivées} other {# autres compétences sont désactivées}}.",
+  "skills.offWhy":
+    "Aucun agent ne reçoit une compétence désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
+  readAndTurnOn: "Lire et activer",
   "rules.failed": "Impossible de charger les règles.",
   "rules.empty": "Aucune règle pour l’instant",
   "rules.empty.hint":
@@ -208,8 +244,8 @@ export const fr: Catalog<typeof en> = {
   "mark.off": "Désactivée",
   "mark.draft": "Brouillon",
   "mark.must": "Impérative",
-  "mark.notPushed": "Non transmise",
-  "mark.tooLong": "Trop longue pour être transmise",
+  "mark.notPushed": "Pas envoyée à cet agent",
+  "mark.tooLong": "Trop longue pour être envoyée",
   "mark.noRoom": "Plus de place",
   "fact.strength": "Force",
   "strength.guidance": "Conseil",
@@ -251,8 +287,10 @@ export const fr: Catalog<typeof en> = {
   "rule.failed": "Impossible de lire ce que cette règle rejoint et lance.",
   "rule.draftWhy":
     "Un brouillon ne peut pas s’exécuter : il reste des mots tant que ses trous ne sont pas comblés.",
-  "rule.skillOffWhy":
-    "Les agents lisent la règle, pas la compétence qu’elle rejoint : cette compétence reste désactivée tant qu’on ne l’active pas.",
+  "rule.skillOffLead":
+    "Les agents lisent la règle, pas la compétence qu’elle relie.",
+  "rule.skillOffDetail":
+    "{name} reste désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
   "rule.exception":
     "Pour que le pod l’arrête, et pas seulement l’agent, utilisez une exception.",
   "rule.exceptionDoor": "Exceptions",
@@ -284,8 +322,12 @@ export const fr: Catalog<typeof en> = {
   "personality.marks.rules": "{n, plural, one {# règle} other {# règles}}",
   "personality.marks.agents":
     "{n, plural, one {# agent l’adopte} other {# agents l’adoptent}}",
-  "personality.usedBy": "Utilisée par",
+  "personality.usedBy": "Agents qui l’ont",
+  "personality.usedBy.how":
+    "Un agent l’adopte dans le chat quand un tour, un canal ou un espace la choisit, ou comme personnalité par défaut du Synap AI d’une personne.",
   "personality.steps": "Étapes de playbook",
+  "personality.steps.how":
+    "Un agent l’adopte quand une étape qui la nomme s’exécute.",
   "personality.default": "Par défaut",
   "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",
@@ -305,6 +347,29 @@ export const fr: Catalog<typeof en> = {
   "create.proposed":
     "Envoyée pour validation. Elle apparaîtra ici une fois validée.",
   "create.openRequests": "Ouvrir les demandes",
+  "edit.edit": "Modifier",
+  "edit.change": "Changer",
+  "edit.more": "Plus pour {name}",
+  "edit.skill.title": "Modifier la compétence",
+  "edit.rule.title": "Modifier la règle",
+  "edit.save": "Enregistrer",
+  "edit.failed": "Le pod ne l’a pas enregistrée.",
+  "edit.proposed":
+    "Envoyée pour validation. La page l’affiche une fois validée.",
+  "edit.whereFixed":
+    "Elle reste dans son espace : le savoir-faire d’un espace ne bouge qu’avec l’espace.",
+  "edit.turnOff": "Désactiver",
+  "edit.turnOffTitle": "Désactiver {name} ?",
+  "edit.turnOffSkill":
+    "Aucun agent ne la reçoit tant qu’elle n’est pas réactivée.",
+  "edit.turnOffRule":
+    "Aucun agent n’y est tenu tant qu’elle n’est pas réactivée.",
+  "edit.deleteTitle": "Supprimer {name} ?",
+  "edit.deleteSkill":
+    "Elle disparaît pour tous les agents, et les règles qui la relient la perdent.",
+  "edit.deleteRule": "Plus aucun agent n’y est tenu.",
+  "edit.deleteProposed":
+    "Envoyée pour validation : elle est supprimée une fois validée.",
 };
 
 export const KNOWHOW_CATALOGS = { en, fr };

@@ -48,9 +48,11 @@ import { KnowhowEmpty, RuleLine, useWhereLabel } from "../_lib/knowhow-parts";
 import { KnowhowNewButton } from "../_lib/new-menu";
 import { en, fr } from "./_lib/copy";
 import {
+  approvedByIdOf,
   automationsByRule,
   ruleMatchesSearch,
   ruleScopeKey,
+  ruleSkillIsOff,
   rulesOf,
   type RuleSourceLike,
 } from "./_lib/rules-model";
@@ -90,6 +92,10 @@ function RulesInner() {
 
   const rows = useMemo(
     () => rulesOf((skills.skills ?? []) as readonly RuleSourceLike[]),
+    [skills.skills]
+  );
+  const approvedById = useMemo(
+    () => approvedByIdOf((skills.skills ?? []) as readonly RuleSourceLike[]),
     [skills.skills]
   );
   const automations = useMemo(
@@ -137,88 +143,100 @@ function RulesInner() {
         }
       />
 
-      {!none && (
-        <ListToolbar
-          search={
-            <ListSearch
-              value={search.input}
-              onChange={search.setInput}
-              label={t("search")}
-              className=""
+      {/* A failed read: the shared failed-read line, Retry inside, where the
+          list would be. No search or filter over a list that did not load,
+          and no count ("0 rules" would be a lie). */}
+      {skills.isError ? (
+        <ResourceRowError message={t("list.failed")} onRetry={skills.refetch} />
+      ) : (
+        <>
+          {!none && (
+            <ListToolbar
+              search={
+                <ListSearch
+                  value={search.input}
+                  onChange={search.setInput}
+                  label={t("search")}
+                  className=""
+                />
+              }
+              filters={
+                <FilterChip
+                  label={t("filter.where")}
+                  allLabel={t("filter.anywhere")}
+                  param="where"
+                  value={where}
+                  options={whereOptions(
+                    rows.map((r) => ({ where: ruleScopeKey(r) })),
+                    label
+                  )}
+                />
+              }
             />
-          }
-          filters={
-            <FilterChip
-              label={t("filter.where")}
-              allLabel={t("filter.anywhere")}
-              param="where"
-              value={where}
-              options={whereOptions(
-                rows.map((r) => ({ where: ruleScopeKey(r) })),
-                label
-              )}
-            />
-          }
-        />
-      )}
+          )}
 
-      <ListCard
-        title={t("list.title")}
-        count={skills.isLoading || skills.isError ? null : shown.length}
-        loading={skills.isLoading}
-        isError={skills.isError}
-        onRetry={skills.refetch}
-        errorMessage={t("list.failed")}
-        rowCount={shown.length}
-        emptyMessage={
-          none ? (
-            <KnowhowEmpty
-              title={t("list.emptyTitle")}
-              hint={t("list.empty")}
-              action={
-                role === "admin" ? <KnowhowNewButton only="rule" /> : undefined
-              }
-            />
-          ) : search.query ? (
-            t("list.none", { query: search.query })
-          ) : (
-            t("list.noneHere")
-          )
-        }
-        skeletonRows={4}
-        footer={
-          <>
-            {skills.capped && (
-              <p className="px-1 pt-3 text-[12px] text-foreground/65">
-                {t("list.partial", { count: skills.shown })}
-              </p>
-            )}
-            {/* The rows still draw; only their automation doors are unknown. */}
-            {lineage.isError && !skills.isLoading && (
-              <ResourceRowError
-                message={t("automation.failed")}
-                onRetry={() => void lineage.refetch()}
-              />
-            )}
-          </>
-        }
-      >
-        <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {shown.map((rule) => (
-            <RuleLine
-              key={rule.id}
-              rule={rule}
-              where={label(ruleScopeKey(rule))}
-              href={knowhowHref(role, "rule", rule.id)}
-              actions={
-                automations.has(rule.id) ? (
-                  <AutomationDoor ids={automations.get(rule.id) ?? []} />
-                ) : undefined
-              }
-            />
-          ))}
-        </div>
-      </ListCard>
+          <ListCard
+            title={t("list.title")}
+            count={skills.isLoading ? null : shown.length}
+            loading={skills.isLoading}
+            isError={false}
+            onRetry={skills.refetch}
+            errorMessage={t("list.failed")}
+            rowCount={shown.length}
+            emptyMessage={
+              none ? (
+                <KnowhowEmpty
+                  title={t("list.emptyTitle")}
+                  hint={t("list.empty")}
+                  action={
+                    role === "admin" ? (
+                      <KnowhowNewButton only="rule" />
+                    ) : undefined
+                  }
+                />
+              ) : search.query ? (
+                t("list.none", { query: search.query })
+              ) : (
+                t("list.noneHere")
+              )
+            }
+            skeletonRows={4}
+            footer={
+              <>
+                {skills.capped && (
+                  <p className="px-1 pt-3 text-[12px] text-foreground/65">
+                    {t("list.partial", { count: skills.shown })}
+                  </p>
+                )}
+                {/* The rows still draw; only their automation doors are unknown. */}
+                {lineage.isError && !skills.isLoading && (
+                  <ResourceRowError
+                    message={t("automation.failed")}
+                    onRetry={() => void lineage.refetch()}
+                  />
+                )}
+              </>
+            }
+          >
+            <div className="-mx-2 divide-y divide-foreground/[0.05]">
+              {shown.map((rule) => (
+                <RuleLine
+                  key={rule.id}
+                  rule={rule}
+                  where={label(ruleScopeKey(rule))}
+                  href={knowhowHref(role, "rule", rule.id)}
+                  skillOff={ruleSkillIsOff(rule, approvedById)}
+                  actions={
+                    automations.has(rule.id) ? (
+                      <AutomationDoor ids={automations.get(rule.id) ?? []} />
+                    ) : undefined
+                  }
+                />
+              ))}
+            </div>
+          </ListCard>
+        </>
+      )}
     </PageShell>
   );
 }
