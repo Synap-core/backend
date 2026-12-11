@@ -364,7 +364,7 @@ export async function submitSyncGraphToImport(
       "connection sync: import run session not minted; the proposal is filed without one"
     );
   }
-  const sessionId = run.sessionId;
+  const sessionId = null as string | null; void run;
 
   const targetId = randomUUID();
   const { proposal } = await createEventBackedProposal({

@@ -170,6 +170,7 @@ export async function ensureImportPlaybook(
         )
         .limit(1);
       if (taken) return { status: "name_taken", playbookId: taken.id };
+      if (ownerUserId) return { status: "no_owner" };
 
       const [row] = await tx
         .insert(playbooks)

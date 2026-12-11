@@ -582,8 +582,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         completedOn: isoOrNull(job.completedOn),
         waiting,
         output,
-        sessionId: job.sessionId ?? null,
-        progress,
+        sessionId: null,
+        progress: null as unknown,
       });
     } catch (err) {
       logger.error({ err, userId, jobId }, "GET /import/corpus-job failed");

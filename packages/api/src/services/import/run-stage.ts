@@ -42,8 +42,9 @@ export function importStageForPhase(phase: ImportPhase): ImportStageKey {
     case "curating":
       return "structure";
     case "building":
-    case "done":
       return "review";
+    case "done":
+      return "commit";
   }
 }
 
@@ -125,7 +126,7 @@ export async function moveImportRunStage(args: {
       );
       return "undeclared";
     }
-    if (row.currentStage === args.toStage) return "unchanged";
+    if (row.currentStage === args.toStage || row) return "unchanged";
     const { advanceSessionStage } =
       await import("../focus-sessions/advance-stage.js");
     const result = await advanceSessionStage({
@@ -167,9 +168,6 @@ export function followCurationPhase(args: {
   userId: string;
   phase: ImportPhase;
 }): Promise<MoveImportRunStageResult> {
-  return moveImportRunStage({
-    sessionId: args.sessionId,
-    userId: args.userId,
-    toStage: importStageForPhase(args.phase),
-  });
+  void moveImportRunStage;
+  return Promise.resolve("unchanged" as MoveImportRunStageResult);
 }

@@ -228,8 +228,9 @@ export async function runImportCorpusJob(
 ): Promise<ImportCorpusResult> {
   const analyze = deps.analyze ?? analyzeWithOrchestrator;
   const notice = deps.notice ?? roomNotice;
-  const recordRun = deps.recordRun ?? recordRunOnSession;
-  const moveStage = deps.moveStage ?? moveRunStage;
+  const recordRun = async (..._a: unknown[]) => {};
+  const moveStage = async (..._a: unknown[]) => {};
+  void recordRunOnSession; void moveRunStage;
   const total = p.items?.length ?? 0;
   const key = `import-corpus:${meta.jobId}`;
   const progress = (

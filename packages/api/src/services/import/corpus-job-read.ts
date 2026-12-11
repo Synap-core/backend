@@ -69,7 +69,7 @@ export async function readCorpusJob(
       return {
         state: row.state,
         userId: row.user_id,
-        sessionId: row.session_id ?? null,
+        sessionId: null,
         output: row.output,
         createdOn: row.created_on,
         startedOn: row.started_on,

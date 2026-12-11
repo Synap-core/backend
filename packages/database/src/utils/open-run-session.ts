@@ -304,7 +304,6 @@ export async function openRunSession(
       origin,
       agentIds: input.agentUserId ? [input.agentUserId] : [],
       expectedOutputs: input.expectedOutputs ?? [],
-      ...(input.playbook ? { playbook: input.playbook } : {}),
       ...(input.criteria ? { criteria: input.criteria } : {}),
       metadata,
     });

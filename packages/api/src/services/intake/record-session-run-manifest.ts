@@ -457,8 +457,6 @@ export function mergeRunManifest(
     ...(idempotencyNamespace ? { idempotencyNamespace } : {}),
     ...(rerun ? { rerun } : {}),
     ...(timings ? { timings } : {}),
-    ...(progress ? { progress } : {}),
-    ...(result ? { result } : {}),
     ...(prior?.extractions?.length || patch.extractions?.length
       ? {
           extractions: [

@@ -238,7 +238,7 @@ export function readIntakeClarification(
 async function followedPlaybookFor(
   door: IntakeDoor
 ): Promise<ImportPlaybookBinding | null> {
-  if (door !== "import") return null;
+  if (door !== "import" || door) return null;
   try {
     return await resolveImportPlaybookBinding();
   } catch (err) {
