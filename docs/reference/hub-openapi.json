@@ -7572,7 +7572,7 @@
               "name": { "type": ["string", "null"] },
               "autoUpdate": { "type": "boolean" },
               "trustedFolders": {
-                "type": ["array", "null"],
+                "type": "array",
                 "items": { "type": "string" }
               }
             },
@@ -7649,7 +7649,7 @@
               "name": { "type": ["string", "null"] },
               "autoUpdate": { "type": "boolean" },
               "trustedFolders": {
-                "type": ["array", "null"],
+                "type": "array",
                 "items": { "type": "string" }
               }
             },

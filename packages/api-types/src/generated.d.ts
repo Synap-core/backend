@@ -3356,10 +3356,11 @@ export interface AgentMetadata {
 	 */
 	autoUpdate?: boolean;
 	/**
-	 * COMPUTER principals only: the folders its person trusts (plan d8d386c6
-	 * §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`). A run
-	 * started inside one loads that folder's project settings; anywhere else
-	 * it runs isolated from them. Absent = only the folder its worker starts in.
+	 * COMPUTER principals only: the folders its person added to what it trusts
+	 * (plan d8d386c6 §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`).
+	 * A run started inside a trusted folder loads that folder's project
+	 * settings; anywhere else it runs isolated from them. Its worker always
+	 * trusts the folder it starts in and its work root. Absent = none added.
 	 */
 	trustedFolders?: string[];
 	/**
@@ -29832,6 +29833,7 @@ export interface MachineView {
 		current: string | null;
 		lastJob: {
 			error: string | null;
+			finishedAt: Date | null;
 			queuedAt: Date;
 			status: HostJobStatus;
 		} | null;
@@ -29841,10 +29843,11 @@ export interface MachineView {
 	/** "Update automatically" is on (`agentMetadata.autoUpdate`). */
 	autoUpdate: boolean;
 	/**
-	 * The folders its person trusts (`computerTrustedFoldersOf`): `null` = not
-	 * set, its worker trusts only the folder it starts in.
+	 * The folders its person added to what it trusts
+	 * (`computerTrustedFoldersOf`); its worker always trusts the folder it
+	 * starts in and its work root. `[]` = none added.
 	 */
-	trustedFolders: string[] | null;
+	trustedFolders: string[];
 	/** "Installs from the pod" is on: the computer installs software on itself. */
 	hostsServices: boolean;
 	/**
@@ -59125,7 +59128,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setTrustedFolders: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				folders: string[] | null;
+				folders: string[];
 				machineId: string;
 				presence?: {
 					challengeId: string;
@@ -59166,7 +59169,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId?: undefined;
 				status: "updated";
-				trustedFolders: string[] | null;
+				trustedFolders: string[];
 			};
 		}>;
 		setWakesAgents: import("@trpc/server").TRPCMutationProcedure<{
