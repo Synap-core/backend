@@ -14,7 +14,8 @@
  *    start it (`wake.how`: a computer's runner puts it On a computer);
  *  - `synapAi.status` — the viewer's own Synap AI, lifted out of the groups
  *    so it never shows twice;
- *  - `access.forHolder` per row — its role chip (`AgentRoleChip`).
+ *  - `grantRoles.list` (Permissions' `useRolesData`) — the roles a row's
+ *    chip names: the one its access equals (`roleOfAgent`, lane W3).
  *
  * One control row (page grammar §9): search, Works for, Status, and the one
  * primary, Add agent. A row opens the agent's page (`agentHref`). Waiting
@@ -28,6 +29,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import type { AgentRunsOn } from "@synap-core/types/agents";
+import type { GrantRole } from "@synap-core/types/grants";
 import {
   resolveAgentRunsOnLabel,
   resolveObjectNounPlural,
@@ -70,7 +72,8 @@ import {
   type AgentRowView,
 } from "./_lib/agent-roster";
 import { AgentListRow, type AgentOwnerFace } from "./_lib/agent-list-row";
-import { AgentRoleChip } from "./_lib/agent-role-chip";
+import { AgentRoleChip, useAgentRoles } from "./_lib/agent-role-chip";
+import { agentRoleFace, synapAiRoleFace } from "./_lib/agent-role";
 import { AddAgentButton } from "./_lib/add-agent";
 import { en, fr } from "./_lib/copy";
 
@@ -128,6 +131,9 @@ function AgentsInner() {
   });
   const synapAiId = synapAi.data?.agentUserId ?? null;
   const { viewerId, ownerName } = useAgentPeople();
+  // Every role an agent can hold (Permissions' list): a row's chip names the
+  // one its access equals.
+  const roles = useAgentRoles();
 
   useEffect(() => {
     if (list.isError) redirectToLoginIfUnauthorized(list.error);
@@ -237,7 +243,7 @@ function AgentsInner() {
               name={nameOf(v)}
               sub={v.row.hostComputer?.name ?? null}
               owner={ownerFace(v)}
-              role={<AgentRoleChip holder={{ kind: "agent", id: v.row.id }} />}
+              role={<AgentRoleChip face={agentRoleFace(v.row, roles)} />}
               mark={mark}
               markHref={v.needsReview ? agentReviewHref(v.row) : null}
               synapAi={!!v.row.isPersonalAgent}
@@ -303,6 +309,7 @@ function AgentsInner() {
           read={synapAi}
           ownerName={viewerId ? t("owner.you") : null}
           viewerId={viewerId}
+          roles={roles}
           onOpen={openAgent}
         />
 
@@ -374,6 +381,7 @@ function YourAi({
   read,
   ownerName,
   viewerId,
+  roles,
   onOpen,
 }: {
   read: {
@@ -384,6 +392,7 @@ function YourAi({
   };
   ownerName: string | null;
   viewerId: string | null;
+  roles: readonly GrantRole[] | null;
   onOpen: (id: string) => void;
 }) {
   const t = useT(CATALOGS);
@@ -410,11 +419,7 @@ function YourAi({
                   }
                 : null
             }
-            role={
-              s.connected ? (
-                <AgentRoleChip holder={{ kind: "key", id: s.keyId }} />
-              ) : null
-            }
+            role={<AgentRoleChip face={synapAiRoleFace(s, roles)} />}
             mark={yourAiMark(s)}
             synapAi
             yourAi

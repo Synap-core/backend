@@ -104,7 +104,15 @@ import {
   OwnerFace,
   type AgentOwnerFace,
 } from "../../../(admin)/agents/_lib/agent-list-row";
-import { AgentRoleChip } from "../../../(admin)/agents/_lib/agent-role-chip";
+import {
+  AgentRoleChip,
+  AgentRoleSummary,
+  useAgentRoles,
+} from "../../../(admin)/agents/_lib/agent-role-chip";
+import {
+  agentRoleFace,
+  synapAiRoleFace,
+} from "../../../(admin)/agents/_lib/agent-role";
 import {
   en as agentsEn,
   fr as agentsFr,
@@ -912,6 +920,8 @@ export function AgentObject({
   });
   const { viewerId, ownerName } = useAgentPeople();
   const ta = useT(AGENTS_CATALOGS);
+  // The roles its access is matched against (Permissions' list, lane W3).
+  const roles = useAgentRoles();
   // Pause / Resume, in the header (`agentUsers.setPaused`: its owner or a pod
   // admin, the pod's gate served as `viewerCanDisconnect`). A refusal stays
   // on the page (`WriteRefusal`), never a toast that folds.
@@ -1091,11 +1101,11 @@ export function AgentObject({
               : null;
           })()
         : null;
-  const roleHolder = synapAi
-    ? synapAi.connected
-      ? ({ kind: "key", id: synapAi.keyId } as const)
-      : null
-    : ({ kind: "agent", id: row.id } as const);
+  // Its role: the one its access equals (`roleOfAgent`); a Synap AI's is on
+  // its key.
+  const roleFace = synapAi
+    ? synapAiRoleFace(synapAi, roles)
+    : agentRoleFace(row, roles);
   const facts = agentFacts(
     view,
     ownerName,
@@ -1119,7 +1129,7 @@ export function AgentObject({
               <OwnerFace owner={ownerFace} />
             </span>
           )}
-          {roleHolder && <AgentRoleChip holder={roleHolder} />}
+          <AgentRoleChip face={roleFace} />
         </span>
       ),
       status: mark.word
@@ -1239,7 +1249,10 @@ export function AgentObject({
             {synapAi && !synapAi.connected ? (
               <SynapAiConnect keyId={synapAi.keyId} />
             ) : (
-              accessSection
+              <>
+                <AgentRoleSummary face={roleFace} />
+                {accessSection}
+              </>
             )}
             <AgentGovernance
               agentUserId={row.id}

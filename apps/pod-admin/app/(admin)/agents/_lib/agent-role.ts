@@ -1,37 +1,71 @@
 /**
  * An agent's ROLE, as Agents reads it — pure. A role is what Permissions
  * names a set of access (a built-in one, "Standard", or a pod role); its home
- * is Permissions › Roles, and an agent shows it read-only (polish rule 5).
+ * is Permissions › Roles (polish rule 5), so Agents only names it and opens
+ * it. The ONE rule is Permissions' (`app/_lib/access/roles.ts`, lane W3):
+ * an agent holds the role its limits equal, by value (`roleOfAgent`).
  *
- * The role comes from the holder's access reading (`access.forHolder`) when
- * the pod serves it there (`role`); Agents never re-derives one from labels.
+ *  - an ordinary agent: its limits (`agentCapabilities`); empty limits are
+ *    full access (`agentCapabilitiesToDraft`), never "unset";
+ *  - the person's own Synap AI: the grant on its pod-held key (decision
+ *    9bd40dfc), when it holds exactly one; none yet = not connected;
+ *  - another person's Synap AI: its key is theirs, so nothing is claimed.
  */
 
-import type { AccessReadingLike } from "../../../_lib/access/access-view";
-import { navHref } from "../../../../lib/console-nav";
-
-/** The role a reading names: its id (a preset id or a pod role's uuid) and name. */
-export interface ReadingRole {
-  readonly id: string;
-  readonly name: string;
-}
-
-export type ReadingWithRole = AccessReadingLike & {
-  readonly role?: ReadingRole | null;
-};
-
-/** The role the reading names, or null when it names none (or is older). */
-export function readingRole(
-  reading: ReadingWithRole | null | undefined
-): ReadingRole | null {
-  const r = reading?.role;
-  return r && typeof r.id === "string" && typeof r.name === "string" ? r : null;
-}
+import {
+  agentCapabilitiesToDraft,
+  matchGrantRole,
+  type GrantRole,
+} from "@synap-core/types/grants";
+import {
+  agentCapabilities,
+  roleOfAgent,
+  type RoleAgentLike,
+} from "../../../_lib/access/roles";
 
 /**
- * Where a role chip opens: Permissions, focused on that role when there is
- * one (its home), else Permissions itself.
+ * What a row or a header says about the role: the role it holds, "custom"
+ * (its access equals no role), or nothing to say.
  */
-export function agentRoleHref(role: ReadingRole | null): string {
-  return navHref("whoCan", role ? { role: role.id } : undefined);
+export type AgentRoleFace =
+  { kind: "role"; role: GrantRole } | { kind: "custom" } | { kind: "none" };
+
+/** An ordinary agent's role, from its limits. */
+export function agentRoleFace(
+  agent: Pick<RoleAgentLike, "agentMetadata"> & {
+    id: string;
+    isPersonalAgent?: boolean | null;
+  },
+  roles: readonly GrantRole[] | null
+): AgentRoleFace {
+  // Roles not read yet (or failed): say nothing rather than "custom".
+  if (!roles) return { kind: "none" };
+  // A person's Synap AI holds its role on its key, not in its limits.
+  if (agent.isPersonalAgent) return { kind: "none" };
+  const role = roleOfAgent(
+    agentCapabilities({
+      id: agent.id,
+      name: null,
+      agentMetadata: agent.agentMetadata,
+    }),
+    roles
+  );
+  return role ? { kind: "role", role } : { kind: "custom" };
+}
+
+/** The person's own Synap AI's role, from the grant on its key. */
+export function synapAiRoleFace(
+  status: {
+    connected: boolean;
+    grants: ReadonlyArray<{ permissions: readonly string[] }>;
+  },
+  roles: readonly GrantRole[] | null
+): AgentRoleFace {
+  if (!roles || !status.connected) return { kind: "none" };
+  if (status.grants.length !== 1) return { kind: "custom" };
+  const role = matchGrantRole(
+    agentCapabilitiesToDraft(status.grants[0]!.permissions),
+    roles
+  );
+  return role ? { kind: "role", role } : { kind: "custom" };
 }

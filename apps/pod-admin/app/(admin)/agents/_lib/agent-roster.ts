@@ -68,6 +68,8 @@ export interface AgentRosterRowLike
   agentRole?: string | null;
   /** When its owner or a pod admin paused it (`agentUsers.setPaused`); null = not paused. */
   pausedAt?: string | Date | null;
+  /** Its stored metadata; its limits (`capabilities`) decide its role. */
+  agentMetadata?: unknown;
 }
 
 /** The slice of a `diagnose.agents` standing this page reads. */

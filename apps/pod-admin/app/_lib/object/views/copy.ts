@@ -111,8 +111,6 @@ export const en = {
   "agent.runsOn.modelDefault": "{model} · the pod’s default",
   "agent.runsOn.modelFailed": "Couldn’t read which model it runs on.",
   "agent.runsOn.providers": "AI providers",
-  "agent.role.title": "Role",
-  "agent.role.change": "Change",
   "agent.exceptions.door": "Permissions › Exceptions",
   "agent.knows.skills": "Skills",
   "agent.knows.rules": "Rules",
@@ -366,8 +364,6 @@ export const fr: Catalog<typeof en> = {
   "agent.runsOn.modelFailed":
     "Impossible de lire sur quel modèle il fonctionne.",
   "agent.runsOn.providers": "Fournisseurs d’IA",
-  "agent.role.title": "Rôle",
-  "agent.role.change": "Changer",
   "agent.exceptions.door": "Permissions › Exceptions",
   "agent.knows.skills": "Compétences",
   "agent.knows.rules": "Règles",

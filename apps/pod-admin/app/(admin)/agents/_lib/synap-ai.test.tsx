@@ -97,6 +97,8 @@ import AgentPage from "../[id]/page";
 import { SynapAiAccess } from "../../../_lib/access/synap-ai-access";
 import { KeySections } from "../../keys/_lib/key-sections";
 import {
+  AI_READ_PROPOSE_ROLE_ID,
+  GRANT_PRESETS,
   EVERY_KIND_ROW_LABEL,
   GRANT_SUBJECT_CATALOG,
   grantActionLabel,
@@ -417,7 +419,9 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
       ),
     ].map((m) => text(m[1]!));
     expect(checked).toHaveLength(1);
-    expect(checked[0]).toContain("AI — read & propose");
+    expect(checked[0]).toContain("Standard");
+    // Permissions' name for the preset, never its system name.
+    expect(page).not.toContain("AI — read & propose");
     expect(page).toContain("Read-only site");
     expect(page).not.toContain("Full access");
     expect(page).toMatch(/\bConnect\b/);
@@ -511,5 +515,44 @@ describe("/agents/[id]: the four tabs", () => {
     expect(html).toContain('href="/rules"');
     // Phase 1 says where they are, never that this agent knows them.
     expect(page).toContain("In this pod");
+  });
+});
+
+// The role chip (lead decision, 11 Dec 2026): Permissions' rule and words
+// (`roleOfAgent`, `roleName`, `roleHref`, lane W3), never a second scale.
+describe("Agents: each row's role is Permissions' role, as a door", () => {
+  const STANDARD = GRANT_PRESETS.find((p) => p.id === AI_READ_PROPOSE_ROLE_ID)!;
+  const withRoles = (caps: string[] | undefined) => {
+    answer();
+    h.answers.set("grantRoles.list", []);
+    const rows = h.answers.get("agentUsers.list") as Array<
+      Record<string, unknown>
+    >;
+    rows[1] = {
+      ...rows[1],
+      agentMetadata: caps === undefined ? null : { capabilities: caps },
+    };
+    return renderToStaticMarkup(<AgentsPage />);
+  };
+
+  it("limits equal to the AI preset read Standard, opening its role page", () => {
+    const html = withRoles([...STANDARD.grant.permissions]);
+    expect(text(html)).toContain("Standard");
+    expect(html).toContain(
+      `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
+    );
+  });
+
+  it("an ordinary agent with no limits has full access, never unset", () => {
+    const html = withRoles(undefined);
+    expect(text(html)).toContain("Full access");
+    expect(html).toContain('href="/permissions/roles/full-access"');
+  });
+
+  it("limits equal to no role read Custom; roles not read yet say nothing", () => {
+    expect(text(withRoles(["entity.note.read"]))).toContain("Custom");
+    answer();
+    const page = text(renderToStaticMarkup(<AgentsPage />));
+    expect(page).not.toMatch(/\bCustom\b|\bStandard\b/);
   });
 });

@@ -28,6 +28,7 @@ export const en = {
   "owner.you": "You",
   "owner.open": "Opens {owner} in People",
   "role.open": "Opens the role {role} in Permissions",
+  "role.title": "Role",
   "add.button": "Add agent",
   "add.menu": "How the new agent runs",
   "add.computer.description": "A program on a computer. The pod can start it.",
@@ -61,6 +62,7 @@ export const fr: Catalog<typeof en> = {
   "owner.you": "Vous",
   "owner.open": "Ouvre {owner} dans Personnes",
   "role.open": "Ouvre le rôle {role} dans Permissions",
+  "role.title": "Rôle",
   "add.button": "Ajouter un agent",
   "add.menu": "Comment le nouvel agent fonctionne",
   "add.computer.description":

@@ -27,7 +27,7 @@ import { useState, type ReactNode } from "react";
 import type { AgentRunsOn } from "@synap-core/types/agents";
 import {
   AI_READ_PROPOSE_ROLE_ID,
-  GRANT_PRESETS,
+  type AccessAreaId,
   type GrantRole,
 } from "@synap-core/types/grants";
 import { resolveAgentRunsOnLabel } from "@synap-core/types/vocabulary";
@@ -44,6 +44,11 @@ import { useSetKeyGrants } from "../../presence/use-sensitive-actions";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectPage } from "../content/markdown-model";
 import { objectViewsT } from "./copy";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { builtInRoles, roleLine, roleName } from "../../access/roles";
+import { ROLES_CATALOGS } from "../../access/roles-copy";
+import { ACCESS_CATALOGS } from "../../access/copy";
+import { andList, areaWord } from "../../access/access-view";
 
 /** A titled block of a tab. */
 export function TabSection({
@@ -332,14 +337,13 @@ function KnowList({
 
 // ─── May do: connecting a person's Synap AI ─────────────────────────
 
-/** The roles a Synap AI is connected with, the AI default first. */
-export function synapAiConnectRoles(
-  presets: readonly GrantRole[] = GRANT_PRESETS
-): GrantRole[] {
-  const order = [AI_READ_PROPOSE_ROLE_ID, "read-only-site"];
-  return order
-    .map((id) => presets.find((p) => p.id === id))
-    .filter((r): r is GrantRole => !!r);
+/**
+ * The roles a Synap AI is connected with: Permissions' built-in roles in
+ * their order (Standard first), but never Full access on a first connect
+ * (Customise is the door to more).
+ */
+export function synapAiConnectRoles(): GrantRole[] {
+  return builtInRoles().filter((r) => r.id !== "full-access");
 }
 
 /**
@@ -351,11 +355,17 @@ export function synapAiConnectRoles(
  */
 export function SynapAiConnect({ keyId }: { keyId: string }) {
   const t = objectViewsT();
+  // The roles' names and lines are Permissions' (lane W3): "Standard".
+  const tr = useT(ROLES_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
+  const words = {
+    area: (id: AccessAreaId) => areaWord(ta, id),
+    and: (items: string[]) => andList(ta, items),
+  };
   const utils = trpc.useUtils();
   const roles = synapAiConnectRoles();
-  const [picked, setPicked] = useState<string>(
-    roles[0]?.id ?? AI_READ_PROPOSE_ROLE_ID
-  );
+  // The declared default for an AI (Standard), never the first listed.
+  const [picked, setPicked] = useState<string>(AI_READ_PROPOSE_ROLE_ID);
   const [customising, setCustomising] = useState(false);
   const refresh = () => {
     void utils.synapAi.status.invalidate();
@@ -366,7 +376,9 @@ export function SynapAiConnect({ keyId }: { keyId: string }) {
       refresh();
       const role = roles.find((r) => r.id === picked);
       addToast({
-        title: t("agent.connect.done", { role: role?.name ?? "" }),
+        title: t("agent.connect.done", {
+          role: role ? roleName(tr, role) : "",
+        }),
         color: "success",
       });
     },
@@ -402,7 +414,7 @@ export function SynapAiConnect({ keyId }: { keyId: string }) {
                   aria-hidden
                   className={`h-3 w-3 rounded-full ring-1 ring-inset ${on ? "bg-primary ring-primary" : "ring-foreground/30"}`}
                 />
-                {r.name}
+                {roleName(tr, r)}
                 {r.id === AI_READ_PROPOSE_ROLE_ID && (
                   <span className="rounded-md px-1.5 text-[11px] font-normal text-foreground/60 ring-1 ring-inset ring-foreground/12">
                     {t("agent.connect.default")}
@@ -410,7 +422,7 @@ export function SynapAiConnect({ keyId }: { keyId: string }) {
                 )}
               </span>
               <span className="pl-5 text-[12px] text-foreground/65">
-                {r.description}
+                {roleLine(tr, r, words)}
               </span>
             </button>
           );
