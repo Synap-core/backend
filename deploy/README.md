@@ -264,12 +264,13 @@ synap update --status            # is an update running, in which phase, can it 
 synap update --follow            # watch the running update again
 synap update --cancel            # stop it while that changes nothing on the pod
 synap update --release fast --replace   # stop a running update, then run this one
+synap update --release fast --no-smoke  # skip the console render smoke (below), this run only
 ```
 
 A person's `synap update` runs on its own and the terminal only watches it
 (Ctrl-C stops the watching, never the update). The engine writes
-`deploy/state/update-run` with its phase: `resolve`, `build`, `checks`, `pull`
-and `backup` change nothing on the pod, so `--cancel` (and `--replace`) stop
+`deploy/state/update-run` with its phase: `resolve`, `build`, `checks`, `pull`,
+`smoke` and `backup` change nothing on the pod, so `--cancel` (and `--replace`) stop
 the update there and record `stopped by an operator`. From `apply` (migrations,
 swap) on, a stop is a rollback, which the engine does by itself on a failure:
 `--cancel` refuses, and says so. A word that is not a release id or a channel
@@ -278,13 +279,36 @@ swap) on, a stop is a rollback, which the engine does by itself on a failure:
 the lock, the message names the phase and the commands above.
 
 Every update takes a lock, reads the release manifest, runs preflight checks,
-pulls images by digest, takes a verified backup, runs the migrations, starts a
+pulls images by digest, smokes the new console, takes a verified backup, runs the migrations, starts a
 canary, swaps services, and verifies. Any failure rolls back to the previous
 images and deploy files; it never restores data. The database keeps the schema
 the migrations left (migrations are forward-only, see CONTRIBUTING.md), and the
 engine prints the `synap restore <pre-update dump>` command for an operator who
 chooses to discard what was written since. The outcome is recorded in
 `deploy/state/last-update.json` (`dbRestored: false`, `schema`, `backup`).
+
+**The console render smoke** (phase `smoke`, after the pull, before anything
+changes; incident of 10 Dec 2026). When the release brings a new pod admin
+image, the engine runs that image once in a throwaway container: `docker run
+--rm <pod-admin image> node scripts/ci/pod-admin-smoke.mjs --server
+apps/pod-admin/server.js`. The smoke ships inside the image, starts a stub pod
+and the console on the container's own loopback, and checks that signed-in
+pages render (200, with the pod address), `/` redirects and a signed-out visit
+goes to `/login`. It never touches the running console, its port or the data.
+
+| Smoke result                                                                            | What the update does                                                                                                         |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| passed (exit 0)                                                                         | goes on                                                                                                                      |
+| a page failed (exit 3)                                                                  | refuses the release: the failed pages are printed, recorded `aborted` ("the new console failed its render smoke: …"), exit 1 |
+| did not run (any other exit, or no verdict in `SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC`, 420 s) | refuses the release as unknown, never as a broken console: "console render smoke did not run: …", exit 1                     |
+
+Either way nothing was changed: the previous console never stopped serving, and
+the message names it with its health. The whole smoke output is in
+`deploy/state/update/console-smoke.log`. An unchanged console image is not
+smoked. `synap update … --no-smoke` (or `SYNAP_UPDATE_CONSOLE_SMOKE=0` in the
+environment) installs the release without the smoke, with a warning: needed for
+a release whose console image predates the smoke (it ships no smoke script, so
+the smoke "did not run").
 
 Started from a terminal, the update runs on its own and the terminal only
 watches its log (`deploy/state/runs/update-*.log`). Ctrl-C, a closed SSH session

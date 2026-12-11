@@ -41,6 +41,10 @@
 #   kratosdown  rollback, Kratos never ready     → rollback_failed (N1)
 #   unhealthy/starting  Docker health not healthy after the swap → rollback (N2);
 #   slowstart/unhealthybefore  long start_period / already unhealthy → warned, not rolled back
+#   smoke*      the release's console renders (H2), after the pull, before anything changes:
+#               a failed page refuses the release (the previous console keeps serving,
+#               re-checked); a smoke that did not run refuses it as unknown; --no-smoke;
+#               an unchanged console image is not smoked
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -248,6 +252,8 @@ case "$*" in
   "inspect -f {{range .Config.Env}}"*) echo "PGDATA=/home/postgres/pgdata/data"; exit 0 ;;
   "inspect -f {{range .Mounts}}"*) echo "/home/postgres/pgdata"; exit 0 ;;
   "inspect -f {{.Image}} "*) echo "sha256:$(printf 'f%.0s' $(seq 1 64))"; exit 0 ;;
+  "inspect -f {{.Config.Image}} pa1") envget SYNAP_IMAGE_POD_ADMIN; exit 0 ;;   # the running console
+  "inspect -f {{if .State.Health}}"*" pa1") echo healthy; exit 0 ;;
   "inspect"*) exit 0 ;;
   "image inspect -f"*) echo "sha256:x"; exit 0 ;;
   "image inspect --format {{range .RepoDigests}}"*)   # what a pull by tag recorded
@@ -264,6 +270,24 @@ case "$*" in
     # test can find (and stop) its own sleeper without ever touching another run's.
     [ -n "${FAKE_BUILD_SLEEP:-}" ] && exec -a "fake-build $FAKE" sleep "$FAKE_BUILD_SLEEP"
     echo "$t" >> "$F/images"; exit 0 ;;
+  "run --rm --name synap-console-smoke "*)
+    # The console render smoke, run from INSIDE the release's console image
+    # ($5). FAKE_SMOKE plays its verdicts by the smoke's exit codes
+    # (scripts/ci/pod-admin-smoke.mjs EXIT): pass 0 · fail 3 (a page failed) ·
+    # and four ways of NOT running: nostart 2, nomodule 1 (node: an image
+    # without the script), daemon 125 (docker), hang (killed by the timeout).
+    echo "$5" >> "$F/smoke_runs"
+    case "${FAKE_SMOKE:-pass}" in
+      pass) echo "Console ready after 900 ms"; echo "✓ GET /home (signed in): 200"; echo "All 6 pages as expected in 1200 ms"; exit 0 ;;
+      fail) echo "Console ready after 900 ms"; echo "✓ GET /login (signed out): 200"
+        echo "✗ GET /home (signed in): status 500, expected 200; Next's empty error shell: the server render threw (read the console log below)"
+        echo "    status 500"; echo '    body: "<!DOCTYPE html><html><head>"'
+        echo "── console log (last 60 lines) ──"; echo "ReferenceError: Cannot access 'l' before initialization"; exit 3 ;;
+      nostart) echo "the console exited before it answered (code 1, signal null)" >&2; exit 2 ;;
+      nomodule) printf '%s\n' "node:internal/modules/cjs/loader:1228" "  throw err;" "  ^" "" "Error: Cannot find module '/app/scripts/ci/pod-admin-smoke.mjs'" "    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)" >&2; exit 1 ;;
+      daemon) echo "docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock." >&2; exit 125 ;;
+      hang) exec sleep 30 ;;
+    esac; exit 0 ;;
   "run --rm --entrypoint sh "*" -c "*)
     # The postgres image's TimescaleDB libraries: FAKE_TSDB_LIBS_NEW for a
     # release's moved postgres image (PG_DIGEST=b), FAKE_TSDB_LIBS otherwise —
@@ -1357,5 +1381,79 @@ mkdir -p "$TMP/rel/channel-fast"; cp "$TMP/rel/$R2/release.json" "$TMP/rel/chann
 echo "SYNAP_UPDATE_CHANNEL=fast" >> "$DEPLOY/.env"
 run_update; rc=$?
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && ok "channel: bare \`synap update\` follows SYNAP_UPDATE_CHANNEL=fast" || { bad "channel: rc=$rc current=$(cur_id)"; show; }
+
+# ── 11. the console render smoke (incident 10 Dec 2026, H2) ──────────────────
+# Before anything changes, the release's console image renders its pages
+# against a stub pod in a throwaway container. A page that fails refuses the
+# update with nothing to roll back: the previous console keeps serving, and
+# the report says what failed and which console serves. A smoke that could not
+# run refuses it too, reported as "did not run", never as a broken console.
+smokes() { [ -f "$FAKE/smoke_runs" ] && wc -l < "$FAKE/smoke_runs" | tr -d ' ' || echo 0; }
+untouched() { # the pod is exactly as it was: release, .env, no backup, no migration, no recreate
+  [ "$(cur_id)" = "$R1" ] && cmp -s "$DEPLOY/.env" "$S/env.orig" \
+    && ! grep -qE "pg_dump|backend-migrate|force-recreate|up -d" "$FAKE/log"
+}
+NEW_PA="ghcr.io/synap-core/pod-admin@sha256:$NEW_DIGEST"
+OLD_PA="ghcr.io/synap-core/pod-admin@sha256:$(D64 a)"
+
+setup smokepass r1; publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(envpin SYNAP_IMAGE_POD_ADMIN)" = "$NEW_PA" ] \
+  && ok "smokepass: a passing smoke installs the release and its new console" || { bad "smokepass: rc=$rc current=$(cur_id) console=$(envpin SYNAP_IMAGE_POD_ADMIN)"; show; }
+[ "$(smokes)" = 1 ] && [ "$(cat "$FAKE/smoke_runs")" = "$NEW_PA" ] \
+  && grep -q "^run --rm --name synap-console-smoke $NEW_PA node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/server.js$" "$FAKE/log" \
+  && ok "smokepass: the smoke ran once, inside the release's console image, by digest" || bad "smokepass: smoke runs: $(cat "$FAKE/smoke_runs" 2>/dev/null)"
+p=$(grep -n "^pull " "$FAKE/log" | tail -1 | cut -d: -f1); k=$(grep -n "^run --rm --name synap-console-smoke " "$FAKE/log" | head -1 | cut -d: -f1)
+b=$(grep -n "pg_dump" "$FAKE/log" | head -1 | cut -d: -f1)
+[ -n "$p" ] && [ -n "$k" ] && [ -n "$b" ] && [ "$p" -lt "$k" ] && [ "$k" -lt "$b" ] \
+  && grep "^run --rm --name synap-console-smoke " "$FAKE/phase-log" | head -1 | grep -q 'phase=smoke safe=1' \
+  && ok "smokepass: order is pull → smoke → backup, in phase 'smoke', safe (nothing changed yet)" || bad "smokepass: order pull=$p smoke=$k backup=$b; $(grep '^run --rm --name synap-console-smoke ' "$FAKE/phase-log" | head -1)"
+grep -q "console render smoke passed (All 6 pages as expected" "$S/out" && ok "smokepass: the pass is reported" || bad "smokepass: no pass line"
+
+setup smokefail r1; publish "$R2" 0012_new.sql
+FAKE_SMOKE=fail run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && untouched && [ "$(smokes)" = 1 ] \
+  && ok "smokefail: a page that fails refuses the release before anything changed (rc=$rc, still $R1, .env unchanged, no backup, no recreate)" || { bad "smokefail: rc=$rc current=$(cur_id)"; show; }
+[ "$(last status)" = aborted ] && case "$(last reason)" in "the new console failed its render smoke: ✗ GET /home (signed in): status 500"*) true ;; *) false ;; esac \
+  && notified aborted && ok "smokefail: recorded aborted, the reason names the failed page" || bad "smokefail: status=$(last status) reason=$(last reason)"
+grep -q "console FAILED its render smoke" "$S/out" && grep -q "✗ GET /home (signed in): status 500" "$S/out" && grep -q "    status 500" "$S/out" \
+  && ! grep -q "ReferenceError" "$S/out" \
+  && ok "smokefail: the smoke's own failure lines are printed (the console log stays in the smoke log)" || { bad "smokefail: failure lines not printed"; show; }
+grep -q "Nothing was changed: the pod keeps serving $R1; its console: $OLD_PA (healthy)" "$S/out" \
+  && grep -q "ReferenceError" "$DEPLOY/state/update/console-smoke.log" \
+  && ok "smokefail: says the previous console still serves, re-checked (image + health), and where the whole output is" || { bad "smokefail: no 'still serving' line"; show; }
+
+for how in nostart nomodule daemon; do
+  setup "smokenotrun-$how" r1; publish "$R2" 0012_new.sql
+  FAKE_SMOKE="$how" run_update --release "$R2"; rc=$?
+  [ "$rc" != 0 ] && untouched && [ "$(last status)" = aborted ] \
+    && case "$(last reason)" in "console render smoke did not run: exit "*) true ;; *) false ;; esac \
+    && grep -q "the console render smoke did not run (exit" "$S/out" && ! grep -q "FAILED its render smoke" "$S/out" \
+    && grep -q "synap update --release $R2 --no-smoke" "$S/out" \
+    && ok "smokenotrun-$how: a smoke that could not run changes nothing and says 'did not run', never 'failed' ($(last reason | cut -c1-90))" \
+    || { bad "smokenotrun-$how: rc=$rc status=$(last status) reason=$(last reason)"; show; }
+done
+if command -v timeout >/dev/null 2>&1; then
+  setup smokehang r1; publish "$R2" 0012_new.sql
+  FAKE_SMOKE=hang SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC=1 run_update --release "$R2"; rc=$?
+  [ "$rc" != 0 ] && untouched && [ "$(last reason)" = "console render smoke did not run: no verdict within 1 s (SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC)" ] \
+    && grep -q "^rm -f synap-console-smoke$" "$FAKE/log" \
+    && ok "smokehang: a smoke with no verdict in time is 'did not run', and its container is removed" || { bad "smokehang: rc=$rc reason=$(last reason)"; show; }
+fi
+
+# --no-smoke rides the environment through the handoff to the release's own
+# engine (a bundle): with a failing smoke, the release is installed anyway.
+setup smokeoff r1; publish "$R2" 0012_new.sql bundle
+FAKE_SMOKE=fail run_update --release "$R2" --no-smoke; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(smokes)" = 0 ] && grep -q "Handing the rest of the update" "$S/out" \
+  && grep -q "console render smoke OFF" "$S/out" \
+  && ok "smokeoff: --no-smoke installs without the smoke, through the handoff, and warns" || { bad "smokeoff: rc=$rc current=$(cur_id) smokes=$(smokes)"; show; }
+
+# The console image is unchanged: it already serves the pod, nothing to check.
+setup smokesame r1; publish "$R2" 0012_new.sql
+jq --arg pa "$NEW_PA" '.images.SYNAP_IMAGE_POD_ADMIN = $pa' "$DEPLOY/state/current-release.json" > "$S/cr" && mv "$S/cr" "$DEPLOY/state/current-release.json"
+FAKE_SMOKE=fail run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(smokes)" = 0 ] && grep -q "console image unchanged" "$S/out" \
+  && ok "smokesame: an unchanged console image is not smoked again" || { bad "smokesame: rc=$rc smokes=$(smokes)"; show; }
 
 exit $fail

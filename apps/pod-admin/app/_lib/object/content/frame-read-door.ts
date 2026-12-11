@@ -19,6 +19,11 @@
  * never sent with a project lens (a read that names both is refused, not
  * narrowed).
  *
+ * Each read also carries its frame LOAD (`loadId`, `depth`: the leaf's
+ * `read-load.ts`, stamped by the frame host): the door logs them to measure
+ * reads per load, never uses them for access. A read with no load (a caller
+ * outside a frame host) sends neither.
+ *
  * A refusal (403 `FRAME_READ_UNDECLARED` / `FRAME_SPACE_FORBIDDEN`, 400
  * `FRAME_READ_UNKNOWN_OP`, 404) throws: the frame host answers the frame with
  * the error, never with an empty answer.
@@ -27,6 +32,7 @@
 import {
   CELL_FRAME_NO_READS,
   type CellBridgeParamValue,
+  type CellBridgeReadLoad,
   type CellBridgeReadOp,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
@@ -138,7 +144,8 @@ export function reviewLens(
 
 export type FrameRead = (
   op: CellBridgeReadOp,
-  params: Record<string, CellBridgeParamValue>
+  params: Record<string, CellBridgeParamValue>,
+  load?: CellBridgeReadLoad
 ) => Promise<unknown>;
 
 /** The code the door answers (400) to a project filter it cannot narrow a read to. */
@@ -173,7 +180,9 @@ export function readThroughFrameDoor(
   op: CellBridgeReadOp,
   params: Record<string, CellBridgeParamValue>,
   lens: FrameReadLens,
-  cache?: FrameReadCache | null
+  cache?: FrameReadCache | null,
+  /** The frame load this read belongs to (logged, never used for access). */
+  load?: CellBridgeReadLoad
 ): Promise<unknown> {
   // The door answers 400 to a project lens with a project filter: refuse here
   // too, loudly, never by quietly reading the whole space.
@@ -201,6 +210,9 @@ export function readThroughFrameDoor(
     ...(surface.kind === "cell-version" && lens.withMyData === true
       ? { withMyData: true }
       : {}),
+    // The frame load this read belongs to (logged, never used for access;
+    // `frameReadQueryKey` leaves it out of the cache key).
+    ...(load ? { loadId: load.loadId, depth: load.depth } : {}),
   };
   return cachedFrameRead(cache, input as FrameReadInput, (asked) =>
     client.surfaces.frameRead.query(asked as typeof input)
@@ -223,6 +235,6 @@ export function frameReadFor(
       throw new Error(CELL_FRAME_NO_READS);
     };
   }
-  return (op, params) =>
-    readThroughFrameDoor(client, surface, op, params, lens, cache);
+  return (op, params, load) =>
+    readThroughFrameDoor(client, surface, op, params, lens, cache, load);
 }

@@ -274,6 +274,9 @@ describe("a project reads with the project lens", () => {
         params: { id: ENTITY },
         workspaceId: SPACE,
         projectId: PROJECT,
+        // The frame load the host stamped (logged by the door).
+        loadId: expect.any(String),
+        depth: 1,
       },
     ]);
   });

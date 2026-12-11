@@ -30,8 +30,16 @@
  * Usage:
  *   node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/.next/standalone/apps/pod-admin/server.js
  *   node scripts/ci/pod-admin-smoke.mjs --image pod-admin:smoke-test
- * Exit: 0 every page as expected, 1 a page failed, 2 the console did not
- * start (or bad usage). Tripwire: pod-admin-smoke.tripwire.test.ts.
+ *   docker run --rm <pod-admin image> node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/server.js
+ * The last form is what `synap update` runs before it installs a release's
+ * console (the image ships this file, apps/pod-admin/Dockerfile; H2).
+ *
+ * Exit (EXIT below): 0 every page as expected; 3 the smoke RAN and a page
+ * failed (the only answer on which `synap update` refuses the console as
+ * broken); 2 the smoke could not run (bad usage, the console did not start,
+ * the stub could not listen, the smoke itself threw). Not 1: node exits 1 on
+ * its own for an uncaught error or a missing script, which must never read as
+ * "the console is broken". Tripwire: pod-admin-smoke.tripwire.test.ts.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -81,6 +89,9 @@ export const PAGES = [
     to: `/login?return=${encodeURIComponent("/home")}`,
   },
 ];
+
+/** The exit codes, one meaning each (header). `synap update` reads them. */
+export const EXIT = Object.freeze({ PASSED: 0, NOT_RUN: 2, PAGES_FAILED: 3 });
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const READY_TIMEOUT_MS = 90_000;
@@ -433,12 +444,12 @@ async function main(argv) {
     console.error(
       "usage: pod-admin-smoke.mjs --server <standalone server.js> | --image <tag>"
     );
-    return 2;
+    return EXIT.NOT_RUN;
   }
   if (args.server && !existsSync(args.server)) {
     const msg = `${args.server} does not exist: the pod admin build did not produce its standalone output (next.config.ts output: "standalone")`;
     console.error(inActions() ? `::error::${msg}` : msg);
-    return 2;
+    return EXIT.NOT_RUN;
   }
   const stub = await startStubPod();
   const port = await freePort();
@@ -449,21 +460,21 @@ async function main(argv) {
   );
   const consoleProc = startConsole(args, { port, podUrl: stub.url });
   const started = Date.now();
-  let code = 0;
+  let code = EXIT.PASSED;
   try {
     const notReady = await waitReady(baseUrl, consoleProc.exited);
     if (notReady) {
       console.error(inActions() ? `::error::${notReady}` : notReady);
       console.error("── console log (last 60 lines) ──");
       console.error(consoleProc.log.slice(-60).join("\n"));
-      return 2;
+      return EXIT.NOT_RUN;
     }
     console.log(`Console ready after ${Date.now() - started} ms`);
     const results = await smokePages(baseUrl);
     for (const line of formatResults(results)) console.log(line);
     const failed = results.filter((r) => r.reasons.length > 0);
     if (failed.length > 0) {
-      code = 1;
+      code = EXIT.PAGES_FAILED;
       if (inActions())
         for (const f of failed)
           console.log(
@@ -488,5 +499,15 @@ async function main(argv) {
   return code;
 }
 
+/** main, where anything it throws is "could not run", never "a page failed". */
+export async function run(argv) {
+  try {
+    return await main(argv);
+  } catch (e) {
+    console.error(`the smoke could not run: ${e?.stack ?? e}`);
+    return EXIT.NOT_RUN;
+  }
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
-  process.exitCode = await main(process.argv.slice(2));
+  process.exitCode = await run(process.argv.slice(2));
