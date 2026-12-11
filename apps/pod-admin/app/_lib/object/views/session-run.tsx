@@ -408,7 +408,7 @@ function NotRunning({
     );
   }
   const agents = roster.data.agents;
-  const candidates = handOffCandidates(agents, agent.id, work);
+  const candidates = handOffCandidates(agents, { work, except: agent.id });
   const { own, why, door } = notRunningFixOf(agents, agent.id, {
     agentHref: objectPage("agent", agent.id),
     computerHref,
@@ -666,25 +666,31 @@ function Unhanded({
       </SectionCard>
     );
   const agents = roster.data.agents;
-  const candidates = handOffCandidates(agents, "", work);
+  const candidates = handOffCandidates(agents, { work, except: null });
   if (candidates.length === 0) return null;
 
   const handTo = (to: RosterAgentLike) =>
     attach.mutate(
       { id: sessionId, agentId: to.agentUserId },
       {
-        onSuccess: async () => {
+        onSuccess: async (out) => {
+          // Undo only takes off what this hand put on: an agent already on
+          // the session (not added now) stays, and the receipt offers none.
           const key = addToast({
             title: t("run.handedTo", { agent: nameOf(to) }),
             color: "default",
             timeout: UNDO_WINDOW_MS,
-            endContent: (
-              <UndoHand
-                sessionId={sessionId}
-                agentId={to.agentUserId}
-                onAnswered={() => key && closeToast(key)}
-              />
-            ),
+            ...(out.added
+              ? {
+                  endContent: (
+                    <UndoHand
+                      sessionId={sessionId}
+                      agentId={to.agentUserId}
+                      onAnswered={() => key && closeToast(key)}
+                    />
+                  ),
+                }
+              : {}),
           });
           await Promise.all([
             utils.focusSessions.get.invalidate({ id: sessionId }),
@@ -779,6 +785,8 @@ function UndoHand({
         utils.focusSessions.get.invalidate({ id: sessionId }),
         utils.focusSessions.list.invalidate(),
       ]);
+      // The receipt is gone: the reader is put back on the section.
+      document.getElementById(sectionId(sessionId))?.focus();
     },
   });
   return (
@@ -942,6 +950,7 @@ function UndoResume({
         utils.focusSessions.get.invalidate({ id: sessionId }),
         utils.focusSessions.list.invalidate(),
       ]);
+      document.getElementById(sectionId(sessionId))?.focus();
     },
   });
   return (
@@ -983,6 +992,8 @@ function UndoHandOver({
         utils.focusSessions.get.invalidate({ id: sessionId }),
         utils.focusSessions.list.invalidate(),
       ]);
+      // The receipt is gone: the reader is put back on the section.
+      document.getElementById(sectionId(sessionId))?.focus();
     },
   });
   return (

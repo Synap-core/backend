@@ -90,8 +90,11 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
   return (
     <SectionCard
       variant="flat"
-      title={t("agent.live.title")}
-      count={runs.length}
+      // Nothing running, only waiting: the section is named for what it shows.
+      title={
+        runs.length > 0 ? t("agent.live.title") : t("agent.live.waitingTitle")
+      }
+      count={runs.length > 0 ? runs.length : waiting.length}
       actions={
         !all && more > 0 ? (
           <button
@@ -133,9 +136,11 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
       )}
       {shownWaiting.length > 0 && (
         <div data-waiting-runs="">
-          <p className="mt-2 text-[12px] font-medium text-foreground/75">
-            {t("agent.live.waiting", { n: waiting.length })}
-          </p>
+          {runs.length > 0 && (
+            <p className="mt-2 text-[12px] font-medium text-foreground/75">
+              {t("agent.live.waiting", { n: waiting.length })}
+            </p>
+          )}
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {shownWaiting.map((w) => (
               <ResourceRow

@@ -103,9 +103,17 @@ export const en = {
   "setup.allowed": "Allowed to start its agents",
   "add.button": "Add agent",
   "add.menu": "Add an agent to {computer}",
-  "add.loadFailed": "Couldn’t load the agents you can add. Try again",
-  "add.none": "Every agent on the pod is on it. Get more",
+  "add.loadFailed": "Couldn’t load the agents you can add.",
+  "add.none": "Every agent the pod has is already on {computer}.",
+  "add.more": "Get more agents",
+  "add.move": "Move {agent} here",
+  "add.moveWhy": "It is not on any computer yet: move it here from its page.",
+  "add.installsFirst": "Turn on “{setting}” first",
+  "add.installsWhy": "{computer} picks up a new agent through it.",
   "add.waiting": "Waiting for {computer}…",
+  "add.waitingOffline":
+    "Waiting for {computer}: it isn’t answering, so nothing picks it up yet.",
+  "add.details": "Details",
   "add.failed": "Couldn’t add it on {computer}",
   "add.notAdded": "Not added",
   "add.retry": "Try again",
@@ -115,7 +123,7 @@ export const en = {
   "add.fix.agents": "Open Agents",
   "add.refused.notSignedIn": "Only a person signed in can add an agent.",
   "add.refused.installsOff":
-    "{computer} doesn’t install from the pod yet. Turn on “Installs from the pod” in its settings, then add it again.",
+    "{computer} doesn’t install from the pod yet. Turn on “{setting}” in its settings, then add it again.",
   "add.refused.severalUsers":
     "{computer} has several users. Add {agent} on {computer} itself, from the user it is for.",
   "add.refused.noTemplate": "{agent} is no longer installed on the pod.",
@@ -123,7 +131,7 @@ export const en = {
   "add.refused.otherTemplate":
     "{agent} is already on {computer}, from another template.",
   "add.refused.onNoComputer":
-    "You already have {agent} on no computer. Move it onto {computer} from its page instead.",
+    "You already have {agent}, not on any computer. Move it onto {computer} from its page instead.",
   "start.note.linux":
     "It stops when you log out. To keep it running on a server, run this once:",
   "start.note.noService":
@@ -295,9 +303,18 @@ export const fr: Catalog<typeof en> = {
   "setup.allowed": "Autorisé à démarrer ses agents",
   "add.button": "Ajouter un agent",
   "add.menu": "Ajouter un agent à {computer}",
-  "add.loadFailed": "Impossible de charger les agents à ajouter. Réessayer",
-  "add.none": "Chaque agent du pod est déjà dessus. En obtenir d’autres",
+  "add.loadFailed": "Impossible de charger les agents à ajouter.",
+  "add.none": "Chaque agent du pod est déjà sur {computer}.",
+  "add.more": "Obtenir d’autres agents",
+  "add.move": "Déplacer {agent} ici",
+  "add.moveWhy":
+    "Il n’est encore sur aucun ordinateur : déplacez-le ici depuis sa page.",
+  "add.installsFirst": "Activez d’abord « {setting} »",
+  "add.installsWhy": "{computer} reçoit un nouvel agent par là.",
   "add.waiting": "En attente de {computer}…",
+  "add.waitingOffline":
+    "En attente de {computer} : il ne répond pas, donc rien ne le prend en charge pour l’instant.",
+  "add.details": "Détails",
   "add.failed": "Impossible de l’ajouter sur {computer}",
   "add.notAdded": "Pas ajouté",
   "add.retry": "Réessayer",
@@ -308,7 +325,7 @@ export const fr: Catalog<typeof en> = {
   "add.refused.notSignedIn":
     "Seule une personne connectée peut ajouter un agent.",
   "add.refused.installsOff":
-    "{computer} n’installe pas encore depuis le pod. Activez « Installe depuis le pod » dans ses réglages, puis ajoutez-le de nouveau.",
+    "{computer} n’installe pas encore depuis le pod. Activez « {setting} » dans ses réglages, puis ajoutez-le de nouveau.",
   "add.refused.severalUsers":
     "{computer} a plusieurs utilisateurs. Ajoutez {agent} sur {computer} même, depuis l’utilisateur concerné.",
   "add.refused.noTemplate": "{agent} n’est plus installé sur le pod.",
@@ -316,7 +333,7 @@ export const fr: Catalog<typeof en> = {
   "add.refused.otherTemplate":
     "{agent} est déjà sur {computer}, depuis un autre modèle.",
   "add.refused.onNoComputer":
-    "Vous avez déjà {agent} sur aucun ordinateur. Déplacez-le sur {computer} depuis sa page.",
+    "Vous avez déjà {agent}, sur aucun ordinateur. Déplacez-le sur {computer} depuis sa page.",
   "start.note.linux":
     "Il s’arrête quand vous vous déconnectez. Pour qu’il continue sur un serveur, exécutez ceci une fois :",
   "start.note.noService":

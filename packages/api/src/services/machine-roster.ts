@@ -123,7 +123,8 @@ export interface HostedAgentView {
   key: MachineKeyView | null;
   /**
    * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
-   * job's status, when it was queued and the template it adds; null = it
+   * job's status, when it was queued, the template it adds and, when it
+   * failed, what the computer said (its words, a detail); null = it
    * was never added there. An open one (queued, leased, running) means the
    * computer has not made it yet. Optional on the type so a reader built
    * against an older pod (or a sample world) need not set it.
@@ -132,6 +133,7 @@ export interface HostedAgentView {
     status: HostJobStatus;
     queuedAt: Date;
     templateSlug: string | null;
+    error: string | null;
   } | null;
 }
 
@@ -446,10 +448,13 @@ async function loadMachineViews(
           templateSlug: drizzleSql<
             string | null
           >`${hostJobs.spec} ->> 'templateSlug'`,
+          error: hostJobs.error,
         })
         .from(hostJobs)
         .where(
           and(
+            // The computers' own jobs first: the queue index's lead column.
+            inArray(hostJobs.machineUserId, machineIds),
             eq(hostJobs.kind, "agent_add"),
             inArray(
               drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
@@ -465,7 +470,12 @@ async function loadMachineViews(
   const lastAddOf = new Map(
     adds.map((r) => [
       r.agentUserId,
-      { status: r.status, queuedAt: r.queuedAt, templateSlug: r.templateSlug },
+      {
+        status: r.status,
+        queuedAt: r.queuedAt,
+        templateSlug: r.templateSlug,
+        error: r.error,
+      },
     ])
   );
 

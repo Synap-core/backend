@@ -71,6 +71,7 @@ import {
   useSetMachineWakesAgents,
 } from "../../../_lib/presence/use-sensitive-actions";
 import {
+  MOVE_ANCHOR,
   TAKES_ANCHOR,
   START_AGENTS_ANCHOR,
   runningByAgent,
@@ -114,8 +115,9 @@ import {
   RECONNECT_ANCHOR,
   RECONNECT_COMMAND,
   activityLine,
+  addMenuItems,
   addRefusalWords,
-  addableTemplates,
+  addWaitingLine,
   agentAddState,
   belongsToChangeNeedsConfirm,
   belongsToChoices,
@@ -139,6 +141,7 @@ import {
   takesInput,
   takesLine,
   takesSavedLine,
+  type AddRosterAgentLike,
   type AgentTemplateLike,
   type ComputerLike,
   type StartAgentsCard,
@@ -275,6 +278,13 @@ export function ComputerObject({
   const templates = trpc.machines.agentTemplates.useQuery(undefined, {
     enabled: canAdd,
     staleTime: 300_000,
+    retry: false,
+  });
+  // Which of the person's agents are on no computer: "Add agent" offers to
+  // move one here rather than add a second (the pod refuses that).
+  const addRoster = trpc.agentUsers.roster.useQuery(undefined, {
+    enabled: canAdd,
+    staleTime: 30_000,
     retry: false,
   });
   const addAgent = useAddAgentToComputer({
@@ -529,9 +539,6 @@ export function ComputerObject({
             label: tc("tab.overview"),
             content: (
               <div className="flex flex-col gap-5">
-                {/* Setting it up is the next move until it is ready: it
-                    leads; once ready it sits under its agents. */}
-                {!revoked && start.step !== null && setupCard}
                 <FixAnchor id={AGENTS_ANCHOR}>
                   <SectionCard
                     title={tc("obj.agentsTitle")}
@@ -551,12 +558,16 @@ export function ComputerObject({
                             <AddAgentMenu
                               computer={c}
                               templates={templates}
+                              roster={addRoster.data?.agents}
                               pending={addAgent.isPending}
                               onPick={(slug) =>
                                 addAgent.mutate({
                                   machineId: c.id,
                                   templateSlug: slug,
                                 })
+                              }
+                              onInstalls={() =>
+                                goTo(INSTALLS_ANCHOR, "settings")
                               }
                             />
                           )}
@@ -609,7 +620,18 @@ export function ComputerObject({
                     )}
                   </SectionCard>
                 </FixAnchor>
-                {!revoked && start.step === null && setupCard}
+                {/* ONE place in the tree (a switch toggled never remounts
+                    it, so focus stays on it). While setting it up is the
+                    next move it leads, by order only; once ready it sits
+                    under its agents. */}
+                {!revoked && (
+                  <div
+                    className={start.step !== null ? "order-first" : undefined}
+                    data-setup-leads={start.step !== null ? "" : undefined}
+                  >
+                    {setupCard}
+                  </div>
+                )}
                 {/* What is installed on it: what it holds, not a setting. */}
                 {!revoked && (
                   <InstalledHere
@@ -972,16 +994,19 @@ function templateName(
 }
 
 /**
- * "Add agent": one button that opens the agents the pod has and this
- * computer has not (`addableTemplates`); picking one adds it
- * (`machines.addAgent`, with the proof of presence). A failed read says so
- * in the list with a retry; nothing left to add offers the Marketplace.
+ * "Add agent": one button that opens what can be added here
+ * (`addMenuItems`): the templates whose program has no agent on it yet, or
+ * the one step that must come first (turn on installs, move the person's
+ * agent that is on no computer); picking a template adds it
+ * (`machines.addAgent`, with the proof of presence).
  */
 function AddAgentMenu({
   computer,
   templates,
+  roster,
   pending,
   onPick,
+  onInstalls,
 }: {
   computer: ComputerLike;
   templates: {
@@ -990,21 +1015,19 @@ function AddAgentMenu({
     isError: boolean;
     refetch: () => unknown;
   };
+  roster: readonly AddRosterAgentLike[] | undefined;
   pending: boolean;
   onPick: (slug: string) => void;
+  onInstalls: () => void;
 }) {
   const tc = computersT();
   const router = useRouter();
-  const RETRY = "__retry";
-  const MORE = "__more";
-  const addable = templates.data
-    ? addableTemplates(templates.data, computer)
-    : [];
-  const items: Array<{ key: string; label: string }> = templates.isError
-    ? [{ key: RETRY, label: tc("add.loadFailed") }]
-    : addable.length === 0
-      ? [{ key: MORE, label: tc("add.none") }]
-      : addable.map((t) => ({ key: t.slug, label: t.name }));
+  const items = addMenuItems({
+    computer,
+    templates: templates.data,
+    failed: templates.isError,
+    roster,
+  });
   return (
     <Dropdown>
       <DropdownTrigger>
@@ -1021,13 +1044,23 @@ function AddAgentMenu({
         aria-label={tc("add.menu", { computer: computer.name })}
         items={items}
         onAction={(key) => {
-          const k = String(key);
-          if (k === RETRY) void templates.refetch();
-          else if (k === MORE) router.push(navHref("marketplace"));
-          else onPick(k);
+          const item = items.find((i) => i.key === String(key));
+          if (!item) return;
+          if (item.kind === "add") onPick(item.key);
+          else if (item.kind === "installs") onInstalls();
+          else if (item.kind === "retry") void templates.refetch();
+          else if (item.kind === "more") router.push(navHref("marketplace"));
+          else {
+            const href = objectPage("agent", item.agentId);
+            if (href) router.push(`${href}#${MOVE_ANCHOR}`);
+          }
         }}
       >
-        {(item) => <DropdownItem key={item.key}>{item.label}</DropdownItem>}
+        {(item) => (
+          <DropdownItem key={item.key} description={item.description}>
+            {item.label}
+          </DropdownItem>
+        )}
       </DropdownMenu>
     </Dropdown>
   );
@@ -1230,7 +1263,7 @@ function AgentRows({
         const run = running.byAgent.get(a.id);
         const adding = agentAddState(a);
         if (adding === "adding")
-          // Added from here, not made on the computer yet.
+          // Added from here, not made on the computer yet (a door to it).
           return (
             <ResourceRow
               key={a.id}
@@ -1238,8 +1271,11 @@ function AgentRows({
               primary={a.name}
               secondary={
                 <span role="status" data-add="waiting">
-                  {tc("add.waiting", { computer: computer.name })}
+                  {addWaitingLine(computer)}
                 </span>
+              }
+              onSelect={
+                agentHref ? () => router.push(agentHref(a.id)) : undefined
               }
             />
           );
@@ -1250,7 +1286,23 @@ function AgentRows({
               key={a.id}
               Icon={Bot}
               primary={a.name}
-              secondary={tc("add.failed", { computer: computer.name })}
+              wrap
+              secondary={
+                <span className="flex flex-col gap-0.5" data-add="failed">
+                  <span>{tc("add.failed", { computer: computer.name })}</span>
+                  {/* What the computer said: its words, one rung down. */}
+                  {a.lastAdd?.error && (
+                    <details>
+                      <summary className="w-fit cursor-pointer select-none rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                        {tc("add.details")}
+                      </summary>
+                      <span className="whitespace-normal">
+                        {a.lastAdd.error}
+                      </span>
+                    </details>
+                  )}
+                </span>
+              }
               status={{ kind: "down", label: tc("add.notAdded") }}
               onSelect={
                 agentHref ? () => router.push(agentHref(a.id)) : undefined

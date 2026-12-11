@@ -169,7 +169,7 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
 
   it("never set up: step one, the command for its OS, never in backticks; no switch yet", () => {
     const install =
-      ">npm install -g @synap-core/cli &amp;&amp; synap waker install</code>";
+      ">npm install -g @synap-core/cli@next &amp;&amp; synap waker install</code>";
     const linux = render({ waker: null });
     const c = card(linux.html);
     expect(text(c)).toContain("Set up this computer");
@@ -178,13 +178,14 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     expect(c).toContain(install);
     expect(text(c)).toContain("To keep it running on a server, run this once:");
     expect(c).toContain(">sudo loginctl enable-linger $USER</code>");
-    expect(c).not.toContain("npx @synap-core/cli waker");
+    expect(c).not.toContain("npx @synap-core/cli@next waker");
     expect(text(c)).not.toContain("`");
     // Step two is not reached: not drawn.
     expect(switchOf(c).tag).toBeNull();
-    // Setting it up is the next move: it leads, above its agents.
-    expect(linux.html.indexOf('id="start-agents"')).toBeLessThan(
-      linux.html.indexOf('id="agents-here"')
+    // Setting it up is the next move: it leads, by order only (one place in
+    // the tree, so toggling its switch never remounts it and drops focus).
+    expect(linux.html).toMatch(
+      /class="order-first"[^>]*data-setup-leads=""[^>]*>\s*<div id="start-agents"/
     );
 
     const mac = render({ platform: "darwin", waker: null });
@@ -192,7 +193,7 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     expect(mac.page).not.toContain("loginctl");
 
     const win = render({ platform: "win32", waker: null });
-    expect(card(win.html)).toContain(">npx @synap-core/cli waker</code>");
+    expect(card(win.html)).toContain(">npx @synap-core/cli@next waker</code>");
     expect(win.page).toContain("On Windows, it can’t start on its own");
     expect(win.page).not.toContain("synap waker install");
   });
@@ -237,9 +238,32 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     expect(text(c)).not.toContain("Set up this computer");
     expect(switchOf(c).on).toBe(true);
     expect(c).not.toContain("<code");
-    expect(html.indexOf('id="agents-here"')).toBeLessThan(
-      html.indexOf('id="start-agents"')
-    );
+    expect(html).not.toContain("data-setup-leads");
+  });
+
+  // Review of #1833 (MUST 2): the card rendered in two places, so the switch
+  // that made it ready remounted it and focus was lost.
+  it("stays in ONE place in the tree whatever its step (only its order moves)", () => {
+    const at = (over: Record<string, unknown>) => {
+      const { html } = render(over);
+      return [
+        html.indexOf('id="agents-here"') < html.indexOf('id="start-agents"'),
+        html.indexOf('id="start-agents"') <
+          html.indexOf("Keys on this computer"),
+      ];
+    };
+    const allow = at({
+      wakesAgents: false,
+      waker: { online: true, wakesAgents: false },
+    });
+    const ready = at({
+      wakesAgents: true,
+      waker: { online: true, wakesAgents: true },
+    });
+    const never = at({ waker: null });
+    expect(allow).toEqual([true, true]);
+    expect(ready).toEqual(allow);
+    expect(never).toEqual(allow);
   });
 
   it("no word on the card names the machinery", () => {
@@ -252,7 +276,10 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     ]) {
       const c = text(card(render(over).html));
       // The commands are the CLI's own text; every other word is ours.
-      const words = c.replace(/synap waker \w+|@synap-core\/cli waker/g, "");
+      const words = c.replace(
+        /synap waker \w+|@synap-core\/cli@\w+ waker/g,
+        ""
+      );
       expect(words).not.toMatch(/waker|wake|réveil|protocol/i);
     }
   });

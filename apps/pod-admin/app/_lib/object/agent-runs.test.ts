@@ -372,7 +372,9 @@ describe("a session nobody runs: who else, and which act leads", () => {
       roster({ agentUserId: "live", live: true }),
     ];
     expect(
-      handOffCandidates(list, A, "code").map((a) => a.agentUserId)
+      handOffCandidates(list, { work: "code", except: A }).map(
+        (a) => a.agentUserId
+      )
     ).toEqual(["live", "idle"]);
   });
 
@@ -383,10 +385,14 @@ describe("a session nobody runs: who else, and which act leads", () => {
       roster({ agentUserId: "code", allowedWork: ["code"] }),
     ];
     expect(
-      handOffCandidates(list, A, "code").map((a) => a.agentUserId)
+      handOffCandidates(list, { work: "code", except: A }).map(
+        (a) => a.agentUserId
+      )
     ).toEqual(["code"]);
     expect(
-      handOffCandidates(list, A, "work-folder").map((a) => a.agentUserId)
+      handOffCandidates(list, { work: "work-folder", except: A }).map(
+        (a) => a.agentUserId
+      )
     ).toEqual(["folder"]);
   });
 

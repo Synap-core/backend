@@ -343,15 +343,19 @@ export interface RosterAgentLike {
  */
 export function handOffCandidates(
   agents: readonly RosterAgentLike[],
-  currentAgentId: string,
-  work: string
+  p: {
+    /** The session's work protocol. */
+    work: string;
+    /** The agent it is handed to now, never offered again; null = none. */
+    except: string | null;
+  }
 ): RosterAgentLike[] {
   return agents
     .filter(
       (a) =>
-        a.agentUserId !== currentAgentId &&
+        a.agentUserId !== p.except &&
         a.canTakeYourWork &&
-        a.allowedWork.includes(work) &&
+        a.allowedWork.includes(p.work) &&
         !a.paused &&
         a.wake.state !== "cant_wake"
     )

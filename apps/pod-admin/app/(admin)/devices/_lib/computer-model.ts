@@ -72,6 +72,8 @@ export interface ComputerAgentLike {
     status: string;
     queuedAt: Date | string;
     templateSlug: string | null;
+    /** What the computer said when it failed (its words: a detail). */
+    error?: string | null;
   } | null;
 }
 
@@ -480,11 +482,20 @@ export function revokeLine(c: ComputerLike): string {
 
 // ─── "Starts its agents": the card, and the one command a computer runs ─
 
-/** The CLI package, as every command the console hands over names it. */
-const CLI_PACKAGE = AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
+/**
+ * The npm dist-tag every command below installs or runs the CLI from. `next`
+ * until a stable CLI is published: `latest` (1.13.0, 27 Oct 2026) has no
+ * `synap waker` and its `init` sets nothing up to start agents (both only on
+ * `next`, synap-cli#146). Switching back to `latest` needs that stable
+ * release first (the founder's step). The one place the tag is named.
+ */
+export const CLI_DIST_TAG = "next";
+
+/** The CLI package at {@link CLI_DIST_TAG}, as every command below names it. */
+const CLI_PACKAGE = `${AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
   / init$/,
   ""
-);
+)}@${CLI_DIST_TAG}`;
 /**
  * The ONE command a computer runs, once: installs the CLI globally (a service
  * cannot run from npx's cache, synap-cli `checkSynapEntry`), then installs
@@ -730,6 +741,12 @@ export function takesSavedLine(
 
 /** How often the page reads its computers again while an add waits on one. */
 export const ADD_POLL_MS = 10_000;
+/**
+ * How long after its click an add is polled for: a computer that takes it
+ * does so within seconds; past this the row keeps saying it waits, and the
+ * page reads again on the next visit or write (no endless timer).
+ */
+export const ADD_POLL_WINDOW_MS = 5 * 60_000;
 
 /** An installed agent template as "Add agent" names it (`machines.agentTemplates`). */
 export interface AgentTemplateLike {
@@ -755,16 +772,126 @@ export function agentAddState(
 }
 
 /**
- * The computers read's refetch: every {@link ADD_POLL_MS} while an add waits
- * on one of them, else none (an add is the only thing on the page that
- * moves without a write here).
+ * The computers read's refetch: every {@link ADD_POLL_MS} while an add
+ * clicked in the last {@link ADD_POLL_WINDOW_MS} waits on one of them, else
+ * none (an add is the only thing on the page that moves without a write
+ * here, and it is not polled forever).
  */
 export function computersRefetchMs(
-  rows: readonly Pick<ComputerLike, "agents">[] | undefined
+  rows: readonly Pick<ComputerLike, "agents">[] | undefined,
+  now: number = Date.now()
 ): number | false {
-  return rows?.some((c) => c.agents.some((a) => agentAddState(a) === "adding"))
+  return rows?.some((c) =>
+    c.agents.some(
+      (a) =>
+        agentAddState(a) === "adding" &&
+        now - new Date(a.lastAdd!.queuedAt).getTime() < ADD_POLL_WINDOW_MS
+    )
+  )
     ? ADD_POLL_MS
     : false;
+}
+
+/** The row of an agent added here that its computer has not made yet. */
+export function addWaitingLine(
+  c: Pick<ComputerLike, "name" | "waker">
+): string {
+  const t = computersT();
+  return c.waker?.online
+    ? t("add.waiting", { computer: c.name })
+    : t("add.waitingOffline", { computer: c.name });
+}
+
+/** A roster agent as "Add agent" reads it (`agentUsers.roster`). */
+export interface AddRosterAgentLike {
+  agentUserId: string;
+  name: string | null;
+  agentType: string | null;
+  duty: unknown;
+  computer: unknown;
+}
+
+/** One line of the "Add agent" menu, and what picking it does. */
+export type AddMenuItem =
+  /** Add an agent from this template (`machines.addAgent`). */
+  | { key: string; kind: "add"; label: string; description?: string }
+  /** The person's agent of this program is on no computer: move it here (its page). */
+  | {
+      key: string;
+      kind: "move";
+      label: string;
+      description: string;
+      agentId: string;
+    }
+  /** It does not install from the pod: turn that on first (its Settings card). */
+  | { key: string; kind: "installs"; label: string; description: string }
+  /** Every agent the pod has is on it: get more (the Marketplace). */
+  | { key: string; kind: "more"; label: string; description: string }
+  /** The templates could not be read: try again. */
+  | { key: string; kind: "retry"; label: string; description: string };
+
+/**
+ * The "Add agent" menu, offering only what can apply (ui-composition §12):
+ * a computer that does not install from the pod offers to turn that on
+ * first (the pod would refuse `installs_off`); a program whose agent the
+ * person has on no computer offers to move that one here (the pod would
+ * refuse `on_no_computer`); else the templates whose program has no agent
+ * on it yet (`addableTemplates`); none left, the Marketplace; a failed
+ * read, try again. The pod still decides: its refusal stays on the card.
+ */
+export function addMenuItems(p: {
+  computer: Pick<
+    ComputerLike,
+    "name" | "agents" | "hostsServices" | "hostRunnerKey"
+  >;
+  templates: readonly AgentTemplateLike[] | undefined;
+  failed: boolean;
+  roster: readonly AddRosterAgentLike[] | undefined;
+}): AddMenuItem[] {
+  const t = computersT();
+  const computer = p.computer.name;
+  if (p.computer.hostsServices !== true || p.computer.hostRunnerKey === false)
+    return [
+      {
+        key: "__installs",
+        kind: "installs",
+        label: t("add.installsFirst", { setting: t("installs.title") }),
+        description: t("add.installsWhy", { computer }),
+      },
+    ];
+  if (p.failed)
+    return [
+      {
+        key: "__retry",
+        kind: "retry",
+        label: t("add.retry"),
+        description: t("add.loadFailed"),
+      },
+    ];
+  const addable = addableTemplates(p.templates ?? [], p.computer);
+  if (addable.length === 0)
+    return [
+      {
+        key: "__more",
+        kind: "more",
+        label: t("add.more"),
+        description: t("add.none", { computer }),
+      },
+    ];
+  return addable.map((tpl) => {
+    const loose = p.roster?.find(
+      (a) => a.agentType === tpl.harness && a.computer == null && a.duty == null
+    );
+    return loose
+      ? {
+          key: tpl.slug,
+          kind: "move" as const,
+          label: t("add.move", { agent: loose.name?.trim() || tpl.name }),
+          description: t("add.moveWhy"),
+          agentId: loose.agentUserId,
+        }
+      : { key: tpl.slug, kind: "add" as const, label: tpl.name };
+  });
 }
 
 /**
@@ -806,7 +933,10 @@ export function addRefusalWords(
       case "not_signed_in":
         return t("add.refused.notSignedIn");
       case "installs_off":
-        return t("add.refused.installsOff", { computer: p.computer });
+        return t("add.refused.installsOff", {
+          computer: p.computer,
+          setting: t("installs.title"),
+        });
       case "several_users":
         return t("add.refused.severalUsers", p);
       case "no_template":

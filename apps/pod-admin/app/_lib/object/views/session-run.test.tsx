@@ -571,11 +571,13 @@ describe("AgentLiveRuns", () => {
     expect(page).toContain("Handed 2");
     expect(page).toContain("Agent not running");
     expect(html).toContain("data-waiting-runs");
-    // Nothing live, only waiting: the section still shows.
+    // Nothing live, only waiting: the section still shows, named for what
+    // it shows (review of #1833), never "Being done now".
     h.answers.set("focusSessions.list", [waiting(2, "agent_not_running")]);
-    expect(text(renderToStaticMarkup(<AgentLiveRuns agentId={A} />))).toContain(
-      "Waiting to start (1)"
-    );
+    const only = text(renderToStaticMarkup(<AgentLiveRuns agentId={A} />));
+    expect(only).toContain("Waiting to start");
+    expect(only).toContain("Handed 2");
+    expect(only).not.toContain("Being done now");
   });
 
   it("nothing running omits the section; a failed read says so", () => {
