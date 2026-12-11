@@ -514,40 +514,125 @@ export async function fenceCaptureGraphOperations(
 }
 
 /**
+ * The refusal of an import whose items have no space, for a key limited to
+ * spaces: every item named (the first 20, then a count), and the three ways
+ * to give one a home.
+ */
+export function needsAHome(items: readonly string[]): string {
+  const names = [...new Set(items)];
+  const one = names.length === 1;
+  const shown = names.slice(0, 20).join(", ");
+  const more = names.length > 20 ? ` and ${names.length - 20} more` : "";
+  return (
+    `A key limited to spaces files each item in one of its spaces. ` +
+    `${names.length} item${one ? " needs" : "s need"} a home: ${shown}${more}. ` +
+    `Name a workspace, use --home-map, or give the item a workspaceId.`
+  );
+}
+
+/** The most items a refusal lists by name (its `needsAHome` field). */
+const NEEDS_A_HOME_LISTED = 500;
+
+/**
+ * The "needs a home" refusal as an error that also carries the items as a
+ * LIST (`needsAHome`), so a door can hand them to its caller structured
+ * (Hub REST adds them to the 403 body) instead of a joined sentence.
+ */
+export function needsAHomeError(items: readonly string[]): TRPCError {
+  const names = [...new Set(items)];
+  return Object.assign(
+    new TRPCError({ code: "FORBIDDEN", message: needsAHome(names) }),
+    {
+      needsAHome: names.slice(0, NEEDS_A_HOME_LISTED),
+      needsAHomeCount: names.length,
+    }
+  );
+}
+
+/** The items of a "needs a home" refusal, or null for any other error. */
+export function needsAHomeOf(
+  err: unknown
+): { needsAHome: string[]; needsAHomeCount: number } | null {
+  const e = err as { needsAHome?: unknown; needsAHomeCount?: unknown } | null;
+  return e && Array.isArray(e.needsAHome)
+    ? {
+        needsAHome: e.needsAHome as string[],
+        needsAHomeCount: Number(e.needsAHomeCount ?? e.needsAHome.length),
+      }
+    : null;
+}
+
+/**
  * What an IMPORT graph from a SPACE-LIMITED key may file (`POST
  * /import/analyze`, finding c54ff30e, 18 Nov 2026). The import is one
  * `capture.graph` proposal the person approves, and approval materializes it
- * AS the person, so before anything is filed each operation is checked with
- * the gate's rung 0 (`grantWriteDenial`), in the import's space:
+ * AS the person, so the fence at filing is the only guard on the key: no
+ * operation may be filed whose space is decided after the key is gone.
  *
- *  - `create_entity` (a new record): `entity.<kind>.create` in its pinned
- *    space, else the import's (a pod-wide kind is created through the
- *    import's space, as `POST /entities` does; its pin is left alone).
+ * Each record has ONE space, decided here (founder decision 1ca54306, "check
+ * each item; unplaced items refused by path"): its own pin
+ * (`targetWorkspaceId`), else its item's home (`homeByRef`: a pod-scope kind
+ * is not pinned, so it is checked through the item it was read from), else
+ * the import's space. A record with none is UNPLACED: the whole import is
+ * refused before any check, naming every unplaced item (`labelByRef`, else
+ * the record's title), so the caller can name a workspace or a home for each.
+ * Then, with the gate's rung 0 (`grantWriteDenial`):
+ *
+ *  - `create_entity` (a new record): `entity.<kind>.create` in its space.
  *  - each role `facets` entry: `facet.create` (the attach door's key) there.
  *  - a link to a record the pod already holds (`existingEntityId`) and the
  *    identity step's fill (`update_entity`): `entity.<stored kind>.update` in
- *    the record's stored space, or in the import's space for a pod-wide
- *    record.
- *  - `create_relation`: `relation.create` in the import's space, between
- *    records of this import, never a raw record id.
+ *    the record's stored space, or, for a pod-wide record, in the space of
+ *    the import's record that links it (else the import's space).
+ *  - `create_relation`: `relation.create` in the space of each end and in the
+ *    import's space, between records of this import, never a raw record id.
  *
  * Unlike a capture, roles and links are allowed: an import places people and
  * companies in a space, and its identity step links those the pod already
- * holds. Every other step is refused, and so is an import with no space.
- * The first refusal names the missing permission. Unfenced keys never reach
- * past the first line.
+ * holds. Every other step is refused. The first refusal names the missing
+ * permission. Unfenced keys never reach past the first line.
  */
 export async function fenceImportGraphOperations(
   operations: readonly CompositeProposalOperation[],
-  input: { workspaceId: string | null; projectId: string | null },
+  input: {
+    workspaceId: string | null;
+    projectId: string | null;
+    /** op ref → the space of the item it was read from (unpinned ops). */
+    homeByRef?: ReadonlyMap<string, string>;
+    /** op ref → what the person calls it (its file path or folder). */
+    labelByRef?: ReadonlyMap<string, string>;
+  },
   grant: KeyGrant | undefined = getRequestGrant()
 ): Promise<void> {
   if (!isFencedGrant(grant)) return;
   const { workspaceId, projectId } = input;
-  if (!workspaceId)
-    refuse(
-      "A key limited to spaces imports into one of its spaces: name the workspaceId."
-    );
+
+  // Pass 1: every record's ONE space, decided now. Unplaced → refused whole.
+  const spaceByRef = new Map<string, string | null>();
+  const spaceByExisting = new Map<string, string>();
+  const unplaced: string[] = [];
+  operations.forEach((op, i) => {
+    if (op.op !== "create_entity") return;
+    const space =
+      op.targetWorkspaceId ??
+      (op.ref ? input.homeByRef?.get(op.ref) : undefined) ??
+      workspaceId ??
+      null;
+    spaceByRef.set(`$op${i}`, space);
+    if (op.ref) spaceByRef.set(op.ref, space);
+    if (space && op.existingEntityId)
+      spaceByExisting.set(op.existingEntityId, space);
+    if (!space)
+      unplaced.push(
+        (op.ref ? input.labelByRef?.get(op.ref) : undefined) ??
+          op.title ??
+          `$op${i}`
+      );
+  });
+  if (unplaced.length > 0) {
+    recordedGrantDenial(needsAHome(unplaced));
+    throw needsAHomeError(unplaced);
+  }
 
   // One verdict per distinct write: a 2,000-row file asks a handful.
   const asked = new Set<string>();
@@ -558,7 +643,10 @@ export async function fenceImportGraphOperations(
     if (denial) refuse(denial);
     asked.add(key);
   };
-  const mayEditRecord = async (entityId: string): Promise<void> => {
+  const mayEditRecord = async (
+    entityId: string,
+    fallbackSpace: string | null
+  ): Promise<void> => {
     const [row] = isUuid(entityId)
       ? await db
           .select({ workspaceId: entities.workspaceId })
@@ -575,26 +663,36 @@ export async function fenceImportGraphOperations(
     await deny({
       subjectType: "entity",
       action: "update",
-      workspaceId: row!.workspaceId ?? workspaceId,
+      workspaceId: row!.workspaceId ?? fallbackSpace,
       projectId,
       data: { id: entityId },
     });
   };
 
-  const graphRefs = new Set(
-    operations.flatMap((op, i) =>
-      op.op === "create_entity" ? [`$op${i}`, ...(op.ref ? [op.ref] : [])] : []
-    )
-  );
   for (const op of operations) {
     if (op.op === "create_relation") {
-      if (!graphRefs.has(op.sourceRef) || !graphRefs.has(op.targetRef))
+      if (!spaceByRef.has(op.sourceRef) || !spaceByRef.has(op.targetRef))
         refuse("A key limited to spaces links records of its own import only.");
-      await deny({ subjectType: "relation", action: "create", workspaceId });
+      const spaces = new Set(
+        [
+          spaceByRef.get(op.sourceRef),
+          spaceByRef.get(op.targetRef),
+          workspaceId,
+        ].filter((s): s is string => Boolean(s))
+      );
+      for (const space of spaces)
+        await deny({
+          subjectType: "relation",
+          action: "create",
+          workspaceId: space,
+        });
       continue;
     }
     if (op.op === "update_entity") {
-      await mayEditRecord(op.entityId);
+      await mayEditRecord(
+        op.entityId,
+        spaceByExisting.get(op.entityId) ?? workspaceId
+      );
       continue;
     }
     if (op.op !== "create_entity")
@@ -602,10 +700,13 @@ export async function fenceImportGraphOperations(
         `A key limited to spaces imports records, their roles and links only, not a "${op.op}" step.`
       );
     const entityOp = op as CompositeCreateEntityOp;
-    const space = entityOp.targetWorkspaceId ?? workspaceId;
+    const space =
+      entityOp.targetWorkspaceId ??
+      (entityOp.ref ? input.homeByRef?.get(entityOp.ref) : undefined) ??
+      workspaceId;
     const project = entityOp.projectId ?? projectId;
     if (entityOp.existingEntityId)
-      await mayEditRecord(entityOp.existingEntityId);
+      await mayEditRecord(entityOp.existingEntityId, space);
     else
       await deny({
         subjectType: "entity",
