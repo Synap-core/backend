@@ -97,6 +97,9 @@ const AGENT_COLUMN_NOT_OWNER_ACTOR = new Map<string, string>([
   // The agent the row is ABOUT (principal_kind = 'agent').
   ["governance_rules", "subject: the agent the rule governs"],
   ["governance_ceilings", "subject: the agent the ceiling caps"],
+  // 0504: the agent that can also take this personality on; the person who
+  // added it is `added_by_user_id` (its owner, the only one who may).
+  ["agent_personalities", "subject: the agent that holds the personality"],
   // Who FILED it; the owner floor is `subject_user_id`.
   ["proposals", "filer: the owner floor is subject_user_id"],
   // A log of what happened, not an owned object.
