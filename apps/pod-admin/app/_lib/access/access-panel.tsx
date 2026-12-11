@@ -41,6 +41,7 @@ import { SectionCard } from "../../(admin)/components/section-card";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
+import { AccessLevelMark } from "./level-mark";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
 import { RefusedLately, useRefusedLately } from "./refused-lately";
 import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
@@ -221,6 +222,7 @@ function SourceDoor({ label, href }: { label: string; href: string | null }) {
 
 function AreaRow({ row }: { row: PanelRow }) {
   const t = useT(ACCESS_CATALOGS);
+  const locale = useConsoleLocale();
   return (
     <li
       className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5"
@@ -228,18 +230,12 @@ function AreaRow({ row }: { row: PanelRow }) {
       data-level={row.level}
     >
       <span className="min-w-32 text-[13px] text-foreground">{row.label}</span>
+      {/* The ONE access mark (three bars and the level's word). */}
       <span
-        className={`inline-flex items-center gap-1 text-[12.5px] ${
-          row.mark.tone === "danger"
-            ? "text-danger"
-            : row.mark.tone === "muted"
-              ? "text-foreground/55"
-              : "text-foreground/85"
-        }`}
+        className="inline-flex items-center gap-1 text-[12.5px]"
         title={row.level === "full" ? t("access.level.full.hint") : undefined}
       >
-        <span aria-hidden>{row.mark.glyph}</span>
-        {row.levelWord}
+        <AccessLevelMark level={row.level} locale={locale} />
         {row.partial ? (
           <span className="text-foreground/55">
             · {t("access.level.partial")}

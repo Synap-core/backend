@@ -12,6 +12,7 @@
  */
 
 import type { ReactNode } from "react";
+import { Sparkles } from "lucide-react";
 import { resolveServiceMark } from "@synap-core/types/service-marks";
 import type { Exit } from "../../../lib/open-in";
 import { externalProps } from "../../../lib/exit-link";
@@ -143,15 +144,64 @@ export function SplitPill({
   );
 }
 
-/** The agent's service mark (the registry's glyph; neutral when it has none). */
-export function AgentMark({ name }: { name: string }) {
+/** The agent mark's sizes: a chip's (xs), a list row's (sm), a page header's (lg). */
+const AGENT_MARK_SIZE = {
+  xs: { box: "h-[18px] w-[18px] rounded-[5px] text-[8.5px]", glyph: "h-3 w-3" },
+  sm: { box: "h-7 w-7 rounded-md text-[10.5px]", glyph: "h-3.5 w-3.5" },
+  lg: { box: "h-11 w-11 rounded-lg text-[15px]", glyph: "h-5 w-5" },
+} as const;
+
+/**
+ * THE agent's mark, everywhere an agent is drawn (a provenance chip, a holder
+ * stack, a row on Agents, its page's header): one object, one look (polish
+ * rule 2). A known service draws its registry glyph; any other agent its
+ * fixed initials, read from its name (never a generic robot). A person's
+ * Synap AI (`ai`) is the AI tile: the sparkles in the AI colour.
+ */
+export function AgentMark({
+  name,
+  size = "xs",
+  ai = false,
+}: {
+  name: string;
+  size?: keyof typeof AGENT_MARK_SIZE;
+  /** A person's Synap AI: the AI tile. */
+  ai?: boolean;
+}) {
+  const box = AGENT_MARK_SIZE[size];
+  const base = `flex shrink-0 items-center justify-center font-semibold ${box.box}`;
+  if (ai)
+    return (
+      <span
+        aria-hidden
+        data-agent-mark="ai"
+        className={base}
+        style={{
+          backgroundColor: "var(--synap-ai-light)",
+          color: "var(--synap-ai)",
+        }}
+      >
+        <Sparkles className={box.glyph} strokeWidth={2} />
+      </span>
+    );
   const mark = resolveServiceMark(name, "mono");
+  if (!mark.known)
+    return (
+      <span
+        aria-hidden
+        data-agent-mark="initials"
+        className={`${base} bg-foreground/10 text-foreground/80`}
+      >
+        {initials(name)}
+      </span>
+    );
   return (
     <span
       aria-hidden
-      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-foreground/10 text-foreground/80"
+      data-agent-mark="service"
+      className={`${base} bg-foreground/10 text-foreground/80`}
     >
-      <svg viewBox="0 0 24 24" className="h-3 w-3" fill={mark.fill}>
+      <svg viewBox="0 0 24 24" className={box.glyph} fill={mark.fill}>
         <path d={mark.path} fillRule={mark.fillRule} />
       </svg>
     </span>

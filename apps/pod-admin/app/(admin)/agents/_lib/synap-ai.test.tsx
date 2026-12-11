@@ -753,3 +753,118 @@ describe("personalities: the agent's default and what it can also be", () => {
     expect(html).not.toContain('href="/knowhow/personalities/reviewer"');
   });
 });
+
+// The independent UX review of 11 Dec 2026 (round 3): one mark per agent and
+// per person, the Runs on face, Connect before Pause, and Knows' "from".
+describe("Agents, review round 3", () => {
+  it("the viewer's avatar reads their name's initials, 'You' is only the word beside it", () => {
+    answer();
+    const html = renderToStaticMarkup(<AgentsPage />);
+    expect(text(html)).toContain("You");
+    // "Ada Lovelace" → AL, never "YO" (the initials of the word "You").
+    expect(html).toMatch(/>AL</);
+    expect(html).not.toMatch(/>YO</);
+  });
+
+  it("each agent wears its one mark: the AI tile for Synap AI, initials for the rest, never a robot", () => {
+    answer();
+    const list = renderToStaticMarkup(<AgentsPage />);
+    expect(list).toContain('data-agent-mark="ai"');
+    // "Build worker" is no known service: its fixed initials.
+    expect(list).toMatch(/data-agent-mark="initials"[^>]*>BW</);
+    expect(list).not.toContain("lucide-bot");
+    const page = renderToStaticMarkup(<AgentPage />);
+    const head = page.slice(0, page.indexOf("</header>"));
+    expect(head).toContain('data-agent-mark="ai"');
+    expect(head).not.toContain("lucide-bot");
+  });
+
+  it("Runs on's face: no keys there, Disconnect in the ⋯ menu, never a red bar", () => {
+    answer();
+    h.id = OTHER;
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      const head = html.slice(0, html.indexOf("</header>"));
+      expect(head).toContain("data-agent-more");
+      const body = html.slice(html.indexOf("</header>"));
+      // Keys sit in Details (closed), never on the tab's face.
+      const face = body.slice(0, body.indexOf("data-agent-details"));
+      expect(text(face)).not.toMatch(/\bKeys\b|1 live/);
+      expect(text(body)).not.toMatch(/\bActions\b/);
+      expect(body).not.toMatch(/>\s*Disconnect\s*</);
+    } finally {
+      h.id = "11111111-1111-4111-8111-111111111111";
+    }
+  });
+
+  it("a Synap AI not connected yet offers Connect in its header, never Pause", () => {
+    answer();
+    h.answers.set("synapAi.status", {
+      connected: false,
+      paused: false,
+      keyId: KEY,
+      agentUserId: h.id,
+      grants: [],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    const head = text(html.slice(0, html.indexOf("</header>")));
+    expect(head).toMatch(/\bConnect\b/);
+    expect(head).not.toMatch(/\bPause\b/);
+  });
+
+  it("Knows names a space's own skill by its space, never Everywhere", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set("workspaces.list", [{ id: "w-sillage", name: "Sillage" }]);
+    h.answers.set("knowhow.agentReach", {
+      agent: {
+        id: h.id,
+        name: null,
+        personUserId: ME,
+        delivery: "turn",
+        agentType: null,
+      },
+      workspaceId: "w-sillage",
+      personality: null,
+      skills: [
+        {
+          id: "s-6",
+          kind: "skill",
+          name: "Client tone",
+          slug: "client-tone",
+          from: { kind: "space", workspaceId: "w-sillage" },
+          fromPersonality: null,
+          reaches: "always",
+        },
+      ],
+      rules: [],
+      hiddenPersonal: 0,
+      unavailable: [],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toMatch(/data-where="space"[\s\S]*?Sillage/);
+    expect(text(html)).not.toContain("Everywhere");
+  });
+
+  it("the default personality says when it is worn: in chat for a Synap AI, by a playbook step otherwise", () => {
+    answer();
+    h.tab = "knows";
+    h.answers.set("personalities.forAgent", {
+      agentUserId: h.id,
+      defaultSlug: null,
+      default: null,
+      available: [],
+    });
+    expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
+      "Used in chat unless a space or channel sets one"
+    );
+    h.id = OTHER;
+    try {
+      expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
+        "Used when a playbook step asks for it"
+      );
+    } finally {
+      h.id = "11111111-1111-4111-8111-111111111111";
+    }
+  });
+});

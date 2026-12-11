@@ -191,7 +191,9 @@ describe("/agents/[id] — Move to a computer", () => {
     h.answers.set("users.me", { id: OWNER });
   };
 
-  it("its owner sees where it runs and the computers it can move to", () => {
+  // UX review round 3 (11 Dec 2026): the computer is said ONCE (its fact);
+  // moving it is one step away, behind Runs on's Move.
+  it("its owner sees where it runs once, and the computers it can move to", () => {
     asOwner();
     h.answers.set("agentUsers.moveTargets", {
       current: { id: COMPUTER, name: "Build box" },
@@ -199,8 +201,11 @@ describe("/agents/[id] — Move to a computer", () => {
     });
     const html = renderToStaticMarkup(<AgentPage />);
     expect(html).toContain('data-testid="agent-move"');
-    expect(text(html)).toContain("Runs on Build box.");
-    expect(text(html)).toContain("Move to a computer");
+    expect(html).toContain("data-agent-move-door");
+    const body = text(html.slice(html.indexOf("</header>")));
+    expect(body.match(/Build box/g)?.length).toBe(1);
+    expect(body).not.toContain("Runs on Build box.");
+    expect(body).toContain("Move to a computer");
   });
 
   it("a failed read says so with a retry, never 'runs on no computer'", () => {

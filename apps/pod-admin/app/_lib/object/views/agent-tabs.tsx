@@ -30,10 +30,13 @@ import {
 } from "@heroui/react";
 import {
   BookOpen,
+  Globe,
+  LayoutGrid,
   Laptop,
   ListChecks,
   Plug,
   Sparkles,
+  UserRound,
   VenetianMask,
   X,
 } from "lucide-react";
@@ -284,11 +287,14 @@ export function AgentKnowsTab({
   agentUserId,
   mayChangePersonalities,
   viewerId,
+  synapAi = false,
 }: {
   agentUserId: string;
   /** Only the agent's person changes them (`personalities.*ToAgent`). */
   mayChangePersonalities: boolean;
   viewerId: string | null;
+  /** A person's Synap AI: its default is worn in chat. */
+  synapAi?: boolean;
 }) {
   const t = objectViewsT();
   const [space, setSpace] = useState<string | null>(null);
@@ -304,6 +310,8 @@ export function AgentKnowsTab({
     spaces.data ?? [];
   const spaceName = (id: string) =>
     spaceList.find((s) => s.id === id)?.name ?? t("agent.knows.aSpace");
+  // Where it comes from, said as the pod's read says it (`from`): a space's
+  // own skill or rule is named by its space, never "Everywhere".
   const whereOf = (from: ReachRowLike["from"]): string =>
     from.kind === "pod"
       ? t("agent.knows.everywhere")
@@ -316,6 +324,7 @@ export function AgentKnowsTab({
     <AgentPersonalities
       agentUserId={agentUserId}
       mayChange={mayChangePersonalities}
+      synapAi={synapAi}
     />
   );
   if (reach.error?.data?.code === "NOT_FOUND") return personalities;
@@ -424,6 +433,11 @@ function ReachList({
   Icon: typeof BookOpen;
 }) {
   const t = objectViewsT();
+  const WhereIcon = {
+    pod: Globe,
+    space: LayoutGrid,
+    person: UserRound,
+  } as const;
   // An empty list beside a full one is omitted (its door stays on Know-how).
   if (rows.length === 0) return null;
   const exceptionWord = {
@@ -490,7 +504,14 @@ function ReachList({
                 </span>
               )}
               {r.fromPersonality && <PersonalityChip p={r.fromPersonality} />}
-              <span className="shrink-0 text-[11.5px] text-foreground/55">
+              <span
+                className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-foreground/55"
+                data-where={r.from.kind}
+              >
+                {(() => {
+                  const W = WhereIcon[r.from.kind];
+                  return <W aria-hidden className="h-3 w-3" />;
+                })()}
                 {whereOf(r.from)}
               </span>
               {m.reach && (
@@ -571,9 +592,12 @@ export function PersonalityChip({
 export function AgentPersonalities({
   agentUserId,
   mayChange,
+  synapAi = false,
 }: {
   agentUserId: string;
   mayChange: boolean;
+  /** A person's Synap AI: its default is worn in chat, else by a playbook step. */
+  synapAi?: boolean;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -642,20 +666,31 @@ export function AgentPersonalities({
           {t("agent.pers.default")}
         </dt>
         <dd className="flex flex-wrap items-center justify-between gap-2">
-          {view.default ? (
-            <PersonalityChip p={view.default} />
-          ) : view.defaultSlug ? (
-            // A value its person can no longer wear: shown as it is.
-            <span className="text-[12px] text-status-stale">
-              {t("agent.pers.unresolved", {
-                name: humanizeToken(view.defaultSlug),
-              })}
+          <span className="flex min-w-0 flex-col items-start gap-1">
+            {view.default ? (
+              <PersonalityChip p={view.default} />
+            ) : view.defaultSlug ? (
+              // A value its person can no longer wear: shown as it is.
+              <span className="text-[12px] text-status-stale">
+                {t("agent.pers.unresolved", {
+                  name: humanizeToken(view.defaultSlug),
+                })}
+              </span>
+            ) : (
+              <span className="text-[12px] text-foreground/55">
+                {t("agent.pers.none")}
+              </span>
+            )}
+            {/* When the default is worn (founder, 11 Dec 2026). */}
+            <span
+              className="text-[11.5px] text-foreground/55"
+              data-default-line=""
+            >
+              {synapAi
+                ? t("agent.pers.defaultLine.synapAi")
+                : t("agent.pers.defaultLine.agent")}
             </span>
-          ) : (
-            <span className="text-[12px] text-foreground/55">
-              {t("agent.pers.none")}
-            </span>
-          )}
+          </span>
           {mayChange && (
             <PersonalityMenu
               label={

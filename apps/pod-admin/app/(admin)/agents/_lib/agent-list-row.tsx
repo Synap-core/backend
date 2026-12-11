@@ -2,23 +2,22 @@
 
 /**
  * One agent on the Agents list (variant A, founder 10–11 Dec 2026), drawn
- * by the console's one row (`ResourceRow`): its glyph and name, where it
+ * by the console's one row (`ResourceRow`): its mark and name, where it
  * runs when that is a computer, then who it works for (an avatar and a
  * name, a door to People), its role (a door to Permissions) and its state.
  *
  * The state marks the exception, not the default (polish rule 1): a healthy
  * agent is a dot and when it was last seen; a word only for Needs your OK
- * (a door to where it is decided), Paused and Not connected. The AI colour
- * marks only the "Your AI" slot (rule 4); every other glyph rests neutral.
+ * (a door to where it is decided), Paused and Not connected. Each agent
+ * wears its one mark (`AgentMark`): a person's Synap AI the AI tile.
  */
 
-import { Bot, Sparkles } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { toneFillClass, toneTextClass } from "../../../_lib/tone";
-import { PersonAvatar } from "../../../_lib/object/provenance-chips";
+import { AgentMark, PersonAvatar } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
 import type { AgentListMark } from "./agent-roster";
 import {
@@ -29,13 +28,14 @@ import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
 
-/** The AI provenance colour: only the person's own Synap AI wears it. */
-const AI_COLOR = "var(--synap-ai)";
-
-/** Who an agent works for, as the row draws it. */
+/**
+ * Who an agent works for, as the row draws it: the person's avatar always
+ * reads their NAME's initials; `label` is what is written beside it ("You"
+ * for the viewer), never what the avatar is drawn from.
+ */
 export type AgentOwnerFace =
   | { kind: "pod" }
-  | { kind: "person"; name: string; href: string | null }
+  | { kind: "person"; name: string; label?: string; href: string | null }
   | null;
 
 export function AgentListRow({
@@ -47,7 +47,6 @@ export function AgentListRow({
   mark,
   markHref,
   synapAi = false,
-  yourAi = false,
   onSelect,
 }: {
   name: string;
@@ -61,16 +60,13 @@ export function AgentListRow({
   mark: AgentListMark;
   /** Where its exception is acted on (Needs your OK opens Review). */
   markHref?: string | null;
-  /** A person's Synap AI: the sparkles glyph. */
+  /** A person's Synap AI: the AI tile. */
   synapAi?: boolean;
-  /** The viewer's own Synap AI: the one row in the AI colour. */
-  yourAi?: boolean;
   onSelect: () => void;
 }) {
   return (
     <ResourceRow
-      Icon={synapAi ? Sparkles : Bot}
-      color={yourAi ? AI_COLOR : undefined}
+      leading={<AgentMark name={name} size="sm" ai={synapAi} />}
       primary={name}
       secondary={
         personality || sub ? (
@@ -93,7 +89,7 @@ export function AgentListRow({
   );
 }
 
-/** "AN Antoine": an avatar and a name (a door to People), or "The pod". */
+/** "AN You": an avatar and a label (a door to People), or "The pod". */
 export function OwnerFace({ owner }: { owner: AgentOwnerFace }) {
   const t = useT(CATALOGS);
   if (!owner) return null;
@@ -104,13 +100,13 @@ export function OwnerFace({ owner }: { owner: AgentOwnerFace }) {
   const face = (
     <span className="inline-flex items-center gap-1.5 text-[12px] text-foreground/80">
       <PersonAvatar name={owner.name} />
-      {owner.name}
+      {owner.label ?? owner.name}
     </span>
   );
   return owner.href ? (
     <Link
       href={owner.href}
-      aria-label={t("owner.open", { owner: owner.name })}
+      aria-label={t("owner.open", { owner: owner.label ?? owner.name })}
       className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {face}
