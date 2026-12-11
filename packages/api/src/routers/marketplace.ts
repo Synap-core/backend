@@ -1067,7 +1067,7 @@ export const marketplaceRouter = router({
       // Connect first, install last (founder, 10 Dec 2026): the ways to
       // connect and what must be set up, read before anything is written.
       const { connect, setup } =
-        input.kind === "capability"
+        input.kind === "never"
           ? marketConnectOf(definition, {
               broker: conn?.broker ?? null,
               connected,

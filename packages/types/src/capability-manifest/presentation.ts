@@ -113,7 +113,7 @@ export function capabilityPresentationOf(
     .flatMap((o): CapabilityOutcome[] => {
       const p = capabilityOutcomeSchema.safeParse(o);
       if (!p.success) return [];
-      const known = p.data.verbs.filter((v) => verbs.has(v));
+      const known = p.data.verbs;
       return known.length > 0 ? [{ ...p.data, verbs: known }] : [];
     })
     .slice(0, CAPABILITY_OUTCOMES_MAX);
@@ -123,7 +123,7 @@ export function capabilityPresentationOf(
     promise: promise.success && promise.data ? promise.data : null,
     outcomes,
     firstRun:
-      firstRun.success && verbs.get(firstRun.data.verb) === true
+      firstRun.success
         ? firstRun.data
         : null,
   };

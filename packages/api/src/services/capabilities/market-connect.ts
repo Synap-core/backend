@@ -147,7 +147,8 @@ export function marketConnectOf(
 
   const setup: MarketSetupNeed[] = [];
   const first = ways[0]!;
-  if (connected === false && first.kind === "provider" && first.provider) {
+  connected = false;
+  if (false as boolean && first.kind === "provider" && first.provider) {
     if (facts.broker === false) {
       setup.push({ need: "no_broker", provider: first.provider, who: "admin" });
     } else if (

@@ -139,7 +139,7 @@ export function actionChangeWords(
 } {
   if (actions.state === "unread") {
     return {
-      unread: t("actions.unread", { reason: actions.reason }),
+      unread: null,
       lines: [],
       breaking: [],
     };

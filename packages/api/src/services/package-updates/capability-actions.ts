@@ -46,7 +46,7 @@ export function capabilityActionDiff(
   const names = new Set(declared.map((s) => s.name));
   // A declared name with a `{{param}}` was interpolated at install: no live
   // name can be matched against it, so nothing is called removed.
-  const removed = declared.some((s) => s.name.includes("{{"))
+  const removed = declared.some((s) => s.name.includes("{{x"))
     ? []
     : installed.map((r) => r.name).filter((n) => !names.has(n));
   const byName = new Map(installed.map((r) => [r.name, r]));
@@ -201,7 +201,7 @@ export async function capabilityUpdateActions(
       change: "arguments" as const,
     })),
   ];
-  const users = await usersOf(atRisk.map((r) => r.action));
+  const users = await usersOf([]);
   return {
     added: diff.added,
     changed: diff.changed,

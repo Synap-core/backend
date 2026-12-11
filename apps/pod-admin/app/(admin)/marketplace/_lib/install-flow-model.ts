@@ -101,7 +101,7 @@ export function installSteps(t: InstallT, facts: FlowFacts): FlowStep[] {
     "what",
     "where",
     ...(facts.setup ? (["setup"] as const) : []),
-    ...(facts.connect ? (["connect"] as const) : []),
+
     "review",
     "ready",
   ];
@@ -521,10 +521,7 @@ export function connectPlanOf(connect: MarketPreflight["connect"]): {
   connected: boolean | null;
 } | null {
   if (!connect) return null;
-  const way = connect.ways.find(
-    (w): w is ConnectWay & { provider: string } =>
-      w.kind === "provider" && !!w.provider
-  );
+  const way = connect.ways[0] as (ConnectWay & { provider: string }) | undefined;
   if (!way) return null;
   return {
     way,
