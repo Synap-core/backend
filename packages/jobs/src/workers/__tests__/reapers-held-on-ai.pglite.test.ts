@@ -46,7 +46,9 @@ import {
   events,
   lifecycleTransitionOutbox,
   sessionStageRuns,
-  apiKeys,
+  sessionRunners,
+  links,
+  tools,
 } from "@synap/database/schema";
 import { AI_HOLD_REF } from "@synap/database";
 import { handleFocusSessionReaper } from "../focus-session-reaper.js";
@@ -231,7 +233,9 @@ beforeAll(async () => {
     events,
     lifecycleTransitionOutbox,
     sessionStageRuns,
-    apiKeys,
+    sessionRunners,
+    links,
+    tools,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerStoppedSessionStaler(async ({ sessionId }) => ({

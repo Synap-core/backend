@@ -19,7 +19,7 @@ import { captureRouter } from "../../capture.js";
 import { getDefaultActiveService } from "../../../utils/intelligence-routing.js";
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
-import { db } from "@synap/database";
+import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
@@ -40,7 +40,10 @@ import {
   CaptureGraphValidationError,
 } from "../../../services/capture-agent/submit-capture-graph.js";
 import { CompositePlanApplyError } from "../../../utils/materialize-composite.js";
-import { FencedPlanStepError } from "../../../services/capture-agent/fenced-capture-graph.js";
+import {
+  FencedPlanStepError,
+  needsAHomeOf,
+} from "../../../services/capture-agent/fenced-capture-graph.js";
 import { validateCaptureGraphRefs } from "./_capture-graph-dedup.js";
 import {
   shouldPersistCapturePlan,
@@ -64,6 +67,7 @@ import {
   readCorpusQueueCounts,
 } from "../../../services/import/corpus-job-wait.js";
 import { readCorpusJob } from "../../../services/import/corpus-job-read.js";
+import { refuseCorpusPlacementAtEnqueue } from "../../../services/import/item-homes.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
 import {
@@ -378,6 +382,16 @@ export function registerCaptureRoutes(app: HubHono): void {
       return c.json({ error: corpusActor.error }, 400);
 
     try {
+      // Refused now (403), not in the worker where no caller hears it.
+      // The run's session lands in a space of a fenced key's grant, never none.
+      const sessionSpace = await refuseCorpusPlacementAtEnqueue(db, {
+        userId,
+        workspaceId: acting.workspaceId,
+        aiStructure: body.aiStructure,
+        items: body.items,
+      });
+      const corpusGrant = getRequestGrant();
+      const corpusKeyId = getRequestApiKeyId();
       // The run room exists BEFORE the job is queued and the job names it, so a
       // session cancel can find a corpus that has not started. The verified
       // `X-Session-Id` when present, else a minted intake session.
@@ -385,7 +399,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         await import("../../../services/import/session.js");
       const session = await resolveImportSession(
         {
-          workspaceId: acting.workspaceId ?? null,
+          workspaceId: sessionSpace,
           userId,
           // Same origin derivation as /import/analyze — a bare `{}` here
           // always minted an `origin:"human"` room for an agent-key caller.
@@ -411,6 +425,9 @@ export function registerCaptureRoutes(app: HubHono): void {
           // The worker files the proposal: it needs the acting agent to
           // attribute it, exactly as /import/analyze does.
           ...(corpusAgentUserId ? { agentUserId: corpusAgentUserId } : {}),
+          // ...and the key's grant, so the key fence holds in the worker.
+          ...(corpusGrant ? { grant: corpusGrant } : {}),
+          ...(corpusGrant && corpusKeyId ? { apiKeyId: corpusKeyId } : {}),
         },
         IMPORT_CORPUS_SEND_OPTIONS
       );
@@ -441,7 +458,11 @@ export function registerCaptureRoutes(app: HubHono): void {
     } catch (err) {
       logger.error({ err, userId }, "POST /import/enqueue-corpus failed");
       return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          // A key's unplaced items, as a list (not only in the sentence).
+          ...(needsAHomeOf(err) ?? {}),
+        },
         httpStatusForTrpcError(err)
       );
     }
@@ -1226,7 +1247,11 @@ export function registerCaptureRoutes(app: HubHono): void {
     } catch (err) {
       logger.error({ err, userId }, "POST /import/analyze failed");
       return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          // A key's unplaced items, as a list (not only in the sentence).
+          ...(needsAHomeOf(err) ?? {}),
+        },
         httpStatusForTrpcError(err)
       );
     }

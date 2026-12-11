@@ -1,6 +1,6 @@
 /**
  * Batch reads of records, their neighbours and automations' runs (frame
- * contract 29), through the real frame read table (`runFrameReadOp`) and the
+ * contract 30), through the real frame read table (`runFrameReadOp`) and the
  * real batch runner, with only each op's procedure stood in.
  *
  * Measured before (finding eec3b2d7, frame_read_log, 7 days to 10 Dec 2026):

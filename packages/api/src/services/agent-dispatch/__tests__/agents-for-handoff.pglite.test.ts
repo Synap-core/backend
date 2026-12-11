@@ -26,7 +26,8 @@
  *     template (Cursor, a dispatch or house agent, no type at all);
  *   - template + wake: the template is the agent type's (built in, version
  *     null; none for a type that names none); the wake state is THE rule
- *     (`deriveAgentWake`) over this row's own facts; a computer with no
+ *     (`deriveAgentWake`) over this row's own facts; an agent with no host
+ *     computer (a key label only) is `no_computer`; a computer with no
  *     waker leaves its agents `no_waker`, and a waker holding the lease with
  *     "Wakes agents" on makes them `can_wake` (plan v2 slice 4);
  *   - PARITY: for every row, `canTakeYourWork` is exactly what the real
@@ -574,10 +575,12 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
 
   it("key use is not a runner: a key used but never served is neither live nor awake", () => {
     expect(row(ON_LABEL_DEVBOX).live).toBe(false);
+    // Its key's label ("Devbox") is not a computer: nothing can start it
+    // there, so its fix is moving it onto one, never installing a waker.
     expect(row(ON_LABEL_DEVBOX).wake).toEqual({
       state: "cant_wake",
       how: "runner",
-      why: "no_waker",
+      why: "no_computer",
     });
   });
 
@@ -608,11 +611,13 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       how: "runner",
       why: "no_computer",
     });
-    // Served two hours ago on "MacBook-Pro": nothing there can start it yet.
+    // Served two hours ago on a key labelled "MacBook-Pro", with no host
+    // computer: the label is not a computer, so no_computer, never no_waker
+    // (bug b876ff78: pod admin then offered the waker command).
     expect(row(ON_LABEL).wake).toEqual({
       state: "cant_wake",
       how: "runner",
-      why: "no_waker",
+      why: "no_computer",
     });
   });
 

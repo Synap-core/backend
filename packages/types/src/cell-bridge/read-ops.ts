@@ -25,7 +25,22 @@ export const CELL_BRIDGE_READ_OPS = {
     "limit",
     "offset",
   ],
-  // `ids` (frame contract 29): several records in ONE read, answered per id
+  // HOW MANY things `entities.list` would page through for the same params,
+  // with no row read (frame contract 29): the count door (`entities.count`,
+  // Hub `GET /entities/counts`). A stat card or a badge counts through it,
+  // never by the length of a capped list (a card counted 100 of 440 tasks,
+  // ranked report 1eb818d9 #13). `createdAfter` is an ISO instant;
+  // `statuses` and `statusCategories` narrow to those lifecycle keys or
+  // categories (list params), what a completion card divides by the total.
+  "entities.count": [
+    "profileSlug",
+    "facetSlug",
+    "includeDescendants",
+    "createdAfter",
+    "statuses",
+    "statusCategories",
+  ],
+  // `ids` (frame contract 30): several records in ONE read, answered per id
   // (`CellBridgeBatchAnswer`): a whiteboard of 69 cards asked 69 reads.
   "entities.get": ["id", "ids"],
   "views.list": ["type", "profileSlug", "limit", "offset"],
@@ -101,7 +116,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // (the same data `relations.getConnections` returns, without channels/sessions).
   // Params: id (entity uuid), direction (source|target|both), type (relation type filter),
   // limit, offset. The host stamps its workspace lens.
-  // `ids` (frame contract 29): several entities' neighbours in one read.
+  // `ids` (frame contract 30): several entities' neighbours in one read.
   "graph.of": ["id", "ids", "direction", "type", "limit", "offset"],
   // What a space RUNS, for a page that draws its machinery (the live
   // machinery page, decision d2389fad): its automations with their run
@@ -113,7 +128,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `playbooksListAnswer`), and the surfaces one object carries
   // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
   "automations.list": ["status", "limit", "offset"],
-  // `automationIds` (frame contract 29): several automations' last runs in
+  // `automationIds` (frame contract 30): several automations' last runs in
   // one read; a space map asked one read per failing automation.
   "automations.runs": ["automationId", "automationIds", "limit"],
   // `params: true` (frame contract 22): each playbook also carries its
@@ -338,6 +353,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   Record<CellBridgeReadOp, CellBridgeProjectFilterMode>
 > = {
   "entities.list": "filters",
+  // The list's own WHERE, counted (frame contract 29): narrows as it does.
+  "entities.count": "filters",
   // A KIND's board; a ROLE's board reads the project across spaces
   // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
   "lifecycle.board": "filters",
@@ -2157,7 +2174,7 @@ export type CellBridgeParamValue = string | number | boolean;
 export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "profileSlugs",
   "playbookIds",
-  // Frame contract 29: records, their neighbours, automations' runs.
+  // Frame contract 30: records, their neighbours, automations' runs.
   "ids",
   "automationIds",
   // A narrowing list, not a batch (frame contract 22): the catalogs a find
@@ -2165,6 +2182,10 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "catalogs",
   "collections",
   "entityTypes",
+  // A narrowing list (frame contract 29): the lifecycle keys or categories
+  // `entities.count` counts.
+  "statuses",
+  "statusCategories",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

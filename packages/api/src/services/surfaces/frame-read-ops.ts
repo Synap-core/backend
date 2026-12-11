@@ -120,6 +120,20 @@ function listOfKnown(
   return known.length > 0 ? known : undefined;
 }
 
+/** An ISO instant param, or none; a value that is not one is the frame's error. */
+function isoInstant(
+  op: string,
+  name: string,
+  v: CellBridgeParamValue | undefined
+): Date | undefined {
+  if (v === undefined) return undefined;
+  const at = typeof v === "string" ? new Date(v) : null;
+  if (!at || Number.isNaN(at.getTime())) {
+    throw badRequest(`"${op}" ${name} is not an ISO instant.`);
+  }
+  return at;
+}
+
 /** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
 function goalParam(op: string, p: Params): string | undefined {
   const raw = p.trackId;
@@ -317,6 +331,43 @@ export async function runFrameReadOp(
           // Space x project: without `projectWithinWorkspace` the procedure
           // replaces the space with the caller's whole floor (the project
           // across every space). It MUST stay on with a project filter.
+          ...(narrowTo
+            ? { projectId: narrowTo, projectWithinWorkspace: true }
+            : {}),
+        })
+      );
+    }
+    case "entities.count": {
+      // THE count door (`entities.count`, Hub `GET /entities/counts`): the
+      // list's own WHERE, counted, so a card's number is the number of
+      // things the list pages through, never the length of one capped page.
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      const createdAfter = isoInstant(op, "createdAfter", p.createdAfter);
+      const statuses = listOfKnown(p.statuses);
+      const categories = listOfKnown(p.statusCategories);
+      const filters = [
+        ...(statuses
+          ? [{ field: "status", operator: "in" as const, value: statuses }]
+          : []),
+        ...(categories
+          ? [
+              {
+                field: "statusCategory",
+                operator: "in" as const,
+                value: categories,
+              },
+            ]
+          : []),
+      ];
+      return entitiesRouter.createCaller(ctx).count(
+        defined({
+          profileSlug: str(p.profileSlug),
+          facetSlug: str(p.facetSlug),
+          includeDescendants: bool(p.includeDescendants),
+          createdAfter,
+          filters: filters.length > 0 ? filters : undefined,
+          workspaceId: ws,
+          // As `entities.list`: the project narrows THIS space.
           ...(narrowTo
             ? { projectId: narrowTo, projectWithinWorkspace: true }
             : {}),
@@ -572,9 +623,12 @@ export async function runFrameReadOp(
       const { viewsRouter } = await import("../../routers/views.js");
       // One page of the STORED query (`cellBridgeViewPage`, the one parser
       // every host uses); absent, the view's own stored pair.
+      // Lean: a frame's tile draws the rows, never the relations between
+      // them (`includeRelations: false`, report 1eb818d9 #13).
       return viewsRouter.createCaller(ctx).execute({
         id: required(op, "an id", str(p.id)),
         ...cellBridgeViewPage(p),
+        includeRelations: false,
       });
     }
     case "profiles.get": {
@@ -623,7 +677,7 @@ export async function runFrameReadOp(
             limit: int(p.limit, 1, 100),
           })
         );
-      // `ids` (frame contract 29): several entities' neighbours in one read.
+      // `ids` (frame contract 30): several entities' neighbours in one read.
       const keys = batchKeys(op, p, "ids", "id");
       return keys
         ? runFrameBatch(keys, one)
@@ -663,7 +717,7 @@ export async function runFrameReadOp(
             })
           )
         );
-      // `automationIds` (frame contract 29): several automations' runs in one
+      // `automationIds` (frame contract 30): several automations' runs in one
       // read, answered per automation.
       const keys = batchKeys(op, p, "automationIds", "automationId");
       return keys

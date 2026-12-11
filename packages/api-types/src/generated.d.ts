@@ -7882,6 +7882,14 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "engine.map": readonly [
 	];
+	readonly "entities.count": readonly [
+		"profileSlug",
+		"facetSlug",
+		"includeDescendants",
+		"createdAfter",
+		"statuses",
+		"statusCategories"
+	];
 	readonly "entities.get": readonly [
 		"id"
 	];
@@ -10391,6 +10399,15 @@ declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type InstallationRow = typeof installations.$inferSelect;
+declare const HOST_JOB_STATUSES: readonly [
+	"queued",
+	"leased",
+	"running",
+	"done",
+	"failed",
+	"stopped"
+];
+export type HostJobStatus = (typeof HOST_JOB_STATUSES)[number];
 /**
  * Server Faults Schema (0392)
  *
@@ -27833,7 +27850,7 @@ export interface SessionRunner {
 	provider: ModelProviderSlug | null;
 	firstSeenAt: string;
 	lastSeenAt: string;
-	/** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
+	/** Stamped within `RUNNER_LIVE_WINDOW_SECONDS` of `now`, and not `ended`. */
 	live: boolean;
 	/**
 	 * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
@@ -29495,6 +29512,20 @@ export interface HostedAgentView {
 	displayName: string;
 	lastSeenAt: Date | null;
 	key: MachineKeyView | null;
+	/**
+	 * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
+	 * job's status, when it was queued, the template it adds and, when it
+	 * failed, what the computer said (its words, a detail); null = it
+	 * was never added there. An open one (queued, leased, running) means the
+	 * computer has not made it yet. Optional on the type so a reader built
+	 * against an older pod (or a sample world) need not set it.
+	 */
+	lastAdd?: {
+		error: string | null;
+		queuedAt: Date;
+		status: HostJobStatus;
+		templateSlug: string | null;
+	} | null;
 }
 export interface MachineView {
 	id: string;
@@ -37893,6 +37924,16 @@ export interface Signal {
 	blockerKey?: string;
 	/** `owed-slot`: what clears the blocker, as declared (`SlotClearedBy`). */
 	clearedBy?: SlotClearedBy;
+	/**
+	 * `session-permission` with wait kind `agent_not_running`: the agent the
+	 * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
+	 * card names it and offers the fix of why it cannot start (pod admin reads
+	 * that reason off the roster by this id). Absent on every other row.
+	 */
+	notRunningAgent?: {
+		agentUserId: string;
+		name: string | null;
+	};
 	/**
 	 * WHERE the row came from — the small provenance door (lens grammar §5: a
 	 * source is shown only when it differs from the page's scope; the client
@@ -52028,6 +52069,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unavailable";
 			};
 		}>;
+		detachAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentId: string;
+				id: string;
+			};
+			meta: object;
+			output: {
+				agentIds: string[];
+				removed: boolean;
+			};
+		}>;
 		devboxJobs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				sessionId: string;
@@ -55682,6 +55734,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55732,6 +55785,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55904,6 +55958,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -58223,6 +58278,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: AdminMachineView[];
+		}>;
+		agentTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				harness: string;
+				name: string;
+				slug: string;
+			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -72996,19 +73060,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				filters?: unknown[] | undefined;
 				id: string;
+				includeRelations?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				projectId?: string | undefined;
 			};
 			meta: object;
 			output: {
-				columns?: undefined;
-				config?: undefined;
 				content: {};
-				droppedFilters?: undefined;
 				entities: never[];
-				hasMore?: undefined;
-				query?: undefined;
 				relations: never[];
 				view: {
 					category: string;
@@ -73072,7 +73132,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 				hasMore: boolean;
 				query: EntityQuery;
-				relations: {
+				relations?: {
 					agentUserId: string | null;
 					correlationId: string | null;
 					createdAt: Date;
@@ -73090,7 +73150,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					userId: string;
 					workspaceId: string | null;
-				}[];
+				}[] | undefined;
 				view: {
 					category: string;
 					columns: unknown;

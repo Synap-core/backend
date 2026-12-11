@@ -1322,6 +1322,13 @@ export const viewsRouter = router({
          */
         limit: z.number().int().min(1).max(VIEW_EXECUTE_MAX_LIMIT).optional(),
         offset: z.number().int().min(0).max(VIEW_EXECUTE_MAX_OFFSET).optional(),
+        /**
+         * `false`: the rows without the relations between them (the lean
+         * answer a frame's view tile reads: about 37% of a 100-row page was
+         * relations no tile draws, report 1eb818d9 #13). Not read is not
+         * empty: the answer then carries NO `relations` key. Default: read.
+         */
+        includeRelations: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1644,10 +1651,11 @@ export const viewsRouter = router({
         facetSlugs: facetSlugsByEntity.get(entity.id) ?? [],
       }));
 
-      // Get relations between entities
+      // Get relations between entities (unless the caller asked the lean page)
       const entityIds = fetchedEntities.map((e) => e.id);
+      const withRelations = input.includeRelations !== false;
       const fetchedRelations =
-        entityIds.length > 0
+        withRelations && entityIds.length > 0
           ? await db
               .select()
               .from(relations)
@@ -1684,7 +1692,7 @@ export const viewsRouter = router({
         query,
         config: view.config || {},
         entities: annotatedEntities,
-        relations: fetchedRelations,
+        ...(withRelations ? { relations: fetchedRelations } : {}),
         columns: finalColumns,
         // Filters that did not apply (stored rows outside the grammar). A
         // dropped filter WIDENS the result, so a surface must say so.

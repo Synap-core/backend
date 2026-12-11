@@ -44,7 +44,9 @@ import {
   events,
   lifecycleTransitionOutbox,
   sessionStageRuns,
-  apiKeys,
+  sessionRunners,
+  links,
+  tools,
 } from "@synap/database/schema";
 import { db, setSessionStatus } from "@synap/database";
 import { handleFocusSessionReaper } from "../focus-session-reaper.js";
@@ -157,7 +159,9 @@ beforeAll(async () => {
     lifecycleTransitionOutbox,
     // A step that waits keeps its run and session (0422): both reapers read it.
     sessionStageRuns,
-    apiKeys,
+    sessionRunners,
+    links,
+    tools,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerStoppedSessionStaler(async ({ sessionId }) => {
