@@ -24,7 +24,6 @@ import { useRouter } from "next/navigation";
 import {
   ACCESS_AREAS,
   MATRIX_HOLDER_ORDER,
-  accessLevelMark,
   areaLevelLabel,
   type AccessMatrixHolder,
   type AreaLevel,
@@ -42,7 +41,7 @@ import {
   stateChip,
   whereText,
 } from "../../../_lib/access/access-view";
-import { markInk } from "./access-grid";
+import { AccessLevelMark } from "../../../_lib/access/level-mark";
 import { WHO_CAN_CATALOGS } from "./copy";
 import {
   ASK_PARAM,
@@ -148,7 +147,6 @@ export function WhoCanView({
         <ul className="flex flex-col divide-y divide-foreground/[0.05]">
           {rows.map((r) => {
             const href = holderHref(r.holder);
-            const mark = accessLevelMark(r.level);
             const Icon = KIND_ICON[r.holder.kind];
             return (
               <li
@@ -176,11 +174,8 @@ export function WhoCanView({
                     {kindWord(t, r.holder.kind)}
                   </span>
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 text-[12.5px] ${markInk(mark.tone)}`}
-                >
-                  <span aria-hidden>{mark.glyph}</span>
-                  {areaLevelLabel(r.level, locale)}
+                <span className="inline-flex items-center gap-1 text-[12.5px]">
+                  <AccessLevelMark level={r.level} locale={locale} />
                   {r.partial ? (
                     <span className="text-foreground/55">
                       · {t("who.partial")}

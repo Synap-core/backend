@@ -27,8 +27,7 @@
  */
 
 import { Button, addToast } from "@heroui/react";
-import { ArrowLeft, EyeOff } from "lucide-react";
-import Link from "next/link";
+import { EyeOff } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
@@ -53,11 +52,8 @@ import {
 } from "../../../../lib/governance-calibration/calibration-model";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { ListCard } from "../../components/list-page";
-import {
-  PageFallback,
-  PageHeader,
-  PageShell,
-} from "../../components/page-header";
+import { PageFallback, PageShell } from "../../components/page-header";
+import { ExceptionsHeader } from "../_lib/exceptions-frame";
 import { ResourceRow } from "../../components/resource-row";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { en, fr } from "./_lib/copy";
@@ -274,14 +270,11 @@ function CalibrationInner() {
 
   return (
     <PageShell>
-      <Link
-        href={navHref("approvals")}
-        className="mb-5 flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/65 transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        {t("back")}
-      </Link>
-      <PageHeader title={t("title")} description={t("description")} />
+      {/* Exceptions' Calibration tab (founder, 10–11 Dec 2026). */}
+      <ExceptionsHeader tab="calibration" />
+      <p className="mb-4 max-w-2xl text-[13px] text-foreground/65">
+        {t("description")}
+      </p>
 
       {allClear && (
         <p className="mb-4 text-[13px] text-foreground/65">{t("allClear")}</p>

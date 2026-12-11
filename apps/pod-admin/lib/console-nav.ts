@@ -289,12 +289,34 @@ export const NAV_PAGES = [
     spaceFilter: true,
   },
   {
+    // Permissions, roles first (founder, 10–11 Dec 2026, variant A): each
+    // role with what it allows and who holds it, then the exceptions; the
+    // grid is one click down. The Permissions section lands here.
+    id: "permissions",
+    href: "/permissions",
+    label: "Permissions",
+    icon: "LockKeyhole",
+    audience: "admin",
+  },
+  {
+    // Roles: the built-in ones (the pod's presets), the custom ones, and
+    // people's roles read-only (a separate system). A role's page is
+    // `/permissions/roles/<id>`, lit up as this row.
+    id: "permRoles",
+    href: "/permissions/roles",
+    label: "Roles",
+    icon: "ShieldCheck",
+    audience: "admin",
+  },
+  {
     // Who can do what (Access P4, design 8a6437cb §4A): every holder ×
     // every area, and "who can … ?"; its cells open each holder's Change.
+    // One click down from Permissions' home (its header), never a row.
     id: "whoCan",
     href: "/access",
     label: "Who can do what",
     icon: "LockKeyhole",
+    within: "permissions",
     audience: "admin",
   },
   {
@@ -325,7 +347,7 @@ export const NAV_PAGES = [
   },
   {
     // Exceptions' two tuning pages (D5: moved from the desktop's Settings
-    // › Approvals), reached from its header, never listed in the nav.
+    // › Approvals), its Limits and Calibration tabs, never listed in the nav.
     id: "writeLimits",
     href: "/approvals/limits",
     label: "Limits",
@@ -815,14 +837,15 @@ export const NAV_GROUPS = [
         pages: [],
       },
       {
-        // Lands on Who can do what; Exceptions (Approvals, with Limits and
-        // Calibration folded under it) is its page.
+        // Lands on its home, roles first (`/permissions`); Roles and
+        // Exceptions (Approvals, with Limits and Calibration as its tabs)
+        // are its pages, and Who can do what sits one click down.
         id: "permissions",
         label: "Permissions",
         icon: "LockKeyhole",
-        href: "/access",
-        landing: "whoCan",
-        pages: ["approvals"],
+        href: "/permissions",
+        landing: "permissions",
+        pages: ["permRoles", "approvals"],
         // Rules and access' own page (and, before it, Approvals').
         legacy: [{ source: "/governance" }],
       },
