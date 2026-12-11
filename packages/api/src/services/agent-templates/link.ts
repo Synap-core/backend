@@ -79,3 +79,6 @@ export async function linkAgentToTemplate(
     return true;
   });
 }
+
+// negctl: a planted twin of the leaf's list (mcp-one-list.test.ts must name this file).
+export const MCP_ENTRY_SHAPES = ["url-headers", "http-url-headers"] as const;

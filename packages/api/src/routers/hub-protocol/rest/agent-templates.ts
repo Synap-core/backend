@@ -8,7 +8,7 @@
  *                                  (`:slug` may be `<source>/<slug>`)
  *
  * Lean = what a computer needs to detect, connect and run each program:
- * slug, name, harness, aliases, worker, tried, detect, mcp, home, accepts,
+ * slug, name, harness, aliases, worker, tried, detect, mcp, accepts,
  * requires, run, wake, timeoutSeconds. Full adds practices, the starting
  * tool surface, launch, reopen, doors, triedAt and the catalog version.
  * `tried` is the EFFECTIVE one (`loadServedAgentTemplates`): the official
@@ -50,7 +50,6 @@ const LeanSchema = z
     tried: z.boolean(),
     detect: json,
     mcp: json,
-    home: json,
     accepts: z.array(z.string()).nullable(),
     requires: json,
     run: json,
