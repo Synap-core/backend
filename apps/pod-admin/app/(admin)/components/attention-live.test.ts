@@ -30,6 +30,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ATTENTION_EVENTS,
   ATTENTION_READ_PATHS,
+  ATTENTION_REFRESH_WINDOW_MS,
   ATTENTION_RETRY_CAP_MS,
   attentionRetryCeiling,
   attentionRetryDelay,
@@ -133,14 +134,16 @@ describe("startAttentionLive", () => {
     expect(refreshed()).toEqual([0, 0, 0]);
   });
 
-  it("a burst folds into one leading and one trailing refresh a second", async () => {
+  it("a burst folds into one leading and one trailing refresh a window", async () => {
     const { socket, refreshed } = await start();
     for (let i = 0; i < 5; i++) socket.emit("notification:new", {});
     socket.emit("focus_session:updated", {});
     expect(refreshed()).toEqual([1, 1, 1]);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS - 1);
+    expect(refreshed()).toEqual([1, 1, 1]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(refreshed()).toEqual([2, 2, 2]);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS * 2);
     expect(refreshed()).toEqual([2, 2, 2]);
     // A later push, after the window: at once again.
     socket.emit("proposal:reviewed", {});
@@ -166,7 +169,7 @@ describe("startAttentionLive", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(c.refreshed()).toEqual([1, 1, 1]);
     reading = false;
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS);
     expect(c.refreshed()).toEqual([2, 2, 2]);
     stop();
   });

@@ -166,6 +166,20 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     expect(mayPersistQueryKey(key("renderers.status"))).toBe(true);
   });
 
+  it("keeps the whole graph in memory only; the other maps go to disk (11 Dec 2026)", () => {
+    const read = (op: string) =>
+      key("surfaces.frameRead", {
+        surface: { kind: "cell", typeKey: "cell:synap-renderers:entity-graph" },
+        op,
+        params: {},
+        workspaceId: null,
+      });
+    // Megabytes, and the stored cache is written whole while any query moves.
+    expect(mayPersistQueryKey(read("graph.skeleton"))).toBe(false);
+    expect(mayPersistQueryKey(read("engine.map"))).toBe(true);
+    expect(mayPersistQueryKey(read("data.kinds"))).toBe(true);
+  });
+
   it("refuses every query this app reads once per page life (staleTime: Infinity)", () => {
     // Derived from the source: a query read with `staleTime: Infinity` is never
     // asked again, so a copy restored from disk would stand for good. A new

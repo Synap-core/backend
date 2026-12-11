@@ -43,6 +43,7 @@ import {
   useRemainingHeight,
 } from "../../../_lib/object/content/fill-height";
 import { FrameSelectionProvider } from "../../../_lib/object/content/frame-selection";
+import { FRAME_MAP_FRESH_MS } from "../../../_lib/object/content/frame-read-cache";
 import { PageHeader, PageShell } from "../page-header";
 import { useSectionDashboard } from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
@@ -170,7 +171,9 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
   // The op the map draws, read as the map's own cell in the same lens.
   const answer = trpc.surfaces.frameRead.useQuery(
     mapReadInput(id, cellKey ?? "", scope),
-    { enabled: cellKey !== null, staleTime: 30_000, retry: false }
+    // The map's frame reads the same key (`frame-read-cache.ts`): one read
+    // for both, kept between visits.
+    { enabled: cellKey !== null, staleTime: FRAME_MAP_FRESH_MS, retry: false }
   );
   const mapRead: MapRead = useMemo(() => {
     // No Synap plan: no map to read (its place says so); nothing failed.
