@@ -158,7 +158,8 @@ describe("the scope's sidebar, by state", () => {
         'aria-current="page"'
       );
       expect(link(html, `/automations?${scoped}`), size).not.toBeNull();
-      expect(link(html, `/tools?${scoped}`), size).not.toBeNull();
+      // Tools left Engine for a row of its own, outside a scope's sidebar.
+      expect(link(html, `/tools?${scoped}`), size).toBeNull();
       // Its row is not the page you are on; Data's list stays closed.
       expect(link(html, `/engine?${scoped}`)).not.toContain("aria-current");
       expect(link(html, `/kinds?${scoped}`), size).toBeNull();

@@ -110,11 +110,8 @@ import {
   type WorkerSkipReason,
 } from "@synap-core/types/workers";
 import { resolveExecutor } from "./executors/registry.js";
-import {
-  HAND_OFF_ACCEPT,
-  route,
-  routeRefusalLine,
-} from "../agent-dispatch/route.js";
+import { HAND_OFF_ACCEPT, route } from "../agent-dispatch/route.js";
+import { resolveRouteRefusalLine } from "@synap-core/types/vocabulary";
 import { readStoredRunChoice } from "../agent-dispatch/agent-assignment.js";
 import { resolveRunner } from "../agent-dispatch/runner.js";
 import { passedOverLine, type RunOn } from "@synap-core/types/agents";
@@ -646,6 +643,7 @@ export function buildDefinitionSnapshot(playbook: Playbook): {
   subjectProfile: unknown;
   runner: unknown;
   requires: unknown;
+  work: unknown;
 } {
   return {
     version: playbook.version,
@@ -669,6 +667,9 @@ export function buildDefinitionSnapshot(playbook: Playbook): {
     // the stage runner reads them from this frozen copy, never the live row.
     runner: playbook.runner,
     requires: playbook.requires,
+    // Its declared work type (0501): a run in flight is worked as the version
+    // it was launched with says (`work-fit.ts` reads it first).
+    work: playbook.work,
   };
 }
 
@@ -1014,7 +1015,7 @@ export async function resolveRunHandOff(
   if (routed.kind === "refused") {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `Cannot hand this run to ${who}: ${routeRefusalLine(routed.reason, who)}`,
+      message: `Cannot hand this run to ${who}: ${resolveRouteRefusalLine({ reason: routed.reason, who })}`,
     });
   }
   if (

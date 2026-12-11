@@ -269,6 +269,7 @@ export {
   GRAPH_SKELETON_MAX_NODES,
   GRAPH_SKELETON_TITLE_MAX,
   GRAPH_SKELETON_VERSION_MAX,
+  GRAPH_SKELETON_ANSWER_MAX_CHARS,
   WHOLE_GRAPH_CELL,
   graphSkeletonAnswer,
   isWholeGraphCellKey,
@@ -401,6 +402,8 @@ export {
 } from "./surface-context.js";
 export {
   CELL_BRIDGE_MAX_ANSWER_CHARS,
+  CELL_BRIDGE_ANSWER_MAX_CHARS_BY_OP,
+  cellBridgeAnswerCap,
   CELL_BRIDGE_MAX_IN_FLIGHT,
   cellBridgeAnswer,
   cellBridgeContextAnswer,

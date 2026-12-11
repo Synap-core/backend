@@ -69,6 +69,7 @@ import {
   projectTracks,
   projects,
   proposals,
+  waits,
 } from "@synap/database/schema";
 import {
   db,
@@ -78,6 +79,7 @@ import {
 } from "@synap/database";
 import {
   AI_HOLD_RETRY_AFTER_S,
+  HOLD_RESUME_FACT_DEDUP_SECONDS,
   HOLD_RESUME_QUEUE,
   handleHoldResume,
   holdResumeReactor,
@@ -140,6 +142,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     projects,
     projectTracks,
     proposals,
@@ -902,7 +906,10 @@ describe("a wait on the person (until.moves = answer: / proposal:)", () => {
     expect(sent).toContainEqual({
       queue: HOLD_RESUME_QUEUE,
       data: { waits: { sessionId: asker } },
-      opts: { singletonKey: "hold-resume:ended:e-end" },
+      opts: {
+        singletonKey: "hold-resume:ended:e-end",
+        singletonSeconds: HOLD_RESUME_FACT_DEDUP_SECONDS,
+      },
     });
 
     expect((await handleHoldResume({ waits })).resumed).toBe(1);
@@ -991,7 +998,10 @@ describe("a wait on the person (until.moves = answer: / proposal:)", () => {
       {
         queue: HOLD_RESUME_QUEUE,
         data: { waits: { proposalId: "p-1" } },
-        opts: { singletonKey: "hold-resume:proposal:e-approve" },
+        opts: {
+          singletonKey: "hold-resume:proposal:e-approve",
+          singletonSeconds: HOLD_RESUME_FACT_DEDUP_SECONDS,
+        },
       },
     ]);
   });

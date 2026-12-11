@@ -69,10 +69,12 @@ import {
   projectTracks,
   projects,
   proposals,
+  waits,
 } from "@synap/database/schema";
 import { db, setSessionStatus } from "@synap/database";
 import type { Hold } from "@synap-core/types/lifecycle";
 import {
+  HOLD_RESUME_FACT_DEDUP_SECONDS,
   HOLD_RESUME_QUEUE,
   handleHoldResume,
   holdResumeReactor,
@@ -197,6 +199,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     projects,
     projectTracks,
     proposals,
@@ -348,6 +352,8 @@ describe("a pause recorded AFTER the awaited thing ended", () => {
       data: { pausedOn: `focus_session:${awaited}` },
       opts: {
         singletonKey: `hold-resume:paused-on:${(await lastOwed(holder)).transitionId}`,
+        // One job per move: a bare key dedups nothing on a standard queue.
+        singletonSeconds: HOLD_RESUME_FACT_DEDUP_SECONDS,
       },
     });
     expect((await handleHoldResume(check!.data)).resumed).toBe(1);

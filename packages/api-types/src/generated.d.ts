@@ -1376,6 +1376,21 @@ export interface Hold {
 export interface RecordedHold extends Hold {
 	resumeTo: string | null;
 	since: string;
+	/**
+	 * The Wait that carries this hold's `until` and its resume (Waits plan W2,
+	 * decision W1 "hybrid": the hold stays the pause's description, its
+	 * condition is a `waits` row). Stamped by the pause's own door in the same
+	 * transaction (`bindHoldWaits`, @synap/database). Absent on a hold with no
+	 * `until` (nothing resumes it), and on one recorded before W2 (the backfill
+	 * made its Waits; they are matched by `since` and `until`).
+	 */
+	waitId?: string;
+	/**
+	 * The Wait that raises this hold's `reviewBy` (`until date:<reviewBy>`,
+	 * then a review signal): a second Wait, so the review never ends the
+	 * resume. Absent when the hold has no `until` or no `reviewBy`.
+	 */
+	reviewWaitId?: string;
 }
 export type MoveHoldDecision = {
 	hold: RecordedHold | null;
@@ -7788,6 +7803,14 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"bento"
 ];
 export type CompositeViewType = (typeof COMPOSITE_VIEW_TYPES)[number];
+/**
+ * The pod's pack choices: the default pack, and a pack per content type.
+ * `default: null` = none chosen (a pod with one pack draws with it).
+ */
+export interface RendererPackChoices {
+	default: string | null;
+	types: Partial<Record<RendererContentType, string>>;
+}
 /** One installed cell, as the host's registry knows it. */
 export interface InstalledRenderer {
 	key: string;
@@ -7828,6 +7851,20 @@ export interface AttachedLooks {
 	"entity-detail": AttachedLook | null;
 	"entity-card": AttachedLook | null;
 }
+declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
+	"document",
+	"entity-card",
+	"entity-detail",
+	"playbook",
+	"automation",
+	"run",
+	"command-bar"
+];
+declare const RENDERER_VIEW_CONTENT_TYPE_PREFIX: "views.";
+export type RendererSingleContentType = (typeof RENDERER_SINGLE_CONTENT_TYPES)[number];
+export type RendererViewContentType = `${typeof RENDERER_VIEW_CONTENT_TYPE_PREFIX}${string}`;
+/** What a pack can draw: a single key of its defaults, or `views.<type>`. */
+export type RendererContentType = RendererSingleContentType | RendererViewContentType;
 declare const CELL_BRIDGE_READ_OPS: {
 	readonly "ask.answer": readonly [
 		"query",
@@ -7856,6 +7893,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "automations.runs": readonly [
 		"automationId",
+		"automationIds",
 		"limit"
 	];
 	readonly "capabilities.get": readonly [
@@ -7891,7 +7929,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"statusCategories"
 	];
 	readonly "entities.get": readonly [
-		"id"
+		"id",
+		"ids"
 	];
 	readonly "entities.list": readonly [
 		"profileSlug",
@@ -7919,6 +7958,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "graph.of": readonly [
 		"id",
+		"ids",
 		"direction",
 		"type",
 		"limit",
@@ -10399,6 +10439,15 @@ declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type InstallationRow = typeof installations.$inferSelect;
+declare const HOST_JOB_STATUSES: readonly [
+	"queued",
+	"leased",
+	"running",
+	"done",
+	"failed",
+	"stopped"
+];
+export type HostJobStatus = (typeof HOST_JOB_STATUSES)[number];
 /**
  * Server Faults Schema (0392)
  *
@@ -11365,6 +11414,26 @@ declare const playbooks: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: true;
 			tableName: "playbooks";
 		}, {}, {}>;
+		work: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "code" | "work-folder";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				"code",
+				"work-folder"
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "work";
+			notNull: true;
+			tableName: "playbooks";
+		}, {}, {}>;
 		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -12146,11 +12215,13 @@ export interface EffectiveCapabilityRenderer {
  * never a `renderer_bindings` row: a binding would beat the desktop's own
  * adapters (`pickEffectiveRenderer`).
  *
- * ONE host-module set per pod: the unique index on `module` admits one
- * bundle's modules (every set has `react`). The modules' foreign key is
- * DEFERRABLE INITIALLY DEFERRED in SQL, so an install writes them first and
- * the bundle row last, in one transaction (Drizzle does not model the
- * deferral; the migration is the source).
+ * SEVERAL PACKS per pod (0503, decision d69849d3): each installed bundle (a
+ * "pack") keeps its own host-module set, apart by the primary key
+ * (`bundle_slug`, `module`); 0436's one-set index is gone. Which pack draws
+ * each content type is `renderer_pack_choices` (`*` = the default pack). The
+ * modules' foreign key is DEFERRABLE INITIALLY DEFERRED in SQL, so an install
+ * writes them first and the bundle row last, in one transaction (Drizzle does
+ * not model the deferral; the migration is the source).
  */
 /** Which cell a host with no built-in draws, by bundle cell key. */
 export interface RendererBundleDefaultsRow {
@@ -12547,6 +12618,79 @@ export interface ProposalOutbound {
 		name: string;
 		ref: OutboundRef | null;
 	} | null;
+}
+export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
+export interface SentenceAction {
+	type: ActionType | null;
+	config: Record<string, unknown>;
+}
+declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
+	"entity",
+	"document",
+	"proposal",
+	"relation",
+	"link",
+	"role",
+	"project",
+	"workspace",
+	"view",
+	"skill",
+	"template",
+	"tool",
+	"apiKey",
+	"focus_session",
+	"command",
+	"capture",
+	"notification",
+	"proactive",
+	"feed",
+	"hydration",
+	"connector_sync",
+	"channel_message",
+	"external_message",
+	"external_webhook",
+	"messaging_account",
+	"inbox_item"
+];
+export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
+export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
+export type ConditionOperator = "changed_to" | "contains" | "greater_than" | "is" | "is_false" | "is_not" | "is_true" | "is_within" | "less_than" | "starts_with";
+export interface ConditionRow {
+	id: string;
+	key: string;
+	operator: ConditionOperator;
+	value: string;
+}
+export type CronFrequency = "custom" | "daily" | "hourly" | "monthly" | "weekdays" | "weekly";
+export interface SentenceTrigger {
+	triggerType: "cron" | "event";
+	subjectCategory?: TriggerSubjectCategory;
+	profileSlug?: string;
+	/**
+	 * `"role"` when an ENTITY trigger's `profileSlug` names a ROLE (Kind +
+	 * Facets). Only `created` reads it: a role is never created, it is
+	 * ATTACHED, so "a lead is created" compiles to the facet-attach event
+	 * (`entity_facet.attach.completed`, see {@link buildEventPattern}).
+	 * Absent = a kind — every rule written before roles could be subjects.
+	 */
+	profileKind?: "kind" | "role";
+	actionVerb?: ActionVerb;
+	conditions?: ConditionRow[];
+	cronFrequency?: CronFrequency;
+	cronTime?: string;
+	cronDays?: number[];
+	cronDayOfMonth?: number;
+	cronTimezone?: string;
+}
+/**
+ * The whole sentence a rule editor edits: a trigger (null until chosen), the
+ * WHERE conditions, and the ordered THEN actions. This is the canonical shape
+ * both editor lineages hold in state and pass through the converters below.
+ */
+export interface RuleSentenceValue {
+	trigger: SentenceTrigger | null;
+	conditions: ConditionRow[];
+	actions: SentenceAction[];
 }
 /**
  * Governance grant-option derivation — "always approve for…" menu.
@@ -13147,6 +13291,11 @@ export interface ProposalReviewGraph {
 		 * firing.
 		 */
 		bornEnabled: boolean;
+		/**
+		 * Its "Gets data / Stores in Synap / Reacts & sends" contract, as the op
+		 * declares it (`metadata.dataContract`). Absent = none declared.
+		 */
+		dataContract?: Record<string, unknown>;
 		description?: string;
 		name: string;
 		/**
@@ -13173,13 +13322,27 @@ export interface ProposalReviewGraph {
 	 * active unless the op keeps it a draft (`bornStatus`).
 	 */
 	playbooks?: Array<ReviewStepSpace & {
+		/**
+		 * What starts it once it is active: each activator compiles into a live
+		 * rule on approval, so the reviewer reads each one. Absent = none.
+		 */
+		activators?: ReviewPlaybookActivator[];
 		bornStatus: "active" | "draft";
 		description?: string;
 		goalTemplate: string;
 		name: string;
+		/** It runs on no subject: a collector a schedule starts. */
+		noSubject?: true;
 		ref: string;
+		/** Who runs it by default, as declared (`PlaybookRunner`). */
+		runner?: unknown;
+		/** How many stages it declares. Absent = none. */
+		stageCount?: number;
 		statusProperty?: string;
+		/** "" when it runs on no subject (`noSubject`). */
 		subjectProfileSlug: string;
+		/** What a run of it may use beyond its class floor, as declared. */
+		tools?: string[];
 	}>;
 	/**
 	 * A domain: `create_workspace`, `define_kind`, `declare_lifecycle`. Refs
@@ -13471,6 +13634,27 @@ export interface CompositeCreateRelationOp {
 	metadata?: Record<string, unknown>;
 }
 /**
+ * One activator of a plan's playbook, as the review card reads it: the facts
+ * declared (`mode` with its default applied), and for a clock the rule it
+ * compiles to (`playbookActivatorSentence`). `problem`: the activator does not
+ * parse (the playbook step will be refused at apply).
+ */
+export interface ReviewPlaybookActivator {
+	on: string;
+	mode?: string;
+	cron?: string;
+	/** Absent on a clock: read in the playbook owner's zone. */
+	timezone?: string;
+	status?: string | string[];
+	size?: string;
+	/** The agent each run is handed to. */
+	handToAgentId?: string;
+	/** A `run_ended` link: the playbook whose run ending starts this one. */
+	playbook?: string;
+	sentence?: RuleSentenceValue;
+	problem?: string;
+}
+/**
  * ── Rule Loop ops (NS1) ─────────────────────────────────────────────────────
  *
  * A user-stated RULE resolves into concrete objects filed as ONE governed
@@ -13523,6 +13707,15 @@ export interface CompositeCreateAutomationOp {
 	/** The space it runs in: a `create_workspace` op of this batch, or an id. */
 	workspaceRef?: string;
 	workspaceId?: string;
+	/**
+	 * The rest of the `automations.create` body, passed to the automation door
+	 * unchanged: `metadata` (its `dataContract` included; the door strips the
+	 * server-owned keys), `state`, and `triggerConfig` (the door's own place
+	 * for it; `flowDefinition.triggerConfig` is read when it is absent).
+	 */
+	triggerConfig?: Record<string, unknown>;
+	metadata?: Record<string, unknown>;
+	state?: Record<string, unknown>;
 }
 export interface CompositeCreateRuleOp {
 	op: "create_rule";
@@ -13552,6 +13745,15 @@ export interface CompositeCreateRuleOp {
  *
  * Per-op RESILIENT (like the Rule Loop config ops): a draft that fails does
  * not discard the entities captured beside it.
+ *
+ * The op carries the WHOLE playbook definition, the body `playbooks.create`
+ * takes (`playbookDefinitionSchema`, @synap/api
+ * `schemas/playbook-definition.ts`): besides the fields named below, its
+ * `stages`, `expectedOutputs`, `activators`, `criteria`, `params`,
+ * `guidance`, `tools`, `runner`, `metadata` and the rest ride on the op and
+ * reach the door unchanged; the plan lane checks them with that schema
+ * before filing. They are not re-typed here: the one schema lives in
+ * @synap/api, and a copy here is the cut-down list this replaced.
  */
 export interface CompositeCreatePlaybookOp {
 	op: "create_playbook";
@@ -13564,11 +13766,13 @@ export interface CompositeCreatePlaybookOp {
 	/**
 	 * The kind the process runs on, and the property that holds its lifecycle.
 	 * `profileSlug` may be left out when `subjectProfileRef` names the kind.
+	 * Absent (no `subjectProfileRef` either): a playbook on no subject, which
+	 * runs only on a schedule activator (a collector).
 	 */
-	subjectProfile: {
+	subjectProfile?: {
 		profileSlug?: string;
 		statusProperty?: string;
-	};
+	} & Record<string, unknown>;
 	/** A `define_kind` op of this batch: the process runs on the kind it defines. */
 	subjectProfileRef?: string;
 	/** The space it lives in: a `create_workspace` op of this batch, or an id. */
@@ -14140,79 +14344,6 @@ declare enum MessageLinkRelationshipType {
 	RESPONDS_TO = "responds_to",// Message responds to another message
 	QUOTES = "quotes",// Message quotes this object
 	CONTEXT = "context"
-}
-export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
-export interface SentenceAction {
-	type: ActionType | null;
-	config: Record<string, unknown>;
-}
-declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
-	"entity",
-	"document",
-	"proposal",
-	"relation",
-	"link",
-	"role",
-	"project",
-	"workspace",
-	"view",
-	"skill",
-	"template",
-	"tool",
-	"apiKey",
-	"focus_session",
-	"command",
-	"capture",
-	"notification",
-	"proactive",
-	"feed",
-	"hydration",
-	"connector_sync",
-	"channel_message",
-	"external_message",
-	"external_webhook",
-	"messaging_account",
-	"inbox_item"
-];
-export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
-export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
-export type ConditionOperator = "changed_to" | "contains" | "greater_than" | "is" | "is_false" | "is_not" | "is_true" | "is_within" | "less_than" | "starts_with";
-export interface ConditionRow {
-	id: string;
-	key: string;
-	operator: ConditionOperator;
-	value: string;
-}
-export type CronFrequency = "custom" | "daily" | "hourly" | "monthly" | "weekdays" | "weekly";
-export interface SentenceTrigger {
-	triggerType: "cron" | "event";
-	subjectCategory?: TriggerSubjectCategory;
-	profileSlug?: string;
-	/**
-	 * `"role"` when an ENTITY trigger's `profileSlug` names a ROLE (Kind +
-	 * Facets). Only `created` reads it: a role is never created, it is
-	 * ATTACHED, so "a lead is created" compiles to the facet-attach event
-	 * (`entity_facet.attach.completed`, see {@link buildEventPattern}).
-	 * Absent = a kind — every rule written before roles could be subjects.
-	 */
-	profileKind?: "kind" | "role";
-	actionVerb?: ActionVerb;
-	conditions?: ConditionRow[];
-	cronFrequency?: CronFrequency;
-	cronTime?: string;
-	cronDays?: number[];
-	cronDayOfMonth?: number;
-	cronTimezone?: string;
-}
-/**
- * The whole sentence a rule editor edits: a trigger (null until chosen), the
- * WHERE conditions, and the ordered THEN actions. This is the canonical shape
- * both editor lineages hold in state and pass through the converters below.
- */
-export interface RuleSentenceValue {
-	trigger: SentenceTrigger | null;
-	conditions: ConditionRow[];
-	actions: SentenceAction[];
 }
 /** A narrowing the text asked for, before any property is resolved. */
 export interface ParsedClause {
@@ -17565,6 +17696,1124 @@ export interface WorkspaceRuleOffer {
 	/** Why it cannot be installed yet, in the pod's own words. */
 	reason: string;
 }
+/** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
+export type ExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
+/**
+ * The verb axis of a Tool — the structured, enumerable capability matrix. A
+ * Tool (an integration like Gmail or LinkedIn) exposes a SET of named verbs; each
+ * verb is one concrete operation the AI can invoke. This is the catalog the
+ * connector-capability-matrix is built over: one row per (connection × verb).
+ *
+ * Verbs are DERIVED, not hand-authored: each verb mirrors a skill that
+ * `requires` the tool inside a `CapabilityDefinition` (the source of truth) — so
+ * the catalog can never drift from the skills actually created. Persisted as the
+ * `tools.capabilities` jsonb column (kept in lock-step with the `.$type<>()` on
+ * the schema's `capabilities` column).
+ */
+export type ToolVerbKind = "action" | "read" | "write";
+export interface ToolVerb {
+	/** Stable identifier — the requiring skill's name (callable via callProvider/dispatcher). */
+	id: string;
+	/** Human-facing label. */
+	label: string;
+	/**
+	 * Verb axis: `read` = pull (no external mutation); `write`/`action` = push (a
+	 * mutation/send). Maps the verb onto the read/push capability matrix axis.
+	 */
+	kind: ToolVerbKind;
+	/** JSON-schema-ish arg shape for the verb (the requiring skill's parameters). */
+	argsSchema?: Record<string, unknown>;
+	/**
+	 * The governance default for this verb — aligns to the exec-mode the seeded
+	 * `vault_grants` row carries (so a verb never bypasses the approved+grant
+	 * model). `auto` runs directly, `propose` routes through review, `dry-run`
+	 * previews. The per-grant exec-mode at the gate still narrows this at run time.
+	 */
+	govDefault: ExecMode;
+	/**
+	 * ROUTING axis: what this verb MEANS, independent of its vendor — so an agent
+	 * can ask for "send a message" without knowing whether the pod has Gmail or
+	 * Unipile. OPTIONAL and purely additive: `id` is untouched (it is persisted in
+	 * `capability_run_receipts.verb_id` and inside stored automation flows), and a
+	 * legacy catalog entry with no `intent` reads exactly as before. The value is
+	 * a registry slug from the OPEN `capability_intents` table (the 13-slug
+	 * `ABSTRACT_VERBS` seed is only what migration 0283 inserted; `publish_post`
+	 * is a later row). It is `string`, never a closed union, for that reason.
+	 */
+	intent?: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
+}
+/** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
+export interface CredentialRequirement {
+	/** Logical name the tool/skill references (e.g. "apiKey"). */
+	name: string;
+	secretType: "api-key" | "connection-string" | "credential" | "env-variable" | "oauth-token" | "ssh-key";
+	/** Human-facing reason, surfaced in the vault approval proposal. */
+	purpose?: string;
+}
+/** What a Playbook can GRANT / a run uses. (Tools and Skills are linked, not merged.) */
+export type GrantableKind = "command" | "skill" | "tool";
+/**
+ * How a capability runs for an agent — the governance / execMode axis. The
+ * same axis as `Capability.governance`. Since decision D2 (migration 0435) a
+ * grant carries none: an approval row (`governance_rules`) is the only
+ * "runs without asking", and a verb's effective mode is read from it.
+ *   - `auto`    — run the capability directly.
+ *   - `propose` — route the exercise through a reviewable proposal.
+ *   - `dry-run` — preview only (stub external writes/sends, keep reads + checks).
+ */
+export type ExecMode = "auto" | "dry-run" | "propose";
+declare const BLOCKED_REASONS: readonly [
+	"credential",
+	"permission",
+	"capability",
+	"policy",
+	"decision",
+	"physical"
+];
+export type BlockedReason = (typeof BLOCKED_REASONS)[number];
+declare const OUTPUT_RETIRED_REASONS: readonly [
+	"session_cancelled",
+	"decision_resolved",
+	"withdrawn",
+	"session_ended",
+	"not_asked",
+	"param_supplied",
+	"lapsed",
+	"resolved",
+	"merged",
+	"answered_elsewhere",
+	"dropped"
+];
+export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
+/**
+ * WHICH THING a slot holds up, and the status it holds it out of (plan
+ * e7f753db §9, "blockers, not steps"). Both halves are optional and default
+ * when read (`deriveThingBlocker`, `@synap-core/types/units`): `entityId` to
+ * the declaring session's subject, `to` to the thing's next main-path status.
+ * A slot blocks a thing; it never moves it — the thing stays in its column,
+ * marked blocked, and moves only through the governed status door.
+ */
+export interface SlotBlocks {
+	/** The thing held up. Absent ⇒ the session's subject. Floored at write. */
+	entityId?: string;
+	/** The status it cannot reach yet (a declared option key). Absent ⇒ next. */
+	to?: string;
+}
+/**
+ * WHAT MOVES when the person answers, as data (work-model W5): ONE thing of
+ * the same session, named by its key — an output or a criterion. The prose
+ * line (`ExpectedOutput.unblocks`) stays what the person reads. The agent
+ * declares it, so the pod only RE-CHECKS what it names, through the existing
+ * doors (`notifications/session-unblock-reactor.ts`, api): the output's claim
+ * is read against its evidence again, the criterion's own check runs again (a
+ * criterion the person grades gets its grade card). It never writes the
+ * person's attestation or verdict. A stage moves on by itself (W6).
+ */
+export type SlotUnblocksTarget = {
+	output: string;
+} | {
+	criterion: string;
+};
+/**
+ * WHAT CLEARS a blocker — exactly one door (plan §9): the person's answer, an
+ * intent (`request_connection`), a playbook the pod runs, or a capability.
+ * The closed `blockedReason` list stays "what to build"; this says what to RUN.
+ */
+export type SlotClearedBy = {
+	answer: true;
+} | {
+	intent: string;
+} | {
+	playbookId: string;
+} | {
+	capability: string;
+};
+declare const OUTPUT_REF_KINDS: readonly [
+	"view",
+	"cell",
+	"document",
+	"entity",
+	"automation",
+	"playbook"
+];
+export type OutputRefKind = (typeof OUTPUT_REF_KINDS)[number];
+/**
+ * WHERE the person should go for this deliverable — ONE union, two arms.
+ *
+ * An in-pod object (`{kind, id}`) or an external link (`{url}`). Nothing else:
+ * free text already has a home in `why`, and a third arm would be a second
+ * answer to "what does this card open".
+ *
+ * AUTHORED by the agent or the human, never stamped by the server — it is a
+ * pointer the declarer supplies, not a receipt of anything that happened. It
+ * therefore lives in `CLIENT_DECLARABLE_OUTPUT_FIELDS` (api `update-session.ts`)
+ * and survives a wholesale patch that is silent about it.
+ *
+ * `{kind, id}` is floored: the door refuses a ref the caller cannot already see,
+ * through the SAME `isOutputRefVisible` a produced artifact goes through. `{url}`
+ * is scheme-gated by `isHttpUrl` (http/https) — display-only, so loopback is
+ * legitimate; the pod never fetches it.
+ */
+export type OutputRef = {
+	id: string;
+	kind: OutputRefKind;
+} | {
+	url: string;
+};
+export interface ExpectedOutput {
+	kind: string;
+	label: string;
+	icon?: string;
+	/**
+	 * OPTIONAL: produce it when it applies, never owe it — e.g. a milestone
+	 * invoice on an engagement billed at close. Absent ⇒ `false` (required).
+	 * An optional slot is owed by NOBODY (`isDeliverableOutstanding`,
+	 * `@synap-core/types/units`): no needs-you row, no reaper hold, never an
+	 * unmet required outcome at a stage gate, never a `complete_session` warning.
+	 * Filled, it is `done` and counts as produced like any other slot.
+	 *
+	 * CLIENT-DECLARABLE, like `owner`: set where the slot is declared
+	 * (playbook, stage, the session's own declaration), and kept by a patch that
+	 * is silent about it. It closes nothing — a filled optional slot is `done`
+	 * only through the usual doors.
+	 */
+	optional?: boolean;
+	/**
+	 * The slot's STABLE identity — what every slot door joins on first (the
+	 * label stays the alias). SERVER-STAMPED: derived by the ONE function
+	 * `deriveSlotKeys` (`@synap-core/types/units`, a slug of the label, `-2`/`-3`
+	 * on collision) and carried across every rewrite of the array (api
+	 * `services/focus-sessions/slot-keys.ts`). A declarer may PROPOSE one at the
+	 * slot's birth (the `outcomes[].key` alias); once stored it never changes —
+	 * a patch carrying a different key is refused like any other receipt.
+	 * ABSENT on a slot stored before keys existed: readers derive it with the
+	 * same function, so the key read today is the key the next write stamps.
+	 */
+	key?: string;
+	/**
+	 * WHO owns this slot. ABSENT MEANS `agent` — every slot stored before this
+	 * field existed is semantically unchanged, so there is no backfill and no DB
+	 * default. Do not add one: a stored `agent` and an absent value must stay
+	 * indistinguishable, or "the agent never said" becomes unreadable.
+	 *
+	 * `human` is the agent DECLARING a slot it cannot take — not a delegation
+	 * (`delegatedTo` is agent→agent) and not a claim of delivery. The slot stays
+	 * `pending` either way; ownership says who the board is waiting on, and
+	 * `status: 'done'` is still stamped by the one door on approval.
+	 */
+	owner?: "agent" | "human";
+	/**
+	 * WHY the agent could not take it — one of {@link BLOCKED_REASONS}. Only
+	 * meaningful alongside `owner: 'human'`; CONVENTIONAL, not enforced at the
+	 * parse (see `expectedOutputWireSchema`'s note — a cross-field refinement
+	 * would reject the partial patches `mergeExpectedOutputs` exists to tolerate).
+	 */
+	blockedReason?: BlockedReason;
+	/**
+	 * One line of prose: the resumption cue a human reads to know what to do.
+	 * The taxonomy above says what class of thing is missing; this says WHICH —
+	 * "the Stripe restricted key for the live account", not "a credential".
+	 * Only meaningful alongside `owner: 'human'`.
+	 */
+	why?: string;
+	/**
+	 * WHAT MOVES when the person answers — one line naming the next step, the
+	 * session or the PR that waits on the answer ("the EU launch deploy",
+	 * "session 'Pricing page' starts"). Decision E (needs-truth §5): a needs-you
+	 * row says what to do, WHAT IT UNBLOCKS, who asked and since when.
+	 *
+	 * DECLARED by the agent with the hand-over, like `why`, and expected when
+	 * an agent hands a slot to the person: a hand-over without it is stamped
+	 * `ASK_UNBLOCKS_DEFAULT` and the agent is warned (`slotsMissingUnblocks`,
+	 * api `slot-asked-event.ts`); a system producer's slot reads it from its cause
+	 * (`effectiveSlotUnblocks`, `@synap-core/types/ask`). Cleared with the other
+	 * ownership fields when the slot goes back to the agent.
+	 */
+	unblocks?: string;
+	/**
+	 * WHAT MOVES, as data: the output or criterion of this session the answer
+	 * re-checks ({@link SlotUnblocksTarget}). DECLARED by the agent beside
+	 * `unblocks`, optional, and cleared with it when the slot goes back to the
+	 * agent.
+	 */
+	unblocksTarget?: SlotUnblocksTarget;
+	/**
+	 * WHEN the slot became the human's — stamped the moment `owner` becomes
+	 * `human`, and cleared with it. Mirrors `delegatedAt` accompanying
+	 * `delegatedTo` and `returnedAt` accompanying `returnedReason`: the server
+	 * writes the timestamp, never the declaring agent.
+	 *
+	 * It exists because a "needs you" feed has to order and age its rows, and
+	 * `focus_sessions.updatedAt` cannot serve: any unrelated write to the session
+	 * — a progress bump, a sibling slot's rename — would resurface an owed slot
+	 * to the top of the list forever. The invariant is exact: `owedSince` is
+	 * present IFF `owner === 'human'`.
+	 */
+	owedSince?: string;
+	/**
+	 * Whether the deliverable actually landed. `done` is stamped by ONE door —
+	 * `satisfyExpectedOutputs` (api `services/focus-sessions/satisfy-expected-output.ts`),
+	 * called after a session-scoped proposal is APPROVED. Nothing else may write it:
+	 * the agent grading its own homework is exactly the failure this field exists
+	 * to stop. Absent ⇒ treat as `pending`.
+	 */
+	status?: "done" | "pending";
+	/**
+	 * The AGENT's claim that it produced this output. Free for the agent to set
+	 * (via `focusSessions.update`'s `completeOutput`), and deliberately NOT the
+	 * same field as `status` — a claim is evidence to show the human, never proof.
+	 */
+	claimedDone?: boolean;
+	/** Lineage: the approved proposal whose apply satisfied this output. */
+	satisfiedByProposalId?: string;
+	/**
+	 * Lineage of an EVIDENCE verdict — the third way `done` is earned, beside an
+	 * approval (`satisfiedByProposalId`) and an attestation (`attestedBy`).
+	 *
+	 * The agent CLAIMS a deliverable (`completeOutput` → `claimedDone`); the
+	 * claim alone is never a verdict. When the slot also has EVIDENCE — a
+	 * produced object the session's output join attributes to it (an artifact
+	 * claiming its key/label, an approved proposal's target, a produced edge) or
+	 * a declared `ref` the declarer could see — the pod stamps `done` with this
+	 * receipt naming that evidence. Deterministic, no human needed, and only for
+	 * an outcome checked by evidence: an agent-owned slot no criterion shares a
+	 * key with. Written ONLY by `satisfyClaimsByEvidence` (api
+	 * `services/focus-sessions/satisfy-expected-output.ts`).
+	 */
+	satisfiedByEvidence?: {
+		/** ISO timestamp of the verdict. */
+		at: string;
+		/** The produced object's join coordinate (`<kind>:<refId>`) or the ref's id/url. */
+		id: string;
+		/** `output` = a joined produced object; `ref` = the slot's own pointer. */
+		kind: "output" | "ref";
+	};
+	/**
+	 * The agent TYPE this slot was handed to (`focusSessions.delegateOutput` /
+	 * `POST /focus-sessions/:id/outputs/delegate`). A DELEGATION, never a claim of
+	 * delivery: it says who was asked, and the slot stays `pending` until an
+	 * approval stamps it through `satisfyExpectedOutputs`.
+	 *
+	 * It is also the SLOT CLAIM key for the delegate's own writes: governance
+	 * (`resolveSessionSlotClaim`) matches a session write by an agent of this type
+	 * to this slot even when the change's name does not match the label — the
+	 * delegation IS the naming, made ahead of time by a human.
+	 */
+	delegatedTo?: string;
+	/** ISO timestamp of the delegation above. */
+	delegatedAt?: string;
+	/**
+	 * Set when a proposal CLAIMING this slot was REJECTED: the slot comes back to
+	 * the board with the reviewer's reason, and `delegatedTo`/`delegatedAt` are
+	 * cleared (the ask is over — a returned slot is un-delegated, and re-asking is
+	 * an explicit new delegation). No new status value: the slot was, and remains,
+	 * `pending`.
+	 */
+	returnedReason?: string;
+	/** ISO timestamp of the return above. */
+	returnedAt?: string;
+	/**
+	 * ATTESTATION receipt — the human who owned this slot saying "I did this".
+	 *
+	 * The other half of `satisfiedByProposalId`, and deliberately a SEPARATE
+	 * field rather than a fake proposal id: the two stamps are different KINDS of
+	 * evidence and a reader must be able to tell them apart. An approval is a
+	 * human accepting an artefact an agent produced; an attestation is a human
+	 * reporting work only they could do (minting the key, signing the contract),
+	 * for which no artefact and no proposal exists.
+	 *
+	 * Written ONLY by `attestExpectedOutput` (the one `done` door,
+	 * api `services/focus-sessions/satisfy-expected-output.ts`), and only on a
+	 * slot whose `owner` is `human`, by that owner. `owner`/`owedSince` are
+	 * deliberately KEPT alongside it: the record of who owed the slot and since
+	 * when is the receipt's point, and the owed read drops the slot on `status`.
+	 */
+	attestedBy?: string;
+	/** ISO timestamp of the attestation above. */
+	attestedAt?: string;
+	/**
+	 * RETIREMENT receipt — this slot stopped being owed because the session that
+	 * declared it was CANCELLED. NEVER a deletion: the slot, its blocker, its
+	 * `why` and its `owedSince` all stay readable, exactly like `delegatedAt` and
+	 * `returnedAt`. Clearing these two fields puts the slot back on the board, so
+	 * the stamp is reversible in the way a delete never is.
+	 *
+	 * Only `cancelled` retires slots. A session that is `closed`, `failed` or
+	 * `stale` leaves them owed — the work was declared, the session ended, and
+	 * somebody still has to do it.
+	 */
+	retiredAt?: string;
+	/** WHY it was retired — one of {@link OUTPUT_RETIRED_REASONS}. */
+	retiredReason?: OutputRetiredReason;
+	/**
+	 * KEPT-OWED receipt — the closing agent left this ask owed past the end of
+	 * its session (`questionDispositions` `keep_as_owed`), so it no longer ends
+	 * with the session: stamped by the close door only.
+	 */
+	keptOwedAt?: string;
+	/**
+	 * WHERE to go for this deliverable — see {@link OutputRef}.
+	 *
+	 * The reason it exists: an agent that declares an owed slot, or blocks one on
+	 * the person, could previously only hand over PROSE. "The Stripe restricted
+	 * key for the live account" tells you what is missing and leaves you to find
+	 * the page yourself. A `ref` makes the card's title a DOOR.
+	 *
+	 * `null` IS A WIRE VALUE ONLY, and it means CLEAR. Silence on a wholesale
+	 * patch means KEEP (the field is server-owned for erasure purposes), so
+	 * "remove this pointer" needs a way to say itself — that is the explicit
+	 * `null`. `mergeExpectedOutputs` deletes the key rather than storing the null,
+	 * so a STORED slot never carries `ref: null` and every reader may test it for
+	 * truthiness alone.
+	 */
+	ref?: OutputRef | null;
+	/**
+	 * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
+	 * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
+	 * written once at the escalation that files the slot
+	 * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
+	 *
+	 * It exists because the slot's own `label` is PROSE (`Check: <statement>`,
+	 * clipped at 120 chars) and a surface asked to open the scorecard on the right
+	 * criterion could otherwise only match that string back — which forks the
+	 * backend's label format into every UI and breaks the moment a statement is
+	 * reworded or the clip lands differently. The key is the machine identity the
+	 * evaluation rows are already keyed by, so the pointer is exact.
+	 *
+	 * ABSENT on every slot filed before this field existed, and on every
+	 * non-criterion slot. A reader MUST treat absence as "no criterion to
+	 * highlight" — never as an error, and never as a reason to fall back to
+	 * matching the label.
+	 */
+	criterionKey?: string;
+	/**
+	 * On a criterion slot: the key of the session output its criterion checks
+	 * (the criterion's own `outputKey`), written by the door that files the
+	 * slot (api `services/focus-sessions/evaluations/record.ts`) and never by a
+	 * client — the `criterionKey` precedent. While that output is not
+	 * delivered, the grade is not owed (`isGradeAwaitingOutput`,
+	 * `@synap-core/types/units`): the person grades work that exists.
+	 *
+	 * ABSENT on every slot filed before this field existed and on a slot whose
+	 * criterion names no output: such a grade is owed as soon as it is filed.
+	 */
+	outputKey?: string;
+	/**
+	 * The `PlaybookParam.name` this slot STANDS FOR. Set only on a slot whose
+	 * `kind` is the param-slot kind (`PARAM_SLOT_KIND`, `@synap-core/types`),
+	 * written once by the door that files the slot (api
+	 * `services/focus-sessions/param-slots.ts`) and never by a client — the
+	 * `criterionKey` precedent, for the same reason: the label is PROSE
+	 * (`Answer: <label>`), and answering the slot has to write the value under
+	 * the param's machine name (`metadata.params[paramName]`).
+	 *
+	 * ABSENT on every param slot filed before this field existed; such a slot is
+	 * answered as words and writes no param.
+	 */
+	paramName?: string;
+	/**
+	 * The PERSON'S ANSWER to what the agent asked about this slot — written ONLY
+	 * by `answerExpectedOutput` (api `services/focus-sessions/answer-slot.ts`),
+	 * from the needs-you tray or from the session owner's reply to an agent's
+	 * `kind: 'question'` room post. See {@link SlotAnswer}.
+	 *
+	 * AN ANSWER IS NOT A DELIVERY. It never touches `status`, and it closes
+	 * nothing: the answer is INPUT the agent needed, and the agent still owes the
+	 * deliverable. On a human-owned slot the answer hands the slot BACK to the
+	 * agent through the same clearing `unblockExpectedOutput` does (`owner`,
+	 * `blockedReason`, `why`, `owedSince` removed together) — so the owed read
+	 * drops it and the agent's open-slot read (`isOpenAgentSlot`) picks it up
+	 * with the answer attached. The question it answered survives on
+	 * `answer.question`.
+	 */
+	answer?: SlotAnswer;
+	/**
+	 * PRIOR answers to this slot, oldest first, at most
+	 * {@link SLOT_ANSWER_HISTORY_MAX}. A re-ask (`stampBlocked`, or a wholesale
+	 * patch handing the slot back to the person) and a second answer used to
+	 * DROP the previous answer — and with it what the person decided before.
+	 * Archived here instead, by the same doors that clear `answer`.
+	 * SERVER-STAMPED: never authored by a client.
+	 */
+	answerHistory?: SlotAnswer[];
+	/**
+	 * The `decision` ENTITY this slot's answer files into (api
+	 * `services/decisions/`). SERVER-STAMPED — by the answer door once it filed
+	 * the decision for an answered confirm/choose, or by the decision-ask reactor
+	 * when a `proposed` decision opened this slot. Present ⇒ answering UPDATES
+	 * that decision instead of filing a new one. Survives the hand-back
+	 * (`stampUnblocked` clears only the ownership quintet).
+	 */
+	decisionId?: string;
+	/**
+	 * When the AGENT first read {@link answer} — the "Picked up" receipt (V1 gap
+	 * G5). SERVER-STAMPED by the agent answer reads (api `wait_for_answer`, the
+	 * Hub `GET /focus-sessions/:id/answers` poll) and never by a client: a
+	 * person's own read never stamps it. ISO timestamp, server clock.
+	 *
+	 * `answer` present and this ABSENT = "Answered · waiting for the agent". A new
+	 * answer clears it (the new answer has not been read yet), and so does the
+	 * slot being handed back to the person, which also drops the answer.
+	 * Top-level rather than inside `answer` so a client that round-trips a slot
+	 * it read BEFORE the pick-up is silent about it (KEEP), instead of carrying a
+	 * stale `answer` that no longer deep-equals the stored one.
+	 */
+	answerPickedUpAt?: string;
+	/**
+	 * The person set this owed ask aside until then ("Later", founder decision
+	 * 9bc9f75c): Review later for them until that instant, back on its own
+	 * after it (`isSetAside`, `@synap-core/types/needs-you`). SERVER-STAMPED by
+	 * the Later door only (api `ask-later.ts`), never by a client or an agent.
+	 * ISO timestamp. Cleared by the door's Undo; an answer or a hand-back makes
+	 * the slot no longer owed, so a stale one is read by nobody.
+	 */
+	laterUntil?: string;
+	/**
+	 * A relayed answer to a `commitment` ask, waiting for the person's tap — see
+	 * {@link SlotPendingRelay}. SERVER-STAMPED by the relay door only; the
+	 * slot stays owed (`owner: 'human'`) while it is here, and the person's
+	 * Confirm / "Not what I said" clears it.
+	 */
+	pendingRelay?: SlotPendingRelay;
+	/**
+	 * HOW the person can answer this slot — see {@link SlotAsk}. DECLARED by the
+	 * agent (with `owner: 'human'` + `blockedReason` + `why`), never stamped:
+	 * `blockedReason` says WHY it is blocked, `why`/`ref` WHAT and WHERE, and
+	 * `ask` HOW to resolve it (confirm / choose / form / act / provide).
+	 *
+	 * ABSENT MEANS TODAY'S BEHAVIOUR — free-text answer, "I did this", "Not
+	 * mine" — so every slot stored before this field is unchanged.
+	 *
+	 * `null` IS A WIRE VALUE ONLY and means CLEAR, exactly like `ref`: silence on
+	 * a wholesale patch keeps it, and `mergeExpectedOutputs` deletes the key
+	 * rather than storing the null. Cleared with the other ownership fields when
+	 * the slot is handed back (`stampUnblocked`) — the ask was the person's to
+	 * answer; the answer's `question` keeps what was asked.
+	 */
+	ask?: SlotAskRead | null;
+	/**
+	 * WHO asked — the agent user that handed this slot to the person (or posed
+	 * its current ask). SERVER-STAMPED from the acting door's verified auth
+	 * context, the same agent the `slot_asked` event records; never authored by
+	 * a client. Present only while the slot is owed (cleared with `owedSince`),
+	 * and ABSENT when the person handed it to themselves or no agent can be
+	 * named — a card then names the {@link askCause}, or nobody.
+	 */
+	askedBy?: string;
+	/**
+	 * WHAT raised the ask when no agent did — see {@link SlotAskCause}.
+	 * SERVER-STAMPED by the system producer that wrote the owed slot (the
+	 * decision-ask reactor, a run's turn end, an external agent's approval),
+	 * cleared with `owedSince`. A card names it as a door ("From your decision
+	 * note · 29 Sep") instead of inventing an agent.
+	 */
+	askCause?: SlotAskCause;
+	/**
+	 * The relation type written OUTPUT → SUBJECT when this slot is satisfied
+	 * (e.g. `made_for`, `derived_from`). DECLARED by the playbook author (or the
+	 * declaring agent) — saying how a deliverable relates to the run's subject
+	 * closes nothing, so it is client-declarable like `why`. Read ONLY by the
+	 * satisfy door (api `services/focus-sessions/satisfy-expected-output.ts`),
+	 * which writes the edge through the relation door once `done` is stamped.
+	 */
+	relationToSubject?: string;
+	/**
+	 * WHERE a one-shot playbook's result is written (`executor: "generate"`,
+	 * plan 08e4fba7 slice 1). DECLARED by the playbook author on the ONE output
+	 * a generate playbook produces; read only by the generate run
+	 * (api `services/playbooks/generate-run.ts`), which files the result there
+	 * as a PROPOSAL on the subject, approvable inline. Ignored by every other
+	 * executor. Today one target: a section of the subject's own document
+	 * (`section` is its title; its id is the title's slug), replaced in place
+	 * when it is there, else added at the end, and owned by the AI.
+	 */
+	lands?: OutputLanding;
+	/**
+	 * RECEIPT of the output → subject edge {@link relationToSubject} asked for —
+	 * SERVER-STAMPED by the satisfy door, never authored. `linked` names the
+	 * relation row; `skipped` says why no edge was written (no subject, no
+	 * produced entity to link, or the relation type is not defined in the
+	 * subject's workspace). Recorded on the slot rather than failing the satisfy:
+	 * a missing relation type must never un-deliver a deliverable.
+	 */
+	subjectEdge?: SlotSubjectEdge;
+	/**
+	 * The THING this slot holds up and the status it holds it out of — see
+	 * {@link SlotBlocks}. DECLARED by the agent, like `unblocks` (whose prose
+	 * it makes exact), never stamped. A person-owned slot with it is a
+	 * need-you card naming the thing; an agent-owned slot with it is a
+	 * runnable blocker — and an agent-owned slot holds a thing up ONLY when it
+	 * declares this (api `listBlockingSlots`).
+	 *
+	 * Cleared with the ownership fields on the hand-back unless an agent's run
+	 * still clears it ({@link blockerOutlivesHandBack}).
+	 */
+	blocks?: SlotBlocks;
+	/**
+	 * The blocker's short DOMAIN name (`not_connected`), lowercase snake. The
+	 * closed `blockedReason` stays "what to build"; this is what the recurrence
+	 * scanner groups repeats by. DECLARED, like `blocks`.
+	 */
+	blockerKey?: string;
+	/** What clears it — see {@link SlotClearedBy}. DECLARED, like `blocks`. */
+	clearedBy?: SlotClearedBy;
+	/**
+	 * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
+	 * the same question in another session is found. Optional for an agent,
+	 * derived when missing, required for a system producer (O6).
+	 */
+	subjectKey?: string;
+	/**
+	 * The event that answers the question without the person: the hold
+	 * `until` grammar (`{moves, to?}`) plus `date:<ISO>`.
+	 */
+	resolvesWhen?: AskResolvesWhen;
+	/** ISO — when the question stops being owed (14 days after filing by default). */
+	lapsesAt?: string;
+	/** What happens when it lapses: take the recommended answer, or drop it (P12). */
+	onLapse?: AskOnLapse;
+	/** RECEIPT of the event that closed it (`retiredReason: 'resolved'`). */
+	resolvedBy?: AskResolvedBy;
+	/** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
+	mergedInto?: AskMergedInto;
+}
+/** See {@link ExpectedOutput.lands}. */
+export interface OutputLanding {
+	target: "subject_document_section";
+	/** The section's title, e.g. "Caption draft". */
+	section: string;
+	/**
+	 * WHOSE section it is (decision "An approved one-shot draft lands in the
+	 * person's own target", founder 10 Nov 2026). `ai` (the default): an
+	 * AI-owned `synap-section` the app offers as a draft. `person`: the
+	 * document's own plain `## <section>` block, the person's words as an app
+	 * writes them (e.g. Content Studio's `## Caption`): the proposal replaces
+	 * its body on approval (appends it when absent), so approving IS the one
+	 * write and no app copies a draft over.
+	 */
+	owner?: "ai" | "person";
+	/**
+	 * PAST OUTCOMES as context (plan 08e4fba7 §3.6), off when absent: the run
+	 * reads the person's last decided drafts of THIS playbook in THIS space, the
+	 * approved ones as they were applied (after the person's revisions), the
+	 * rejected ones with the reason when one was given, and shows them to the
+	 * model as examples. Each count is at most
+	 * {@link OUTPUT_LANDING_EXAMPLES_MAX}; 0 or absent reads none of that kind.
+	 */
+	examples?: OutputLandingExamples;
+}
+/** See {@link OutputLanding.examples}. */
+export interface OutputLandingExamples {
+	approved?: number;
+	rejected?: number;
+}
+/** See {@link ExpectedOutput.subjectEdge}. */
+export interface SlotSubjectEdge {
+	/**
+	 * `linked` — the edge exists; `proposed` — the relation door filed it for
+	 * review (`proposalId`); `skipped` — no edge, `reason` says why.
+	 */
+	status: "linked" | "proposed" | "skipped";
+	relationType: string;
+	/** The entity that served the slot (the edge's source). */
+	outputEntityId?: string;
+	/** The relation row (present when `linked`). */
+	relationId?: string;
+	/** The relation proposal (present when `proposed`). */
+	proposalId?: string;
+	/** Why no edge (present when `skipped`). */
+	reason?: string;
+	/** ISO timestamp of the attempt. */
+	at: string;
+}
+/**
+ * A playbook ACTIVATOR — a DECLARATION that the process starts (or is
+ * proposed) when a subject of `subjectProfile.profileSlug` is created or
+ * ENTERS a status. Never runtime engine code: the pod compiles each into a
+ * governed rule (api `services/playbooks/playbook-activators.ts`) linked in
+ * `playbook_automations` with role `"activator"`.
+ */
+export interface PlaybookActivator {
+	/**
+	 * `created` / `enters_status` — the thing is created / enters `status`.
+	 * `count` — at least `min` things sit in `status` (always per_moment).
+	 * `schedule` — on `cron` in `timezone`, over the things in `status`: one
+	 *   run for the set (per_moment, default) or one per thing (per_thing); a
+	 *   playbook with no subject runs once per tick.
+	 * `manual` — a button, never by itself: compiles no rule.
+	 * `run_ended` — a LINK: a run of the playbook named in `playbook` ended;
+	 *   the new run works on the same subject.
+	 * Mirror of `WorkerActivator` (`@synap-core/types/workers`); this package
+	 * is dependency-free, the pod's zod schema (`playbook-process.ts`) is
+	 * `satisfies` both.
+	 */
+	on: "count" | "created" | "enters_status" | "manual" | "run_ended" | "schedule";
+	/**
+	 * Required for `run_ended`, and only it: the playbook whose run ending
+	 * starts this one, by name (the catalog's spelling) or id, in the same
+	 * space or pod-wide.
+	 */
+	playbook?: string;
+	/** `run_ended` only: `done` or `not_done` (`WORKER_RUN_OUTCOMES`); absent = any end. */
+	outcome?: "done" | "not_done";
+	/** Required for `enters_status` / `count`; optional for `schedule` (a list there). */
+	status?: string | string[];
+	/** Required for `schedule`. */
+	cron?: string;
+	/** `schedule` only: the IANA zone of `cron`; absent = the owner's zone. */
+	timezone?: string;
+	/** `schedule` only: installed paused, the person turns it on. */
+	startsPaused?: true;
+	/** `schedule` in `run` mode only: the agent user id each run is handed to. */
+	handToAgentId?: string;
+	/** Required for `count` (≥ 2). */
+	min?: number;
+	/** `per_thing` (default) or `per_moment`; count is per_moment, schedule defaults to it. */
+	size?: "per_moment" | "per_thing";
+	/**
+	 * `run` starts the run; `propose` files a proposal (the public default);
+	 * `appointment` (schedule only) opens a session that waits for the person.
+	 */
+	mode: "appointment" | "propose" | "run";
+	/** Pending approvals before the worker stops starting runs (default 20). */
+	maxPendingApprovals?: number;
+	/**
+	 * per_thing `created` / `enters_status` / `schedule`: leave out a thing that carries this
+	 * property (a non-empty value), e.g. `{ property: "post-copy-of", present:
+	 * true }`. Mirror of `WorkerUnless` (`@synap-core/types/workers`).
+	 */
+	unless?: {
+		present: true;
+		property: string;
+	};
+	/**
+	 * per_thing `created` / `enters_status` / `schedule`: keep only a thing whose property holds
+	 * one of these values (trimmed, any case), e.g. `{ property: "post-format",
+	 * in: ["Short Video", "Long Video"] }`. Mirror of `WorkerOnly`
+	 * (`@synap-core/types/workers`).
+	 */
+	only?: {
+		in: string[];
+		property: string;
+	};
+}
+/**
+ * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
+ * `@synap-core/types/ask`, where the schema, its limits and its rules live.
+ */
+export type SlotAsk = Ask;
+/**
+ * The ask as a READER sees it: the owed read stamps a server-resolved `title`
+ * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
+ * the union stays a union. The write path keeps {@link SlotAsk}.
+ */
+export type SlotAskRead = Ask extends infer A ? A extends unknown ? Omit<A, "lookedAt"> & {
+	lookedAt?: SlotAskLookedAt[];
+} : never : never;
+/** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
+export interface SlotAskLookedAt {
+	kind: SlotAskLookedAtKind;
+	id: string;
+	/** Server-resolved on the owed read; never stored, never trusted. */
+	title?: string;
+}
+/** Mirrors `ASK_LOOKED_AT_KINDS` — a subset of {@link OUTPUT_REF_KINDS}. */
+export type SlotAskLookedAtKind = Extract<OutputRefKind, "automation" | "document" | "entity" | "playbook" | "view">;
+/** One offered answer (capture's chip minus its apply fields). */
+/**
+ * What raised a system ask (no agent asked). STRUCTURAL MIRROR of `AskCause`
+ * (`@synap-core/types/ask`), pinned mutual by `update-session.ts`.
+ */
+export interface SlotAskCause {
+	kind: SlotAskCauseKind;
+	/** The object the cause is (the decision, the run, the session). */
+	ref?: {
+		id: string;
+		kind: string;
+	};
+	/** ISO — when the cause happened (the decision note's date). */
+	at?: string;
+}
+export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+export interface SlotAskOption {
+	label: string;
+	/** Absent ⇒ the label IS the value. */
+	value?: string;
+	icon?: string;
+	/** At most ONE option per ask. */
+	recommended?: boolean;
+	/** One-line imperative consequence of choosing it. */
+	description?: string;
+	/** One short fact to weigh before picking it ("Skips 1,284 tests"). */
+	caution?: string;
+	/** What the person looks at before picking it. Mirrors `AskOptionMedia`. */
+	media?: {
+		alt?: string;
+		kind: "audio" | "image" | "video";
+		ref: {
+			url: string;
+		} | {
+			assetId: string;
+		} | {
+			entityId: string;
+		};
+	};
+}
+/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
+export type SlotAskChooseOption = Extract<SlotAsk, {
+	mode: "choose";
+}>["options"][number];
+/** A `provide` answer stores a REFERENCE, never the value. */
+export type SlotProvideRef = {
+	kind: "secret";
+	vaultRef: string;
+} | {
+	connectionId: string;
+	kind: "connection";
+} | {
+	fileId: string;
+	kind: "file";
+};
+/**
+ * The TYPED half of an answer. The human-readable line stays on
+ * `SlotAnswer.text`; a `text` answer's words live there.
+ */
+export type SlotAnswerValue = {
+	type: "text";
+} | {
+	confirmed: boolean;
+	type: "confirm";
+} | {
+	chip: SlotAskOption;
+	/** The picked follow-up option, when the picked option opens one. */
+	then?: SlotAskOption;
+	type: "chip";
+} | {
+	type: "form";
+	values: Record<string, unknown>;
+} | {
+	ref: SlotProvideRef;
+	type: "provide";
+}
+/**
+ * The person REFUSED the ask (`@synap-core/types/ask` `./declined.ts`):
+ * taken on every mode, grants nothing, keeps the slot's blocker.
+ */
+ | {
+	reason?: string;
+	type: "declined";
+};
+/**
+ * WHERE an answer came from — STRUCTURAL MIRROR of `AnswerProvenance`
+ * (`@synap-core/types/ask`), pinned mutually assignable in api
+ * `update-session.ts`. All absent = a tap recorded before relays existed;
+ * `answerVia` there reads it.
+ */
+export interface SlotAnswerProvenance {
+	/** `tap` = the person answered in the pod; `relayed` = an agent carried their chat words. */
+	via?: "relayed" | "tap";
+	/** The relaying agent's user id. */
+	relayedBy?: string;
+	/** Where the words were said (`claude-code`). */
+	relaySurface?: string;
+	/** The person's own words, verbatim. */
+	quote?: string;
+	/** The document holding `quote` whole when it was too long: `quote` is its start. */
+	quoteDocumentId?: string;
+	/** The person confirmed a relayed answer (set with `via: 'tap'` only). */
+	confirmedAt?: string;
+}
+/**
+ * A relayed answer to a `commitment` ask, held until the person taps — mirror
+ * of `PendingRelayedAnswer` (`@synap-core/types/ask`), which says why it sits
+ * beside `answer` rather than on it.
+ */
+export interface SlotPendingRelay {
+	text: string;
+	value?: SlotAnswerValue;
+	relayedBy: string;
+	relaySurface?: string;
+	quote?: string;
+	quoteDocumentId?: string;
+	relayedAt: string;
+}
+/**
+ * A person's answer to an agent's question about one slot. Server-stamped as a
+ * unit; never authored by a client (it sits in `SERVER_STAMPED_OUTPUT_FIELDS`)
+ * — its provenance fields included.
+ */
+export interface SlotAnswer extends SlotAnswerProvenance {
+	/** What the person said. */
+	text: string;
+	/**
+	 * The room message that carries it — the owner's reply, or the message the
+	 * direct answer door posted into the room. `null` when the session has no
+	 * room, so there was nowhere to post it.
+	 */
+	messageId: string | null;
+	/** The session owner who answered. */
+	answeredBy: string;
+	/** ISO timestamp, server clock. */
+	answeredAt: string;
+	/**
+	 * What was asked: the slot's `why` at the moment of answering (it is cleared
+	 * with the hand-back), else the agent's question post. Absent when neither
+	 * existed.
+	 */
+	question?: string;
+	/**
+	 * The TYPED answer, when the slot carried an `ask` — see
+	 * {@link SlotAnswerValue}. Stamped with the rest of the answer by the one
+	 * answer door, validated against the slot's ask. ABSENT on every answer given
+	 * before typed asks existed and on a plain free-text answer to a slot with no
+	 * ask; `text` is ALWAYS present either way, so a reader that only knows text
+	 * keeps working.
+	 */
+	value?: SlotAnswerValue;
+	/**
+	 * The ask AS POSED, frozen at answer time — options, the recommendation,
+	 * the pick, whether the pick followed the recommendation, and what the agent
+	 * looked at. See {@link SlotAskSnapshot}. Absent on an answer to a slot that
+	 * carried no ask, and on every answer recorded before snapshots existed.
+	 */
+	askSnapshot?: SlotAskSnapshot;
+	/**
+	 * A REFUSAL only (`value.type === "declined"`): `askFingerprint` of the ask
+	 * the person refused (the slot's effective ask, as shown). The block doors
+	 * refuse an identical re-ask while this answer stands (api
+	 * `declined-reask.ts`); the hand-back clears the ask itself, so this is the
+	 * only record of WHICH ask was refused. Server-stamped with the answer.
+	 */
+	askFingerprint?: string;
+}
+/**
+ * STRUCTURAL MIRROR of `AskSnapshot` (`@synap-core/types/ask`) — same reason
+ * and same compile-time parity check as {@link SlotAsk}.
+ */
+export interface SlotAskSnapshot {
+	mode: SlotAsk["mode"];
+	prompt?: string;
+	why?: string;
+	options?: SlotAskChooseOption[];
+	/** `askOptionKey` of the pick; `"yes"`/`"no"` for a confirm; else null. */
+	chosenKey: string | null;
+	/** `askOptionKey` of the picked follow-up option, when the pick opened one. */
+	thenKey?: string;
+	recommendedKey: string | null;
+	/** null when there was no recommendation (or the pick is unknown). */
+	followedRecommendation: boolean | null;
+	lookedAt?: Array<{
+		id: string;
+		kind: SlotAskLookedAtKind;
+	}>;
+}
+/**
+ * The CLOSED rollup category a stage declares membership in. Copied verbatim
+ * from Linear's `ProjectStatusType` — the convergent answer across eight
+ * independent implementations (Jira, Linear, Digital.ai, Accelo, Kantata,
+ * Productive.io, Odoo, ERPNext).
+ *
+ * A cross-playbook board groups on THIS, never on `key`: two playbooks' key
+ * sets are disjoint by construction, and no product has ever shipped a
+ * vocabulary-reconciliation UI. Accelo — whose architecture is per-type stage
+ * vocabularies exactly like ours — makes the category a MANDATORY field.
+ */
+export type PlaybookStageCategory = "backlog" | "canceled" | "completed" | "paused" | "planned" | "started";
+/**
+ * WHO does a playbook or a step (founder decision, proposal 72fdca0b; spec
+ * document 7111934d §2.1). One choice:
+ *   - `"self"`      a STEP only: the run's own agent does it (the default);
+ *   - `"synap_ai"`  the pod's own AI; `{ synapAi: { persona } }` names its
+ *                   persona (an `agents.slug`, today's run param `agentType`);
+ *   - `{ agentId }` one agent (`users.id`): pod-specific, so never in a
+ *                   catalog package; `preset` names one of its presets;
+ *   - `{ role }`    any of the person's agents whose `agent_role`, or one of
+ *                   whose presets, is this slug; portable;
+ *   - `{ engine }`  any of the person's agents of this engine
+ *                   (`users.agent_type`, e.g. "claude-code"); portable.
+ * `computer` narrows a role or engine to the agents on that computer (by id or
+ * name). DECLARED: the write door validates it; resolving it to an agent is the
+ * runner resolution's job (`agent-dispatch/route.ts` stays the only router).
+ */
+export type PlaybookRunnerRef = "self" | "synap_ai" | {
+	synapAi: {
+		persona?: string;
+	};
+} | {
+	agentId: string;
+	preset?: string;
+} | {
+	computer?: string;
+	role: string;
+} | {
+	computer?: string;
+	engine: string;
+};
+/** One choice, or an ordered list where each later choice is a fallback. */
+export type PlaybookRunner = PlaybookRunnerRef | PlaybookRunnerRef[];
+declare const CRITERION_CHECK_KINDS: readonly [
+	"evidence",
+	"capability",
+	"judge",
+	"human"
+];
+export type CriterionCheckKind = (typeof CRITERION_CHECK_KINDS)[number];
+declare const CRITERION_CHECK_MEANINGS$1: readonly [
+	"measured",
+	"judged",
+	"handed_over",
+	"learning",
+	"decided_outside",
+	"certified"
+];
+type CriterionCheckMeaning$1 = (typeof CRITERION_CHECK_MEANINGS$1)[number];
+declare const CRITERION_ABOUT$1: readonly [
+	"result",
+	"method"
+];
+type CriterionAbout$1 = (typeof CRITERION_ABOUT$1)[number];
+/**
+ * One BINARY, observable acceptance criterion ("Typecheck passes with 0
+ * errors"). Stored on `playbooks.criteria`, `PlaybookStage.criteria` and
+ * `focus_sessions.criteria`; graded by rows in `session_evaluations`.
+ */
+export interface SessionCriterion {
+	/** Stable slug, unique within the session. */
+	key: string;
+	statement: string;
+	/** Absent = true. */
+	required?: boolean;
+	check: {
+		/** kind=capability: the capability verb run via executeCapability. */
+		capability?: string;
+		/** kind=evidence: the key the agent posts evidence under (e.g. "typecheck"). */
+		evidenceKey?: string;
+		/** kind=judge: what the judge should look at. */
+		hint?: string;
+		kind: CriterionCheckKind;
+		/**
+		 * kind=capability: the arguments the verb runs with, beside the ones the
+		 * evaluator always passes (`sessionId`, `criterionKey`, `outcome`). A
+		 * measure is `{ op, params, threshold, comparator }` for `measure.check`.
+		 */
+		params?: Record<string, unknown>;
+	};
+	/** Set when copied from a stage. */
+	stageKey?: string;
+	/**
+	 * R5 — what kind of check this is, in people's words. Absent ⇒ derived
+	 * from `check.kind` (`criterionMeaning`, `@synap-core/types/units`).
+	 */
+	checkKind?: CriterionCheckMeaning$1;
+	/** R7 — about the result (absent = result) or the method. */
+	about?: CriterionAbout$1;
+	/** The key of the session output this criterion checks (absent = none named). */
+	outputKey?: string;
+}
+/**
+ * The normalized shape the Phase-1 adapters produce from builtin IS tools,
+ * code/instruction skills, intelligence_commands, and source providers — so a
+ * Playbook can grant capabilities uniformly and the AI can discover them.
+ */
+/** The full read-model kind set: grantables + the discoverable source systems. */
+export type CapabilityKind = GrantableKind | "builtin-tool" | "source-provider"
+/** A `skills` row with `kind='instruction'` — teaching prose, not an executable
+ *  capability. Kept OUT of the "skill" (runnable) bucket so flat-list consumers
+ *  don't have to special-case it to avoid offering it as an action. */
+ | "teaching-doc";
+export interface Capability {
+	kind: CapabilityKind;
+	id: string;
+	name: string;
+	description?: string | null;
+	inputSchema: Record<string, unknown>;
+	credentials?: CredentialRequirement[];
+	executor: ExecutorRef;
+	/** Whether AI use is auto-approved or routed through a proposal. "none" = not
+	 *  executable (e.g. a `teaching-doc` — governance doesn't apply to reading prose). */
+	governance: "auto" | "none" | "propose";
+	/**
+	 * The connection's structured verb catalog WITH each verb's resolved
+	 * grant-state — the capability-matrix axis. Present for tools that carry a
+	 * `tools.capabilities` catalog; the grant-state is joined from the active
+	 * `vault_grants` row for the tool (one connection × verb × grant row each).
+	 * Empty/undefined for capabilities with no verb catalog (skills, commands,
+	 * verb-less provider tools).
+	 */
+	verbs?: CapabilityVerbState[];
+	/**
+	 * True for a capability that is discoverable but NOT invokable through the
+	 * capability-execution door (e.g. an IS-native tool with no run_capability
+	 * bridge yet). Consumers building a "runnable" projection must exclude these.
+	 */
+	catalogOnly?: boolean;
+	/**
+	 * For a provider-backed capability (a Nango `source-provider` tool): whether an
+	 * external connection is required and whether one is currently known for the
+	 * caller. This exists so an AGENT can tell "connected" from "needs connection"
+	 * — a distinction the read-model previously omitted, leaving agents to infer it
+	 * from `governance`, which is an approval fact, not a connection fact.
+	 *
+	 * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
+	 * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
+	 * authoritative live state and the connect/disconnect actions live behind the
+	 * connectors door. Absent for capabilities that need no external connection
+	 * (builtins, skills, commands, verb-less non-provider tools).
+	 */
+	connection?: {
+		connected: boolean;
+		provider: string;
+		required: boolean;
+	};
+}
+/**
+ * One row of the connection × verb × grant matrix: a Tool's verb annotated with
+ * the live grant-state derived from `vault_grants`. The read-model joins each
+ * `ToolVerb` (from `tools.capabilities`) with the tool's active grant so a UI /
+ * the AI can see, per verb, whether it is granted and at what exec-mode.
+ */
+export interface CapabilityVerbState extends ToolVerb {
+	/** True when an active (non-revoked, non-expired) grant exists for the tool: "may use". */
+	granted: boolean;
+	/**
+	 * The effective exec-mode for this verb: `auto` when the approval row for
+	 * everyone on this verb (or its tool) says auto, else `propose` (decision
+	 * D2: the row is the only "runs without asking"). What the gate applies to
+	 * an agent with no row of its own.
+	 */
+	effectiveExecMode: ExecMode;
+	/**
+	 * Honest, derivable parameter requirements for this verb — builtin verbs from
+	 * their Zod validator (`BUILTIN_VERB_PARAM_SCHEMAS`), provider verbs from the
+	 * declarative skill's `providerSpec` template params. Undefined when nothing
+	 * is derivable (e.g. a verb-less/legacy tool). Distinct from `argsSchema`
+	 * (a hand-authored JSON-schema-ish doc): this is read off the real contract.
+	 */
+	paramsSchema?: Record<string, {
+		description?: string;
+		required: boolean;
+	}>;
+}
+/**
+ * How a PERSON gets a param's value (a key, a token): the numbered steps and
+ * the page they start on. Read by the install proposal's setup row (finding
+ * 91a3bfd3), never by the applier. Same bounds as an `act` ask (at most 7
+ * steps of at most 200 characters; an https `url`), validated by the Hub
+ * door's `ParamObtainSchema` (`services/capabilities/param-obtain.ts`).
+ */
+export interface CapabilityParamObtain {
+	/** Where the steps start, e.g. the provider's API keys page. https only. */
+	url?: string;
+	/** What to do there, in order. 1 to 7 steps. */
+	steps: string[];
+}
 declare const identityResolutionInput: z.ZodObject<{
 	existingEntityId: z.ZodOptional<z.ZodString>;
 	verb: z.ZodEnum<{
@@ -18937,1124 +20186,6 @@ export interface TimeWindowResult {
 	truncated: boolean;
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
-}
-/** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
-export type ExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
-/**
- * The verb axis of a Tool — the structured, enumerable capability matrix. A
- * Tool (an integration like Gmail or LinkedIn) exposes a SET of named verbs; each
- * verb is one concrete operation the AI can invoke. This is the catalog the
- * connector-capability-matrix is built over: one row per (connection × verb).
- *
- * Verbs are DERIVED, not hand-authored: each verb mirrors a skill that
- * `requires` the tool inside a `CapabilityDefinition` (the source of truth) — so
- * the catalog can never drift from the skills actually created. Persisted as the
- * `tools.capabilities` jsonb column (kept in lock-step with the `.$type<>()` on
- * the schema's `capabilities` column).
- */
-export type ToolVerbKind = "action" | "read" | "write";
-export interface ToolVerb {
-	/** Stable identifier — the requiring skill's name (callable via callProvider/dispatcher). */
-	id: string;
-	/** Human-facing label. */
-	label: string;
-	/**
-	 * Verb axis: `read` = pull (no external mutation); `write`/`action` = push (a
-	 * mutation/send). Maps the verb onto the read/push capability matrix axis.
-	 */
-	kind: ToolVerbKind;
-	/** JSON-schema-ish arg shape for the verb (the requiring skill's parameters). */
-	argsSchema?: Record<string, unknown>;
-	/**
-	 * The governance default for this verb — aligns to the exec-mode the seeded
-	 * `vault_grants` row carries (so a verb never bypasses the approved+grant
-	 * model). `auto` runs directly, `propose` routes through review, `dry-run`
-	 * previews. The per-grant exec-mode at the gate still narrows this at run time.
-	 */
-	govDefault: ExecMode;
-	/**
-	 * ROUTING axis: what this verb MEANS, independent of its vendor — so an agent
-	 * can ask for "send a message" without knowing whether the pod has Gmail or
-	 * Unipile. OPTIONAL and purely additive: `id` is untouched (it is persisted in
-	 * `capability_run_receipts.verb_id` and inside stored automation flows), and a
-	 * legacy catalog entry with no `intent` reads exactly as before. The value is
-	 * a registry slug from the OPEN `capability_intents` table (the 13-slug
-	 * `ABSTRACT_VERBS` seed is only what migration 0283 inserted; `publish_post`
-	 * is a later row). It is `string`, never a closed union, for that reason.
-	 */
-	intent?: string;
-	/**
-	 * The ways to connect of this tool that may serve this verb, by key
-	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
-	 * the dispatcher's pick; the verb's governance does not change with it.
-	 */
-	methods?: string[];
-}
-/** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
-export interface CredentialRequirement {
-	/** Logical name the tool/skill references (e.g. "apiKey"). */
-	name: string;
-	secretType: "api-key" | "connection-string" | "credential" | "env-variable" | "oauth-token" | "ssh-key";
-	/** Human-facing reason, surfaced in the vault approval proposal. */
-	purpose?: string;
-}
-/** What a Playbook can GRANT / a run uses. (Tools and Skills are linked, not merged.) */
-export type GrantableKind = "command" | "skill" | "tool";
-/**
- * How a capability runs for an agent — the governance / execMode axis. The
- * same axis as `Capability.governance`. Since decision D2 (migration 0435) a
- * grant carries none: an approval row (`governance_rules`) is the only
- * "runs without asking", and a verb's effective mode is read from it.
- *   - `auto`    — run the capability directly.
- *   - `propose` — route the exercise through a reviewable proposal.
- *   - `dry-run` — preview only (stub external writes/sends, keep reads + checks).
- */
-export type ExecMode = "auto" | "dry-run" | "propose";
-declare const BLOCKED_REASONS: readonly [
-	"credential",
-	"permission",
-	"capability",
-	"policy",
-	"decision",
-	"physical"
-];
-export type BlockedReason = (typeof BLOCKED_REASONS)[number];
-declare const OUTPUT_RETIRED_REASONS: readonly [
-	"session_cancelled",
-	"decision_resolved",
-	"withdrawn",
-	"session_ended",
-	"not_asked",
-	"param_supplied",
-	"lapsed",
-	"resolved",
-	"merged",
-	"answered_elsewhere",
-	"dropped"
-];
-export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
-/**
- * WHICH THING a slot holds up, and the status it holds it out of (plan
- * e7f753db §9, "blockers, not steps"). Both halves are optional and default
- * when read (`deriveThingBlocker`, `@synap-core/types/units`): `entityId` to
- * the declaring session's subject, `to` to the thing's next main-path status.
- * A slot blocks a thing; it never moves it — the thing stays in its column,
- * marked blocked, and moves only through the governed status door.
- */
-export interface SlotBlocks {
-	/** The thing held up. Absent ⇒ the session's subject. Floored at write. */
-	entityId?: string;
-	/** The status it cannot reach yet (a declared option key). Absent ⇒ next. */
-	to?: string;
-}
-/**
- * WHAT MOVES when the person answers, as data (work-model W5): ONE thing of
- * the same session, named by its key — an output or a criterion. The prose
- * line (`ExpectedOutput.unblocks`) stays what the person reads. The agent
- * declares it, so the pod only RE-CHECKS what it names, through the existing
- * doors (`notifications/session-unblock-reactor.ts`, api): the output's claim
- * is read against its evidence again, the criterion's own check runs again (a
- * criterion the person grades gets its grade card). It never writes the
- * person's attestation or verdict. A stage moves on by itself (W6).
- */
-export type SlotUnblocksTarget = {
-	output: string;
-} | {
-	criterion: string;
-};
-/**
- * WHAT CLEARS a blocker — exactly one door (plan §9): the person's answer, an
- * intent (`request_connection`), a playbook the pod runs, or a capability.
- * The closed `blockedReason` list stays "what to build"; this says what to RUN.
- */
-export type SlotClearedBy = {
-	answer: true;
-} | {
-	intent: string;
-} | {
-	playbookId: string;
-} | {
-	capability: string;
-};
-declare const OUTPUT_REF_KINDS: readonly [
-	"view",
-	"cell",
-	"document",
-	"entity",
-	"automation",
-	"playbook"
-];
-export type OutputRefKind = (typeof OUTPUT_REF_KINDS)[number];
-/**
- * WHERE the person should go for this deliverable — ONE union, two arms.
- *
- * An in-pod object (`{kind, id}`) or an external link (`{url}`). Nothing else:
- * free text already has a home in `why`, and a third arm would be a second
- * answer to "what does this card open".
- *
- * AUTHORED by the agent or the human, never stamped by the server — it is a
- * pointer the declarer supplies, not a receipt of anything that happened. It
- * therefore lives in `CLIENT_DECLARABLE_OUTPUT_FIELDS` (api `update-session.ts`)
- * and survives a wholesale patch that is silent about it.
- *
- * `{kind, id}` is floored: the door refuses a ref the caller cannot already see,
- * through the SAME `isOutputRefVisible` a produced artifact goes through. `{url}`
- * is scheme-gated by `isHttpUrl` (http/https) — display-only, so loopback is
- * legitimate; the pod never fetches it.
- */
-export type OutputRef = {
-	id: string;
-	kind: OutputRefKind;
-} | {
-	url: string;
-};
-export interface ExpectedOutput {
-	kind: string;
-	label: string;
-	icon?: string;
-	/**
-	 * OPTIONAL: produce it when it applies, never owe it — e.g. a milestone
-	 * invoice on an engagement billed at close. Absent ⇒ `false` (required).
-	 * An optional slot is owed by NOBODY (`isDeliverableOutstanding`,
-	 * `@synap-core/types/units`): no needs-you row, no reaper hold, never an
-	 * unmet required outcome at a stage gate, never a `complete_session` warning.
-	 * Filled, it is `done` and counts as produced like any other slot.
-	 *
-	 * CLIENT-DECLARABLE, like `owner`: set where the slot is declared
-	 * (playbook, stage, the session's own declaration), and kept by a patch that
-	 * is silent about it. It closes nothing — a filled optional slot is `done`
-	 * only through the usual doors.
-	 */
-	optional?: boolean;
-	/**
-	 * The slot's STABLE identity — what every slot door joins on first (the
-	 * label stays the alias). SERVER-STAMPED: derived by the ONE function
-	 * `deriveSlotKeys` (`@synap-core/types/units`, a slug of the label, `-2`/`-3`
-	 * on collision) and carried across every rewrite of the array (api
-	 * `services/focus-sessions/slot-keys.ts`). A declarer may PROPOSE one at the
-	 * slot's birth (the `outcomes[].key` alias); once stored it never changes —
-	 * a patch carrying a different key is refused like any other receipt.
-	 * ABSENT on a slot stored before keys existed: readers derive it with the
-	 * same function, so the key read today is the key the next write stamps.
-	 */
-	key?: string;
-	/**
-	 * WHO owns this slot. ABSENT MEANS `agent` — every slot stored before this
-	 * field existed is semantically unchanged, so there is no backfill and no DB
-	 * default. Do not add one: a stored `agent` and an absent value must stay
-	 * indistinguishable, or "the agent never said" becomes unreadable.
-	 *
-	 * `human` is the agent DECLARING a slot it cannot take — not a delegation
-	 * (`delegatedTo` is agent→agent) and not a claim of delivery. The slot stays
-	 * `pending` either way; ownership says who the board is waiting on, and
-	 * `status: 'done'` is still stamped by the one door on approval.
-	 */
-	owner?: "agent" | "human";
-	/**
-	 * WHY the agent could not take it — one of {@link BLOCKED_REASONS}. Only
-	 * meaningful alongside `owner: 'human'`; CONVENTIONAL, not enforced at the
-	 * parse (see `expectedOutputWireSchema`'s note — a cross-field refinement
-	 * would reject the partial patches `mergeExpectedOutputs` exists to tolerate).
-	 */
-	blockedReason?: BlockedReason;
-	/**
-	 * One line of prose: the resumption cue a human reads to know what to do.
-	 * The taxonomy above says what class of thing is missing; this says WHICH —
-	 * "the Stripe restricted key for the live account", not "a credential".
-	 * Only meaningful alongside `owner: 'human'`.
-	 */
-	why?: string;
-	/**
-	 * WHAT MOVES when the person answers — one line naming the next step, the
-	 * session or the PR that waits on the answer ("the EU launch deploy",
-	 * "session 'Pricing page' starts"). Decision E (needs-truth §5): a needs-you
-	 * row says what to do, WHAT IT UNBLOCKS, who asked and since when.
-	 *
-	 * DECLARED by the agent with the hand-over, like `why`, and expected when
-	 * an agent hands a slot to the person: a hand-over without it is stamped
-	 * `ASK_UNBLOCKS_DEFAULT` and the agent is warned (`slotsMissingUnblocks`,
-	 * api `slot-asked-event.ts`); a system producer's slot reads it from its cause
-	 * (`effectiveSlotUnblocks`, `@synap-core/types/ask`). Cleared with the other
-	 * ownership fields when the slot goes back to the agent.
-	 */
-	unblocks?: string;
-	/**
-	 * WHAT MOVES, as data: the output or criterion of this session the answer
-	 * re-checks ({@link SlotUnblocksTarget}). DECLARED by the agent beside
-	 * `unblocks`, optional, and cleared with it when the slot goes back to the
-	 * agent.
-	 */
-	unblocksTarget?: SlotUnblocksTarget;
-	/**
-	 * WHEN the slot became the human's — stamped the moment `owner` becomes
-	 * `human`, and cleared with it. Mirrors `delegatedAt` accompanying
-	 * `delegatedTo` and `returnedAt` accompanying `returnedReason`: the server
-	 * writes the timestamp, never the declaring agent.
-	 *
-	 * It exists because a "needs you" feed has to order and age its rows, and
-	 * `focus_sessions.updatedAt` cannot serve: any unrelated write to the session
-	 * — a progress bump, a sibling slot's rename — would resurface an owed slot
-	 * to the top of the list forever. The invariant is exact: `owedSince` is
-	 * present IFF `owner === 'human'`.
-	 */
-	owedSince?: string;
-	/**
-	 * Whether the deliverable actually landed. `done` is stamped by ONE door —
-	 * `satisfyExpectedOutputs` (api `services/focus-sessions/satisfy-expected-output.ts`),
-	 * called after a session-scoped proposal is APPROVED. Nothing else may write it:
-	 * the agent grading its own homework is exactly the failure this field exists
-	 * to stop. Absent ⇒ treat as `pending`.
-	 */
-	status?: "done" | "pending";
-	/**
-	 * The AGENT's claim that it produced this output. Free for the agent to set
-	 * (via `focusSessions.update`'s `completeOutput`), and deliberately NOT the
-	 * same field as `status` — a claim is evidence to show the human, never proof.
-	 */
-	claimedDone?: boolean;
-	/** Lineage: the approved proposal whose apply satisfied this output. */
-	satisfiedByProposalId?: string;
-	/**
-	 * Lineage of an EVIDENCE verdict — the third way `done` is earned, beside an
-	 * approval (`satisfiedByProposalId`) and an attestation (`attestedBy`).
-	 *
-	 * The agent CLAIMS a deliverable (`completeOutput` → `claimedDone`); the
-	 * claim alone is never a verdict. When the slot also has EVIDENCE — a
-	 * produced object the session's output join attributes to it (an artifact
-	 * claiming its key/label, an approved proposal's target, a produced edge) or
-	 * a declared `ref` the declarer could see — the pod stamps `done` with this
-	 * receipt naming that evidence. Deterministic, no human needed, and only for
-	 * an outcome checked by evidence: an agent-owned slot no criterion shares a
-	 * key with. Written ONLY by `satisfyClaimsByEvidence` (api
-	 * `services/focus-sessions/satisfy-expected-output.ts`).
-	 */
-	satisfiedByEvidence?: {
-		/** ISO timestamp of the verdict. */
-		at: string;
-		/** The produced object's join coordinate (`<kind>:<refId>`) or the ref's id/url. */
-		id: string;
-		/** `output` = a joined produced object; `ref` = the slot's own pointer. */
-		kind: "output" | "ref";
-	};
-	/**
-	 * The agent TYPE this slot was handed to (`focusSessions.delegateOutput` /
-	 * `POST /focus-sessions/:id/outputs/delegate`). A DELEGATION, never a claim of
-	 * delivery: it says who was asked, and the slot stays `pending` until an
-	 * approval stamps it through `satisfyExpectedOutputs`.
-	 *
-	 * It is also the SLOT CLAIM key for the delegate's own writes: governance
-	 * (`resolveSessionSlotClaim`) matches a session write by an agent of this type
-	 * to this slot even when the change's name does not match the label — the
-	 * delegation IS the naming, made ahead of time by a human.
-	 */
-	delegatedTo?: string;
-	/** ISO timestamp of the delegation above. */
-	delegatedAt?: string;
-	/**
-	 * Set when a proposal CLAIMING this slot was REJECTED: the slot comes back to
-	 * the board with the reviewer's reason, and `delegatedTo`/`delegatedAt` are
-	 * cleared (the ask is over — a returned slot is un-delegated, and re-asking is
-	 * an explicit new delegation). No new status value: the slot was, and remains,
-	 * `pending`.
-	 */
-	returnedReason?: string;
-	/** ISO timestamp of the return above. */
-	returnedAt?: string;
-	/**
-	 * ATTESTATION receipt — the human who owned this slot saying "I did this".
-	 *
-	 * The other half of `satisfiedByProposalId`, and deliberately a SEPARATE
-	 * field rather than a fake proposal id: the two stamps are different KINDS of
-	 * evidence and a reader must be able to tell them apart. An approval is a
-	 * human accepting an artefact an agent produced; an attestation is a human
-	 * reporting work only they could do (minting the key, signing the contract),
-	 * for which no artefact and no proposal exists.
-	 *
-	 * Written ONLY by `attestExpectedOutput` (the one `done` door,
-	 * api `services/focus-sessions/satisfy-expected-output.ts`), and only on a
-	 * slot whose `owner` is `human`, by that owner. `owner`/`owedSince` are
-	 * deliberately KEPT alongside it: the record of who owed the slot and since
-	 * when is the receipt's point, and the owed read drops the slot on `status`.
-	 */
-	attestedBy?: string;
-	/** ISO timestamp of the attestation above. */
-	attestedAt?: string;
-	/**
-	 * RETIREMENT receipt — this slot stopped being owed because the session that
-	 * declared it was CANCELLED. NEVER a deletion: the slot, its blocker, its
-	 * `why` and its `owedSince` all stay readable, exactly like `delegatedAt` and
-	 * `returnedAt`. Clearing these two fields puts the slot back on the board, so
-	 * the stamp is reversible in the way a delete never is.
-	 *
-	 * Only `cancelled` retires slots. A session that is `closed`, `failed` or
-	 * `stale` leaves them owed — the work was declared, the session ended, and
-	 * somebody still has to do it.
-	 */
-	retiredAt?: string;
-	/** WHY it was retired — one of {@link OUTPUT_RETIRED_REASONS}. */
-	retiredReason?: OutputRetiredReason;
-	/**
-	 * KEPT-OWED receipt — the closing agent left this ask owed past the end of
-	 * its session (`questionDispositions` `keep_as_owed`), so it no longer ends
-	 * with the session: stamped by the close door only.
-	 */
-	keptOwedAt?: string;
-	/**
-	 * WHERE to go for this deliverable — see {@link OutputRef}.
-	 *
-	 * The reason it exists: an agent that declares an owed slot, or blocks one on
-	 * the person, could previously only hand over PROSE. "The Stripe restricted
-	 * key for the live account" tells you what is missing and leaves you to find
-	 * the page yourself. A `ref` makes the card's title a DOOR.
-	 *
-	 * `null` IS A WIRE VALUE ONLY, and it means CLEAR. Silence on a wholesale
-	 * patch means KEEP (the field is server-owned for erasure purposes), so
-	 * "remove this pointer" needs a way to say itself — that is the explicit
-	 * `null`. `mergeExpectedOutputs` deletes the key rather than storing the null,
-	 * so a STORED slot never carries `ref: null` and every reader may test it for
-	 * truthiness alone.
-	 */
-	ref?: OutputRef | null;
-	/**
-	 * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
-	 * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
-	 * written once at the escalation that files the slot
-	 * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
-	 *
-	 * It exists because the slot's own `label` is PROSE (`Check: <statement>`,
-	 * clipped at 120 chars) and a surface asked to open the scorecard on the right
-	 * criterion could otherwise only match that string back — which forks the
-	 * backend's label format into every UI and breaks the moment a statement is
-	 * reworded or the clip lands differently. The key is the machine identity the
-	 * evaluation rows are already keyed by, so the pointer is exact.
-	 *
-	 * ABSENT on every slot filed before this field existed, and on every
-	 * non-criterion slot. A reader MUST treat absence as "no criterion to
-	 * highlight" — never as an error, and never as a reason to fall back to
-	 * matching the label.
-	 */
-	criterionKey?: string;
-	/**
-	 * On a criterion slot: the key of the session output its criterion checks
-	 * (the criterion's own `outputKey`), written by the door that files the
-	 * slot (api `services/focus-sessions/evaluations/record.ts`) and never by a
-	 * client — the `criterionKey` precedent. While that output is not
-	 * delivered, the grade is not owed (`isGradeAwaitingOutput`,
-	 * `@synap-core/types/units`): the person grades work that exists.
-	 *
-	 * ABSENT on every slot filed before this field existed and on a slot whose
-	 * criterion names no output: such a grade is owed as soon as it is filed.
-	 */
-	outputKey?: string;
-	/**
-	 * The `PlaybookParam.name` this slot STANDS FOR. Set only on a slot whose
-	 * `kind` is the param-slot kind (`PARAM_SLOT_KIND`, `@synap-core/types`),
-	 * written once by the door that files the slot (api
-	 * `services/focus-sessions/param-slots.ts`) and never by a client — the
-	 * `criterionKey` precedent, for the same reason: the label is PROSE
-	 * (`Answer: <label>`), and answering the slot has to write the value under
-	 * the param's machine name (`metadata.params[paramName]`).
-	 *
-	 * ABSENT on every param slot filed before this field existed; such a slot is
-	 * answered as words and writes no param.
-	 */
-	paramName?: string;
-	/**
-	 * The PERSON'S ANSWER to what the agent asked about this slot — written ONLY
-	 * by `answerExpectedOutput` (api `services/focus-sessions/answer-slot.ts`),
-	 * from the needs-you tray or from the session owner's reply to an agent's
-	 * `kind: 'question'` room post. See {@link SlotAnswer}.
-	 *
-	 * AN ANSWER IS NOT A DELIVERY. It never touches `status`, and it closes
-	 * nothing: the answer is INPUT the agent needed, and the agent still owes the
-	 * deliverable. On a human-owned slot the answer hands the slot BACK to the
-	 * agent through the same clearing `unblockExpectedOutput` does (`owner`,
-	 * `blockedReason`, `why`, `owedSince` removed together) — so the owed read
-	 * drops it and the agent's open-slot read (`isOpenAgentSlot`) picks it up
-	 * with the answer attached. The question it answered survives on
-	 * `answer.question`.
-	 */
-	answer?: SlotAnswer;
-	/**
-	 * PRIOR answers to this slot, oldest first, at most
-	 * {@link SLOT_ANSWER_HISTORY_MAX}. A re-ask (`stampBlocked`, or a wholesale
-	 * patch handing the slot back to the person) and a second answer used to
-	 * DROP the previous answer — and with it what the person decided before.
-	 * Archived here instead, by the same doors that clear `answer`.
-	 * SERVER-STAMPED: never authored by a client.
-	 */
-	answerHistory?: SlotAnswer[];
-	/**
-	 * The `decision` ENTITY this slot's answer files into (api
-	 * `services/decisions/`). SERVER-STAMPED — by the answer door once it filed
-	 * the decision for an answered confirm/choose, or by the decision-ask reactor
-	 * when a `proposed` decision opened this slot. Present ⇒ answering UPDATES
-	 * that decision instead of filing a new one. Survives the hand-back
-	 * (`stampUnblocked` clears only the ownership quintet).
-	 */
-	decisionId?: string;
-	/**
-	 * When the AGENT first read {@link answer} — the "Picked up" receipt (V1 gap
-	 * G5). SERVER-STAMPED by the agent answer reads (api `wait_for_answer`, the
-	 * Hub `GET /focus-sessions/:id/answers` poll) and never by a client: a
-	 * person's own read never stamps it. ISO timestamp, server clock.
-	 *
-	 * `answer` present and this ABSENT = "Answered · waiting for the agent". A new
-	 * answer clears it (the new answer has not been read yet), and so does the
-	 * slot being handed back to the person, which also drops the answer.
-	 * Top-level rather than inside `answer` so a client that round-trips a slot
-	 * it read BEFORE the pick-up is silent about it (KEEP), instead of carrying a
-	 * stale `answer` that no longer deep-equals the stored one.
-	 */
-	answerPickedUpAt?: string;
-	/**
-	 * The person set this owed ask aside until then ("Later", founder decision
-	 * 9bc9f75c): Review later for them until that instant, back on its own
-	 * after it (`isSetAside`, `@synap-core/types/needs-you`). SERVER-STAMPED by
-	 * the Later door only (api `ask-later.ts`), never by a client or an agent.
-	 * ISO timestamp. Cleared by the door's Undo; an answer or a hand-back makes
-	 * the slot no longer owed, so a stale one is read by nobody.
-	 */
-	laterUntil?: string;
-	/**
-	 * A relayed answer to a `commitment` ask, waiting for the person's tap — see
-	 * {@link SlotPendingRelay}. SERVER-STAMPED by the relay door only; the
-	 * slot stays owed (`owner: 'human'`) while it is here, and the person's
-	 * Confirm / "Not what I said" clears it.
-	 */
-	pendingRelay?: SlotPendingRelay;
-	/**
-	 * HOW the person can answer this slot — see {@link SlotAsk}. DECLARED by the
-	 * agent (with `owner: 'human'` + `blockedReason` + `why`), never stamped:
-	 * `blockedReason` says WHY it is blocked, `why`/`ref` WHAT and WHERE, and
-	 * `ask` HOW to resolve it (confirm / choose / form / act / provide).
-	 *
-	 * ABSENT MEANS TODAY'S BEHAVIOUR — free-text answer, "I did this", "Not
-	 * mine" — so every slot stored before this field is unchanged.
-	 *
-	 * `null` IS A WIRE VALUE ONLY and means CLEAR, exactly like `ref`: silence on
-	 * a wholesale patch keeps it, and `mergeExpectedOutputs` deletes the key
-	 * rather than storing the null. Cleared with the other ownership fields when
-	 * the slot is handed back (`stampUnblocked`) — the ask was the person's to
-	 * answer; the answer's `question` keeps what was asked.
-	 */
-	ask?: SlotAskRead | null;
-	/**
-	 * WHO asked — the agent user that handed this slot to the person (or posed
-	 * its current ask). SERVER-STAMPED from the acting door's verified auth
-	 * context, the same agent the `slot_asked` event records; never authored by
-	 * a client. Present only while the slot is owed (cleared with `owedSince`),
-	 * and ABSENT when the person handed it to themselves or no agent can be
-	 * named — a card then names the {@link askCause}, or nobody.
-	 */
-	askedBy?: string;
-	/**
-	 * WHAT raised the ask when no agent did — see {@link SlotAskCause}.
-	 * SERVER-STAMPED by the system producer that wrote the owed slot (the
-	 * decision-ask reactor, a run's turn end, an external agent's approval),
-	 * cleared with `owedSince`. A card names it as a door ("From your decision
-	 * note · 29 Sep") instead of inventing an agent.
-	 */
-	askCause?: SlotAskCause;
-	/**
-	 * The relation type written OUTPUT → SUBJECT when this slot is satisfied
-	 * (e.g. `made_for`, `derived_from`). DECLARED by the playbook author (or the
-	 * declaring agent) — saying how a deliverable relates to the run's subject
-	 * closes nothing, so it is client-declarable like `why`. Read ONLY by the
-	 * satisfy door (api `services/focus-sessions/satisfy-expected-output.ts`),
-	 * which writes the edge through the relation door once `done` is stamped.
-	 */
-	relationToSubject?: string;
-	/**
-	 * WHERE a one-shot playbook's result is written (`executor: "generate"`,
-	 * plan 08e4fba7 slice 1). DECLARED by the playbook author on the ONE output
-	 * a generate playbook produces; read only by the generate run
-	 * (api `services/playbooks/generate-run.ts`), which files the result there
-	 * as a PROPOSAL on the subject, approvable inline. Ignored by every other
-	 * executor. Today one target: a section of the subject's own document
-	 * (`section` is its title; its id is the title's slug), replaced in place
-	 * when it is there, else added at the end, and owned by the AI.
-	 */
-	lands?: OutputLanding;
-	/**
-	 * RECEIPT of the output → subject edge {@link relationToSubject} asked for —
-	 * SERVER-STAMPED by the satisfy door, never authored. `linked` names the
-	 * relation row; `skipped` says why no edge was written (no subject, no
-	 * produced entity to link, or the relation type is not defined in the
-	 * subject's workspace). Recorded on the slot rather than failing the satisfy:
-	 * a missing relation type must never un-deliver a deliverable.
-	 */
-	subjectEdge?: SlotSubjectEdge;
-	/**
-	 * The THING this slot holds up and the status it holds it out of — see
-	 * {@link SlotBlocks}. DECLARED by the agent, like `unblocks` (whose prose
-	 * it makes exact), never stamped. A person-owned slot with it is a
-	 * need-you card naming the thing; an agent-owned slot with it is a
-	 * runnable blocker — and an agent-owned slot holds a thing up ONLY when it
-	 * declares this (api `listBlockingSlots`).
-	 *
-	 * Cleared with the ownership fields on the hand-back unless an agent's run
-	 * still clears it ({@link blockerOutlivesHandBack}).
-	 */
-	blocks?: SlotBlocks;
-	/**
-	 * The blocker's short DOMAIN name (`not_connected`), lowercase snake. The
-	 * closed `blockedReason` stays "what to build"; this is what the recurrence
-	 * scanner groups repeats by. DECLARED, like `blocks`.
-	 */
-	blockerKey?: string;
-	/** What clears it — see {@link SlotClearedBy}. DECLARED, like `blocks`. */
-	clearedBy?: SlotClearedBy;
-	/**
-	 * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
-	 * the same question in another session is found. Optional for an agent,
-	 * derived when missing, required for a system producer (O6).
-	 */
-	subjectKey?: string;
-	/**
-	 * The event that answers the question without the person: the hold
-	 * `until` grammar (`{moves, to?}`) plus `date:<ISO>`.
-	 */
-	resolvesWhen?: AskResolvesWhen;
-	/** ISO — when the question stops being owed (14 days after filing by default). */
-	lapsesAt?: string;
-	/** What happens when it lapses: take the recommended answer, or drop it (P12). */
-	onLapse?: AskOnLapse;
-	/** RECEIPT of the event that closed it (`retiredReason: 'resolved'`). */
-	resolvedBy?: AskResolvedBy;
-	/** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
-	mergedInto?: AskMergedInto;
-}
-/** See {@link ExpectedOutput.lands}. */
-export interface OutputLanding {
-	target: "subject_document_section";
-	/** The section's title, e.g. "Caption draft". */
-	section: string;
-	/**
-	 * WHOSE section it is (decision "An approved one-shot draft lands in the
-	 * person's own target", founder 10 Nov 2026). `ai` (the default): an
-	 * AI-owned `synap-section` the app offers as a draft. `person`: the
-	 * document's own plain `## <section>` block, the person's words as an app
-	 * writes them (e.g. Content Studio's `## Caption`): the proposal replaces
-	 * its body on approval (appends it when absent), so approving IS the one
-	 * write and no app copies a draft over.
-	 */
-	owner?: "ai" | "person";
-	/**
-	 * PAST OUTCOMES as context (plan 08e4fba7 §3.6), off when absent: the run
-	 * reads the person's last decided drafts of THIS playbook in THIS space, the
-	 * approved ones as they were applied (after the person's revisions), the
-	 * rejected ones with the reason when one was given, and shows them to the
-	 * model as examples. Each count is at most
-	 * {@link OUTPUT_LANDING_EXAMPLES_MAX}; 0 or absent reads none of that kind.
-	 */
-	examples?: OutputLandingExamples;
-}
-/** See {@link OutputLanding.examples}. */
-export interface OutputLandingExamples {
-	approved?: number;
-	rejected?: number;
-}
-/** See {@link ExpectedOutput.subjectEdge}. */
-export interface SlotSubjectEdge {
-	/**
-	 * `linked` — the edge exists; `proposed` — the relation door filed it for
-	 * review (`proposalId`); `skipped` — no edge, `reason` says why.
-	 */
-	status: "linked" | "proposed" | "skipped";
-	relationType: string;
-	/** The entity that served the slot (the edge's source). */
-	outputEntityId?: string;
-	/** The relation row (present when `linked`). */
-	relationId?: string;
-	/** The relation proposal (present when `proposed`). */
-	proposalId?: string;
-	/** Why no edge (present when `skipped`). */
-	reason?: string;
-	/** ISO timestamp of the attempt. */
-	at: string;
-}
-/**
- * A playbook ACTIVATOR — a DECLARATION that the process starts (or is
- * proposed) when a subject of `subjectProfile.profileSlug` is created or
- * ENTERS a status. Never runtime engine code: the pod compiles each into a
- * governed rule (api `services/playbooks/playbook-activators.ts`) linked in
- * `playbook_automations` with role `"activator"`.
- */
-export interface PlaybookActivator {
-	/**
-	 * `created` / `enters_status` — the thing is created / enters `status`.
-	 * `count` — at least `min` things sit in `status` (always per_moment).
-	 * `schedule` — on `cron` in `timezone`, over the things in `status`: one
-	 *   run for the set (per_moment, default) or one per thing (per_thing); a
-	 *   playbook with no subject runs once per tick.
-	 * `manual` — a button, never by itself: compiles no rule.
-	 * `run_ended` — a LINK: a run of the playbook named in `playbook` ended;
-	 *   the new run works on the same subject.
-	 * Mirror of `WorkerActivator` (`@synap-core/types/workers`); this package
-	 * is dependency-free, the pod's zod schema (`playbook-process.ts`) is
-	 * `satisfies` both.
-	 */
-	on: "count" | "created" | "enters_status" | "manual" | "run_ended" | "schedule";
-	/**
-	 * Required for `run_ended`, and only it: the playbook whose run ending
-	 * starts this one, by name (the catalog's spelling) or id, in the same
-	 * space or pod-wide.
-	 */
-	playbook?: string;
-	/** `run_ended` only: `done` or `not_done` (`WORKER_RUN_OUTCOMES`); absent = any end. */
-	outcome?: "done" | "not_done";
-	/** Required for `enters_status` / `count`; optional for `schedule` (a list there). */
-	status?: string | string[];
-	/** Required for `schedule`. */
-	cron?: string;
-	/** `schedule` only: the IANA zone of `cron`; absent = the owner's zone. */
-	timezone?: string;
-	/** `schedule` only: installed paused, the person turns it on. */
-	startsPaused?: true;
-	/** `schedule` in `run` mode only: the agent user id each run is handed to. */
-	handToAgentId?: string;
-	/** Required for `count` (≥ 2). */
-	min?: number;
-	/** `per_thing` (default) or `per_moment`; count is per_moment, schedule defaults to it. */
-	size?: "per_moment" | "per_thing";
-	/**
-	 * `run` starts the run; `propose` files a proposal (the public default);
-	 * `appointment` (schedule only) opens a session that waits for the person.
-	 */
-	mode: "appointment" | "propose" | "run";
-	/** Pending approvals before the worker stops starting runs (default 20). */
-	maxPendingApprovals?: number;
-	/**
-	 * per_thing `created` / `enters_status` / `schedule`: leave out a thing that carries this
-	 * property (a non-empty value), e.g. `{ property: "post-copy-of", present:
-	 * true }`. Mirror of `WorkerUnless` (`@synap-core/types/workers`).
-	 */
-	unless?: {
-		present: true;
-		property: string;
-	};
-	/**
-	 * per_thing `created` / `enters_status` / `schedule`: keep only a thing whose property holds
-	 * one of these values (trimmed, any case), e.g. `{ property: "post-format",
-	 * in: ["Short Video", "Long Video"] }`. Mirror of `WorkerOnly`
-	 * (`@synap-core/types/workers`).
-	 */
-	only?: {
-		in: string[];
-		property: string;
-	};
-}
-/**
- * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
- * `@synap-core/types/ask`, where the schema, its limits and its rules live.
- */
-export type SlotAsk = Ask;
-/**
- * The ask as a READER sees it: the owed read stamps a server-resolved `title`
- * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
- * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
- * the union stays a union. The write path keeps {@link SlotAsk}.
- */
-export type SlotAskRead = Ask extends infer A ? A extends unknown ? Omit<A, "lookedAt"> & {
-	lookedAt?: SlotAskLookedAt[];
-} : never : never;
-/** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
-export interface SlotAskLookedAt {
-	kind: SlotAskLookedAtKind;
-	id: string;
-	/** Server-resolved on the owed read; never stored, never trusted. */
-	title?: string;
-}
-/** Mirrors `ASK_LOOKED_AT_KINDS` — a subset of {@link OUTPUT_REF_KINDS}. */
-export type SlotAskLookedAtKind = Extract<OutputRefKind, "automation" | "document" | "entity" | "playbook" | "view">;
-/** One offered answer (capture's chip minus its apply fields). */
-/**
- * What raised a system ask (no agent asked). STRUCTURAL MIRROR of `AskCause`
- * (`@synap-core/types/ask`), pinned mutual by `update-session.ts`.
- */
-export interface SlotAskCause {
-	kind: SlotAskCauseKind;
-	/** The object the cause is (the decision, the run, the session). */
-	ref?: {
-		id: string;
-		kind: string;
-	};
-	/** ISO — when the cause happened (the decision note's date). */
-	at?: string;
-}
-export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
-export interface SlotAskOption {
-	label: string;
-	/** Absent ⇒ the label IS the value. */
-	value?: string;
-	icon?: string;
-	/** At most ONE option per ask. */
-	recommended?: boolean;
-	/** One-line imperative consequence of choosing it. */
-	description?: string;
-	/** One short fact to weigh before picking it ("Skips 1,284 tests"). */
-	caution?: string;
-	/** What the person looks at before picking it. Mirrors `AskOptionMedia`. */
-	media?: {
-		alt?: string;
-		kind: "audio" | "image" | "video";
-		ref: {
-			url: string;
-		} | {
-			assetId: string;
-		} | {
-			entityId: string;
-		};
-	};
-}
-/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
-export type SlotAskChooseOption = Extract<SlotAsk, {
-	mode: "choose";
-}>["options"][number];
-/** A `provide` answer stores a REFERENCE, never the value. */
-export type SlotProvideRef = {
-	kind: "secret";
-	vaultRef: string;
-} | {
-	connectionId: string;
-	kind: "connection";
-} | {
-	fileId: string;
-	kind: "file";
-};
-/**
- * The TYPED half of an answer. The human-readable line stays on
- * `SlotAnswer.text`; a `text` answer's words live there.
- */
-export type SlotAnswerValue = {
-	type: "text";
-} | {
-	confirmed: boolean;
-	type: "confirm";
-} | {
-	chip: SlotAskOption;
-	/** The picked follow-up option, when the picked option opens one. */
-	then?: SlotAskOption;
-	type: "chip";
-} | {
-	type: "form";
-	values: Record<string, unknown>;
-} | {
-	ref: SlotProvideRef;
-	type: "provide";
-}
-/**
- * The person REFUSED the ask (`@synap-core/types/ask` `./declined.ts`):
- * taken on every mode, grants nothing, keeps the slot's blocker.
- */
- | {
-	reason?: string;
-	type: "declined";
-};
-/**
- * WHERE an answer came from — STRUCTURAL MIRROR of `AnswerProvenance`
- * (`@synap-core/types/ask`), pinned mutually assignable in api
- * `update-session.ts`. All absent = a tap recorded before relays existed;
- * `answerVia` there reads it.
- */
-export interface SlotAnswerProvenance {
-	/** `tap` = the person answered in the pod; `relayed` = an agent carried their chat words. */
-	via?: "relayed" | "tap";
-	/** The relaying agent's user id. */
-	relayedBy?: string;
-	/** Where the words were said (`claude-code`). */
-	relaySurface?: string;
-	/** The person's own words, verbatim. */
-	quote?: string;
-	/** The document holding `quote` whole when it was too long: `quote` is its start. */
-	quoteDocumentId?: string;
-	/** The person confirmed a relayed answer (set with `via: 'tap'` only). */
-	confirmedAt?: string;
-}
-/**
- * A relayed answer to a `commitment` ask, held until the person taps — mirror
- * of `PendingRelayedAnswer` (`@synap-core/types/ask`), which says why it sits
- * beside `answer` rather than on it.
- */
-export interface SlotPendingRelay {
-	text: string;
-	value?: SlotAnswerValue;
-	relayedBy: string;
-	relaySurface?: string;
-	quote?: string;
-	quoteDocumentId?: string;
-	relayedAt: string;
-}
-/**
- * A person's answer to an agent's question about one slot. Server-stamped as a
- * unit; never authored by a client (it sits in `SERVER_STAMPED_OUTPUT_FIELDS`)
- * — its provenance fields included.
- */
-export interface SlotAnswer extends SlotAnswerProvenance {
-	/** What the person said. */
-	text: string;
-	/**
-	 * The room message that carries it — the owner's reply, or the message the
-	 * direct answer door posted into the room. `null` when the session has no
-	 * room, so there was nowhere to post it.
-	 */
-	messageId: string | null;
-	/** The session owner who answered. */
-	answeredBy: string;
-	/** ISO timestamp, server clock. */
-	answeredAt: string;
-	/**
-	 * What was asked: the slot's `why` at the moment of answering (it is cleared
-	 * with the hand-back), else the agent's question post. Absent when neither
-	 * existed.
-	 */
-	question?: string;
-	/**
-	 * The TYPED answer, when the slot carried an `ask` — see
-	 * {@link SlotAnswerValue}. Stamped with the rest of the answer by the one
-	 * answer door, validated against the slot's ask. ABSENT on every answer given
-	 * before typed asks existed and on a plain free-text answer to a slot with no
-	 * ask; `text` is ALWAYS present either way, so a reader that only knows text
-	 * keeps working.
-	 */
-	value?: SlotAnswerValue;
-	/**
-	 * The ask AS POSED, frozen at answer time — options, the recommendation,
-	 * the pick, whether the pick followed the recommendation, and what the agent
-	 * looked at. See {@link SlotAskSnapshot}. Absent on an answer to a slot that
-	 * carried no ask, and on every answer recorded before snapshots existed.
-	 */
-	askSnapshot?: SlotAskSnapshot;
-	/**
-	 * A REFUSAL only (`value.type === "declined"`): `askFingerprint` of the ask
-	 * the person refused (the slot's effective ask, as shown). The block doors
-	 * refuse an identical re-ask while this answer stands (api
-	 * `declined-reask.ts`); the hand-back clears the ask itself, so this is the
-	 * only record of WHICH ask was refused. Server-stamped with the answer.
-	 */
-	askFingerprint?: string;
-}
-/**
- * STRUCTURAL MIRROR of `AskSnapshot` (`@synap-core/types/ask`) — same reason
- * and same compile-time parity check as {@link SlotAsk}.
- */
-export interface SlotAskSnapshot {
-	mode: SlotAsk["mode"];
-	prompt?: string;
-	why?: string;
-	options?: SlotAskChooseOption[];
-	/** `askOptionKey` of the pick; `"yes"`/`"no"` for a confirm; else null. */
-	chosenKey: string | null;
-	/** `askOptionKey` of the picked follow-up option, when the pick opened one. */
-	thenKey?: string;
-	recommendedKey: string | null;
-	/** null when there was no recommendation (or the pick is unknown). */
-	followedRecommendation: boolean | null;
-	lookedAt?: Array<{
-		id: string;
-		kind: SlotAskLookedAtKind;
-	}>;
-}
-/**
- * The CLOSED rollup category a stage declares membership in. Copied verbatim
- * from Linear's `ProjectStatusType` — the convergent answer across eight
- * independent implementations (Jira, Linear, Digital.ai, Accelo, Kantata,
- * Productive.io, Odoo, ERPNext).
- *
- * A cross-playbook board groups on THIS, never on `key`: two playbooks' key
- * sets are disjoint by construction, and no product has ever shipped a
- * vocabulary-reconciliation UI. Accelo — whose architecture is per-type stage
- * vocabularies exactly like ours — makes the category a MANDATORY field.
- */
-export type PlaybookStageCategory = "backlog" | "canceled" | "completed" | "paused" | "planned" | "started";
-/**
- * WHO does a playbook or a step (founder decision, proposal 72fdca0b; spec
- * document 7111934d §2.1). One choice:
- *   - `"self"`      a STEP only: the run's own agent does it (the default);
- *   - `"synap_ai"`  the pod's own AI; `{ synapAi: { persona } }` names its
- *                   persona (an `agents.slug`, today's run param `agentType`);
- *   - `{ agentId }` one agent (`users.id`): pod-specific, so never in a
- *                   catalog package; `preset` names one of its presets;
- *   - `{ role }`    any of the person's agents whose `agent_role`, or one of
- *                   whose presets, is this slug; portable;
- *   - `{ engine }`  any of the person's agents of this engine
- *                   (`users.agent_type`, e.g. "claude-code"); portable.
- * `computer` narrows a role or engine to the agents on that computer (by id or
- * name). DECLARED: the write door validates it; resolving it to an agent is the
- * runner resolution's job (`agent-dispatch/route.ts` stays the only router).
- */
-export type PlaybookRunnerRef = "self" | "synap_ai" | {
-	synapAi: {
-		persona?: string;
-	};
-} | {
-	agentId: string;
-	preset?: string;
-} | {
-	computer?: string;
-	role: string;
-} | {
-	computer?: string;
-	engine: string;
-};
-/** One choice, or an ordered list where each later choice is a fallback. */
-export type PlaybookRunner = PlaybookRunnerRef | PlaybookRunnerRef[];
-declare const CRITERION_CHECK_KINDS: readonly [
-	"evidence",
-	"capability",
-	"judge",
-	"human"
-];
-export type CriterionCheckKind = (typeof CRITERION_CHECK_KINDS)[number];
-declare const CRITERION_CHECK_MEANINGS$1: readonly [
-	"measured",
-	"judged",
-	"handed_over",
-	"learning",
-	"decided_outside",
-	"certified"
-];
-type CriterionCheckMeaning$1 = (typeof CRITERION_CHECK_MEANINGS$1)[number];
-declare const CRITERION_ABOUT$1: readonly [
-	"result",
-	"method"
-];
-type CriterionAbout$1 = (typeof CRITERION_ABOUT$1)[number];
-/**
- * One BINARY, observable acceptance criterion ("Typecheck passes with 0
- * errors"). Stored on `playbooks.criteria`, `PlaybookStage.criteria` and
- * `focus_sessions.criteria`; graded by rows in `session_evaluations`.
- */
-export interface SessionCriterion {
-	/** Stable slug, unique within the session. */
-	key: string;
-	statement: string;
-	/** Absent = true. */
-	required?: boolean;
-	check: {
-		/** kind=capability: the capability verb run via executeCapability. */
-		capability?: string;
-		/** kind=evidence: the key the agent posts evidence under (e.g. "typecheck"). */
-		evidenceKey?: string;
-		/** kind=judge: what the judge should look at. */
-		hint?: string;
-		kind: CriterionCheckKind;
-		/**
-		 * kind=capability: the arguments the verb runs with, beside the ones the
-		 * evaluator always passes (`sessionId`, `criterionKey`, `outcome`). A
-		 * measure is `{ op, params, threshold, comparator }` for `measure.check`.
-		 */
-		params?: Record<string, unknown>;
-	};
-	/** Set when copied from a stage. */
-	stageKey?: string;
-	/**
-	 * R5 — what kind of check this is, in people's words. Absent ⇒ derived
-	 * from `check.kind` (`criterionMeaning`, `@synap-core/types/units`).
-	 */
-	checkKind?: CriterionCheckMeaning$1;
-	/** R7 — about the result (absent = result) or the method. */
-	about?: CriterionAbout$1;
-	/** The key of the session output this criterion checks (absent = none named). */
-	outputKey?: string;
-}
-/**
- * The normalized shape the Phase-1 adapters produce from builtin IS tools,
- * code/instruction skills, intelligence_commands, and source providers — so a
- * Playbook can grant capabilities uniformly and the AI can discover them.
- */
-/** The full read-model kind set: grantables + the discoverable source systems. */
-export type CapabilityKind = GrantableKind | "builtin-tool" | "source-provider"
-/** A `skills` row with `kind='instruction'` — teaching prose, not an executable
- *  capability. Kept OUT of the "skill" (runnable) bucket so flat-list consumers
- *  don't have to special-case it to avoid offering it as an action. */
- | "teaching-doc";
-export interface Capability {
-	kind: CapabilityKind;
-	id: string;
-	name: string;
-	description?: string | null;
-	inputSchema: Record<string, unknown>;
-	credentials?: CredentialRequirement[];
-	executor: ExecutorRef;
-	/** Whether AI use is auto-approved or routed through a proposal. "none" = not
-	 *  executable (e.g. a `teaching-doc` — governance doesn't apply to reading prose). */
-	governance: "auto" | "none" | "propose";
-	/**
-	 * The connection's structured verb catalog WITH each verb's resolved
-	 * grant-state — the capability-matrix axis. Present for tools that carry a
-	 * `tools.capabilities` catalog; the grant-state is joined from the active
-	 * `vault_grants` row for the tool (one connection × verb × grant row each).
-	 * Empty/undefined for capabilities with no verb catalog (skills, commands,
-	 * verb-less provider tools).
-	 */
-	verbs?: CapabilityVerbState[];
-	/**
-	 * True for a capability that is discoverable but NOT invokable through the
-	 * capability-execution door (e.g. an IS-native tool with no run_capability
-	 * bridge yet). Consumers building a "runnable" projection must exclude these.
-	 */
-	catalogOnly?: boolean;
-	/**
-	 * For a provider-backed capability (a Nango `source-provider` tool): whether an
-	 * external connection is required and whether one is currently known for the
-	 * caller. This exists so an AGENT can tell "connected" from "needs connection"
-	 * — a distinction the read-model previously omitted, leaving agents to infer it
-	 * from `governance`, which is an approval fact, not a connection fact.
-	 *
-	 * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-	 * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-	 * authoritative live state and the connect/disconnect actions live behind the
-	 * connectors door. Absent for capabilities that need no external connection
-	 * (builtins, skills, commands, verb-less non-provider tools).
-	 */
-	connection?: {
-		connected: boolean;
-		provider: string;
-		required: boolean;
-	};
-}
-/**
- * One row of the connection × verb × grant matrix: a Tool's verb annotated with
- * the live grant-state derived from `vault_grants`. The read-model joins each
- * `ToolVerb` (from `tools.capabilities`) with the tool's active grant so a UI /
- * the AI can see, per verb, whether it is granted and at what exec-mode.
- */
-export interface CapabilityVerbState extends ToolVerb {
-	/** True when an active (non-revoked, non-expired) grant exists for the tool: "may use". */
-	granted: boolean;
-	/**
-	 * The effective exec-mode for this verb: `auto` when the approval row for
-	 * everyone on this verb (or its tool) says auto, else `propose` (decision
-	 * D2: the row is the only "runs without asking"). What the gate applies to
-	 * an agent with no row of its own.
-	 */
-	effectiveExecMode: ExecMode;
-	/**
-	 * Honest, derivable parameter requirements for this verb — builtin verbs from
-	 * their Zod validator (`BUILTIN_VERB_PARAM_SCHEMAS`), provider verbs from the
-	 * declarative skill's `providerSpec` template params. Undefined when nothing
-	 * is derivable (e.g. a verb-less/legacy tool). Distinct from `argsSchema`
-	 * (a hand-authored JSON-schema-ish doc): this is read off the real contract.
-	 */
-	paramsSchema?: Record<string, {
-		description?: string;
-		required: boolean;
-	}>;
-}
-/**
- * How a PERSON gets a param's value (a key, a token): the numbered steps and
- * the page they start on. Read by the install proposal's setup row (finding
- * 91a3bfd3), never by the applier. Same bounds as an `act` ask (at most 7
- * steps of at most 200 characters; an https `url`), validated by the Hub
- * door's `ParamObtainSchema` (`services/capabilities/param-obtain.ts`).
- */
-export interface CapabilityParamObtain {
-	/** Where the steps start, e.g. the provider's API keys page. https only. */
-	url?: string;
-	/** What to do there, in order. 1 to 7 steps. */
-	steps: string[];
 }
 /**
  * Acknowledgment integrity for the single-write MCP doors (C1).
@@ -24723,6 +24854,36 @@ declare const OperationalEventTypes: {
 		readonly type: "relation.update.completed";
 		readonly waitable: true;
 	};
+	readonly RENDERER_PACK_CHOICES_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A person changed which renderer pack draws each content type, pod-wide.";
+		readonly domain: "Packages";
+		readonly label: "Renderer packs chosen";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the pod's pack choices";
+			readonly type: "renderer_pack";
+		};
+		readonly type: "renderer_pack.update.completed";
+		readonly waitable: false;
+	};
+	readonly RENDERER_PACK_REMOVED: {
+		readonly class: "fact";
+		readonly description: "A person removed an installed renderer pack from the pod.";
+		readonly domain: "Packages";
+		readonly label: "Renderer pack removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the removed pack's slug";
+			readonly type: "renderer_pack";
+		};
+		readonly type: "renderer_pack.delete.completed";
+		readonly waitable: false;
+	};
 	readonly ROLE_CREATED: {
 		readonly class: "fact";
 		readonly description: "A custom access role was created.";
@@ -26581,6 +26742,57 @@ export interface OpenAccessRequestRow {
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
 }
+/**
+ * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
+ * role, the agents, computers, apps and people's keys whose LIVE grant came
+ * from it. The Roles page shows them; each holder opens through
+ * `access.forHolder({ kind, id })`.
+ *
+ * Two ways a grant is tied to a role, and the response says which:
+ *  - `lineage` (a stored role): the grant's `role_id`, stamped when the key
+ *    was minted from the role (`grantRoleLineage`). A role is a template, so
+ *    a holder keeps the copy it got: editing the role changes no holder.
+ *  - `value` (a built-in preset, `GRANT_PRESETS`): presets record no lineage,
+ *    so a grant with no `role_id` is matched by its PERMISSIONS, the same
+ *    rule the selector uses (`matchGrantRole`). Narrowing (spaces, projects,
+ *    objects) is not compared: "Standard, only in Sales" still reads as
+ *    Standard. The UI labels these as "same access as", not "made from".
+ *
+ * Only live grants on live keys count (not revoked, not expired, key on).
+ * A pod admin sees every holder of the pod; anyone else sees the holders
+ * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
+ * another person's keys here. A failed read throws; an empty list is "no
+ * holder".
+ */
+/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
+export type RoleHolderKind = "agent" | "app" | "computer" | "key";
+export interface RoleHolder {
+	readonly kind: RoleHolderKind;
+	/** agent / computer: the user id; app: its public id; key: the key id. */
+	readonly id: string;
+	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
+	readonly name: string | null;
+	/** The person whose access bounds it. */
+	readonly onBehalfOf: string;
+	/** The live keys through which it holds the role. */
+	readonly keyIds: readonly string[];
+}
+export interface RoleHolders {
+	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
+	readonly roleId: string;
+	readonly stored: boolean;
+	/** `lineage` = minted from the role; `value` = same permissions as the preset. */
+	readonly match: "lineage" | "value";
+	readonly holders: readonly RoleHolder[];
+}
+export interface GrantRoleHoldersResult {
+	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
+	readonly canManage: boolean;
+	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
+	readonly scope: "mine" | "pod";
+	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
+	readonly roles: readonly RoleHolders[];
+}
 export interface MadeAppRow {
 	id: string;
 	title: string;
@@ -26688,6 +26900,25 @@ export interface InboundWebhookSource {
 	inboundUrl: string | null;
 }
 export type PdfEngineState = "down" | "off" | "ok";
+declare const PDF_REFUSAL_CODES: {
+	readonly badOutput: "PDF_ENGINE_BAD_OUTPUT";
+	readonly documentNotReadable: "DOCUMENT_NOT_READABLE";
+	readonly engineDown: "PDF_ENGINE_DOWN";
+	readonly engineOff: "PDF_ENGINE_OFF";
+	readonly engineRefused: "PDF_ENGINE_REFUSED";
+	readonly engineTimeout: "PDF_ENGINE_TIMEOUT";
+	readonly fileNoBytes: "FILE_NO_BYTES";
+	readonly fileNotFound: "FILE_NOT_FOUND";
+	readonly fileNotReadable: "FILE_NOT_READABLE";
+	readonly fileTooLarge: "FILE_TOO_LARGE";
+	readonly notAPdf: "NOT_A_PDF";
+	readonly notATextDocument: "NOT_A_TEXT_DOCUMENT";
+	readonly resultNotKept: "PDF_RESULT_NOT_KEPT";
+	readonly resultTooLarge: "RESULT_TOO_LARGE";
+	readonly storageUnreadable: "STORAGE_UNREADABLE";
+	readonly unsupportedType: "UNSUPPORTED_TYPE";
+};
+export type PdfRefusalCode = (typeof PDF_REFUSAL_CODES)[keyof typeof PDF_REFUSAL_CODES];
 /** What a page shows after "PDF on the pod". */
 export type DocumentPdfExportAnswer = {
 	fileEntityId: string;
@@ -26699,15 +26930,27 @@ export type DocumentPdfExportAnswer = {
 	status: "proposed";
 } | {
 	/**
-	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
-	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
-	 * failure carried none.
+	 * The PDF verb's refusal code (`PDF_ENGINE_OFF`, `PDF_RESULT_NOT_KEPT`,
+	 * …) for the page's own words; `null` when the failure carried none of
+	 * them. Typed as the one list (`refusal-codes.ts`), so a page's table of
+	 * words per code is complete or does not compile.
 	 */
-	code: string | null;
+	code: PdfRefusalCode | null;
 	/** The door's own sentence: a detail, never the headline. */
 	detail: string;
 	status: "failed";
 };
+/** What a page reads before offering "PDF on the pod". */
+export interface DocumentExportStatus {
+	pdfEngine: PdfEngineState;
+	/**
+	 * Would this document's PDF be kept for this person? `read_only` = they
+	 * read the document but may not add to the space it is kept in, so the run
+	 * would be refused before the engine (`PDF_RESULT_NOT_KEPT`); `unread` =
+	 * the read failed (a failed read, never a "no").
+	 */
+	keep: "ok" | "read_only" | "unread";
+}
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -27841,7 +28084,7 @@ export interface SessionRunner {
 	provider: ModelProviderSlug | null;
 	firstSeenAt: string;
 	lastSeenAt: string;
-	/** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
+	/** Stamped within `RUNNER_LIVE_WINDOW_SECONDS` of `now`, and not `ended`. */
 	live: boolean;
 	/**
 	 * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
@@ -29503,6 +29746,20 @@ export interface HostedAgentView {
 	displayName: string;
 	lastSeenAt: Date | null;
 	key: MachineKeyView | null;
+	/**
+	 * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
+	 * job's status, when it was queued, the template it adds and, when it
+	 * failed, what the computer said (its words, a detail); null = it
+	 * was never added there. An open one (queued, leased, running) means the
+	 * computer has not made it yet. Optional on the type so a reader built
+	 * against an older pod (or a sample world) need not set it.
+	 */
+	lastAdd?: {
+		error: string | null;
+		queuedAt: Date;
+		status: HostJobStatus;
+		templateSlug: string | null;
+	} | null;
 }
 export interface MachineView {
 	id: string;
@@ -30345,6 +30602,11 @@ declare function proposeCapabilityEnable(input: {
  * unexplained classification is not reviewable.
  */
 export type RuleShape = "behaviour" | "extraction" | "fact" | "notification" | "schedule" | "structure" | "unknown";
+declare const RULE_STRENGTHS: readonly [
+	"guidance",
+	"must"
+];
+export type RuleStrength = (typeof RULE_STRENGTHS)[number];
 export interface RuleBehaviourRecord {
 	/**
 	 * The KEY the snapshot below is stored under — NOT the membership store.
@@ -31544,6 +31806,12 @@ export type ExecuteCapabilityResult = {
 	kind: "error";
 	message: string;
 	providerRef?: string;
+	/**
+	 * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
+	 * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
+	 * `reasonCode`; never written into `message`.
+	 */
+	reasonCode?: string;
 	/**
 	 * ARGUMENT moment: the call did not match the verb's DECLARED schema, so
 	 * nothing was proposed and nothing ran. Structured on purpose — a generic
@@ -33489,6 +33757,143 @@ export interface PersonalityView {
 	archived: boolean;
 	updatedAt: string;
 }
+/**
+ * Where a row lands:
+ *   - `rule`    — STANDING RULES, its words in every turn (or skipped);
+ *   - `space`   — THIS SPACE'S SKILLS, its body in every turn here;
+ *   - `core`    — core DNA (`metadata.autoLoad`), its body in every turn;
+ *   - `catalog` — a line in AVAILABLE SKILLS (or the system catalog), its
+ *                 body loaded when the work calls for it;
+ *   - `system`  — a seeded `system/*` skill, delivered by the IS's system-skill
+ *                 loader (`skills/skill-loader.ts`): its body in every turn
+ *                 when the row is `alwaysOn`, else a system-catalog line;
+ *   - `personality` — loaded in full because the turn's personality names it.
+ */
+export type TurnTier = "catalog" | "core" | "personality" | "rule" | "space" | "system";
+/** Where a skill or rule comes from. */
+export type ReachFrom = {
+	kind: "pod";
+} | {
+	kind: "space";
+	workspaceId: string;
+} | {
+	kind: "person";
+	userId: string;
+};
+/** How an agent receives know-how. */
+export type ReachDelivery = "connects" | "turn";
+export interface ReachItem {
+	/** The skill row (a generated space skill: `generated:<slug>:<space>`). */
+	id: string;
+	/** `rule` by the one rule predicate (`isRuleSkill`), else `skill`. */
+	kind: "rule" | "skill";
+	name: string;
+	slug: string | null;
+	from: ReachFrom;
+	/**
+	 * The personality that loads it in full, when one does. Today a turn wears
+	 * the space's personality; the agent's own default joins in lane W5a.
+	 */
+	fromPersonality: {
+		name: string;
+		slug: string;
+	} | null;
+	/**
+	 * `always`: its words (a rule) or body (a skill) are in every turn;
+	 * `when-it-fits`: loaded when the work calls for it; `no`: it does not
+	 * reach this agent (`notBecause` says why).
+	 */
+	reaches: "always" | "no" | "when-it-fits";
+	/** A rule the turn names as skipped: over the tier alone, or no room left. */
+	skipped?: "no-room" | "too-long";
+	/** An always body over its budget, loaded on demand instead. */
+	demoted?: true;
+	/**
+	 * Why it does not reach: `agent-type` (it names other agent types),
+	 * `no-ref` (no slug, so an outside agent cannot load it).
+	 */
+	notBecause?: "agent-type" | "no-ref";
+	/**
+	 * A DRAFT rule (it has holes): never a standing rule, so the turn lists it
+	 * as a skill to load instead of pushing its words.
+	 */
+	draft?: true;
+	/**
+	 * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
+	 * lineage.ts`) is turned off (not approved, or not active), so the know-how
+	 * the rule leans on reaches no agent. The rule's own words still reach as
+	 * `reaches` says: the IS pushes the rule row whatever its fact skill's state.
+	 */
+	blockedBy?: "skill-off";
+	/** Rules only, with `blockedBy`: the fact skill that is off. */
+	factSkillId?: string;
+	/** The turn tier (agents the pod runs only). */
+	tier?: TurnTier;
+	/** The agent types it is scoped to; null = every agent. */
+	agentTypes: string[] | null;
+	/** Rules only: guidance or must. */
+	strength?: RuleStrength;
+	/** Derived at read time from the space (never stored, never editable). */
+	generated?: true;
+}
+interface AgentReach$1 {
+	agent: {
+		agentType: string | null;
+		delivery: ReachDelivery;
+		id: string;
+		name: string | null;
+		personUserId: string;
+	};
+	/** The space the read is for (an outside agent: its focus when none given). */
+	workspaceId: string | null;
+	personality: {
+		name: string;
+		slug: string;
+	} | null;
+	skills: ReachItem[];
+	rules: ReachItem[];
+	/** The person's own skills and rules, counted for a viewer who is not them. */
+	hiddenPersonal: number;
+	/**
+	 * A read that FAILED, so the answer may be missing what it would add:
+	 * `space-brief` (the space's always skills), `personality`. Never the same
+	 * as "none".
+	 */
+	unavailable: Array<"personality" | "space-brief">;
+}
+export interface ReachesNow {
+	skillId: string;
+	kind: "rule" | "skill";
+	/**
+	 * The spaces it applies in: every space (a pod-wide one), its own space, or
+	 * only its person's work (a personal one, in every space they work in).
+	 */
+	spaces: {
+		kind: "everywhere";
+	} | {
+		kind: "space";
+		workspaceId: string;
+	} | {
+		kind: "person";
+		userId: string;
+	};
+	/** Each agent it reaches now, read in that space (or none). */
+	agents: Array<{
+		agentUserId: string;
+		/** A rule whose fact skill is off (see `ReachItem.blockedBy`). */
+		blockedBy?: "skill-off";
+		delivery: ReachDelivery;
+		demoted?: true;
+		factSkillId?: string;
+		name: string | null;
+		reaches: "always" | "when-it-fits";
+		skipped?: "no-room" | "too-long";
+	}>;
+	/** True when the roster was longer than {@link REACHES_NOW_AGENT_CAP}. */
+	capped: boolean;
+	/** Agents whose read failed: never counted as "not reached". */
+	unreadAgents: number;
+}
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
 	mode: PresenceMode;
@@ -33684,16 +34089,35 @@ export interface PlatformFloor {
 }
 /** Where a kept version stands. Derived on read, never stored. */
 export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
+/** One installed pack, as `renderers.status` lists it. */
+export interface RendererPackStatus {
+	slug: string;
+	version: string;
+	setSha256: string;
+	reactVersion: string;
+	/** The catalog source it came from (`synap`). */
+	source: string;
+	/** By the pack's cell KEY; the cell is `cell:<slug>:<key>`. */
+	defaults: RendererBundleDefaultsRow;
+	/** The type keys of its cells the caller may read (a subset of `installed`). */
+	cells: string[];
+}
 export interface RendererStatus {
+	/** The DEFAULT pack (the chosen default, else the only pack); null with none. */
 	bundle: {
 		reactVersion: string;
 		setSha256: string;
 		slug: string;
 		version: string;
 	} | null;
-	/** By the bundle's cell KEY; the cell is `cell:<bundle.slug>:<key>`. `{}` with no bundle. */
+	/** The default pack's, by its cell KEY; the cell is `cell:<bundle.slug>:<key>`. `{}` with no pack. */
 	defaults: RendererBundleDefaultsRow;
+	/** Every frame and iframe cell the caller may read, of every pack and none. */
 	installed: InstalledRenderer[];
+	/** Every installed pack, oldest install first. */
+	packs: RendererPackStatus[];
+	/** Which pack draws what, pod-wide (`*` = `default`). */
+	choices: RendererPackChoices;
 }
 export type RendererHostModulesRead = {
 	notModified: true;
@@ -33716,6 +34140,14 @@ export interface RendererHostModuleManifest {
 	kitExports: string[];
 	/** EVERY module of the set, kit layers included, by module name. */
 	modules: RendererHostModuleManifestEntry[];
+}
+export interface RemovedRendererPack {
+	slug: string;
+	version: string;
+	/** The pack's cells retired (`cell:<slug>:*`, pod-wide). */
+	retiredCells: number;
+	/** The default pack after the removal; null with no pack or one left. */
+	defaultPack: string | null;
 }
 /** A column→property routing decision for ONE CSV header. Mirrors the IS plan's
  *  `ColumnMappingProposal` but only the fields ingestion needs. */
@@ -37928,6 +38360,16 @@ export interface Signal {
 	/** `owed-slot`: what clears the blocker, as declared (`SlotClearedBy`). */
 	clearedBy?: SlotClearedBy;
 	/**
+	 * `session-permission` with wait kind `agent_not_running`: the agent the
+	 * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
+	 * card names it and offers the fix of why it cannot start (pod admin reads
+	 * that reason off the roster by this id). Absent on every other row.
+	 */
+	notRunningAgent?: {
+		agentUserId: string;
+		name: string | null;
+	};
+	/**
 	 * WHERE the row came from — the small provenance door (lens grammar §5: a
 	 * source is shown only when it differs from the page's scope; the client
 	 * decides that with `visibleSource`, `@synap-core/types/lens`). The most
@@ -38339,6 +38781,11 @@ export interface LensClassWire {
 	hasMore: boolean;
 	/** Halves that FAILED. Non-empty ⇒ partial, never "empty". */
 	unreadable: SignalSubRead[];
+	/**
+	 * The caller left this class out (`classes`): it was NOT READ, so its
+	 * empty rows and 0 are not "nothing here". Absent on a class that was read.
+	 */
+	notAsked?: true;
 }
 export interface LensPageWire {
 	blocking: LensClassWire;
@@ -48418,11 +48865,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: DocumentPdfExportAnswer;
 		}>;
 		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
-			meta: object;
-			output: {
-				pdfEngine: PdfEngineState;
+			input: {
+				documentId: string;
 			};
+			meta: object;
+			output: DocumentExportStatus;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -52062,6 +52509,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unavailable";
 			};
 		}>;
+		detachAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentId: string;
+				id: string;
+			};
+			meta: object;
+			output: {
+				agentIds: string[];
+				removed: boolean;
+			};
+		}>;
 		devboxJobs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				sessionId: string;
@@ -52232,6 +52690,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				verdict?: SessionVerdict | undefined;
 				verificationReport: unknown;
 				viewerRole: SessionViewerRole;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			} & {
 				parentSessionId: string | null;
@@ -54896,6 +55355,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -54917,16 +55380,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			};
+		}>;
+		holders: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				roleId?: string | undefined;
+			} | undefined;
+			meta: object;
+			output: GrantRoleHoldersResult;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: {
 				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -54948,6 +55423,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
@@ -54970,6 +55446,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				createdAt: Date;
+				createdBy: {
+					id: string;
+					name: string | null;
+				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -54991,6 +55471,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
+				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
@@ -55716,6 +56197,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55766,6 +56248,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55938,6 +56421,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -57574,6 +58058,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
+	knowhow: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		agentReach: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				agentUserId: string;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: AgentReach$1;
+		}>;
+		reachesNow: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				skillId: string;
+			};
+			meta: object;
+			output: ReachesNow;
+		}>;
+	}>>;
 	knowledge: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -58257,6 +58787,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: AdminMachineView[];
+		}>;
+		agentTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				harness: string;
+				name: string;
+				slug: string;
+			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -61728,6 +62267,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId?: string | undefined;
 				} | undefined;
 				tools?: string[] | undefined;
+				work?: "code" | "work-folder" | undefined;
 			};
 			meta: object;
 			output: {
@@ -61776,6 +62316,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -61899,6 +62440,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tools: unknown;
 				updatedAt: Date;
 				version: number;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			};
 		}>;
@@ -62004,6 +62546,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tools: unknown;
 				updatedAt: Date;
 				version: number;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -62046,6 +62589,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				}[];
 			};
@@ -62086,6 +62630,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				}, "schedule"> & {
 					schedule: PlaybookScheduleView | null;
@@ -62218,6 +62763,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -63167,6 +63713,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId?: string | undefined;
 				} | undefined;
 				tools?: string[] | undefined;
+				work?: "code" | "work-folder" | undefined;
 			};
 			meta: object;
 			output: {
@@ -63210,6 +63757,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -63244,6 +63792,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -67769,18 +68318,41 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+		choices: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
+			meta: object;
+			output: RendererPackChoices;
+		}>;
+		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				bundleSlug?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererHostModuleManifest;
 		}>;
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				bundleSlug?: string | undefined;
 				knownSetSha256?: string | undefined;
 				modules?: string[] | undefined;
 			} | undefined;
 			meta: object;
 			output: RendererHostModulesRead;
+		}>;
+		removePack: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: RemovedRendererPack;
+		}>;
+		setChoices: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				default?: string | null | undefined;
+				types?: Record<string, string | null> | undefined;
+			};
+			meta: object;
+			output: RendererPackChoices;
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -67788,7 +68360,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: RendererStatus;
 		}>;
 		updates: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				bundleSlug?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererBundleUpdateState | null;
 		}>;
@@ -69170,6 +69744,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					produced?: number | undefined;
 					proposed?: number | undefined;
 				} | undefined;
+				classes?: ("blocking" | "happened" | "happening" | "produced" | "proposed")[] | undefined;
 				cursor?: string | undefined;
 				kinds?: ("access-request" | "activity" | "capture" | "convertible-goals" | "draft-asks" | "event" | "live-session" | "notification" | "output" | "owed-slot" | "proposal-cluster" | "rule-run" | "session-permission" | "session-review" | "space-invite")[] | undefined;
 				lens?: "happening" | "history" | "needs-you" | "page" | "produced" | "proposed" | "suggestions" | undefined;
@@ -69439,6 +70014,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					workspaceId?: string | undefined;
 				};
 				sentence?: unknown;
+				strength?: "guidance" | "must" | undefined;
 			};
 			meta: object;
 			output: CreateRuleGovernedResult;
@@ -69486,6 +70062,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				executionTimeMs: number;
 				held?: unknown;
 				providerRef?: string;
+				reasonCode?: string;
 				result?: unknown;
 				success: boolean;
 			} | {
@@ -69606,6 +70183,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						sentence?: unknown;
 						v: 1;
 					};
+					strength: "guidance" | "must";
 					workspaceId: any;
 				};
 			};
@@ -69871,6 +70449,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					workspaceId?: string | undefined;
 				};
 				sentence?: unknown;
+				strength?: "guidance" | "must" | undefined;
 			};
 			meta: object;
 			output: {
@@ -75295,6 +75874,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							entityId?: string | undefined;
 						} | undefined;
 						tools?: string[] | undefined;
+						work?: "code" | "work-folder" | undefined;
 					}[] | undefined;
 					automations?: {
 						action: {
@@ -75849,6 +76429,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				clear?: boolean | undefined;
 				key: string;
 				reason?: string | undefined;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
+		setIdentityIcon: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				icon: string | null;
 				reasoning?: string | undefined;
 				workspaceId: string;
 			};

@@ -18,7 +18,7 @@ import { addToast, Button } from "@heroui/react";
 import { RefreshCw, Star } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { intelligenceHref } from "../../../../lib/console-nav";
+import { intelligenceHref, navLabel } from "../../../../lib/console-nav";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
@@ -36,7 +36,7 @@ import { useCheckNow } from "./service-tab";
 const KIND = "intelligence_service";
 const NOUN = resolveObjectNoun(KIND);
 const FRAME = consoleFrame({
-  label: "Intelligence",
+  label: navLabel("intelligence"),
   href: intelligenceHref("service"),
 });
 

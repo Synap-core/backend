@@ -22,8 +22,9 @@
  * IDEMPOTENT by ANCHOR: while the person's newest seed about this slot has
  * no agent reply after it (`slot-thread.ts`), the door returns THAT seed and
  * re-triggers its turn rather than posting a second one — the re-trigger is
- * safe because the ONE turn door keys its job on the seed's message id
- * (`triggerAutoRespond` `singletonKey`), so a turn still queued or running is
+ * safe because the turn ledger keys the turn on the seed's message id
+ * (`chat_turns`, read by the A2AI worker; the job's `singletonKey` dedups
+ * nothing on its standard queue), so a turn still running or answered is
  * not duplicated, and a turn that was dropped is finally run. Concurrent taps
  * collapse on the seed's deterministic id (`postSeedOnce`).
  *

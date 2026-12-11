@@ -1,0 +1,351 @@
+/**
+ * The conversation change feed's two costliest reads, on a real Postgres
+ * planner (PGlite), through the code that runs them.
+ *
+ * synap-bridge long-polls the conversation feed for every Claude Code
+ * conversation: on every wake and every fallback poll it (1) lists the
+ * sessions the conversation started or works now and (2) reads their dev
+ * facts (merged PRs, finished checks). Measured on the founder's pod over
+ * 7-10 Dec 2026 (pg_stat_statements): (1) 443k calls at 43 ms, 10.6% of all
+ * database time, each walking all 54,625 of the founder's sessions; (2) 1.6M
+ * reads at 5-15 ms, 9%, the same day of dev facts walked once PER SESSION.
+ *
+ * 1. THE SET READ through migration 0504's expression index: before it, the
+ *    read walks every session of the person; after it, both arms are index
+ *    probes (`clientKeyConversationSql` on the index, the live runners'
+ *    session ids on the primary key) and no session of the person is read
+ *    and thrown away. The SQL explained is the statement
+ *    `listConversationSessions` sends, captured at the client.
+ * 2. THE DEV FACTS of the whole set in ONE read, whatever its size; a fact
+ *    about a PR two sessions declared is one event, never two with one id.
+ * 3. The drizzle schema declares the index on the expression the migration
+ *    creates and the read renders, with no bind parameter in it.
+ *
+ * Cannot see: production plans and timings (re-measured on the pod after
+ * deploy, session 45e0cd11), the long-poll loop itself
+ * (`conversation-change-feed.pglite.test.ts`).
+ */
+
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(
+      sql: string,
+      params?: unknown[],
+      opts?: unknown
+    ) => Promise<{ rows: T[] }>;
+    close: () => Promise<void>;
+  },
+  /** Every statement the code under test sent, with its parameters. */
+  sent: [] as Array<{ sql: string; params: unknown[] }>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const query = client.query.bind(client);
+  (client as unknown as { query: unknown }).query = (
+    sql: string,
+    params?: unknown[],
+    opts?: unknown
+  ) => {
+    h.sent.push({ sql, params: params ?? [] });
+    return query(sql, params as never, opts as never);
+  };
+  return {
+    ...actual,
+    db: drizzle(client, {
+      schema: {
+        focusSessions: actual.focusSessions as never,
+        users: actual.users as never,
+        messages: actual.messages as never,
+        proposals: actual.proposals as never,
+        sessionRunners: actual.sessionRunners as never,
+        events: actual.events as never,
+        workspaces: actual.workspaces as never,
+        workspaceMembers: actual.workspaceMembers as never,
+      },
+    }),
+  };
+});
+
+import { PgDialect, getTableConfig } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
+import {
+  focusSessions,
+  clientKeyConversationSql,
+  CLIENT_KEY_CONVERSATION_INDEX,
+} from "@synap/database";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  listConversationChanges,
+  listConversationSessions,
+} from "../conversation-changes.js";
+
+const MIGRATIONS = resolve(__dirname, "../../../../../database/migrations");
+const M0504 = readFileSync(
+  resolve(MIGRATIONS, "0504_focus_sessions_client_key_conversation_index.sql"),
+  "utf8"
+);
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const KEY_ID = "55555555-5555-4555-8555-555555555555";
+const CC = "0f1e2d3c-4b5a-4968-8776-655443322110";
+const OTHER_CC = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+const CONVERSATION = `claude-code:${CC}`;
+const keyOf = (conversation: string) => `key:${KEY_ID}|conv:${conversation}`;
+
+/** The person's other sessions: the rows a walk reads and throws away. */
+const NOISE_ROWS = 20_000;
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+async function session(p: {
+  clientKey?: string | null;
+  outputs?: unknown[];
+  minutesAgo?: number;
+}): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, title, status, expected_outputs, metadata, criteria, channel_id, created_at, updated_at, started_at)
+     values ($1, $2, 'g', 't', 'active', $3::jsonb, $4::jsonb, '[]'::jsonb, $5,
+             now(), now() - make_interval(mins => $6), now())`,
+    [
+      id,
+      OWNER,
+      JSON.stringify(p.outputs ?? []),
+      JSON.stringify(p.clientKey ? { clientKey: p.clientKey } : {}),
+      randomUUID(),
+      p.minutesAgo ?? 0,
+    ]
+  );
+  return id;
+}
+
+async function runner(p: {
+  sessionId: string;
+  conversationId: string;
+  secondsAgo?: number;
+  state?: string;
+}) {
+  await q(
+    `insert into session_runners (session_id, client_key, process_key, harness, conversation_id, last_seen_at, state)
+     values ($1, $2, 'p', 'claude-code', $3, now() - make_interval(secs => $4), $5)`,
+    [
+      p.sessionId,
+      keyOf(`claude-code:${p.conversationId}`),
+      p.conversationId,
+      p.secondsAgo ?? 5,
+      p.state ?? "idle",
+    ]
+  );
+}
+
+const started: string[] = [];
+let lane = "";
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  // The indexes the pod has on these two tables, before 0504.
+  await h.client!.exec(`
+    CREATE INDEX idx_focus_sessions_user_id ON focus_sessions (user_id);
+    CREATE UNIQUE INDEX session_runners_pk ON session_runners (session_id, client_key, process_key);
+    CREATE INDEX idx_session_runners_session_seen ON session_runners (session_id, last_seen_at);
+  `);
+  // The person's other work: no key, another conversation's key, a key that
+  // names no conversation, and a subagent of this conversation (its own).
+  await h.client!.exec(`
+    INSERT INTO focus_sessions (id, user_id, goal, status, metadata, expected_outputs, criteria, created_at, updated_at, started_at)
+      SELECT gen_random_uuid(), '${OWNER}', 'g', 'active',
+             CASE g % 4
+               WHEN 0 THEN '{}'::jsonb
+               WHEN 1 THEN jsonb_build_object('clientKey', '${keyOf(`claude-code:${OTHER_CC}`)}')
+               WHEN 2 THEN jsonb_build_object('clientKey', 'key:${KEY_ID}')
+               ELSE jsonb_build_object('clientKey', '${keyOf(`claude-code-subagent:${CC}/a1/general-purpose`)}')
+             END,
+             '[]'::jsonb, '[]'::jsonb, now(), now() - interval '2 hours', now()
+        FROM generate_series(1, ${NOISE_ROWS}) g;
+  `);
+  // Started by this conversation (two keys of the same person: still ours).
+  started.push(await session({ clientKey: keyOf(CONVERSATION) }));
+  started.push(
+    await session({
+      clientKey: `key:77777777-7777-4777-8777-777777777777|conv:${CONVERSATION}`,
+    })
+  );
+  // A lane it WORKS: started under no key, a live runner of it.
+  lane = await session({ clientKey: null });
+  await runner({ sessionId: lane, conversationId: CC });
+  // Not in the set: a runner that ended, one gone quiet, another conversation's.
+  await runner({
+    sessionId: await session({}),
+    conversationId: CC,
+    state: "ended",
+  });
+  await runner({
+    sessionId: await session({}),
+    conversationId: CC,
+    secondsAgo: 3600,
+  });
+  await runner({ sessionId: await session({}), conversationId: OTHER_CC });
+  await h.client!.exec("ANALYZE;");
+}, 180_000);
+
+afterAll(async () => {
+  await h.client?.close();
+});
+
+/** The set read exactly as `listConversationSessions` sent it, explained. */
+async function setReadPlan(): Promise<{ plan: string; ids: string[] }> {
+  h.sent.length = 0;
+  const sessions = await listConversationSessions({
+    userId: OWNER,
+    conversation: CONVERSATION,
+  });
+  const read = h.sent.filter(
+    (s) => /from "focus_sessions"/.test(s.sql) && /limit/i.test(s.sql)
+  );
+  expect(read).toHaveLength(1);
+  const r = await q<{ "QUERY PLAN": string }>(
+    `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) ${read[0]!.sql}`,
+    read[0]!.params
+  );
+  return {
+    plan: r.rows.map((row) => row["QUERY PLAN"]).join("\n"),
+    ids: sessions.map((s) => s.id),
+  };
+}
+
+const removedByFilter = (plan: string) =>
+  [...plan.matchAll(/Rows Removed by Filter: (\d+)/g)].reduce(
+    (n, m) => n + Number(m[1]),
+    0
+  );
+
+describe("the conversation's session set", () => {
+  it("is what the conversation started or works now, and nothing else", async () => {
+    const { ids } = await setReadPlan();
+    expect(new Set(ids)).toEqual(new Set([...started, lane]));
+  });
+
+  it("before 0504: every session of the person is read and thrown away", async () => {
+    const { plan } = await setReadPlan();
+    expect(plan).not.toMatch(new RegExp(CLIENT_KEY_CONVERSATION_INDEX));
+    expect(removedByFilter(plan)).toBeGreaterThanOrEqual(NOISE_ROWS);
+  });
+
+  it("after 0504: two index probes, no session of the person walked; re-running it is a no-op", async () => {
+    await h.client!.exec(M0504);
+    await h.client!.exec(M0504); // idempotent
+    await h.client!.exec("ANALYZE focus_sessions;");
+    const { plan, ids } = await setReadPlan();
+    expect(plan).toMatch(
+      new RegExp(`Bitmap Index Scan on ${CLIENT_KEY_CONVERSATION_INDEX}`)
+    );
+    // The runner arm: computed once, probed on the primary key.
+    expect(plan).toMatch(/InitPlan/);
+    expect(plan).not.toMatch(/SubPlan/);
+    expect(plan).not.toMatch(/Seq Scan on focus_sessions/);
+    expect(plan).not.toMatch(/idx_focus_sessions_user_id/);
+    expect(removedByFilter(plan)).toBeLessThan(10);
+    expect(new Set(ids)).toEqual(new Set([...started, lane]));
+  });
+
+  it("the drizzle schema declares the index on the expression the migration creates and the read renders", () => {
+    const dialect = new PgDialect();
+    const rendered = dialect.sqlToQuery(
+      clientKeyConversationSql(focusSessions.metadata) as SQL
+    );
+    // Literals only: a bind parameter would not match the index under a
+    // generic plan.
+    expect(rendered.params).toEqual([]);
+    const created = M0504.match(/ON "focus_sessions" \(\((.+)\)\);/)?.[1];
+    expect(created).toBeTruthy();
+    const bare = rendered.sql
+      .replaceAll('"focus_sessions".', "")
+      .replaceAll('"metadata"', "metadata");
+    expect(bare).toBe(created);
+    const declared = getTableConfig(focusSessions).indexes.find(
+      (i) => i.config.name === CLIENT_KEY_CONVERSATION_INDEX
+    );
+    expect(declared).toBeDefined();
+  });
+});
+
+describe("the dev facts of the whole set", () => {
+  it("are read once for the set, and a PR two sessions declared is one event", async () => {
+    const pr = (n: number) => ({
+      key: `pr-backend-${n}`,
+      kind: "pull_request",
+      label: `backend#${n}`,
+      ref: { url: `https://github.com/Synap-core/backend/pull/${n}` },
+    });
+    const stampedFor = await session({ clientKey: keyOf(CONVERSATION) });
+    const declares = [
+      await session({ clientKey: keyOf(CONVERSATION), outputs: [pr(7701)] }),
+      await session({ clientKey: keyOf(CONVERSATION), outputs: [pr(7701)] }),
+    ];
+    const cursor = new Date(Date.now() - 1000).toISOString();
+    const fact = (data: Record<string, unknown>, type: string) =>
+      q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), now(), $1, gen_random_uuid()::text, 'pull_request', $2::jsonb, $3)`,
+        [
+          type,
+          JSON.stringify({
+            repo: "Synap-core/backend",
+            url: `https://github.com/Synap-core/backend/pull/${data.number}`,
+            title: "t",
+            ingestedAt: new Date(Date.now() + 1000).toISOString(),
+            ...data,
+          }),
+          OWNER,
+        ]
+      );
+    await fact({ number: 7701 }, "dev.pr_merged");
+    await fact({ number: 7702, sessionId: stampedFor }, "dev.pr_closed");
+
+    // The set: the two started in the first block, the lane, and these three.
+    const setSize = (
+      await listConversationSessions({
+        userId: OWNER,
+        conversation: CONVERSATION,
+      })
+    ).length;
+    expect(setSize).toBeGreaterThanOrEqual(6);
+
+    h.sent.length = 0;
+    const page = await listConversationChanges({
+      userId: OWNER,
+      conversation: CONVERSATION,
+      kinds: new Set(["pr_merged", "pr_closed", "checks_finished"]),
+      since: new Date(cursor),
+    });
+    const factReads = h.sent.filter(
+      (s) => /from "events"/.test(s.sql) && /'sessionId'/.test(s.sql)
+    );
+    expect(factReads).toHaveLength(1);
+
+    const got = page.events.map((e) => [
+      e.kind,
+      (e as { pr?: { number: number } }).pr?.number,
+      e.session.id,
+    ]);
+    expect(got).toHaveLength(2);
+    expect(got).toContainEqual(["pr_closed", 7702, stampedFor]);
+    const merged = got.find((g) => g[0] === "pr_merged")!;
+    expect(merged[1]).toBe(7701);
+    expect(declares).toContain(merged[2]);
+    // THE wake rule stamped on the batched events too.
+    for (const e of page.events) expect(typeof e.wake).toBe("boolean");
+  });
+});

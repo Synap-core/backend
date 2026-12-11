@@ -180,6 +180,7 @@ import {
   readProjectDataKinds,
   readProjectGraphSkeleton,
   readProjectWorkGraph,
+  readProjectEntitiesCount,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -1097,6 +1098,9 @@ export async function frameRead(
     }
     if (op === "work.graph") {
       return readProjectWorkGraph(ctx, input.projectId, params);
+    }
+    if (op === "entities.count") {
+      return readProjectEntitiesCount(ctx, input.projectId, params);
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)

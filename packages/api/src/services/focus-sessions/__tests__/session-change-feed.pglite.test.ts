@@ -109,7 +109,6 @@ import {
   loadSessionRunners,
   reportRunnerState,
   resetRunnerReportDebounce,
-  resetWritingRunnerStamps,
   RUNNER_REPORT_DEBOUNCE_MS,
   stampSessionRunner,
   stampWritingRunner,
@@ -861,7 +860,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
     );
 
   it("a write from a NAMED process stamps one runner row on the session it was filed on, read back live", async () => {
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const { sessionId } = await seed();
     expect(await write(sessionId, { proc: PROC })).toBe(true);
     expect(await loadSessionRunners(sessionId)).toEqual([
@@ -877,7 +876,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
   });
 
   it("a lane: one process writing to two sessions holds a row on EACH", async () => {
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const lead = await seed();
     const lane = await seed();
     expect(await write(lead.sessionId, { proc: PROC })).toBe(true);
@@ -890,7 +889,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
   });
 
   it("stamps nothing without a process, nor on another person's session, nor twice in a minute", async () => {
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const { sessionId } = await seed();
     // No `X-Synap-Process`: the row could not be told from the wait's '' row.
     expect(await write(sessionId)).toBe(false);
@@ -900,7 +899,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
     );
     expect(await loadSessionRunners(sessionId)).toEqual([]);
     // Once a minute per (session, conversation, process), in this process.
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const t0 = Date.now();
     expect(await write(sessionId, { proc: PROC, nowMs: t0 })).toBe(true);
     await q(
@@ -977,6 +976,18 @@ describe("runner state (0384)", () => {
     const seen = (await row(sessionId))!.seen;
     expect(await as(() => reportRunnerState(), "busy")).toBe(2);
     expect((await row(sessionId))!.seen).toBe(seen);
+  });
+
+  it("a report that is not an end never moves a row that said ended (THE runner rule: an ended runner is not live)", async () => {
+    const { sessionId } = await seed();
+    await stamp(sessionId, "busy");
+    expect(await as(() => reportRunnerState(), "ended")).toBe(1);
+    // Inside the live window, a later call of the same process says idle:
+    // the row stays ended (the heartbeat refuses ended rows too); only a
+    // wait opened after the end revives it (`stampSessionRunner`).
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await as(() => reportRunnerState(), "idle")).toBe(0);
+    expect((await row(sessionId))!.state).toBe("ended");
   });
 
   it("an older report never overwrites a newer one (a long wait re-stamps the state it opened with)", async () => {

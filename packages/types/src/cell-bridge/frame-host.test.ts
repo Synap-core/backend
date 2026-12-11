@@ -17,6 +17,8 @@ import {
   CELL_FRAME_REVIEW_WRITE_REFUSED,
   cellBridgeUnknownOp,
   createCellFrameHost,
+  graphSkeletonAnswer,
+  parseGraphSkeleton,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
   type CellFrameHostOptions,
@@ -26,6 +28,28 @@ import {
 } from "./index.js";
 
 const SPACE = "11111111-1111-4111-8111-111111111111";
+
+/** A skeleton of `n` things with full-length titles and a link per thing. */
+function podWideSkeleton(n: number) {
+  const id = (i: number) =>
+    `${i.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  return {
+    ...graphSkeletonAnswer({
+      entities: Array.from({ length: n }, (_, i) => ({
+        id: id(i),
+        type: i % 3 === 0 ? "note" : "knowledge",
+        title: `Thing number ${i} with a title long enough to be cut at sixty`,
+      })),
+      relations: Array.from({ length: n - 1 }, (_, i) => ({
+        sourceEntityId: id(i),
+        targetEntityId: id(i + 1),
+        type: "relates_to",
+      })),
+      total: n,
+    }),
+    version: "v1",
+  };
+}
 const ENTITY = "22222222-2222-4222-8222-222222222222";
 const VIEW = "33333333-3333-4333-8333-333333333333";
 /** The sample data a host in review answers from. */
@@ -355,6 +379,28 @@ describe("reads", () => {
     const { posted, send } = setup({
       read: async () => "x".repeat(CELL_BRIDGE_MAX_ANSWER_CHARS + 1),
     });
+    await send({ type: "synap:query", id: "q1", operation: "entities.list" });
+    expect(posted[0]!.message.error).toMatch(/too large/);
+    expect(posted[0]!.message).not.toHaveProperty("data");
+  });
+
+  it("a pod-wide graph skeleton over 1 M characters crosses whole (11 Dec 2026)", async () => {
+    // The founder's Entities map: 18,722 things, 1.7 M characters. Under the
+    // 1 M cap the host answered "too large" and the page said "The entities
+    // could not be read." The skeleton is bounded by its own ceilings.
+    const skeleton = podWideSkeleton(18_722);
+    expect(JSON.stringify(skeleton).length).toBeGreaterThan(
+      CELL_BRIDGE_MAX_ANSWER_CHARS
+    );
+    const { posted, send } = setup({ read: async () => skeleton });
+    await send({ type: "synap:query", id: "q1", operation: "graph.skeleton" });
+    expect(posted[0]!.message).not.toHaveProperty("error");
+    expect(parseGraphSkeleton(posted[0]!.message.data).version).toBe("v1");
+  });
+
+  it("the same size of answer to any other read is still refused", async () => {
+    const skeleton = podWideSkeleton(18_722);
+    const { posted, send } = setup({ read: async () => skeleton });
     await send({ type: "synap:query", id: "q1", operation: "entities.list" });
     expect(posted[0]!.message.error).toMatch(/too large/);
     expect(posted[0]!.message).not.toHaveProperty("data");

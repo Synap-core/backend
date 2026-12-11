@@ -430,7 +430,7 @@ Then **wait**. After that write lands (`proposed` is success), the _next_ turn m
 
 `synap_capture` accepts `projects[]` / `sessions[]` / `documents[]` / `links[]` / `entities[]` / `relations[]` — and `workspaces[]` / `kinds[]` / `lifecycles[]` / `playbooks[]` / `skills[]` / `automations[]` / `rules[]` — in a **single call** that files **ONE proposal**. Steps reference each other by `ref`; ids exist only after approval (the receipt lists each step with `id: null`; once applied, `synap_list_proposals` shows `materializedIds` ref → id), and the person's approval creates every step (an automation in it is turned on). A plan carrying a session or project applies **all-or-none**, compensated if any step fails. To change a plan still waiting for review, revise it; never file a second proposal that points at pending items.
 
-On an entry key these inputs are listed once their group is loaded: the plan lanes (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`, `edits[]`, `updates[]`) under `tools:tracks`, the domain and rule-loop lanes (`workspaces[]`, `kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `cells[]`, `renderers[]`, `skills[]`, `automations[]`, `rules[]`) under `tools:build`. Loading this skill loads both. They are taken either way.
+On an entry key these inputs are listed once their group is loaded: the plan lanes (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`, `edits[]`, `updates[]`) under `tools:tracks`, the domain and rule-loop lanes (`workspaces[]`, `kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `cells[]`, `renderers[]`, `skills[]`, `automations[]`, `rules[]`) under `tools:build`. Loading this skill loads both, and `tools:capabilities` (`synap_create_automation`). They are taken either way.
 
 This is the difference between a reviewer seeing one graph and deciding once, and seeing fourteen cards with no visible relationship. **Prefer the plan whenever the structure is connected.** The display of the new objects (a view, a card, the project's home) belongs in the same plan when it references them. It is not a 7-step sequence — it is one decision about one shape.
 
@@ -444,7 +444,9 @@ Refs, not ids. To change a pending plan, **revise it** (full updated operations,
 
 **Budget is per proposal, not per object.** An agent has a cap on how many proposals may sit pending at once. Fourteen objects as fourteen proposals can exhaust it and get the next write refused; the same fourteen as one plan costs one slot. If a write is ever refused for the cap, that refusal carries a link to raise it — follow the link, do not retry the write. Retrying is worse than waiting: a refused write that you re-send through another door is how the same playbook ends up in the pod twice.
 
-Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads.
+Each step takes the WHOLE body of its own door, passed through unchanged: a `playbooks[]` step the playbook definition (`stages`, `expectedOutputs`, `activators`, `criteria`, `params`, `guidance`, `tools`, `runner`, `metadata`; the subject as `subjectProfile: {profileSlug}` or `subjectProfileRef`), an `automations[]` step the `synap_create_automation` body (`metadata.dataContract`, `state`). A step with only a name files a shell the person must finish.
+
+Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads. One shape carries its sources from the start, the **collector**: a `playbooks[]` step with no `subjectProfile`, a `schedule` activator (the only activator a playbook on no kind may declare; with none, a person starts it), the `expectedOutputs` each run owes, and what it reads named in its `tools` (`system/synap/processes`, "A collector").
 
 Do **not** invent CLI (`synap create project --evidenceEntityIds`, `synap marketplace install`, `synap declare workspace source`). Use the MCP/Hub tools this door actually exposes.
 
@@ -3390,6 +3392,19 @@ playbook lives on this pod only; to make it an official template, a developer
 writes it into the catalog (`synap-app/packages/workspace-templates`); landing it
 on app-bases main publishes it.
 
+## A collector: a playbook on no kind
+
+Not every playbook follows a lifecycle. A collector gathers on a clock and owes
+what it found: no subject (no `subjectProfileSlug`; in a plan step no
+`subjectProfile`), so no stage `subjectStatus`; a `schedule` activator
+(`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone": "Europe/Paris" }`:
+the only activator a playbook on no subject may declare; without one a
+person starts it); the
+`expectedOutputs` each run owes (`kind` + `label`), and its sources: what it
+reads, named in `tools` (a capability or a run tool such as `web_search`) and
+in its `goalTemplate`. In a `synap_capture` plan it is a `playbooks[]` step
+with the same body and no `subjectProfile`.
+
 ## Who runs it, the tools it needs, a step that is a playbook
 
 A playbook, and each of its stages, can name WHO works it (`runner`) and the
@@ -3420,6 +3435,11 @@ All three are optional: without them a playbook runs exactly as before.
 - `requires`: capability keys (`["media-ffmpeg"]`), at most 16; a stage needs
   its own plus the playbook's. They are checked on the runner's computer
   before a step is handed over.
+- `work` (the playbook only): how a run of it is worked, `"code"` (a git
+  worktree and a branch on a computer) or `"work-folder"` (a folder of pod
+  data, no git; the default). DECLARE `"code"` on a playbook that changes a
+  repository: an agent is handed only the work it takes, and nothing is
+  guessed from its outputs or params.
 - `tools`: what a RUN of it may use beyond the floor of its class, and ONLY
   these (a one-shot `generate` playbook gets no tools; a run of at most 2
   stages and no gate gets 6 reads; a longer one 26: the pod's core tools,
@@ -3538,8 +3558,8 @@ The person says "start this on my devbox", "have my Mac's Claude Code do it", "g
 
 **3. Follow the room.** Everything the agent says lands in the session's room (`session.channelId`). Read it with `synap_get_thread_context { threadId: channelId }`; read the session's outcomes with `synap_get_session`. A `synap worker` on that computer checks for handed sessions about every 30 seconds (never one its own identity started), starts ONE run of Claude Code per session, and **claims** it in the room in one line. Which protocol the run follows depends on the session:
 
-- **Code** — a session that runs no playbook, or one with a `repo`/`repos`/`branch` param or a `pull_request`/`branch`/`code` deliverable. It works on a branch (`devbox/<session>-<slug>`, in a git worktree), never pushes to main, never deploys, and may open a DRAFT pull request. It **asks** with a room message starting `QUESTION:`: kind `update` = you, the orchestrating AI, can answer; kind `question` = a decision only the person can make (the person is notified). It waits up to 30 minutes and takes the FIRST reply posted after its question; no reply: it states its assumption and continues, or stops and says what is blocked.
-- **Work-folder** — a playbook run over pod data (a video edit, a CRM list, an interview). It works in a folder of its own (`<work root>/<session id>`), with no git; files every deliverable to the pod and records it on the session's outcomes. It **asks** through a human-owned slot with an ask (what the person sees in Needs you), never a `QUESTION:` line, and waits up to 30 minutes for the answer.
+- **Code** — a session that runs no playbook, or a run of a playbook that declares `work: code` (the session read's `work` says which). It works on a branch (`devbox/<session>-<slug>`, in a git worktree), never pushes to main, never deploys, and may open a DRAFT pull request. It **asks** with a room message starting `QUESTION:`: kind `update` = you, the orchestrating AI, can answer; kind `question` = a decision only the person can make (the person is notified). It waits up to 30 minutes and takes the FIRST reply posted after its question; no reply: it states its assumption and continues, or stops and says what is blocked.
+- **Work-folder** — a run of a playbook that declares `work: work-folder` (the default): a process over pod data (a video edit, a CRM list, an interview). It works in a folder of its own (`<work root>/<session id>`), with no git; files every deliverable to the pod and records it on the session's outcomes. It **asks** through a human-owned slot with an ask (what the person sees in Needs you), never a `QUESTION:` line, and waits up to 30 minutes for the answer.
 - Either way it **reports** in the room (what it made and where, the first thing to check) and records deliverables against the session's outcomes. It does not close the session; the owner does.
 - **Any room message posted after its run ended, by anyone but the agent, wakes it again** in the same conversation (up to 20 times). That is how an answer reaches it after it stopped. So post in the room only what you want it to act on.
 

@@ -28,7 +28,7 @@ export const PROJECT_ROW_CAP = 12;
  * anywhere among these, not only from the newest `PROJECT_ROW_CAP`.
  */
 export const PROJECT_COUNT_WINDOW = 50;
-/** Where the Pod page lists each stuck run and failing flow (`pod/page.tsx`). */
+/** Where the Status page lists each stuck run and failing flow (`status/page.tsx`). */
 export const POD_HEALTH_ANCHOR = "pod-health";
 /** Rows of "Needs you" and of "Agents at work" (mockup: 3 each). */
 export const HOME_REQUESTS_CAP = 3;

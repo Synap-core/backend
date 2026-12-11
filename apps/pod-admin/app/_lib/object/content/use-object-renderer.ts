@@ -10,9 +10,11 @@
  *                  entity slot's kind, an engine object's or a scope's Home
  *                  (`profileSlug` = its stored subject kind, `subjectId` =
  *                  the object); a view and a document read none
- *   localFallback  the installed bundle's DEFAULT for the slot, the view type,
- *                  (a text document) `document`, or an engine object's kind
- *                  (`defaults.<playbook|automation|run|capability>`), when
+ *   localFallback  the pod's PACKS (decision d69849d3): the pack chosen for
+ *                  the subject's content type, else the default pack, else
+ *                  the only pack (`resolvePackFallback`, the one walk), its
+ *                  default cell for the slot, the view type, (a text
+ *                  document) `document`, or an engine object's kind, when
  *                  that cell is installed; else nothing. Pod admin has no
  *                  built-in renderer of its own: when nothing resolves, the
  *                  page draws its own content (an engine object: its
@@ -38,11 +40,14 @@
 
 import {
   resolveObjectRenderer,
+  resolvePackFallback,
+  subjectContentType,
   type EffectiveRenderersRead,
   type EngineObjectKind,
   type InstalledRenderer,
   type RendererCellRef,
   type RendererResolution,
+  type RendererPackChoices,
   type RendererResolutionCaseInput,
   type RendererSubject,
 } from "@synap-core/types/renderer-resolution";
@@ -53,6 +58,29 @@ import {
   type LocalPackOverlay,
 } from "./local-pack/local-pack-model";
 import { useLocalPack } from "./local-pack/local-pack-provider";
+
+/** A pack's defaults, by the pack's cell KEY (`board`); the cell is `cell:<slug>:<key>`. */
+export type RendererPackDefaults = {
+  "entity-card"?: string;
+  "entity-detail"?: string;
+  views?: Record<string, string>;
+  /** The live document editor (frame contract v6, `defaults.document`). */
+  document?: string;
+  /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
+  "command-bar"?: string;
+} & Partial<Record<EngineObjectKind, string>>;
+
+/** One installed pack (`renderers.status.packs`). */
+export interface RenderersPack {
+  slug: string;
+  version: string;
+  setSha256: string;
+  /** The catalog source it came from (`synap`). */
+  source: string;
+  defaults: RendererPackDefaults;
+  /** The type keys of its cells the caller may read. */
+  cells: readonly string[];
+}
 
 /** `renderers.status`, as pod admin reads it. */
 export interface RenderersStatus {
@@ -66,16 +94,15 @@ export interface RenderersStatus {
    * The bundle's defaults, by the bundle's cell KEY (`board`); the cell is
    * `cell:<bundle.slug>:<key>` (`bundleCellKey`). `{}` with no bundle.
    */
-  defaults: {
-    "entity-card"?: string;
-    "entity-detail"?: string;
-    views?: Record<string, string>;
-    /** The live document editor (frame contract v6, `defaults.document`). */
-    document?: string;
-    /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
-    "command-bar"?: string;
-  } & Partial<Record<EngineObjectKind, string>>;
+  defaults: RendererPackDefaults;
   installed: readonly InstalledRenderer[];
+  /**
+   * Every installed pack, oldest install first. A pod that predates packs
+   * answers none: its one bundle is read as the only pack.
+   */
+  packs: readonly RenderersPack[];
+  /** Which pack draws what, pod-wide (`default` = the default pack). */
+  choices: RendererPackChoices;
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string";
@@ -131,7 +158,38 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
           reactVersion: isStr(b.reactVersion) ? b.reactVersion : "",
         }
       : null;
-  const raw = (d.defaults ?? {}) as Record<string, unknown>;
+  const defaults = readDefaults(d.defaults);
+  const installed = d.installed
+    .map(readInstalled)
+    .filter((r): r is InstalledRenderer => r !== null);
+  const packs = Array.isArray(d.packs)
+    ? d.packs.map(readPack).filter((p): p is RenderersPack => p !== null)
+    : bundle
+      ? [
+          {
+            slug: bundle.slug,
+            version: bundle.version,
+            setSha256: bundle.setSha256,
+            source: "",
+            defaults,
+            cells: installed
+              .filter((c) => c.key.startsWith(`cell:${bundle.slug}:`))
+              .map((c) => c.key),
+          },
+        ]
+      : [];
+  return {
+    bundle,
+    defaults,
+    installed,
+    packs,
+    choices: readChoices(d.choices),
+  };
+}
+
+/** A pack's `defaults`, checked (a key that is not a string is dropped). */
+function readDefaults(value: unknown): RendererPackDefaults {
+  const raw = (value ?? {}) as Record<string, unknown>;
   const views: Record<string, string> = {};
   if (raw.views && typeof raw.views === "object") {
     for (const [type, key] of Object.entries(
@@ -141,24 +199,44 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
     }
   }
   return {
-    bundle,
-    defaults: {
-      ...(isStr(raw["entity-card"])
-        ? { "entity-card": raw["entity-card"] }
-        : {}),
-      ...(isStr(raw["entity-detail"])
-        ? { "entity-detail": raw["entity-detail"] }
-        : {}),
-      ...(isStr(raw.document) ? { document: raw.document } : {}),
-      ...(isStr(raw["command-bar"])
-        ? { "command-bar": raw["command-bar"] }
-        : {}),
-      ...engineDefaults(raw),
-      views,
-    },
-    installed: d.installed
-      .map(readInstalled)
-      .filter((r): r is InstalledRenderer => r !== null),
+    ...(isStr(raw["entity-card"]) ? { "entity-card": raw["entity-card"] } : {}),
+    ...(isStr(raw["entity-detail"])
+      ? { "entity-detail": raw["entity-detail"] }
+      : {}),
+    ...(isStr(raw.document) ? { document: raw.document } : {}),
+    ...(isStr(raw["command-bar"]) ? { "command-bar": raw["command-bar"] } : {}),
+    ...engineDefaults(raw),
+    views,
+  };
+}
+
+function readPack(row: unknown): RenderersPack | null {
+  if (!row || typeof row !== "object") return null;
+  const r = row as Record<string, unknown>;
+  if (!isStr(r.slug) || !isStr(r.setSha256)) return null;
+  return {
+    slug: r.slug,
+    version: isStr(r.version) ? r.version : "",
+    setSha256: r.setSha256,
+    source: isStr(r.source) ? r.source : "",
+    defaults: readDefaults(r.defaults),
+    cells: Array.isArray(r.cells) ? r.cells.filter(isStr) : [],
+  };
+}
+
+function readChoices(value: unknown): RendererPackChoices {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const types: Record<string, string> = {};
+  if (raw.types && typeof raw.types === "object") {
+    for (const [type, slug] of Object.entries(
+      raw.types as Record<string, unknown>
+    )) {
+      if (isStr(slug)) types[type] = slug;
+    }
+  }
+  return {
+    default: isStr(raw.default) ? raw.default : null,
+    types: types as RendererPackChoices["types"],
   };
 }
 
@@ -176,46 +254,63 @@ export const EDITABLE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
   "text",
 ]);
 
-/** The bundle's default cell NAME for a subject, before it is checked installed. */
-function defaultNameFor(
-  status: RenderersStatus,
-  subject: RendererSubject
-): string | undefined {
-  switch (subject.kind) {
-    case "view":
-      return status.defaults.views?.[subject.viewType];
-    case "document":
-      return EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
-        ? status.defaults.document
-        : undefined;
-    case "entity":
-      return status.defaults[subject.slot];
-    case "engine":
-      return status.defaults[subject.objectKind];
-    case "home":
-      // Decision 544dfb81: a Home is never drawn by default.
-      return undefined;
-    case "host-slot":
-      return status.defaults[subject.slot];
-  }
-}
-
 /**
- * The host's fallback for a subject: the installed bundle's default cell for
- * its slot, its view type or (a text document) `document`, only when that
- * cell is installed. Pod admin has no built-in, so it is never "builtin".
+ * The host's fallback for a subject, through the pod's packs (decision
+ * d69849d3): `resolvePackFallback` walks the pack chosen for the subject's
+ * content type (`subjectContentType`), then the default pack, then the only
+ * pack; the answer is that pack's default cell for the slot, the view type,
+ * (a text document) `document`, an engine page or the command bar, only when
+ * that cell is installed. A Home is never drawn by default (decision
+ * 544dfb81), and a document the pack's editor does not edit (an html page, a
+ * pdf) keeps its own reader. Pod admin has no built-in, so it is never
+ * "builtin".
  */
 export function bundleFallback(
   status: RenderersStatus,
   subject: RendererSubject
 ): RendererCellRef | null {
-  if (!status.bundle) return null;
-  const name = defaultNameFor(status, subject);
-  if (!name) return null;
-  const key = bundleCellKey(status.bundle.slug, name);
-  return status.installed.some((c) => c.key === key)
-    ? { kind: "cell", cellKey: key, props: {} }
-    : null;
+  if (
+    subject.kind === "document" &&
+    !EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
+  ) {
+    return null;
+  }
+  return (
+    resolvePackFallback({
+      contentType: subjectContentType(subject),
+      packs: status.packs,
+      choices: status.choices,
+      installed: (key) => status.installed.find((c) => c.key === key),
+    })?.ref ?? null
+  );
+}
+
+/**
+ * The pack that owns a cell (`cell:<slug>:<key>` of an installed pack), or
+ * undefined for any other cell (a standalone cell, a generated page): its
+ * frame then runs on the default pack's modules. What a frame passes as
+ * `bundleSlug` to read its own pack's host modules.
+ */
+export function packOfCell(
+  status: Pick<RenderersStatus, "packs"> | null | undefined,
+  cellKey: string
+): string | undefined {
+  const pack = status?.packs.find((p) => cellKey.startsWith(`cell:${p.slug}:`));
+  return pack?.slug;
+}
+
+/**
+ * The pack a frame names when it reads its host modules: the pack that owns
+ * its cell when that is NOT the default pack; else undefined, so the frame
+ * reads the default set exactly as every other reader does (one cache entry,
+ * the same as a pod with one pack).
+ */
+export function framePackOf(
+  status: Pick<RenderersStatus, "packs" | "bundle"> | null | undefined,
+  cellKey: string
+): string | undefined {
+  const pack = packOfCell(status, cellKey);
+  return pack && pack !== status?.bundle?.slug ? pack : undefined;
 }
 
 /**
@@ -255,9 +350,14 @@ export function couldDrawHere(
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
   // The command bar: a frame cell made for it (a binding names one), or the
-  // bundle's own.
+  // bundle's own default, found by name like the document cell: the pod
+  // stores a cell's contentKind in the five CONTENT_KINDS, so the bundle's
+  // bar is installed as "widget" and never reads "command-bar" here.
   if (subject.kind === "host-slot")
-    return frames.some((c) => c.contentKind === subject.slot);
+    return (
+      frames.some((c) => c.contentKind === subject.slot) ||
+      bundleFallback(status, subject) !== null
+    );
   // An engine object's page or a scope's Home: a binding may name any cell
   // (its pages are wired by lane H of wave eb60e1fd).
   if (subject.kind !== "view") return true;
@@ -336,6 +436,7 @@ export function objectRendererState(input: {
       resolution,
       subject: input.subject,
       podBundleSlug: status.bundle?.slug ?? null,
+      podPackSlugs: status.packs.map((p) => p.slug),
       overlay: input.localOverlay ?? null,
     }).resolution;
   if (

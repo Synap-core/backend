@@ -18,23 +18,18 @@
  * A failed read throws — "never seen" and "could not tell" are different facts.
  */
 
-import {
-  apiKeys,
-  db,
-  and,
-  eq,
-  inArray,
-  isNull,
-  PULL_LIVE_WINDOW_MS,
-} from "@synap/database";
+import { apiKeys, db, and, eq, inArray, isNull } from "@synap/database";
 import type { AgentReach } from "@synap-core/types/agents";
 
 /**
- * A pulling agent counts as LIVE when it called the pod within
- * `PULL_LIVE_WINDOW_MS` (15 minutes; defined in @synap/database next to the
- * reapers' read of the same rule, `stageRunAgentLiveWhere`).
+ * A worker SERVES a pull agent while a process running it stamped one of its
+ * keys within this window (`servedAt`, `api_keys.worker_served_at`): the
+ * hand-off roster's `live` and `nobodyRuns`. `synap worker` polls every 30 s
+ * and the stamp is written at most once a minute; its back-off on failed
+ * reads caps at 10 minutes. Whether a run works a given SESSION now is
+ * another fact, the runner ledger's (`runnerLiveSql`, @synap/database).
  */
-export { PULL_LIVE_WINDOW_MS };
+export const PULL_LIVE_WINDOW_MS = 15 * 60_000;
 
 /**
  * THE "nobody runs this agent" rule (plan v2 S2), read by the hand-off roster

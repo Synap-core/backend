@@ -70,7 +70,11 @@ vi.mock("../assert-output-ref-visible.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { focusSessions, lifecycleTransitionOutbox } from "@synap/database";
+import {
+  eventOutbox,
+  focusSessions,
+  lifecycleTransitionOutbox,
+} from "@synap/database";
 import { answerExpectedOutput } from "../answer-slot.js";
 import { blockExpectedOutput } from "../block-output.js";
 import {
@@ -127,6 +131,8 @@ describe("the ask is kept when answered (W1)", () => {
     await h.client!.exec(
       ddlFor(lifecycleTransitionOutbox as unknown as PgTable)
     );
+    // The answer owes its event (durable events E2).
+    await h.client!.exec(ddlFor(eventOutbox as unknown as PgTable));
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {

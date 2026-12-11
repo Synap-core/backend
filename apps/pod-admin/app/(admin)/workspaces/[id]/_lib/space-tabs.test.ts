@@ -194,7 +194,7 @@ describe("the space page says every word through its catalog", () => {
 
   it("the header mark is the shared one, read from settings.identity", () => {
     const page = source("../page.tsx");
-    expect(page).toContain("<IdentityMark");
+    expect(page).toContain("<EditableIdentityMark");
     expect(page).toContain("settingsIdentity(ws.settings)");
     expect(page).not.toContain("colorForWorkspace");
     expect(page).not.toContain("workspaceInitial");

@@ -30,7 +30,10 @@ import {
   credentialProcedure,
 } from "../trpc.js";
 import { auditLog } from "../utils/audit-log.js";
-import { assertSignedInPerson } from "../utils/signed-in-person.js";
+import {
+  assertSignedInPerson,
+  isSignedInPerson,
+} from "../utils/signed-in-person.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { COMPUTER_BELONGS_TO } from "@synap-core/types/computers";
@@ -40,6 +43,8 @@ import {
   WORK_PROTOCOLS,
 } from "@synap-core/types/agents";
 import { addAgentToComputer } from "../services/agent-add.js";
+import { loadInstalledAgentTemplates } from "../services/agent-templates/installed.js";
+import type { AgentAddRefusal } from "@synap-core/types/host-jobs";
 import {
   revokeMachine,
   setMachineBelongsTo,
@@ -318,6 +323,18 @@ export const machinesRouter = router({
     }),
 
   /**
+   * The agent templates installed on this pod, by name: what "Add agent"
+   * offers (`addAgent` takes one's slug). Pod-wide catalog rows, the lean
+   * fields a picker names them by; the computer checks its program is there
+   * when it runs the add.
+   */
+  agentTemplates: protectedProcedure.query(async () =>
+    (await loadInstalledAgentTemplates())
+      .map((t) => ({ slug: t.slug, name: t.name, harness: t.harness }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  ),
+
+  /**
    * Add an agent from a template to this computer (founder decision 6d3306dd:
    * no terminal). The person's click IS the approval: the agent is made on the
    * computer and ONE `agent_add` host job is queued; the computer collects the
@@ -337,7 +354,12 @@ export const machinesRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      assertSignedInPerson(ctx, ADD_AGENT_SIGNED_IN);
+      if (!isSignedInPerson(ctx))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: ADD_AGENT_SIGNED_IN,
+          cause: { reasonCode: "not_signed_in" satisfies AgentAddRefusal },
+        });
       return addAgentToComputer({
         personId: ctx.userId,
         machineId: input.machineId,

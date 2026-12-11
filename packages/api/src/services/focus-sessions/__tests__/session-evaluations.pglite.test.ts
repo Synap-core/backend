@@ -148,6 +148,7 @@ import {
   db as testDb,
   setSessionStatus,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   playbooks,
   playbookRuns,
@@ -284,6 +285,7 @@ describe("session evaluations", () => {
     // and its workspace floor (decision C).
     for (const t of [
       focusSessions,
+      eventOutbox,
       lifecycleTransitionOutbox,
       playbooks,
       playbookRuns,

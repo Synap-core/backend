@@ -286,6 +286,28 @@ describe("machines.addAgent — the click", () => {
     expect(await agentKeys(out.agentUserId)).toEqual([]);
   });
 
+  // Lane U2: pod admin draws the added agent "Waiting for <computer>…"
+  // until its job ends; it reads that off the computers read.
+  it("the computers read says where each agent's add stands, with its template", async () => {
+    const computerId = await connect();
+    const out = await add(computerId);
+    const mine = (await caller(HUMAN).list()).find((c) => c.id === computerId);
+    expect(mine?.agents.find((a) => a.id === out.agentUserId)).toMatchObject({
+      lastAdd: { status: "queued", templateSlug: "claude-code" },
+    });
+  });
+
+  it("offers the installed agent templates by name", async () => {
+    expect(await caller(HUMAN).agentTemplates()).toEqual([
+      { slug: "claude-code", name: "Claude Code", harness: "claude-code" },
+      {
+        slug: "claude-code-team",
+        name: "Claude Code (team)",
+        harness: "claude-code",
+      },
+    ]);
+  });
+
   it("a second click while it waits returns the same job, with its template", async () => {
     const computerId = await connect();
     const first = await add(computerId);
@@ -308,6 +330,8 @@ describe("machines.addAgent — the click", () => {
     ).rejects.toMatchObject({
       code: "CONFLICT",
       message: expect.stringMatching(/claude-code template/),
+      // Typed, so pod admin words it (`data.reasonCode`, init-trpc.ts).
+      cause: expect.objectContaining({ reasonCode: "other_template" }),
     });
   });
 
@@ -326,6 +350,7 @@ describe("machines.addAgent — the click", () => {
     await expect(add(computerId)).rejects.toMatchObject({
       code: "CONFLICT",
       message: expect.stringMatching(/already on this computer/),
+      cause: expect.objectContaining({ reasonCode: "already_here" }),
     });
   });
 
@@ -339,6 +364,7 @@ describe("machines.addAgent — the click", () => {
     await expect(add(computerId, LOOSE)).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
       message: expect.stringMatching(/Move it onto/),
+      cause: expect.objectContaining({ reasonCode: "on_no_computer" }),
     });
     expect(
       await q(`select id from users where host_user_id = $1`, [computerId])
@@ -355,6 +381,7 @@ describe("machines.addAgent — the click", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringMatching(/agent\/connect/),
+      cause: expect.objectContaining({ reasonCode: "not_signed_in" }),
     });
     expect(
       await q(`select id from host_jobs where machine_user_id = $1`, [
@@ -373,11 +400,13 @@ describe("machines.addAgent — the click", () => {
     });
     await expect(add(computerId, HUMAN, "nope")).rejects.toMatchObject({
       code: "NOT_FOUND",
+      cause: expect.objectContaining({ reasonCode: "no_template" }),
     });
     const idle = await connect(HUMAN, { hosts: false });
     await expect(add(idle)).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
       message: expect.stringMatching(/Installs from the pod/),
+      cause: expect.objectContaining({ reasonCode: "installs_off" }),
     });
   });
 });

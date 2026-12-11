@@ -1,11 +1,18 @@
 /**
  * `renderers.status` and `renderers.hostModules` through the real router and
- * podProcedure, on real rows (PGlite, the real 0436 migration):
+ * podProcedure, on real rows (PGlite, the real 0436 + 0449 + 0503
+ * migrations):
  *   - NOT_FOUND (`reasonCode: NO_RENDERER_BUNDLE`) with no bundle; an empty status;
  *   - status: the bundle, its defaults, the frame/iframe cells of the lens
  *     (pod-wide, plus the caller's space), never their source;
  *   - hostModules: the set, then `notModified` for the set the caller holds;
- *     a malformed `knownSetSha256` is refused.
+ *     a malformed `knownSetSha256` is refused;
+ *   - SEVERAL PACKS (decision d69849d3): status keeps `bundle` / `defaults` /
+ *     `installed` for a reader that predates packs and adds `packs` and
+ *     `choices`; the host modules of a pack named by `bundleSlug`;
+ *     `setChoices` (a person, pod admin: a patch over the current choices,
+ *     a choice that cannot apply is refused with why, an agent is refused);
+ *     `removePack` (a person, pod admin).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -18,6 +25,9 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  admin: true,
+  /** What the pack doors wrote to the pod's log. */
+  audits: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -38,16 +48,28 @@ vi.mock("../middleware/audit-log.js", async () => {
   const { t } = await import("../init-trpc.js");
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
+vi.mock("../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async (opts: Record<string, unknown>) => {
+    h.audits.push(opts);
+    return null;
+  },
+}));
+vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => h.admin,
+}));
 
 import { widgetDefinitions } from "@synap/database/schema";
 import { renderersRouter } from "./renderers.js";
 import type { Context } from "../types/context.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const M0436 = readFileSync(
-  resolve(HERE, "../../../database/migrations/0436_renderer_bundles.sql"),
-  "utf8"
-);
+const migration = (file: string) =>
+  readFileSync(resolve(HERE, `../../../database/migrations/${file}`), "utf8");
+const M0436 = migration("0436_renderer_bundles.sql");
+const M0449 = migration("0449_renderer_bundle_updates.sql");
+const M0503 = migration("0503_renderer_packs.sql");
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
 function ddlFor(table: PgTable): string {
@@ -67,17 +89,27 @@ const caller = () =>
     authenticated: true,
     userId: "user-1",
   } as unknown as Context);
+const agentCaller = () =>
+  renderersRouter.createCaller({
+    authenticated: true,
+    userId: "user-1",
+    agentUserId: "agent-1",
+  } as unknown as Context);
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 beforeAll(async () => {
   await h.client!.exec(M0436);
+  await h.client!.exec(M0449);
+  await h.client!.exec(M0503);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
 }, 60_000);
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from renderer_host_modules; delete from renderer_bundles; delete from widget_definitions;`
+    `delete from renderer_pack_choices; delete from renderer_host_modules; delete from renderer_bundles; delete from widget_definitions;`
   );
+  h.admin = true;
+  h.audits = [];
 });
 
 async function seedBundle() {
@@ -112,6 +144,8 @@ describe("renderers router", () => {
       bundle: null,
       defaults: {},
       installed: [],
+      packs: [],
+      choices: { default: null, types: {} },
     });
     const err = await caller()
       .hostModules()
@@ -182,6 +216,18 @@ describe("renderers router", () => {
           viewTypes: [],
         },
       ],
+      packs: [
+        {
+          slug: "synap-renderers",
+          version: "1.0.0",
+          setSha256: SET,
+          reactVersion: "19.2.3",
+          source: "synap",
+          defaults: { "entity-card": "entity-card" },
+          cells: ["cell:synap-renderers:entity-card"],
+        },
+      ],
+      choices: { default: null, types: {} },
     });
     expect(JSON.stringify(status)).not.toContain("SECRET-SOURCE");
   });
@@ -201,5 +247,173 @@ describe("renderers router", () => {
     await expect(
       caller().hostModules({ knownSetSha256: "not-a-sha" })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+const ACME_SET = "d".repeat(64);
+/** A second pack: a `grid` cell for tables, a kit of its own. */
+async function seedAcme() {
+  await h.client!.exec(`BEGIN;
+    INSERT INTO renderer_host_modules (bundle_slug, module, source, sha256, byte_length) VALUES
+      ('acme-pack', 'react', 'export default {acme:1}', '${"4".repeat(64)}', 23);
+    INSERT INTO renderer_bundles (slug, version, set_sha256, react_version, kit_exports, defaults, source, installed_by)
+      VALUES ('acme-pack', '2.0.0', '${ACME_SET}', '19.2.3', '["Grid"]', '{"views":{"table":"grid"}}', 'synap', 'user-1');
+    INSERT INTO renderer_pack_choices (scope, user_id, content_type, bundle_slug)
+      VALUES ('pod', NULL, '*', 'synap-renderers');
+    COMMIT;`);
+  await q(
+    `insert into widget_definitions (type_key, name, renderer_type, renderer_source, content_kind, view_renderer_view_types, workspace_id, is_active)
+     values ('cell:acme-pack:grid', 'Grid', 'frame', 'SECRET-SOURCE', 'collection', '["table"]', null, true)`
+  );
+}
+
+describe("renderers router: several packs (decision d69849d3)", () => {
+  it("status keeps the default pack as `bundle` and lists every pack with its cells", async () => {
+    await seedBundle();
+    await seedAcme();
+    const status = await caller().status();
+    expect(status.bundle?.slug).toBe("synap-renderers");
+    expect(status.defaults).toEqual({ "entity-card": "entity-card" });
+    expect(status.choices).toEqual({ default: "synap-renderers", types: {} });
+    expect(status.packs.map((p) => [p.slug, p.cells])).toEqual([
+      ["synap-renderers", ["cell:synap-renderers:entity-card"]],
+      ["acme-pack", ["cell:acme-pack:grid"]],
+    ]);
+    expect(status.installed.map((c) => c.key)).toContain("cell:acme-pack:grid");
+  });
+
+  it("hostModules and the manifest read the pack named, else the default pack", async () => {
+    await seedBundle();
+    await seedAcme();
+    expect((await caller().hostModules()).setSha256).toBe(SET);
+    expect(await caller().hostModules({ bundleSlug: "acme-pack" })).toEqual({
+      notModified: false,
+      setSha256: ACME_SET,
+      modules: { react: "export default {acme:1}" },
+      kitExports: ["Grid"],
+    });
+    expect(
+      (await caller().hostModuleManifest({ bundleSlug: "acme-pack" })).modules
+    ).toEqual([{ module: "react", sha256: "4".repeat(64) }]);
+    await expect(
+      caller().hostModules({ bundleSlug: "Not A Slug" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("setChoices: a pod admin's change applies over the current choices", async () => {
+    await seedBundle();
+    await seedAcme();
+    expect(
+      await caller().setChoices({ types: { "views.table": "acme-pack" } })
+    ).toEqual({
+      default: "synap-renderers",
+      types: { "views.table": "acme-pack" },
+    });
+    expect(await caller().choices()).toEqual({
+      default: "synap-renderers",
+      types: { "views.table": "acme-pack" },
+    });
+    // `null` sends the type back to the default pack.
+    await caller().setChoices({ types: { "views.table": null } });
+    expect(await caller().choices()).toEqual({
+      default: "synap-renderers",
+      types: {},
+    });
+  });
+
+  it("setChoices: an agent is refused (a person's act), nothing written", async () => {
+    await seedBundle();
+    await seedAcme();
+    await expect(
+      agentCaller().setChoices({ types: { "views.table": "acme-pack" } })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await caller().choices()).toEqual({
+      default: "synap-renderers",
+      types: {},
+    });
+  });
+
+  it("setChoices: a pack that does not draw the type, or no default with two packs, is refused with why", async () => {
+    await seedBundle();
+    await seedAcme();
+    const err = await caller()
+      .setChoices({ types: { "views.kanban": "acme-pack" } })
+      .catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("BAD_REQUEST");
+    expect((err as Error).message).toContain("does not draw views.kanban");
+    await expect(caller().setChoices({ default: null })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await caller().choices()).toEqual({
+      default: "synap-renderers",
+      types: {},
+    });
+  });
+
+  it("setChoices and removePack are pod admins' doors", async () => {
+    await seedBundle();
+    h.admin = false;
+    await expect(
+      caller().setChoices({ default: "synap-renderers" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller().removePack({ slug: "synap-renderers" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("removePack: a person removes a pack; an agent is refused", async () => {
+    await seedBundle();
+    await seedAcme();
+    await expect(
+      agentCaller().removePack({ slug: "acme-pack" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await caller().removePack({ slug: "acme-pack" })).toEqual({
+      slug: "acme-pack",
+      version: "2.0.0",
+      retiredCells: 1,
+      defaultPack: null,
+    });
+    const status = await caller().status();
+    expect(status.packs.map((p) => p.slug)).toEqual(["synap-renderers"]);
+    expect(status.installed.map((c) => c.key)).not.toContain(
+      "cell:acme-pack:grid"
+    );
+  });
+});
+
+describe("renderers router: every pack change leaves a trace", () => {
+  it("setChoices and removePack each write their catalogued event", async () => {
+    await seedBundle();
+    await seedAcme();
+    await caller().setChoices({ types: { "views.table": "acme-pack" } });
+    await caller().removePack({ slug: "acme-pack" });
+    expect(
+      h.audits.map((a) => `${a.subjectType}.${a.action}.${a.phase}`)
+    ).toEqual([
+      "renderer_pack.update.completed",
+      "renderer_pack.delete.completed",
+    ]);
+    expect(h.audits[0]).toMatchObject({
+      userId: "user-1",
+      data: {
+        choices: {
+          default: "synap-renderers",
+          types: { "views.table": "acme-pack" },
+        },
+      },
+    });
+    expect(h.audits[1]).toMatchObject({ subjectId: "acme-pack" });
+  });
+
+  it("a refused change writes nothing", async () => {
+    await seedBundle();
+    await seedAcme();
+    await expect(
+      caller().setChoices({ types: { "views.kanban": "acme-pack" } })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      agentCaller().removePack({ slug: "acme-pack" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.audits).toEqual([]);
   });
 });

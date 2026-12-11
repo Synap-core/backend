@@ -871,3 +871,50 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     }
   });
 });
+
+/**
+ * The count door under a project LENS (frame contract 29, review finding
+ * 52ea0773): read ONCE over the viewer's floor narrowed to the project. Before
+ * this, the op was neither a space op nor a merged op, so the door counted in
+ * the host's space with the project dropped (or, with no space, the whole
+ * floor). Rows rule out: the project dropped (WA holds a second deal NOT
+ * filed in P), the whole floor counted (D_C in WC is not filed in P), another
+ * person's filed thing counted (D_B), and a per-space sum.
+ */
+describe("entities.count on a project: what is filed in it, counted once", () => {
+  const D_A2 = randomUUID(); // A's, in WA, NOT filed in P
+  beforeAll(async () => {
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
+      [D_A2, A, WA, DEAL]
+    );
+  });
+
+  async function count(body: Record<string, unknown>): Promise<unknown> {
+    const res = await read({
+      surface,
+      op: "entities.count",
+      params: { profileSlug: "deal" },
+      ...body,
+    });
+    const answer = await res.json();
+    expect(res.status, JSON.stringify(answer)).toBe(200);
+    return answer;
+  }
+
+  it("counts only the project's things the viewer reads, in the host's space or none", async () => {
+    // D_A is filed in P and readable; D_A2 (same space) is not filed; D_C is
+    // not filed; D_B is filed but B's.
+    expect(await count({ workspaceId: WA, projectId: P })).toEqual({
+      total: 1,
+    });
+    expect(await count({ workspaceId: null, projectId: P })).toEqual({
+      total: 1,
+    });
+  });
+
+  it("without the project lens, the host's space is counted as before", async () => {
+    expect(await count({ workspaceId: WA })).toEqual({ total: 2 });
+  });
+});

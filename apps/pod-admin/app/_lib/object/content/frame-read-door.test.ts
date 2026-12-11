@@ -18,6 +18,7 @@
  * The module frame's twin rows live in `module-frame.test.tsx`.
  */
 import { describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import { CELL_FRAME_NO_READS } from "@synap-core/types/cell-bridge";
 
 vi.mock("../../../../lib/trpc", () => ({
@@ -301,5 +302,189 @@ describe("isProjectFilterRefusal", () => {
     ]) {
       expect(isProjectFilterRefusal(other)).toBe(false);
     }
+  });
+});
+
+/**
+ * A map's read is kept between visits (founder, 11 Dec 2026: "when I go back
+ * to the page ... it's still loading a lot"). The door is handed the
+ * console's query cache: a map op asked again within its window costs no
+ * request; any other op goes to the pod every time. Rules out "a revisit
+ * downloads the whole graph again" and "every read is now cached".
+ */
+describe("a map read is kept in the console's cache between visits", () => {
+  const ENGINE = {
+    kind: "cell",
+    typeKey: "cell:synap-renderers:engine-map",
+  } as const;
+  const GRAPH = {
+    kind: "cell",
+    typeKey: "cell:synap-renderers:entity-graph",
+  } as const;
+  const POD = { workspaceId: null };
+  const pod = (answer: (input: Record<string, unknown>) => unknown) => {
+    const asked: Record<string, unknown>[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: Record<string, unknown>) => {
+            asked.push(input);
+            return answer(input);
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    return { client, asked };
+  };
+  const cacheOf = () =>
+    new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  it("a second visit to the Engine map draws the kept answer, with no request", async () => {
+    const { client, asked } = pod(() => ({ nodes: [1] }));
+    const cache = cacheOf();
+    const first = await readThroughFrameDoor(
+      client,
+      ENGINE,
+      "engine.map",
+      {},
+      POD,
+      cache
+    );
+    const again = await readThroughFrameDoor(
+      client,
+      ENGINE,
+      "engine.map",
+      {},
+      POD,
+      cache
+    );
+    expect(again).toEqual(first);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("the page's panel and its frame share one key: the panel's read is the frame's", async () => {
+    const { client, asked } = pod(() => ({ kinds: ["note"] }));
+    const cache = cacheOf();
+    const input = {
+      surface: { kind: "cell", typeKey: "cell:synap-renderers:data-map" },
+      op: "data.kinds",
+      params: {},
+      workspaceId: null,
+    };
+    // What `trpc.surfaces.frameRead.useQuery(input)` caches under.
+    cache.setQueryData([["surfaces", "frameRead"], { input, type: "query" }], {
+      kinds: ["from-the-panel"],
+    });
+    const read = await readThroughFrameDoor(
+      client,
+      { kind: "cell", typeKey: "cell:synap-renderers:data-map" },
+      "data.kinds",
+      {},
+      POD,
+      cache
+    );
+    expect(read).toEqual({ kinds: ["from-the-panel"] });
+    expect(asked).toHaveLength(0);
+  });
+
+  it("CONTROL: any other read goes to the pod every time", async () => {
+    const { client, asked } = pod(() => ({ items: [] }));
+    const cache = cacheOf();
+    await readThroughFrameDoor(client, ENGINE, "entities.list", {}, POD, cache);
+    await readThroughFrameDoor(client, ENGINE, "entities.list", {}, POD, cache);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a stale whole graph is asked with the version held; 'unchanged' hands the frame the kept data", async () => {
+    // Only the clock is faked: the query cache's own timers run as usual.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const graph = { kinds: ["note"], nodes: { id: ["a"] }, version: "v1" };
+      const { client, asked } = pod((input) =>
+        (input.params as { version?: string }).version === "v1"
+          ? { unchanged: true, version: "v1" }
+          : graph
+      );
+      const cache = cacheOf();
+      expect(
+        await readThroughFrameDoor(
+          client,
+          GRAPH,
+          "graph.skeleton",
+          {},
+          POD,
+          cache
+        )
+      ).toEqual(graph);
+      vi.setSystemTime(Date.now() + 6 * 60_000);
+      const again = await readThroughFrameDoor(
+        client,
+        GRAPH,
+        "graph.skeleton",
+        {},
+        POD,
+        cache
+      );
+      expect(asked).toHaveLength(2);
+      expect(asked[0]!.params).toEqual({});
+      expect(asked[1]!.params).toEqual({ version: "v1" });
+      // The frame asked without a version: it gets the data, never "unchanged".
+      expect(again).toEqual(graph);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a frame that asks with its own version gets the pod's own answer", async () => {
+    const { client, asked } = pod(() => ({ unchanged: true, version: "v9" }));
+    const cache = cacheOf();
+    const read = await readThroughFrameDoor(
+      client,
+      GRAPH,
+      "graph.skeleton",
+      { version: "v9" },
+      POD,
+      cache
+    );
+    expect(read).toEqual({ unchanged: true, version: "v9" });
+    await readThroughFrameDoor(
+      client,
+      GRAPH,
+      "graph.skeleton",
+      { version: "v9" },
+      POD,
+      cache
+    );
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a failed read is never kept: the next visit asks again", async () => {
+    let fail = true;
+    const { client, asked } = pod(() => {
+      if (fail) throw new Error("pod down");
+      return { nodes: [] };
+    });
+    const cache = cacheOf();
+    await expect(
+      readThroughFrameDoor(client, ENGINE, "engine.map", {}, POD, cache)
+    ).rejects.toThrow("pod down");
+    fail = false;
+    await expect(
+      readThroughFrameDoor(client, ENGINE, "engine.map", {}, POD, cache)
+    ).resolves.toEqual({ nodes: [] });
+    expect(asked).toHaveLength(2);
+  });
+
+  it("after a write, the next visit reads anew", async () => {
+    const { client, asked } = pod(() => ({ nodes: [] }));
+    const cache = cacheOf();
+    await readThroughFrameDoor(client, ENGINE, "engine.map", {}, POD, cache);
+    // What `markFrameReadsStale` does after a write (console or frame).
+    await cache.invalidateQueries({
+      queryKey: [["surfaces", "frameRead"]],
+      refetchType: "none",
+    });
+    await readThroughFrameDoor(client, ENGINE, "engine.map", {}, POD, cache);
+    expect(asked).toHaveLength(2);
   });
 });

@@ -88,6 +88,13 @@ export interface ImportItem {
    * (import-identities rule 4).
    */
   sourceFile?: string;
+  /**
+   * The space the caller named for this item (an import item's own
+   * `workspaceId`, e.g. the CLI's `--home-map`). Already checked against the
+   * key's reach (`refuseItemWorkspacesOutsideReach`); wins over the AI's pick
+   * and over a path match (`resolveItemHome`, `import/item-home.ts`).
+   */
+  homeWorkspaceId?: string;
 }
 
 // ── Proposal (source-agnostic) ────────────────────────────────────────────────

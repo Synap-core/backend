@@ -30,6 +30,14 @@ import type { en } from "./copy";
 /** Synap's own renderer bundle (published from app-bases `renderer-bundles/`). */
 export const SYNAP_RENDERERS_SLUG = "synap-renderers";
 
+/** Synap's own pack among the pod's packs, or null when it is not installed. */
+export function synapPackOf(
+  status: Pick<RenderersStatus, "packs">
+): { slug: string; version: string } | null {
+  const pack = status.packs.find((p) => p.slug === SYNAP_RENDERERS_SLUG);
+  return pack ? { slug: pack.slug, version: pack.version } : null;
+}
+
 /** Why an install of Synap's renderers did not go through. */
 export type RenderersRefusal =
   | "plan_required"
@@ -37,7 +45,6 @@ export type RenderersRefusal =
   | "no_control_plane"
   | "insecure_control_plane"
   | "pod_not_live"
-  | "other_renderers"
   | "needs_newer_pod"
   | "failed";
 
@@ -54,7 +61,6 @@ const REFUSAL_BY_REASON: Readonly<Record<string, RenderersRefusal>> = {
   renderer_bundle_pod_not_live: "pod_not_live",
   // No words of its own: a failed Update shows the pod's sentence (`why`).
   renderer_bundle_version_gone: "failed",
-  RENDERER_HOST_SET_TAKEN: "other_renderers",
   RENDERER_BUNDLE_REQUIRES_UNMET: "needs_newer_pod",
 };
 
@@ -313,7 +319,10 @@ export function renderersCardView(
   input: RenderersCardInput
 ): RenderersCardView {
   const { status, updates, receipt, last, now } = input;
-  const bundle = status.bundle;
+  // Synap's own pack, wherever it sits among the pod's packs (decision
+  // d69849d3): another pack being the default never makes this card
+  // describe that pack.
+  const bundle = synapPackOf(status) ?? status.bundle;
   const proposalId = last?.kind === "proposed" ? last.proposalId : null;
   const state = updates.read === "ok" ? updates.state : null;
   const ours = state?.slug === SYNAP_RENDERERS_SLUG ? state : null;
@@ -528,7 +537,7 @@ export function renderersAttention(input: {
   if (input.status.read !== "ok" || input.updates.read !== "ok") return items;
   const state = input.updates.state;
   if (state?.slug !== SYNAP_RENDERERS_SLUG) return items;
-  const bundle = input.status.status.bundle;
+  const bundle = synapPackOf(input.status.status) ?? input.status.status.bundle;
   if (bundle && bundle.slug !== SYNAP_RENDERERS_SLUG) return items;
   if (state.refusal) {
     items.push({

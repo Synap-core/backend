@@ -2,7 +2,7 @@
  * Frame read log — one row per read a framed surface asked the pod's frame
  * read door for (`surfaces.frameRead`, Hub `POST /frame/read`), answered or
  * refused. Migration 0456; its project lens and spaces read, 0473; its
- * frame load and depth, 0503.
+ * frame load and depth, 0513.
  *
  * What it records: which surface asked (`surface_kind` cell | document |
  * draft | board | proposal | cell-version, and its key: the cell's type key,
@@ -56,13 +56,13 @@ export const frameReadLog = pgTable(
      * The frame LOAD the read belongs to: an id the host minted when it
      * mounted the frame (`@synap-core/types/cell-bridge` `read-load.ts`),
      * as the host sent it, null when it sent none or one the door does not
-     * keep. Measures reads per load; never used for access. Migration 0503.
+     * keep. Measures reads per load; never used for access. Migration 0513.
      */
     loadId: text("load_id"),
     /**
      * The read's depth in its load: 1 + the deepest read of the same load
      * that had answered when it was asked (reads asked together are 1).
-     * Null with no load or an invalid depth. Migration 0503.
+     * Null with no load or an invalid depth. Migration 0513.
      */
     depth: smallint("depth"),
     /**

@@ -15,8 +15,10 @@ import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   HOLD_RESUME_QUEUE,
+  holdResumeOnce,
   type HoldResumeJobData,
 } from "@synap/jobs/workers/hold-resume.js";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 
 const logger = createLogger({ module: "wait-hold-check" });
 
@@ -29,7 +31,7 @@ export async function sendWaitHoldCheck(
     await getBoss().send(
       HOLD_RESUME_QUEUE,
       { waits } satisfies HoldResumeJobData,
-      { singletonKey: `hold-resume:wait:${singletonKey}` }
+      holdResumeOnce(`hold-resume:wait:${singletonKey}`)
     );
   } catch (err) {
     logger.warn(
@@ -37,4 +39,12 @@ export async function sendWaitHoldCheck(
       "wait hold check not sent — the hourly sweep resumes what waited on it"
     );
   }
+  // The Waits on the same answer or decision (Waits plan W2, the dual-run).
+  await wakeWaits(
+    waits.proposalId
+      ? { refs: [`proposal:${waits.proposalId.toLowerCase()}`] }
+      : { answerSessionId: waits.sessionId },
+    { eventId: null },
+    `wait:${singletonKey}`
+  );
 }

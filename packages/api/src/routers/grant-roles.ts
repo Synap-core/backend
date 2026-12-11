@@ -1,5 +1,6 @@
 /**
- * grantRoles — a person's reusable, named permission lists.
+ * grantRoles — the pod's reusable, named permission lists (pod-wide since
+ * 0505, founder decision 11 Dec 2026).
  *
  * A role is `{ id, name, description, grant }` — the `GrantRole` shape the
  * grant selector already shows for the built-in presets
@@ -7,17 +8,26 @@
  * Minting from a role copies its grant and stamps `grants.role_id` (lineage);
  * editing a role never changes a key that already exists.
  *
- * Writes are the PERSON's: an agent key may read its human's roles (to suggest
- * one) but never author or edit one — a role a person later picks by name
- * must say what the person last saw it say.
+ *  - `list`: every pod role (and any pre-0505 `person` role of the caller),
+ *    for everyone on the pod, people and their agents alike.
+ *  - `create` / `update` / `archive`: a POD ADMIN, signed in as themself. An
+ *    agent key never authors or edits one — a role a person later picks by
+ *    name must say what a person last saw it say.
+ *  - `holders`: who holds each role (`services/grant-role-holders.ts`).
  */
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { db, GrantRoleRepository } from "@synap/database";
-import type { GrantRoleRecord } from "@synap/database/schema";
+import {
+  db,
+  GrantRoleRepository,
+  inArray,
+  isUniqueViolation,
+} from "@synap/database";
+import { users, type GrantRoleRecord } from "@synap/database/schema";
 import { isKeyUseId } from "@synap-core/types/grants";
-import { router, protectedProcedure } from "../trpc.js";
+import { router, protectedProcedure, assertPodAdmin } from "../trpc.js";
+import { listGrantRoleHolders } from "../services/grant-role-holders.js";
 import {
   GrantInputSchema,
   ExpiresInDaysSchema,
@@ -39,8 +49,10 @@ const RoleInputSchema = z.object({
   uses: KeyUsesSchema.optional(),
 });
 
-/** The wire shape — `GrantRole` from `@synap-core/types/grants`, plus dates. */
-function toRole(row: GrantRoleRecord) {
+type Maker = { id: string; name: string | null };
+
+/** The wire shape — `GrantRole` from `@synap-core/types/grants`, plus scope, maker and dates. */
+function toRole(row: GrantRoleRecord, makers: ReadonlyMap<string, Maker>) {
   // The column is `text[]`; writes go through KeyUsesSchema, so this only
   // narrows the type (`GrantRole.uses` is `KeyUseId[]`).
   const uses = (row.uses ?? []).filter(isKeyUseId);
@@ -61,34 +73,79 @@ function toRole(row: GrantRoleRecord) {
           : {}),
     },
     ...(uses.length > 0 ? { uses } : {}),
+    /** `pod`: everyone sees it, pod admins edit it; `person`: only its owner sees it. */
+    scope: row.scope,
+    /** Who made it (null when unknown). */
+    createdBy: row.createdBy
+      ? (makers.get(row.createdBy) ?? { id: row.createdBy, name: null })
+      : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
-function refuseAgent(ctx: { agentUserId?: string | null }): void {
+/** The names of the people who made these roles, in one read. */
+async function makersOf(
+  rows: readonly GrantRoleRecord[]
+): Promise<Map<string, Maker>> {
+  const ids = [
+    ...new Set(rows.map((r) => r.createdBy).filter((id): id is string => !!id)),
+  ];
+  if (ids.length === 0) return new Map();
+  const found = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(inArray(users.id, ids));
+  return new Map(found.map((u) => [u.id, u]));
+}
+
+async function toRoles(rows: readonly GrantRoleRecord[]) {
+  const makers = await makersOf(rows);
+  return rows.map((r) => toRole(r, makers));
+}
+
+/** Create, edit and archive: a pod admin, signed in as themself (never an agent key). */
+async function assertManager(ctx: {
+  userId: string;
+  agentUserId?: string | null;
+}): Promise<void> {
   if (ctx.agentUserId)
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only a person can create or change an access role.",
     });
+  await assertPodAdmin(ctx.userId);
+}
+
+/** A second active role of the same name: CONFLICT, nothing stored. */
+async function sameNameIsConflict<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    if (isUniqueViolation(err))
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "A role with that name already exists. Choose another name.",
+      });
+    throw err;
+  }
 }
 
 const repo = () => new GrantRoleRepository(db);
 
 export const grantRolesRouter = router({
   list: protectedProcedure.query(async ({ ctx }) =>
-    (await repo().listForUser(ctx.userId)).map(toRole)
+    toRoles(await repo().listVisible(ctx.userId))
   ),
 
   create: protectedProcedure
     .input(RoleInputSchema)
     .mutation(async ({ ctx, input }) => {
-      refuseAgent(ctx);
+      await assertManager(ctx);
       assertGrantInput(input.grant);
       const { expiresInDays, ...grant } = input.grant;
-      return toRole(
-        await repo().create(ctx.userId, {
+      const row = await sameNameIsConflict(() =>
+        repo().create(ctx.userId, {
           name: input.name,
           description: input.description,
           ...grant,
@@ -96,31 +153,55 @@ export const grantRolesRouter = router({
           uses: input.uses ?? null,
         })
       );
+      return (await toRoles([row]))[0]!;
     }),
 
+  /** Replace a role's content. Keys made from it keep what they were given. */
   update: protectedProcedure
     .input(RoleInputSchema.extend({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      refuseAgent(ctx);
+      await assertManager(ctx);
       assertGrantInput(input.grant);
       const { expiresInDays, ...grant } = input.grant;
-      const row = await repo().update(ctx.userId, input.id, {
-        name: input.name,
-        description: input.description,
-        ...grant,
-        expiresInDays,
-        uses: input.uses ?? null,
-      });
+      const row = await sameNameIsConflict(() =>
+        repo().update(ctx.userId, input.id, {
+          name: input.name,
+          description: input.description,
+          ...grant,
+          expiresInDays,
+          uses: input.uses ?? null,
+        })
+      );
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
-      return toRole(row);
+      return (await toRoles([row]))[0]!;
     }),
 
+  /** Delete (archive) a role. Keys made from it keep what they were given. */
   archive: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      refuseAgent(ctx);
+      await assertManager(ctx);
       if (!(await repo().archive(ctx.userId, input.id)))
         throw new TRPCError({ code: "NOT_FOUND" });
       return { archived: true as const };
     }),
+
+  /**
+   * Who holds each role: per role (presets first, then stored roles), the
+   * agents, computers, apps and people's keys whose live grant came from it,
+   * and how that was found (`lineage` for a stored role, `value` for a
+   * preset). A pod admin sees the whole pod; anyone else their own holders.
+   * `canManage` says whether the viewer may create and edit roles.
+   */
+  holders: protectedProcedure
+    .input(
+      z.object({ roleId: z.string().min(1).max(80).optional() }).optional()
+    )
+    .query(async ({ ctx, input }) =>
+      listGrantRoleHolders({
+        viewerId: ctx.userId,
+        viaAgent: !!ctx.agentUserId,
+        roleId: input?.roleId,
+      })
+    ),
 });

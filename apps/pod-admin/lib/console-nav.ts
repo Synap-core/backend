@@ -52,7 +52,7 @@ export type NavIconName =
   | "LockKeyhole"
   | "LayoutDashboard"
   | "Cog"
-  | "Server";
+  | "BookOpen";
 
 /**
  * A URL that used to be this page. Emitted as a temporary (307) redirect: 308s
@@ -194,8 +194,8 @@ export const NAV_PAGES = [
   {
     // Rules: the guidelines (always / never) pushed into every piece of
     // work in their scope; the agent cannot skip one (founder, 19 Nov
-    // 2026, document b387ca45 §9). A skill is pulled when needed, so it
-    // stays under Tools.
+    // 2026, document b387ca45 §9). Listed under Know-how (founder, 10–11
+    // Dec 2026), beside the instruction skills.
     id: "rules",
     href: "/rules",
     label: "Rules",
@@ -306,22 +306,25 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
-    // Approvals (decision b387ca45 D5): who × what × where → runs on its
-    // own / asks first / never, every row with where it came from and a
-    // way to take it back; the agent × work matrix is its By work view.
+    // Exceptions (founder, 10–11 Dec 2026): today's Approvals (decision
+    // b387ca45 D5: who × what × where → runs on its own / asks first /
+    // never, every row with where it came from and a way to take it back;
+    // the agent × work matrix is its By work view), listed under
+    // Permissions. Its word is the shell catalog's, not the
+    // `governance_rule` kind's plural ("Approvals"), until the registry
+    // takes the new word.
     id: "approvals",
     href: "/approvals",
-    label: "Approvals",
+    label: "Exceptions",
     icon: "Grid3x3",
-    kind: "governance_rule",
     legacy: [
       { source: "/governance/agents", destination: "/approvals?view=work" },
-      // `/governance` itself is the Rules and access section's page now.
+      // `/governance` itself leads to Permissions (its section's `legacy`).
     ],
     audience: "admin",
   },
   {
-    // Approvals' two tuning pages (D5: moved from the desktop's Settings
+    // Exceptions' two tuning pages (D5: moved from the desktop's Settings
     // › Approvals), reached from its header, never listed in the nav.
     id: "writeLimits",
     href: "/approvals/limits",
@@ -385,11 +388,12 @@ export const NAV_PAGES = [
   {
     id: "members",
     href: "/members",
-    // French says the client's word, "Équipe" (the shell's copy.ts).
-    label: "Members",
+    // "People", the Team group's first row (founder, 10–11 Dec 2026); the
+    // client's word "Équipe" names the group in French (the shell's copy.ts).
+    label: "People",
     icon: "Users",
-    // `/people` (an old address of this page) is the People and agents
-    // section's page now: it lists Members first.
+    // `/people` (an old address of this page) leads here again: its
+    // section's `legacy`.
     // Read-only for a member: the people of their own spaces (Lane M
     // audit); the admin sections and acts are not drawn for them.
     audience: "member",
@@ -404,9 +408,12 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
+    // AI providers (founder, 10–11 Dec 2026): the models the pod may call
+    // and the service that answers. The route and the id stay
+    // `intelligence` (the pod links its tabs: `SYNAP_AI_CONSOLE_PATH`).
     id: "intelligence",
     href: "/intelligence",
-    label: "Intelligence",
+    label: "AI providers",
     icon: "Sparkles",
     audience: "admin",
   },
@@ -414,7 +421,8 @@ export const NAV_PAGES = [
     // What is ON the pod, in one list: capabilities (their actions on
     // their own page), instructions and code. "Tools" is the user word for
     // capabilities and skills (concepts.md, founder D2). Marketplace is
-    // what can be installed.
+    // what can be installed. Its own section of Your pod (founder, 10–11
+    // Dec 2026).
     id: "tools",
     href: "/tools",
     label: "Tools",
@@ -589,7 +597,7 @@ export function agentHref(id: string): string {
 }
 
 /**
- * The Intelligence page's tabs (`?section=`; Your AI is the default). The pod
+ * The AI providers page's tabs (`?section=`; Your AI is the default). The pod
  * links the Your AI tab in its "Synap AI is not connected" refusal
  * (@synap/api `SYNAP_AI_CONSOLE_PATH`): keep them equal.
  */
@@ -629,7 +637,9 @@ export function navVisibleTo(item: NavItem, role: NavAudience): boolean {
  * The sidebar: groups of SECTIONS, each section a row that opens its page and
  * whose arrow lists its pages (founder, 6 Dec 2026, decision 8ec6b558). The
  * present comes first: Home and Requests head the list; History is a page of
- * Requests (`within`), the Audit log the last page of Pod.
+ * Requests (`within`), the Audit log the last page of Safety. The groups and
+ * their order are the founder's (10–11 Dec 2026, plan 3f986963 revision 4):
+ * Your pod, Team, Your network, Running the pod.
  *
  * A section either LANDS on a page of the table (`landing`: Spaces opens
  * `/workspaces`) or has a page of its own (`/data`, the section's door to its
@@ -664,6 +674,11 @@ export interface NavSection {
    */
   memberHref?: string;
   pages: readonly NavId[];
+  /**
+   * A URL that used to be this section's own page, or the page of a section
+   * it replaced; a redirect to the section's `href` unless it says where.
+   */
+  legacy?: readonly LegacyRoute[];
 }
 
 export interface NavGroupDef {
@@ -726,6 +741,39 @@ export const NAV_GROUPS = [
     label: "Your pod",
     sections: [
       {
+        id: "data",
+        label: "Data",
+        icon: "Database",
+        href: "/data",
+        pages: ["kinds", "entities"],
+      },
+      {
+        id: "engine",
+        label: "Engine",
+        icon: "Cog",
+        href: "/engine",
+        pages: ["processes", "automations"],
+      },
+      {
+        id: "tools",
+        label: "Tools",
+        kind: "capability",
+        icon: "Boxes",
+        href: "/tools",
+        landing: "tools",
+        pages: [],
+      },
+      {
+        // What the work is told: the instruction skills, the rules and the
+        // personalities (founder, 10–11 Dec 2026). Its own page; its rows
+        // come as their pages land.
+        id: "knowhow",
+        label: "Know-how",
+        icon: "BookOpen",
+        href: "/knowhow",
+        pages: ["rules"],
+      },
+      {
         id: "display",
         label: "Display",
         icon: "LayoutDashboard",
@@ -738,19 +786,45 @@ export const NAV_GROUPS = [
           "displayBlocks",
         ],
       },
+    ],
+  },
+  {
+    // Who works on the pod and what they may do (founder, 10–11 Dec 2026):
+    // it replaces Running the pod's "People and agents" and "Rules and
+    // access".
+    id: "team",
+    label: "Team",
+    sections: [
       {
-        id: "data",
-        label: "Data",
-        icon: "Database",
-        href: "/data",
-        pages: ["kinds", "entities"],
+        id: "people",
+        label: "People",
+        icon: "Users",
+        href: "/members",
+        landing: "members",
+        pages: [],
+        // People and agents' own page.
+        legacy: [{ source: "/people" }],
       },
       {
-        id: "engine",
-        label: "Engine",
-        icon: "Cog",
-        href: "/engine",
-        pages: ["processes", "automations", "tools"],
+        id: "agents",
+        label: "Agents",
+        kind: "agent",
+        icon: "Bot",
+        href: "/agents",
+        landing: "agents",
+        pages: [],
+      },
+      {
+        // Lands on Who can do what; Exceptions (Approvals, with Limits and
+        // Calibration folded under it) is its page.
+        id: "permissions",
+        label: "Permissions",
+        icon: "LockKeyhole",
+        href: "/access",
+        landing: "whoCan",
+        pages: ["approvals"],
+        // Rules and access' own page (and, before it, Approvals').
+        legacy: [{ source: "/governance" }],
       },
     ],
   },
@@ -788,26 +862,20 @@ export const NAV_GROUPS = [
         landing: "sources",
         pages: [],
       },
+      {
+        id: "aiProviders",
+        label: "AI providers",
+        icon: "Sparkles",
+        href: "/intelligence",
+        landing: "intelligence",
+        pages: [],
+      },
     ],
   },
   {
     id: "running",
     label: "Running the pod",
     sections: [
-      {
-        id: "people",
-        label: "People and agents",
-        icon: "Users",
-        href: "/people",
-        pages: ["members", "agents"],
-      },
-      {
-        id: "governance",
-        label: "Rules and access",
-        icon: "LockKeyhole",
-        href: "/governance",
-        pages: ["rules", "whoCan", "approvals"],
-      },
       {
         id: "marketplace",
         label: "Marketplace",
@@ -817,21 +885,33 @@ export const NAV_GROUPS = [
         pages: [],
       },
       {
-        id: "pod",
-        label: "Pod",
-        icon: "Server",
-        href: "/pod",
-        pages: [
-          "health",
-          "security",
-          "keys",
-          "storage",
-          "backups",
-          "updates",
-          "intelligence",
-          "errors",
-          "audit",
-        ],
+        // How the pod is doing: its machine, its disk, its server errors.
+        // Its page is the old Pod page's read-outs (health checks, morning
+        // brief, glance).
+        id: "status",
+        label: "Status",
+        icon: "Activity",
+        href: "/status",
+        pages: ["health", "storage", "errors"],
+        // The Pod section's own page.
+        legacy: [{ source: "/pod" }],
+      },
+      {
+        // What keeps the pod safe: who may sign in, its keys, its backups,
+        // and the audit log, the past, last.
+        id: "safety",
+        label: "Safety",
+        icon: "ShieldCheck",
+        href: "/safety",
+        pages: ["security", "keys", "backups", "audit"],
+      },
+      {
+        id: "updates",
+        label: "Updates",
+        icon: "RefreshCw",
+        href: "/updates",
+        landing: "updates",
+        pages: [],
       },
     ],
   },
@@ -991,7 +1071,7 @@ export const SEARCH_DESTINATION: Readonly<
   },
   person: {
     nav: "members",
-    label: "Members",
+    label: "People",
     href: (id) => navHref("members", { focus: id }),
   },
   // An agent and a computer are objects with their own page, so a result
@@ -1113,32 +1193,39 @@ export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
   { source: "/runs", destination: "/home", permanent: false },
 ];
 
+/** A `legacy` entry as a Next redirect, to `href` unless it says where. */
+function legacyRedirect(legacy: LegacyRoute, href: string): ConsoleRedirect {
+  return {
+    source: legacy.source,
+    destination: legacy.destination ?? href,
+    permanent: false,
+    ...(legacy.query
+      ? {
+          has: [
+            { type: "query", key: legacy.query.key, value: legacy.query.value },
+          ],
+        }
+      : {}),
+  };
+}
+
 /**
- * Every `legacy` entry and {@link WORK_MOVED_TO_APP} rule as a Next redirect.
+ * Every `legacy` entry (of a page, then of a section) and
+ * {@link WORK_MOVED_TO_APP} rule as a Next redirect.
  * Query-narrowed rules come first: Next applies the first matching rule, and
  * `/trust-keys?section=secrets` must not be swallowed by the bare
  * `/trust-keys` rule. The request's own query string (`?focus=…`) is passed
  * through by Next.
  */
 export function consoleRedirects(): ConsoleRedirect[] {
-  const legacy = NAV_ITEMS.flatMap((item) =>
-    (item.legacy ?? []).map((legacy): ConsoleRedirect => ({
-      source: legacy.source,
-      destination: legacy.destination ?? item.href,
-      permanent: false,
-      ...(legacy.query
-        ? {
-            has: [
-              {
-                type: "query",
-                key: legacy.query.key,
-                value: legacy.query.value,
-              },
-            ],
-          }
-        : {}),
-    }))
-  );
+  const legacy = [
+    ...NAV_ITEMS.flatMap((item) =>
+      (item.legacy ?? []).map((l) => legacyRedirect(l, item.href))
+    ),
+    ...NAV_SECTIONS.flatMap((section) =>
+      (section.legacy ?? []).map((l) => legacyRedirect(l, section.href))
+    ),
+  ];
   const rules = [...legacy, ...WORK_MOVED_TO_APP];
   return [...rules.filter((r) => r.has), ...rules.filter((r) => !r.has)];
 }

@@ -9,11 +9,17 @@
  *   a session that is `active`, HANDED to agents (`sessionHandedAgentsSql`:
  *   every roster agent that did not start it, the very rule orient's
  *   `handedToYou` reads, so the waker and the worker start exactly these),
- *   with no LIVE runner row of any of them on it (`session_runners`, 0497: a
- *   worker's run names its session) and no claimed run (`playbook_runs`
- *   `running`), and one of them a pull agent of the person that can take
- *   their work and is not paused (the latest on the roster is named), waits
- *   on the person:
+ *   with no LIVE runner row of any of them on it (THE runner rule,
+ *   `runnerLiveSql`; `session_runners`, 0497: a worker's run names its
+ *   session) and no claim (a `running` playbook run) unless the runner
+ *   ledger says its run died: an agent's claim stops counting once that
+ *   agent has rows on the session, none live, and its newest said `ended` or
+ *   was last seen longer ago than `WORK_CLOCK.quiet`; so a claimed run that
+ *   died no longer hides that nobody runs it, while a claim made by a write
+ *   (no runner row at all) still counts. And one
+ *   of them a pull agent of the person that can take their work and is not
+ *   paused (the latest handed such agent is named, and the session holder
+ *   names that same one: `withNobodyRunning`), waits on the person:
  *     - at once when the agent cannot be woken (`wake.state` `cant_wake`:
  *       nothing on its computer can start it);
  *     - when it can be woken (`can_wake`), once {@link NOBODY_RUNNING_AFTER_MS}
@@ -26,9 +32,10 @@
  * `attachSessionAgent`) and the session's start.
  *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
- * hand-off roster `readAgentsForHandoff`); nothing here re-derives it. The
- * roster is read only for the person whose sessions are asked about, and the
- * sessions only for the agents that could be waiting. A failed read THROWS:
+ * hand-off roster's derivation, `readAgentWakes`); nothing here re-derives
+ * it. Only the candidates' handed agents are read, for the person whose
+ * sessions are asked about, and the sessions only for the agents that could
+ * be waiting. A failed read THROWS:
  * "nobody waits" and "could not tell" are different answers.
  *
  * SESSION-KIND-LENS-EXEMPT: returns needs-you `session-permission` signal inputs and holder facts (id, title, goal, since, agent), never a session row; lens `all` + kind `all` on purpose, as `permission-sessions.ts`.
@@ -41,26 +48,33 @@ import {
   drizzleSql,
   eq,
   focusSessions,
+  focusSessionColumnSql,
   inArray,
+  runnerLiveSql,
   sessionHandedAgentsSql,
   sessionHandedToAgentSql,
 } from "@synap/database";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import type { AgentWake } from "@synap-core/types/agents";
 import { WAKE_LEASE_MS } from "../computer-waker.js";
-import { RUNNER_LIVE_WINDOW_SECONDS } from "../focus-sessions/session-runners.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
 
 /** How long a session handed to a wakeable agent waits for a run before the person is told. */
 export const NOBODY_RUNNING_AFTER_MS = WAKE_LEASE_MS + WORK_CLOCK.live;
 
+/**
+ * How long an agent's run may go unheard before its claim stops counting,
+ * when it has runner rows here and none is live: the quiet clock.
+ */
+const CLAIM_QUIET_SECONDS = WORK_CLOCK.quiet / 1000;
+
 /** Candidate sessions read at most; past it the list is a floor (`truncated`). */
 export const NOBODY_RUNNING_SCAN_LIMIT = 200;
 
 /**
  * Since when the person has been waited on, or `null` when not (yet). Pure:
- * the caller already found no live runner and no claim.
+ * the caller already found no live runner and no claim still counted.
  */
 export function nobodyRunningSince(p: {
   wake: AgentWake["state"];
@@ -122,10 +136,18 @@ export async function listSessionsNobodyRuns(q: {
   // 1. The candidates, with no roster read: active sessions HANDED to agents
   // (every roster agent that did not start the session itself: its own
   // session is its conversation's, not handed work), with no live run of any
-  // of them and no claimed run. Most reads stop here. The handed test is
-  // HERE, before the limit: idle sessions agents started themselves are
-  // common, and filtered after the limit they would fill it and hide a
+  // of them and no claim still counted. Most reads stop here. The handed
+  // test is HERE, before the limit: idle sessions agents started themselves
+  // are common, and filtered after the limit they would fill it and hide a
   // session really handed (review of #1753).
+  //
+  // The subqueries name the session's columns QUALIFIED
+  // (`focusSessionColumnSql`), never `${focusSessions.id}`: drizzle may print
+  // a column unqualified (`"id"`), which inside a subquery resolves to the
+  // INNER table (`pr.id`; `cm.channel_id = "channel_id"` is always true), so
+  // every session read its agents' latest entry in ANY room and no run (live
+  // pod, 9 Dec 2026: 1,377 memberships matched where 0 were the session's).
+  const outer = focusSessionColumnSql;
   const candidates = await database
     .select({ id: focusSessions.id, handedTo: handedAgents })
     .from(focusSessions)
@@ -136,14 +158,38 @@ export async function listSessionsNobodyRuns(q: {
         drizzleSql`cardinality(${handedAgents}) > 0`,
         drizzleSql`NOT EXISTS (
           SELECT 1 FROM session_runners sr
-          WHERE sr.session_id = ${focusSessions.id}
-            AND sr.state IS DISTINCT FROM 'ended'
-            AND sr.last_seen_at > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS})
+          WHERE sr.session_id = ${outer(focusSessions.id)}
+            AND ${runnerLiveSql("sr")}
             AND ${sessionHandedToAgentSql(drizzleSql`sr.agent_user_id`)})`,
+        // A claim hides it unless the runner ledger says its run DIED. An
+        // agent claims a run by waiting on the session (`stampSessionRunner`)
+        // AND by writing to it (`reviveSessionForWrite`, no runner headers:
+        // Cursor, claude.ai, an old CLI, a long edit), so no row is no
+        // evidence. Died = the holder has rows on the session, none live,
+        // and its newest one said `ended` or was last seen longer ago than
+        // the quiet clock. A person's or Synap AI's claim always counts.
         drizzleSql`NOT EXISTS (
-          SELECT 1 FROM playbook_runs pr
-          WHERE pr.session_id = ${focusSessions.id}
-            AND pr.status = 'running')`
+          SELECT 1 FROM playbook_runs claim_pr
+          WHERE claim_pr.session_id = ${outer(focusSessions.id)}
+            AND claim_pr.status = 'running'
+            AND (claim_pr.holder ->> 'kind' IS DISTINCT FROM 'agent'
+              OR NOT EXISTS (
+                SELECT 1 FROM session_runners claim_sr
+                WHERE claim_sr.session_id = claim_pr.session_id
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id')
+              OR EXISTS (
+                SELECT 1 FROM session_runners claim_sr
+                WHERE claim_sr.session_id = claim_pr.session_id
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
+                  AND ${runnerLiveSql("claim_sr")})
+              OR coalesce((
+                SELECT claim_sr.state IS DISTINCT FROM 'ended'
+                  AND claim_sr.last_seen_at > now() - make_interval(secs => ${CLAIM_QUIET_SECONDS})
+                FROM session_runners claim_sr
+                WHERE claim_sr.session_id = claim_pr.session_id
+                  AND claim_sr.agent_user_id = claim_pr.holder ->> 'id'
+                ORDER BY claim_sr.last_seen_at DESC
+                LIMIT 1), false)))`
       )
     )
     .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id))
@@ -152,14 +198,17 @@ export async function listSessionsNobodyRuns(q: {
   const truncatedScan = candidates.length > NOBODY_RUNNING_SCAN_LIMIT;
   const scanned = candidates.slice(0, NOBODY_RUNNING_SCAN_LIMIT);
 
-  // 2. The agents that could be waiting on, by THE wake rule. Imported at
-  // call time: the roster reads the agent-users router, which a static
-  // import from here would close into a module cycle. No smaller read
-  // derives an agent's wake: the roster is THE door for it.
-  const { readAgentsForHandoff } = await import("./agents-for-handoff.js");
-  const roster = await readAgentsForHandoff(q.userId);
+  // 2. The agents that could be waiting on, by THE wake rule: the roster's
+  // own derivation, read for the handed agents of these candidates only
+  // (`readAgentWakes`), never the person's whole roster. Imported at call
+  // time: the roster reads the agent-users router, which a static import
+  // from here would close into a module cycle.
+  const { readAgentWakes } = await import("./agents-for-handoff.js");
+  const agentRows = await readAgentWakes(q.userId, [
+    ...new Set(scanned.flatMap((c) => c.handedTo ?? [])),
+  ]);
   const waiting = new Map(
-    roster.agents
+    [...agentRows.values()]
       .filter(
         (a) =>
           a.reach === "pull" &&
@@ -183,15 +232,6 @@ export async function listSessionsNobodyRuns(q: {
   // `addAgentId` and the hand-off approval) writes in the same transaction,
   // so a late hand of an old session counts from then, not from the
   // session's start — else the session's start.
-  //
-  // The subqueries name the session's columns QUALIFIED (`outer`), never
-  // `${focusSessions.id}`: in this single-table select drizzle prints a column
-  // unqualified (`"id"`), which inside a subquery resolves to the INNER table
-  // (`pr.id`; `cm.channel_id = "channel_id"` is always true), so every
-  // session read its agents' latest entry in ANY room and no run (live pod,
-  // 9 Dec 2026: 1,377 memberships matched where 0 were the session's).
-  const outer = (column: { name: string }) =>
-    drizzleSql`${focusSessions}.${drizzleSql.identifier(column.name)}`;
   const handedAt = drizzleSql<Date | string | null>`greatest(
     (SELECT (pr.holder ->> 'assignedAt')::timestamptz FROM playbook_runs pr
       WHERE pr.session_id = ${outer(focusSessions.id)}
@@ -199,7 +239,7 @@ export async function listSessionsNobodyRuns(q: {
     (SELECT max(cm.created_at) FROM channel_members cm
       WHERE cm.channel_id = ${outer(focusSessions.channelId)}
         AND cm.member_id = ANY(${handedAgents})),
-    coalesce(${focusSessions.startedAt}, ${focusSessions.createdAt}))`;
+    coalesce(${outer(focusSessions.startedAt)}, ${outer(focusSessions.createdAt)}))`;
 
   // 3. The handed candidates' facts, in ONE read.
   const rows = await database

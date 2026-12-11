@@ -90,7 +90,12 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
-import { emitSideEffects } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
 import { logEvent } from "../../lib/event-helpers.js";
 import {
@@ -852,6 +857,13 @@ export async function completeFocusSession(
     unfinishedOutputs,
   });
 
+  // The close's event (plan E2): owed in the transaction below, with the
+  // data it carries. Its grade is read HERE, outside the transaction: a read
+  // on the pool from inside it would hold the row lock for a second
+  // connection (and, on a one-connection database, wait on itself).
+  const closeVerdict = (await loadSessionEvaluationSummary(session)).verdict;
+  let closeEventData: CloseEventData | undefined;
+  let closeOwed: OwedEvent | undefined;
   const [updated] = await db.transaction(async (tx) => {
     // Every exit may retire a slot now, so every exit reads the array under
     // the lock it writes it with.
@@ -938,6 +950,52 @@ export async function completeFocusSession(
           params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
         reason: `Its session was ${terminalStatus}.`,
       });
+    }
+    // THE CLOSE EVENT is OWED here, in the close's own transaction
+    // (durable-events plan E2, shadow): it commits iff the close does, and
+    // the sweeper delivers it if the dispatch after commit is lost. Its data
+    // is the close as it now stands, with the grade read before the
+    // transaction (the close changes neither the criteria nor their
+    // evaluations).
+    const closed = rows[0];
+    if (closed) {
+      closeEventData = closeEventDataOf(closed, {
+        userId: params.userId,
+        summary,
+        verdict: closeVerdict,
+        closedNotDone,
+      });
+      closeOwed = await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_CLOSE_ACTION,
+        subjectId: closed.id,
+        userId: params.userId,
+        workspaceId: closed.workspaceId,
+        sessionId: closed.id,
+        agentUserId: params.agentUserId ?? null,
+        source: params.agentUserId ? "intelligence" : "api",
+        data: closeEventData,
+        delivery: "shadow",
+      });
+      // The history row commits iff the close does (as the answer's does):
+      // the owed fact's ONE `events` row, its id and time, so its delivery
+      // appends nothing more and a sweep can never write it first.
+      await logEvent(
+        params.userId,
+        FOCUS_SESSION_CLOSED_EVENT_TYPE,
+        closeEventData,
+        {
+          subjectId: closed.id,
+          subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+          source: params.agentUserId ? "intelligence" : "api",
+          ...(params.agentUserId
+            ? { metadata: { agentUserId: params.agentUserId } }
+            : {}),
+          id: closeOwed.id,
+          timestamp: closeOwed.at,
+        },
+        tx
+      );
     }
     return rows;
   });
@@ -1098,7 +1156,7 @@ export async function completeFocusSession(
   // The grade at close. For a person's close it is computed, never enforced
   // (founder decision: their close never blocks on criteria); an agent's
   // `closed` was checked above (F11). Unmet required criteria are said out loud.
-  const { verdict } = await loadSessionEvaluationSummary(updated);
+  const verdict = closeVerdict;
   if (verdict.requiredUnmet > 0) {
     warnings.push(
       `${verdict.requiredUnmet} required criteri${verdict.requiredUnmet === 1 ? "on" : "a"} not met — session closed anyway, flagged.`
@@ -1141,40 +1199,27 @@ export async function completeFocusSession(
   // `logEvent` is the PERSISTED history row on the events spine — the only half
   // a later reader (session history, the Why pane) can ever see. Emitting only
   // the first is the integration-continent defect: live firing with no history.
-  const eventData = {
-    sessionId: updated.id,
-    workspaceId: updated.workspaceId,
-    projectId: updated.projectId,
-    userId: params.userId,
-    subjectId: updated.subjectEntityId,
-    playbookId: updated.playbookId,
-    origin: updated.origin,
-    goal: updated.goal,
-    status: updated.status,
-    ...(summary !== undefined ? { summary } : {}),
-    // Additive: reactors that do not know it ignore it.
-    verdict,
-    ...(closedNotDone ? { closedNotDone } : {}),
-    // How the run ended, as a playbook link reads it (`run_ended`) and the
-    // dependency rule reads "delivered": THE derivation (`sessionClosedAs`);
-    // and whether the session was only ATTACHED to its playbook, not run
-    // under it. Every exit is terminal; a status that is not reads not_done.
-    closedAs:
-      sessionClosedAs(updated.status, closedNotDone != null) ?? "not_done",
-    attached:
-      (updated.metadata as Record<string, unknown> | null)?.[
-        FOLLOWED_VIA_METADATA_KEY
-      ] != null,
-  };
+  const eventData =
+    closeEventData ??
+    closeEventDataOf(updated, {
+      userId: params.userId,
+      summary,
+      verdict,
+      closedNotDone,
+    });
 
-  await logEvent(params.userId, FOCUS_SESSION_CLOSED_EVENT_TYPE, eventData, {
-    subjectId: updated.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: params.agentUserId ? "intelligence" : "api",
-    ...(params.agentUserId
-      ? { metadata: { agentUserId: params.agentUserId } }
-      : {}),
-  });
+  // The history row was written in the close's transaction, beside the owed
+  // fact. A close that wrote no row owed nothing: it logs here, as before.
+  if (!closeOwed) {
+    await logEvent(params.userId, FOCUS_SESSION_CLOSED_EVENT_TYPE, eventData, {
+      subjectId: updated.id,
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      source: params.agentUserId ? "intelligence" : "api",
+      ...(params.agentUserId
+        ? { metadata: { agentUserId: params.agentUserId } }
+        : {}),
+    });
+  }
 
   // `emitSideEffects` composes `${subjectType}.${action}.completed`, which is
   // exactly FOCUS_SESSION_CLOSED_EVENT_TYPE — the constants are the SAME two
@@ -1187,7 +1232,13 @@ export async function completeFocusSession(
     workspaceId: updated.workspaceId,
     sessionId: updated.id,
     data: eventData,
+    // The owed fact's id: the matcher fires a rule once per close, whichever
+    // of this emit and the owed delivery arrives first.
+    ...(closeOwed ? { eventId: closeOwed.id, durable: true } : {}),
   });
+  // Shadow (plan E2): the owed delivery reaches the automation matcher only;
+  // never throws, and the sweeper retries what it misses.
+  if (closeOwed) await dispatchOwed(closeOwed);
 
   return {
     session: updated,
@@ -1244,4 +1295,48 @@ async function unpinClosedSubject(session: {
       "closed session did not drop its pin"
     );
   }
+}
+
+/** The `focus_session.closed` event's data (`SessionClosedPayload`). */
+type CloseEventData = Record<string, unknown>;
+
+/**
+ * The close event's data, from the closed row: built ONCE, in the close's
+ * transaction (owed) and logged and emitted after commit, the same object.
+ */
+function closeEventDataOf(
+  closed: FocusSession,
+  close: {
+    userId: string;
+    summary: string | undefined;
+    verdict: SessionVerdict;
+    closedNotDone: ClosedNotDoneRecord | undefined;
+  }
+): CloseEventData {
+  const { summary, verdict, closedNotDone } = close;
+  return {
+    sessionId: closed.id,
+    workspaceId: closed.workspaceId,
+    projectId: closed.projectId,
+    userId: close.userId,
+    subjectId: closed.subjectEntityId,
+    playbookId: closed.playbookId,
+    origin: closed.origin,
+    goal: closed.goal,
+    status: closed.status,
+    ...(summary !== undefined ? { summary } : {}),
+    // Additive: reactors that do not know it ignore it.
+    verdict,
+    ...(closedNotDone ? { closedNotDone } : {}),
+    // How the run ended, as a playbook link reads it (`run_ended`) and the
+    // dependency rule reads "delivered": THE derivation (`sessionClosedAs`);
+    // and whether the session was only ATTACHED to its playbook, not run
+    // under it. Every exit is terminal; a status that is not reads not_done.
+    closedAs:
+      sessionClosedAs(closed.status, closedNotDone != null) ?? "not_done",
+    attached:
+      (closed.metadata as Record<string, unknown> | null)?.[
+        FOLLOWED_VIA_METADATA_KEY
+      ] != null,
+  };
 }

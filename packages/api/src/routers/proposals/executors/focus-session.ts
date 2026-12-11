@@ -1521,13 +1521,7 @@ export function registerFocusSessionExecutors(): void {
 
       const session = await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, sessionId),
-        columns: {
-          userId: true,
-          playbookId: true,
-          metadata: true,
-          expectedOutputs: true,
-          stages: true,
-        },
+        columns: { userId: true },
       });
       if (!session) {
         throw new TRPCError({
@@ -1541,12 +1535,14 @@ export function registerFocusSessionExecutors(): void {
       // computer may no longer take this session's work.
       const { handOffRefusal, requeueRunForHandOff } =
         await import("../../../services/focus-sessions/agent-hand-off.js");
+      const { readSessionWorkShape } =
+        await import("../../../services/agent-dispatch/work-fit.js");
       const refused = await handOffRefusal({
         ownerId: session.userId,
         agentId,
         agentName:
           typeof innerData.agentName === "string" ? innerData.agentName : null,
-        session,
+        session: await readSessionWorkShape(sessionId),
       });
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });

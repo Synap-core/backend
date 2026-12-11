@@ -383,7 +383,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
             door && measured
               ? await door(msg.operation, params, measured.load)
               : await sample!(msg.operation, params);
-          post(cellBridgeAnswer(msg.id, data));
+          post(cellBridgeAnswer(msg.id, data, msg.operation));
         } catch (err) {
           fail(cellBridgeErrorText(err));
         } finally {

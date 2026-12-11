@@ -3648,7 +3648,7 @@ CREATE TABLE IF NOT EXISTS "frame_read_log" (
   -- 0473: the project lens and how many of its spaces the read ran in.
   "project_id"   uuid,
   "spaces_read"  integer,
-  -- 0503: the frame load the read belongs to, and its depth in that load.
+  -- 0513: the frame load the read belongs to, and its depth in that load.
   "load_id"      text,
   "depth"        smallint
 );
@@ -5194,6 +5194,15 @@ ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "guidance" jsonb NOT NULL DEFAU
 -- version of a playbook's definition — what a step pinned with `uses` runs.
 ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "runner" jsonb;
 ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "requires" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- A playbook declares its work type (0501, decision 6b4012f0).
+ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "work" text NOT NULL DEFAULT 'work-folder';
+DO $$
+BEGIN
+  ALTER TABLE "playbooks"
+    ADD CONSTRAINT "playbooks_work_ck"
+    CHECK ("work" IN ('code', 'work-folder'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 -- 0419: the ONE list of what a run of the playbook may use beyond its class
 -- floor (run tools, intents, capabilities); "only these". Replaces
 -- required_intents (kept one release for a rollback), grants links as run
@@ -5585,8 +5594,33 @@ BEGIN
   END IF;
 END $$;
 
-CREATE UNIQUE INDEX IF NOT EXISTS "renderer_host_modules_one_set"
-  ON "renderer_host_modules" ("module");
+-- 0503: a pod holds a host-module set per renderer pack, so 0436's one-set
+-- index (a unique `module`) is gone; the primary key keeps each pack apart.
+DROP INDEX IF EXISTS "renderer_host_modules_one_set";
+
+-- Renderer pack choices (0503): which pack draws each content type
+-- (`content_type` `*` = the default pack), pod-wide (scope `pod`) or, later,
+-- for one person (scope `user`). A removed pack takes its choices with it.
+-- Mirrors 0503.
+CREATE TABLE IF NOT EXISTS "renderer_pack_choices" (
+  "scope"        text        NOT NULL,
+  "user_id"      text,
+  "content_type" text        NOT NULL,
+  "bundle_slug"  text        NOT NULL
+    REFERENCES "renderer_bundles"("slug") ON DELETE CASCADE,
+  "created_at"   timestamptz NOT NULL DEFAULT now(),
+  "updated_at"   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "renderer_pack_choices_scope_check"
+    CHECK ("scope" IN ('pod', 'user')),
+  CONSTRAINT "renderer_pack_choices_user_check"
+    CHECK (("scope" = 'user') = ("user_id" IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "renderer_pack_choices_one"
+  ON "renderer_pack_choices" ("scope", (coalesce("user_id", '')), "content_type");
+
+CREATE INDEX IF NOT EXISTS "renderer_pack_choices_bundle_idx"
+  ON "renderer_pack_choices" ("bundle_slug");
 
 -- Renderer bundle updates (0449): the installed definition's full digest, the
 -- definitions kept for Undo (current + N-1) and what the after-sync pass
@@ -5682,7 +5716,8 @@ CREATE INDEX IF NOT EXISTS "grants_on_behalf_of_idx" ON "grants" ("on_behalf_of"
 -- grant roles (0307) — reusable permission lists; grants.role_id = lineage.
 CREATE TABLE IF NOT EXISTS "grant_roles" (
   "id"              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  "user_id"         text        NOT NULL,
+  -- 0505: the owner of a `person` role; NULL for a `pod` role (nobody owns it).
+  "user_id"         text,
   "name"            text        NOT NULL,
   "description"     text        NOT NULL DEFAULT '',
   "permissions"     text[]      NOT NULL DEFAULT '{}'::text[],
@@ -5697,6 +5732,24 @@ CREATE TABLE IF NOT EXISTS "grant_roles" (
 );
 CREATE INDEX IF NOT EXISTS "grant_roles_user_idx" ON "grant_roles" ("user_id");
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];  -- 0363 (KEY_USES ids; NULL = the role sets no door)
+-- 0505: roles are pod-wide. `scope` pod (everyone sees, pod admins edit) or
+-- person (the old one-owner shape); `created_by` = who made it; active pod
+-- role names are distinct.
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "scope" text NOT NULL DEFAULT 'pod';
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "created_by" text;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_scope_check"
+    CHECK ("scope" IN ('pod', 'person'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_owner_check"
+    CHECK (("scope" = 'person') = ("user_id" IS NOT NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
+  ON "grant_roles" (lower(btrim("name")))
+  WHERE "scope" = 'pod' AND "archived_at" IS NULL;
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
@@ -6027,6 +6080,10 @@ CREATE INDEX IF NOT EXISTS idx_focus_sessions_automation_id
 CREATE INDEX IF NOT EXISTS "idx_focus_sessions_user_started_not_automation"
   ON "focus_sessions" ("user_id", "started_at" DESC, "id" DESC)
   WHERE NOT coalesce((("origin" = 'automation' OR ("metadata" #>> '{automationRunId}' IS NOT NULL or "metadata" #>> '{automationId}' IS NOT NULL)) AND "metadata" #>> '{triage,acceptedAt}' IS NULL AND "status" <> 'scheduled' AND "metadata" #>> '{kind}' IS DISTINCT FROM 'agent-proposal-package'), false);
+-- 0504: the conversation a session's client key names (the conversation
+-- change feed, `clientKeyConversationSql`).
+CREATE INDEX IF NOT EXISTS "idx_focus_sessions_client_key_conversation"
+  ON "focus_sessions" ((substr(metadata ->> 'clientKey', nullif(strpos(metadata ->> 'clientKey', '|conv:'), 0) + 6)));
 
 -- 0324: the lifecycle transition outbox (D8) — the event a status move owes,
 -- written in the move's own transaction; dispatched + retried from here.
@@ -7149,3 +7206,42 @@ CREATE INDEX IF NOT EXISTS "health_snapshots_key_at_idx"
   ON "health_snapshots" ("metric_key", "at" DESC);
 CREATE INDEX IF NOT EXISTS "health_snapshots_at_idx"
   ON "health_snapshots" ("at");
+
+-- 0502: event_outbox (durable-events plan E2) — one row per fact a door
+-- owes; the door is oweEvent (@synap/events). Mirrors 0502_event_outbox.sql.
+CREATE TABLE IF NOT EXISTS "event_outbox" (
+  "id" uuid PRIMARY KEY,
+  "seq" bigserial NOT NULL,
+  "type" text NOT NULL,
+  "subject_key" text NOT NULL,
+  "payload" jsonb NOT NULL,
+  "user_id" text NOT NULL,
+  "workspace_id" uuid,
+  "cause" jsonb,
+  "dedupe_key" text,
+  "event_id" uuid,
+  "delivered" text[] NOT NULL DEFAULT '{}'::text[],
+  "attempts" integer NOT NULL DEFAULT 0,
+  "last_error" text,
+  "claimed_until" timestamptz,
+  "emitted_at" timestamptz,
+  "parked_at" timestamptz,
+  "created_at" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "event_outbox_dedupe_uq"
+  ON "event_outbox" ("dedupe_key") WHERE "dedupe_key" IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_pending_idx"
+  ON "event_outbox" ("created_at")
+  WHERE "emitted_at" IS NULL AND "parked_at" IS NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_subject_idx"
+  ON "event_outbox" ("subject_key", "seq")
+  WHERE "emitted_at" IS NULL AND "parked_at" IS NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
+  ON "event_outbox" ("emitted_at") WHERE "emitted_at" IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
+  ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
