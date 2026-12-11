@@ -65,6 +65,9 @@ import { machineName } from "../machine-roster.js";
 const logger = createLogger({ module: "run-fence" });
 
 type Database = typeof db;
+/** The handle a step of the claim reads and writes through: the pool, or the claim's transaction. */
+type Executor =
+  Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /** Why a run was replaced: a newer run's claim, else the cause the fence wrote. */
 export type RunFenceKind = "run" | RunFenceCause;
@@ -168,7 +171,7 @@ function ofRun(r: RunRef) {
 /** The fence on this run, or null when it still holds the session. */
 async function readRunFence(
   r: RunRef,
-  database: Database
+  database: Executor
 ): Promise<RunFence | null> {
   const [row] = await database
     .select({ at: sessionRunners.fencedAt, by: sessionRunners.fencedBy })
@@ -255,7 +258,7 @@ function claimLock(sessionId: string) {
 }
 
 /** The next run's epoch on the session: one more than any run it had. */
-async function nextEpoch(tx: Database, sessionId: string): Promise<number> {
+async function nextEpoch(tx: Executor, sessionId: string): Promise<number> {
   const [row] = await tx
     .select({
       max: drizzleSql<number | null>`max(${sessionRunners.runEpoch})`,
@@ -306,7 +309,7 @@ export async function claimRun(p: {
       )
       .limit(1);
     if (!owned) return { status: "not_found" } as const;
-    const fence = await readRunFence(run, tx as Database);
+    const fence = await readRunFence(run, tx);
     if (fence) return { status: "superseded", fence } as const;
     const [own] = await tx
       .select({ epoch: sessionRunners.runEpoch })
@@ -342,8 +345,8 @@ export async function claimRun(p: {
         },
       };
     }
-    const epoch = await nextEpoch(tx as Database, p.sessionId);
-    await fenceOlderRuns(tx as Database, run, { liveToo: true });
+    const epoch = await nextEpoch(tx, p.sessionId);
+    await fenceOlderRuns(tx, run, { liveToo: true });
     await tx
       .insert(sessionRunners)
       .values({
@@ -384,7 +387,7 @@ export async function claimRun(p: {
  * claim only those no longer live.
  */
 async function fenceOlderRuns(
-  tx: Database,
+  tx: Executor,
   run: RunRef,
   opts: { liveToo: boolean }
 ): Promise<number> {
@@ -456,8 +459,8 @@ export async function lazyClaimRun(p: {
           .where(ofRun(run));
         let epoch = held?.epoch == null ? null : Number(held.epoch);
         if (epoch === null) {
-          epoch = await nextEpoch(tx as Database, run.sessionId);
-          await fenceOlderRuns(tx as Database, run, { liveToo: false });
+          epoch = await nextEpoch(tx, run.sessionId);
+          await fenceOlderRuns(tx, run, { liveToo: false });
         }
         await tx
           .update(sessionRunners)
