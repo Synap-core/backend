@@ -389,7 +389,9 @@ describe("answer once with an agent, remembered", () => {
         executor: "is-agent",
         agentUserId: null,
         via: "fallback",
-        passedOver: { agentUserId: IDLE, name: "Codex", why: "no_waker" },
+        // Codex has no host computer (only a key labelled "MacBook"): a key
+        // label is not a computer, so no_computer (bug b876ff78).
+        passedOver: { agentUserId: IDLE, name: "Codex", why: "no_computer" },
       },
     });
     const read = await asPerson().runChoice({ playbookId: PLAYBOOK });
@@ -517,8 +519,9 @@ describe("only agents that can run it are offered; the others are hidden with wh
     expect(read.options.every((o) => o.wake?.state !== "cant_wake")).toBe(true);
     expect(read.hidden).toEqual([
       {
-        why: "no_waker",
-        label: "Nothing can start it yet",
+        // No host computer (a key label only): no_computer (bug b876ff78).
+        why: "no_computer",
+        label: "No computer",
         count: 1,
         names: ["Codex"],
         agentUserIds: [IDLE],

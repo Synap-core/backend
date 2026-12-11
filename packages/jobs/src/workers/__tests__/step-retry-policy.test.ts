@@ -5,7 +5,11 @@ import {
   isRetryableError,
   type ISCallContext,
 } from "@synap/intelligence-client";
-import { type AutomationNode, type AutomationEdge } from "@synap/database";
+import {
+  type AutomationNode,
+  type AutomationEdge,
+  UnfiledAskDefinitionError,
+} from "@synap/database";
 import {
   decideStepRetry,
   assessNodeRetrySafety,
@@ -454,6 +458,12 @@ describe("decideStepRetry — governance/guard blocks never retry", () => {
   it("WorkflowGuardBlockedError → non-retryable (same deterministic class)", () => {
     expect(
       decideStepRetry(new WorkflowGuardBlockedError({ node: "guard-1" }), 0, 3)
+    ).toEqual({ retry: false, reason: "non-retryable" });
+  });
+
+  it("UnfiledAskDefinitionError → non-retryable (the same words are refused every attempt)", () => {
+    expect(
+      decideStepRetry(new UnfiledAskDefinitionError("refused"), 0, 3)
     ).toEqual({ retry: false, reason: "non-retryable" });
   });
 });

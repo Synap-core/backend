@@ -277,8 +277,27 @@ describe("record_observation — a fact a hold may wait on", () => {
     ]);
   });
 
+  it("the same merge wakes the Waits on that fact's key, naming the recorded fact (Waits plan W2)", async () => {
+    const { id } = await record({
+      data: {
+        repo: "Synap-core/Backend",
+        number: 12,
+        url: "https://github.com/Synap-core/backend/pull/12",
+        intoDefault: true,
+      },
+    });
+    expect(sends.filter(([q]) => q === "waits").map(([, d]) => d)).toEqual([
+      {
+        fanout: { refs: ["pr:synap-core/backend#12"] },
+        eventId: id,
+        cause: null,
+      },
+    ]);
+  });
+
   it("a fact no hold can wait on (a PR opened) wakes nothing", async () => {
     await record({ type: "dev.pr_opened", subjectId: "Synap-core/backend#14" });
     expect(holdJobs()).toEqual([]);
+    expect(sends.filter(([q]) => q === "waits")).toEqual([]);
   });
 });

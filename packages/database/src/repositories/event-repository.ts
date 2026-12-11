@@ -416,7 +416,13 @@ export class EventRepository {
           ? error.message
           : err?.detail || err?.message || "Failed to append event to store";
 
-      throw new Error(`Failed to append event: ${errorMessage}`);
+      // The driver error rides as `cause`, so a caller can still tell a
+      // unique violation (`isUniqueViolation` walks the cause chain): the
+      // outboxes' dispatchers adopt a row an earlier attempt, or the door,
+      // already wrote under the same id.
+      throw new Error(`Failed to append event: ${errorMessage}`, {
+        cause: error,
+      });
     }
   }
 

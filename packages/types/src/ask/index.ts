@@ -1889,6 +1889,7 @@ export {
   askSlotAnswer,
   type AskSlotAnswer,
   askEmbedRef,
+  askEmbedUnfiled,
   findAskSlot,
   receiptStands,
   type AskCardEvent,

@@ -22,6 +22,7 @@ import {
 } from "../schema/project-tracks.js";
 import { projects } from "../schema/projects.js";
 import { insertTransitionOutbox } from "../services/lifecycle/transition-outbox.js";
+import { bindHoldWaits } from "../services/waits/hold-waits.js";
 import {
   buildWorkUnitTransition,
   workUnitActorOf,
@@ -366,28 +367,28 @@ export class TrackRepository extends BaseRepository<
         .from(projects)
         .where(eq(projects.id, flipped.projectId))
         .limit(1);
-      await insertTransitionOutbox(
-        tx,
-        buildWorkUnitTransition({
-          subjectType: "track",
-          subjectId: flipped.id,
-          from: params.from,
-          to: params.to,
-          fromCategory,
-          category: TRACK_STATUS_DECLARATION[params.to].category,
-          actor,
-          ownerUserId: userId,
-          reason: params.reason,
-          proposalId: params.proposalId,
-          occurredAt: params.occurredAt,
-          hold: decided.hold,
-          appId: params.appId,
-          cause: params.cause,
-          workspaceId: project?.workspaceId ?? null,
-          projectId: flipped.projectId,
-          trackId: flipped.id,
-        })
-      );
+      const transition = buildWorkUnitTransition({
+        subjectType: "track",
+        subjectId: flipped.id,
+        from: params.from,
+        to: params.to,
+        fromCategory,
+        category: TRACK_STATUS_DECLARATION[params.to].category,
+        actor,
+        ownerUserId: userId,
+        reason: params.reason,
+        proposalId: params.proposalId,
+        occurredAt: params.occurredAt,
+        hold: decided.hold,
+        appId: params.appId,
+        cause: params.cause,
+        workspaceId: project?.workspaceId ?? null,
+        projectId: flipped.projectId,
+        trackId: flipped.id,
+      });
+      // A pause's `until`, resume and review are its Wait, in this transaction.
+      await bindHoldWaits(tx, transition);
+      await insertTransitionOutbox(tx, transition);
       return flipped as ProjectTrack;
     });
     if (!track) return null;

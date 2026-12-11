@@ -39,6 +39,8 @@ export interface ImportCorpusAnalyzeResult {
 
 export interface ImportCorpusJobDeps {
   analyze?: (p: ImportCorpusPayload) => Promise<ImportCorpusAnalyzeResult>;
+  /** Is the queuing key still active (not revoked, not expired)? */
+  keyActive?: (apiKeyId: string) => Promise<boolean>;
   notice?: (
     sessionId: string | null,
     content: string,
@@ -50,23 +52,66 @@ async function analyzeWithOrchestrator(
   p: ImportCorpusPayload
 ): Promise<ImportCorpusAnalyzeResult> {
   const { ImportOrchestrator } = await import("../import-orchestrator.js");
+  const { runWithGrant } = await import("@synap/database");
   // `p.sessionId` — the run room ensured before enqueue. Absent on a job
   // queued before the field existed: analyzeLarge then resolves (mints) a
-  // session itself, as it always did.
-  return (await new ImportOrchestrator({
-    workspaceId: p.workspaceId,
-    userId: p.userId,
-    // Only the acting agent rides: analyzeLarge reads it to attribute the
-    // proposal it files (null for a human caller).
-    trpcCtx: { agentUserId: p.agentUserId ?? null },
-    sessionId: p.sessionId ?? null,
-  }).analyzeLarge({
-    source: p.source as never,
-    items: p.items,
-    sessionId: p.sessionId ?? null,
-    // The caller's opt-in, carried by the job (deterministic when absent).
-    ...(p.aiStructure === true ? { aiStructure: true } : {}),
-  })) as ImportCorpusAnalyzeResult;
+  // session itself, as it always did. `p.grant` — the queuing key's grant:
+  // the run reads and files under it, so the key fence holds in the worker.
+  return (await runWithGrant(p.grant, () =>
+    new ImportOrchestrator({
+      workspaceId: p.workspaceId,
+      userId: p.userId,
+      // Only the acting agent rides: analyzeLarge reads it to attribute the
+      // proposal it files (null for a human caller).
+      trpcCtx: { agentUserId: p.agentUserId ?? null },
+      sessionId: p.sessionId ?? null,
+    }).analyzeLarge({
+      source: p.source as never,
+      items: p.items,
+      sessionId: p.sessionId ?? null,
+      // The caller's opt-in, carried by the job (deterministic when absent).
+      ...(p.aiStructure === true ? { aiStructure: true } : {}),
+    })
+  )) as ImportCorpusAnalyzeResult;
+}
+
+/** The key row's own state: active, not revoked, not expired. */
+async function keyIsActive(apiKeyId: string): Promise<boolean> {
+  const { db, apiKeys, eq } = await import("@synap/database");
+  const [row] = await db
+    .select({
+      isActive: apiKeys.isActive,
+      revokedAt: apiKeys.revokedAt,
+      expiresAt: apiKeys.expiresAt,
+    })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, apiKeyId))
+    .limit(1);
+  return Boolean(
+    row &&
+    row.isActive &&
+    !row.revokedAt &&
+    (!row.expiresAt || row.expiresAt.getTime() > Date.now())
+  );
+}
+
+/**
+ * Why this job must not run, or null. A job an AGENT queued carries its
+ * key's grant (every door sends it since wave 1): one without is from before,
+ * and would file unfenced, so it is refused. A job whose key has since been
+ * revoked or has expired is refused too. A person's own job (no agent) runs
+ * as before: with the grant of the key that queued it, or none for a
+ * signed-in person.
+ */
+async function refusalOf(
+  p: ImportCorpusPayload,
+  keyActive: (apiKeyId: string) => Promise<boolean>
+): Promise<string | null> {
+  if (p.agentUserId && !p.grant)
+    return "it was queued by an agent before imports carried the key's grant, so its limits cannot be checked: queue it again";
+  if (p.grant && p.apiKeyId && !(await keyActive(p.apiKeyId)))
+    return "the key that queued it is no longer active";
+  return null;
 }
 
 /** One room line in the run session; never fails the run. */
@@ -116,6 +161,17 @@ export async function runImportCorpusJob(
   const notice = deps.notice ?? roomNotice;
   const total = p.items?.length ?? 0;
   const key = `import-corpus:${meta.jobId}`;
+
+  const refusal = await refusalOf(p, deps.keyActive ?? keyIsActive);
+  if (refusal) {
+    await notice(
+      p.sessionId ?? null,
+      `Import refused (job ${meta.jobId}): ${refusal}.`,
+      `${key}:refused`
+    );
+    // pg-boss fails the job with this reason; nothing was filed.
+    throw new Error(`Import corpus job refused: ${refusal}.`);
+  }
 
   await notice(
     p.sessionId ?? null,

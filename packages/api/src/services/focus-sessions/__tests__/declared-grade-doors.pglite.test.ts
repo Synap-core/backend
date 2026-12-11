@@ -101,6 +101,7 @@ import {
   db,
   eq,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   links,
   proposals,
@@ -184,6 +185,7 @@ const GRADED_BY_PERSON = {
 beforeAll(async () => {
   for (const t of [
     focusSessions,
+    eventOutbox,
     lifecycleTransitionOutbox,
     sessionEvaluations,
     proposals,

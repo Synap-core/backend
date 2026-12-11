@@ -555,6 +555,34 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
     );
   });
 
+  it("carries the queuing key's grant to the worker, so the import fence holds there", async () => {
+    // Wave 1: the worker ran with no grant, so a key limited to one space
+    // queued a corpus the fence never saw. A person's job carries none (the
+    // parity test above pins the exact payload).
+    const { runWithGrant } = await import("@synap/database");
+    const grant = {
+      scopes: [
+        {
+          permissions: ["entity.note.create"],
+          workspaceIds: [WORKSPACE_ID],
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    };
+    const res = await runWithGrant(grant, () =>
+      postEnqueue(buildTestApp(), validBody())
+    );
+
+    expect(res.status).toBe(202);
+    expect(sendMock).toHaveBeenCalledWith(
+      "import-corpus",
+      expect.objectContaining({ grant }),
+      expect.anything()
+    );
+  });
+
   it("propagates an acting-context rejection instead of enqueueing", async () => {
     resolveActingContextMock.mockResolvedValue({
       ok: false,

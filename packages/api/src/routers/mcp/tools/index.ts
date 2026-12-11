@@ -38,6 +38,7 @@ import {
   SESSION_POST_INTENTS,
   SESSION_POST_REF_KINDS,
   SESSION_POST_REFS_MAX,
+  WORK_PROTOCOLS,
 } from "@synap-core/types/agents";
 import {
   PROPOSAL_REJECTION_REASONS,
@@ -436,6 +437,13 @@ const PLAYBOOK_PROCESS_INPUT = {
     .unknown()
     .describe("Who runs it (shapes: load_skill system/synap/processes)."),
   requires: z.array(z.string()),
+  // How a run is worked, declared (decision 6b4012f0): an agent is handed
+  // only the work it takes. Kept short (token budget).
+  work: z
+    .enum(WORK_PROTOCOLS)
+    .describe(
+      "'code' (git worktree) or 'work-folder' (pod data). Default: work-folder."
+    ),
   // What a run may use beyond its class floor, ONLY these (shapes taught in
   // `system/synap/processes`; validated by `playbookToolsSchema`).
   tools: z.array(z.string()),
@@ -4667,6 +4675,7 @@ export function toolDefinitions() {
         guidance: PLAYBOOK_GUIDANCE_INPUT.optional(),
         runner: PLAYBOOK_PROCESS_INPUT.runner.optional(),
         requires: PLAYBOOK_PROCESS_INPUT.requires.optional(),
+        work: PLAYBOOK_PROCESS_INPUT.work.optional(),
         tools: PLAYBOOK_PROCESS_INPUT.tools.optional(),
         triggers: PLAYBOOK_TRIGGERS_INPUT.optional(),
         sessionId: z
@@ -4723,6 +4732,7 @@ export function toolDefinitions() {
         guidance: PLAYBOOK_GUIDANCE_INPUT.optional(),
         runner: PLAYBOOK_PROCESS_INPUT.runner.optional(),
         requires: PLAYBOOK_PROCESS_INPUT.requires.optional(),
+        work: PLAYBOOK_PROCESS_INPUT.work.optional(),
         tools: PLAYBOOK_PROCESS_INPUT.tools.optional(),
         triggers: PLAYBOOK_TRIGGERS_INPUT.optional(),
         subjectProfileSlug: z

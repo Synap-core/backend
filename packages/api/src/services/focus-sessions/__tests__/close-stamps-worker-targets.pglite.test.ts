@@ -68,6 +68,7 @@ vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   links,
   playbookRuns,
@@ -85,6 +86,7 @@ beforeAll(async () => {
   await h.init();
   for (const t of [
     focusSessions,
+    eventOutbox,
     lifecycleTransitionOutbox,
     links,
     playbookRuns,
