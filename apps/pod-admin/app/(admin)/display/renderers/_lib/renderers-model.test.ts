@@ -430,7 +430,9 @@ describe("renderersRefusalOf", () => {
       "insecure_control_plane"
     );
     expect(refusal("renderer_bundle_pod_not_live")).toBe("pod_not_live");
-    expect(refusal("RENDERER_HOST_SET_TAKEN")).toBe("other_renderers");
+    // A pod holds several packs (decision d69849d3): the one-set refusal is
+    // gone, so its code reads as a plain failure.
+    expect(refusal("RENDERER_HOST_SET_TAKEN")).toBe("failed");
   });
 
   it("anything untyped is a plain failure, never a guessed reason", () => {
@@ -488,11 +490,8 @@ describe("every reason the pod's renderer install throws is worded", () => {
     expect(fetchReasons.filter((r) => !WORDED_REASONS.includes(r))).toEqual([]);
   });
 
-  it("maps the one-set and 'needs a newer pod' refusals the install throws", () => {
-    for (const code of [
-      "RENDERER_HOST_SET_TAKEN",
-      "RENDERER_BUNDLE_REQUIRES_UNMET",
-    ]) {
+  it("maps the 'needs a newer pod' refusal the install throws", () => {
+    for (const code of ["RENDERER_BUNDLE_REQUIRES_UNMET"]) {
       expect(installSource).toContain(`"${code}"`);
       expect(WORDED_REASONS).toContain(code);
     }

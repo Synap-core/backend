@@ -5582,8 +5582,33 @@ BEGIN
   END IF;
 END $$;
 
-CREATE UNIQUE INDEX IF NOT EXISTS "renderer_host_modules_one_set"
-  ON "renderer_host_modules" ("module");
+-- 0503: a pod holds a host-module set per renderer pack, so 0436's one-set
+-- index (a unique `module`) is gone; the primary key keeps each pack apart.
+DROP INDEX IF EXISTS "renderer_host_modules_one_set";
+
+-- Renderer pack choices (0503): which pack draws each content type
+-- (`content_type` `*` = the default pack), pod-wide (scope `pod`) or, later,
+-- for one person (scope `user`). A removed pack takes its choices with it.
+-- Mirrors 0503.
+CREATE TABLE IF NOT EXISTS "renderer_pack_choices" (
+  "scope"        text        NOT NULL,
+  "user_id"      text,
+  "content_type" text        NOT NULL,
+  "bundle_slug"  text        NOT NULL
+    REFERENCES "renderer_bundles"("slug") ON DELETE CASCADE,
+  "created_at"   timestamptz NOT NULL DEFAULT now(),
+  "updated_at"   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "renderer_pack_choices_scope_check"
+    CHECK ("scope" IN ('pod', 'user')),
+  CONSTRAINT "renderer_pack_choices_user_check"
+    CHECK (("scope" = 'user') = ("user_id" IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "renderer_pack_choices_one"
+  ON "renderer_pack_choices" ("scope", (coalesce("user_id", '')), "content_type");
+
+CREATE INDEX IF NOT EXISTS "renderer_pack_choices_bundle_idx"
+  ON "renderer_pack_choices" ("bundle_slug");
 
 -- Renderer bundle updates (0449): the installed definition's full digest, the
 -- definitions kept for Undo (current + N-1) and what the after-sync pass

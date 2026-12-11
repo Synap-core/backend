@@ -15,11 +15,18 @@
  * licensed kit goes only to a full key's host).
  *
  * The 200's ETag and body come from ONE read (`readRendererHostModules`), so
- * a host never caches modules under another set's tag.
+ * a host never caches modules under another set's tag. `?bundleSlug=` names
+ * a pack (several packs per pod, decision d69849d3); absent = the default
+ * pack, as before.
+ *
+ *   GET /renderers/choices    the pod's pack choices (`{ default, types }`),
+ *     refused to a scoped key, as the host modules. Changing them is a
+ *     person's act on pod admin (`renderers.setChoices`): no REST write.
  */
 
 import { z } from "zod";
 import type { Context } from "hono";
+import { RENDERER_BUNDLE_SLUG } from "@synap-core/types/renderables";
 import {
   hasScope,
   httpStatusForTrpcError,
@@ -33,7 +40,19 @@ import {
   readRendererHostModules,
   readRendererSetSha256,
 } from "../../../services/renderers/read-renderer-bundle.js";
+import { readRendererPackChoices } from "../../../services/renderers/renderer-pack-choices.js";
 import { ifNoneMatchHits } from "../../../services/sharing/public-read.js";
+
+const ChoicesSchema = z.object({
+  default: z.string().nullable(),
+  types: z.record(z.string(), z.string()),
+});
+
+/** `?bundleSlug=`: a pack's slug, else the default pack. */
+function bundleSlugOf(c: Context): string | undefined {
+  const raw = c.req.query("bundleSlug");
+  return raw && RENDERER_BUNDLE_SLUG.test(raw) ? raw : undefined;
+}
 
 const HostModulesSchema = z.object({
   setSha256: z.string(),
@@ -78,8 +97,9 @@ export function registerRenderersRoutes(app: HubHono): void {
       return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
     }
     try {
+      const bundleSlug = bundleSlugOf(c);
       // The set's identity first: a 304 never reads the modules.
-      const current = await readRendererSetSha256();
+      const current = await readRendererSetSha256(bundleSlug);
       if (!current) return noBundle(c);
       const cacheHeaders = (setSha256: string) => ({
         ETag: hostModulesEtag(setSha256),
@@ -90,7 +110,7 @@ export function registerRenderersRoutes(app: HubHono): void {
       ) {
         return c.body(null, 304, cacheHeaders(current));
       }
-      const read = await readRendererHostModules({});
+      const read = await readRendererHostModules({ bundleSlug });
       // `notModified` needs a known set, and none was sent.
       if (read.notModified)
         return c.body(null, 304, cacheHeaders(read.setSha256));
@@ -108,6 +128,35 @@ export function registerRenderersRoutes(app: HubHono): void {
         ?.reasonCode;
       if (reason === NO_RENDERER_BUNDLE) return noBundle(c);
       logger.error({ err }, "renderers.hostModules failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  registerOpenApi(app, {
+    method: "get",
+    path: "/renderers/choices",
+    tags: ["Renderers"],
+    summary: "Read which renderer pack draws what",
+    description:
+      "The pod's renderer pack choices: the default pack (`default`) and a pack per content type (`types`, keyed `document`, `entity-card`, `entity-detail`, `views.<type>`, or an engine page).",
+    responses: {
+      200: { description: "The pod's pack choices", schema: ChoicesSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  app.get("/renderers/choices", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    try {
+      return c.json(await readRendererPackChoices(), 200);
+    } catch (err) {
+      logger.error({ err }, "renderers.choices failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)
