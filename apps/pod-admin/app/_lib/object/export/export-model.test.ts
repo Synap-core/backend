@@ -237,7 +237,6 @@ describe("a downloaded copy's file name", () => {
     // Cut by code points: an emoji is never cut in half.
     const emoji = copyFileName(`${"a".repeat(99)}😀😀`, "md", "x");
     expect(emoji).toBe(`${"a".repeat(99)}😀.md`);
-    expect(emoji).not.toMatch(/[\uD800-\uDFFF](?![\uDC00-\uDFFF])\./);
   });
 
   it("never a name Windows reserves; nothing left: the fallback", () => {
