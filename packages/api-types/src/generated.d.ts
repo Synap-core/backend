@@ -28116,6 +28116,23 @@ export interface SessionRunner {
 	 */
 	exitCode?: string | null;
 	verdict?: string | null;
+	/**
+	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
+	 * claim order; `null` = not a worker's run. Absent on a row not built by
+	 * the loader.
+	 */
+	epoch?: number | null;
+	/**
+	 * The run was REPLACED (0510): when, by what (`fenced_by`: the newer run's
+	 * process key, `handoff` or `closed`) and the epoch of the run that took
+	 * over (`null` = not a newer run, or not among the rows read). Absent = it
+	 * was not replaced. A fenced runner reads `ended` and not live.
+	 */
+	fenced?: {
+		at: string;
+		by: string;
+		epoch: number | null;
+	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -28186,6 +28203,20 @@ export interface HolderRunner {
 	 */
 	exitCode: string | null;
 	verdict: string | null;
+	/**
+	 * This run TOOK OVER from an earlier run of the session that was replaced
+	 * by its claim (0510, the run fence): its own epoch, and where the replaced
+	 * run ran and when it was last heard from. Absent = it replaced no run.
+	 */
+	tookOver?: {
+		epoch: number | null;
+		from: {
+			/** When the replaced run last called the pod. */
+			lastSeenAt: string;
+			machineUserId: string | null;
+			processHost: string | null;
+		};
+	};
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
