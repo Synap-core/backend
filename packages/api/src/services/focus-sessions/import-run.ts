@@ -27,6 +27,7 @@
  * swallowed error.
  */
 
+import { isUuid } from "@synap-core/types/property-render";
 import {
   db,
   and,
@@ -115,8 +116,6 @@ const DOC_COLUMNS = {
   groupKeys: drizzleSql<unknown>`${documents.metadata} #> '{importCuration,groupKeys}'`,
 };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export async function readImportRun(args: {
   sessionId: string;
   userId: string;
@@ -159,7 +158,7 @@ export async function readImportRun(args: {
   // A manifest id that is not a uuid can name no document: the model reports
   // it as gone, it is never sent to the uuid column.
   const manifestIds = facts.manifestIds.slice(0, IMPORT_RUN_ITEMS_MAX);
-  const lookup = manifestIds.filter((id) => UUID.test(id));
+  const lookup = manifestIds.filter((id) => isUuid(id));
   const [byManifest, curated, filed, detail] = await Promise.all([
     lookup.length
       ? database
