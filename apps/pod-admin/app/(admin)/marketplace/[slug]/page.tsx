@@ -9,8 +9,10 @@
  * (page grammar §2): the main column shows the current step, the rail every
  * step the package needs (`installSteps`), each done step folded into its
  * answer. Steps: What you get → Where it applies (folded to its answer when
- * the package declares one) → [One thing to set up first, only when the pod
- * refused for a setup need] → Review and add → Ready. One filled button per
+ * the package declares one) → [One thing to set up first, when the preview
+ * names one or the pod refused for one] → [Connect, when the tool signs in
+ * to a service: connect first, install last, S2] → Review and add → Ready
+ * (with Try it, the package's declared first read). One filled button per
  * step.
  *
  * Review is the ONE list of what the install will do (`reviewLines`), read
@@ -36,6 +38,11 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
+import { resolveToolLabel } from "@synap-core/types/vocabulary";
+import {
+  capabilityPresentationOf,
+  type CapabilityFirstRun,
+} from "@synap-core/types/capability-manifest";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
@@ -63,24 +70,32 @@ import {
 import {
   catalogDetailHref,
   catalogKindLabel,
+  countNoun,
   describeInstall,
   installBlockedHint,
   type InstallSummary,
 } from "../_lib/catalog-model";
 import { en, fr } from "../_lib/install-copy";
 import {
+  connectPlanOf,
+  firstRunArgs,
   firstSessionOf,
   installSteps,
   nextStep,
   readyNextOf,
   reviewHeadline,
   reviewLines,
+  setupNeedFromPreview,
   setupNeedOf,
+  tryAnswerOf,
+  wayLines,
+  wayName,
   type InstallT,
   type InstalledCard,
   type ReviewLine,
   type SetupNeed,
   type StepKey,
+  type TryAnswer,
 } from "../_lib/install-flow-model";
 import {
   confirmItems,
@@ -232,8 +247,16 @@ function packageHeader(pkg: CatalogDetail) {
   };
 }
 
-/** A template's declared promise (`meta.start.promise`), else its description. */
+/**
+ * The package's one-line promise: a capability's (`promise`, S2), a
+ * template's (`meta.start.promise`), else its description.
+ */
 function promiseOf(pkg: CatalogDetail): string | null {
+  const own =
+    pkg.objectKind === "capability"
+      ? capabilityPresentationOf(pkg.definition).promise
+      : null;
+  if (own) return own;
   const start = (
     pkg.definition as { meta?: { start?: { promise?: unknown } } } | null
   )?.meta?.start;
@@ -327,11 +350,27 @@ function GuidedInstall({
       })
     : [];
   const need = preflight.data?.workspace ?? null;
+  // Connect first, install last (S2): the preview's way to connect, and what
+  // only a pod admin can set up for it, are known before anything is tried.
+  const connectPlan = connectPlanOf(preflight.data?.connect ?? null);
+  const shownSetup = setup ?? setupNeedFromPreview(preflight.data?.setup);
+  const ahead = { setup: shownSetup !== null, connect: connectPlan !== null };
+  // A setup the preview no longer names (an admin fixed it): go on.
+  const step: StepKey =
+    at === "setup" && !shownSetup ? nextStep("setup", need, ahead) : at;
   const steps = installSteps(t, {
-    at,
+    at: step,
     need,
     spaceName: space?.name ?? null,
-    setup: setup !== null,
+    setup: shownSetup !== null,
+    connect: connectPlan !== null,
+    connectAnswer: connectPlan
+      ? wayName(
+          t,
+          connectPlan.way,
+          resolveServiceName(connectPlan.way.provider)
+        )
+      : null,
     headline: reviewHeadline(lines),
   });
 
@@ -438,7 +477,7 @@ function GuidedInstall({
         <section
           aria-labelledby="install-step"
           className="flex flex-col gap-4"
-          data-install-step={at}
+          data-install-step={step}
         >
           {position >= 0 && (
             <StepPosition
@@ -453,40 +492,52 @@ function GuidedInstall({
             id="install-step"
             className="text-[16px] font-medium tracking-tight text-foreground"
           >
-            {stepLabel(t, at)}
+            {stepLabel(t, step)}
           </h2>
 
-          {at === "what" && (
+          {step === "what" && (
             <WhatStep
               t={t}
               pkg={pkg}
               preflight={preflight}
               lines={lines}
-              onNext={() => setAt(nextStep("what", need))}
+              onNext={() => setAt(nextStep("what", need, ahead))}
             />
           )}
 
-          {at === "where" && preflight.data && (
+          {step === "where" && preflight.data && (
             <WhereStep
               t={t}
               need={preflight.data.workspace}
               value={space}
               onChange={setSpace}
+              onNext={() => setAt(nextStep("where", need, ahead))}
+            />
+          )}
+
+          {step === "setup" && shownSetup && (
+            <SetupStep
+              t={t}
+              need={shownSetup}
+              busy={install.isPending || preflight.isFetching}
+              before={setup === null}
+              onFields={() => setAt("review")}
+              onAgain={() =>
+                setup === null ? void preflight.refetch() : void runInstall()
+              }
+            />
+          )}
+
+          {step === "connect" && connectPlan && (
+            <ConnectStep
+              t={t}
+              plan={connectPlan}
+              onConnected={() => void preflight.refetch()}
               onNext={() => setAt("review")}
             />
           )}
 
-          {at === "setup" && setup && (
-            <SetupStep
-              t={t}
-              need={setup}
-              busy={install.isPending}
-              onFields={() => setAt("review")}
-              onAgain={() => void runInstall()}
-            />
-          )}
-
-          {at === "review" && (
+          {step === "review" && (
             <ReviewStep
               t={t}
               pkg={pkg}
@@ -506,7 +557,14 @@ function GuidedInstall({
             />
           )}
 
-          {at === "ready" && done && <ReadyStep t={t} pkg={pkg} done={done} />}
+          {step === "ready" && done && (
+            <ReadyStep
+              t={t}
+              pkg={pkg}
+              done={done}
+              spaceId={space?.id ?? null}
+            />
+          )}
         </section>
       </ObjectPage>
     </PageShell>
@@ -517,6 +575,7 @@ const STEP_LABEL = {
   what: "step.what",
   where: "step.where",
   setup: "step.setup",
+  connect: "step.connect",
   review: "step.review",
   ready: "step.ready",
 } as const satisfies Record<StepKey, keyof typeof en>;
@@ -585,9 +644,14 @@ function WhatStep({
   const gives = lines.filter(
     (l) => l.key.startsWith("adds:") || l.key === "report:create"
   );
+  const outcomes =
+    pkg.objectKind === "capability"
+      ? capabilityPresentationOf(pkg.definition).outcomes
+      : [];
   return (
     <div className="flex flex-col gap-4">
       <Provenance pkg={pkg} />
+      {outcomes.length > 0 && <Outcomes t={t} outcomes={outcomes} />}
       {gives.length > 0 && <ReviewList t={t} lines={gives} />}
       <UpdatePromise />
       <Button
@@ -599,6 +663,132 @@ function WhatStep({
       >
         {t("what.continue", { name: pkg.name })}
       </Button>
+    </div>
+  );
+}
+
+/**
+ * "What it gives your pod": up to three outcomes the capability declares,
+ * each a question the pod can now answer, its actions one disclosure away.
+ */
+function Outcomes({
+  t,
+  outcomes,
+}: {
+  t: InstallT;
+  outcomes: ReturnType<typeof capabilityPresentationOf>["outcomes"];
+}) {
+  const locale = useConsoleLocale();
+  return (
+    <section aria-label={t("what.outcomes")} className="flex flex-col gap-2">
+      <h3 className="text-[13px] font-medium text-foreground">
+        {t("what.outcomes")}
+      </h3>
+      <ul className="grid gap-2 sm:grid-cols-3" data-outcomes>
+        {outcomes.map((o) => (
+          <li
+            key={o.key}
+            className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
+          >
+            <span className="text-[13px] font-medium leading-snug text-foreground">
+              {o.question}
+            </span>
+            <details>
+              <summary
+                className={`w-fit cursor-pointer rounded-sm text-[12px] text-primary ${FOCUS_RING}`}
+              >
+                {countNoun("verb", o.verbs.length, locale)}
+              </summary>
+              <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-foreground/70">
+                {o.verbs.map((v) => (
+                  <li key={v}>{resolveToolLabel(v, "imperative")}</li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Connect first, install last (founder, 10 Dec 2026): the recommended way to
+ * connect, said as what it means (who acts, what more it gives), connected
+ * here with the same section a tool's page uses; every other way behind one
+ * disclosure. The connection stays if the person stops here.
+ */
+function ConnectStep({
+  t,
+  plan,
+  onConnected,
+  onNext,
+}: {
+  t: InstallT;
+  plan: NonNullable<ReturnType<typeof connectPlanOf>>;
+  onConnected: () => void;
+  onNext: () => void;
+}) {
+  const service = resolveServiceName(plan.way.provider);
+  const connect = useProviderConnect(plan.way.provider, {
+    onChange: onConnected,
+  });
+  const connected = connect?.view.kind === "connected";
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
+        <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
+          {wayName(t, plan.way, service)}
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-normal text-primary">
+            {t("connect.recommended")}
+          </span>
+        </p>
+        {wayLines(t, plan.way, service).map((line) => (
+          <p key={line} className="text-[12.5px] text-foreground/70">
+            {line}
+          </p>
+        ))}
+      </div>
+      {connect && <ProviderConnectSection connect={connect} withAction />}
+      {plan.others.length > 0 && (
+        <details className="flex flex-col gap-1">
+          <summary
+            className={`w-fit cursor-pointer rounded-sm text-[12.5px] text-primary ${FOCUS_RING}`}
+          >
+            {t("connect.others", { n: plan.others.length })}
+          </summary>
+          <ul className="mt-1 flex flex-col gap-2 pl-3">
+            {plan.others.map((w) => (
+              <li key={w.key} className="flex flex-col gap-0.5">
+                <span className="text-[12.5px] text-foreground">
+                  {wayName(t, w, service)}
+                </span>
+                {wayLines(t, w, service).map((line) => (
+                  <span key={line} className="text-[12px] text-foreground/65">
+                    {line}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 pl-3 text-[12px] text-foreground/65">
+            {t("connect.othersWhen")}
+          </p>
+        </details>
+      )}
+      <p className="text-[12px] text-foreground/65">{t("connect.kept")}</p>
+      <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3">
+        <Button
+          size="sm"
+          radius="md"
+          color={connected ? "primary" : "default"}
+          variant={connected ? "solid" : "light"}
+          className="w-fit"
+          onPress={onNext}
+        >
+          {connected ? t("connect.continue") : t("connect.later")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -849,12 +1039,15 @@ function SetupStep({
   t,
   need,
   busy,
+  before = false,
   onFields,
   onAgain,
 }: {
   t: InstallT;
   need: SetupNeed;
   busy: boolean;
+  /** Named by the preview, before anything was tried (no "add it again"). */
+  before?: boolean;
   onFields: () => void;
   onAgain: () => void;
 }) {
@@ -879,21 +1072,24 @@ function SetupStep({
         </>
       ) : (
         <>
-          <p className="text-[13px] text-foreground">
-            {provider
-              ? t("setup.connect", { service: resolveServiceName(provider) })
-              : t("setup.connectAny")}
-          </p>
+          {!before && (
+            <p className="text-[13px] text-foreground">
+              {provider
+                ? t("setup.connect", { service: resolveServiceName(provider) })
+                : t("setup.connectAny")}
+            </p>
+          )}
           {connect && <ProviderConnectSection connect={connect} withAction />}
           <Button
             size="sm"
             radius="md"
-            variant="flat"
+            variant={before ? "solid" : "flat"}
+            color={before ? "primary" : "default"}
             className="w-fit"
             isLoading={busy}
             onPress={onAgain}
           >
-            {t("setup.again")}
+            {before ? t("setup.check") : t("setup.again")}
           </Button>
         </>
       )}
@@ -906,10 +1102,13 @@ function ReadyStep({
   t,
   pkg,
   done,
+  spaceId,
 }: {
   t: InstallT;
   pkg: CatalogDetail;
   done: Done;
+  /** The space the package was added to, when one was picked. */
+  spaceId: string | null;
 }) {
   const { summary } = done;
   const pending = summary.tone === "stale";
@@ -955,7 +1154,12 @@ function ReadyStep({
           )}
         </>
       ) : done.toolKey ? (
-        <ReadyTool t={t} toolKey={done.toolKey} />
+        <ReadyTool
+          t={t}
+          toolKey={done.toolKey}
+          firstRun={capabilityPresentationOf(pkg.definition).firstRun}
+          spaceId={spaceId}
+        />
       ) : pkg.objectKind === "capability" || pkg.objectKind === "skill" ? (
         <Link href={navHref("tools")} className={LINK_BUTTON}>
           {t("ready.allTools")}
@@ -967,10 +1171,21 @@ function ReadyStep({
 
 /**
  * A tool just added: connect its account when it needs one not connected
- * yet (the connect lives on the tool's page), else open it. The card is the
- * one `capabilities.catalog` read the Tools page draws.
+ * yet (the connect lives on the tool's page); else Try it, its declared
+ * first read on the person's own data, when it has one, and open it. The
+ * card is the one `capabilities.catalog` read the Tools page draws.
  */
-function ReadyTool({ t, toolKey }: { t: InstallT; toolKey: string }) {
+function ReadyTool({
+  t,
+  toolKey,
+  firstRun,
+  spaceId,
+}: {
+  t: InstallT;
+  toolKey: string;
+  firstRun: CapabilityFirstRun | null;
+  spaceId: string | null;
+}) {
   const catalog = trpc.capabilities.catalog.useQuery(CATALOG_INPUT, {
     ...CAPABILITY_READ_OPTIONS,
     retry: false,
@@ -1006,15 +1221,23 @@ function ReadyTool({ t, toolKey }: { t: InstallT; toolKey: string }) {
   }
   const service =
     next.kind === "connect" ? resolveServiceName(next.provider) : "";
+  // Try it leads once the tool can run; opening it is then the quiet door.
+  const trying = next.kind === "open" && firstRun !== null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {next.kind === "connect" && (
         <p className="text-[12.5px] text-foreground/70">
           {t("ready.connectWhy", { service })}
         </p>
       )}
+      {trying && firstRun && (
+        <TryIt t={t} firstRun={firstRun} spaceId={spaceId} />
+      )}
       <div className="flex flex-wrap items-center gap-3">
-        <Link href={capabilityPageHref(next.id)} className={LINK_BUTTON}>
+        <Link
+          href={capabilityPageHref(next.id)}
+          className={trying ? QUIET_LINK : LINK_BUTTON}
+        >
           {next.kind === "connect"
             ? t("ready.connect", { service })
             : t("ready.open", { name: next.name })}
@@ -1025,6 +1248,148 @@ function ReadyTool({ t, toolKey }: { t: InstallT; toolKey: string }) {
       </div>
     </div>
   );
+}
+
+/**
+ * Try it: the capability's declared first read (`firstRun`, a read: the pod
+ * runs it as the person, no write) on the person's own data, its answer said
+ * inline. The arguments it asks for are typed here; a space to run in is the
+ * one picked, else the first the person has.
+ */
+function TryIt({
+  t,
+  firstRun,
+  spaceId,
+}: {
+  t: InstallT;
+  firstRun: CapabilityFirstRun;
+  spaceId: string | null;
+}) {
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    retry: false,
+    enabled: spaceId === null,
+  });
+  const run = trpc.capabilities.execute.useMutation();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [answer, setAnswer] = useState<TryAnswer | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const space = spaceId ?? spaces.data?.[0]?.id ?? null;
+  const { args, missing } = firstRunArgs(firstRun, values);
+
+  async function go() {
+    if (!space) return;
+    setFailed(null);
+    try {
+      const out = await run.mutateAsync({
+        verbId: firstRun.verb,
+        workspaceId: space,
+        parameters: args,
+      });
+      setAnswer(tryAnswerOf(out));
+    } catch (err) {
+      setAnswer(null);
+      setFailed(readableError(errorDetail(err)) ?? t("ready.tryRefused"));
+    }
+  }
+
+  return (
+    <section
+      aria-label={t("ready.tryTitle")}
+      className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
+      data-try-it
+    >
+      <h3 className="text-[13px] font-medium text-foreground">
+        {t("ready.tryTitle")}
+      </h3>
+      {(firstRun.ask ?? []).map((a) => (
+        <Input
+          key={a.name}
+          size="sm"
+          radius="md"
+          variant="bordered"
+          label={a.label}
+          placeholder={a.example}
+          value={values[a.name] ?? ""}
+          onValueChange={(v) => setValues((prev) => ({ ...prev, [a.name]: v }))}
+          isDisabled={run.isPending}
+          className="max-w-xs"
+        />
+      ))}
+      {spaces.error && spaceId === null ? (
+        <ResourceRowError
+          message={t("where.failed")}
+          onRetry={() => void spaces.refetch()}
+        />
+      ) : !space && !spaces.isLoading ? (
+        <p className="text-[12px] text-foreground/65">
+          {t("ready.tryNoSpace")}
+        </p>
+      ) : null}
+      <Button
+        size="sm"
+        radius="md"
+        color={answer ? "default" : "primary"}
+        variant={answer ? "flat" : "solid"}
+        className="w-fit"
+        isDisabled={missing.length > 0 || !space}
+        isLoading={run.isPending}
+        onPress={() => void go()}
+      >
+        {answer ? t("ready.tryAgain") : t("ready.try")}
+      </Button>
+      {failed && <p className="text-[12.5px] text-status-down">{failed}</p>}
+      {answer && <TryResult t={t} answer={answer} />}
+    </section>
+  );
+}
+
+function TryResult({ t, answer }: { t: InstallT; answer: TryAnswer }) {
+  switch (answer.kind) {
+    case "ran":
+      return answer.raw !== null ? (
+        <div className="flex flex-col gap-1" role="status">
+          <p className="text-[12.5px] text-foreground/80">
+            {t("ready.tryRaw")}
+          </p>
+          <pre className="max-h-48 overflow-auto rounded-md bg-foreground/[0.04] p-2 text-[11.5px] text-foreground/75">
+            {answer.raw}
+          </pre>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1" role="status">
+          <p className="text-[12.5px] text-status-healthy">
+            {t("ready.tryFound", { n: answer.count })}
+          </p>
+          {answer.items.length > 0 && (
+            <ul className="flex flex-col gap-0.5 pl-3 text-[12.5px] text-foreground/75">
+              {answer.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    case "proposed":
+      return (
+        <p className="text-[12.5px] text-status-stale" role="status">
+          {t("ready.tryProposed")}{" "}
+          {answer.proposalId && (
+            <Link
+              href={navHref("review", { focus: answer.proposalId })}
+              className={QUIET_LINK}
+            >
+              {t("ready.openReview")}
+            </Link>
+          )}
+        </p>
+      );
+    case "refused":
+      return (
+        <p className="text-[12.5px] text-status-down" role="status">
+          {answer.message ?? t("ready.tryRefused")}
+        </p>
+      );
+  }
 }
 
 /**

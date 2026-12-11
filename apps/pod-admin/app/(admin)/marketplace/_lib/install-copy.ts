@@ -21,6 +21,7 @@ export const en = {
   "step.what": "What you get",
   "step.where": "Where it applies",
   "step.setup": "One thing to set up first",
+  "step.connect": "Connect your account",
   "step.review": "Review and add",
   "step.ready": "Ready",
   "step.news": "What's new",
@@ -41,6 +42,36 @@ export const en = {
   "what.noPreview":
     "The pod couldn't check this package against your pod. Nothing was written.",
   "what.checking": "Checking it against your pod…",
+
+  "what.outcomes": "What it gives your pod",
+
+  "connect.recommended": "Recommended",
+  "connect.wayAccount": "Your {service} account",
+  "connect.wayKey": "A key",
+  "connect.actsBot": "Acts as {service}'s app, not as you.",
+  "connect.actsPerson": "Acts as you on {service}.",
+  "connect.givesEvents": "Also tells your pod when something happens there.",
+  "connect.gives": "Also gives: {what}",
+  "connect.podWide": "One connection for the whole pod, made by a pod admin.",
+  "connect.others":
+    "{n, plural, one {# other way to connect} other {# other ways to connect}}",
+  "connect.othersWhen":
+    "Another way is chosen on the tool's page once it is added.",
+  "connect.kept": "The connection stays, even if you stop here.",
+  "connect.continue": "Continue",
+  "connect.later": "Connect later",
+
+  "setup.check": "Check again",
+
+  "ready.tryTitle": "Try it on your data",
+  "ready.try": "Try it",
+  "ready.tryAgain": "Try again",
+  "ready.tryFound":
+    "{n, plural, =0 {It ran: nothing found.} one {It ran and found # item.} other {It ran and found # items.}}",
+  "ready.tryRaw": "It ran. What it answered:",
+  "ready.tryProposed": "The pod asked for a review before running it.",
+  "ready.tryRefused": "It didn't run.",
+  "ready.tryNoSpace": "Trying it needs a space to run in, and none is listed.",
 
   "review.addsWith": "Adds the {noun} {name} with {count}",
   "review.adds": "Adds the {noun} {name}",
@@ -116,6 +147,7 @@ export const fr: Catalog<typeof en> = {
   "step.what": "Ce que vous obtenez",
   "step.where": "Où il s’applique",
   "step.setup": "Une chose à préparer d’abord",
+  "step.connect": "Connecter votre compte",
   "step.review": "Vérifier et ajouter",
   "step.ready": "Prêt",
   "step.news": "Les nouveautés",
@@ -136,6 +168,39 @@ export const fr: Catalog<typeof en> = {
   "what.noPreview":
     "Le pod n’a pas pu vérifier ce paquet sur votre pod. Rien n’a été écrit.",
   "what.checking": "Vérification sur votre pod…",
+
+  "what.outcomes": "Ce qu’il apporte à votre pod",
+
+  "connect.recommended": "Recommandé",
+  "connect.wayAccount": "Votre compte {service}",
+  "connect.wayKey": "Une clé",
+  "connect.actsBot": "Agit en tant qu’application {service}, pas en votre nom.",
+  "connect.actsPerson": "Agit en votre nom sur {service}.",
+  "connect.givesEvents":
+    "Prévient aussi votre pod quand quelque chose s’y passe.",
+  "connect.gives": "Apporte aussi : {what}",
+  "connect.podWide":
+    "Une seule connexion pour tout le pod, faite par un admin du pod.",
+  "connect.others":
+    "{n, plural, one {# autre façon de se connecter} other {# autres façons de se connecter}}",
+  "connect.othersWhen":
+    "Une autre façon se choisit sur la page de l’outil, une fois ajouté.",
+  "connect.kept": "La connexion reste, même si vous vous arrêtez ici.",
+  "connect.continue": "Continuer",
+  "connect.later": "Connecter plus tard",
+
+  "setup.check": "Vérifier à nouveau",
+
+  "ready.tryTitle": "L’essayer sur vos données",
+  "ready.try": "L’essayer",
+  "ready.tryAgain": "Réessayer",
+  "ready.tryFound":
+    "{n, plural, =0 {Exécuté : rien trouvé.} one {Exécuté : # élément trouvé.} other {Exécuté : # éléments trouvés.}}",
+  "ready.tryRaw": "Exécuté. Sa réponse :",
+  "ready.tryProposed": "Le pod a demandé une vérification avant de l’exécuter.",
+  "ready.tryRefused": "Il ne s’est pas exécuté.",
+  "ready.tryNoSpace":
+    "Pour l’essayer, il faut un espace où l’exécuter, et aucun n’est listé.",
 
   "review.addsWith": "Ajoute l’{noun} {name} avec {count}",
   "review.adds": "Ajoute l’{noun} {name}",

@@ -213,6 +213,21 @@ export const en = {
   "installed.current": "Matches the catalog.",
   "installed.promise":
     "When the catalog changes it, what nobody edited follows on its own and what you edit waits for your choice in Updates.",
+  "actions.title": "Its actions",
+  "actions.added": "{n, plural, one {Adds # action} other {Adds # actions}}",
+  "actions.changed":
+    "{n, plural, one {Changes # action} other {Changes # actions}}",
+  "actions.removed":
+    "{n, plural, one {Removes # action} other {Removes # actions}}",
+  "actions.none": "Its actions stay as they are.",
+  "actions.unread": "Couldn’t compare its actions with the catalog: {reason}",
+  "actions.breaking":
+    "{n, plural, one {# change can break something you use} other {# changes can break something you use}}",
+  "actions.removedUse": "{action} is removed. Used by:",
+  "actions.argumentsUse": "{action} takes new arguments. Used by:",
+  "actions.breakingNote":
+    "Check these after the update. A removed action stays on your pod, but the catalog no longer maintains it.",
+  "actions.seeThem": "See them",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -435,4 +450,22 @@ export const fr: Catalog<typeof en> = {
   "installed.current": "Correspond au catalogue.",
   "installed.promise":
     "Quand le catalogue le change, ce que personne n’a modifié suit seul, et ce que vous modifiez attend votre choix dans Mises à jour.",
+  "actions.title": "Ses actions",
+  "actions.added":
+    "{n, plural, one {Ajoute # action} other {Ajoute # actions}}",
+  "actions.changed":
+    "{n, plural, one {Modifie # action} other {Modifie # actions}}",
+  "actions.removed":
+    "{n, plural, one {Retire # action} other {Retire # actions}}",
+  "actions.none": "Ses actions restent telles quelles.",
+  "actions.unread":
+    "Impossible de comparer ses actions avec le catalogue : {reason}",
+  "actions.breaking":
+    "{n, plural, one {# changement peut casser quelque chose que vous utilisez} other {# changements peuvent casser quelque chose que vous utilisez}}",
+  "actions.removedUse": "{action} est retirée. Utilisée par :",
+  "actions.argumentsUse":
+    "{action} prend de nouveaux arguments. Utilisée par :",
+  "actions.breakingNote":
+    "Vérifiez-les après la mise à jour. Une action retirée reste sur votre pod, mais le catalogue ne l’entretient plus.",
+  "actions.seeThem": "Les voir",
 };

@@ -474,6 +474,12 @@ export interface ConnState {
    * this is what finally makes "connected" mean USABLE instead of merely listed.
    */
   reauthConnIds: Set<string>;
+  /**
+   * Whether the pod has a connection service: true when one resolved, false
+   * when none is configured, null when it faulted. Optional: a state built
+   * before it was read (tests, older callers) says nothing about it.
+   */
+  broker?: boolean | null;
 }
 
 /**
@@ -680,6 +686,11 @@ export async function loadConnState(
   let providerAvailable: Set<string> | null = null;
   let providerConnFault: ConnState["providerConnFault"] = null;
   const resolved = await resolveBroker("nango");
+  const broker = resolved.ok
+    ? true
+    : resolved.reason === "not-configured"
+      ? false
+      : null;
   if (!resolved.ok) {
     // No broker at all is a legitimate state (no connectors on this pod).
     if (resolved.reason !== "not-configured") {
@@ -771,6 +782,7 @@ export async function loadConnState(
     vaultExists,
     vaultMeta,
     reauthConnIds,
+    broker,
   };
 }
 
