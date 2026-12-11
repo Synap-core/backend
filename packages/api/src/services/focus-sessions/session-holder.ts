@@ -38,6 +38,8 @@
  * the runners the derivation already read (no query of its own): the live
  * runner its word came from, else that agent's most recently seen runner
  * (`live: false`), else none. "Claude Code on devbox, opus, busy" on a card.
+ * A run that replaced an earlier one by its claim (0510, the run fence) says
+ * so (`runner.tookOver`): the session page's "Run 2 took over" line.
  * A subagent's runner (`*-subagent` harness) is never read here: it shares
  * its lead's agent user and runs inside its process (`isSubagentHarness`).
  *
@@ -146,6 +148,20 @@ export interface HolderRunner {
    */
   exitCode: string | null;
   verdict: string | null;
+  /**
+   * This run TOOK OVER from an earlier run of the session that was replaced
+   * by its claim (0510, the run fence): its own epoch, and where the replaced
+   * run ran and when it was last heard from. Absent = it replaced no run.
+   */
+  tookOver?: {
+    epoch: number | null;
+    from: {
+      machineUserId: string | null;
+      processHost: string | null;
+      /** When the replaced run last called the pod. */
+      lastSeenAt: string;
+    };
+  };
 }
 
 export interface SessionHolder {
@@ -200,6 +216,9 @@ export type HolderFactRunner = Pick<
       | "processHost"
       | "exitCode"
       | "verdict"
+      | "processId"
+      | "epoch"
+      | "fenced"
     >
   >;
 
@@ -280,7 +299,29 @@ export function deriveSessionHolder(
     (verdict.agentUserId
       ? runners.find((r) => r.agentUserId === verdict.agentUserId)
       : undefined);
-  return { ...verdict, runner: runner ? holderRunnerOf(runner) : null };
+  if (!runner) return { ...verdict, runner: null };
+  // The run it replaced by its claim, the most recently seen (0510).
+  const replaced = runner.processId
+    ? runners.find((r) => r.fenced?.by === runner.processId)
+    : undefined;
+  return {
+    ...verdict,
+    runner: {
+      ...holderRunnerOf(runner),
+      ...(replaced
+        ? {
+            tookOver: {
+              epoch: runner.epoch ?? null,
+              from: {
+                machineUserId: replaced.machineUserId ?? null,
+                processHost: replaced.processHost ?? null,
+                lastSeenAt: replaced.lastSeenAt,
+              },
+            },
+          }
+        : {}),
+    },
+  };
 }
 
 /** The verdict's word, and the runner it came from when it did. */

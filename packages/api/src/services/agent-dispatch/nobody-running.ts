@@ -166,8 +166,9 @@ export async function listSessionsNobodyRuns(q: {
         // AND by writing to it (`reviveSessionForWrite`, no runner headers:
         // Cursor, claude.ai, an old CLI, a long edit), so no row is no
         // evidence. Died = the holder has rows on the session, none live,
-        // and its newest one said `ended` or was last seen longer ago than
-        // the quiet clock. A person's or Synap AI's claim always counts.
+        // and its newest one said `ended`, was replaced (fenced, 0510) or was
+        // last seen longer ago than the quiet clock. A person's or Synap AI's
+        // claim always counts.
         drizzleSql`NOT EXISTS (
           SELECT 1 FROM playbook_runs claim_pr
           WHERE claim_pr.session_id = ${outer(focusSessions.id)}
@@ -184,6 +185,7 @@ export async function listSessionsNobodyRuns(q: {
                   AND ${runnerLiveSql("claim_sr")})
               OR coalesce((
                 SELECT claim_sr.state IS DISTINCT FROM 'ended'
+                  AND claim_sr.fenced_at IS NULL
                   AND claim_sr.last_seen_at > now() - make_interval(secs => ${CLAIM_QUIET_SECONDS})
                 FROM session_runners claim_sr
                 WHERE claim_sr.session_id = claim_pr.session_id
