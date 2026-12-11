@@ -86,7 +86,7 @@ export async function recordAppliedApprovalFailure(
     agentUserId: row.agentUserId,
   });
   const failure = JSON.stringify(failureRecord({ ...meta, errorId }));
-  const moved = await transitionProposal(db, {
+  const move = transitionProposal(db, {
     to: ProposalStatus.APPROVAL_FAILED,
     from: APPLIED_FROM,
     set: {
@@ -95,7 +95,8 @@ export async function recordAppliedApprovalFailure(
       updatedAt: new Date(),
     },
     where: eq(proposals.id, proposalId),
-  }).returning({ id: proposals.id });
+  });
+  const moved = await move.returning({ id: proposals.id });
   if (moved.length === 0) {
     logger.warn(
       { proposalId },

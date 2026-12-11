@@ -60,16 +60,24 @@ const PENDING = "cccccccc-2222-4222-8222-000000000002";
 const SENTENCE = unfiledAskAfterApprovalSentence();
 const ADVICE = unfiledAskDefinitionMessage("write", "body");
 
-const row = async (id: string) =>
-  (
-    await h.client!.query<{
-      status: string;
-      rejection_reason: string | null;
-      data: Record<string, unknown>;
-    }>(`select status, rejection_reason, data from proposals where id = $1`, [
-      id,
-    ])
-  ).rows[0]!;
+type Row = {
+  status: string;
+  rejection_reason: string | null;
+  data: Record<string, unknown>;
+};
+const READ =
+  "select status, rejection_reason, data from proposals where id = $1";
+const FAULT = "select 1 from server_faults where error_id = $1";
+const PAYLOAD = JSON.stringify({ profileSlug: "note", title: "Plan" });
+const SEED = [
+  [APPROVED, "approved"],
+  [PENDING, "pending"],
+] as const;
+
+async function row(id: string): Promise<Row> {
+  const res = await h.client!.query<Row>(READ, [id]);
+  return res.rows[0]!;
+}
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
@@ -81,20 +89,11 @@ beforeAll(async () => {
     `insert into users (id, email, user_type, created_by_user_id) values ($1,'agent@example.test','agent',$2)`,
     [AGENT, PERSON]
   );
-  for (const [id, status] of [
-    [APPROVED, "approved"],
-    [PENDING, "pending"],
-  ] as const) {
+  for (const [id, status] of SEED) {
     await h.client!.query(
       `insert into proposals (id, created_by, status, agent_user_id, reviewed_by, data)
        values ($1, $2, $3, $2, $4, $5::jsonb)`,
-      [
-        id,
-        AGENT,
-        status,
-        PERSON,
-        JSON.stringify({ profileSlug: "note", title: "Plan" }),
-      ]
+      [id, AGENT, status, PERSON, PAYLOAD]
     );
   }
 });
@@ -117,19 +116,14 @@ describe("recordAppliedApprovalFailure", () => {
     expect(r.status).toBe("approval_failed");
     expect(r.rejection_reason).toBe(SENTENCE);
     expect(r.rejection_reason).not.toMatch(/Reject it|synap_/);
-    const { failure, ...payload } = r.data as {
-      failure: Record<string, unknown>;
-    };
+    const { failure, ...payload } = r.data as { failure: Row["data"] };
     expect(payload).toEqual({ profileSlug: "note", title: "Plan" });
     expect(failure.errorClass).toBe("validation");
     // The agent's own advice is kept for the agent (`detail`, agent-only).
     expect(String(failure.detail)).toContain("synap_update_document");
     // The cause sits in the owner-only fault table, under the row's errorId.
     expect(typeof failure.errorId).toBe("string");
-    const faults = await h.client!.query(
-      `select 1 from server_faults where error_id = $1`,
-      [failure.errorId]
-    );
+    const faults = await h.client!.query(FAULT, [failure.errorId]);
     expect(faults.rows).toHaveLength(1);
     expect(h.handBack).toHaveBeenCalledTimes(1);
     expect(h.handBack.mock.calls[0]![0]).toBe(APPROVED);
