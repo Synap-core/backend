@@ -64,6 +64,11 @@ export const en = {
   "run.details": "Details",
   "run.exitCode": "Exit code: {code}",
   "run.saidNothing": "It didn’t say how it ended.",
+  "run.earlierRun": "Earlier run",
+  "run.tookOver":
+    "Run {epoch} took over from the run on {computer}, which stopped answering at {time}.",
+  "run.tookOverUnknown":
+    "Run {epoch} took over from an earlier run, which stopped answering at {time}.",
   "run.failed": "Who runs it couldn’t be read.",
   "run.rosterFailed": "Who else could take it couldn’t be read.",
   "run.whyFailed": "Why it can’t start couldn’t be read.",
@@ -282,6 +287,11 @@ export const fr: Catalog<typeof en> = {
   "run.details": "Détails",
   "run.exitCode": "Code de sortie\u00a0: {code}",
   "run.saidNothing": "Elle n’a pas dit comment elle s’est terminée.",
+  "run.earlierRun": "Exécution précédente",
+  "run.tookOver":
+    "L’exécution {epoch} a pris le relais de celle sur {computer}, qui ne répondait plus depuis {time}.",
+  "run.tookOverUnknown":
+    "L’exécution {epoch} a pris le relais d’une exécution précédente, qui ne répondait plus depuis {time}.",
   "run.failed": "Impossible de lire qui l’exécute.",
   "run.rosterFailed": "Impossible de lire qui d’autre pourrait la prendre.",
   "run.whyFailed": "Impossible de lire pourquoi il ne peut pas démarrer.",

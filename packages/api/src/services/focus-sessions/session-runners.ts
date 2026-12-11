@@ -29,8 +29,9 @@
  * (`X-Synap-Process: <host>:<pid>:<startedAtMs>`), the primary key carries it,
  * and two live copies of one conversation are two rows. A client that names no
  * process keeps the one row per (session, client key) it always had
- * (`process_key = ''`); that row is never read as a twin. SIGNAL ONLY: nothing
- * here refuses a write or a wait ({@link markTwins}).
+ * (`process_key = ''`); that row is never read as a twin. A twin is a SIGNAL
+ * only ({@link markTwins}); what refuses a replaced run's writes is the run
+ * fence (0510, `run-fence.ts`).
  *
  * A runner SAYS WHAT IT IS DOING (0384): `busy`, `idle`, `needs_permission`,
  * `needs_answer` or `ended` (`RUNNER_STATES`, @synap-core/types/units, with
@@ -67,6 +68,14 @@
  * (`X-Synap-Run-Exit` / `X-Synap-Run-Verdict`), recorded even when the row
  * left the live window long before. Parsed once in `request-write-context.ts`
  * (`parseRunReport`).
+ *
+ * A WORKER'S RUN HOLDS THE SESSION until it is replaced (0510, the run fence,
+ * `run-fence.ts`): its rows carry its `run_epoch` (its claim, else the lazy
+ * claim {@link reportRunnerState} makes on its first call naming the session)
+ * and, once replaced, `fenced_at` / `fenced_by`. A row written later for a run
+ * inherits both ({@link stampSessionRunner}); a fenced run is never live, its
+ * heartbeat moves nothing ({@link bumpRunningRunners}) and the loader reads it
+ * `ended` with its `fenced` mark.
  *
  * A runner row carries the session's `clientKey` + `cwd` shape, so the ONE
  * resume derivation (`resolveAgentConversation`, @synap-core/types/agents)
@@ -116,6 +125,12 @@ import {
 } from "@synap-core/types/units";
 
 import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
+import {
+  computerOf,
+  lazyClaimRun,
+  readRequestRunFence,
+  runnerMachineSql,
+} from "./run-fence.js";
 
 const logger = createLogger({ module: "session-runners" });
 
@@ -224,9 +239,13 @@ export async function stampSessionRunner(p: {
   try {
     // The computer: the agent's host (`users.host_user_id`), or the agent
     // itself when the key belongs to a `machine` agent user.
-    const machine = agentUserId
-      ? drizzleSql`(SELECT CASE WHEN ${users.agentType} = 'machine' THEN ${users.id} ELSE ${users.hostUserId} END FROM ${users} WHERE ${users.id} = ${agentUserId})`
-      : drizzleSql`NULL`;
+    const machine = runnerMachineSql(agentUserId);
+    // A row written for a run that already has rows on the session (its
+    // claim, another conversation shape) carries the run's epoch and fence
+    // (0510): one run, one answer, however many rows.
+    const ofThisRun = proc?.key
+      ? drizzleSql`FROM session_runners sr WHERE sr.session_id = ${p.sessionId}::uuid AND sr.api_key_id = ${parsed.apiKeyId}::uuid AND sr.process_key = ${proc.key}`
+      : null;
     const written = await db
       .insert(sessionRunners)
       .values({
@@ -250,6 +269,13 @@ export async function stampSessionRunner(p: {
         exitCode: run?.exitCode ?? null,
         verdict: run?.verdict ?? null,
         launchedBy: run?.launchedBy ?? null,
+        ...(ofThisRun
+          ? {
+              runEpoch: drizzleSql`(SELECT max(sr.run_epoch) ${ofThisRun})`,
+              fencedAt: drizzleSql`(SELECT max(sr.fenced_at) ${ofThisRun})`,
+              fencedBy: drizzleSql`(SELECT sr.fenced_by ${ofThisRun} AND sr.fenced_at IS NOT NULL ORDER BY sr.fenced_at LIMIT 1)`,
+            }
+          : {}),
       })
       .onConflictDoUpdate({
         target: [
@@ -265,6 +291,9 @@ export async function stampSessionRunner(p: {
           model: drizzleSql`coalesce(excluded.model, ${sessionRunners.model})`,
           provider: drizzleSql`coalesce(excluded.provider, ${sessionRunners.provider})`,
           launchedBy: drizzleSql`coalesce(excluded.launched_by, ${sessionRunners.launchedBy})`,
+          runEpoch: drizzleSql`coalesce(${sessionRunners.runEpoch}, excluded.run_epoch)`,
+          fencedAt: drizzleSql`coalesce(${sessionRunners.fencedAt}, excluded.fenced_at)`,
+          fencedBy: drizzleSql`coalesce(${sessionRunners.fencedBy}, excluded.fenced_by)`,
           // A runner that came back is no longer ended: its old end is history.
           exitCode: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.exit_code, ${sessionRunners.exitCode}) END`,
           verdict: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,
@@ -283,8 +312,12 @@ export async function stampSessionRunner(p: {
       lastReported.delete(`${clientKey}\u0000${proc?.key ?? ""}`);
     }
     // An agent waiting on the session's answers is working it: its claim on
-    // the run handed to it.
-    if (agentUserId && p.claim !== false) {
+    // the run handed to it. A replaced run (0510) claims nothing.
+    if (
+      agentUserId &&
+      p.claim !== false &&
+      !(run?.sessionId === p.sessionId && (await readRequestRunFence()))
+    ) {
       await claimRunAsAgent(db, p.sessionId, agentUserId).catch(
         (err: unknown) =>
           logger.warn(
@@ -418,7 +451,8 @@ function rememberWriteStamp(key: string, at: number): void {
  *     thrown;
  *   - `ended` is recorded on the process's rows even past the live window: a
  *     run that went quiet for minutes still records its end, with the exit
- *     code and the verdict when it says them;
+ *     code and the verdict when it says them; on EVERY row of that process
+ *     on the calling key (its claim's row included, 0510);
  *   - a worker's poll naming its live runs (`X-Synap-Running`) keeps their
  *     rows live ({@link bumpRunningRunners}).
  */
@@ -459,6 +493,14 @@ export async function reportRunnerState(
         database: opts.database,
         nowMs,
       });
+      // The run's epoch, for a CLI that did not claim it (0510): its first
+      // call naming the session is its claim.
+      await lazyClaimRun({
+        sessionId: run.sessionId,
+        apiKeyId: runner.parsed.apiKeyId,
+        processKey,
+        database: opts.database,
+      });
     }
     const ended = report.state === "ended";
     const endSaid = !!(run?.exitCode || run?.verdict);
@@ -489,7 +531,16 @@ export async function reportRunnerState(
       })
       .where(
         and(
-          eq(sessionRunners.clientKey, clientKey),
+          // An END that names its process ends EVERY row of that run on this
+          // key (0510): its claim's row (`key:<id>`, written before the run
+          // had a conversation) is the same run, and left live it would hold
+          // the session (RUN_HELD) for the next claim, a resume right after.
+          ended && processKey
+            ? or(
+                eq(sessionRunners.clientKey, clientKey),
+                eq(sessionRunners.apiKeyId, runner.parsed.apiKeyId)
+              )
+            : eq(sessionRunners.clientKey, clientKey),
           eq(sessionRunners.processKey, processKey),
           // A live row moves (THE runner rule); an END is recorded however
           // long the run was quiet (0497): its row left the window, its end
@@ -529,7 +580,8 @@ export async function reportRunnerState(
 /**
  * The HEARTBEAT (0497): a worker's poll names each live run's process
  * (`X-Synap-Running`); their rows ON THE CALLING KEY move `last_seen_at` to
- * now, at most once a minute per row (in SQL), never an ended one. A key can
+ * now, at most once a minute per row (in SQL), never an ended or a replaced
+ * (fenced, 0510) one. A key can
  * only keep its own runs live. Returns how many rows moved. Never throws.
  */
 export async function bumpRunningRunners(p: {
@@ -561,6 +613,9 @@ export async function bumpRunningRunners(p: {
           eq(sessionRunners.apiKeyId, apiKeyId),
           inArray(sessionRunners.processKey, [...p.running]),
           drizzleSql`${sessionRunners.state} IS DISTINCT FROM 'ended'`,
+          // A replaced run stays replaced (0510): a woken laptop's poll must
+          // not make it live again.
+          isNull(sessionRunners.fencedAt),
           drizzleSql`${sessionRunners.lastSeenAt} < now() - make_interval(secs => ${RUNNER_STAMP_INTERVAL_SECONDS})`
         )
       )
@@ -623,6 +678,12 @@ export interface SessionRunner {
   agentUserId: string | null;
   /** The computer hosting the agent (`users.id` of a `machine` agent user). */
   machineUserId: string | null;
+  /**
+   * Where it runs, as a person reads it: its computer's name, else the host
+   * its process named (`computerOf`, the run fence's one reading); null =
+   * unknown. Absent on a row not built by the loader.
+   */
+  computer?: string | null;
   /** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
   processId: string;
   /** That process's host and start time, as it named itself. */
@@ -656,6 +717,19 @@ export interface SessionRunner {
    */
   exitCode?: string | null;
   verdict?: string | null;
+  /**
+   * Which run of the session this is (0510, the run fence): 1, 2, ... in
+   * claim order; `null` = not a worker's run. Absent on a row not built by
+   * the loader.
+   */
+  epoch?: number | null;
+  /**
+   * The run was REPLACED (0510): when, by what (`fenced_by`: the newer run's
+   * process key, `handoff` or `closed`) and the epoch of the run that took
+   * over (`null` = not a newer run, or not among the rows read). Absent = it
+   * was not replaced. A fenced runner reads `ended` and not live.
+   */
+  fenced?: { at: string; by: string; epoch: number | null };
   /** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
   conversation: AgentConversationRef | null;
 }
@@ -708,6 +782,8 @@ export async function loadSessionRunnersFor(
       cwd: sessionRunners.cwd,
       agentUserId: sessionRunners.agentUserId,
       machineUserId: sessionRunners.machineUserId,
+      machineName: users.name,
+      machineMeta: users.agentMetadata,
       processKey: sessionRunners.processKey,
       processHost: sessionRunners.processHost,
       processStartedAt: sessionRunners.processStartedAt,
@@ -719,12 +795,17 @@ export async function loadSessionRunnersFor(
       lastSeenAt: sessionRunners.lastSeenAt,
       exitCode: sessionRunners.exitCode,
       verdict: sessionRunners.verdict,
+      runEpoch: sessionRunners.runEpoch,
+      fencedAt: sessionRunners.fencedAt,
+      fencedBy: sessionRunners.fencedBy,
       live: runnerLiveSql("session_runners", { now }).as("runner_live"),
       rank: drizzleSql<number>`row_number() OVER (PARTITION BY ${sessionRunners.sessionId} ORDER BY ${sessionRunners.lastSeenAt} DESC)`.as(
         "runner_rank"
       ),
     })
     .from(sessionRunners)
+    // Its computer's name, in the same read (`computerOf`).
+    .leftJoin(users, eq(users.id, sessionRunners.machineUserId))
     .where(inArray(sessionRunners.sessionId, ids))
     .as("ranked_runners");
   const rows = await database
@@ -741,7 +822,25 @@ export async function loadSessionRunnersFor(
   const bySession = new Map<string, SessionRunner[]>();
   // The key each row came in on, for the twin read only (never served).
   const keyOf = new Map<SessionRunner, string | null>();
+  // A run's epoch by its process, per session: who took over a fenced run.
+  const epochOf = new Map<string, number>();
+  // A run's processes that also have a row naming its conversation, per session.
+  const named = new Set<string>();
   for (const r of rows) {
+    if (r.runEpoch != null && r.processKey)
+      epochOf.set(`${r.sessionId}\u0000${r.processKey}`, Number(r.runEpoch));
+    if (r.processKey && (r.harness !== "" || r.conversationId !== ""))
+      named.add(`${r.sessionId}\u0000${r.processKey}`);
+  }
+  for (const r of rows) {
+    // A claim's row (0510: written before the run had a conversation) is the
+    // same run as its conversation's row: one runner, never two.
+    if (
+      r.harness === "" &&
+      r.conversationId === "" &&
+      named.has(`${r.sessionId}\u0000${r.processKey}`)
+    )
+      continue;
     const lastSeenAt = asDate(r.lastSeenAt);
     const said = parseStoredState(r.state);
     const live = r.live === true;
@@ -756,6 +855,7 @@ export async function loadSessionRunnersFor(
       cwd: r.cwd,
       agentUserId: r.agentUserId,
       machineUserId: r.machineUserId,
+      computer: computerOf(r),
       processId: r.processKey,
       processHost: r.processHost,
       processStartedAt: processStartedAt?.toISOString() ?? null,
@@ -773,6 +873,17 @@ export async function loadSessionRunnersFor(
       live,
       exitCode: r.exitCode ?? null,
       verdict: r.verdict ?? null,
+      epoch: r.runEpoch == null ? null : Number(r.runEpoch),
+      ...(r.fencedAt
+        ? {
+            fenced: {
+              at: asDate(r.fencedAt).toISOString(),
+              by: r.fencedBy ?? "closed",
+              epoch:
+                epochOf.get(`${r.sessionId}\u0000${r.fencedBy ?? ""}`) ?? null,
+            },
+          }
+        : {}),
       conversation: resolveAgentConversation(
         { clientKey: r.clientKey, conversationCwd: r.cwd },
         templates

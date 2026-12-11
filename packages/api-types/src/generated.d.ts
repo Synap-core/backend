@@ -26764,57 +26764,6 @@ export interface OpenAccessRequestRow {
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
 }
-/**
- * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
- * role, the agents, computers, apps and people's keys whose LIVE grant came
- * from it. The Roles page shows them; each holder opens through
- * `access.forHolder({ kind, id })`.
- *
- * Two ways a grant is tied to a role, and the response says which:
- *  - `lineage` (a stored role): the grant's `role_id`, stamped when the key
- *    was minted from the role (`grantRoleLineage`). A role is a template, so
- *    a holder keeps the copy it got: editing the role changes no holder.
- *  - `value` (a built-in preset, `GRANT_PRESETS`): presets record no lineage,
- *    so a grant with no `role_id` is matched by its PERMISSIONS, the same
- *    rule the selector uses (`matchGrantRole`). Narrowing (spaces, projects,
- *    objects) is not compared: "Standard, only in Sales" still reads as
- *    Standard. The UI labels these as "same access as", not "made from".
- *
- * Only live grants on live keys count (not revoked, not expired, key on).
- * A pod admin sees every holder of the pod; anyone else sees the holders
- * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
- * another person's keys here. A failed read throws; an empty list is "no
- * holder".
- */
-/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
-export type RoleHolderKind = "agent" | "app" | "computer" | "key";
-export interface RoleHolder {
-	readonly kind: RoleHolderKind;
-	/** agent / computer: the user id; app: its public id; key: the key id. */
-	readonly id: string;
-	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
-	readonly name: string | null;
-	/** The person whose access bounds it. */
-	readonly onBehalfOf: string;
-	/** The live keys through which it holds the role. */
-	readonly keyIds: readonly string[];
-}
-export interface RoleHolders {
-	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
-	readonly roleId: string;
-	readonly stored: boolean;
-	/** `lineage` = minted from the role; `value` = same permissions as the preset. */
-	readonly match: "lineage" | "value";
-	readonly holders: readonly RoleHolder[];
-}
-export interface GrantRoleHoldersResult {
-	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
-	readonly canManage: boolean;
-	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
-	readonly scope: "mine" | "pod";
-	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
-	readonly roles: readonly RoleHolders[];
-}
 export interface MadeAppRow {
 	id: string;
 	title: string;
@@ -28083,6 +28032,12 @@ export interface SessionRunner {
 	agentUserId: string | null;
 	/** The computer hosting the agent (`users.id` of a `machine` agent user). */
 	machineUserId: string | null;
+	/**
+	 * Where it runs, as a person reads it: its computer's name, else the host
+	 * its process named (`computerOf`, the run fence's one reading); null =
+	 * unknown. Absent on a row not built by the loader.
+	 */
+	computer?: string | null;
 	/** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
 	processId: string;
 	/** That process's host and start time, as it named itself. */
@@ -28116,6 +28071,23 @@ export interface SessionRunner {
 	 */
 	exitCode?: string | null;
 	verdict?: string | null;
+	/**
+	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
+	 * claim order; `null` = not a worker's run. Absent on a row not built by
+	 * the loader.
+	 */
+	epoch?: number | null;
+	/**
+	 * The run was REPLACED (0510): when, by what (`fenced_by`: the newer run's
+	 * process key, `handoff` or `closed`) and the epoch of the run that took
+	 * over (`null` = not a newer run, or not among the rows read). Absent = it
+	 * was not replaced. A fenced runner reads `ended` and not live.
+	 */
+	fenced?: {
+		at: string;
+		by: string;
+		epoch: number | null;
+	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -28186,6 +28158,20 @@ export interface HolderRunner {
 	 */
 	exitCode: string | null;
 	verdict: string | null;
+	/**
+	 * This run TOOK OVER from an earlier run of the session that was replaced
+	 * by its claim (0510, the run fence): its own epoch, and where the replaced
+	 * run ran and when it was last heard from. Absent = it replaced no run.
+	 */
+	tookOver?: {
+		epoch: number | null;
+		from: {
+			/** Its computer's name, else the host it named (`computerOf`); null = unknown. */
+			computer: string | null;
+			/** When the replaced run last called the pod. */
+			lastSeenAt: string;
+		};
+	};
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
@@ -29395,6 +29381,13 @@ export interface StartHere {
 		countIsLowerBound: boolean;
 		items: Array<{
 			goal: string | null;
+			/**
+			 * When THIS agent was last put on the session's roster (ISO, pod
+			 * clock): the add that put it there (a hand-off, `addAgentId`, a
+			 * roster set that brought it), else the session's start. A roster
+			 * patch that keeps it never moves it. Absent on an older pod.
+			 */
+			handedAt?: string;
 			id: string;
 			/** With `resume`: its last activity (ISO); null when unmeasured. */
 			quietSince?: string | null;
@@ -55384,10 +55377,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				createdAt: Date;
-				createdBy: {
-					id: string;
-					name: string | null;
-				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -55409,28 +55398,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
-				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			};
-		}>;
-		holders: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				roleId?: string | undefined;
-			} | undefined;
-			meta: object;
-			output: GrantRoleHoldersResult;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: {
 				createdAt: Date;
-				createdBy: {
-					id: string;
-					name: string | null;
-				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -55452,7 +55429,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
-				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
@@ -55475,10 +55451,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				createdAt: Date;
-				createdBy: {
-					id: string;
-					name: string | null;
-				} | null;
 				description: string;
 				grant: {
 					entityIds?: string[] | undefined;
@@ -55500,7 +55472,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				id: string;
 				name: string;
-				scope: "person" | "pod";
 				stored: true;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;

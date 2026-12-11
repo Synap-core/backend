@@ -28,6 +28,11 @@
  * (`X-Synap-Run-Verdict`: done / blocked / failed) and which program launched
  * it (`launched_by`, from `X-Synap-Runner`: worker / waker / bridge).
  *
+ * Since 0510 a worker's run carries the RUN FENCE: which run of the session it
+ * is (`run_epoch`, from its claim) and whether it was replaced (`fenced_at`,
+ * `fenced_by`). A fenced run is never live and its writes are refused
+ * (`services/focus-sessions/run-fence.ts`).
+ *
  * Read floor = the session's (`sessionRunnerReadableWhere`,
  * `access/registry.ts`). `user_id` is the session owner, copied as the
  * visibility floor like `session_evaluations.user_id`.
@@ -37,6 +42,7 @@ import {
   pgTable,
   uuid,
   text,
+  integer,
   timestamp,
   primaryKey,
   index,
@@ -125,6 +131,20 @@ export const sessionRunners = pgTable(
     verdict: text("verdict"),
     /** The program that launched it (0497, `RUN_LAUNCHERS`); NULL = unknown. */
     launchedBy: text("launched_by"),
+    /**
+     * Which run of the session this is (0510): 1, 2, ... in claim order (the
+     * worker's claim, else its run's first call naming the session). NULL =
+     * not a worker's run (the bridge, an interactive conversation): never
+     * fenced. Every row of one process on one session carries the same epoch.
+     */
+    runEpoch: integer("run_epoch"),
+    /** When the run was replaced (0510); NULL = it still holds the session. */
+    fencedAt: timestamp("fenced_at", { mode: "date", withTimezone: true }),
+    /**
+     * What replaced it (0510): the newer run's process key, `handoff` (its
+     * agent was taken off the session) or `closed` (the session ended).
+     */
+    fencedBy: text("fenced_by"),
     firstSeenAt: timestamp("first_seen_at", {
       mode: "date",
       withTimezone: true,
@@ -148,6 +168,8 @@ export const sessionRunners = pgTable(
       table.clientKey,
       table.processKey
     ),
+    /** A worker's processes, by key: its poll's heartbeat and fenced runs (0510). */
+    processIdx: index("idx_session_runners_process").on(table.processKey),
   })
 );
 

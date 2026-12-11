@@ -75,6 +75,7 @@ import {
   runWithGrant,
   runWithClientKey,
   runWithRunReport,
+  getRequestRunReport,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -93,6 +94,10 @@ import {
   isProbeApiKey,
 } from "@synap/database";
 import { reportRunnerState } from "../../services/focus-sessions/session-runners.js";
+import {
+  fencedProcessesAmong,
+  withFencedHeader,
+} from "../../services/focus-sessions/run-fence.js";
 import {
   loadEntityUsage,
   usageByWorkspace,
@@ -727,16 +732,22 @@ mcpHttpApp.post("/", async (c) => {
                   // its live runs, its end), parsed once.
                   runWithRunReport(
                     (name) => c.req.header(name),
-                    () => {
+                    async () => {
                       // 0384: what the runner says it is doing, recorded off the request path.
                       void reportRunnerState({
                         personId: effectiveUserId,
                         agentUserId: agentUserId ?? null,
                       });
+                      // 0510: the worker's poll names its live runs; the
+                      // reply names those that were replaced.
+                      const fenced = fencedProcessesAmong(
+                        getRequestRunReport()?.running
+                      );
                       // W1: the key's grant bounds every write gate and scoped read below.
-                      return runWithGrant(grant, () =>
+                      const res = await runWithGrant(grant, () =>
                         transport.handleRequest(c.req.raw, { parsedBody })
                       );
+                      return withFencedHeader(res, await fenced);
                     }
                   )
               ),

@@ -26,6 +26,7 @@ import {
   isDelegationDoorRefusal,
   GRANT_DOOR_UNSUPPORTED,
   GRANT_OWNER_WIDE_UNSUPPORTED,
+  hubRouteClass,
   isFencedGrant,
   ownerWideDoorAllowed,
   restDoorAllowed,
@@ -86,6 +87,10 @@ import {
 } from "../../../access/guest-containment.js";
 import { reportNoPodAccess } from "../../../access/pod-access.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
+import {
+  readRequestRunFence,
+  runSupersededBody,
+} from "../../../services/focus-sessions/run-fence.js";
 import {
   runAsDeviceSession,
   STEP_UP_REFUSAL_BODY,
@@ -785,7 +790,7 @@ export const hubAuthMiddleware = async (
                   // its live runs, its end), parsed once.
                   runWithRunReport(
                     (name) => c.req.header(name),
-                    () => {
+                    async () => {
                       // 0384: what the runner says it is doing, recorded off the request path.
                       void reportRunnerState({
                         // The door's data floor: the person the key acts for.
@@ -794,6 +799,16 @@ export const hubAuthMiddleware = async (
                         agentUserId:
                           (c.get("agentUserId") as string | undefined) ?? null,
                       });
+                      // 0510, the run fence: a replaced run writes nothing
+                      // through ANY route that is not a read (the one route
+                      // classification), gated or not. Reads pass.
+                      if (hubRouteClass(c.req.method, rel) !== "read") {
+                        const fence = await readRequestRunFence();
+                        if (fence) {
+                          const body = runSupersededBody(fence);
+                          return c.json({ error: body.message, ...body }, 409);
+                        }
+                      }
                       return runWithGrant(keyIdentity.grant, () => next());
                     }
                   )

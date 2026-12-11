@@ -7,7 +7,9 @@
  * (`../agent-runs.ts`):
  *
  *   • live: "● Working · Claude on devbox · since 5 Mar · 14:32", the agent
- *     and its computer each a door;
+ *     and its computer each a door; a run that took over from an earlier one
+ *     that stopped answering (the run fence) says so one rung down ("Earlier
+ *     run");
  *   • starting: handed, no run of it yet: "● Starting… · Claude on devbox"
  *     (the page reads the session again while it shows, `runLineRefetchMs`);
  *   • ended: one quiet line whose mark is its verdict; its agent one rung
@@ -155,6 +157,14 @@ export function SessionRunSection({
           )}
         </Line>
       );
+      // The run it replaced is history: one rung down, behind a disclosure.
+      if (view.tookOver)
+        body = (
+          <>
+            {body}
+            <TookOver took={view.tookOver} locale={locale} />
+          </>
+        );
       break;
     case "starting":
       body = (
@@ -288,6 +298,41 @@ function EndedRun({
           </details>
         )}
       </div>
+    </details>
+  );
+}
+
+/**
+ * "Run 2 took over from the run on MacBook, which stopped answering at
+ * 14:02": the earlier run this one replaced (the run fence), behind a quiet
+ * disclosure under the live line.
+ */
+function TookOver({
+  took,
+  locale,
+}: {
+  took: NonNullable<Extract<SessionRunView, { kind: "live" }>["tookOver"]>;
+  locale: Locale;
+}) {
+  const t = objectViewsT();
+  const time = formatDateTime(took.stoppedAt, Date.now(), { locale });
+  return (
+    <details
+      className="mt-1.5 text-[12.5px] text-foreground/65"
+      data-run="took-over"
+    >
+      <summary className="w-fit cursor-pointer select-none rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        {t("run.earlierRun")}
+      </summary>
+      <p className="mt-1 pl-3">
+        {took.computer
+          ? t("run.tookOver", {
+              epoch: String(took.epoch),
+              computer: took.computer,
+              time,
+            })
+          : t("run.tookOverUnknown", { epoch: String(took.epoch), time })}
+      </p>
     </details>
   );
 }

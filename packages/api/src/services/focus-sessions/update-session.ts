@@ -116,6 +116,7 @@ import {
 } from "./same-question.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { sessionGoalPayload } from "./session-update-goal.js";
+import { withoutServerOwnedSessionMetadata } from "./session-metadata.js";
 import {
   FOLLOWED_AT_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
@@ -2633,9 +2634,12 @@ export async function postOwnCriteriaChangeNotice(input: {
 /**
  * SQL: the session's `metadata` with `patch` merged in; a key set to `null`
  * is REMOVED (a cleared step date), never stored as `null`. Shared by this
- * door and the `focus_session/update` approval replay.
+ * door and the `focus_session/update` approval replay. A server-owned key
+ * (`SERVER_OWNED_SESSION_METADATA_KEYS`: the hand times among them) is never
+ * written nor removed through it: those keys keep their current value.
  */
-export function mergeSessionMetadataSql(patch: Record<string, unknown>): SQL {
+export function mergeSessionMetadataSql(input: Record<string, unknown>): SQL {
+  const patch = withoutServerOwnedSessionMetadata(input);
   const drop = Object.keys(patch).filter((k) => patch[k] === null);
   const keep = Object.fromEntries(
     Object.entries(patch).filter(([, v]) => v !== null)
