@@ -57,6 +57,7 @@ export type ObjectCategory =
   | "session"
   | "workspace"
   | "skill"
+  | "personality"
   | "automation"
   | "playbook"
   | "capability"
@@ -400,6 +401,10 @@ const OBJECT_KIND_ROWS = {
   // Concept glossary (`skills/synap/concepts.md` → Tools, founder D2): skill,
   // capability and tool are three DB kinds but ONE user word, "Tool". A detail
   // page still names the kind — through `resolveToolKindLabel`, never here.
+  // A `skills` row of kind `instruction` is NOT a Tool (founder, 10–11 Dec
+  // 2026): it is a Skill, Know-how's (`instruction_skill` below). Name a row
+  // through `skillObjectKind` (`@synap-core/types/skill-rule`), never by
+  // its table.
   skill: {
     kind: "skill",
     category: "skill",
@@ -407,6 +412,37 @@ const OBJECT_KIND_ROWS = {
     color: ID(9),
     label: "Tool",
     labelPlural: "Tools",
+  },
+  // Know-how's three objects (founder, 10–11 Dec 2026): what the work is
+  // told. An instruction skill (a `skills` row of kind `instruction` that is
+  // not a rule) is a "Skill": know-how an agent loads when the work calls for
+  // it, which runs nothing. A rule is a `skills` row too (`isRuleSkill`):
+  // the always / never every agent is held to, never an automation's word.
+  // A personality is a `personalities` row: a way of working any agent can
+  // take on, which never changes access.
+  instruction_skill: {
+    kind: "instruction_skill",
+    category: "skill",
+    icon: "GraduationCap",
+    color: ID(9),
+    label: "Skill",
+    labelPlural: "Skills",
+  },
+  rule: {
+    kind: "rule",
+    category: "skill",
+    icon: "ListChecks",
+    color: ID(9),
+    label: "Rule",
+    labelPlural: "Rules",
+  },
+  personality: {
+    kind: "personality",
+    category: "personality",
+    icon: "VenetianMask",
+    color: ID(9),
+    label: "Personality",
+    labelPlural: "Personalities",
   },
   // The user word is "Automation" (concepts.md, founder D2, 2026-10-31): something
   // that runs by itself, on a schedule or an event. "Rule" is a skill rule (the

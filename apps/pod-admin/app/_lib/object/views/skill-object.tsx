@@ -116,7 +116,8 @@ export function SkillObject({
     query.data?.skill.name
       ? buildObjectActionTitle({
           action: "turn_on",
-          objectKind: "skill",
+          // The row's noun: "Turn on Skill", "Turn on Tool".
+          objectKind: skillObjectKind(query.data.skill),
           objectName: query.data.skill.name,
         })
       : null,
@@ -139,12 +140,13 @@ export function SkillObject({
   useReauthOnUnauthorized(query.error, setApproved.error);
 
   // The noun of a page not loaded yet: Know-how's, else Tools'.
-  const pendingNoun =
+  const pendingNoun = resolveObjectNoun(
     knownAs === "rule"
-      ? resolveObjectNoun("rule")
+      ? "rule"
       : knownAs === "skill"
-        ? k("noun.skill")
-        : "Tool";
+        ? "instruction_skill"
+        : "skill"
+  );
   if (query.isLoading)
     return frame.loading(
       knownAs === "rule"
@@ -189,7 +191,12 @@ export function SkillObject({
     ) : undefined;
 
   // Know-how's objects: an instruction skill, or a rule (whatever its kind).
-  const knowhow = objectKind === "rule" ? "rule" : instruction ? "skill" : null;
+  const knowhow =
+    objectKind === "rule"
+      ? "rule"
+      : objectKind === "instruction_skill"
+        ? "skill"
+        : null;
   const body = skill.body?.trim();
   const instructionsSection = instruction && (
     <section className="flex flex-col gap-2">
@@ -220,22 +227,9 @@ export function SkillObject({
     <>
       {frame.object({
         header: {
+          // The row's registry kind (`skillObjectKind`): Skill, Rule or
+          // Tool, with its own mark; the page never names it by hand.
           kind: objectKind,
-          // A rule is not a registry kind yet: it draws the Rules mark, as
-          // every Know-how list does (`knowhow-parts.tsx`).
-          ...(objectKind === "rule"
-            ? { profile: { uiHints: { icon: "ListChecks" } } }
-            : {}),
-          // The registry's `skill` noun is the umbrella "Tool": a Know-how
-          // skill says Skill, as its list does; a rule, the rule noun.
-          ...(knowhow
-            ? {
-                noun:
-                  knowhow === "skill"
-                    ? k("noun.skill")
-                    : resolveObjectNoun("rule"),
-              }
-            : {}),
           title: skill.name,
           summary: skill.description?.trim() || undefined,
           // Know-how marks the exception only: Off, never On.

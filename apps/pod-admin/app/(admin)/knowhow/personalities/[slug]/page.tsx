@@ -19,7 +19,10 @@ import { Bot, Lock, ChevronRight, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { resolveToolLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNoun,
+  resolveToolLabel,
+} from "@synap-core/types/vocabulary";
 import { agentHref, navHref, navLabel } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../../lib/open-in";
@@ -203,11 +206,12 @@ export default function PersonalityPage() {
   return FRAME.object({
     header: {
       kind: "personality",
-      profile: { uiHints: { icon: "VenetianMask" } },
-      noun:
-        p.scope === "person"
-          ? `${t("personality.noun")} · ${t("personality.onlyYou")}`
-          : t("personality.noun"),
+      // Only you is the exception: a pod-wide one says its noun alone.
+      ...(p.scope === "person"
+        ? {
+            noun: `${resolveObjectNoun("personality")} · ${t("personality.onlyYou")}`,
+          }
+        : {}),
       title: p.name,
       summary: p.description ?? undefined,
       breadcrumb: FRAME.breadcrumb?.(p.name),

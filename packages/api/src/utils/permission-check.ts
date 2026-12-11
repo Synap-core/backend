@@ -21,6 +21,7 @@ import {
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import {
   skillObjectKind,
+  type SkillObjectKind,
   skillTitleName,
   type RuleSkillLike,
 } from "@synap-core/types/skill-rule";
@@ -5565,6 +5566,7 @@ async function readSkillTitleRow(
       slug: skills.slug,
       category: skills.category,
       metadata: skills.metadata,
+      kind: skills.kind,
     })
     .from(skills)
     .where(eq(skills.id, targetId))
@@ -5573,15 +5575,17 @@ async function readSkillTitleRow(
 }
 
 /**
- * The object kind a skill proposal names (`skillObjectKind`: "rule" or
- * "skill"), read from the row as the reviewer knows it now; a create (no row
- * yet) is judged on the payload it will write. Title only: a failed read
- * names it a skill, it never blocks the proposal.
+ * The object kind a skill proposal names (`skillObjectKind`: "rule",
+ * "instruction_skill" (a Skill) or "skill" (a Tool)), read from the row as
+ * the reviewer knows it now; a create (no row yet) is judged on the payload
+ * it will write, its kind derived as `skills.create` derives it (code present
+ * makes it code). Title only: a failed read names it a skill, it never blocks
+ * the proposal.
  */
 export async function resolveSkillObjectKind(
   targetId: string,
   data: Record<string, unknown>
-): Promise<"rule" | "skill"> {
+): Promise<SkillObjectKind> {
   if (isLikelyUUID(targetId)) {
     try {
       const skill = await readSkillTitleRow(targetId);
@@ -5597,6 +5601,12 @@ export async function resolveSkillObjectKind(
     category: typeof data.category === "string" ? data.category : null,
     metadata: data.metadata,
     slug: typeof data.slug === "string" ? data.slug : null,
+    kind:
+      typeof data.kind === "string"
+        ? data.kind
+        : typeof data.code === "string" && data.code.trim()
+          ? "code"
+          : "instruction",
   });
 }
 

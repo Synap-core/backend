@@ -197,11 +197,12 @@ export const NAV_PAGES = [
     // Skills: the INSTRUCTION skills, know-how an agent loads when the work
     // calls for it (founder, 10–11 Dec 2026: they move out of Tools, which
     // keeps capabilities and code). Each opens its page here,
-    // `/knowhow/skills/<id>`. Not a kind's plural: the registry's `skill`
-    // noun is the umbrella "Tool".
+    // `/knowhow/skills/<id>`. The `instruction_skill` kind's plural (the
+    // registry's `skill` is the umbrella "Tool").
     id: "skills",
     href: "/knowhow/skills",
     label: "Skills",
+    kind: "instruction_skill",
     // The registry's mark for a skill (`kindIcon("skill")`), as its rows draw.
     icon: "GraduationCap",
     legacy: [
@@ -239,6 +240,7 @@ export const NAV_PAGES = [
     id: "personalities",
     href: "/knowhow/personalities",
     label: "Personalities",
+    kind: "personality",
     icon: "VenetianMask",
     audience: "admin",
   },

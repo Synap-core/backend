@@ -13,9 +13,7 @@
  *
  * Shared by every object surface (console pages, `/open` receivers, the
  * marketplace). `BY_NAME` carries every icon the registry names for a kind
- * (`OBJECT_KINDS`, pinned by `kind-icon.test.ts`), plus the marks of two
- * Know-how objects the registry does not hold yet (a rule: `ListChecks`, a
- * personality: `VenetianMask`), passed as a profile icon by their pages. A kind whose icon was
+ * (`OBJECT_KINDS`, pinned by `kind-icon.test.ts`): a kind whose icon was
  * missing here drew the cube, so every Review row looked the same. A
  * profile's own icon this bundle does not carry still draws the fallback.
  */

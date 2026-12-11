@@ -12,7 +12,6 @@
  */
 
 import { Button } from "@heroui/react";
-import { ListChecks, VenetianMask } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
@@ -31,11 +30,10 @@ import {
 } from "./knowhow-model";
 import { ruleMarkOf, type RuleRow } from "../rules/_lib/rules-model";
 
-/** A skill draws the registry's mark (its page header's, `kindIcon`). */
-export const SkillIcon = kindIcon("skill");
-/** A rule and a personality are not registry kinds yet: the nav's marks. */
-export const RuleIcon = ListChecks;
-export const PersonalityIcon = VenetianMask;
+/** Each object draws its registry mark, as its page header does (`kindIcon`). */
+export const SkillIcon = kindIcon("instruction_skill");
+export const RuleIcon = kindIcon("rule");
+export const PersonalityIcon = kindIcon("personality");
 
 /** How many rows a section of the home shows before "Show all". */
 export const HOME_CAP = 4;

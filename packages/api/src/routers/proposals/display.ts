@@ -1679,6 +1679,7 @@ export async function enrichProposalsForDisplay(
             category: skillTarget.values.category as string | null,
             metadata: skillTarget.values.metadata,
             slug: skillTarget.slug,
+            kind: skillTarget.values.kind as string | null,
           }),
         }
       : undefined;

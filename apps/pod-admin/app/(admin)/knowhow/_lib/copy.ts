@@ -64,7 +64,6 @@ export const en = {
   retry: "Try again",
   // A skill's page (the parts Know-how adds to `SkillObject`)
   "object.words": "Its words",
-  "noun.skill": "Skill",
   "loading.skill": "Loading skill…",
   "loading.rule": "Loading rule…",
   "id.loadsBy": "Loads by",
@@ -90,7 +89,6 @@ export const en = {
     "To have the pod stop it, not only the agent, use an exception.",
   "rule.exceptionDoor": "Exceptions",
   // A personality's page
-  "personality.noun": "Personality",
   "personality.lock": "Never changes access",
   "personality.roles": "Roles",
   "personality.words": "Its words",
@@ -192,7 +190,6 @@ export const fr: Catalog<typeof en> = {
   "mark.skillOff": "Sa compétence est désactivée",
   retry: "Réessayer",
   "object.words": "Ses mots",
-  "noun.skill": "Compétence",
   "loading.skill": "Chargement de la compétence…",
   "loading.rule": "Chargement de la règle…",
   "id.loadsBy": "Chargée par",
@@ -217,7 +214,6 @@ export const fr: Catalog<typeof en> = {
   "rule.exception":
     "Pour que le pod l’arrête, et pas seulement l’agent, utilisez une exception.",
   "rule.exceptionDoor": "Exceptions",
-  "personality.noun": "Personnalité",
   "personality.lock": "Ne change jamais l’accès",
   "personality.roles": "Rôles",
   "personality.words": "Ses mots",

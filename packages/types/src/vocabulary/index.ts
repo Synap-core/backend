@@ -1023,9 +1023,7 @@ const OBJECT_NOUN_ROWS = {
   // The D3 nouns of making and connecting (founder, 2026-10-31, decision
   // 985a59a8, plan appendix dd15a7b0 M5). None is a registry kind: each names
   // an object the registry has no row for, so each is a backend-only noun.
-  // A skill rule, the standing instruction a person writes for agents (D2).
-  // "Automation" is the `automation` kind; the two never share a word.
-  rule: "Rule",
+  // (A skill rule, "Rule", became a registry kind with Know-how, 11 Dec 2026.)
   // Something you open IN Synap (a built-in surface, a space's own front end:
   // CRM, Calendar). The outside software holding a grant is the `application`
   // kind, "Connected app" (N4).
@@ -1129,7 +1127,6 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   "ui-design": "UI designs",
   okr: "OKRs",
   verb: "Actions",
-  rule: "Rules",
   app: "Apps",
   connection: "Accounts",
   profile: "Kinds",
