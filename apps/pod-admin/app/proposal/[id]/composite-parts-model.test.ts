@@ -302,7 +302,7 @@ describe("compositeItems — a plan's playbook", () => {
       record.record.fields.map((f) => [f.key, JSON.stringify(f.after)])
     );
     expect(byKey.subject).toMatch(/collects on its schedule/);
-    expect(byKey.startsOn).toMatch(/handed to an agent/);
+    expect(byKey.startsOn).toMatch(/handed to the AI/);
     expect(byKey.startsOn).toMatch(/7/);
     expect(byKey.tools).toContain("web_search");
     expect(byKey.stages).toMatch(/2 steps/);
