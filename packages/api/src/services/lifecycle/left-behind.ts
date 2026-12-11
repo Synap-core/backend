@@ -206,11 +206,17 @@ export async function readLeftBehind(
              ended.session_status, ended.ended_at
         FROM ended
         -- The ended things are few (read once: MATERIALIZED), the entities
-        -- many: probe the primary key with the thing id as a uuid. Casting
-        -- the key to text hid it and scanned every entity through the
-        -- visibility floor (5.4 to 6.6 s of each agent orient on the founder
-        -- pod, 10 Dec 2026).
-        JOIN ${entities} ON ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
+        -- many: fetch each by its primary key, with the thing id as a uuid.
+        -- A lateral probe (OFFSET 0 keeps it from being flattened) leaves the
+        -- planner no merge join over the whole key index, which read every
+        -- entity through the visibility floor. Casting the key to text hid
+        -- it entirely (5.4 to 6.6 s of each agent orient on the founder pod,
+        -- 10 Dec 2026).
+        JOIN LATERAL (
+          SELECT * FROM ${entities}
+           WHERE ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
+           OFFSET 0
+        ) ${entities} ON TRUE
         LEFT JOIN LATERAL (
           SELECT profiles.slug AS slug,
                  entity_facets.workspace_id::text AS workspace_id,
