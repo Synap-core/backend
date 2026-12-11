@@ -84,3 +84,64 @@ export function skillTitleName(
   const name = (skill.name ?? "").trim();
   return name || undefined;
 }
+
+// ─── A rule's STRENGTH (founder, 11 Dec 2026: Know-how, Rules) ───────────────
+// How hard a rule is meant: `guidance` (the agent reads it and weighs it) or
+// `must` (a hard line for the agent). It is WORDS, never enforcement: a Must
+// changes how the rule is shown and what the agent is told, and nothing the
+// pod enforces. To have the pod hold the act itself, a person turns the rule
+// into an exception (a `governance_rules` row, `governanceRules.create`).
+//
+// STORED at `skills.metadata.strength`, BESIDE the rule-loop blob
+// (`metadata.rule`), never inside it: a PROSE rule has no blob (and adding one
+// would turn it into a broken loop rule), and both forms take a strength.
+// Stored only as `"must"`; `guidance` is the ABSENCE of the key, the same
+// convention as `metadata.rule.draft`, so every rule written before strength
+// existed reads as guidance with no backfill.
+
+/** Every strength a rule may carry; the first is the default. */
+export const RULE_STRENGTHS = ["guidance", "must"] as const;
+export type RuleStrength = (typeof RULE_STRENGTHS)[number];
+
+/** The `skills.metadata` key the strength is stored under. */
+export const RULE_STRENGTH_KEY = "strength" as const;
+
+/** True when `v` is a known strength. */
+export function isRuleStrength(v: unknown): v is RuleStrength {
+  return (
+    typeof v === "string" && (RULE_STRENGTHS as readonly string[]).includes(v)
+  );
+}
+
+/**
+ * THE read of a rule's strength off its `skills.metadata` bag. Stored JSONB is
+ * data: only a literal `"must"` is a Must; anything else (absent, `"MUST"`,
+ * `true`) reads as guidance, so a malformed value can never harden a rule.
+ */
+export function readRuleStrength(metadata: unknown): RuleStrength {
+  if (typeof metadata !== "object" || metadata === null) return "guidance";
+  return (metadata as Record<string, unknown>)[RULE_STRENGTH_KEY] === "must"
+    ? "must"
+    : "guidance";
+}
+
+/**
+ * The `skills.metadata` bag with `strength` set: `must` writes the key,
+ * `guidance` REMOVES it (never a stored `"guidance"`, so guidance stays ONE
+ * state whether a rule predates strength or was softened). Every other key is
+ * carried through untouched. Pure.
+ */
+export function withRuleStrength(
+  metadata: unknown,
+  strength: RuleStrength
+): Record<string, unknown> {
+  const bag =
+    typeof metadata === "object" &&
+    metadata !== null &&
+    !Array.isArray(metadata)
+      ? { ...(metadata as Record<string, unknown>) }
+      : {};
+  if (strength === "must") bag[RULE_STRENGTH_KEY] = "must";
+  else delete bag[RULE_STRENGTH_KEY];
+  return bag;
+}

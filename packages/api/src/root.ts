@@ -56,6 +56,7 @@ import { installationsRouter } from "./routers/installations.js";
 import { devicesRouter } from "./routers/devices.js";
 import { fleetRouter } from "./routers/fleet.js";
 import { personalitiesRouter } from "./routers/personalities.js";
+import { knowhowRouter } from "./routers/knowhow.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
@@ -207,6 +208,9 @@ export const coreRouter = router({
   // Stored ways Synap AI works, picked on a chat turn (design 880e6ec7,
   // decision 5c657b30).
   personalities: personalitiesRouter,
+  // What reaches an agent, and which agents a skill or rule reaches now
+  // (Know-how, founder 11 Dec 2026). Read-only.
+  knowhow: knowhowRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
   governanceCeilings: governanceCeilingsRouter,
