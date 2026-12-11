@@ -43,6 +43,7 @@ import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
 import { AccessLevelMark } from "./level-mark";
+import { AgentMark } from "../object/provenance-chips";
 import { RefusedLately, useRefusedLately } from "./refused-lately";
 import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
 import {
@@ -86,7 +87,10 @@ export function AccessPanel({
   const [rewiden, setRewiden] = useState<AccessChangeOutcome["rewiden"]>(null);
 
   const reading = read.data as AccessReadingLike | undefined;
-  const chip = reading ? stateChip(t, reading.state) : null;
+  // Limited is the default state, so it draws no chip (mark the exception):
+  // only Full, Nothing and Ended are marked; the sentence says the rest.
+  const chip =
+    reading && reading.state !== "limited" ? stateChip(t, reading.state) : null;
   // One primary per section: with refusals listed, their Allow is it.
   const refusalsShown = (refused.data?.length ?? 0) > 0;
   const action =
@@ -220,6 +224,31 @@ function SourceDoor({ label, href }: { label: string; href: string | null }) {
   );
 }
 
+function CappedDoor({
+  label,
+  title,
+  href,
+}: {
+  label: string;
+  title: string;
+  href: string | null;
+}) {
+  const cls = "text-[11.5px] text-foreground/65";
+  return href ? (
+    <Link
+      href={href}
+      title={title}
+      className={`${cls} rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
+    >
+      {label}
+    </Link>
+  ) : (
+    <span title={title} className={cls}>
+      {label}
+    </span>
+  );
+}
+
 function AreaRow({ row }: { row: PanelRow }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
@@ -234,7 +263,12 @@ function AreaRow({ row }: { row: PanelRow }) {
         className="inline-flex items-center gap-1 text-[12.5px]"
         title={row.level === "full" ? t("access.level.full.hint") : undefined}
       >
-        <AccessLevelMark level={row.level} locale={locale} />
+        <AccessLevelMark
+          level={row.level}
+          locale={locale}
+          capped={row.clipped ? row.clipped.label : null}
+          cappedWord={row.clipped?.label}
+        />
         {row.partial ? (
           <span className="text-foreground/55">
             · {t("access.level.partial")}
@@ -245,10 +279,13 @@ function AreaRow({ row }: { row: PanelRow }) {
         <span className="text-[11.5px] text-foreground/65">{row.where}</span>
       ) : null}
       {row.clipped ? (
-        <span className="inline-flex flex-wrap items-center gap-1 text-[11.5px] text-foreground/65">
-          {t("access.panel.clipped", { wanted: row.clipped.wanted })}
-          <SourceDoor label={row.clipped.by.label} href={row.clipped.by.href} />
-        </span>
+        // The lock beside the bars marks it; the words are the door to what
+        // caps it, and what its own sources allow is their tooltip.
+        <CappedDoor
+          label={row.clipped.label}
+          title={row.clipped.ownAllows}
+          href={row.clipped.href}
+        />
       ) : row.source ? (
         <span className="inline-flex items-center gap-1 text-[11.5px] text-foreground/65">
           {t("access.panel.from")}
@@ -279,11 +316,14 @@ function HostedAgents({ reading }: { reading: AccessReadingLike }) {
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {hosted.agents.slice(0, HOSTED_SHOWN).map((a) => {
-            const chip = stateChip(t, a.state);
+            // Limited is the default: no chip (mark the exception).
+            const chip =
+              a.state === "limited" ? undefined : stateChip(t, a.state);
             return (
               <ResourceRow
                 key={a.id}
                 Icon={Bot}
+                leading={<AgentMark name={a.name} size="sm" />}
                 wrap
                 primary={a.name}
                 secondary={

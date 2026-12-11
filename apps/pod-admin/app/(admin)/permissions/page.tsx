@@ -14,8 +14,8 @@
  *               the role, `roles.ts`)
  *   people      the people's roles in use (a separate system, read-only):
  *               Owner, Admin, Editor, Viewer, from their spaces
- *   exceptions  Never · Asks first · Goes ahead, counted, each a door to
- *               Exceptions filtered to it; then Limits and Calibration
+ *   exceptions  Never · Asks first · Goes ahead, counted in one row, each a
+ *               door to Exceptions filtered to it; then Limits and To review
  *
  * The one primary is New role: it creates the role (`grantRoles.create`,
  * no wizard) and lands on its page. Each section keeps its own read and its
@@ -148,6 +148,14 @@ function PermissionsInner() {
         count={stored.isSuccess ? roles.length : null}
         door={{ href: navHref("permRoles"), label: t("home.allRoles") }}
       >
+        {held.isError ? (
+          // ONE failed read for the section, with its way back: the cards
+          // then draw no holders (never "No one", never a line per card).
+          <ResourceRowError
+            message={t("home.holdersFailed")}
+            onRetry={() => void held.refetch()}
+          />
+        ) : null}
         <div className={ROLE_GRID}>
           {roles.map((role) => (
             <RoleCard
@@ -229,21 +237,22 @@ function PermissionsInner() {
             onRetry={() => void rules.refetch()}
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          // One row of counted verdicts, each a door to Exceptions filtered.
+          <div className="flex flex-wrap items-center gap-2">
             {MODES.map((mode) => {
               const Icon = MODE_ICON[mode];
               return (
                 <Link
                   key={mode}
                   href={navHref("approvals", { verdict: VERDICT_OF[mode] })}
-                  className="flex flex-col gap-3 rounded-2xl bg-foreground/[0.04] p-4 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                  className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-foreground/[0.04] py-1.5 pl-1.5 pr-3 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   <StatusPill
                     kind={MODE_TONE[mode]}
                     label={resolveActionRunModeLabel(mode, locale)}
                     icon={Icon}
                   />
-                  <span className="font-heading text-[24px] tabular-nums text-foreground">
+                  <span className="text-[14px] font-medium tabular-nums text-foreground">
                     {rules.isSuccess ? counts[mode] : "–"}
                   </span>
                 </Link>

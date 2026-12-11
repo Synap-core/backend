@@ -87,6 +87,7 @@ import {
   addFromAddress,
 } from "./_lib/add-exception-model";
 import { ApprovalLine, MODE_ICON, MODE_TONE } from "./_lib/approval-line";
+import { usePersonalAgentIds } from "../../_lib/access/personal-agents";
 import { ExceptionsHeader } from "./_lib/exceptions-frame";
 import { ApprovalsGrid } from "./_lib/matrix/matrix-view";
 import { ToolsGridView } from "./_lib/tools-grid";
@@ -146,6 +147,8 @@ function ApprovalsInner() {
     { id: fromAddress.fromRule ?? "" },
     { enabled: adding && !!fromAddress.fromRule, retry: false }
   );
+  // Which agents are a person's own Synap AI (their rows' AI tile).
+  const personal = usePersonalAgentIds();
   // Add exception's agents (read when it opens).
   const agents = trpc.agentUsers.list.useQuery(
     { includeComputers: false },
@@ -392,8 +395,9 @@ function ApprovalsInner() {
         </ListCard>
       ) : (
         <ListCard
-          title={t("list.title")}
-          count={rules.isLoading || rules.isError ? null : shown.length}
+          // The page names the list: the card draws no "Every exception".
+          title=""
+          count={null}
           loading={rules.isLoading}
           isError={rules.isError}
           onRetry={() => void rules.refetch()}
@@ -453,6 +457,7 @@ function ApprovalsInner() {
                         where={whereOf(row)}
                         onTakeBack={() => takeBack.ask(row)}
                         grouped
+                        ai={!!row.agentUserId && personal.has(row.agentUserId)}
                       />
                     ))}
                   </div>

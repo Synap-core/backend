@@ -105,11 +105,12 @@ describe("what a role allows and never allows", () => {
     ).toBe("Allows nothing yet");
   });
 
-  it("never: the areas it does not reach, and deleting or approving where it is below Full", () => {
+  it("never: deleting or approving where it is below Full, never an area its None row already says", () => {
     const standard = roleLevels(builtInRoles()[0]!);
     const never = roleNever(t, standard, words);
-    expect(never[0]).toBe("Delete or approve");
-    expect(never).toContain("Secrets");
+    // Standard reaches no Secrets: that is its None row, not a Never chip.
+    expect(standard.secrets).toBe("none");
+    expect(never).toEqual(["Delete or approve"]);
     // Full access never refuses anything.
     expect(
       roleNever(t, roleLevels({ grant: { permissions: ["*"] } }), words)

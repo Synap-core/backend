@@ -3,7 +3,8 @@
 /**
  * Who holds something, as an avatar stack (founder's UI polish rules, 10 Dec
  * 2026: "an avatar stack says who"): up to `max` marks overlapping, then
- * "+N". An agent is its service mark, a person their initials, the same
+ * "+N". An agent is its service mark or its initials (the AI tile for a
+ * person's Synap AI), a person their initials, the same
  * marks the provenance chips draw (`provenance-chips.tsx`), so an agent or a
  * person looks the same here as everywhere else. Each name is the mark's
  * tooltip; the whole stack is named for assistive tech by the caller.
@@ -15,6 +16,8 @@ export interface StackHolder {
   readonly id: string;
   readonly name: string;
   readonly kind: "agent" | "person";
+  /** A person's own Synap AI: drawn as the AI tile. */
+  readonly ai?: boolean;
 }
 
 /** The holders drawn, and how many more there are. */
@@ -49,7 +52,7 @@ export function HolderStack({
           ].join(" ")}
         >
           {h.kind === "agent" ? (
-            <AgentMark name={h.name} />
+            <AgentMark name={h.name} ai={h.ai === true} />
           ) : (
             <PersonAvatar name={h.name} />
           )}

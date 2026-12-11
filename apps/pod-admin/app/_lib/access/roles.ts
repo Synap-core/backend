@@ -137,9 +137,10 @@ export function levelsSummary(
 }
 
 /**
- * What a role never allows, from its levels: each area it does not reach,
- * then deleting and approving where it changes or sees but is not Full
- * (Full is the level that deletes and approves).
+ * What a role never DOES, from its levels: deleting and approving where it
+ * changes or sees but is not Full (Full is the level that deletes and
+ * approves). Behaviours only: an area it does not reach is already its None
+ * row in "What it allows", so it is never repeated here.
  */
 export function roleNever(
   t: RolesT,
@@ -160,8 +161,6 @@ export function roleNever(
             areas: words.and(belowFull.map((a) => words.area(a.id))),
           })
     );
-  for (const a of ACCESS_AREAS)
-    if (levels[a.id] === "none") out.push(words.area(a.id));
   return out;
 }
 

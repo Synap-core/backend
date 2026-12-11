@@ -2,9 +2,10 @@
 
 /**
  * Who holds a role, as a card or a table row draws it: an avatar stack and
- * "3 agents · 1 key" (`grantRoles.holders`). Loading draws nothing, a failed
- * read says so (never "No one"), and a role the read names with no holder
- * says "No one yet".
+ * "3 agents · 1 key" (`grantRoles.holders`). Loading and a failed read draw
+ * nothing here: the page says a failed read ONCE, above its cards or table,
+ * with Retry (never "No one", never the same sentence on every card). A role
+ * the read names with no holder says "No one yet".
  */
 
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -14,7 +15,7 @@ import {
   holdersCountLabel,
   type RoleHoldersLike,
 } from "../../../_lib/access/roles";
-import { PERMISSIONS_CATALOGS } from "./copy";
+import { usePersonalAgentIds } from "../../../_lib/access/personal-agents";
 
 export function RoleHoldersMark({
   entry,
@@ -30,15 +31,15 @@ export function RoleHoldersMark({
   /** The words beside the stack ("3 agents · 1 key"); a dense row may omit them. */
   withCount?: boolean;
 }) {
-  const t = useT(PERMISSIONS_CATALOGS);
   const tr = useT(ROLES_CATALOGS);
-  if (isLoading) return null;
-  if (isError)
-    return <span className="text-status-down">{t("home.holdersFailed")}</span>;
+  const personal = usePersonalAgentIds();
+  if (isLoading || isError) return null;
   const holders = entry?.holders ?? [];
   if (holders.length === 0)
     return (
-      <span className="text-foreground/45">{tr("role.holders.none")}</span>
+      <span className="whitespace-nowrap text-foreground/45">
+        {tr("role.holders.none")}
+      </span>
     );
   const label = holdersCountLabel(tr, holders);
   return (
@@ -50,6 +51,7 @@ export function RoleHoldersMark({
           id: `${h.kind}:${h.id}`,
           name: h.name ?? "",
           kind: "agent" as const,
+          ai: h.kind === "agent" && personal.has(h.id),
         }))}
       />
       {withCount ? <span>{label}</span> : null}

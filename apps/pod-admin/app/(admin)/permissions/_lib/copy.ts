@@ -30,7 +30,7 @@ export const en = {
   "home.limits": "Limits",
   "home.limits.count":
     "{n, plural, =0 {None set} one {# limit} other {# limits}}",
-  "home.calibration": "Calibration",
+  "home.calibration": "To review",
   "home.rolesFailed": "Couldn’t read the roles.",
   "home.holdersFailed": "Couldn’t read who holds each role.",
   "home.peopleFailed": "Couldn’t read people’s roles.",
@@ -48,7 +48,7 @@ export const en = {
   // Roles.
   "roles.title": "Roles",
   "roles.filter.for": "For",
-  "roles.filter.all": "All",
+  "roles.filter.all": "People and agents",
   "roles.filter.agents": "Agents",
   "roles.filter.people": "People",
   "roles.search": "Search roles",
@@ -90,7 +90,7 @@ export const en = {
   "role.saveFailed": "Couldn’t save the role",
   "role.atLeastOne": "A role allows at least one thing.",
   "role.levelAria": "{area} for {role}",
-  "role.exceptions": "Writes ask first unless an exception says otherwise",
+  "role.exceptions": "Writes",
   "role.exceptions.door": "Exceptions",
   "role.personalities":
     "Personalities change how an agent works, never what it may do",
@@ -116,7 +116,7 @@ export const fr: Catalog<typeof en> = {
   "home.limits": "Limites",
   "home.limits.count":
     "{n, plural, =0 {Aucune} one {# limite} other {# limites}}",
-  "home.calibration": "Calibrage",
+  "home.calibration": "À revoir",
   "home.rolesFailed": "Impossible de lire les rôles.",
   "home.holdersFailed": "Impossible de lire qui détient chaque rôle.",
   "home.peopleFailed": "Impossible de lire les rôles des personnes.",
@@ -133,7 +133,7 @@ export const fr: Catalog<typeof en> = {
 
   "roles.title": "Rôles",
   "roles.filter.for": "Pour",
-  "roles.filter.all": "Tous",
+  "roles.filter.all": "Personnes et agents",
   "roles.filter.agents": "Agents",
   "roles.filter.people": "Personnes",
   "roles.search": "Rechercher un rôle",
@@ -175,8 +175,7 @@ export const fr: Catalog<typeof en> = {
   "role.saveFailed": "Impossible d’enregistrer le rôle",
   "role.atLeastOne": "Un rôle permet au moins une chose.",
   "role.levelAria": "{area} pour {role}",
-  "role.exceptions":
-    "Les écritures demandent d’abord, sauf si une exception dit autrement",
+  "role.exceptions": "Écritures",
   "role.exceptions.door": "Exceptions",
   "role.personalities":
     "Les personnalités changent la façon dont un agent travaille, jamais ce qu’il peut faire",

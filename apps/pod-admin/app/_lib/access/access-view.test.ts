@@ -94,7 +94,7 @@ describe("words and doors", () => {
   });
 
   it("where: every space, named spaces with a count beyond two, projects", () => {
-    expect(whereText(t, [{ kind: "unbounded" }], {})).toBe("in every space");
+    expect(whereText(t, [{ kind: "unbounded" }], {})).toBe("Everywhere");
     expect(whereText(t, [], {})).toBeNull();
     const names = { a: "Builder", b: "Brand", c: "Ops", d: "Sales" };
     expect(whereText(t, [{ kind: "spaces", ids: ["a", "b"] }], names)).toBe(
@@ -132,7 +132,7 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
       ["Records", "Change"],
       ["Content", "See"],
     ]);
-    expect(view.sharedWhere).toBe("in every space");
+    expect(view.sharedWhere).toBe("Everywhere");
     expect(view.rows[0]!.where).toBeNull();
     // Its own key is the default source: never a "key: …" chip.
     expect(view.rows[0]!.source).toBeNull();
@@ -171,9 +171,12 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
       })
     );
     expect(view.rows).toHaveLength(1);
+    // The lock's words name the computer, as the grid's drawer does; what
+    // its own sources allow is the tooltip.
     expect(view.rows[0]!.clipped).toEqual({
-      wanted: "See",
-      by: { label: "Mac’s limit", href: "/devices/m1" },
+      label: "Capped by Mac",
+      ownAllows: "Its own allows See",
+      href: "/devices/m1",
     });
     expect(view.rows[0]!.source).toBeNull();
     expect(view.cantTouch).not.toContain("Agents and tools");
@@ -194,10 +197,7 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
       })
     );
     expect(view.sharedWhere).toBeNull();
-    expect(view.rows.map((r) => r.where)).toEqual([
-      "in Builder",
-      "in every space",
-    ]);
+    expect(view.rows.map((r) => r.where)).toEqual(["in Builder", "Everywhere"]);
   });
 });
 
