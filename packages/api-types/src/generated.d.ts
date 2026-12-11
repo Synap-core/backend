@@ -11314,6 +11314,26 @@ declare const playbooks: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: true;
 			tableName: "playbooks";
 		}, {}, {}>;
+		work: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "code" | "work-folder";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				"code",
+				"work-folder"
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "work";
+			notNull: true;
+			tableName: "playbooks";
+		}, {}, {}>;
 		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgUUID";
@@ -51974,6 +51994,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				verdict?: SessionVerdict | undefined;
 				verificationReport: unknown;
 				viewerRole: SessionViewerRole;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			} & {
 				parentSessionId: string | null;
@@ -61474,6 +61495,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId?: string | undefined;
 				} | undefined;
 				tools?: string[] | undefined;
+				work?: "code" | "work-folder" | undefined;
 			};
 			meta: object;
 			output: {
@@ -61522,6 +61544,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -61645,6 +61668,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tools: unknown;
 				updatedAt: Date;
 				version: number;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			};
 		}>;
@@ -61750,6 +61774,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tools: unknown;
 				updatedAt: Date;
 				version: number;
+				work: "code" | "work-folder";
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -61792,6 +61817,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				}[];
 			};
@@ -61832,6 +61858,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				}, "schedule"> & {
 					schedule: PlaybookScheduleView | null;
@@ -61964,6 +61991,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -62913,6 +62941,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId?: string | undefined;
 				} | undefined;
 				tools?: string[] | undefined;
+				work?: "code" | "work-folder" | undefined;
 			};
 			meta: object;
 			output: {
@@ -62956,6 +62985,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -62990,6 +63020,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: unknown;
 					updatedAt: Date;
 					version: number;
+					work: "code" | "work-folder";
 					workspaceId: string | null;
 				};
 				proposalId: string | null;
@@ -75038,6 +75069,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							entityId?: string | undefined;
 						} | undefined;
 						tools?: string[] | undefined;
+						work?: "code" | "work-folder" | undefined;
 					}[] | undefined;
 					automations?: {
 						action: {

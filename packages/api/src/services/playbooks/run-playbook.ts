@@ -646,6 +646,7 @@ export function buildDefinitionSnapshot(playbook: Playbook): {
   subjectProfile: unknown;
   runner: unknown;
   requires: unknown;
+  work: unknown;
 } {
   return {
     version: playbook.version,
@@ -669,6 +670,9 @@ export function buildDefinitionSnapshot(playbook: Playbook): {
     // the stage runner reads them from this frozen copy, never the live row.
     runner: playbook.runner,
     requires: playbook.requires,
+    // Its declared work type (0501): a run in flight is worked as the version
+    // it was launched with says (`work-fit.ts` reads it first).
+    work: playbook.work,
   };
 }
 

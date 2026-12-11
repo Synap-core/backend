@@ -5191,6 +5191,15 @@ ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "guidance" jsonb NOT NULL DEFAU
 -- version of a playbook's definition — what a step pinned with `uses` runs.
 ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "runner" jsonb;
 ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "requires" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- A playbook declares its work type (0501, decision 6b4012f0).
+ALTER TABLE "playbooks" ADD COLUMN IF NOT EXISTS "work" text NOT NULL DEFAULT 'work-folder';
+DO $$
+BEGIN
+  ALTER TABLE "playbooks"
+    ADD CONSTRAINT "playbooks_work_ck"
+    CHECK ("work" IN ('code', 'work-folder'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 -- 0419: the ONE list of what a run of the playbook may use beyond its class
 -- floor (run tools, intents, capabilities); "only these". Replaces
 -- required_intents (kept one release for a rollback), grants links as run

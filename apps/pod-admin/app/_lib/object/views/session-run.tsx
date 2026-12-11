@@ -102,7 +102,7 @@ export function SessionRunSection({
   onRetry,
 }: {
   sessionId: string;
-  /** Its work protocol (`sessionWorkProtocol`): who else may take it. */
+  /** Its work protocol (the session read's `work`, what its playbook declares): who else may take it. */
   work: WorkProtocol;
   /** `sessionRunView` of the page's holder (the page derives it once). */
   view: SessionRunView;

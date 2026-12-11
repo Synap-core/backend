@@ -1029,6 +1029,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "definition",
     addedBy: "0416_playbook_runner_and_versions.sql",
   },
+  // A playbook's declared work type (0501): every playbook read selects it,
+  // and every hand-off and wake reads it (`work-fit.ts`).
+  {
+    table: "playbooks",
+    column: "work",
+    addedBy: "0501_playbook_work.sql",
+  },
   // Who works each step of a run (0422): the stage runner writes a row on
   // every step entry, so its absence fails every stage advance.
   {
