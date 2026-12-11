@@ -64,10 +64,42 @@ export type LastUpdate =
   | { kind: "unreadable" }
   | { kind: "recorded"; outcome: UpdateOutcome };
 
+/**
+ * What the machine hosting the pod says about its own update timer
+ * (`updates.host` on the wire, from the host's `state/auto-update.json`).
+ * Four different facts, never folded: an older pod that does not send it
+ * (`unknown`), a host that has not written it yet (`absent`), a file that could
+ * not be read (`unreadable`, its raw detail deliberately dropped), and a report.
+ */
+export type HostTimer =
+  "enabled" | "disabled" | "masked" | "not-installed" | "no-systemd" | "other";
+
+export type HostDecidedBy = "operator" | "pod" | "env" | "default";
+
+export type HostView =
+  | { kind: "unknown" }
+  | { kind: "absent" }
+  | { kind: "unreadable" }
+  | {
+      kind: "ok";
+      timer: HostTimer;
+      effective: { auto: boolean; channel: string; window: string };
+      source: { auto: HostDecidedBy; channel: HostDecidedBy };
+      /** The setting file as the host read it. */
+      pod: {
+        read: "ok" | "absent" | "invalid";
+        auto: boolean | null;
+        channel: string | null;
+      };
+    };
+
 export interface PodUpdatesView {
   settings: UpdateSettings;
+  /** The owner chose the setting (not the pod's default): the host follows it only then. */
+  explicit: boolean;
   canEdit: boolean;
   lastUpdate: LastUpdate;
+  host: HostView;
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -76,6 +108,62 @@ function obj(v: unknown): Record<string, unknown> | null {
 
 function strOrNull(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+const TIMERS: readonly string[] = [
+  "enabled",
+  "disabled",
+  "masked",
+  "not-installed",
+  "no-systemd",
+  "other",
+];
+const DECIDERS: readonly string[] = ["operator", "pod", "env", "default"];
+const FILE_READS: readonly string[] = ["ok", "absent", "invalid"];
+
+/** A missing or unrecognised `host` is `unknown` (an older pod), never "off". */
+function parseHost(v: unknown): HostView {
+  const h = obj(v);
+  if (!h) return { kind: "unknown" };
+  if (h.read === "absent") return { kind: "absent" };
+  if (h.read === "unreadable") return { kind: "unreadable" };
+  if (h.read !== "ok") return { kind: "unknown" };
+  const e = obj(h.effective);
+  const s = obj(h.source);
+  const p = obj(h.pod);
+  if (
+    !e ||
+    !s ||
+    !p ||
+    typeof h.timer !== "string" ||
+    !TIMERS.includes(h.timer) ||
+    typeof e.auto !== "boolean" ||
+    typeof e.channel !== "string" ||
+    typeof e.window !== "string" ||
+    typeof s.auto !== "string" ||
+    !DECIDERS.includes(s.auto) ||
+    typeof s.channel !== "string" ||
+    !DECIDERS.includes(s.channel) ||
+    typeof p.read !== "string" ||
+    !FILE_READS.includes(p.read)
+  ) {
+    // Present but not the contract: the host did report, we cannot read it.
+    return { kind: "unreadable" };
+  }
+  return {
+    kind: "ok",
+    timer: h.timer as HostTimer,
+    effective: { auto: e.auto, channel: e.channel, window: e.window },
+    source: {
+      auto: s.auto as HostDecidedBy,
+      channel: s.channel as HostDecidedBy,
+    },
+    pod: {
+      read: p.read as "ok" | "absent" | "invalid",
+      auto: typeof p.auto === "boolean" ? p.auto : null,
+      channel: strOrNull(p.channel),
+    },
+  };
 }
 
 function isChannel(v: unknown): v is UpdateChannel {
@@ -122,9 +210,100 @@ export function parsePodUpdates(body: unknown): PodUpdatesView | null {
   }
   return {
     settings: { auto: settings.auto, channel: settings.channel },
+    explicit: settings.explicit === true,
     canEdit: b.canEdit === true,
     lastUpdate,
+    host: parseHost(b.host),
   };
+}
+
+// ─── What the host does about it, in one line ────────────────────────────────
+
+export type HostLineToken =
+  | "on"
+  | "overrideOn"
+  | "overrideOff"
+  | "timerOff"
+  | "timerInactive"
+  | "hostOff"
+  | "pending"
+  | "absent"
+  | "unreadable"
+  | "unknown";
+
+/** The mark the line wears: ok / needs a hand / waiting / not known. */
+export type HostLineMark = "ok" | "attention" | "waiting" | "unknown";
+
+export interface HostLine {
+  token: HostLineToken;
+  mark: HostLineMark;
+  /** The status kind the shared pill draws for the mark. */
+  kind: StatusKind;
+  /** Arguments of the sentence (`copy.ts` `auto.host.<token>`). */
+  params: { channel: string; window: string };
+}
+
+const MARK_KIND: Record<HostLineMark, StatusKind> = {
+  ok: "healthy",
+  attention: "down",
+  waiting: "stale",
+  unknown: "unknown",
+};
+
+/**
+ * The ONE line the Auto-update card shows about the host, or null when there
+ * is nothing to add (the setting is off and the host agrees). First match wins:
+ * what the host did not report, the host's own policy, a timer that is not
+ * running, a setting the host has not picked up, then the healthy case.
+ */
+export function hostLine(view: PodUpdatesView): HostLine | null {
+  const { host, settings, explicit } = view;
+  const line = (
+    token: HostLineToken,
+    mark: HostLineMark,
+    params: Partial<HostLine["params"]> = {}
+  ): HostLine => ({
+    token,
+    mark,
+    kind: MARK_KIND[mark],
+    params: { channel: "", window: "", ...params },
+  });
+
+  if (host.kind === "unknown") return line("unknown", "unknown");
+  if (host.kind === "absent") return line("absent", "unknown");
+  if (host.kind === "unreadable") return line("unreadable", "unknown");
+
+  const { timer, effective, source, pod } = host;
+  const effectiveParams = {
+    channel: effective.channel,
+    window: effective.window,
+  };
+
+  if (source.auto === "operator" || source.channel === "operator") {
+    return line(
+      effective.auto ? "overrideOn" : "overrideOff",
+      "waiting",
+      effectiveParams
+    );
+  }
+  if (settings.auto && timer !== "enabled") {
+    return timer === "disabled" || timer === "not-installed"
+      ? line("timerOff", "attention")
+      : line("timerInactive", "attention");
+  }
+  if (
+    explicit &&
+    (pod.read === "absent" ||
+      (pod.read === "ok" &&
+        (pod.auto !== settings.auto || pod.channel !== settings.channel)))
+  ) {
+    return line("pending", "waiting");
+  }
+  if (effective.auto && timer === "enabled") {
+    return line("on", "ok", effectiveParams);
+  }
+  if (settings.auto && !effective.auto) return line("hostOff", "waiting");
+  return null;
 }
 
 // ─── The last outcome, in words ──────────────────────────────────────────────

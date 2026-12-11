@@ -27,6 +27,28 @@ export const en = {
   "auto.switch": "Install updates automatically",
   "auto.on": "New releases on your channel are installed as they come.",
   "auto.off": "Nothing is installed until you update by hand.",
+  "auto.host.mark.ok": "Scheduled",
+  "auto.host.mark.attention": "Not running",
+  "auto.host.mark.waiting": "Waiting",
+  "auto.host.mark.unknown": "Not reported",
+  "auto.host.on":
+    "This server updates nightly {window} (server time), channel {channel}.",
+  "auto.host.overrideOn":
+    "This server’s own policy file decides: it updates nightly {window} (server time), channel {channel}.",
+  "auto.host.overrideOff":
+    "This server’s own policy file decides: no automatic updates.",
+  "auto.host.timerOff":
+    "The setting is on but this server’s update timer is off: run sudo synap units install on the server.",
+  "auto.host.timerInactive":
+    "The setting is on but this server’s update timer isn’t active. Update by hand below.",
+  "auto.host.hostOff":
+    "This server isn’t set to update by itself, whatever this setting says. Update by hand below.",
+  "auto.host.pending":
+    "Not applied yet: this server hasn’t picked up the setting. It checks every few minutes.",
+  "auto.host.absent": "This server hasn’t reported its update status yet.",
+  "auto.host.unreadable": "This server’s update status couldn’t be read.",
+  "auto.host.unknown":
+    "This pod’s version doesn’t report its server’s update timer yet.",
   "auto.channel": "Channel",
   "auto.adminOnly": "Only a pod admin can change these.",
   "auto.save.failed": "Couldn’t save",
@@ -68,6 +90,30 @@ export const fr: Catalog<typeof en> = {
     "Les nouvelles versions de votre canal sont installées dès qu’elles sortent.",
   "auto.off":
     "Rien n’est installé tant que vous ne mettez pas à jour vous-même.",
+  "auto.host.mark.ok": "Planifiée",
+  "auto.host.mark.attention": "À l’arrêt",
+  "auto.host.mark.waiting": "En attente",
+  "auto.host.mark.unknown": "Non communiqué",
+  "auto.host.on":
+    "Ce serveur se met à jour chaque nuit {window} (heure du serveur), canal {channel}.",
+  "auto.host.overrideOn":
+    "Le fichier de politique propre à ce serveur décide : il se met à jour chaque nuit {window} (heure du serveur), canal {channel}.",
+  "auto.host.overrideOff":
+    "Le fichier de politique propre à ce serveur décide : pas de mise à jour automatique.",
+  "auto.host.timerOff":
+    "Le réglage est activé mais le minuteur de mise à jour de ce serveur est désactivé : lancez sudo synap units install sur le serveur.",
+  "auto.host.timerInactive":
+    "Le réglage est activé mais le minuteur de mise à jour de ce serveur n’est pas actif. Mettez à jour à la main ci-dessous.",
+  "auto.host.hostOff":
+    "Ce serveur n’est pas configuré pour se mettre à jour seul, quel que soit ce réglage. Mettez à jour à la main ci-dessous.",
+  "auto.host.pending":
+    "Pas encore appliqué : ce serveur n’a pas encore pris le réglage en compte. Il vérifie toutes les quelques minutes.",
+  "auto.host.absent":
+    "Ce serveur n’a pas encore communiqué son état de mise à jour.",
+  "auto.host.unreadable":
+    "Impossible de lire l’état de mise à jour de ce serveur.",
+  "auto.host.unknown":
+    "Cette version du pod ne communique pas encore l’état du minuteur de son serveur.",
   "auto.channel": "Canal",
   "auto.adminOnly": "Seul un administrateur du pod peut les modifier.",
   "auto.save.failed": "Enregistrement impossible",

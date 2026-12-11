@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { catalogProblems, createT } from "@synap-core/types/i18n";
+import { en, fr } from "./copy";
 
 import {
   currentRelease,
+  hostLine,
   outcomeView,
   parsePodUpdates,
   reasonInWords,
   updateCommand,
   updateIssue,
+  type HostView,
   type LastUpdate,
   type UpdateOutcome,
 } from "./updates-model";
@@ -217,5 +221,172 @@ describe("updateCommand", () => {
   it("names the channel the pod follows", () => {
     expect(updateCommand("stable")).toBe("synap update --release stable");
     expect(updateCommand("fast")).toBe("synap update --release fast");
+  });
+});
+
+// ─── The host's own timer, in one line ───────────────────────────────────────
+
+const hostOk = {
+  read: "ok",
+  checkedAt: "2026-12-11T10:00:00Z",
+  timer: "enabled",
+  effective: {
+    auto: true,
+    channel: "stable",
+    window: "03:00-05:00",
+    pinned: false,
+  },
+  source: { auto: "pod", channel: "pod", window: "default", pinned: "default" },
+  operator: "absent",
+  pod: { read: "ok", auto: true, channel: "stable", explicit: true },
+};
+
+function viewWith(host: unknown, settingsOver: Record<string, unknown> = {}) {
+  const view = parsePodUpdates({
+    settings: { ...settings, explicit: true, ...settingsOver },
+    canEdit: true,
+    lastUpdate: { read: "absent" },
+    ...(host === undefined ? {} : { host }),
+  });
+  if (!view) throw new Error("fixture is not the contract");
+  return view;
+}
+
+function hostOf(over: Record<string, unknown>): Record<string, unknown> {
+  const h = hostOk as Record<string, unknown>;
+  const merge = (a: unknown, b: unknown) => ({
+    ...(a as object),
+    ...(b as object),
+  });
+  return {
+    ...h,
+    ...over,
+    ...(over.pod ? { pod: merge(h.pod, over.pod) } : {}),
+    ...(over.source ? { source: merge(h.source, over.source) } : {}),
+    ...(over.effective
+      ? { effective: merge(h.effective, over.effective) }
+      : {}),
+  };
+}
+
+describe("parsePodUpdates host", () => {
+  it("a missing host reads unknown, never off", () => {
+    const view = viewWith(undefined);
+    expect(view.host).toEqual({ kind: "unknown" } satisfies HostView);
+    expect(hostLine(view)).toMatchObject({ token: "unknown", mark: "unknown" });
+  });
+
+  it("an unreadable host is not an absent one", () => {
+    expect(viewWith({ read: "unreadable", detail: "EACCES" }).host).toEqual({
+      kind: "unreadable",
+    });
+    expect(viewWith({ read: "absent" }).host).toEqual({ kind: "absent" });
+    expect(hostLine(viewWith({ read: "unreadable", detail: "x" }))?.token).toBe(
+      "unreadable"
+    );
+    expect(hostLine(viewWith({ read: "absent" }))?.token).toBe("absent");
+  });
+
+  it("a report that is not the contract is unreadable, and the raw detail is dropped", () => {
+    const view = viewWith({ ...hostOk, timer: "sideways" });
+    expect(view.host).toEqual({ kind: "unreadable" });
+    expect(
+      JSON.stringify(viewWith({ read: "unreadable", detail: "EACCES" }))
+    ).not.toContain("EACCES");
+  });
+});
+
+describe("hostLine", () => {
+  it("on: nightly window and channel from what the host will use", () => {
+    expect(hostLine(viewWith(hostOk))).toMatchObject({
+      token: "on",
+      mark: "ok",
+      kind: "healthy",
+      params: { window: "03:00-05:00", channel: "stable" },
+    });
+  });
+
+  it("setting on but the timer disabled: needs the owner at the server", () => {
+    expect(hostLine(viewWith(hostOf({ timer: "disabled" })))).toMatchObject({
+      token: "timerOff",
+      mark: "attention",
+    });
+    expect(hostLine(viewWith(hostOf({ timer: "not-installed" })))?.token).toBe(
+      "timerOff"
+    );
+    expect(hostLine(viewWith(hostOf({ timer: "masked" })))?.token).toBe(
+      "timerInactive"
+    );
+  });
+
+  it("the server's own policy overrides the setting", () => {
+    expect(
+      hostLine(
+        viewWith(
+          hostOf({
+            source: { auto: "operator" },
+            effective: { auto: false },
+            timer: "disabled",
+          })
+        )
+      )
+    ).toMatchObject({ token: "overrideOff" });
+    expect(
+      hostLine(viewWith(hostOf({ source: { channel: "operator" } })))?.token
+    ).toBe("overrideOn");
+  });
+
+  it("not applied yet: the host's copy differs from the owner's choice", () => {
+    expect(
+      hostLine(viewWith(hostOf({ pod: { channel: "fast" } })))
+    ).toMatchObject({ token: "pending", mark: "waiting" });
+    expect(
+      hostLine(
+        viewWith(hostOf({ pod: { read: "absent", auto: null, channel: null } }))
+      )?.token
+    ).toBe("pending");
+    // An untouched pod's host is left as installed: nothing "pending".
+    expect(
+      hostLine(
+        viewWith(hostOf({ pod: { channel: "fast" } }), { explicit: false })
+      )?.token
+    ).not.toBe("pending");
+  });
+
+  it("says nothing when the setting is off and the host agrees", () => {
+    expect(
+      hostLine(
+        viewWith(
+          hostOf({
+            effective: { auto: false },
+            pod: { auto: false },
+          }),
+          { auto: false }
+        )
+      )
+    ).toBeNull();
+  });
+});
+
+describe("the host line's words", () => {
+  const keys = Object.keys(en).filter((k) => k.startsWith("auto.host."));
+
+  it("has English and French for every key, with the same arguments", () => {
+    expect(keys.length).toBeGreaterThan(8);
+    expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+
+  it("says the window and channel in both languages", () => {
+    const tEn = createT("en", { en, fr });
+    const tFr = createT("fr", { en, fr });
+    expect(
+      tEn("auto.host.on", { window: "03:00-05:00", channel: "stable" })
+    ).toBe(
+      "This server updates nightly 03:00-05:00 (server time), channel stable."
+    );
+    expect(
+      tFr("auto.host.on", { window: "03:00-05:00", channel: "stable" })
+    ).toContain("03:00-05:00");
+    expect(tEn("auto.host.timerOff")).toContain("sudo synap units install");
   });
 });
