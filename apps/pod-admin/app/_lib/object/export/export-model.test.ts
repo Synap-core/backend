@@ -93,9 +93,11 @@ describe("PDF: the pod when it can, the browser otherwise, saying why", () => {
   });
 
   it("the keep read failed: the print view with its own words (a failed read is not a no); the engine's reason comes first", () => {
-    expect(stateOf(TEXT, "ok", false, "unread")).toMatchObject({
-      pdfRoute: "print",
-      items: [{ description: "download.pdf.keepUnchecked", disabled: false }],
+    const s = stateOf(TEXT, "ok", false, "unread");
+    expect(s.pdfRoute).toBe("print");
+    expect(s.items[0]).toMatchObject({
+      description: "download.pdf.keepUnchecked",
+      disabled: false,
     });
     expect(stateOf(TEXT, "off", false, "unread").items[0]!.description).toBe(
       "download.pdf.off"

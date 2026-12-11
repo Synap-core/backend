@@ -52,7 +52,7 @@ vi.mock("../../../lib/trpc", () => ({
           refetch: () => {},
         }),
       },
-      // The header's Export menu: the engine is off on this pod.
+      // Share → Download a copy: the engine is off on this pod.
       exportStatus: {
         useQuery: () => ({ data: { pdfEngine: "off" }, error: null }),
       },
@@ -399,7 +399,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
         ["Lire", true],
         ["Source", false],
       ]);
-      expect(out).toContain("Copier le lien");
+      expect(out).toContain(">Partager</button>");
     } finally {
       setAmbientCatalogLocale("en");
     }

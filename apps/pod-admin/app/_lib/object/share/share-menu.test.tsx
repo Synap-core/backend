@@ -114,7 +114,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** The trigger: the first button, before the dialog. */
 const trigger = (html: string) =>
-  /<button[^>]*>.*?<\/button>/s.exec(
+  /<button[^>]*>[^]*?<\/button>/.exec(
     html.slice(0, html.indexOf('role="dialog"'))
   )?.[0] ?? "";
 const dialog = (html: string) => html.slice(html.indexOf('role="dialog"'));

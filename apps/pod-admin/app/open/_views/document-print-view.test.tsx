@@ -4,7 +4,7 @@
  *   - a text document: the body is the readable text (`format: "readable"`,
  *     every embed as prose), not the stored source with its directives;
  *   - a stored web page: no frame at all (a sandboxed frame cannot print),
- *     and the page says so;
+ *     and the page says it cannot be printed from here;
  *   - the A4 stylesheet is on the page; the screen bar never prints.
  * The markdown body itself is drawn after mount (lazy), so the static
  * markup holds its loading state: the text is checked on the element tree.
@@ -125,7 +125,7 @@ describe("print view: a text document", () => {
 });
 
 describe("print view: a stored web page", () => {
-  it("draws no frame and says a sandboxed frame cannot print", () => {
+  it("draws no frame and says a web page cannot be printed from here", () => {
     h.raw = docOf(
       "html",
       "<!doctype html><html><body><script>1</script>Page</body></html>"
@@ -133,7 +133,9 @@ describe("print view: a stored web page", () => {
     h.readable = null;
     const html = renderToStaticMarkup(<DocumentPrintView id="d1" />);
     expect(html.match(/<iframe\b/g) ?? []).toHaveLength(0);
-    expect(html).toContain("sandboxed frame");
+    expect(html).toContain(
+      "A web page can’t be downloaded or printed from here yet."
+    );
     // The readable form is never asked of a page (the pod refuses it).
     expect(h.asked).not.toContain("readable");
   });
