@@ -101,6 +101,8 @@ case "$url" in */health)
   case "${FAKE_EDGE:-ok}" in down) code=000 ;; http-only) case "$url" in https:*) code=000 ;; esac ;; esac
   [ -n "$w" ] && printf '%s' "$code"; [ "$code" = 200 ]; exit $? ;;
 esac
+# Every registry URL asked for, per pod (section 9g reads which channel was fetched).
+[ -n "${FAKE:-}" ] && echo "$url" >> "$FAKE/curl_urls"
 # FAKE_REL_DOWN=1: the release registry cannot be reached (DNS), as curl says it.
 [ -n "${FAKE_REL_DOWN:-}" ] && { echo "curl: (6) Could not resolve host: rel.test" >&2; exit 6; }
 src="$FAKE_REL/${url#https://rel.test/}"
@@ -1319,13 +1321,6 @@ NEW_SHA="$C1" run_update --release "$R2" --allow-older-or-same-commit; rc=$?
 # chose (explicit). Root reads a file the backend controls: an invalid one
 # stops the run with a FIXED reason, and nothing of its content is echoed.
 # Every operator file below carries window 00:00-00:00 (always in the window).
-mkdir -p "$TMP/curlurls"
-cat > "$TMP/curlurls/curl" <<C
-#!/usr/bin/env bash
-for a in "\$@"; do case "\$a" in https://*) echo "\$a" >> "\$FAKE/curl_urls" ;; esac; done
-exec "$TMP/bin/curl" "\$@"
-C
-chmod +x "$TMP/curlurls/curl"
 pod_setting() { mkdir -p "$DEPLOY/state/update-setting"; printf '%s\n' "$1" > "$DEPLOY/state/update-setting/updates.json"; }
 op_policy() { printf '%s\n' "$1" > "$DEPLOY/state/update-policy.json"; }
 channel_pub() { # <fast|stable> <id> — the channel points at release <id>, signed
@@ -1333,7 +1328,7 @@ channel_pub() { # <fast|stable> <id> — the channel points at release <id>, sig
   echo '{"bundle":"fake"}' > "$TMP/rel/channel-$1/release.json.sigstore.json"; }
 fetched() { grep -q "/channel-$1/release.json" "$FAKE/curl_urls" 2>/dev/null; }
 fetched_any() { [ -s "$FAKE/curl_urls" ] && grep -q "/release.json" "$FAKE/curl_urls"; }
-unattended() { : > "$FAKE/curl_urls"; PATH="$TMP/curlurls:$TMP/cosignok:$PATH" run_update --unattended; }
+unattended() { : > "$FAKE/curl_urls"; PATH="$TMP/cosignok:$PATH" run_update --unattended; }
 POD_BAD_REASON="the pod's update setting (state/update-setting/updates.json) is not valid"
 leaks() { grep -rlF "$1" "$S/out" "$DEPLOY/state/last-update.json" "$DEPLOY/state/events.jsonl" 2>/dev/null; }
 

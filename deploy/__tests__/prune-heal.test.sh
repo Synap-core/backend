@@ -617,7 +617,6 @@ jq -e '.version == 1 and (.checkedAt | type) == "string" and .timer == "enabled"
        and .operator == "absent" and .pod == {read: "ok", auto: true, channel: "stable", explicit: true}' "$f" >/dev/null \
   && [ -z "$(ls "$DEPLOY/state" | grep '\.tmp$')" ] \
   && ok "status: state/auto-update.json (version 1) names the timer, the effective policy and each source; no .tmp left" || bad "status: $(cat "$f" 2>/dev/null) / $(ls "$DEPLOY/state")"
-[ -d "$DEPLOY/state/update-setting" ] && ok "layout: heal keeps state/update-setting (the backend's folder)" || bad "layout: no state/update-setting"
 
 heal_units timer-off; echo enabled > "$FAKE/unit-synap-update.timer"; podset "$(podjson false true)"
 heal_tick
@@ -631,6 +630,10 @@ for st in disabled enabled; do
     && jq -e '.source.auto == "default" and .pod.read == "absent" and .pod.auto == null' "$DEPLOY/state/auto-update.json" >/dev/null \
     && ok "timer: no pod setting file, timer $st ⇒ untouched (status: source default, pod absent)" || { bad "timer-nofile-$st: calls=$(timer_calls) state=$(timer_state) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
 done
+# heal (and units install) make the backend's folder: no test wrote it here
+[ -d "$DEPLOY/state/update-setting" ] && [ -z "$(ls -A "$DEPLOY/state/update-setting")" ] \
+  && ok "layout: heal keeps state/update-setting, the backend's folder (empty until the backend writes)" || bad "layout: no state/update-setting"
+
 # The founder's rule: a pod whose owner never chose (explicit:false) changes
 # nothing, whichever way its default auto points.
 for c in "disabled true" "enabled false" "enabled true" "disabled false"; do
