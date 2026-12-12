@@ -161,10 +161,22 @@ cat > "$TMP/bin/cosign" <<'C'
 #!/usr/bin/env bash
 echo "error: none of the expected identities matched" >&2; exit 1
 C
+# Stateful per pod: $FAKE/unit-<name> holds enabled|disabled|masked (default
+# disabled); enable/disable [--now] change it, a masked unit refuses both.
 cat > "$TMP/bin/systemctl" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/systemctl_log"
-case "$1" in is-enabled) echo disabled; exit 1 ;; is-active) echo inactive; exit 3 ;; esac
+ust() { cat "$FAKE/unit-$1" 2>/dev/null || echo disabled; }
+case "$1" in
+  is-enabled) s="$(ust "$2")"; echo "$s"; [ "$s" = enabled ] && exit 0; exit 1 ;;
+  is-active) echo inactive; exit 3 ;;
+  enable|disable)
+    v="$1"; shift; [ "${1:-}" = --now ] && shift
+    for u in "$@"; do
+      [ "$(ust "$u")" = masked ] && { echo "Failed to $v unit: Unit file $u is masked." >&2; exit 1; }
+      echo "${v}d" > "$FAKE/unit-$u"
+    done ;;
+esac
 exit 0
 S
 chmod +x "$TMP/bin/"*
@@ -558,8 +570,11 @@ en="$(grep '^enable --now synap-heal.timer ' "$FAKE/systemctl_log" | head -1)"; 
 for p in $paths; do [[ " $en " == *" $p "* ]] || miss="$miss $p"; done
 [ -n "$en" ] && [ "$(echo "$paths" | grep -c .)" -ge 3 ] && [ -z "$miss" ] && ! grep -q "enable.*synap-update.timer" "$FAKE/systemctl_log" \
   && ok "units: the heal timer and every request path ($(echo $paths)) enabled; the update TIMER left off" || bad "systemctl (missing:$miss): $(cat "$FAKE/systemctl_log")"
-: > "$FAKE/systemctl_log"; SYSD_RUN="$TMP/run-systemd" run_synap units install --enable-auto-update
+: > "$FAKE/systemctl_log"; echo '{"window": "01:00-02:00", "pinned": false}' > "$DEPLOY/state/update-policy.json"
+SYSD_RUN="$TMP/run-systemd" run_synap units install --enable-auto-update
 grep -q "enable --now synap-update.timer" "$FAKE/systemctl_log" && ok "units: --enable-auto-update opts in" || { bad "auto-update not enabled: $(cat "$FAKE/systemctl_log")"; show; }
+jq -e '. == {window: "01:00-02:00", pinned: false, auto: true}' "$DEPLOY/state/update-policy.json" >/dev/null && [ ! -e "$DEPLOY/state/update-policy.json.tmp" ] \
+  && ok "units: --enable-auto-update writes auto:true into update-policy.json (other keys kept), so heal agrees" || bad "units: policy after --enable-auto-update: $(cat "$DEPLOY/state/update-policy.json")"
 sed -i.x 's#SYNAP_DEPLOY_DIR=.*#SYNAP_DEPLOY_DIR=/srv/other/deploy#' "$U/synap-heal.service"; rm -f "$U/synap-heal.service.x"
 SYSD_RUN="$TMP/run-systemd" run_synap units install; rc=$?
 [ "$rc" != 0 ] && grep -q "installed for another deploy dir" "$S/out" && ok "units: refuses to repoint another pod's units without --force" || { bad "units foreign rc=$rc"; show; }
@@ -570,6 +585,84 @@ SYSD_RUN="$TMP/run-systemd" run_synap units remove
 rmdir "$U"; run_synap units install; rc=$?
 [ "$rc" = 0 ] && grep -q "^\*/2 \* \* \* \* root SYNAP_DEPLOY_DIR=.* heal" "$S/out" && [ ! -d "$U" ] \
   && ok "units without systemd: prints the cron line, writes nothing" || { bad "no-systemd units"; show; }
+
+# ═══ 6b. heal: the update timer follows the auto-update policy ════════════════
+# Founder, 11 Dec 2026 (A+C): the pod's own setting turns synap-update.timer
+# on or off, ONLY when its owner chose it (explicit); a pod nobody configured
+# keeps the timer as installed. The operator's update-policy.json `auto` wins.
+heal_units() { # <name> — units installed (fake systemd); the timer disabled
+  setup "$1"; mkdir -p "$TMP/run-systemd" "$TMP/units-$1"
+  SYSD_RUN="$TMP/run-systemd" run_synap units install || bad "$1: units install: $(tail -2 "$S/out")"
+  : > "$FAKE/systemctl_log"
+}
+heal_tick() { SYNAP_DISK_HYGIENE_INTERVAL_SEC=0 SYSD_RUN="$TMP/run-systemd" run_synap heal; }
+timer_calls() { grep -cE "^(enable|disable)( --now)? synap-update\.timer$" "$FAKE/systemctl_log" 2>/dev/null; }
+timer_state() { cat "$FAKE/unit-synap-update.timer" 2>/dev/null || echo disabled; }
+podset() { mkdir -p "$DEPLOY/state/update-setting"; printf '%s\n' "$1" > "$DEPLOY/state/update-setting/updates.json"; }
+podjson() { echo "{\"version\":1,\"auto\":$1,\"channel\":\"stable\",\"explicit\":$2,\"updatedAt\":\"2026-12-11T10:00:00Z\"}"; }
+units_ev() { grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" 2>/dev/null | grep -c "\"status\":\"$1\""; }
+
+heal_units timer-on; podset "$(podjson true true)"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "enable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = enabled ] \
+  && ok "timer: the owner chose auto on, timer disabled ⇒ one enable --now" || { bad "timer-on: calls=$(timer_calls) state=$(timer_state) log=$(tr '\n' ';' < "$FAKE/systemctl_log")"; show; }
+grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" | grep '"status":"auto-update-on"' | jq -e '.by == "pod"' >/dev/null \
+  && ok "timer: the change is one pod.units event, by the pod" || bad "timer-on event: $(grep pod.units "$DEPLOY/state/events.jsonl" 2>/dev/null)"
+heal_tick
+[ "$(timer_calls)" = 1 ] && [ "$(units_ev auto-update-on)" = 1 ] && ok "timer: a second tick makes no call and records nothing" || bad "timer-on tick 2: calls=$(timer_calls) events=$(units_ev auto-update-on)"
+f="$DEPLOY/state/auto-update.json"
+jq -e '.version == 1 and (.checkedAt | type) == "string" and .timer == "enabled"
+       and .effective == {auto: true, channel: "stable", window: "03:00-05:00", pinned: false}
+       and .source == {auto: "pod", channel: "pod", window: "default", pinned: "default"}
+       and .operator == "absent" and .pod == {read: "ok", auto: true, channel: "stable", explicit: true}' "$f" >/dev/null \
+  && [ -z "$(ls "$DEPLOY/state" | grep '\.tmp$')" ] \
+  && ok "status: state/auto-update.json (version 1) names the timer, the effective policy and each source; no .tmp left" || bad "status: $(cat "$f" 2>/dev/null) / $(ls "$DEPLOY/state")"
+
+heal_units timer-off; echo enabled > "$FAKE/unit-synap-update.timer"; podset "$(podjson false true)"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "disable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = disabled ] && [ "$(units_ev auto-update-off)" = 1 ] \
+  && ok "timer: the owner chose auto off, timer enabled ⇒ one disable --now (event auto-update-off)" || { bad "timer-off: calls=$(timer_calls) state=$(timer_state)"; show; }
+
+for st in disabled enabled; do
+  heal_units "timer-nofile-$st"; echo "$st" > "$FAKE/unit-synap-update.timer"
+  heal_tick
+  [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = "$st" ] && [ "$(units_ev auto-update-on)$(units_ev auto-update-off)" = 00 ] \
+    && jq -e '.source.auto == "default" and .pod.read == "absent" and .pod.auto == null' "$DEPLOY/state/auto-update.json" >/dev/null \
+    && ok "timer: no pod setting file, timer $st ⇒ untouched (status: source default, pod absent)" || { bad "timer-nofile-$st: calls=$(timer_calls) state=$(timer_state) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+done
+# heal (and units install) make the backend's folder: no test wrote it here
+[ -d "$DEPLOY/state/update-setting" ] && [ -z "$(ls -A "$DEPLOY/state/update-setting")" ] \
+  && ok "layout: heal keeps state/update-setting, the backend's folder (empty until the backend writes)" || bad "layout: no state/update-setting"
+
+# The founder's rule: a pod whose owner never chose (explicit:false) changes
+# nothing, whichever way its default auto points.
+for c in "disabled true" "enabled false" "enabled true" "disabled false"; do
+  set -- $c
+  heal_units "timer-unset-$1-$2"; echo "$1" > "$FAKE/unit-synap-update.timer"; podset "$(podjson "$2" false)"
+  heal_tick
+  [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = "$1" ] \
+    && ok "timer: pod setting never chosen (explicit:false, auto $2), timer $1 ⇒ untouched" || { bad "timer-unset $1 $2: calls=$(timer_calls) state=$(timer_state)"; show; }
+done
+set --
+heal_units timer-invalid; echo enabled > "$FAKE/unit-synap-update.timer"; podset '{"version":1,"auto":false,"channel":"beta; x","explicit":true}'
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = enabled ] && jq -e '.pod.read == "invalid" and .pod.channel == null' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ! grep -qF 'beta' "$DEPLOY/state/auto-update.json" \
+  && ok "timer: an invalid pod file ⇒ untouched; the status says invalid and carries none of its values" || { bad "timer-invalid: calls=$(timer_calls) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+
+heal_units timer-operator; echo '{"auto": false}' > "$DEPLOY/state/update-policy.json"; podset "$(podjson true true)"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && jq -e '.source.auto == "operator" and .effective.auto == false and .operator == "ok"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: the operator's auto:false wins over the pod's chosen auto on ⇒ stays disabled" || { bad "timer-operator: calls=$(timer_calls) state=$(timer_state)"; show; }
+
+heal_units timer-masked; echo masked > "$FAKE/unit-synap-update.timer"; podset "$(podjson true true)"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = masked ] && jq -e '.timer == "masked"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: a masked timer is never touched (status: masked)" || { bad "timer-masked: calls=$(timer_calls) state=$(timer_state)"; show; }
+
+setup timer-nounits; mkdir -p "$TMP/run-systemd"; podset "$(podjson true true)"; : > "$FAKE/systemctl_log"
+heal_tick
+[ "$(timer_calls)" = 0 ] && ok "timer: no synap-heal.timer installed for this pod ⇒ nothing" || { bad "timer-nounits: $(cat "$FAKE/systemctl_log")"; show; }
 
 # ═══ 7. synap clean is scoped to this pod; a static scan for global prunes ════
 setup clean

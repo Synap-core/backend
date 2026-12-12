@@ -26,6 +26,7 @@
 
 import { Button, Radio, RadioGroup, Switch, addToast } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "@synap-core/types/i18n";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CommandLine } from "../../_lib/command-line";
@@ -43,6 +44,8 @@ import { StatusPill } from "../components/status-pill";
 import {
   AUTO_UPDATE_ANCHOR,
   currentRelease,
+  hostLine,
+  type HostLine,
   outcomeView,
   UPDATE_CHANNELS,
   UPDATE_NOW_ANCHOR,
@@ -207,6 +210,48 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
 
 // ─── Auto-update ────────────────────────────────────────────────────
 
+/** The mark's word and the line's sentence: the words are `copy.ts`'s, the choice is `hostLine`'s. */
+type T = TFunction<typeof en>;
+
+function hostMark(t: T, line: HostLine): string {
+  switch (line.mark) {
+    case "ok":
+      return t("auto.host.mark.ok");
+    case "attention":
+      return t("auto.host.mark.attention");
+    case "waiting":
+      return t("auto.host.mark.waiting");
+    case "unknown":
+      return t("auto.host.mark.unknown");
+  }
+}
+
+function hostSentence(t: T, line: HostLine): string {
+  const { channel, window } = line.params;
+  switch (line.token) {
+    case "on":
+      return t("auto.host.on", { channel, window });
+    case "overrideOn":
+      return t("auto.host.overrideOn", { channel, window });
+    case "overrideOff":
+      return t("auto.host.overrideOff");
+    case "timerOff":
+      return t("auto.host.timerOff");
+    case "timerInactive":
+      return t("auto.host.timerInactive");
+    case "hostOff":
+      return t("auto.host.hostOff");
+    case "pending":
+      return t("auto.host.pending");
+    case "absent":
+      return t("auto.host.absent");
+    case "unreadable":
+      return t("auto.host.unreadable");
+    case "unknown":
+      return t("auto.host.unknown");
+  }
+}
+
 function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
   const t = useT(CATALOGS);
   const queryClient = useQueryClient();
@@ -235,6 +280,7 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
       }),
   });
 
+  const host = hostLine(view);
   const locked = !canEdit || save.isPending;
   const consequence = UPDATE_CHANNELS.find(
     (c) => c.id === settings.channel
@@ -260,6 +306,16 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
             aria-label={t("auto.switch")}
           />
         </div>
+
+        {host && (
+          // What the server itself does: one mark and one sentence.
+          <div className="flex flex-wrap items-start gap-3">
+            <StatusPill kind={host.kind} label={hostMark(t, host)} />
+            <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
+              {hostSentence(t, host)}
+            </p>
+          </div>
+        )}
 
         <RadioGroup
           label={t("auto.channel")}

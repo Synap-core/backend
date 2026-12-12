@@ -33,6 +33,18 @@ describe("resolveImportStatusLabel — one word per import state", () => {
     expect(resolveImportStatusLabel("exclude")).toBe("Excluded");
   });
 
+  it("says where an item of an import run stands, what needs the person first", () => {
+    expect(resolveImportStatusLabel("proposed")).toBe(
+      "Waiting for your review"
+    );
+    expect(resolveImportStatusLabel("waiting")).toBe("Not built yet");
+    expect(resolveImportStatusLabel("needs_a_home")).toBe("Needs a home");
+    expect(resolveImportStatusLabel("approval_failed")).toBe("Couldn’t apply");
+    expect(resolveImportStatusLabel("source_gone")).toBe(
+      "No longer in the pod"
+    );
+  });
+
   it("never leaks a raw token", () => {
     expect(resolveImportStatusLabel("some_new_state")).toBe("Some new state");
     expect(resolveImportStatusLabel(null)).toBe("");
