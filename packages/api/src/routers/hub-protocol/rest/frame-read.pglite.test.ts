@@ -115,6 +115,12 @@
  *    nobody approved"); the person's own CLI key opts in (rules out "every
  *    key is refused"), and an agent asking WITHOUT the opt-in gets the sample
  *    refusal, not the person one.
+ *  - THE LOAD (observe only): the host's `loadId` and `depth` are logged on
+ *    the read's line as sent, a refused read's included (rules out "the
+ *    door hears the load and drops it", the negative control's mutation);
+ *    a read with none logs nulls; an invalid id or depth is dropped on its
+ *    own and the read is still answered (rules out "a bad load fails the
+ *    read" and "one bad field drops both").
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), every op of the table (`entities.list` and the machinery
@@ -540,6 +546,60 @@ describe("a cell that declares nothing (the default, founder-overridable)", () =
       allowed: true,
       declared: false,
     });
+  });
+});
+
+describe("the frame load a read belongs to (observe only, design aa6166ee)", () => {
+  const surface = { kind: "cell", typeKey: "cell:pkg:open" };
+  const body = (extra: Record<string, unknown>) => ({
+    surface,
+    op: "entities.list",
+    params: { profileSlug: "person" },
+    ...extra,
+  });
+  const lastLoad = async () =>
+    (
+      await q<{ load_id: string | null; depth: number | null }>(
+        `select load_id, depth from frame_read_log order by at desc, ctid desc limit 1`
+      )
+    ).rows[0];
+
+  it("logs the load id and the depth the host sent", async () => {
+    const res = await read(body({ loadId: "load_A-1", depth: 3 }));
+    expect(res.status).toBe(200);
+    expect(await lastLoad()).toEqual({ load_id: "load_A-1", depth: 3 });
+  });
+
+  it("a read with no load logs neither", async () => {
+    const res = await read(body({}));
+    expect(res.status).toBe(200);
+    expect(await lastLoad()).toEqual({ load_id: null, depth: null });
+  });
+
+  it("drops what it does not keep, each field on its own, and still answers", async () => {
+    const res = await read(
+      body({ loadId: "not a valid id; drop table", depth: 2 })
+    );
+    expect(res.status).toBe(200);
+    expect(await lastLoad()).toEqual({ load_id: null, depth: 2 });
+    const res2 = await read(body({ loadId: "x".repeat(65), depth: 0 }));
+    expect(res2.status).toBe(200);
+    expect(await lastLoad()).toEqual({ load_id: null, depth: null });
+    const res3 = await read(body({ loadId: "ok_1", depth: "2" }));
+    expect(res3.status).toBe(200);
+    expect(await lastLoad()).toEqual({ load_id: "ok_1", depth: null });
+  });
+
+  it("a refused read is logged with its load too", async () => {
+    const res = await read({
+      surface: { kind: "cell", typeKey: "cell:pkg:declared" },
+      op: "documents.get",
+      params: { documentId: PAGE },
+      loadId: "load-refused",
+      depth: 1,
+    });
+    expect(res.status).toBe(403);
+    expect(await lastLoad()).toEqual({ load_id: "load-refused", depth: 1 });
   });
 });
 

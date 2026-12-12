@@ -1,5 +1,5 @@
 /**
- * The ten space health checks on a hand-built contract: the pure assembler.
+ * The eleven space health checks on a hand-built contract: the pure assembler.
  * The real reads are proven on PGlite in `space-health-sources.pglite.test.ts`.
  *
  * Rows rule out: a check folding `unavailable`, `missing` or `cannot_tell` into
@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import type { SpaceContract } from "./space-contract.js";
 import {
+  HEALTH_MAX_CHARS,
   PLAYBOOK_BUDGET,
   assembleSpaceHealth,
   cadenceOf,
@@ -160,6 +161,25 @@ const NO_AUTOMATIONS: SpaceHealthInputs["automations"] = {
   ok: true,
   value: { rows: [], truncated: false, withheld: null },
 };
+const BUDGET = { calls: 20, depth: 4 };
+/** One surface measured, within budget: the check judges and finds nothing. */
+const LIGHT_FRAMES: SpaceHealthInputs["frameLoads"] = {
+  ok: true,
+  value: {
+    rows: [
+      {
+        surfaceKind: "cell",
+        surfaceKey: "cell:acme:light",
+        loads: 12,
+        p90Calls: 6,
+        p90Depth: 2,
+      },
+    ],
+    truncated: false,
+    withheld: null,
+    budget: BUDGET,
+  },
+};
 
 function run(o: {
   c?: SpaceContract;
@@ -168,6 +188,7 @@ function run(o: {
   ignores?: unknown;
   outputs?: SpaceHealthInputs["outputs"];
   automations?: SpaceHealthInputs["automations"];
+  frameLoads?: SpaceHealthInputs["frameLoads"];
   playbooksWithheld?: string;
 }) {
   return assembleSpaceHealth({
@@ -182,6 +203,7 @@ function run(o: {
     ignores: { ok: true, value: o.ignores ?? null },
     outputs: o.outputs ?? NO_OUTPUTS,
     automations: o.automations ?? NO_AUTOMATIONS,
+    frameLoads: o.frameLoads ?? LIGHT_FRAMES,
     playbooksWithheld: o.playbooksWithheld ?? null,
   });
 }
@@ -784,6 +806,7 @@ describe("ignores", () => {
       ignores: { ok: false, error: "db down" },
       outputs: NO_OUTPUTS,
       automations: NO_AUTOMATIONS,
+      frameLoads: LIGHT_FRAMES,
     });
     expect(h.ignoreProblems[0]).toContain("db down");
     expect(check(h, "playbook-overlap").findings).toHaveLength(1);
@@ -833,7 +856,7 @@ describe("recent and bounded", () => {
     });
     const h = fitSpaceHealth(run({ c }));
     expect(check(h, "items-stuck").reason ?? "").toContain("40 kind(s)");
-    expect(JSON.stringify(h).length).toBeLessThan(6000);
+    expect(JSON.stringify(h).length).toBeLessThan(HEALTH_MAX_CHARS);
     expect(h.shed?.overflow).toBeUndefined();
   });
   it("sheds notes and ignore problems too, and marks it", () => {
@@ -841,9 +864,9 @@ describe("recent and bounded", () => {
       Array.from({ length: 200 }, (_, i) => [`bad-ignore-number-${i}`, {}])
     );
     const full = run({ ignores: bad });
-    expect(JSON.stringify(full).length).toBeGreaterThan(6000);
+    expect(JSON.stringify(full).length).toBeGreaterThan(HEALTH_MAX_CHARS);
     const h = fitSpaceHealth(full);
-    expect(JSON.stringify(h).length).toBeLessThanOrEqual(6000);
+    expect(JSON.stringify(h).length).toBeLessThanOrEqual(HEALTH_MAX_CHARS);
     expect(h.shed!.problems).toBeGreaterThan(0);
     expect(h.shed!.overflow).toBeUndefined();
   });
@@ -888,7 +911,7 @@ describe("recent and bounded", () => {
     const rows = Array.from({ length: 20 }, (_, i) => pb({ id: `p${i}` }));
     expect(
       JSON.stringify(fitSpaceHealth(run({ playbooks: pbs(rows) }))).length
-    ).toBeLessThan(6000);
+    ).toBeLessThan(HEALTH_MAX_CHARS);
   });
 });
 
@@ -1268,5 +1291,124 @@ describe("an ignore names the new checks' keys the way they are built", () => {
     expect(healthIgnoreKeyRefusal("produced-vs-declared:")).toContain(
       "names no finding"
     );
+  });
+});
+
+describe("11 surface over budget (design aa6166ee, observe only)", () => {
+  const SOB = "surface-over-budget";
+  const frames = (
+    rows: Array<{
+      surfaceKind?: string;
+      surfaceKey: string;
+      loads?: number;
+      p90Calls: number;
+      p90Depth: number | null;
+    }>,
+    o: { truncated?: boolean; withheld?: string | null } = {}
+  ): SpaceHealthInputs["frameLoads"] => ({
+    ok: true,
+    value: {
+      rows: rows.map((r) => ({ surfaceKind: "cell", loads: 10, ...r })),
+      truncated: o.truncated ?? false,
+      withheld: o.withheld ?? null,
+      budget: BUDGET,
+    },
+  });
+
+  it("names each surface whose p90 calls or depth pass the budget, info; the rest are not named", () => {
+    const h = run({
+      frameLoads: frames([
+        { surfaceKey: "cell:acme:chatty", p90Calls: 21, p90Depth: 2 },
+        { surfaceKey: "cell:acme:deep", p90Calls: 8, p90Depth: 5 },
+        // At the budget exactly: within it.
+        { surfaceKey: "cell:acme:edge", p90Calls: 20, p90Depth: 4 },
+        { surfaceKey: "cell:acme:light", p90Calls: 3, p90Depth: 1 },
+        // No depth carried: judged on calls alone.
+        { surfaceKey: "cell:acme:nodepth", p90Calls: 4, p90Depth: null },
+        {
+          surfaceKind: "document",
+          surfaceKey: "d-1",
+          p90Calls: 40,
+          p90Depth: 9,
+        },
+      ]),
+    });
+    const c = check(h, SOB);
+    expect(c.status).toBe("findings");
+    expect(c.findings.map((f) => [f.key, f.tier]).sort()).toEqual(
+      [
+        [`${SOB}:cell:cell:acme:chatty`, "info"],
+        [`${SOB}:cell:cell:acme:deep`, "info"],
+        [`${SOB}:document:d-1`, "info"],
+      ].sort()
+    );
+    const chatty = c.findings.find((f) => f.key.endsWith("chatty"))!;
+    expect(chatty.what).toContain("p90 21 reads");
+    expect(chatty.evidence[0]).toMatchObject({
+      kind: "surface",
+      name: "cell cell:acme:chatty",
+    });
+    expect(c.findings.find((f) => f.key.endsWith("d-1"))!.evidence[0]!.id).toBe(
+      "d-1"
+    );
+    expect(h.tiers.info).toBeGreaterThanOrEqual(3);
+  });
+
+  it("every surface within budget is ok, with what was judged in a note", () => {
+    const c = check(run({}), SOB);
+    expect(c.status).toBe("ok");
+    expect(c.findings).toEqual([]);
+    expect(c.notes.join("|")).toContain("1 surface(s) measured");
+  });
+
+  it("no load with a load id is cannot_tell, never ok", () => {
+    const c = check(run({ frameLoads: frames([]) }), SOB);
+    expect(c.status).toBe("cannot_tell");
+    expect(c.reason).toContain("no frame load");
+    expect(c.findings).toEqual([]);
+  });
+
+  it("a log the key's grant does not read is cannot_tell with the reason; a failed read is unavailable", () => {
+    const withheld = check(
+      run({ frameLoads: frames([], { withheld: "grant says no" }) }),
+      SOB
+    );
+    expect(withheld.status).toBe("cannot_tell");
+    expect(withheld.reason).toContain("grant says no");
+    const failed = check(
+      run({ frameLoads: { ok: false, error: "log down" } }),
+      SOB
+    );
+    expect(failed).toMatchObject({ status: "unavailable", reason: "log down" });
+  });
+
+  it("a capped read says the lighter surfaces were not judged", () => {
+    const c = check(
+      run({
+        frameLoads: frames(
+          [{ surfaceKey: "cell:a:b", p90Calls: 2, p90Depth: 1 }],
+          {
+            truncated: true,
+          }
+        ),
+      }),
+      SOB
+    );
+    expect(c.notes.join("|")).toContain("not judged");
+  });
+
+  it("its findings are ignored by their own key or by the check id", () => {
+    expect(healthIgnoreKeyRefusal(SOB)).toBeNull();
+    expect(healthIgnoreKeyRefusal(`${SOB}:cell:cell:acme:chatty`)).toBeNull();
+    const h = run({
+      frameLoads: frames([
+        { surfaceKey: "cell:acme:chatty", p90Calls: 30, p90Depth: 1 },
+      ]),
+      ignores: { [`${SOB}:cell:cell:acme:chatty`]: { reason: "a dashboard" } },
+    });
+    expect(check(h, SOB).findings).toEqual([]);
+    expect(h.ignored.map((x) => x.key)).toEqual([
+      `${SOB}:cell:cell:acme:chatty`,
+    ]);
   });
 });

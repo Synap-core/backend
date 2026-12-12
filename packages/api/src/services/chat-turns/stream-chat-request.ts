@@ -239,7 +239,8 @@ export async function handleChatStream<E extends Env>(
     }
   }
 
-  // The personality the turn wears (pick › channel › space › none), read
+  // The personality the turn wears (pick › channel › space › the default of
+  // the person's Synap AI › none), read
   // BEFORE a turn is reserved: a refused pick leaves no turn row.
   const personality = await resolveTurnPersonalityForDoor(
     {

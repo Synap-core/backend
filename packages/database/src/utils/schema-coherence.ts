@@ -806,6 +806,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "spaces_read",
     addedBy: "0473_frame_read_log_project.sql",
   },
+  // The door writes the frame load and the read's depth on every line; a
+  // missing column fails every frame read.
+  {
+    table: "frame_read_log",
+    column: "depth",
+    addedBy: "0513_frame_read_log_load_depth.sql",
+  },
   // The frame read door claims a draft id here before it answers a draft's
   // read; a missing table fails every draft read.
   {
@@ -831,6 +838,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "personalities",
     column: "slug",
     addedBy: "0471_personalities.sql",
+  },
+  // Personalities, one object (0506): every door that sets an agent's duty
+  // reads a personality's write mode and worker flag; an agent's "can also
+  // be" list and the runner's `{ role }` match read agent_personalities.
+  {
+    table: "personalities",
+    column: "write_mode",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "personalities",
+    column: "worker",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "personalities",
+    column: "metadata",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "agent_personalities",
+    column: "personality_id",
+    addedBy: "0506_personalities_one_object.sql",
   },
   // Pod health (0476): the 15-min health tick writes every due metric's
   // reading here and diagnose `work` / `reactions` read it; a missing table

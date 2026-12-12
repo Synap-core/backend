@@ -300,7 +300,11 @@ describe("reads", () => {
       operation: "entities.list",
       params: { profileSlug: "task", workspaceId: "other", deep: { a: 1 } },
     });
-    expect(read).toHaveBeenCalledWith("entities.list", { profileSlug: "task" });
+    expect(read).toHaveBeenCalledWith(
+      "entities.list",
+      { profileSlug: "task" },
+      { loadId: expect.any(String), depth: 1 }
+    );
     expect(posted[0]!.message).toEqual({
       type: "synap:query:result",
       id: "q1",
@@ -316,9 +320,11 @@ describe("reads", () => {
       operation: "propertyDefs.list",
       params: { profileId: "pr1", profileIds: ["x"] },
     });
-    expect(read).toHaveBeenCalledWith("propertyDefs.list", {
-      profileId: "pr1",
-    });
+    expect(read).toHaveBeenCalledWith(
+      "propertyDefs.list",
+      { profileId: "pr1" },
+      { loadId: expect.any(String), depth: 1 }
+    );
   });
 
   it("refuses an op outside the table, and a space read in no space", async () => {

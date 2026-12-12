@@ -220,10 +220,11 @@ describe("the page bridge host — what it answers", () => {
     expect(read).toHaveBeenCalledTimes(1);
     // The page never chooses its lens: workspaceId and projectId are no op's
     // params; a param the op does not declare is dropped too.
-    expect(read).toHaveBeenCalledWith("entities.list", {
-      profileSlug: "task",
-      limit: 5,
-    });
+    expect(read).toHaveBeenCalledWith(
+      "entities.list",
+      { profileSlug: "task", limit: 5 },
+      { loadId: expect.any(String), depth: 1 }
+    );
     expect(posted).toEqual([
       {
         message: {

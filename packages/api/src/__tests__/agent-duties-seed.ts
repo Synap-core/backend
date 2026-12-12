@@ -1,38 +1,46 @@
 /**
- * Test helper: the official duty rows, as migration 0469 seeds them (its
- * first INSERT, read from the file, so a test seeds exactly what a pod has).
- * Tests that build their tables from the drizzle schema (`pgliteAllTablesDdl`,
- * `ddlFor`) get an EMPTY `agent_duties`; every door that sets a role reads it.
+ * Test helper: the official duties — pod-wide personalities since 0506 — as
+ * migration 0506 seeds them (its explicit official INSERT, read from the
+ * file, so a test seeds exactly what a pod has). Tests that build their
+ * tables from the drizzle schema (`pgliteAllTablesDdl`, `ddlFor`) get an
+ * EMPTY `personalities` with no index; every door that sets a role reads it.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MIGRATION = join(
+const MIGRATIONS = join(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../database/migrations/0469_agent_duties.sql"
+  "../../../database/migrations"
 );
 
 /**
- * The SQL that gives `agent_duties` its slug unique index (the table helpers
- * emit no index, and every duty insert conflicts on it) and inserts the
- * official duties. Idempotent.
+ * The SQL that gives `personalities` its pod-wide slug unique index (0471;
+ * the table helpers emit no index, and every pod-wide insert conflicts on it)
+ * and inserts the official duties as 0506 does. Idempotent.
  */
 export function officialAgentDutiesSeedSql(): string {
-  const sql = readFileSync(MIGRATION, "utf8");
-  const index = sql.match(
-    /CREATE UNIQUE INDEX IF NOT EXISTS "agent_duties_slug_unique"[\s\S]*?;/
+  const m0471 = readFileSync(
+    join(MIGRATIONS, "0471_personalities.sql"),
+    "utf8"
   );
-  const seed = sql.match(
-    /INSERT INTO "agent_duties"[\s\S]*?ON CONFLICT \("slug"\) DO NOTHING;/
+  const m0506 = readFileSync(
+    join(MIGRATIONS, "0506_personalities_one_object.sql"),
+    "utf8"
+  );
+  const index = m0471.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "personalities_pod_slug_uidx"[\s\S]*?;/
+  );
+  const seed = m0506.match(
+    /INSERT INTO "personalities"\s*\("slug", "name", "description", "skills", "write_mode", "worker",\s*"scope", "origin", "metadata"\)\s*VALUES[\s\S]*?ON CONFLICT \("slug"\) WHERE "scope" = 'pod' DO NOTHING;/
   );
   if (!index || !seed)
-    throw new Error("0469 has no slug index or official seed");
+    throw new Error("0471 has no pod slug index, or 0506 no official seed");
   return `${index[0]}\n${seed[0]}`;
 }
 
-/** SQL for a pod-local duty with no sentence (what 0469 backfills). */
+/** SQL for a pod-wide personality with no sentence (what 0469/0506 backfill). */
 export function podDutySql(slug: string, label: string): string {
   const q = (v: string) => `'${v.replace(/'/g, "''")}'`;
-  return `INSERT INTO "agent_duties" ("slug", "label", "source") VALUES (${q(slug)}, ${q(label)}, 'pod') ON CONFLICT ("slug") DO NOTHING;`;
+  return `INSERT INTO "personalities" ("slug", "name", "scope", "origin") VALUES (${q(slug)}, ${q(label)}, 'pod', 'person') ON CONFLICT ("slug") WHERE "scope" = 'pod' DO NOTHING;`;
 }

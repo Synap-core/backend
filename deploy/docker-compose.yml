@@ -289,6 +289,12 @@ services:
       # backup loop writes (pgdata-safety.sh `_bk_plan_base_write`). Owned by
       # the backend's uid (the loop and heal keep it so).
       - ./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw
+      # The pod's auto-update setting (founder, 11 Dec 2026): the backend writes
+      # state/update-setting/updates.json when a pod admin saves it (and every
+      # 10 min if it drifted); the host's update policy reads it (`synap`
+      # _ue_policy_effective). Never state/update-policy.json, the operator's
+      # own file. Heal keeps the dir owned by uid 10001. API service only.
+      - ./state/update-setting:/opt/synap/deploy/state/update-setting:rw
     depends_on:
       postgres:
         condition: service_healthy

@@ -32,6 +32,10 @@
  *      The host loop that applies these rules is here too, written once
  *      (`createCellBridgeHost`, `host.ts`): pod admin's and the desktop's
  *      HTML pages both run it, each with its own frame and read door.
+ *      Each host is one LOAD of its frame (`read-load.ts`): every read it
+ *      forwards carries the load's id and the read's depth, which the door
+ *      logs; past `CELL_BRIDGE_DEFAULT_READ_BUDGET` the host warns once per
+ *      load (observe only, nothing refused).
  *   4. Read-only for a PAGE. A host of a stored HTML page (pod admin's and
  *      the desktop's) refuses every `synap:mutate` (`CELL_BRIDGE_WRITE_REFUSED`).
  *      A MODULE frame (`module-frame.ts`, its host `frame-host.ts`) may ask
@@ -409,6 +413,19 @@ export {
   type CellBridgeHostOptions,
   type CellBridgeTarget,
 } from "./host.js";
+export {
+  CELL_BRIDGE_DEFAULT_READ_BUDGET,
+  FRAME_READ_LOAD_ID_MAX_CHARS,
+  FRAME_READ_MAX_DEPTH,
+  createFrameLoadMeter,
+  createLoadTracker,
+  frameLoadOverBudget,
+  mintFrameLoadId,
+  sanitizeFrameReadLoad,
+  type CellBridgeReadLoad,
+  type FrameLoadRead,
+  type FrameLoadTracker,
+} from "./read-load.js";
 export { CELL_BRIDGE_SDK } from "./sdk.js";
 export {
   CELL_FRAME_CHANNEL_SCRIPT,

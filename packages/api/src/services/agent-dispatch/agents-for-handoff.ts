@@ -463,10 +463,13 @@ export async function readAgentsForHandoff(
           door: "chat",
         })
       : null,
-    // The duty catalog names each agent's duty; a failed read never costs
+    // The duty catalog names each agent's duty — its default personality,
+    // a pod-wide one or its person's own (0506); a failed read never costs
     // the roster (the slug still shows).
     v.agentRows.some((r) => v.kindOf.get(r.id)?.role)
-      ? listAgentDuties().catch((): AgentDuty[] => [])
+      ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
+          (): AgentDuty[] => []
+        )
       : Promise.resolve<AgentDuty[]>([]),
     // What each may be handed, from the templates above and the computers
     // already read (every agent's host is among `machineRows`): no second read.

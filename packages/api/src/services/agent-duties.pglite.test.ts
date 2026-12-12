@@ -1,6 +1,8 @@
 /**
  * The duty catalog door (founder decisions of 30 Nov 2026 on proposal
- * 76e083c6) on PGlite with every @synap/database table and 0469's catalog:
+ * 76e083c6) on PGlite with every @synap/database table and the official
+ * catalog — pod-wide personalities since 0506 (duties and personalities are
+ * one object; a duty row below is a `personalities` row):
  *
  *   - the pod's duties: the official ones in catalog order, then this pod's;
  *   - D5: a door accepts a duty's exact slug, or the name an older CLI sent
@@ -103,8 +105,10 @@ const dutyRow = async (slug: string) =>
       source: string;
       created_by_user_id: string | null;
     }>(
-      `select label, sentence, skills, write_mode, worker, source, created_by_user_id
-         from agent_duties where slug = $1`,
+      `select name as label, description as sentence, skills, write_mode, worker,
+              case when origin = 'system' then 'official' else 'pod' end as source,
+              updated_by_user_id as created_by_user_id
+         from personalities where slug = $1 and scope = 'pod'`,
       [slug]
     )
   )[0];
@@ -292,7 +296,7 @@ describe("adding a pod-local duty", () => {
     // Approving twice writes one duty.
     expect(await approve(proposalId)).toMatchObject({ alreadyApproved: true });
     expect(
-      await q(`select 1 from agent_duties where slug = 'support-desk'`)
+      await q(`select 1 from personalities where slug = 'support-desk'`)
     ).toHaveLength(1);
   });
 

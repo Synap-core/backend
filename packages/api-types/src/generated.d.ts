@@ -4963,6 +4963,11 @@ declare const accessRequests: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type AccessRequestRow = typeof accessRequests.$inferSelect;
+declare const PERSONALITY_WRITE_MODES: readonly [
+	"ask-first",
+	"create-with-undo"
+];
+export type PersonalityWriteMode = (typeof PERSONALITY_WRITE_MODES)[number];
 /** One `synap_requests` entry that lists its kinds (F4), as declared. */
 export interface RequestedKindGroup {
 	/** The every-kind permission it names (`entity.read`, `entity.create`…). */
@@ -33310,6 +33315,32 @@ export interface SurfaceReads {
 	declaredUnused: string[];
 	/** Ops it asked for that the declaration does not name (all, when it declares nothing). */
 	usedUndeclared: string[];
+	/** Its reads per frame LOAD, the last {@link LOAD_WINDOW_DAYS} days. */
+	loads: SurfaceLoads;
+}
+/** How many reads one frame load of a surface makes, and how deep (observe only). */
+export interface SurfaceLoads {
+	days: number;
+	since: string;
+	/** Frame loads seen (distinct load ids). A read logged without one is not a load. */
+	loads: number;
+	/** Reads logged without a load id in the window (a host older than the load measure). */
+	readsWithoutLoad: number;
+	/** Calls per load; null when there is no load. */
+	calls: {
+		max: number;
+		p50: number;
+	} | null;
+	/** Depth per load (its deepest read); null when no load carried a depth. */
+	depth: {
+		max: number;
+		p50: number;
+	} | null;
+	/** What these are compared with: the default read budget of one load. */
+	budget: {
+		calls: number;
+		depth: number;
+	};
 }
 export interface ReadsReport {
 	days: number;
@@ -33724,12 +33755,50 @@ export interface PersonalityView {
 	}[];
 	toolEmphasis: string[];
 	modelTier: string | null;
+	/** The write mode it suggests when its agent is approved; null = none. Never a grant. */
+	writeMode: PersonalityWriteMode | null;
+	/** Meant to run headless, as a worker. */
+	worker: boolean;
 	scope: "person" | "pod";
 	/** True when the reader may edit it (their own, or a pod admin on a pod row). */
 	mine: boolean;
 	origin: string;
 	archived: boolean;
 	updatedAt: string;
+}
+/** An agent's personalities, as its page reads them. */
+export interface AgentPersonalitiesView {
+	agentUserId: string;
+	/**
+	 * The default's slug as stored (`users.agent_role`); null = none. Set but
+	 * with `default` null: a value no personality its person can wear holds
+	 * (the page shows it as it is, never silently as "none").
+	 */
+	defaultSlug: string | null;
+	/** The default personality; null = none (or unresolved, see `defaultSlug`). */
+	default: PersonalityView | null;
+	/** What it can also be, by name; never the default. */
+	available: PersonalityView[];
+}
+export type AgentPersonalityChange = "added" | "removed" | "unchanged";
+export interface PersonalityUsage {
+	slug: string;
+	/** The agents that hold it: as their default, or as one they can also be. */
+	agents: {
+		agentUserId: string;
+		isDefault: boolean;
+		name: string | null;
+	}[];
+	/**
+	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
+	 * playbook's own runner (`stageKey` null) or one step's.
+	 */
+	playbookSteps: {
+		playbookId: string;
+		playbookName: string;
+		stageKey: string | null;
+		stageName: string | null;
+	}[];
 }
 /**
  * Where a row lands:
@@ -36627,6 +36696,118 @@ export interface SessionUsage {
 	/** What the session's latest run spent; null = no run turn reported. */
 	cost: RunCostRead | null;
 }
+declare const IMPORT_RUN_ITEM_STATUSES: readonly [
+	"failed",
+	"proposed",
+	"waiting",
+	"skipped",
+	"created"
+];
+export type ImportRunItemStatus = (typeof IMPORT_RUN_ITEM_STATUSES)[number];
+export interface ImportRunItem {
+	id: string;
+	title: string;
+	path: string | null;
+	status: ImportRunItemStatus;
+	/** Why it is skipped or failed: a token labelled by `resolveImportStatusLabel`. */
+	reason: string | null;
+	/** The proposal it is in, when one was built from it. */
+	proposalId: string | null;
+	/**
+	 * What its row opens: the proposal its status comes from (to review it, or
+	 * see why it was declined), else its staged source; null when the source
+	 * is gone and no proposal decided it.
+	 */
+	opens: "proposal" | "source" | null;
+}
+export interface ImportRunCounts {
+	source: number | null;
+	/** Items brought in (staged item documents, a gone one included). */
+	staged: number;
+	failed: number;
+	proposed: number;
+	waiting: number;
+	skipped: number;
+	created: number;
+	unchanged: number | null;
+	needsAHome: number | null;
+	/** The source held more than the pod accounts for: never reached the pod. */
+	unaccounted: number | null;
+	/** The pod holds more than the newest analyze recorded. */
+	surplus: number | null;
+	/** Files the newest analyze says it could not read (not per item). */
+	structureFailed: number | null;
+}
+export interface ImportRunReimport {
+	changed: number;
+	updated: number;
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	missing: number;
+	unchanged: number;
+	rows: {
+		changed: Array<{
+			applied: boolean;
+			conflicts: number;
+			entityId: string;
+			path: string;
+			title: string | null;
+		}>;
+		missing: Array<{
+			entityId: string;
+			path: string;
+			title: string | null;
+		}>;
+	};
+}
+export interface ImportRunFolders {
+	folders: number;
+	folderNotes: number;
+	rows: Array<{
+		handling: string;
+		items: number;
+		path: string;
+	}>;
+	truncated: boolean;
+}
+export interface ImportRunView {
+	status: "import";
+	sessionId: string;
+	/** The curate phase (`importCuration.phase`); null for other import doors. */
+	phase: string | null;
+	counts: ImportRunCounts;
+	/** Rows of each status the overview carries (the page's cap). */
+	overviewRows: number;
+	/**
+	 * Per status: its full count, a page of its rows, and where the next page
+	 * starts (`cursor` of the status page; null when nothing is left).
+	 */
+	items: Record<ImportRunItemStatus, {
+		nextCursor: number | null;
+		rows: ImportRunItem[];
+		total: number;
+	}>;
+	needsAHome: {
+		count: number;
+		paths: string[];
+	} | null;
+	reimport: ImportRunReimport | null;
+	folders: ImportRunFolders | null;
+	/**
+	 * A read the pod cut: `items` (more staged items than one read loads) or
+	 * `proposals` (more proposals than one read loads): statuses and counts
+	 * then cover only what was read.
+	 */
+	truncated: {
+		items: boolean;
+		proposals: boolean;
+	};
+}
+export type ImportRunRead = ImportRunView | {
+	sessionId: string;
+	status: "not_import";
+};
 /** The offer a remembered choice gets when the playbook names its own runner. */
 export interface RunnerOffer {
 	kind: "set_playbook_runner";
@@ -52807,6 +52988,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				window: WorkGraphWindow;
 			};
 		}>;
+		importRun: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: number | null | undefined;
+				limit?: number | undefined;
+				sessionId: string;
+				status?: "created" | "failed" | "proposed" | "skipped" | "waiting" | undefined;
+			};
+			meta: object;
+			output: ImportRunRead;
+		}>;
 		landed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				limit?: number | undefined;
@@ -61197,6 +61388,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		addToAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				slug: string;
+			};
+			meta: object;
+			output: {
+				agent: AgentPersonalitiesView;
+				status: AgentPersonalityChange;
+			};
+		}>;
 		archive: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				scope?: "person" | "pod" | undefined;
@@ -61206,6 +61408,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				status: "applied";
 			};
+		}>;
+		forAgent: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				agentUserId: string;
+			};
+			meta: object;
+			output: AgentPersonalitiesView;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -61223,6 +61432,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				personalities: PersonalityView[];
 			};
 		}>;
+		removeFromAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				slug: string;
+			};
+			meta: object;
+			output: {
+				agent: AgentPersonalitiesView;
+				status: AgentPersonalityChange;
+			};
+		}>;
+		setAgentDefault: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				slug: string | null;
+			};
+			meta: object;
+			output: AgentPersonalitiesView;
+		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				contextRefs?: {
@@ -61238,12 +61466,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skills?: string[] | undefined;
 				slug: string;
 				toolEmphasis?: string[] | undefined;
+				worker?: boolean | undefined;
+				writeMode?: "ask-first" | "create-with-undo" | null | undefined;
 			};
 			meta: object;
 			output: {
 				personality: PersonalityView | null;
 				status: "applied";
 			};
+		}>;
+		usedBy: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: PersonalityUsage;
 		}>;
 	}>>;
 	places: import("@trpc/server").TRPCBuiltRouter<{
@@ -71086,6 +71323,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				depth?: unknown;
+				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
 				projectFilter?: string | null | undefined;
