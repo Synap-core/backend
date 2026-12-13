@@ -170,6 +170,9 @@ describe("an exception in its mode's group (Exceptions)", () => {
       row({ principalKind: "any", agentUserId: null, agentLabel: null })
     );
     expect(any).toContain('data-who-mark="any"');
+    // The filter's word above the list, never "Any agent".
+    expect(any).toContain("All agents");
+    expect(any).not.toContain("Any agent");
     expect(any).not.toContain("data-agent-mark");
     const ai = renderToStaticMarkup(
       <ApprovalLine row={row()} title="A" where="B" grouped ai />
