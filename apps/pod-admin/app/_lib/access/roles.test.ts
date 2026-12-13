@@ -25,6 +25,7 @@ import {
   roleLevels,
   roleLine,
   roleName,
+  roleChangesAnything,
   roleNever,
   roleOfAgent,
 } from "./roles";
@@ -122,6 +123,16 @@ describe("what a role allows and never allows", () => {
       },
     });
     expect(roleNever(t, mixed, words)[0]).toBe("Delete or approve in Content");
+  });
+});
+
+describe("whether a role changes anything", () => {
+  it("a read-only role has no writes (its page draws no Writes line); Standard does", () => {
+    const byId = (id: string) => builtInRoles().find((r) => r.id === id)!;
+    expect(roleChangesAnything(roleLevels(byId("read-only-site")))).toBe(false);
+    expect(roleChangesAnything(roleLevels(byId(AI_READ_PROPOSE_ROLE_ID)))).toBe(
+      true
+    );
   });
 });
 

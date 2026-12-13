@@ -32,7 +32,7 @@ import {
   whereText,
   type AccessReadingLike,
 } from "../../../_lib/access/access-view";
-import { AccessLevelMark } from "../../../_lib/access/level-mark";
+import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
 import { WHO_CAN_CATALOGS } from "./copy";
 import { cellView, holderHref, type AccessGridRow } from "./who-can-model";
 
@@ -76,6 +76,7 @@ export function AccessWhyDrawer({
             level={cell.unread ? "unread" : cell.level}
             locale={locale}
             unreadWord={ta("access.level.unread")}
+            alarm={alarmsOnFull(holder?.kind ?? "")}
           />
         ) : undefined
       }

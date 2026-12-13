@@ -42,7 +42,7 @@ import { StatusPill } from "../../(admin)/components/status-pill";
 import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
-import { AccessLevelMark } from "./level-mark";
+import { AccessLevelMark, alarmsOnFull } from "./level-mark";
 import { AgentMark } from "../object/provenance-chips";
 import { RefusedLately, useRefusedLately } from "./refused-lately";
 import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
@@ -197,7 +197,11 @@ function AreaRows({ reading }: { reading: AccessReadingLike }) {
       ) : null}
       <ul className="flex flex-col divide-y divide-foreground/[0.05]">
         {view.rows.map((row) => (
-          <AreaRow key={row.area} row={row} />
+          <AreaRow
+            key={row.area}
+            row={row}
+            alarm={alarmsOnFull(reading.holder.kind)}
+          />
         ))}
       </ul>
       {view.cantTouch ? (
@@ -249,7 +253,7 @@ function CappedDoor({
   );
 }
 
-function AreaRow({ row }: { row: PanelRow }) {
+function AreaRow({ row, alarm }: { row: PanelRow; alarm: boolean }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
   return (
@@ -268,6 +272,7 @@ function AreaRow({ row }: { row: PanelRow }) {
           locale={locale}
           capped={row.clipped ? row.clipped.label : null}
           cappedWord={row.clipped?.label}
+          alarm={alarm}
         />
         {row.partial ? (
           <span className="text-foreground/55">

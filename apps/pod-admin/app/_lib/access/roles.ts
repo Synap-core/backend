@@ -137,6 +137,18 @@ export function levelsSummary(
 }
 
 /**
+ * Whether a role changes anything (Change or Full in some area). One that
+ * only sees has no writes, so its page says nothing about how writes ask.
+ */
+export function roleChangesAnything(
+  levels: Readonly<Record<AccessAreaId, AreaLevel>>
+): boolean {
+  return ACCESS_AREAS.some(
+    (a) => levels[a.id] === "change" || levels[a.id] === "full"
+  );
+}
+
+/**
  * What a role never DOES, from its levels: deleting and approving where it
  * changes or sees but is not Full (Full is the level that deletes and
  * approves). Behaviours only: an area it does not reach is already its None

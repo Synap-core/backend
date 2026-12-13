@@ -61,6 +61,7 @@ import {
   roleLevels,
   roleLine,
   roleName,
+  roleChangesAnything,
   roleNever,
 } from "../../../../_lib/access/roles";
 import { ConfirmModal } from "../../../components/confirm-modal";
@@ -155,6 +156,7 @@ function RoleBody({
   const editable = !fixed && data.canManage;
   const madeBy = fixed ? null : (data.meta.get(role.id)?.madeBy ?? null);
   const levels = roleLevels(role);
+  const changes = roleChangesAnything(levels);
   const never = roleNever(tr, levels, words);
   const duplicate = useCreateRole(data.roles);
 
@@ -361,20 +363,23 @@ function RoleBody({
           ))}
         </div>
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl ring-1 ring-inset ring-foreground/10">
-          <BoundLine
-            text={t("role.exceptions")}
-            // The verdict as the shared chip, never a sentence: a role's
-            // writes ask first unless an exception says otherwise.
-            chip={
-              <StatusPill
-                kind={MODE_TONE.ask}
-                label={resolveActionRunModeLabel("ask", locale)}
-                icon={MODE_ICON.ask}
-              />
-            }
-            door={t("role.exceptions.door")}
-            href={navHref("approvals")}
-          />
+          {/* A role that changes nothing has no writes to ask about. */}
+          {changes ? (
+            <BoundLine
+              text={t("role.exceptions")}
+              // The verdict as the shared chip, never a sentence: a role's
+              // writes ask first unless an exception says otherwise.
+              chip={
+                <StatusPill
+                  kind={MODE_TONE.ask}
+                  label={resolveActionRunModeLabel("ask", locale)}
+                  icon={MODE_ICON.ask}
+                />
+              }
+              door={t("role.exceptions.door")}
+              href={navHref("approvals")}
+            />
+          ) : null}
           <BoundLine
             text={t("role.personalities")}
             door={t("role.personalities.door")}

@@ -25,7 +25,7 @@ import {
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { areaWord } from "../../../_lib/access/access-view";
-import { AccessLevelMark } from "../../../_lib/access/level-mark";
+import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
 import { GridFrame } from "../../approvals/_lib/matrix/grid-frame";
 import { WHO_CAN_CATALOGS } from "./copy";
 import {
@@ -80,6 +80,7 @@ export function AccessGrid({
               view={v}
               level={row.cells[column.id]}
               ended={row.holder.state === "ended"}
+              alarm={alarmsOnFull(row.holder.kind)}
             />
           ),
         };
@@ -156,7 +157,9 @@ function CellMark({
   view,
   level,
   ended,
+  alarm,
 }: {
+  alarm: boolean;
   view: CellView;
   level: AccessMatrixCell;
   ended: boolean;
@@ -180,6 +183,7 @@ function CellMark({
         unreadWord={ta("access.level.unread")}
         capped={capped}
         cappedWord={capped ? t("grid.capped", { name: capped }) : undefined}
+        alarm={alarm}
       />
       {view.partial ? (
         <span
