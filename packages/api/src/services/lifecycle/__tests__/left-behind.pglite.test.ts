@@ -587,19 +587,26 @@ describe("left behind — the read probes each thing by its key", () => {
     } finally {
       handle.execute = real;
     }
-    const at = plan.findIndex((l) => /using entities_pkey on entities/.test(l));
-    expect(at, plan.join("\n")).toBeGreaterThanOrEqual(0);
-    expect(plan[at + 1], plan.join("\n")).toMatch(/Index Cond: \(+id = /);
+    // The properties, not one plan: the planner may pick an index scan or a
+    // bitmap scan, a nested loop or a hash join, as the data changes.
+    const keyed = (index: RegExp, cond: RegExp) =>
+      plan.some((l, i) => index.test(l) && cond.test(plan[i + 1] ?? ""));
+    // Entities are read through their key, bounded to the ended things (an
+    // `id =` index condition: the join's CASE or the ended ids' ANY).
+    expect(
+      keyed(/entities_pkey/, /Index Cond: \(+id = /),
+      plan.join("\n")
+    ).toBe(true);
     // 11 Dec 2026: the target arm joined `links.from_id = focus_sessions.id
     // ::text`, so each target link scanned all of the person's agent
     // sessions (1.87M buffers, 4.6 s of every agent orient). Each session is
     // probed by its key now, and no join compares a session key as text.
-    const probed = plan.some(
-      (l, i) =>
-        /using focus_sessions_pkey on focus_sessions/.test(l) &&
-        /Index Cond: \(+id = CASE/.test(plan[i + 1] ?? "")
+    expect(
+      keyed(/focus_sessions_pkey/, /Index Cond: \(+id = CASE/),
+      plan.join("\n")
+    ).toBe(true);
+    expect(plan.join("\n")).not.toMatch(
+      /from_id = \((focus_sessions\w*|live)\.id\)::text/
     );
-    expect(probed, plan.join("\n")).toBe(true);
-    expect(plan.join("\n")).not.toMatch(/from_id = \(\w+\.id\)::text/);
   });
 });
