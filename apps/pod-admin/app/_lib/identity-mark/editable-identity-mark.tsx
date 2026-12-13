@@ -108,7 +108,6 @@ export function EditableIdentityMark({
             title={t("icon.change", { name })}
             fallback={<p className="text-small">{t("icon.unavailable")}</p>}
             subject="cell"
-            chrome="none"
             initialHeight={PICKER_FRAME_HEIGHT}
           />
         );
