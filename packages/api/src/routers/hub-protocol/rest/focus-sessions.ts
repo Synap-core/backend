@@ -786,9 +786,11 @@ const BlockOutputBodySchema = z.object({
    * The event that answers the question without the person (A7): checked by
    * the ONE rule (`vetAskResolvesWhen`); already happened = NOT ASKED
    * (`status: 'not_asked'`, nothing handed over). Omitted keeps a stored one;
-   * an agent's approve/confirm naming ONE proposal or PR takes that one.
+   * an agent's routine confirm whose `ref` is ONE of the person's proposals
+   * takes that one (never a PR, never from `lookedAt`). `null` = none, nothing
+   * derived.
    */
-  resolvesWhen: AskResolvesWhenSchema.optional(),
+  resolvesWhen: AskResolvesWhenSchema.nullable().optional(),
 });
 
 const UnblockOutputBodySchema = z.object({
@@ -4582,7 +4584,6 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               expectedLabel: parsed.data.expectedLabel,
               message: result.reason,
               resolvesWhen: result.resolvesWhen,
-              ...(result.derived ? { derived: result.derived } : {}),
             });
           default:
             return c.json({

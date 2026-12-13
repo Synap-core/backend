@@ -1792,6 +1792,9 @@ export const sessionHandlers = {
     // merge (`askLife`), because a client never writes it through the list.
     let askLife: AskLifeStamp[] | undefined;
     let askLifeNotes: AskLifeNote[] = [];
+    // Top-level reply lines (#1888 review g): each question NOT asked, and
+    // each filed although the proposal it implies is already decided.
+    let askLifeWarnings: string[] = [];
     let listToFile = outcomeLists?.expectedOutputs ?? slots.expectedOutputs;
     let addToFile = slots.addOutput;
     if (listToFile !== undefined || addToFile !== undefined) {
@@ -1825,6 +1828,7 @@ export const sessionHandlers = {
         }
         if (vetted.askLife.length > 0) askLife = vetted.askLife;
         askLifeNotes = vetted.notes;
+        askLifeWarnings = vetted.warnings;
       }
     }
     const result = await updateFocusSession({
@@ -1966,7 +1970,9 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length > 0 ? { warnings: outcomeWarnings } : {}),
+          ...(outcomeWarnings.length + askLifeWarnings.length > 0
+            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+            : {}),
           session: null,
         });
       case "updated": {
@@ -2023,7 +2029,7 @@ export const sessionHandlers = {
           ...(result.deduped ? { deduped: result.deduped } : {}),
           // What answers each question without the person: given, chosen by
           // the door (`derived`), or already happened (`notAsked`: stored
-          // closed, never shown).
+          // closed, never shown; also a top-level `warnings` line).
           ...(askLifeNotes.length > 0 ? { resolvesWhen: askLifeNotes } : {}),
           ...(result.targets ? { targets: result.targets } : {}),
           ...(result.completeOutput
@@ -2077,8 +2083,15 @@ export const sessionHandlers = {
           ...(result.sentBack ? { sentBack: result.sentBack } : {}),
           // Same reason as `completeOutput`: part of the patch the pod did not
           // keep as sent (an ask on a slot that is not the person's).
-          ...(result.warnings || outcomeWarnings.length > 0
-            ? { warnings: [...(result.warnings ?? []), ...outcomeWarnings] }
+          ...(result.warnings ||
+          outcomeWarnings.length + askLifeWarnings.length > 0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           // Same reason as `completeOutput`: a hand-off to another agent that
           // is WAITING on a person is not on the roster yet, and the session

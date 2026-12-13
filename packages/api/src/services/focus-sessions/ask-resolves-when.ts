@@ -5,11 +5,13 @@
  * `update_session`, `post_message` kind `question`, the block door), before
  * anything is written:
  *
- *  1. WHICH: the one the asker gave, else (`derive`) the one an approve /
- *     confirm question implies: its `ref` or `lookedAt` names EXACTLY ONE of
- *     the person's proposals or ONE pull request → `proposal:<id>` /
- *     `pr:<owner/name>#<n>` (`resolvesWhenCandidates`, `derivedResolvesWhen`).
- *     The door says it in its reply (`derived: true`).
+ *  1. WHICH: the one the asker gave (`null` = an explicit "none": nothing
+ *     is derived), else (`derive`, the asker said nothing) the one a ROUTINE
+ *     approve / confirm question implies: its `ref` names EXACTLY ONE of the
+ *     person's proposals → `proposal:<id>` (`resolvesWhenCandidates`,
+ *     `derivedResolvesWhen`). Never from `lookedAt`, never a pull request,
+ *     never on stakes `commitment` (#1888 review a–c). The door says it in
+ *     its reply (`derived: true`).
  *  2. ITS SHAPE: the one grammar (`AskResolvesWhenSchema`, `untilProblem`).
  *  3. ITS CLOCK: a `date:` already past is refused
  *     (`resolvesWhenClockRefusal`, the envelope's own rule).
@@ -20,10 +22,14 @@
  *     (`resolves_when_not_yours`). LIMIT, said: an entity, track or run move
  *     is not checked for ownership here (the move read is not scoped either).
  *  5. ALREADY HAPPENED (the birth policy): judged with the SAME read and rule
- *     the question's Wait gets first (`untilMetNow`, @synap/jobs). When it
- *     already happened the question is NOT ASKED: the door stores it retired
- *     `resolved` with its receipt (never shown, no push) or, on a slot it
- *     would only hand over, writes nothing; and says "Not asked: …".
+ *     the question's Wait gets first (`untilMetNow`, @synap/jobs). When an
+ *     EXPLICIT `resolvesWhen` already happened the question is NOT ASKED: the
+ *     door stores it retired `resolved` with its receipt (never shown, no
+ *     push) or, on a slot it would only hand over, writes nothing; and says
+ *     "Not asked: …". A DERIVED one never retires a question at birth (the
+ *     asker did not say it): the question is filed as it is, with no
+ *     `resolvesWhen`, and the reply warns "its proposal is already decided:
+ *     is this still needed?" (#1888 review d).
  *
  * The Wait itself is born where every slot write passes (`bindAskWaits`, in
  * `oweSlotTransitions`): this module never writes.
@@ -45,6 +51,7 @@ import {
 import {
   AskResolvesWhenSchema,
   askNotAskedLine,
+  describeAskClosed,
   type AskResolvedBy,
   type AskResolvesWhen,
 } from "@synap-core/types/ask";
@@ -57,8 +64,12 @@ import type { AskLifeStamp } from "./update-session.js";
 
 /** What the door does with a question's `resolvesWhen`. */
 export type VettedResolvesWhen =
-  /** The question names none and implies none: filed as it is. */
-  | { status: "none" }
+  /**
+   * Filed as it is, with no `resolvesWhen`: the question names none and
+   * implies none, or (`warning`) the one it implies already happened. A
+   * derived fact never retires a question at birth: the asker is told.
+   */
+  | { status: "none"; warning?: string }
   /** Refused: nothing is filed. `reason` says what to fix. */
   | { status: "refused"; reason: string }
   /** Filed with it; its Wait is born with the question. */
@@ -69,13 +80,13 @@ export type VettedResolvesWhen =
       derived: boolean;
     }
   /**
-   * NOT ASKED: it already happened. `resolvedBy` is the receipt the question
-   * is stored retired with; `line` is the reply ("Not asked: …").
+   * NOT ASKED: the asker's OWN `resolvesWhen` already happened (never a
+   * derived one). `resolvedBy` is the receipt the question is stored retired
+   * with; `line` is the reply ("Not asked: …").
    */
   | {
       status: "already";
       resolvesWhen: AskResolvesWhen;
-      derived: boolean;
       resolvedBy: AskResolvedBy;
       line: string;
     };
@@ -144,8 +155,9 @@ async function notYours(
  * Check a question's `resolvesWhen` at its door. See the header.
  *
  * `slot` is the question as it will be filed (its `ask` and `ref` feed the
- * derivation); `resolvesWhen` is what the asker passed (`undefined` / `null`
- * = none). `derive`: the door may choose one (an agent's door: never a
+ * derivation); `resolvesWhen` is what the asker passed: `undefined` = said
+ * nothing, `null` = an explicit "none" (never derived over). `derive`: when
+ * the asker said nothing, the door may choose one (an agent's door: never a
  * system producer's).
  */
 export async function vetAskResolvesWhen(input: {
@@ -157,9 +169,11 @@ export async function vetAskResolvesWhen(input: {
   now?: Date;
 }): Promise<VettedResolvesWhen> {
   const now = input.now ?? new Date();
-  let given = input.resolvesWhen ?? null;
+  // `null` is the asker's explicit "none": filed as it is, nothing derived.
+  if (input.resolvesWhen === null) return { status: "none" };
+  let given: unknown = input.resolvesWhen ?? null;
   let derived = false;
-  if (given === null && input.derive) {
+  if (input.resolvesWhen === undefined && input.derive) {
     const candidates = resolvesWhenCandidates({
       ask: input.slot.ask ?? null,
       ref: (input.slot.ref ?? null) as {
@@ -229,14 +243,25 @@ export async function vetAskResolvesWhen(input: {
     ...(met.to ? { to: met.to } : {}),
   };
   // The reply is the asker's (an agent): plain English, the owner's zone.
+  const lineOpts = {
+    locale: "en" as const,
+    timeZone: words.timeZone,
+    name: await nameOfAwaited(stored.ref, input.ownerId),
+    now: now.getTime(),
+  };
+  if (derived) {
+    // The door's own guess never retires a question at birth: filed as it
+    // is, with nothing to close it, and the asker is asked to look.
+    const why = describeAskClosed(resolvedBy, lineOpts);
+    return {
+      status: "none",
+      warning: `"${input.slot.label}": its proposal is already decided${why ? ` (${why})` : ""}: is this still needed? The question was filed anyway, with no resolvesWhen; withdraw it if it no longer matters.`,
+    };
+  }
   const line =
-    askNotAskedLine(resolvedBy, {
-      locale: "en",
-      timeZone: words.timeZone,
-      name: await nameOfAwaited(stored.ref, input.ownerId),
-      now: now.getTime(),
-    }) ?? `Not asked: what it waits on (${stored.ref}) already happened.`;
-  return { status: "already", resolvesWhen, derived, resolvedBy, line };
+    askNotAskedLine(resolvedBy, lineOpts) ??
+    `Not asked: what it waits on (${stored.ref}) already happened.`;
+  return { status: "already", resolvesWhen, resolvedBy, line };
 }
 
 /** The reply's words for a `resolvesWhen` the door chose. */
@@ -266,9 +291,11 @@ export interface AskLifeNote {
  *    (`stampAskLife` writes it after the merge);
  *  - a new or changed one on anything else is refused: only a question
  *    closes on its own;
+ *  - `null` is an explicit "none": nothing derived, nothing stamped;
  *  - a question this write newly puts to the person, with none given and
  *    none stored, gets the one it implies, if any (`derive`).
- * Any refusal refuses the whole write (nothing is filed).
+ * Any refusal refuses the whole write (nothing is filed). `warnings` are the
+ * reply's top-level lines: each "Not asked", each derived fact already decided.
  */
 export async function vetSlotListResolvesWhen(input: {
   ownerId: string;
@@ -282,6 +309,11 @@ export async function vetSlotListResolvesWhen(input: {
       incoming: ExpectedOutput[];
       askLife: AskLifeStamp[];
       notes: AskLifeNote[];
+      /**
+       * Top-level reply lines: each question NOT asked ("Not asked: …"), and
+       * each one filed although the proposal it implies is already decided.
+       */
+      warnings: string[];
     }
 > {
   const now = input.now ?? new Date();
@@ -296,9 +328,17 @@ export async function vetSlotListResolvesWhen(input: {
   const incoming: ExpectedOutput[] = [];
   const askLife: AskLifeStamp[] = [];
   const notes: AskLifeNote[] = [];
+  const warnings: string[] = [];
   for (const item of input.incoming) {
     const twin = twinOf(item);
     const given = item.resolvesWhen;
+    // `null`: the asker's explicit "none". Nothing is derived; a stored one
+    // is left as it is (the merge carries it).
+    if ((given as unknown) === null) {
+      const { resolvesWhen: _none, ...rest } = item;
+      incoming.push(rest as ExpectedOutput);
+      continue;
+    }
     const owner = item.owner ?? twin?.owner;
     const ask = item.ask === undefined ? twin?.ask : item.ask;
     const question = owner === "human" && !!ask;
@@ -335,7 +375,10 @@ export async function vetSlotListResolvesWhen(input: {
       return { status: "refused", reason: `"${item.label}": ${life.reason}` };
     }
     incoming.push(rest as ExpectedOutput);
-    if (life.status === "none") continue;
+    if (life.status === "none") {
+      if (life.warning) warnings.push(life.warning);
+      continue;
+    }
     askLife.push({
       label: item.label,
       resolvesWhen: life.resolvesWhen,
@@ -344,11 +387,14 @@ export async function vetSlotListResolvesWhen(input: {
     notes.push({
       label: item.label,
       resolvesWhen: life.resolvesWhen,
-      ...(life.derived
+      ...(life.status === "ok" && life.derived
         ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
         : {}),
       ...(life.status === "already" ? { notAsked: life.line } : {}),
     });
+    if (life.status === "already") {
+      warnings.push(`"${item.label}": ${life.line}`);
+    }
   }
-  return { status: "ok", incoming, askLife, notes };
+  return { status: "ok", incoming, askLife, notes, warnings };
 }

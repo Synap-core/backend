@@ -281,7 +281,8 @@ export const askPersonHandlers = {
     };
 
     // ── What answers it without the person (A7), checked before anything is
-    // opened or filed: given, or implied by the ONE proposal / PR it names.
+    // opened or filed: given, or implied by the ONE proposal its `ref` names
+    // (a routine confirm only; never a PR, never `lookedAt`).
     const { vetAskResolvesWhen, derivedResolvesWhenNote } =
       await import("../../../services/focus-sessions/ask-resolves-when.js");
     const life = await vetAskResolvesWhen({
@@ -435,9 +436,6 @@ export const askPersonHandlers = {
         question,
         resolvesWhen: life.resolvesWhen,
         message: life.line,
-        ...(life.derived
-          ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
-          : {}),
       });
     }
 
@@ -448,6 +446,11 @@ export const askPersonHandlers = {
       urgency: ask.urgency,
       answerBy: ask.answerBy,
     });
+    // A derived proposal already decided: filed anyway, the asker warned.
+    const warnings = [
+      ...(result.warnings ?? []),
+      ...(life.status === "none" && life.warning ? [life.warning] : []),
+    ];
     return ok({
       status: deduped ? "updated" : "asked",
       sessionId,
@@ -463,7 +466,7 @@ export const askPersonHandlers = {
             pushes: false,
             note: "Filed with the person's own key: it is in their Needs you, but no notification is sent for it. Use an agent key for the person to be told.",
           }),
-      ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+      ...(warnings.length ? { warnings } : {}),
       ...(life.status === "ok"
         ? {
             resolvesWhen: life.resolvesWhen,

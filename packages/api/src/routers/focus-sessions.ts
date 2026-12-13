@@ -3467,7 +3467,7 @@ export const focusSessionsRouter = router({
          * wire's own field, checked by the ONE rule (`vetAskResolvesWhen`).
          * Already happened: nothing is handed over, and the call says so.
          */
-        resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen,
+        resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen.nullable(),
       })
     )
     .mutation(async ({ ctx, input }) => {

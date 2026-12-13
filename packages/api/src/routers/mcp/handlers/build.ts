@@ -1659,6 +1659,7 @@ export const buildHandlers = {
     // nothing handed over, no push).
     let resolvesWhen: ResolvesWhenArg | undefined;
     let derivedNote: string | undefined;
+    let lifeWarning: string | undefined;
     if (agentUserId && args.kind === "question" && args.slotLabel?.trim()) {
       const [{ vetRoomQuestionResolvesWhen }, { derivedResolvesWhenNote }] =
         await Promise.all([
@@ -1682,11 +1683,9 @@ export const buildHandlers = {
           slotLabel: args.slotLabel,
           resolvesWhen: life.resolvesWhen,
           message: `${life.line} Nothing was posted.`,
-          ...(life.derived
-            ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
-            : {}),
         });
       }
+      if (life.status === "none" && life.warning) lifeWarning = life.warning;
       if (life.status === "ok") {
         resolvesWhen = life.resolvesWhen;
         if (life.derived) derivedNote = derivedResolvesWhenNote(resolvesWhen);
@@ -1719,6 +1718,8 @@ export const buildHandlers = {
       ...result,
       ...(resolvesWhen ? { resolvesWhen } : {}),
       ...(derivedNote ? { derived: derivedNote } : {}),
+      // A derived proposal already decided: posted anyway, the asker warned.
+      ...(lifeWarning ? { warnings: [lifeWarning] } : {}),
     });
   },
   synap_revise_proposal: async (ctx) => {

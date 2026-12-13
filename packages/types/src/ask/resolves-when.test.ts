@@ -79,21 +79,12 @@ describe("resolvesWhenClockRefusal: the ONE clock rule", () => {
 describe("the resolvesWhen an approve/confirm question implies", () => {
   const confirm = { mode: "confirm" };
 
-  it("a confirm whose ref is ONE pull request waits on that PR", () => {
+  it("a confirm whose ref is ONE of the person's proposals waits on it", () => {
     const c = resolvesWhenCandidates({
       ask: confirm,
-      ref: { url: "https://github.com/Synap-core/Backend/pull/1885/files" },
+      ref: { kind: "entity", id: P1.toUpperCase() },
     });
-    expect(c).toEqual({ prs: ["pr:synap-core/backend#1885"], ids: [] });
-    expect(derivedResolvesWhen(c, new Set())).toEqual({
-      moves: "pr:synap-core/backend#1885",
-    });
-  });
-
-  it("a confirm whose lookedAt names ONE of the person's proposals waits on it", () => {
-    const c = resolvesWhenCandidates({
-      ask: { ...confirm, lookedAt: [{ kind: "entity", id: P1.toUpperCase() }] },
-    });
+    expect(c).toEqual({ ids: [P1] });
     expect(derivedResolvesWhen(c, new Set([P1]))).toEqual({
       moves: `proposal:${P1}`,
     });
@@ -111,20 +102,42 @@ describe("the resolvesWhen an approve/confirm question implies", () => {
     });
   });
 
-  it("two things named (a PR and a proposal, or two proposals): no guess", () => {
-    const both = resolvesWhenCandidates({
-      ask: { ...confirm, lookedAt: [{ kind: "entity", id: P1 }] },
-      ref: { url: "https://github.com/synap-core/backend/pull/7" },
+  it("never from lookedAt: what the asker read is not what the question is about (review a)", () => {
+    const ask = { ...confirm, lookedAt: [{ kind: "entity", id: P1 }] };
+    const c = resolvesWhenCandidates({ ask });
+    expect(c).toEqual({ ids: [] });
+    expect(derivedResolvesWhen(c, new Set([P1]))).toBeNull();
+  });
+
+  it("never a pull request: its merge does not answer 'deploy PR #1885?' (review b)", () => {
+    const ask = { ...confirm, prompt: "Deploy PR #1885 to prod?" };
+    const c = resolvesWhenCandidates({
+      ask,
+      ref: { url: "https://github.com/Synap-core/backend/pull/1885" },
     });
-    expect(derivedResolvesWhen(both, new Set([P1]))).toBeNull();
+    expect(c).toEqual({ ids: [] });
+    expect(derivedResolvesWhen(c, new Set())).toBeNull();
+  });
+
+  it("never on stakes 'commitment' (review c)", () => {
+    expect(
+      resolvesWhenCandidates({
+        ask: { ...confirm, stakes: "commitment" },
+        ref: { kind: "entity", id: P1 },
+      })
+    ).toBeNull();
+    expect(
+      resolvesWhenCandidates({
+        ask: { ...confirm, stakes: "routine" },
+        ref: { kind: "entity", id: P1 },
+      })
+    ).toEqual({ ids: [P1] });
+  });
+
+  it("two things named by the ref: no guess", () => {
     const two = resolvesWhenCandidates({
-      ask: {
-        ...confirm,
-        lookedAt: [
-          { kind: "entity", id: P1 },
-          { kind: "document", id: P2 },
-        ],
-      },
+      ask: confirm,
+      ref: { id: P1, url: `https://pod.example.com/open/${P2}` },
     });
     expect(derivedResolvesWhen(two, new Set([P1, P2]))).toBeNull();
   });
@@ -133,7 +146,7 @@ describe("the resolvesWhen an approve/confirm question implies", () => {
     expect(
       resolvesWhenCandidates({
         ask: { mode: "choose" },
-        ref: { url: "https://github.com/synap-core/backend/pull/7" },
+        ref: { kind: "entity", id: P1 },
       })
     ).toBeNull();
     expect(resolvesWhenCandidates({ ask: null })).toBeNull();

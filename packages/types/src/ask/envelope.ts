@@ -42,7 +42,6 @@ import {
 } from "./slot-fields.js";
 import { UNTIL_DATE_PREFIX, parseUntilDate } from "../lifecycle/hold.js";
 import { parseWaitUntil, waitDayStart } from "../waits/until.js";
-import { parsePullRequestRef } from "../events/dev-loop.js";
 import { isUuid } from "../property-render/structured-value.js";
 
 // ─── The numbers ────────────────────────────────────────────────────────────
@@ -348,68 +347,62 @@ export function resolvesWhenClockRefusal(
 /** A pod link to one object: `…/open/<id>` (`openLink`); the id is checked by `isUuid`. */
 const OPEN_LINK_RE = /\/open\/([^/?#\s]+)(?:[/?#].*)?$/i;
 
-/** What a question names that could be the ONE thing it waits on. */
+/** What a question's `ref` names that could be the ONE proposal it waits on. */
 export interface ResolvesWhenCandidates {
-  /** The pull requests it names, each in the `pr:` spelling (`pr:<owner/name>#<n>`). */
-  prs: string[];
-  /** The ids it names that may be proposals (the door checks which are). */
+  /** The ids its `ref` names (the door checks which are the person's proposals). */
   ids: string[];
 }
 
 /**
- * What an APPROVE/CONFIRM question that names no `resolvesWhen` points at:
- * the PRs its `ref` links (a GitHub pull request url), and the ids its `ref`
- * and `lookedAt` name (an `{kind, id}` or a pod `…/open/<id>` link), which
- * the door then checks against the person's proposals. Null for any other
- * ask: only a yes/no about ONE thing is answered by that thing settling
- * ("approve PR #12?" is moot once it merges; "which plan?" is not). Pure.
+ * What a ROUTINE APPROVE/CONFIRM question that names no `resolvesWhen` points
+ * at: the ids its `ref` names (an `{kind, id}` or a pod `…/open/<id>` link),
+ * which the door then checks against the person's proposals. Null otherwise:
+ *  - any other ask: only a yes/no about ONE thing is answered by that thing
+ *    settling ("approve this request?" is moot once it is decided; "which
+ *    plan?" is not);
+ *  - stakes `commitment`: a commitment is the person's to make, never closed
+ *    by a guess (#1888 review c);
+ *  - `lookedAt`: what the asker READ is context, not what the question is
+ *    ABOUT (#1888 review a);
+ *  - a pull request: never derived. "Deploy PR #1885 to prod?" names a PR
+ *    that its merge does not answer (#1888 review b): an asker who means
+ *    "until it merges" says `resolvesWhen: {moves: "pr:…"}`.
+ * Pure.
  */
 export function resolvesWhenCandidates(slot: {
   ask?: {
     mode?: string | null;
-    lookedAt?: ReadonlyArray<{ kind?: string; id?: string }> | null;
+    stakes?: string | null;
   } | null;
   ref?: { kind?: string; id?: string; url?: string } | null;
 }): ResolvesWhenCandidates | null {
   if (slot.ask?.mode !== "confirm") return null;
-  const prs = new Set<string>();
+  if (slot.ask.stakes === "commitment") return null;
   const ids = new Set<string>();
   const ref = slot.ref;
   if (ref?.url) {
-    const pr = parsePullRequestRef(ref.url);
-    if (pr) prs.add(`pr:${pr.repo.toLowerCase()}#${pr.number}`);
-    const open = OPEN_LINK_RE.exec(ref.url.trim());
-    const openId = open?.[1];
+    const openId = OPEN_LINK_RE.exec(ref.url.trim())?.[1];
     if (isUuid(openId)) ids.add(openId.toLowerCase());
   }
   const refId = ref?.id;
   if (isUuid(refId)) ids.add(refId.toLowerCase());
-  for (const seen of slot.ask.lookedAt ?? []) {
-    const seenId = seen?.id;
-    if (isUuid(seenId)) ids.add(seenId.toLowerCase());
-  }
-  return { prs: [...prs], ids: [...ids] };
+  return { ids: [...ids] };
 }
 
 /**
- * The `resolvesWhen` the question implies: `proposal:<id>` or
- * `pr:<owner/name>#<n>` when the candidates name EXACTLY ONE such thing
- * (`proposalIds` = the candidate ids the door found to be the person's
- * proposals), else null (none, or two: a guess between two things is no
- * default). Pure.
+ * The `resolvesWhen` the question implies: `proposal:<id>` when its `ref`
+ * names EXACTLY ONE thing and that thing is one of the person's proposals
+ * (`proposalIds`, found by the door), else null (none, or two: a guess
+ * between two things is no default). Only ever `proposal:` (#1888 review b).
+ * Pure.
  */
 export function derivedResolvesWhen(
   candidates: ResolvesWhenCandidates | null,
   proposalIds: ReadonlySet<string>
 ): { moves: string } | null {
-  if (!candidates) return null;
-  const things = [
-    ...candidates.prs,
-    ...candidates.ids
-      .filter((id) => proposalIds.has(id.toLowerCase()))
-      .map((id) => `proposal:${id.toLowerCase()}`),
-  ];
-  return things.length === 1 ? { moves: things[0]! } : null;
+  if (candidates?.ids.length !== 1) return null;
+  const id = candidates.ids[0]!.toLowerCase();
+  return proposalIds.has(id) ? { moves: `proposal:${id}` } : null;
 }
 
 /**

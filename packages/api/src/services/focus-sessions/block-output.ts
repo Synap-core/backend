@@ -147,9 +147,10 @@ export interface BlockExpectedOutputParams {
   /**
    * The event that answers the question without the person (A7): the door's
    * input, unparsed — checked here by the ONE rule (`vetAskResolvesWhen`).
-   * `undefined` keeps a stored one. Absent on an agent's hand-over, the
-   * approve/confirm question that names ONE proposal or ONE PR takes that
-   * one (`derived`); a system producer's never does.
+   * `undefined` keeps a stored one; `null` = none, nothing derived. Absent
+   * on an agent's hand-over, a routine confirm whose `ref` is ONE of the
+   * person's proposals takes that one (`derived`); a system producer's never
+   * does.
    */
   resolvesWhen?: unknown;
 }
@@ -187,7 +188,6 @@ export type BlockExpectedOutputResult =
       status: "not_asked";
       reason: string;
       resolvesWhen: AskResolvesWhen;
-      derived?: string;
     }
   | {
       status: "blocked" | "unblocked";
@@ -346,13 +346,12 @@ export async function blockExpectedOutput(
         status: "not_asked",
         reason: life.line,
         resolvesWhen: life.resolvesWhen,
-        ...(life.derived
-          ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
-          : {}),
       };
     }
   }
   const stampLife = life.status === "ok" ? life.resolvesWhen : undefined;
+  const lifeWarning =
+    life.status === "none" && life.warning ? life.warning : undefined;
 
   // WHAT IT UNBLOCKS (decision E): an agent handing the person a slot says
   // what moves on the answer. A system producer names its cause instead.
@@ -505,7 +504,15 @@ export async function blockExpectedOutput(
     kind: slot.kind,
     ...(blockGuidelines ? { blockGuidelines } : {}),
     ...(hint ? { hint } : {}),
-    ...(unblocksAdvice ? { warnings: [unblocksAdvice] } : {}),
+    // `lifeWarning`: a derived proposal already decided, handed over anyway.
+    ...(unblocksAdvice || lifeWarning
+      ? {
+          warnings: [
+            ...(unblocksAdvice ? [unblocksAdvice] : []),
+            ...(lifeWarning ? [lifeWarning] : []),
+          ],
+        }
+      : {}),
     ...(life.status === "ok"
       ? {
           resolvesWhen: life.resolvesWhen,

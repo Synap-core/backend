@@ -3747,7 +3747,7 @@ export function toolDefinitions() {
           .describe(
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
-        resolvesWhen: RESOLVES_WHEN_INPUT.optional(),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         sessionId: z
           .string()
           .optional()
@@ -7123,7 +7123,7 @@ export function toolDefinitions() {
             "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
           ),
         ask: ASK_INPUT.optional(),
-        resolvesWhen: RESOLVES_WHEN_INPUT.optional(),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         toSessionId: z
           .string()
           .optional()

@@ -94,7 +94,10 @@ import {
 import type { ExpectedOutput } from "@synap/playbooks";
 import { isOwedByYouIn } from "@synap-core/types/units";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
-import { vetAskResolvesWhen } from "../ask-resolves-when.js";
+import {
+  vetAskResolvesWhen,
+  vetSlotListResolvesWhen,
+} from "../ask-resolves-when.js";
 import { stampAskLife } from "../update-session.js";
 import { blockExpectedOutput } from "../block-output.js";
 
@@ -302,14 +305,15 @@ describe("the one check every question door runs (vetAskResolvesWhen)", () => {
     expect(bad.status).toBe("refused");
   });
 
-  it("derived: a confirm that names ONE of the person's requests waits on it, and says so", async () => {
+  it("derived: a confirm whose ref is ONE of the person's requests waits on it, and says so", async () => {
     const s = await session();
     const p = await proposal(s);
     const life = await vetAskResolvesWhen({
       ownerId: USER,
       slot: {
         label: QUESTION,
-        ask: { ...CONFIRM, lookedAt: [{ kind: "entity", id: p }] },
+        ask: CONFIRM,
+        ref: { url: `https://pod.example.com/open/${p}` },
       },
       derive: true,
     });
@@ -320,21 +324,85 @@ describe("the one check every question door runs (vetAskResolvesWhen)", () => {
     });
   });
 
-  it("derived: a confirm whose ref is ONE pull request waits on its merge", async () => {
+  it("never derived from lookedAt (review a)", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    expect(
+      await vetAskResolvesWhen({
+        ownerId: USER,
+        slot: {
+          label: QUESTION,
+          ask: { ...CONFIRM, lookedAt: [{ kind: "entity", id: p }] },
+        },
+        derive: true,
+      })
+    ).toEqual({ status: "none" });
+  });
+
+  it("never derived from a pull request: 'deploy PR #1885?' is not answered by its merge (review b)", async () => {
+    expect(
+      await vetAskResolvesWhen({
+        ownerId: USER,
+        slot: {
+          label: "Deploy PR #1885 to prod?",
+          ask: { mode: "confirm", prompt: "Deploy PR #1885 to prod?" },
+          ref: { url: "https://github.com/Synap-core/backend/pull/1885" },
+        },
+        derive: true,
+      })
+    ).toEqual({ status: "none" });
+  });
+
+  it("never derived on stakes 'commitment' (review c)", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    expect(
+      await vetAskResolvesWhen({
+        ownerId: USER,
+        slot: {
+          label: QUESTION,
+          ask: { ...CONFIRM, stakes: "commitment" },
+          ref: { url: `https://pod.example.com/open/${p}` },
+        },
+        derive: true,
+      })
+    ).toEqual({ status: "none" });
+  });
+
+  it("a DERIVED fact already decided never retires the question: filed as it is, with a warning (review d)", async () => {
+    const s = await session();
+    const p = await proposal(s, "approved");
     const life = await vetAskResolvesWhen({
       ownerId: USER,
       slot: {
         label: QUESTION,
         ask: CONFIRM,
-        ref: { url: "https://github.com/Synap-core/backend/pull/1885" },
+        ref: { url: `https://pod.example.com/open/${p}` },
       },
       derive: true,
     });
-    expect(life).toEqual({
-      status: "ok",
-      resolvesWhen: { moves: "pr:synap-core/backend#1885" },
-      derived: true,
-    });
+    expect(life.status).toBe("none");
+    if (life.status !== "none") return;
+    expect(life.warning).toMatch(/already decided/);
+    expect(life.warning).toMatch(/is this still needed\?/);
+    expect(life.warning).not.toContain(p);
+  });
+
+  it("resolvesWhen: null is an explicit none: nothing derived (review e)", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    expect(
+      await vetAskResolvesWhen({
+        ownerId: USER,
+        slot: {
+          label: QUESTION,
+          ask: CONFIRM,
+          ref: { url: `https://pod.example.com/open/${p}` },
+        },
+        resolvesWhen: null,
+        derive: true,
+      })
+    ).toEqual({ status: "none" });
   });
 
   it("nothing derived from another person's request, nor without `derive`", async () => {
@@ -345,7 +413,8 @@ describe("the one check every question door runs (vetAskResolvesWhen)", () => {
         ownerId: USER,
         slot: {
           label: QUESTION,
-          ask: { ...CONFIRM, lookedAt: [{ kind: "entity", id: p }] },
+          ask: CONFIRM,
+          ref: { url: `https://pod.example.com/open/${p}` },
         },
         derive: true,
       })
@@ -357,10 +426,75 @@ describe("the one check every question door runs (vetAskResolvesWhen)", () => {
         ownerId: USER,
         slot: {
           label: QUESTION,
-          ask: { ...CONFIRM, lookedAt: [{ kind: "entity", id: mine }] },
+          ask: CONFIRM,
+          ref: { url: `https://pod.example.com/open/${mine}` },
         },
       })
     ).toEqual({ status: "none" });
+  });
+});
+
+describe("the slot-list door (update_session): what it says back (review e, g)", () => {
+  const asked = (extra: Partial<ExpectedOutput> = {}): ExpectedOutput =>
+    ({
+      key: KEY,
+      label: QUESTION,
+      kind: "decision",
+      owner: "human",
+      blockedReason: "decision",
+      ask: CONFIRM,
+      ...extra,
+    }) as ExpectedOutput;
+
+  it("an explicit resolvesWhen already decided: NOT ASKED, raised as a top-level warning", async () => {
+    const s = await session();
+    const p = await proposal(s, "approved");
+    const r = await vetSlotListResolvesWhen({
+      ownerId: USER,
+      stored: await slotsOf(s),
+      incoming: [asked({ resolvesWhen: { moves: `proposal:${p}` } })],
+    });
+    expect(r.status).toBe("ok");
+    if (r.status !== "ok") return;
+    expect(r.askLife).toHaveLength(1);
+    expect(r.askLife[0]!.resolvedBy).toBeDefined();
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toMatch(/Not asked: /);
+  });
+
+  it("a derived one already decided: stamps nothing, warns", async () => {
+    const s = await session();
+    const p = await proposal(s, "approved");
+    const r = await vetSlotListResolvesWhen({
+      ownerId: USER,
+      stored: await slotsOf(s),
+      incoming: [asked({ ref: { url: `https://pod.example.com/open/${p}` } })],
+    });
+    expect(r.status).toBe("ok");
+    if (r.status !== "ok") return;
+    expect(r.askLife).toEqual([]);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toMatch(/already decided/);
+  });
+
+  it("null: nothing derived, nothing stamped, the field never reaches the merge", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    const r = await vetSlotListResolvesWhen({
+      ownerId: USER,
+      stored: await slotsOf(s),
+      incoming: [
+        asked({
+          ref: { url: `https://pod.example.com/open/${p}` },
+          resolvesWhen: null,
+        } as never),
+      ],
+    });
+    expect(r.status).toBe("ok");
+    if (r.status !== "ok") return;
+    expect(r.askLife).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    expect("resolvesWhen" in r.incoming[0]!).toBe(false);
   });
 });
 
@@ -498,6 +632,51 @@ describe("the block door (post_message question, tRPC / Hub block)", () => {
     expect(r.resolvesWhen).toEqual({ moves: `proposal:${p}` });
     expect(r.derived).toMatch(/resolvesWhen was not given/);
     expect((await slotOf(s)).resolvesWhen).toEqual({ moves: `proposal:${p}` });
+  });
+
+  it("derived, its request already decided: handed over all the same, nothing retired, a warning (review d)", async () => {
+    const s = await session();
+    const p = await proposal(s, "approved");
+    const r = await blockExpectedOutput({
+      sessionId: s,
+      userId: USER,
+      agentUserId: AGENT_ID,
+      expectedLabel: KEY,
+      blockedReason: "decision",
+      unblocks: "the March post",
+      ref: { url: `https://pod.example.com/open/${p}` },
+      ask: { ...CONFIRM, yes: { recommended: true } },
+    });
+    expect(r.status).toBe("blocked");
+    if (r.status !== "blocked") return;
+    expect(r.resolvesWhen).toBeUndefined();
+    expect(r.warnings?.some((w) => /already decided/.test(w))).toBe(true);
+    const slot = await slotOf(s);
+    expect(slot.owner).toBe("human");
+    expect(slot.retiredAt).toBeUndefined();
+    expect(slot.resolvesWhen).toBeUndefined();
+    expect(isOwedByYouIn(slot, await slotsOf(s))).toBe(true);
+    expect(await askWaitsOf(s)).toEqual([]);
+    expect(h.notified).toBe(1);
+  });
+
+  it("resolvesWhen: null on an agent's confirm naming ONE request: nothing derived (review e)", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    const r = await blockExpectedOutput({
+      sessionId: s,
+      userId: USER,
+      agentUserId: AGENT_ID,
+      expectedLabel: KEY,
+      blockedReason: "decision",
+      unblocks: "the March post",
+      ref: { url: `https://pod.example.com/open/${p}` },
+      ask: { ...CONFIRM, yes: { recommended: true } },
+      resolvesWhen: null,
+    });
+    expect(r.status).toBe("blocked");
+    expect((await slotOf(s)).resolvesWhen).toBeUndefined();
+    expect(await askWaitsOf(s)).toEqual([]);
   });
 
   it("a system producer (askCause) never gets one derived", async () => {
