@@ -77,6 +77,7 @@ import { TRACK_STAGE_POSITIONS } from "@synap-core/types/units";
 import {
   ASK_LIMITS,
   AskAnswerValueSchema,
+  AskResolvesWhenSchema,
   AskSchema,
   PROVIDE_SECRET_USES,
 } from "@synap-core/types/ask";
@@ -781,6 +782,13 @@ const BlockOutputBodySchema = z.object({
    * (`focus-sessions.ask-wire.test.ts`).
    */
   ask: AskSchema.nullable().optional(),
+  /**
+   * The event that answers the question without the person (A7): checked by
+   * the ONE rule (`vetAskResolvesWhen`); already happened = NOT ASKED
+   * (`status: 'not_asked'`, nothing handed over). Omitted keeps a stored one;
+   * an agent's approve/confirm naming ONE proposal or PR takes that one.
+   */
+  resolvesWhen: AskResolvesWhenSchema.optional(),
 });
 
 const UnblockOutputBodySchema = z.object({
@@ -4565,6 +4573,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             // Named, never defaulted: the `default` below is the SUCCESS arm,
             // so an unhandled refusal would answer 200 with no label at all.
             return c.json({ error: result.reason }, 400);
+          case "not_asked":
+            // Not a refusal: the question was moot before it was asked.
+            // Nothing was handed over; the line says why.
+            return c.json({
+              ok: true as const,
+              status: "not_asked" as const,
+              expectedLabel: parsed.data.expectedLabel,
+              message: result.reason,
+              resolvesWhen: result.resolvesWhen,
+              ...(result.derived ? { derived: result.derived } : {}),
+            });
           default:
             return c.json({
               ok: true as const,
@@ -4580,6 +4599,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               // ONE CARD PER QUESTION: the open card it was filed on instead.
               ...("deduped" in result && result.deduped
                 ? { deduped: result.deduped }
+                : {}),
+              ...("resolvesWhen" in result && result.resolvesWhen
+                ? { resolvesWhen: result.resolvesWhen }
+                : {}),
+              ...("derived" in result && result.derived
+                ? { derived: result.derived }
                 : {}),
             });
         }

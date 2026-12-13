@@ -42,6 +42,7 @@ import {
 } from "./slot-fields.js";
 import { UNTIL_DATE_PREFIX, parseUntilDate } from "../lifecycle/hold.js";
 import { parseWaitUntil, waitDayStart } from "../waits/until.js";
+import { parsePullRequestRef } from "../events/dev-loop.js";
 
 // ─── The numbers ────────────────────────────────────────────────────────────
 
@@ -320,6 +321,97 @@ function isCompleteEnvelope(
 }
 
 /**
+ * The clock rule of a `resolvesWhen` at the moment it is filed: a `date:`
+ * already past would close the question before anyone read it. A calendar day
+ * is due at its START in the owner's zone (plan W5: UTC when none is known),
+ * an instant at itself: never UTC midnight by habit. Null when it holds (any
+ * other ref has no clock). Pure: the door passes `now`. The ONE rule, shared
+ * by {@link askEnvelopeProblems} and every door that accepts a `resolvesWhen`.
+ */
+export function resolvesWhenClockProblem(
+  resolvesWhen: { moves: string; to?: string } | null | undefined,
+  opts: { now: number; timeZone?: string | null }
+): string | null {
+  const target = parseWaitUntil(resolvesWhen);
+  if (target?.kind !== "date") return null;
+  const date = parseUntilDate(target.at);
+  const dueAt =
+    date?.kind === "day"
+      ? waitDayStart(date.day, opts.timeZone).getTime()
+      : Date.parse(target.at);
+  return dueAt <= opts.now ? "resolvesWhen's date is already past." : null;
+}
+
+// ─── A resolvesWhen the question implies ────────────────────────────────────
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A pod link to one object: `…/open/<uuid>` (`openLink`). */
+const OPEN_LINK_RE =
+  /\/open\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#].*)?$/i;
+
+/** What a question names that could be the ONE thing it waits on. */
+export interface ResolvesWhenCandidates {
+  /** The pull requests it names, each in the `pr:` spelling (`pr:<owner/name>#<n>`). */
+  prs: string[];
+  /** The ids it names that may be proposals (the door checks which are). */
+  ids: string[];
+}
+
+/**
+ * What an APPROVE/CONFIRM question that names no `resolvesWhen` points at:
+ * the PRs its `ref` links (a GitHub pull request url), and the ids its `ref`
+ * and `lookedAt` name (an `{kind, id}` or a pod `…/open/<id>` link), which
+ * the door then checks against the person's proposals. Null for any other
+ * ask: only a yes/no about ONE thing is answered by that thing settling
+ * ("approve PR #12?" is moot once it merges; "which plan?" is not). Pure.
+ */
+export function resolvesWhenCandidates(slot: {
+  ask?: {
+    mode?: string | null;
+    lookedAt?: ReadonlyArray<{ kind?: string; id?: string }> | null;
+  } | null;
+  ref?: { kind?: string; id?: string; url?: string } | null;
+}): ResolvesWhenCandidates | null {
+  if (slot.ask?.mode !== "confirm") return null;
+  const prs = new Set<string>();
+  const ids = new Set<string>();
+  const ref = slot.ref;
+  if (ref?.url) {
+    const pr = parsePullRequestRef(ref.url);
+    if (pr) prs.add(`pr:${pr.repo.toLowerCase()}#${pr.number}`);
+    const open = OPEN_LINK_RE.exec(ref.url.trim());
+    if (open) ids.add(open[1]!.toLowerCase());
+  }
+  if (ref?.id && UUID_RE.test(ref.id)) ids.add(ref.id.toLowerCase());
+  for (const seen of slot.ask.lookedAt ?? []) {
+    if (seen?.id && UUID_RE.test(seen.id)) ids.add(seen.id.toLowerCase());
+  }
+  return { prs: [...prs], ids: [...ids] };
+}
+
+/**
+ * The `resolvesWhen` the question implies: `proposal:<id>` or
+ * `pr:<owner/name>#<n>` when the candidates name EXACTLY ONE such thing
+ * (`proposalIds` = the candidate ids the door found to be the person's
+ * proposals), else null (none, or two: a guess between two things is no
+ * default). Pure.
+ */
+export function derivedResolvesWhen(
+  candidates: ResolvesWhenCandidates | null,
+  proposalIds: ReadonlySet<string>
+): { moves: string } | null {
+  if (!candidates) return null;
+  const things = [
+    ...candidates.prs,
+    ...candidates.ids
+      .filter((id) => proposalIds.has(id.toLowerCase()))
+      .map((id) => `proposal:${id.toLowerCase()}`),
+  ];
+  return things.length === 1 ? { moves: things[0]! } : null;
+}
+
+/**
  * The whole check of an envelope at the moment it is filed: the schema, then
  * the clock. Every problem at once (an asker fixes them in one try), each with
  * its code and its fix. Pure: the door passes `now`. Does NOT decide
@@ -367,18 +459,11 @@ export function askEnvelopeProblems(
         `lapsesAt is more than ${ASK_LAPSE_DAYS} days ahead.`
       );
   }
-  const target = parseWaitUntil(env.resolvesWhen);
-  if (target?.kind === "date") {
-    // A calendar day is due at its START in the owner's zone (plan W5: UTC
-    // when none is known), an instant at itself: never UTC midnight by habit.
-    const date = parseUntilDate(target.at);
-    const dueAt =
-      date?.kind === "day"
-        ? waitDayStart(date.day, opts.timeZone).getTime()
-        : Date.parse(target.at);
-    if (dueAt <= now)
-      add("resolves_when_invalid", "resolvesWhen's date is already past.");
-  }
+  const clock = resolvesWhenClockProblem(env.resolvesWhen, {
+    now,
+    timeZone: opts.timeZone,
+  });
+  if (clock) add("resolves_when_invalid", clock);
   if (isAskAnswerByPast(env.ask.answerBy, now))
     add("envelope_invalid", ASK_ANSWER_BY_PAST_MESSAGE);
   return refusals.length

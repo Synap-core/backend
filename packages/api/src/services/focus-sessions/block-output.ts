@@ -41,6 +41,7 @@ import {
   ASK_ANSWER_BY_PAST_MESSAGE,
   ASK_UNBLOCKS_DEFAULT,
   isAskAnswerByPast,
+  type AskResolvesWhen,
 } from "@synap-core/types/ask";
 import type {
   BlockedReason,
@@ -58,6 +59,11 @@ import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { deriveSlotKeys, findSlotIndex } from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
 import { reconcileOwedSince } from "./update-session.js";
+import {
+  derivedResolvesWhenNote,
+  vetAskResolvesWhen,
+  type VettedResolvesWhen,
+} from "./ask-resolves-when.js";
 import {
   guidanceForBlockedSlots,
   type BlockGuidance,
@@ -138,6 +144,14 @@ export interface BlockExpectedOutputParams {
    * with the asker by `stampAskProvenance`, so the card names the cause.
    */
   askCause?: SlotAskCause | null;
+  /**
+   * The event that answers the question without the person (A7): the door's
+   * input, unparsed — checked here by the ONE rule (`vetAskResolvesWhen`).
+   * `undefined` keeps a stored one. Absent on an agent's hand-over, the
+   * approve/confirm question that names ONE proposal or ONE PR takes that
+   * one (`derived`); a system producer's never does.
+   */
+  resolvesWhen?: unknown;
 }
 
 export interface UnblockExpectedOutputParams {
@@ -164,6 +178,17 @@ export type BlockExpectedOutputResult =
    * (`isIdenticalReaskOfDecline`): refused, nothing changed.
    */
   | { status: "ask_refused"; reason: string }
+  /**
+   * NOT ASKED (A7 birth policy): the question's `resolvesWhen` had already
+   * happened. Nothing was handed over or written; `reason` is the line
+   * ("Not asked: …").
+   */
+  | {
+      status: "not_asked";
+      reason: string;
+      resolvesWhen: AskResolvesWhen;
+      derived?: string;
+    }
   | {
       status: "blocked" | "unblocked";
       /** The DECLARED label (the slot's own casing), never the caller's. */
@@ -196,6 +221,12 @@ export type BlockExpectedOutputResult =
        * it with the label the caller asked about.
        */
       deduped?: DedupedQuestion;
+      /**
+       * Block only: what answers the question without the person, when it
+       * has one; `derived` says the door chose it.
+       */
+      resolvesWhen?: AskResolvesWhen;
+      derived?: string;
     };
 
 /**
@@ -290,6 +321,39 @@ export async function blockExpectedOutput(
     }
   }
 
+  // WHAT ANSWERS IT WITHOUT THE PERSON (A7), on the question as it will be
+  // stamped: refused, not asked (already happened: nothing is handed over),
+  // or stamped below with the hand-over. Checked BEFORE the lock.
+  let life: VettedResolvesWhen = { status: "none" };
+  const deriveLife =
+    !!params.agentUserId && !params.askCause && !slot.resolvesWhen;
+  if (params.resolvesWhen !== undefined || deriveLife) {
+    life = await vetAskResolvesWhen({
+      ownerId: params.userId,
+      slot: {
+        label: slot.label,
+        ask: (params.ask === undefined ? slot.ask : params.ask) ?? undefined,
+        ref: (params.ref === undefined ? slot.ref : params.ref) ?? undefined,
+      },
+      resolvesWhen: params.resolvesWhen,
+      derive: params.resolvesWhen === undefined && deriveLife,
+    });
+    if (life.status === "refused") {
+      return { status: "ask_refused", reason: life.reason };
+    }
+    if (life.status === "already") {
+      return {
+        status: "not_asked",
+        reason: life.line,
+        resolvesWhen: life.resolvesWhen,
+        ...(life.derived
+          ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
+          : {}),
+      };
+    }
+  }
+  const stampLife = life.status === "ok" ? life.resolvesWhen : undefined;
+
   // WHAT IT UNBLOCKS (decision E): an agent handing the person a slot says
   // what moves on the answer. A system producer names its cause instead.
   // Checked on the slot as it WILL be stamped. ADVISED, never refused
@@ -319,7 +383,7 @@ export async function blockExpectedOutput(
     (current) => {
       lockedBefore = current;
       found.twin = undefined;
-      const stampedSlots = stampBlocked(
+      const blocked = stampBlocked(
         current,
         slot.label,
         params.blockedReason,
@@ -329,6 +393,16 @@ export async function blockExpectedOutput(
         params.ask,
         params.unblocks
       );
+      // Its `resolvesWhen`, vetted above: the question's Wait is born with
+      // the hand-over (`oweSlotTransitions` → `bindAskWaits`).
+      const stampedSlots = stampLife
+        ? blocked.map((o) =>
+            normalizeExpectedLabel(o.label) ===
+            normalizeExpectedLabel(slot.label)
+              ? { ...o, resolvesWhen: stampLife }
+              : o
+          )
+        : blocked;
       if (params.agentUserId) {
         const at = findSlotIndex(current, slot.label);
         const self = current[at];
@@ -432,6 +506,14 @@ export async function blockExpectedOutput(
     ...(blockGuidelines ? { blockGuidelines } : {}),
     ...(hint ? { hint } : {}),
     ...(unblocksAdvice ? { warnings: [unblocksAdvice] } : {}),
+    ...(life.status === "ok"
+      ? {
+          resolvesWhen: life.resolvesWhen,
+          ...(life.derived
+            ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
+            : {}),
+        }
+      : {}),
   };
 }
 

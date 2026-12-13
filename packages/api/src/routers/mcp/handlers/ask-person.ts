@@ -280,6 +280,30 @@ export const askPersonHandlers = {
       blockedReason: parsed.data.blockedReason ?? blockedReasonForAsk(ask),
     };
 
+    // ── What answers it without the person (A7), checked before anything is
+    // opened or filed: given, or implied by the ONE proposal / PR it names.
+    const { vetAskResolvesWhen, derivedResolvesWhenNote } =
+      await import("../../../services/focus-sessions/ask-resolves-when.js");
+    const life = await vetAskResolvesWhen({
+      ownerId: userId,
+      slot,
+      resolvesWhen: args.resolvesWhen,
+      derive: true,
+    });
+    if (life.status === "refused") return ok({ error: life.reason });
+    const askLife =
+      life.status === "ok" || life.status === "already"
+        ? [
+            {
+              label: question,
+              resolvesWhen: life.resolvesWhen,
+              ...(life.status === "already"
+                ? { resolvedBy: life.resolvedBy }
+                : {}),
+            },
+          ]
+        : undefined;
+
     // ── Where it files ───────────────────────────────────────────────────────
     const named = text(args.sessionId);
     if (named && !isUuid(named)) {
@@ -386,6 +410,7 @@ export const askPersonHandlers = {
       // Upserted by key (a dedupe hit) or label: asking the same thing again
       // on the same session updates it, never a second card.
       expectedOutputs: [slotKey ? { ...slot, key: slotKey } : slot],
+      ...(askLife ? { askLife } : {}),
     });
     if (result.status === "not_found") {
       return ok({
@@ -399,6 +424,22 @@ export const askPersonHandlers = {
       return ok({ ...result, sessionId, filedOn });
     }
     if (result.status !== "updated") return ok({ ...result, sessionId });
+
+    // NOT ASKED (the birth policy): stored closed with its receipt, never in
+    // front of the person, no push. Nothing to wait for.
+    if (life.status === "already") {
+      return ok({
+        status: "not_asked",
+        sessionId,
+        filedOn,
+        question,
+        resolvesWhen: life.resolvesWhen,
+        message: life.line,
+        ...(life.derived
+          ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
+          : {}),
+      });
+    }
 
     // What the needs-you read will derive once the asker is not working (it
     // just stopped on this ask): said here so the caller knows, never stored.
@@ -423,6 +464,14 @@ export const askPersonHandlers = {
             note: "Filed with the person's own key: it is in their Needs you, but no notification is sent for it. Use an agent key for the person to be told.",
           }),
       ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+      ...(life.status === "ok"
+        ? {
+            resolvesWhen: life.resolvesWhen,
+            ...(life.derived
+              ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
+              : {}),
+          }
+        : {}),
       next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}); if the person answers you in this chat instead, relay their words with synap_relay_answer({sessionId: "${sessionId}", slotLabel: ${JSON.stringify(question)}, disposition: "answered", quote}).`,
     });
   },

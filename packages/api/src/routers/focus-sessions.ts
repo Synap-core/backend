@@ -270,8 +270,11 @@ function slotOwnershipResult(
       });
     case "ref_unreachable":
     case "ask_refused":
+    case "not_asked":
       // Block only. The `default` below returns SUCCESS, so a refusal with no
-      // case here would report `ok: true` while the pointer was dropped.
+      // case here would report `ok: true` while the pointer was dropped. A
+      // question NOT ASKED (its fact already happened) handed nothing over:
+      // said, like a refusal, with its line.
       throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
     case "not_owed_by_you":
       // Attestation only. A slot an AGENT still owes is not the human's to
@@ -3459,6 +3462,12 @@ export const focusSessionsRouter = router({
          * definition). `null` clears a stored ask; omitted leaves it alone.
          */
         ask: expectedOutputWireSchema.shape.ask,
+        /**
+         * What answers the question without the person (A7) — the slot
+         * wire's own field, checked by the ONE rule (`vetAskResolvesWhen`).
+         * Already happened: nothing is handed over, and the call says so.
+         */
+        resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen,
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3474,6 +3483,9 @@ export const focusSessionsRouter = router({
         unblocks: input.unblocks,
         ref: input.ref,
         ask: input.ask,
+        ...(input.resolvesWhen !== undefined
+          ? { resolvesWhen: input.resolvesWhen }
+          : {}),
       });
       return slotOwnershipResult(result, input);
     }),

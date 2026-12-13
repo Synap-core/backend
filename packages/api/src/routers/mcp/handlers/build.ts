@@ -13,6 +13,7 @@ import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
 import { TRPCError } from "@trpc/server";
 import { AskSchema } from "@synap-core/types/ask";
 import type { SlotAsk } from "@synap/playbooks";
+import type { AskResolvesWhen as ResolvesWhenArg } from "@synap-core/types/ask";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { playbooksRouter } from "../../playbooks.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -1645,6 +1646,52 @@ export const buildHandlers = {
       }
       ask = parsedAsk.data as SlotAsk;
     }
+    if (
+      args.resolvesWhen !== undefined &&
+      (args.kind !== "question" || args.slotLabel === undefined)
+    ) {
+      return toolError(
+        `Tool '${toolName}': resolvesWhen goes with kind 'question' and a slotLabel — it closes that question on its own.`
+      );
+    }
+    // WHAT ANSWERS IT WITHOUT THE PERSON (A7), checked BEFORE posting: a
+    // question whose fact already happened is NOT ASKED (nothing is posted,
+    // nothing handed over, no push).
+    let resolvesWhen: ResolvesWhenArg | undefined;
+    let derivedNote: string | undefined;
+    if (agentUserId && args.kind === "question" && args.slotLabel?.trim()) {
+      const [{ vetRoomQuestionResolvesWhen }, { derivedResolvesWhenNote }] =
+        await Promise.all([
+          import("../../../services/focus-sessions/room-question-slot.js"),
+          import("../../../services/focus-sessions/ask-resolves-when.js"),
+        ]);
+      const life = await vetRoomQuestionResolvesWhen({
+        channelId: args.channelId,
+        slotLabel: args.slotLabel,
+        userId,
+        ...(ask ? { ask } : {}),
+        resolvesWhen: args.resolvesWhen,
+      });
+      if (life.status === "refused") {
+        return toolError(`Tool '${toolName}': ${life.reason}`);
+      }
+      if (life.status === "already") {
+        return ok({
+          status: "not_asked",
+          posted: false,
+          slotLabel: args.slotLabel,
+          resolvesWhen: life.resolvesWhen,
+          message: `${life.line} Nothing was posted.`,
+          ...(life.derived
+            ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
+            : {}),
+        });
+      }
+      if (life.status === "ok") {
+        resolvesWhen = life.resolvesWhen;
+        if (life.derived) derivedNote = derivedResolvesWhenNote(resolvesWhen);
+      }
+    }
     const { postChannelMessage } =
       await import("../../../services/messaging/post-message.js");
     const result = await postChannelMessage({
@@ -1661,13 +1708,18 @@ export const buildHandlers = {
       // The owed slot a question is about — the owner's reply is recorded on it.
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
+      ...(resolvesWhen ? { resolvesWhen } : {}),
       userId,
       // `userId` is the human OWNER even on an agent key. Pass the agent
       // principal so the row records WHICH agent posted — otherwise every agent
       // in a shared channel writes an identical-looking message.
       ...(agentUserId ? { agentUserId } : {}),
     });
-    return ok(result);
+    return ok({
+      ...result,
+      ...(resolvesWhen ? { resolvesWhen } : {}),
+      ...(derivedNote ? { derived: derivedNote } : {}),
+    });
   },
   synap_revise_proposal: async (ctx) => {
     // `agentUserId` is the ACTING AGENT principal (RFC 8693 `act`) — the same

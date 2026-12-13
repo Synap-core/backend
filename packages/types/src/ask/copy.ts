@@ -139,6 +139,9 @@ export const en = {
   // words with the time it closed, never an id.
   "ask.closed.line": "Closed on its own: {why}",
   "ask.closed.room": "“{question}” closed on its own: {why}.",
+  // A question whose fact had ALREADY happened when it was filed (the birth
+  // policy): the door's reply to the asker. It was never put to the person.
+  "ask.notAsked": "Not asked: {why}, before the question was filed.",
   // A question nobody answered in time went back to the agent (the lapse).
   "ask.lapsed.room":
     "“{question}” went back to the agent: nobody answered it in {days} days.",
@@ -271,6 +274,7 @@ export const fr: Catalog<typeof en> = {
     "{named, select, yes {Se ferme seule quand « {name} » passe à {status}} other {Se ferme seule quand l’élément attendu ({noun}) passe à {status}}}",
   "ask.closed.line": "Fermée d’elle-même : {why}",
   "ask.closed.room": "« {question} » s’est fermée d’elle-même : {why}.",
+  "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
   "ask.closedBy.request":

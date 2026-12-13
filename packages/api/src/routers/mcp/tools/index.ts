@@ -18,7 +18,7 @@ import {
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
-import { ASK_INPUT } from "./ask-wire-schema.js";
+import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
 import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-table.js";
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
@@ -630,6 +630,7 @@ const SESSION_OUTCOMES_INPUT = z
           'WHERE it lives (evidence for a claimed deliverable): {"kind":"entity|document|view|cell|automation|playbook","id":"<uuid>"} of something you can see, or {"url":"https://..."}.'
         ),
       ask: ASK_INPUT.optional(),
+      resolvesWhen: RESOLVES_WHEN_INPUT.optional(),
       // A blocker (plan e7f753db §9). Shapes and meaning are taught on
       // demand (skill system/synap/asks, "Blockers"), not here: the token
       // budget ratchet. The pod checks them strictly.
@@ -3747,6 +3748,7 @@ export function toolDefinitions() {
           .describe(
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
+        resolvesWhen: RESOLVES_WHEN_INPUT.optional(),
         sessionId: z
           .string()
           .optional()
@@ -7122,6 +7124,7 @@ export function toolDefinitions() {
             "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
           ),
         ask: ASK_INPUT.optional(),
+        resolvesWhen: RESOLVES_WHEN_INPUT.optional(),
         toSessionId: z
           .string()
           .optional()

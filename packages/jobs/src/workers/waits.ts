@@ -315,7 +315,10 @@ async function tick(now: Date): Promise<{ sent: number }> {
 // ── One Wait ──────────────────────────────────────────────────────────────
 
 /** What one Wait's `until` names, read for THE evaluator (`WaitFacts`). */
-async function readWaitFacts(wait: WaitRecord, now: Date): Promise<WaitFacts> {
+async function readWaitFacts(
+  wait: Pick<WaitRecord, "id" | "userId" | "untilRef" | "untilTo" | "since">,
+  now: Date
+): Promise<WaitFacts> {
   const target = parseWaitUntil({
     moves: wait.untilRef,
     ...(wait.untilTo != null ? { to: wait.untilTo } : {}),
@@ -772,6 +775,73 @@ function metTo(met: WaitMet, facts: WaitFacts): string | undefined {
     case "ai":
       return undefined;
   }
+}
+
+/** An `until` that already happened, as a question door reads it. */
+export interface UntilMetNow {
+  /** Which rule said so. */
+  by: WaitMet["by"];
+  /** Where the awaited thing landed, in one word, when the rule names one. */
+  to?: string;
+  /** The recorded fact (an `events` id) that met it, when one did. */
+  eventId: string | null;
+  /** When it happened, when the fact says so (else null). */
+  at: Date | null;
+}
+
+/**
+ * Has this `until` already happened for its owner? THE question doors' birth
+ * judgement (plan b4e8769a A7, birth policy): the SAME read
+ * ({@link readWaitFacts}) and the SAME rule (`waitMet`) a question's Wait
+ * gets on its first evaluation, run BEFORE the question is filed, so a
+ * question whose fact is already there is never put in front of the person.
+ * `since` is when the question would become theirs (now): a fact the Wait
+ * would only see after it (a `main:` / `job:` / checks verdict) is not
+ * "already happened"; a state (a proposal decided, a PR merged, a thing at
+ * its status) is. Null while it has not happened.
+ */
+export async function untilMetNow(
+  input: {
+    userId: string;
+    untilRef: string;
+    untilTo: string | null;
+    since: Date;
+  },
+  now: Date = new Date()
+): Promise<UntilMetNow | null> {
+  const wait = { id: "birth", ...input };
+  const facts = await readWaitFacts(wait, now);
+  const met = waitMet(wait, facts);
+  if (!met) return null;
+  const eventId = settledEventIdOf(met, null);
+  let at: Date | null = null;
+  if (met.by === "moved" || met.by === "stands") {
+    const t = Date.parse(String(met.move.recordedAt));
+    at = Number.isFinite(t) ? new Date(t) : null;
+  } else if (met.by === "fact" && eventId) {
+    const row = facts.factRows?.find((r) => r.id === eventId);
+    const t = row ? new Date(row.timestamp).getTime() : NaN;
+    at = Number.isFinite(t) ? new Date(t) : null;
+  } else if (met.by === "decided") {
+    const target = parseWaitUntil({ moves: input.untilRef });
+    if (
+      target?.kind === "wait" &&
+      target.ref.kind === "proposal" &&
+      isUuid(target.ref.proposalId)
+    ) {
+      const [row] = await db
+        .select({
+          reviewedAt: proposals.reviewedAt,
+          updatedAt: proposals.updatedAt,
+        })
+        .from(proposals)
+        .where(eq(proposals.id, target.ref.proposalId))
+        .limit(1);
+      at = row?.reviewedAt ?? row?.updatedAt ?? null;
+    }
+  }
+  const to = metTo(met, facts);
+  return { by: met.by, ...(to ? { to } : {}), eventId, at };
 }
 
 /**
