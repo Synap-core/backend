@@ -32,6 +32,7 @@ import type {
 } from "@synap-core/types/renderer-resolution";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
+import { capRows } from "../picker/model";
 import {
   bundleCellKey,
   type ObjectRendererState,
@@ -419,21 +420,18 @@ export const HOME_SEARCH_MIN = 6;
 /**
  * The view rows the list draws, capped at `HOME_VIEW_CAP` until expanded
  * (a search or a selected row past the cap shows them all), with the count of
- * what is behind "Show all". The search itself is the POD's (`homeViewsInput`):
+ * what is behind "Show all": the picker shell's `capRows`, matching a view by
+ * its name and type. The search itself is the POD's (`homeViewsInput`):
  * `query` here only says one is active (and still filters, for a caller that
  * holds every row).
  */
 export function visibleHomeViews<T extends { name: string; type: string }>(
   choices: readonly T[],
-  opts: { query: string; expanded: boolean }
+  opts: { query: string; expanded: boolean; selectedIndex?: number }
 ): { rows: T[]; hidden: number } {
-  const q = opts.query.trim().toLowerCase();
-  const matched = q
-    ? choices.filter((c) => `${c.name} ${c.type}`.toLowerCase().includes(q))
-    : [...choices];
-  if (opts.expanded || q) return { rows: matched, hidden: 0 };
-  return {
-    rows: matched.slice(0, HOME_VIEW_CAP),
-    hidden: Math.max(0, matched.length - HOME_VIEW_CAP),
-  };
+  return capRows(choices, {
+    ...opts,
+    cap: HOME_VIEW_CAP,
+    text: (c) => `${c.name} ${c.type}`,
+  });
 }

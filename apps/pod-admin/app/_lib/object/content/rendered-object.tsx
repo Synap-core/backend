@@ -187,6 +187,7 @@ export function ModuleCell({
   title,
   fill = false,
   bare = false,
+  chrome,
   door,
   subject = "cell",
   cover,
@@ -212,6 +213,13 @@ export function ModuleCell({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
+  /**
+   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
+   * no Full size row, and the skeleton in the frame's own first height. Pod
+   * admin places it; the cell is the whole UI. Default `"card"` is every
+   * other cell's look (ring unless `bare`, Full size row).
+   */
+  chrome?: "card" | "none";
   /** The host's door beside a cell that does not run (its page, the app). */
   door?: ReactNode;
   subject?: RendererWordSubject;
@@ -260,7 +268,17 @@ export function ModuleCell({
   );
   switch (modules.state) {
     case "loading":
-      return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
+      return (
+        <>
+          {cover ?? (
+            <RendererSkeleton
+              fill={fill}
+              subject={subject}
+              height={chrome === "none" ? initialHeight : undefined}
+            />
+          )}
+        </>
+      );
     case "failed":
       return (
         <FailedWithDoor
@@ -287,6 +305,7 @@ export function ModuleCell({
           title={title}
           fill={fill}
           bare={bare}
+          chrome={chrome}
           refusedAction={door}
           subject={subject}
           cover={cover}
@@ -327,6 +346,7 @@ export function CellByKey({
   title,
   fill,
   bare,
+  chrome,
   fallback,
   footer,
   subject = "cell",
@@ -352,6 +372,13 @@ export function CellByKey({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
+  /**
+   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
+   * no Full size row, and the skeleton in the frame's own first height. Pod
+   * admin places it; the cell is the whole UI. Default `"card"` is every
+   * other cell's look (ring unless `bare`, Full size row).
+   */
+  chrome?: "card" | "none";
   fallback: ReactNode;
   /** Under the cell when it runs (the object's own door). */
   footer?: ReactNode;
@@ -418,7 +445,17 @@ export function CellByKey({
     );
   }
   if (query.isLoading) {
-    return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
+    return (
+      <>
+        {cover ?? (
+          <RendererSkeleton
+            fill={fill}
+            subject={subject}
+            height={chrome === "none" ? initialHeight : undefined}
+          />
+        )}
+      </>
+    );
   }
   // Not a module: an HTML page small enough to run, or nothing pod admin runs.
   const read = source
@@ -471,6 +508,7 @@ export function CellByKey({
         title={title}
         fill={fill}
         bare={bare}
+        chrome={chrome}
         subject={subject}
         cover={cover}
         notDrawn={fallback}

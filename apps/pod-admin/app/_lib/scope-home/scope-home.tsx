@@ -21,19 +21,10 @@
  * scope's space, so `proposed` is a success the receipt says.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import {
-  addToast,
-  Button,
-  Input,
-  Modal,
-  ModalBody,
-  ModalContent,
-  ModalFooter,
-  ModalHeader,
-} from "@heroui/react";
-import { FileText, LayoutGrid, Plus, Share2, Sparkles, X } from "lucide-react";
+import { addToast, Button } from "@heroui/react";
+import { FileText, LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
 import { viewBindingRender } from "@synap-core/types/renderer-resolution";
@@ -49,11 +40,28 @@ import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
 import { lookWriteOutcome } from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
 import { spaceMapPlacement } from "../space-map/model";
+import {
+  PickerBody,
+  PickerFooter,
+  PickerGroupTitle,
+  PickerHeader,
+  PickerHint,
+  PickerList,
+  PickerModal,
+  PickerPanes,
+  PickerPreview,
+  PickerPreviewFrame,
+  PickerRow,
+  PickerSearch,
+  PickerShowAll,
+  useDebounced,
+  usePickerSteps,
+} from "../picker/picker";
+import { showsSearch } from "../picker/model";
 import { SCOPE_HOME_CATALOGS } from "./copy";
 import {
   AI_KEY,
   HOME_SEARCH_MIN,
-  HOME_VIEW_CAP,
   homeState,
   homeSubject,
   HOME_PAGES_LIMIT,
@@ -75,16 +83,6 @@ import {
   type HomeWriteState,
   type HomeState,
 } from "./model";
-
-/** A value that follows `value` after it has rested for `ms` (the search). */
-function useDebounced<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return settled;
-}
 
 /** Where a Home is: the space or the project, and the lens it reads in. */
 export interface HomeScope {
@@ -617,7 +615,9 @@ export function ScopeHomeWithPicker({
  * The Home picker (lane H3, founder-approved prototype): a dialog, full screen
  * on a phone. The list of candidates on the left, a LARGE live preview of the
  * selected one on the right (the real renderer, never a redraw), and in the
- * footer a quiet Cancel and ONE filled act. Nothing is written before it.
+ * footer a quiet Cancel and ONE filled act. Nothing is written before it. The
+ * dialog, rows, panes and footer are the shared picker shell (`../picker`);
+ * the Home brings its candidates, words and acts.
  */
 export function HomePicker({
   scope,
@@ -645,42 +645,23 @@ export function HomePicker({
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   return (
-    <Modal
+    <PickerModal
       isOpen={control.picking}
       onClose={control.close}
-      size="5xl"
-      placement="center"
-      scrollBehavior="inside"
-      classNames={{
-        base: "max-sm:m-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none",
-      }}
-      closeButton={
-        <Button
-          isIconOnly
-          size="sm"
-          variant="light"
-          aria-label={t("home.pick.close")}
-        >
-          <X className="h-4 w-4" aria-hidden />
-        </Button>
-      }
+      closeLabel={t("home.pick.close")}
     >
-      <ModalContent>
-        {control.picking && (
-          <PickerBody
-            scope={scope}
-            control={control}
-            canPickView={canPickView}
-            declaredHome={declaredHome}
-            initialKey={initialKey}
-          />
-        )}
-      </ModalContent>
-    </Modal>
+      <HomePickerBody
+        scope={scope}
+        control={control}
+        canPickView={canPickView}
+        declaredHome={declaredHome}
+        initialKey={initialKey}
+      />
+    </PickerModal>
   );
 }
 
-function PickerBody({
+function HomePickerBody({
   scope,
   control,
   canPickView,
@@ -750,25 +731,15 @@ function PickerBody({
     initialKey
   );
   const selected = pickedKey === undefined ? suggested : pickedKey;
-  const [step, setStep] = useState<"list" | "preview" | null>(null);
-  const phoneStep = step ?? (selected ? "preview" : "list");
+  // On a phone the list and the preview take turns, focus following the move.
+  const steps = usePickerSteps(selected);
   const [expanded, setExpanded] = useState(false);
-  // On a phone the list and the preview take turns: focus follows the move
-  // (list to preview: "← All choices"; back: the row that was selected).
-  const backRef = useRef<HTMLButtonElement | null>(null);
-  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
-  useEffect(() => {
-    if (step === "preview") backRef.current?.focus();
-    else if (step === "list" && selected)
-      rowRefs.current.get(selected)?.focus();
-    // Only a move between the two steps moves focus, never a re-selection.
-  }, [step]);
 
-  const selectedIndex = choices.findIndex((c) => viewKey(c.id) === selected);
   const { rows, hidden } = visibleHomeViews(choices, {
     // The pod already filtered by the search: an active one shows all it found.
     query: search,
-    expanded: expanded || selectedIndex >= HOME_VIEW_CAP,
+    expanded,
+    selectedIndex: choices.findIndex((c) => viewKey(c.id) === selected),
   });
   // A selected view stays selected while a search hides its row.
   const knownViews = useRef(new Map<string, HomeViewChoice>());
@@ -783,9 +754,11 @@ function PickerBody({
     pagesExpanded || pageIndex >= HOME_VIEW_CAP
       ? pages
       : pages.slice(0, HOME_VIEW_CAP);
+  const pageTypeName = (type: string) =>
+    type === "html" ? t("home.pick.page.html") : t("home.pick.page.document");
   const pick = (key: string) => {
     setPickedKey(key);
-    setStep("preview");
+    steps.toPreview();
   };
 
   const requestText = t("home.ai.request", {
@@ -817,39 +790,16 @@ function PickerBody({
     meta: string,
     tag?: string
   ) => (
-    <button
+    <PickerRow
       key={key}
-      type="button"
-      aria-pressed={selected === key}
-      ref={(el) => {
-        if (el) rowRefs.current.set(key, el);
-        else rowRefs.current.delete(key);
-      }}
-      onClick={() => pick(key)}
-      className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-        selected === key ? "bg-primary/10" : "hover:bg-foreground/[0.05]"
-      }`}
-    >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06]">
-        {icon}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-small font-medium text-foreground">
-          {name}
-        </span>
-        <span className="truncate text-tiny text-foreground/65">{meta}</span>
-      </span>
-      {tag && <span className="text-tiny text-primary">{tag}</span>}
-    </button>
-  );
-
-  const pageTypeName = (type: string) =>
-    type === "html" ? t("home.pick.page.html") : t("home.pick.page.document");
-
-  const groupTitle = (text: string) => (
-    <h3 className="px-2 pt-2 text-tiny font-medium uppercase tracking-wide text-foreground/65">
-      {text}
-    </h3>
+      selected={selected === key}
+      rowRef={steps.rowRef(key)}
+      onPress={() => pick(key)}
+      icon={icon}
+      name={name}
+      meta={meta}
+      tag={tag}
+    />
   );
 
   // The act this selection owns: the footer's ONE filled button.
@@ -911,93 +861,232 @@ function PickerBody({
 
   const preview = () => {
     if (selectedView) {
-      return previewShell(
-        selectedView.name || humanizeToken(selectedView.type),
-        `${humanizeToken(selectedView.type)} · ${t("home.pick.live")}`,
-        <PreviewFrame>
-          <HomeView
-            viewId={selectedView.id}
-            title={selectedView.name || null}
-            workspaceId={scope.workspaceId}
-          />
-        </PreviewFrame>
+      return (
+        <PickerPreview
+          name={selectedView.name || humanizeToken(selectedView.type)}
+          meta={`${humanizeToken(selectedView.type)} · ${t("home.pick.live")}`}
+        >
+          <PickerPreviewFrame>
+            <HomeView
+              viewId={selectedView.id}
+              title={selectedView.name || null}
+              workspaceId={scope.workspaceId}
+            />
+          </PickerPreviewFrame>
+        </PickerPreview>
       );
     }
     if (selectedPage) {
-      return previewShell(
-        selectedPage.title || t("home.untitled"),
-        `${pageTypeName(selectedPage.type)} · ${t("home.pick.live")}`,
-        <PreviewFrame>
-          <HomePage
-            documentId={selectedPage.id}
-            title={selectedPage.title || null}
-          />
-        </PreviewFrame>
+      return (
+        <PickerPreview
+          name={selectedPage.title || t("home.untitled")}
+          meta={`${pageTypeName(selectedPage.type)} · ${t("home.pick.live")}`}
+        >
+          <PickerPreviewFrame>
+            <HomePage
+              documentId={selectedPage.id}
+              title={selectedPage.title || null}
+            />
+          </PickerPreviewFrame>
+        </PickerPreview>
       );
     }
     if (selected === MAP_KEY && mapCellKey) {
-      return previewShell(
-        mapName,
-        t("home.pick.live"),
-        <PreviewFrame>
-          <CellByKey
-            key={mapCellKey}
-            cellKey={mapCellKey}
-            identity={{ anchor: { kind: scope.of, id: scope.id } }}
-            workspaceId={scope.workspaceId}
-            title={scope.name}
-            fill
-            fallback={
-              <p className="p-4 text-small text-foreground/70">
-                {t("home.undrawable", { name: undrawableName })}
-              </p>
-            }
-            subject="cell"
-          />
-        </PreviewFrame>
+      return (
+        <PickerPreview name={mapName} meta={t("home.pick.live")}>
+          <PickerPreviewFrame>
+            <CellByKey
+              key={mapCellKey}
+              cellKey={mapCellKey}
+              identity={{ anchor: { kind: scope.of, id: scope.id } }}
+              workspaceId={scope.workspaceId}
+              title={scope.name}
+              fill
+              fallback={
+                <p className="p-4 text-small text-foreground/70">
+                  {t("home.undrawable", { name: undrawableName })}
+                </p>
+              }
+              subject="cell"
+            />
+          </PickerPreviewFrame>
+        </PickerPreview>
       );
     }
     if (selected === WHITEBOARD_KEY) {
-      return previewShell(
-        t("home.pick.whiteboard.name"),
-        t("home.pick.whiteboard.meta", { name: scope.name }),
-        <p className="max-w-prose p-4 text-small text-foreground/70">
-          {t("home.pick.whiteboard.body", { kind: scope.of })}
-        </p>
+      return (
+        <PickerPreview
+          name={t("home.pick.whiteboard.name")}
+          meta={t("home.pick.whiteboard.meta", { name: scope.name })}
+        >
+          <p className="max-w-prose p-4 text-small text-foreground/70">
+            {t("home.pick.whiteboard.body", { kind: scope.of })}
+          </p>
+        </PickerPreview>
       );
     }
     if (selected === AI_KEY) {
-      return previewShell(
-        t("home.pick.ai.name"),
-        t("home.pick.ai.label"),
-        <p className="max-w-prose whitespace-pre-wrap p-4 text-small text-foreground/80">
-          {requestText}
-        </p>
+      return (
+        <PickerPreview
+          name={t("home.pick.ai.name")}
+          meta={t("home.pick.ai.label")}
+        >
+          <p className="max-w-prose whitespace-pre-wrap p-4 text-small text-foreground/80">
+            {requestText}
+          </p>
+        </PickerPreview>
       );
     }
-    return (
-      <p className="m-auto max-w-xs p-4 text-center text-small text-foreground/65">
-        {t("home.pick.hint")}
-      </p>
-    );
+    return <PickerHint>{t("home.pick.hint")}</PickerHint>;
   };
 
-  const previewShell = (name: string, meta: string, body: ReactNode) => (
+  const list = (
     <>
-      <div className="flex flex-col">
-        <p className="text-small font-medium text-foreground">{name}</p>
-        <p className="text-tiny text-foreground/65">{meta}</p>
-      </div>
-      {body}
+      {currentName && (
+        <p className="px-2 pb-1 text-small text-foreground/70">
+          {t("home.pick.current", { name: currentName })}
+        </p>
+      )}
+      {/* A search in progress keeps its field, whatever it finds. */}
+      {canPickView &&
+        showsSearch({ search, total: viewsTotal, min: HOME_SEARCH_MIN }) && (
+          <PickerSearch
+            label={t("home.pick.search", { name: scope.name })}
+            value={query}
+            onValueChange={setQuery}
+          />
+        )}
+      <PickerList label={t("home.pick.list.label")}>
+        {canPickView && (
+          <>
+            {views.isError ? (
+              <div className="flex flex-wrap items-center gap-2 px-2">
+                <p className="text-small text-foreground/70">
+                  {t("home.pick.views.failed")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={() => void views.refetch()}
+                >
+                  {t("home.pick.views.retry")}
+                </Button>
+              </div>
+            ) : !scope.workspaceId ||
+              (!views.isLoading && choices.length === 0) ? (
+              <p className="px-2 text-small text-foreground/70">
+                {search && scope.workspaceId
+                  ? t("home.pick.views.noMatch", { query: search })
+                  : t("home.pick.views.none", { kind: scope.of })}
+              </p>
+            ) : (
+              <>
+                <PickerGroupTitle>
+                  {t("home.pick.group.views", { kind: scope.of })}
+                </PickerGroupTitle>
+                {rows.map((c) =>
+                  row(
+                    viewKey(c.id),
+                    <LayoutGrid className="h-4 w-4" aria-hidden />,
+                    c.name || humanizeToken(c.type),
+                    humanizeToken(c.type),
+                    // The template's declared start page: suggested.
+                    suggested === viewKey(c.id)
+                      ? t("home.pick.suggested")
+                      : undefined
+                  )
+                )}
+                {hidden === 0 && viewsTotal > choices.length && (
+                  <p className="px-2 text-tiny text-foreground/65">
+                    {t("home.pick.views.truncated", {
+                      shown: choices.length,
+                      total: viewsTotal,
+                    })}{" "}
+                    <Link
+                      href="/display/views"
+                      className="text-primary underline-offset-2 hover:underline"
+                    >
+                      {t("home.pick.views.all")}
+                    </Link>
+                  </p>
+                )}
+                {hidden > 0 && (
+                  <PickerShowAll
+                    label={t("home.pick.more", { n: choices.length })}
+                    onPress={() => setExpanded(true)}
+                  />
+                )}
+              </>
+            )}
+          </>
+        )}
+        {pagesEnabled && (pagesFailed || pages.length > 0) && (
+          <>
+            <PickerGroupTitle>
+              {t("home.pick.group.pages", { kind: scope.of })}
+            </PickerGroupTitle>
+            {pagesFailed && (
+              <div className="flex flex-wrap items-center gap-2 px-2">
+                <p className="text-small text-foreground/70">
+                  {t("home.pick.pages.failed")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={() =>
+                    void Promise.all(pageReads.map((r) => r.refetch()))
+                  }
+                >
+                  {t("home.pick.views.retry")}
+                </Button>
+              </div>
+            )}
+            {shownPages.map((p) =>
+              row(
+                pageKey(p.id),
+                <FileText className="h-4 w-4" aria-hidden />,
+                p.title || t("home.untitled"),
+                pageTypeName(p.type)
+              )
+            )}
+            {shownPages.length < pages.length && (
+              <PickerShowAll
+                label={t("home.pick.pages.more", { n: pages.length })}
+                onPress={() => setPagesExpanded(true)}
+              />
+            )}
+          </>
+        )}
+        <PickerGroupTitle>{t("home.pick.group.new")}</PickerGroupTitle>
+        {row(
+          WHITEBOARD_KEY,
+          <Plus className="h-4 w-4" aria-hidden />,
+          t("home.pick.whiteboard.name"),
+          t("home.pick.whiteboard.meta", { name: scope.name }),
+          suggested === WHITEBOARD_KEY ? t("home.pick.suggested") : undefined
+        )}
+        {mapCellKey &&
+          row(
+            MAP_KEY,
+            <Share2 className="h-4 w-4" aria-hidden />,
+            mapName,
+            t("home.pick.map.meta", { kind: scope.of }),
+            suggested === MAP_KEY ? t("home.pick.suggested") : undefined
+          )}
+        {row(
+          AI_KEY,
+          <Sparkles className="h-4 w-4" aria-hidden />,
+          t("home.pick.ai.name"),
+          t("home.pick.ai.meta")
+        )}
+      </PickerList>
     </>
   );
 
   return (
     <>
-      <ModalHeader className="pr-12 text-medium">
-        {t("home.pick.title", { name: scope.name })}
-      </ModalHeader>
-      <ModalBody className="gap-3 pb-4">
+      <PickerHeader>{t("home.pick.title", { name: scope.name })}</PickerHeader>
+      <PickerBody>
         {access === "read-only" ? (
           <p className="max-w-prose text-small text-foreground/70">
             {t("home.readOnly", { kind: scope.of })}
@@ -1010,226 +1099,24 @@ function PickerBody({
                 detail={write.state.detail}
               />
             )}
-            <div className="flex min-h-[320px] flex-1 gap-4 md:h-[60vh]">
-              <div
-                className={`${
-                  phoneStep === "preview" ? "hidden md:flex" : "flex"
-                } w-full shrink-0 flex-col gap-1 overflow-y-auto md:w-72`}
-              >
-                {currentName && (
-                  <p className="px-2 pb-1 text-small text-foreground/70">
-                    {t("home.pick.current", { name: currentName })}
-                  </p>
-                )}
-                {/* A search in progress keeps its field, whatever it finds. */}
-                {canPickView &&
-                  (search !== "" || viewsTotal > HOME_SEARCH_MIN) && (
-                    <Input
-                      size="sm"
-                      radius="md"
-                      variant="bordered"
-                      type="search"
-                      aria-label={t("home.pick.search", { name: scope.name })}
-                      placeholder={t("home.pick.search", {
-                        name: scope.name,
-                      })}
-                      value={query}
-                      onValueChange={setQuery}
-                    />
-                  )}
-                {/* A plain list of buttons (the pressed one is the selection):
-                    group titles are headings, "Show all" a button, no listbox. */}
-                <div
-                  role="group"
-                  aria-label={t("home.pick.list.label")}
-                  className="flex flex-col gap-0.5"
-                >
-                  {canPickView && (
-                    <>
-                      {views.isError ? (
-                        <div className="flex flex-wrap items-center gap-2 px-2">
-                          <p className="text-small text-foreground/70">
-                            {t("home.pick.views.failed")}
-                          </p>
-                          <Button
-                            size="sm"
-                            variant="flat"
-                            onPress={() => void views.refetch()}
-                          >
-                            {t("home.pick.views.retry")}
-                          </Button>
-                        </div>
-                      ) : !scope.workspaceId ||
-                        (!views.isLoading && choices.length === 0) ? (
-                        <p className="px-2 text-small text-foreground/70">
-                          {search && scope.workspaceId
-                            ? t("home.pick.views.noMatch", { query: search })
-                            : t("home.pick.views.none", { kind: scope.of })}
-                        </p>
-                      ) : (
-                        <>
-                          {groupTitle(
-                            t("home.pick.group.views", { kind: scope.of })
-                          )}
-                          {rows.map((c) =>
-                            row(
-                              viewKey(c.id),
-                              <LayoutGrid className="h-4 w-4" aria-hidden />,
-                              c.name || humanizeToken(c.type),
-                              humanizeToken(c.type),
-                              // The template's declared start page: suggested.
-                              suggested === viewKey(c.id)
-                                ? t("home.pick.suggested")
-                                : undefined
-                            )
-                          )}
-                          {hidden === 0 && viewsTotal > choices.length && (
-                            <p className="px-2 text-tiny text-foreground/65">
-                              {t("home.pick.views.truncated", {
-                                shown: choices.length,
-                                total: viewsTotal,
-                              })}{" "}
-                              <Link
-                                href="/display/views"
-                                className="text-primary underline-offset-2 hover:underline"
-                              >
-                                {t("home.pick.views.all")}
-                              </Link>
-                            </p>
-                          )}
-                          {hidden > 0 && (
-                            <Button
-                              size="sm"
-                              variant="light"
-                              className="justify-start"
-                              onPress={() => setExpanded(true)}
-                            >
-                              {t("home.pick.more", { n: choices.length })}
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </>
-                  )}
-                  {pagesEnabled && (pagesFailed || pages.length > 0) && (
-                    <>
-                      {groupTitle(
-                        t("home.pick.group.pages", { kind: scope.of })
-                      )}
-                      {pagesFailed && (
-                        <div className="flex flex-wrap items-center gap-2 px-2">
-                          <p className="text-small text-foreground/70">
-                            {t("home.pick.pages.failed")}
-                          </p>
-                          <Button
-                            size="sm"
-                            variant="flat"
-                            onPress={() =>
-                              void Promise.all(
-                                pageReads.map((r) => r.refetch())
-                              )
-                            }
-                          >
-                            {t("home.pick.views.retry")}
-                          </Button>
-                        </div>
-                      )}
-                      {shownPages.map((p) =>
-                        row(
-                          pageKey(p.id),
-                          <FileText className="h-4 w-4" aria-hidden />,
-                          p.title || t("home.untitled"),
-                          pageTypeName(p.type)
-                        )
-                      )}
-                      {shownPages.length < pages.length && (
-                        <Button
-                          size="sm"
-                          variant="light"
-                          className="justify-start"
-                          onPress={() => setPagesExpanded(true)}
-                        >
-                          {t("home.pick.pages.more", { n: pages.length })}
-                        </Button>
-                      )}
-                    </>
-                  )}
-                  {groupTitle(t("home.pick.group.new"))}
-                  {row(
-                    WHITEBOARD_KEY,
-                    <Plus className="h-4 w-4" aria-hidden />,
-                    t("home.pick.whiteboard.name"),
-                    t("home.pick.whiteboard.meta", { name: scope.name }),
-                    suggested === WHITEBOARD_KEY
-                      ? t("home.pick.suggested")
-                      : undefined
-                  )}
-                  {mapCellKey &&
-                    row(
-                      MAP_KEY,
-                      <Share2 className="h-4 w-4" aria-hidden />,
-                      mapName,
-                      t("home.pick.map.meta", { kind: scope.of }),
-                      suggested === MAP_KEY
-                        ? t("home.pick.suggested")
-                        : undefined
-                    )}
-                  {row(
-                    AI_KEY,
-                    <Sparkles className="h-4 w-4" aria-hidden />,
-                    t("home.pick.ai.name"),
-                    t("home.pick.ai.meta")
-                  )}
-                </div>
-              </div>
-              <div
-                className={`${
-                  phoneStep === "list" ? "hidden md:flex" : "flex"
-                } min-w-0 flex-1 flex-col gap-2`}
-              >
-                {selected && (
-                  <Button
-                    size="sm"
-                    variant="light"
-                    ref={backRef}
-                    className="self-start md:hidden"
-                    onPress={() => setStep("list")}
-                  >
-                    {t("home.pick.back")}
-                  </Button>
-                )}
-                {preview()}
-              </div>
-            </div>
+            <PickerPanes
+              steps={steps}
+              list={list}
+              preview={preview()}
+              backLabel={t("home.pick.back")}
+            />
           </>
         )}
-      </ModalBody>
+      </PickerBody>
       {access !== "read-only" && (
-        <ModalFooter
-          className={`${
-            phoneStep === "list" && act ? "hidden md:flex" : "flex"
-          } items-center gap-2`}
-        >
-          {why && (
-            <span className="mr-auto hidden text-tiny text-foreground/65 sm:inline">
-              {why}
-            </span>
-          )}
-          <Button variant="light" onPress={control.close}>
-            {t("home.pick.cancel")}
-          </Button>
-          {act}
-        </ModalFooter>
+        <PickerFooter
+          steps={steps}
+          why={why}
+          cancelLabel={t("home.pick.cancel")}
+          onCancel={control.close}
+          act={act}
+        />
       )}
     </>
-  );
-}
-
-/** The live preview's canvas: a bounded box the real renderer fills. */
-function PreviewFrame({ children }: { children: ReactNode }) {
-  return (
-    <div className="relative min-h-[240px] flex-1 overflow-hidden rounded-lg border border-foreground/10">
-      {children}
-    </div>
   );
 }
