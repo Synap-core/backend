@@ -29,7 +29,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
     getEntityScope = async () => "workspace";
   },
 }));
-vi.mock("@synap/database/schema", () => ({ channelContextItems: {} }));
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
+  channelContextItems: {},
+}));
 vi.mock("../file-upload.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../file-upload.js")>()),
   storeDocumentFromBuffer: h.store,
