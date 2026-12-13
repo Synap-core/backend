@@ -109,13 +109,14 @@ import type { ExpectedOutput } from "@synap/playbooks";
 import {
   WAITS_QUEUE,
   WAITS_SWEEP_MINUTE,
+  evaluateWait,
   handleWaits,
   registerAskCloser,
   waitsReactor,
   type WaitsJobData,
 } from "@synap/jobs/workers/waits.js";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
-import { closeAskOnWait } from "../close-ask.js";
+import { closeAskOnWait, questionWords } from "../close-ask.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0499 = readFileSync(
@@ -363,9 +364,12 @@ describe("a question with resolvesWhen writes its Wait (the slot door)", () => {
       origin: "ask",
     });
     expect(new Date(waits[0]!.since).toISOString()).toBe(owedSince);
-    expect(new Date(waits[0]!.lapses_at!).getTime()).toBe(
+    // ASK_LAPSE_DAYS from the later of owedSince and the Wait's birth.
+    const lapse = new Date(waits[0]!.lapses_at!).getTime();
+    expect(lapse).toBeGreaterThanOrEqual(
       Date.parse(owedSince) + ASK_LAPSE_DAYS * DAY
     );
+    expect(lapse).toBeLessThanOrEqual(Date.now() + ASK_LAPSE_DAYS * DAY);
     expect(await waitEvents(waits[0]!.id)).toEqual(["wait.created"]);
 
     // Writing the same question again makes no second Wait.
@@ -631,11 +635,11 @@ describe("the lapse (plan W4: back to the agent)", () => {
   it("nobody answered by its lapse: retired 'lapsed', unanswered, one room line", async () => {
     const s = await session();
     const p = await proposal(s);
-    const owedSince = new Date(Date.now() - (ASK_LAPSE_DAYS + 1) * DAY);
-    await ask(s, { moves: `proposal:${p}` }, owedSince.toISOString());
-    const tick = offSweep(new Date());
+    await ask(s, { moves: `proposal:${p}` });
+    // ASK_LAPSE_DAYS + 1 later.
+    const tick = offSweep(new Date(Date.now() + (ASK_LAPSE_DAYS + 1) * DAY));
     await handleWaits({}, tick);
-    expect(await drain(tick)).toEqual(["lapsed"]);
+    expect(await drain(tick)).toContain("lapsed");
     expect((await askWaitsOf(s))[0]).toMatchObject({
       state: "lapsed",
       outcome_code: "lapsed",
@@ -644,7 +648,9 @@ describe("the lapse (plan W4: back to the agent)", () => {
     expect(slot).toMatchObject({ retiredReason: "lapsed" });
     expect(slot.answer).toBeUndefined();
     expect(slot.resolvedBy).toBeUndefined();
-    expect(h.lines.map((l) => l.content)).toEqual([
+    expect(
+      h.lines.filter((l) => l.sessionId === s).map((l) => l.content)
+    ).toEqual([
       `“${QUESTION}” went back to the agent: nobody answered it in ${ASK_LAPSE_DAYS + 1} days.`,
     ]);
   });
@@ -657,6 +663,169 @@ describe("the lapse (plan W4: back to the agent)", () => {
     await handleWaits({}, tick);
     await drain(tick);
     expect((await askWaitsOf(s))[0]).toMatchObject({ state: "waiting" });
+  });
+});
+
+/** A proposal's decision AS ITS DOOR RECORDS IT (on the transition log), not delivered. */
+async function recordDecision(
+  proposalId: string,
+  to: "approved" | "rejected",
+  at: Date
+): Promise<string> {
+  const transitionId = randomUUID();
+  await q(`update proposals set status = $2 where id = $1`, [proposalId, to]);
+  await q(
+    `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+    [
+      transitionId,
+      JSON.stringify({
+        transitionId,
+        subjectType: "proposal",
+        subjectId: proposalId,
+        from: "pending",
+        to,
+        category: to === "approved" ? "done" : "lost",
+        recordedAt: at.toISOString(),
+      }),
+      at.toISOString(),
+    ]
+  );
+  return transitionId;
+}
+
+describe("the receipt names the fact, never the question (review of #1885)", () => {
+  it("the line says when the request was DECIDED, not when the close ran (safety net, days later)", async () => {
+    // Decided on Monday 09:15 UTC (10:15 in Paris), the question filed today.
+    const monday = new Date(Date.now() - 2 * DAY);
+    monday.setUTCHours(9, 15, 0, 0);
+    const s = await session();
+    const p = await proposal(s);
+    const decision = await recordDecision(p, "approved", monday);
+    await ask(s, { moves: `proposal:${p}` });
+    // No fan-out reached it: the minute tick's safety net closes it.
+    const sweep = new Date();
+    sweep.setUTCMinutes(WAITS_SWEEP_MINUTE);
+    await handleWaits({}, sweep);
+    expect(await drain(sweep)).toContain("fired");
+    const slot = await slotOf(s);
+    expect(slot.resolvedBy).toMatchObject({
+      ref: `proposal:${p}`,
+      eventId: decision,
+      at: monday.toISOString(),
+      to: "approved",
+    });
+    // When it closed is the slot's own receipt, not the line's time.
+    expect(slot.retiredAt).not.toBe(monday.toISOString());
+    const line = h.lines.find((l) => l.sessionId === s)!.content;
+    expect(line).toContain("was approved");
+    expect(line).toContain("10:15");
+  });
+
+  it("birth: the receipt and the cause name the decision, never the question's own move into 'owed'", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    const decision = await recordDecision(
+      p,
+      "approved",
+      new Date(Date.now() - DAY)
+    );
+    await ask(s, { moves: `proposal:${p}` });
+    const birth = (await lastSlotMove(s))!;
+    await deliver(birth);
+    expect(await drain()).toEqual(["fired"]);
+    const slot = await slotOf(s);
+    expect(slot.resolvedBy!.eventId).toBe(decision);
+    expect(slot.resolvedBy!.eventId).not.toBe(birth.transitionId);
+    const move = await lastSlotMove(s);
+    expect(move).toMatchObject({ from: "owed", to: "retired" });
+    expect(move!.cause).toMatchObject({ by: "wait", transitionId: decision });
+  });
+
+  it("birth with no recorded decision: eventId stays null (never the question's birth), ref and to kept", async () => {
+    const s = await session();
+    const p = await proposal(s, "approved");
+    await ask(s, { moves: `proposal:${p}` });
+    const birth = (await lastSlotMove(s))!;
+    await deliver(birth);
+    expect(await drain()).toEqual(["fired"]);
+    const slot = await slotOf(s);
+    expect(slot.resolvedBy).toMatchObject({
+      ref: `proposal:${p}`,
+      eventId: null,
+      to: "approved",
+    });
+    const move = await lastSlotMove(s);
+    expect(move!.cause!.transitionId).not.toBe(birth.transitionId);
+  });
+
+  it("race: the person answers between the unlocked read and the locked fire — exactly one outcome, the answer", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    await ask(s, { moves: `proposal:${p}` });
+    await q(`update proposals set status = 'approved' where id = $1`, [p]);
+    const [wait] = await askWaitsOf(s);
+    const outcome = await evaluateWait(
+      { waitId: wait!.id, eventId: null, why: "sweep" },
+      new Date(),
+      {
+        // The answer lands in between, by a write that does not pass the slot
+        // door (the evaluator's locked re-read is then the only guard).
+        beforeFire: async () => {
+          const slots = (
+            await q<{ expected_outputs: ExpectedOutput[] }>(
+              `select expected_outputs from focus_sessions where id = $1`,
+              [s]
+            )
+          ).rows[0]!.expected_outputs.map((o) => {
+            if (o.key !== KEY) return o;
+            const { owner: _o, ...rest } = o;
+            return {
+              ...rest,
+              answer: {
+                text: "Yes",
+                answeredBy: USER,
+                answeredAt: new Date().toISOString(),
+              },
+            };
+          });
+          await q(
+            `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+            [s, JSON.stringify(slots)]
+          );
+        },
+      }
+    );
+    expect(outcome).toBe("superseded");
+    expect((await askWaitsOf(s))[0]).toMatchObject({
+      state: "superseded",
+      outcome_code: "answered_first",
+    });
+    const slot = await slotOf(s);
+    expect(slot.retiredReason).toBeUndefined();
+    expect(slot.resolvedBy).toBeUndefined();
+    expect(slot.answer).toMatchObject({ text: "Yes" });
+    expect(h.lines).toEqual([]);
+  });
+});
+
+describe("the line names the question (questionWords)", () => {
+  it("its label, else its ask's prompt shortened, never empty quotes", () => {
+    expect(questionWords({ label: " Ship it? " } as ExpectedOutput)).toBe(
+      "Ship it?"
+    );
+    expect(
+      questionWords({
+        label: "",
+        ask: { mode: "confirm", prompt: "Publish the post today?" },
+      } as ExpectedOutput)
+    ).toBe("Publish the post today?");
+    const long = questionWords({
+      label: "",
+      ask: { mode: "confirm", prompt: "x".repeat(200) },
+    } as ExpectedOutput);
+    expect(long.length).toBeLessThanOrEqual(80);
+    expect(long.endsWith("…")).toBe(true);
+    expect(questionWords({ label: "" } as ExpectedOutput)).not.toBe("");
   });
 });
 
@@ -695,9 +864,12 @@ describe("every question lapses through a Wait (plan A6)", () => {
       state: "waiting",
       origin: "ask",
     });
-    expect(new Date(waits[0]!.lapses_at!).getTime()).toBe(
+    // ASK_LAPSE_DAYS from the later of owedSince and the Wait's birth.
+    const lapse = new Date(waits[0]!.lapses_at!).getTime();
+    expect(lapse).toBeGreaterThanOrEqual(
       Date.parse(owedSince) + ASK_LAPSE_DAYS * DAY
     );
+    expect(lapse).toBeLessThanOrEqual(Date.now() + ASK_LAPSE_DAYS * DAY);
     // Its birth check finds nothing to do: it waits.
     await deliver((await lastSlotMove(s))!);
     expect(await drain()).toEqual(["waiting"]);
@@ -733,9 +905,9 @@ describe("every question lapses through a Wait (plan A6)", () => {
 
   it("nobody answered it in ASK_LAPSE_DAYS: back to the agent, retired 'lapsed', one room line", async () => {
     const s = await session();
-    const owedSince = new Date(Date.now() - (ASK_LAPSE_DAYS + 2) * DAY);
-    await askPlain(s, owedSince.toISOString());
-    const tick = offSweep(new Date());
+    await askPlain(s, new Date().toISOString());
+    // ASK_LAPSE_DAYS + 2 later.
+    const tick = offSweep(new Date(Date.now() + (ASK_LAPSE_DAYS + 2) * DAY));
     await handleWaits({}, tick);
     expect(await drain(tick)).toContain("lapsed");
     const [wait] = await askWaitsOf(s);
@@ -747,6 +919,30 @@ describe("every question lapses through a Wait (plan A6)", () => {
     expect(h.lines.map((l) => l.content)).toContain(
       `“${QUESTION}” went back to the agent: nobody answered it in ${ASK_LAPSE_DAYS + 2} days.`
     );
+  });
+
+  it("a question owed 30 days, given its Wait today, does not lapse before today + ASK_LAPSE_DAYS", async () => {
+    const s = await session();
+    await askPlain(s, new Date(Date.now() - 30 * DAY).toISOString());
+    const [wait] = await askWaitsOf(s);
+    expect(new Date(wait!.lapses_at!).getTime()).toBeGreaterThanOrEqual(
+      Date.now() - 60_000 + ASK_LAPSE_DAYS * DAY
+    );
+    // The tick right after deploy, and one day short of the lapse: it stays.
+    for (const ahead of [0, ASK_LAPSE_DAYS - 1]) {
+      const tick = offSweep(new Date(Date.now() + ahead * DAY));
+      await handleWaits({}, tick);
+      await drain(tick);
+      expect((await askWaitsOf(s))[0]).toMatchObject({ state: "waiting" });
+      expect((await slotOf(s)).retiredReason).toBeUndefined();
+    }
+    // Past it, it goes back to the agent, unanswered (never an answer taken).
+    const late = offSweep(new Date(Date.now() + (ASK_LAPSE_DAYS + 1) * DAY));
+    await handleWaits({}, late);
+    await drain(late);
+    const slot = await slotOf(s);
+    expect(slot.retiredReason).toBe("lapsed");
+    expect(slot.answer).toBeUndefined();
   });
 
   it("its session ends with the question kept owed: nothing 'resolves' it, only the lapse can end it", async () => {

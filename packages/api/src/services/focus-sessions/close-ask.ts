@@ -189,6 +189,26 @@ async function nameOfAwaited(
   return null;
 }
 
+/** Longest question the line quotes, in characters (then cut with "…"). */
+const LINE_QUESTION_MAX = 80;
+
+/**
+ * How the line names the question: its label, else its ask's prompt (a slot
+ * filed with no label), cut to {@link LINE_QUESTION_MAX}; never “”.
+ */
+export function questionWords(
+  question: Pick<ExpectedOutput, "label" | "ask">
+): string {
+  const ask = question.ask as { prompt?: unknown } | null | undefined;
+  const text =
+    question.label?.trim() ||
+    (typeof ask?.prompt === "string" ? ask.prompt.trim() : "") ||
+    "the question";
+  return text.length > LINE_QUESTION_MAX
+    ? `${text.slice(0, LINE_QUESTION_MAX - 1).trimEnd()}…`
+    : text;
+}
+
 /** One room line per close (see the header). Best-effort: never throws. */
 async function tellRoomOfClose(
   input: AskCloseInput,
@@ -206,7 +226,7 @@ async function tellRoomOfClose(
       .limit(1);
     if (!session?.channelId) return;
     const words = await ownerWords(session.userId);
-    const label = question.label?.trim() || "";
+    const label = questionWords(question);
     let line: string | null;
     if (input.close.reason === "resolved") {
       const name = await nameOfAwaited(

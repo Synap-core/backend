@@ -14,7 +14,7 @@
  *   then      `close_ask`: the question is retired `resolved`, with its
  *             receipt (`resolvedBy`), never an answer written;
  *   lapse     the slot's `lapsesAt`, else {@link ASK_LAPSE_DAYS} days after
- *             it became the person's (`owedSince`), `onLapse` = `close_ask`
+ *             the later of `owedSince` and the Wait's birth, `onLapse` = `close_ask`
  *             `lapsed`: it goes back to the agent, unanswered (plan W4);
  *   since     when it became the person's (the look-back reads facts against
  *             it);
@@ -195,9 +195,14 @@ export function askWaitInput(
   if (!subjectId) return null;
   if (!waitUntilOf(until)) return null;
   const since = validDate(slot.owedSince) ?? opts.now;
+  // The lapse counts from when the question first gets its Wait, never
+  // earlier: a question owed for 30 days before its Wait existed (bound on
+  // deploy, or on its session's next slot write) still gets the full
+  // ASK_LAPSE_DAYS, so no card leaves the person's queue on the first tick
+  // (founder's live cards, lead decision 13 Dec 2026).
+  const anchor = Math.max(since.getTime(), opts.now.getTime());
   const lapsesAt =
-    validDate(slot.lapsesAt) ??
-    new Date(since.getTime() + ASK_LAPSE_DAYS * DAY_MS);
+    validDate(slot.lapsesAt) ?? new Date(anchor + ASK_LAPSE_DAYS * DAY_MS);
   return {
     userId: session.userId,
     workspaceId: session.workspaceId,
