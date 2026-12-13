@@ -13,14 +13,20 @@
  * `name` comes first in both predicates: `pgboss.job` is partitioned by it.
  */
 
-import { db, drizzleSql } from "@synap/database";
+import { db, drizzleSql, focusSessions, and, eq } from "@synap/database";
 import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
 import { rowsOf } from "../../utils/execute-rows.js";
+import {
+  readSessionRunManifest,
+  type RunProgress,
+} from "../intake/record-session-run-manifest.js";
 
 export interface CorpusJobRow {
   state: string;
   /** The submitter (`data.userId`), for the ownership floor. */
   userId: string | null;
+  /** The run session the job was queued for (`data.sessionId`), if any. */
+  sessionId: string | null;
   output: unknown;
   createdOn: Date | string | null;
   startedOn: Date | string | null;
@@ -30,6 +36,7 @@ export interface CorpusJobRow {
 interface RawRow {
   state: string;
   user_id: string | null;
+  session_id: string | null;
   output: unknown;
   created_on: Date | string | null;
   started_on: Date | string | null;
@@ -46,6 +53,7 @@ export async function readCorpusJob(
       await database.execute(drizzleSql`
         SELECT state::text AS state,
                data->>'userId' AS user_id,
+               data->>'sessionId' AS session_id,
                output,
                created_on,
                started_on,
@@ -61,6 +69,7 @@ export async function readCorpusJob(
       return {
         state: row.state,
         userId: row.user_id,
+        sessionId: row.session_id ?? null,
         output: row.output,
         createdOn: row.created_on,
         startedOn: row.started_on,
@@ -69,4 +78,26 @@ export async function readCorpusJob(
     }
   }
   return null;
+}
+
+/**
+ * The run's progress as its session records it (`metadata.run.progress`,
+ * written by the corpus job), owner-floored: `null` when the session is not
+ * the caller's or holds no progress (a job queued before the field existed).
+ * A failed read throws: the caller reports it, never as "no progress".
+ */
+export async function readCorpusRunProgress(
+  sessionId: string,
+  userId: string,
+  database: typeof db = db
+): Promise<RunProgress | null> {
+  const [row] = await database
+    .select({ metadata: focusSessions.metadata })
+    .from(focusSessions)
+    .where(
+      and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+    )
+    .limit(1);
+  if (!row) return null;
+  return readSessionRunManifest(row.metadata)?.progress ?? null;
 }

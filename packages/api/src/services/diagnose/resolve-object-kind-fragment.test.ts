@@ -9,30 +9,35 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * 2026-09-14). The mock db here BEHAVES like Postgres on that point: a
  * non-UUID in any query throws, so a missing guard fails as it did live.
  *
- * What it cannot see: a fragment passed through a probe that does not use
- * `db.select` (none today).
+ * What it cannot see: a fragment passed through a read that uses neither
+ * `db.select` nor `db.execute` (none today; `db.execute` is the candidate
+ * check that names the kinds holding the id).
  */
 
 const { mockDb, queried } = vi.hoisted(() => {
   const queried: unknown[] = [];
+  const invalidUuid = () =>
+    Promise.reject(
+      Object.assign(new Error("invalid input syntax for type uuid"), {
+        code: "22P02",
+      })
+    );
   const select = vi.fn(() => ({
     from: vi.fn(() => {
       queried.push(true);
       const chain = {
         where: vi.fn(() => chain),
         orderBy: vi.fn(() => chain),
-        limit: vi.fn(() =>
-          Promise.reject(
-            Object.assign(new Error("invalid input syntax for type uuid"), {
-              code: "22P02",
-            })
-          )
-        ),
+        limit: vi.fn(invalidUuid),
       };
       return chain;
     }),
   }));
-  return { mockDb: { select }, queried };
+  const execute = vi.fn(() => {
+    queried.push(true);
+    return invalidUuid();
+  });
+  return { mockDb: { select, execute }, queried };
 });
 
 vi.mock("@synap/database", async (importOriginal) => {

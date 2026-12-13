@@ -304,6 +304,75 @@ describe("renderersCardView: the states", () => {
   });
 });
 
+describe("renderersCardView: What's new (release notes)", () => {
+  const OLD = {
+    date: "2026-11-20",
+    summary: "Boards drag cards between columns.",
+  };
+  const NEW = { date: "2026-12-08", summary: "Tables are rebuilt." };
+
+  // Catches: the wire's notes never reaching the card (the seam is the reader).
+  it("an available update shows what it brings: the newest notes the installed version lacks", () => {
+    expect(
+      view({
+        status: ours(V1),
+        updates: updates({
+          waitReason: "soak",
+          applyAfter: "2026-11-24T10:00:00.000Z",
+          installedChanges: [OLD],
+          latestChanges: [NEW, OLD],
+        }),
+      }).whatsNew
+    ).toEqual({
+      title: { key: "renderers.whatsNew.available", params: { version: V2 } },
+      changes: [NEW],
+    });
+  });
+
+  it("current: the installed version's own notes", () => {
+    expect(
+      view({
+        status: ours(V2),
+        updates: updates({
+          installedChanges: [NEW, OLD],
+          latestChanges: [NEW, OLD],
+        }),
+      }).whatsNew
+    ).toEqual({
+      title: { key: "renderers.whatsNew.installed" },
+      changes: [NEW, OLD],
+    });
+  });
+
+  it("nothing to say: no disclosure (no notes sent, an update with nothing new, no bundle)", () => {
+    // A control plane that sends no notes: nothing guessed for the update.
+    expect(
+      view({
+        status: ours(V1),
+        updates: updates({ installedChanges: [OLD], latestChanges: null }),
+      }).whatsNew
+    ).toBeNull();
+    expect(
+      view({
+        status: ours(V1),
+        updates: updates({ installedChanges: [OLD], latestChanges: [OLD] }),
+      }).whatsNew
+    ).toBeNull();
+    expect(view({ status: ours(V2), updates: updates() }).whatsNew).toBeNull();
+    expect(view({}).whatsNew).toBeNull();
+  });
+
+  it("a malformed note is dropped by the one reader, never drawn", () => {
+    const state = readRenderersUpdates({
+      slug: SYNAP_RENDERERS_SLUG,
+      installedChanges: [OLD, { date: "today", summary: "x" }, "y"],
+      latestChanges: "not a list",
+    });
+    expect(state?.installedChanges).toEqual([OLD]);
+    expect(state?.latestChanges).toBeNull();
+  });
+});
+
 describe("renderersCardView: refusals, whoever met them", () => {
   it("a refusal the pod's own pass recorded: worded by the install's map, with when", () => {
     const v = view({

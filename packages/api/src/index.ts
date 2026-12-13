@@ -438,6 +438,9 @@ export {
   notifyIntelligenceServiceUnhealthy,
   type NotifyIntelligenceServiceUnhealthyInput,
 } from "./services/connection-health/notify-service-unhealthy.js";
+// Exported for @synap/jobs' `registerParkedEventsSignal` IoC slot (the
+// event outbox sweeper's parked types → one bell card per type per day).
+export { raiseParkedEventSignals } from "./services/event-outbox/parked-events-signal.js";
 export {
   runCalBackfill,
   type RunCalBackfillResult,
@@ -751,6 +754,7 @@ export {
 } from "./services/reconcile-installed-packs.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,

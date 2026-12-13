@@ -286,6 +286,66 @@ export interface RendererBundleRequires {
   bridgeOps?: string[];
 }
 
+/**
+ * One release note of a bundle: what changed for a person, in one or two
+ * plain sentences, on the day it was written (`YYYY-MM-DD`). The author
+ * writes them in the manifest (app-bases
+ * `renderer-bundles/<slug>.yaml` `spec.changes`, newest first); the build
+ * carries the newest `RENDERER_BUNDLE_MAX_CHANGES` into the definition.
+ */
+export interface RendererBundleChange {
+  date: string;
+  summary: string;
+}
+
+/** How many notes a definition carries (the newest first). */
+export const RENDERER_BUNDLE_MAX_CHANGES = 10;
+
+/** The longest note a definition carries, in characters. */
+export const RENDERER_BUNDLE_CHANGE_SUMMARY_MAX = 300;
+
+const CHANGE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The well-formed notes of `value` (a definition's `changes`, or the control
+ * plane's copy of them), in the order given, at most
+ * `RENDERER_BUNDLE_MAX_CHANGES`; a malformed entry is dropped, anything that
+ * is not a list is none. Tolerant on purpose: a note never stops a bundle's
+ * code from installing (`validateRendererBundleDefinition` does not read
+ * them); the catalog's manifest schema is where an author's mistake is
+ * refused.
+ */
+export function readRendererBundleChanges(
+  value: unknown
+): RendererBundleChange[] {
+  if (!Array.isArray(value)) return [];
+  const out: RendererBundleChange[] = [];
+  for (const entry of value) {
+    if (out.length >= RENDERER_BUNDLE_MAX_CHANGES) break;
+    if (!isRecord(entry)) continue;
+    const { date, summary } = entry;
+    if (typeof date !== "string" || !CHANGE_DATE.test(date)) continue;
+    if (typeof summary !== "string") continue;
+    const text = summary.trim();
+    if (text.length === 0 || text.length > RENDERER_BUNDLE_CHANGE_SUMMARY_MAX)
+      continue;
+    out.push({ date, summary: text });
+  }
+  return out;
+}
+
+/**
+ * The notes of `latest` that `installed` does not carry (same date and
+ * words), in `latest`'s order: what an update to `latest` brings.
+ */
+export function rendererBundleChangesSince(
+  latest: readonly RendererBundleChange[],
+  installed: readonly RendererBundleChange[]
+): RendererBundleChange[] {
+  const known = new Set(installed.map((c) => `${c.date}\n${c.summary}`));
+  return latest.filter((c) => !known.has(`${c.date}\n${c.summary}`));
+}
+
 /** The published definition of a renderer bundle. */
 export interface RendererBundleDefinition {
   _meta: { slug: string; version: string; kind: typeof RENDERER_BUNDLE_KIND };
@@ -303,6 +363,11 @@ export interface RendererBundleDefinition {
   defaults: RendererBundleDefaults;
   /** What it needs from the pod; absent = nothing beyond `bundleApi`. */
   requires?: RendererBundleRequires;
+  /**
+   * Its release notes, newest first (`readRendererBundleChanges` reads them).
+   * Absent = none; an older pod ignores the key.
+   */
+  changes?: RendererBundleChange[];
 }
 
 /**

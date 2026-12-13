@@ -49,6 +49,7 @@ import {
   type PackageUpdateSummary,
 } from "../_lib/contract";
 import { en, fr } from "../_lib/copy";
+import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
 import { UpdateMark } from "../_lib/update-mark";
@@ -367,6 +368,8 @@ function ReviewUpdate({
             </span>
           )}
         </section>
+        {/* The catalog's own notes on what this version brings. */}
+        <UpdateNotes notes={plan.notes} />
         {sameRest > 0 && (
           <p className="text-[12.5px] text-foreground/65">
             {t("review.sameRest", { n: sameRest })}

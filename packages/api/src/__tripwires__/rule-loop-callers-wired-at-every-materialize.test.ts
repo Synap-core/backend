@@ -30,8 +30,9 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * ── WHAT THIS SCAN HARDENED AGAINST (three measured escapes) ───────────────
  *  1. FILE-LEVEL PRESENCE. The check was `!src.includes("buildRuleLoopCallers")`
  *     — one import line, one comment, or one wired call site satisfied a WHOLE
- *     FILE. `services/import-orchestrator.ts` has TWO call sites (`apply` and
- *     `applyLarge`): wiring one and leaving the other bare stayed GREEN. The
+ *     FILE. `services/import-orchestrator.ts` had TWO call sites (`apply` and
+ *     `applyLarge`, removed with its dead tRPC door in intake waves 3+6):
+ *     wiring one and leaving the other bare stayed GREEN. The
  *     scan now slices PER CALL SITE (balanced parens) and requires the factory
  *     to be SPREAD into that call's own argument list.
  *  2. COMMENT-SATISFIABLE RUNTIME CHECK. `toContain("wired no matching caller")`
@@ -134,7 +135,7 @@ describe("TRIPWIRE: Rule Loop callers wired at every materialize call site", () 
   const stripped = new Map(
     files.map((f) => [f, stripComments(readFileSync(f, "utf8"), "ts")])
   );
-  // PER CALL SITE, not per file: import-orchestrator.ts alone holds two.
+  // PER CALL SITE, not per file: one file may hold several.
   const sites = files.flatMap((f) =>
     callSites(stripped.get(f)!, MATERIALIZE).map(
       ([, text]) => [f.slice(API_SRC.length + 1), text] as const
@@ -143,11 +144,11 @@ describe("TRIPWIRE: Rule Loop callers wired at every materialize call site", () 
 
   it("finds the call sites it is supposed to police", () => {
     const callerFiles = new Set(sites.map(([rel]) => rel));
-    // Four production FILES / five CALL SITES at the time of writing
-    // (import-orchestrator.ts contributes two). A scan that matches nothing
-    // proves nothing.
+    // Four production FILES / four CALL SITES since `applyLarge` was removed
+    // (intake waves 3+6; it was import-orchestrator.ts's second). A scan that
+    // matches nothing proves nothing.
     expect(callerFiles.size).toBeGreaterThanOrEqual(4);
-    expect(sites.length).toBeGreaterThanOrEqual(5);
+    expect(sites.length).toBeGreaterThanOrEqual(4);
   });
 
   it("every call site wires the callers through the ONE factory", () => {
@@ -161,7 +162,7 @@ describe("TRIPWIRE: Rule Loop callers wired at every materialize call site", () 
         "own options argument. An unwired call site drops create_skill / " +
         "create_automation / create_rule ops, which is how materialization forks " +
         "on governance state. (A sibling call site in the same file wiring it is " +
-        "NOT coverage: import-orchestrator.ts has two.)"
+        "NOT coverage.)"
     ).toEqual([]);
   });
 
