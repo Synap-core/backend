@@ -783,8 +783,42 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
     expect((await looksOf(ALICE, DOC))?.["entity-detail"]).toBeNull();
   });
 
-  it("a document the reader cannot see carries no look they may read", async () => {
+  it("a document the reader cannot see carries no look they may read, and the find door refuses it", async () => {
     const outsider = randomUUID();
     expect(await looksOf(outsider, DOC)).toBeNull();
+    await expect(
+      caller(outsider).forObject({ kind: "document", id: DOC })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("a document's look is a cell: another body in its detail slot is refused before governance", async () => {
+    await expect(
+      caller(ALICE).create({
+        anchor,
+        body: "view",
+        title: "Board",
+        spec: { viewType: "table" },
+        slot: "detail",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.permCalls).toHaveLength(0);
+  });
+
+  it("a document in the trash carries no look and takes none", async () => {
+    await q(`update documents set deleted_at = now() where id = $1`, [PLAIN]);
+    expect(await looksOf(ALICE, PLAIN)).toBeNull();
+    await expect(
+      caller(ALICE).create({
+        anchor: { kind: "document", id: PLAIN },
+        body: "cell",
+        title: "Report",
+        spec: { cellKey: "entity-header" },
+        slot: "detail",
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      caller(ALICE).forObject({ kind: "document", id: PLAIN })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(h.permCalls).toHaveLength(0);
   });
 });

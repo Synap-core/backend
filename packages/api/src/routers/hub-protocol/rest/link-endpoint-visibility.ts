@@ -208,6 +208,9 @@ async function endpointVisible(
         documents,
         documents.id,
         id,
+        // A document in the trash is no endpoint: nothing new hangs on it,
+        // and an anchor in the trash carries no look (Look picker slice 3).
+        isNull(documents.deletedAt),
         ownerPrivateVisibleWhere(
           documents.workspaceId,
           documents.userId,

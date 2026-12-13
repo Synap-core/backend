@@ -30,7 +30,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { db, and, eq, inArray, uuidFromTextSql } from "@synap/database";
+import { db, and, eq, inArray, isNull, uuidFromTextSql } from "@synap/database";
 import {
   cellInstances,
   documents,
@@ -192,6 +192,27 @@ export function attachmentMetaProblem(input: {
   return null;
 }
 
+/**
+ * What a slot may hold, by anchor: a DOCUMENT's `detail` slot is its look,
+ * which is a cell (Look picker slice 3; the one resolution draws nothing
+ * else there). A view or a document attached to a document goes without a
+ * slot. Returns the sentence that names what is wrong, or null.
+ */
+export function slotBodyProblem(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined,
+  surfaceType: SurfaceRef["type"] | undefined
+): string | null {
+  if (
+    anchor?.kind === "document" &&
+    slot === "detail" &&
+    surfaceType !== "cell_instance"
+  ) {
+    return "A document's detail slot holds its look, which is a cell (surface type cell_instance, body 'cell'). Attach a view or a document to it without a slot.";
+  }
+  return null;
+}
+
 // ── The anchor's space ─────────────────────────────────────────────────────
 
 /**
@@ -263,7 +284,7 @@ export async function anchorWorkspaceId(
         db
           .select({ ws: documents.workspaceId })
           .from(documents)
-          .where(eq(documents.id, anchor.id))
+          .where(and(eq(documents.id, anchor.id), isNull(documents.deletedAt)))
           .limit(1)
       );
   }
@@ -626,7 +647,9 @@ export async function attachSurface(
     position?: number;
   }
 ): Promise<AttachOutcome> {
-  const metaProblem = attachmentMetaProblem(input);
+  const metaProblem =
+    attachmentMetaProblem(input) ??
+    slotBodyProblem(input.anchor, input.slot, input.surface?.type);
   if (metaProblem) return refuse(400, metaProblem);
   const valid = await validateSurfaceLink(
     input.anchor,
@@ -779,7 +802,9 @@ export async function applyApprovedSurfaceLink(input: {
     position:
       typeof input.data.position === "number" ? input.data.position : undefined,
   };
-  const problem = attachmentMetaProblem(meta);
+  const problem =
+    attachmentMetaProblem(meta) ??
+    slotBodyProblem(anchor, meta.slot, surface.type);
   if (problem) return { ok: false, why: problem };
   if (isOneLookSlot(anchor, meta.slot)) {
     await replaceSlot({

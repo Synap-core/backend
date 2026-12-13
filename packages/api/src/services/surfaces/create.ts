@@ -48,6 +48,7 @@ import {
   insertAttachment,
   replaceSlot,
   isOneLookSlot,
+  slotBodyProblem,
   surfaceShapeProblem,
   type SurfaceActor,
   type SurfaceDenied,
@@ -184,7 +185,9 @@ export async function createSurface(
       ? unfiledAskDefinitionRefusal([spec.content], actor.agentUserId)
       : null;
   if (unfiled) return refuse(400, unfiled);
-  const metaProblem = attachmentMetaProblem(input);
+  const metaProblem =
+    attachmentMetaProblem(input) ??
+    slotBodyProblem(input.anchor, input.slot, surfaceTypeOf(input.body));
   if (metaProblem) return refuse(400, metaProblem);
   const pageWarnings = htmlPageWarnings(input.body, spec);
 

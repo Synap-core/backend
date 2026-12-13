@@ -27,7 +27,7 @@
  * fails fails the whole page (a failed read is never an empty list).
  */
 
-import { db, and, eq, inArray, desc } from "@synap/database";
+import { db, and, eq, inArray, isNull, desc } from "@synap/database";
 import {
   cellInstances,
   documents,
@@ -274,7 +274,7 @@ export async function listPodAttachedSurfaces(
     readNames(anchorIds("document"), async (ids) =>
       (
         await scoped.findMany<{ id: string; title: string | null }>(documents, {
-          where: inArray(documents.id, ids),
+          where: and(inArray(documents.id, ids), isNull(documents.deletedAt)),
           columns: { id: true, title: true },
         })
       ).map((r) => ({ id: r.id, title: r.title }))
