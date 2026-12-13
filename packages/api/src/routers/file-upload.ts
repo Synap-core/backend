@@ -28,7 +28,6 @@ import {
   EntityBodyService,
   getRequestGrant,
   runWithoutGrant,
-  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { channelContextItems } from "@synap/database/schema";
 import { appSessionMiddleware } from "../middleware/app-session.js";
@@ -165,25 +164,6 @@ export function parseUploadEntityFields(
     properties,
     ...(projectId ? { projectId } : {}),
   };
-}
-
-/**
- * A caller's `properties` are merged onto the uploaded file's record, and a
- * `content` key there is an inline body: an AGENT's question definition in it
- * is refused the same way the entity doors refuse it (`entities.create`).
- * A person's words (no agent) stay as written. `ask-definition-guard.ts`.
- */
-function assertUploadPropertiesAskFree(
-  properties: Record<string, unknown> | undefined,
-  actorAgentUserId: string | undefined
-): void {
-  const inlineBody = properties?.["content"];
-  assertNoUnfiledAskDefinition(
-    [typeof inlineBody === "string" ? inlineBody : ""],
-    actorAgentUserId ?? null,
-    "write",
-    "body"
-  );
 }
 
 /**
@@ -426,8 +406,6 @@ export async function uploadBufferAsFileEntity(params: {
   /** File the entity into this project (see {@link UploadEntityFields.projectId}). */
   projectId?: string;
 }): Promise<UploadedFileEntity> {
-  // Before any byte is stored: a refusal leaves nothing behind.
-  assertUploadPropertiesAskFree(params.properties, params.actorAgentUserId);
   const stored = await storeDocumentFromBuffer({
     userId: params.userId,
     workspaceId: params.workspaceId,
@@ -466,8 +444,6 @@ export async function createFileEntityForStoredDocument(
     keepDocumentOnFailure?: boolean;
   }
 ): Promise<UploadedFileEntity> {
-  // The last guard: the presigned finalize reaches here with its bytes stored.
-  assertUploadPropertiesAskFree(params.properties, params.actorAgentUserId);
   const { userId, workspaceId, mimeType, filename } = params;
   // Human-facing title: caller-supplied (e.g. `synap upload --title`) or the
   // filename. `filename` remains the storage key / originalFileName provenance.

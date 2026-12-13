@@ -130,10 +130,12 @@ const CAPABILITY = "packages/api/src/services/capabilities/builtin-verbs.ts";
  * CLASSIFIED row above). Telling a forwarder from a writer by text is the
  * regex this file's rules warn against. Surveyed 11 Dec 2026: 18 non-test api
  * files read `input|args|params.properties`. One is NOT covered:
- * `file-upload.ts` merged a caller's `properties` onto an uploaded file's
- * entity (`uploadEntityProperties`), unchecked for a `content` key: it now
- * guards both its entity-creating halves (pinned in the test below). A new
- * door that wrote `properties.content` directly would NOT be seen here.
+ * `file-upload.ts` merges a caller's `properties` onto an uploaded file's
+ * entity (`uploadEntityProperties`); its Kratos doors serve a person only
+ * (no agent id ever reaches them), and the two agent doors that take
+ * `properties` (the Hub `/files` buffer door and its presigned finalize)
+ * refuse an agent's `content` question before storing (the test below). A
+ * new door that wrote `properties.content` directly would NOT be seen here.
  */
 const ENTITY_DOORS = [
   ["packages/api/src/routers/entities/create.ts", "  create: podProcedure"],
@@ -285,34 +287,37 @@ describe("an agent's question definition is filed or refused at every write door
     }
   });
 
-  it("the upload doors refuse an agent's `properties.content` before storing or creating", () => {
-    const src = readFileSync(
-      join(BACKEND, "packages/api/src/routers/file-upload.ts"),
-      "utf8"
-    );
-    // The helper itself calls the shared guard, with the inline body.
-    const helper = bodyOf(
-      src,
-      "function assertUploadPropertiesAskFree(",
+  it("the agent upload doors refuse `properties.content` before they store anything", () => {
+    // One row per door, not derived: which doors store a caller's
+    // `properties` is not readable from text (the entity doors above are a
+    // hand list for the same reason). The governed buffer door is also
+    // driven behaviourally (`create-governed-file-entity.unfiled-ask.test.ts`);
+    // the Hub presigned finalize is pinned only here.
+    const guard = /\bassertUploadPropertiesAskFree\s*\(/;
+    const governed = bodyOf(
+      readFileSync(
+        join(
+          BACKEND,
+          "packages/api/src/routers/create-governed-file-entity.ts"
+        ),
+        "utf8"
+      ),
+      "export async function createGovernedFileEntityFromBuffer(",
       "\n}\n"
     );
-    expect(helper).toMatch(/\bassertNoUnfiledAskDefinition\s*\(/);
-    expect(helper).toMatch(/properties\?\.\["content"\]/);
-    for (const [head, after] of [
-      [
-        "export async function uploadBufferAsFileEntity(",
-        "storeDocumentFromBuffer(",
-      ],
-      [
-        "export async function createFileEntityForStoredDocument(",
-        "resolveImportEntityPlacement(",
-      ],
-    ] as const) {
-      const fn = bodyOf(src, head, "\n}\n");
-      const guard = fn.search(/\bassertUploadPropertiesAskFree\s*\(/);
-      expect(guard, head).toBeGreaterThan(-1);
-      expect(guard, head).toBeLessThan(fn.indexOf(after));
-    }
+    expect(governed.search(guard)).toBeGreaterThan(-1);
+    expect(governed.search(guard)).toBeLessThan(
+      governed.indexOf("storeDocumentFromBuffer(")
+    );
+    // The Hub finalize: the guard stands right before its first store.
+    const src = readFileSync(
+      join(BACKEND, "packages/api/src/routers/hub-protocol/rest/entities.ts"),
+      "utf8"
+    );
+    const store = src.indexOf("await storeDocumentFromPresignedUpload({");
+    expect(store).toBeGreaterThan(-1);
+    const before = src.slice(Math.max(0, store - 300), store);
+    expect(before).toMatch(guard);
   });
 
   it("the shared writers hold the last guard, before anything is stored", () => {
