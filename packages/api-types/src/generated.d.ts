@@ -622,6 +622,8 @@ declare const AskResolvedBySchema: z.ZodObject<{
 	at: z.ZodString;
 	eventId: z.ZodString;
 	ref: z.ZodString;
+	to: z.ZodOptional<z.ZodString>;
+	waitId: z.ZodOptional<z.ZodString>;
 }, z.core.$strict>;
 export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
 declare const AskMergedIntoSchema: z.ZodObject<{
