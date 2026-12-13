@@ -93,6 +93,8 @@ vi.mock("@synap/database", async () => {
       homeWorkspaceId: null,
     })),
     isUniqueViolation,
+    // The ask-definition guard has its own suite (file-upload-ask-definition).
+    assertNoUnfiledAskDefinition: vi.fn(),
   };
 });
 const WS_FOR_MOCK = "11111111-1111-4111-8111-111111111111";
