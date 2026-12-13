@@ -1011,7 +1011,6 @@ function HomePickerBody({
               list={list}
               preview={preview()}
               backLabel={t("home.pick.back")}
-              showBack={Boolean(selected)}
             />
           </>
         )}

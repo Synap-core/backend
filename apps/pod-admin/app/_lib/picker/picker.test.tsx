@@ -11,6 +11,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
+  cloneElement,
+  isValidElement,
   useState,
   type ReactElement,
   type ReactNode,
@@ -44,17 +46,29 @@ vi.mock("@heroui/react", () => {
       {props.children}
     </button>
   );
+  /*
+   * The dialog as HeroUI 2.2.29 draws its close button (`@heroui/modal`
+   * ModalContent): unless `hideCloseButton`, it clones the `closeButton` it
+   * was given with its own `aria-label="Close"`, or draws a default one. It
+   * draws its children even while closed, so the shell (not this mock) has to
+   * keep a closed picker empty.
+   */
   const Modal = (props: {
     isOpen?: boolean;
     children?: ReactNode;
     closeButton?: ReactNode;
-  }) =>
-    props.isOpen ? (
-      <div role="dialog">
-        {props.closeButton}
-        {props.children}
-      </div>
-    ) : null;
+    hideCloseButton?: boolean;
+  }) => (
+    <div role="dialog" data-open={props.isOpen ? "true" : "false"}>
+      {!props.hideCloseButton &&
+        (isValidElement<{ "aria-label"?: string }>(props.closeButton) ? (
+          cloneElement(props.closeButton, { "aria-label": "Close" })
+        ) : (
+          <button type="button" aria-label="Close" />
+        ))}
+      {props.children}
+    </div>
+  );
   const Box = (props: { children?: ReactNode }) => <div>{props.children}</div>;
   const ModalFooter = (props: { children?: ReactNode; className?: string }) => (
     <footer className={props.className}>{props.children}</footer>
@@ -115,7 +129,6 @@ function Harness({ initial = null }: { initial?: string | null }) {
       <PickerPanes
         steps={steps}
         backLabel="Back to the list"
-        showBack={selected !== null}
         list={
           <PickerList label="Choices">
             <PickerGroupTitle>Group</PickerGroupTitle>
@@ -243,6 +256,9 @@ describe("the phone's two steps: the list and the preview take turns, focus foll
     expect(phoneStepOf(null, "a")).toBe("preview");
     expect(phoneStepOf("list", "a")).toBe("list");
   });
+  it("nothing selected: the list, whatever step was asked (no preview to show)", () => {
+    expect(phoneStepOf("preview", null)).toBe("list");
+  });
   it("pressing a row moves focus to the back button; back returns it to the row", () => {
     const el = mount(<Harness />);
     act(() => rowButton(el, "Row b").click());
@@ -262,9 +278,14 @@ describe("the phone's two steps: the list and the preview take turns, focus foll
   });
 });
 
-describe("the footer: a quiet Cancel and at most ONE filled act", () => {
+/*
+ * The shell gives the act ONE slot; it does not check that the act is a single
+ * filled button (the caller draws it). Enforcing that is a slice-2 decision.
+ */
+describe("the footer: a quiet Cancel beside the caller's act", () => {
   const steps = (phoneStep: "list" | "preview"): PickerSteps => ({
     phoneStep,
+    showBack: false,
     toPreview: () => {},
     toList: () => {},
     backRef: null,
@@ -285,14 +306,16 @@ describe("the footer: a quiet Cancel and at most ONE filled act", () => {
       />
     );
   const filled = <button data-color="primary">Set</button>;
-  it("Cancel is never filled; the act is the one filled button", () => {
+  it("Cancel is quiet (never filled), the caller's act comes after it, the why before", () => {
     const out = footer("preview", filled, "Why it does this");
-    expect(count(out, /data-color="primary"/g)).toBe(1);
     expect(out).toMatch(/data-color="default"[^>]*>Cancel</);
-    expect(out).toContain("Why it does this");
+    expect(out.indexOf("Why it does this")).toBeLessThan(out.indexOf("Cancel"));
+    expect(out.indexOf("Cancel")).toBeLessThan(out.indexOf(">Set<"));
   });
-  it("no act, nothing filled", () => {
-    expect(count(footer("preview", null), /data-color="primary"/g)).toBe(0);
+  it("with no act the footer adds none of its own: Cancel alone", () => {
+    const out = footer("preview", null);
+    expect(count(out, /<button/g)).toBe(1);
+    expect(out).not.toContain('data-color="primary"');
   });
   it("on a phone's list step the act's footer waits for the preview", () => {
     expect(footer("list", filled)).toContain('class="hidden md:flex');
@@ -303,22 +326,36 @@ describe("the footer: a quiet Cancel and at most ONE filled act", () => {
 });
 
 describe("the dialog: named close, content only while open", () => {
-  it("open: the close button is named and the content mounts", () => {
+  it("open: ONE close button, named with the caller's words, and the content mounts", () => {
     const out = html(
-      <PickerModal isOpen onClose={() => {}} closeLabel="Close the picker">
+      <PickerModal isOpen onClose={() => {}} closeLabel="Fermer">
         <p>Inside</p>
       </PickerModal>
     );
     expect(out).toContain('role="dialog"');
-    expect(out).toContain('aria-label="Close the picker"');
+    expect(count(out, /aria-label="/g)).toBe(1);
+    expect(out).toContain('aria-label="Fermer"');
     expect(out).toContain("Inside");
   });
-  it("closed: nothing is drawn", () => {
-    const out = html(
-      <PickerModal isOpen={false} onClose={() => {}} closeLabel="Close">
+  it("the close button closes", () => {
+    const onClose = vi.fn();
+    const el = mount(
+      <PickerModal isOpen onClose={onClose} closeLabel="Fermer">
         <p>Inside</p>
       </PickerModal>
     );
-    expect(out).toBe("");
+    act(() =>
+      el.querySelector<HTMLButtonElement>('[aria-label="Fermer"]')!.click()
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+  it("closed: neither the content nor the close button is drawn", () => {
+    const out = html(
+      <PickerModal isOpen={false} onClose={() => {}} closeLabel="Fermer">
+        <p>Inside</p>
+      </PickerModal>
+    );
+    expect(out).not.toContain("Inside");
+    expect(out).not.toContain("<button");
   });
 });

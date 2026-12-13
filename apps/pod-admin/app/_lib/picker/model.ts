@@ -54,12 +54,14 @@ export function showsSearch(input: {
 }
 
 /**
- * The step a phone shows: the one the person moved to, else the preview when
- * something is selected (a suggestion included), else the list.
+ * The step a phone shows: the list while nothing is selected (there is no
+ * preview to show, whatever step was asked), else the one the person moved
+ * to, else the preview (a suggestion is a selection too).
  */
 export function phoneStepOf(
   step: PickerStep | null,
   selected: string | null
 ): PickerStep {
-  return step ?? (selected ? "preview" : "list");
+  if (selected === null) return "list";
+  return step ?? "preview";
 }

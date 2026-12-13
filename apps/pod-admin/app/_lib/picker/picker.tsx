@@ -26,7 +26,11 @@ import {
 import { X } from "lucide-react";
 import { phoneStepOf, type PickerStep } from "./model";
 
-/** A value that follows `value` after it has rested for `ms` (the search). */
+/**
+ * A value that follows `value` after it has rested for `ms` (the search). Not
+ * `useDebouncedQuery` (`(admin)/components/list-search-box`): that one owns the
+ * box's text and trims it, and a picker's search reaches the pod as typed.
+ */
 export function useDebounced<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
@@ -38,8 +42,10 @@ export function useDebounced<T>(value: T, ms: number): T {
 
 /**
  * The dialog: centred, scrolling inside, full screen on a phone, with a named
- * icon close button. Its content mounts only while open, so each opening
- * starts fresh.
+ * icon close button. The close button is ours, not HeroUI's: HeroUI clones
+ * the one it is given with its own `aria-label="Close"`, which would hide
+ * `closeLabel` (a French "Fermer" included). Its content mounts only while
+ * open, so each opening starts fresh.
  */
 export function PickerModal({
   isOpen,
@@ -63,13 +69,25 @@ export function PickerModal({
       classNames={{
         base: "max-sm:m-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none",
       }}
-      closeButton={
-        <Button isIconOnly size="sm" variant="light" aria-label={closeLabel}>
-          <X className="h-4 w-4" aria-hidden />
-        </Button>
-      }
+      hideCloseButton
     >
-      <ModalContent>{isOpen && children}</ModalContent>
+      <ModalContent>
+        {isOpen && (
+          <>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              aria-label={closeLabel}
+              onPress={onClose}
+              className="absolute end-1 top-1 z-10"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </Button>
+            {children}
+          </>
+        )}
+      </ModalContent>
     </Modal>
   );
 }
@@ -88,6 +106,8 @@ export function PickerBody({ children }: { children: ReactNode }) {
 export interface PickerSteps {
   /** The pane a phone shows. */
   phoneStep: PickerStep;
+  /** Something is selected: the phone offers the way back to the list. */
+  showBack: boolean;
   /** Move to the preview (a row was pressed): focus goes to the back button. */
   toPreview: () => void;
   /** Move back to the list: focus goes to the selected row. */
@@ -116,6 +136,7 @@ export function usePickerSteps(selected: string | null): PickerSteps {
   }, [step]);
   return {
     phoneStep: phoneStepOf(step, selected),
+    showBack: selected !== null,
     toPreview: () => setStep("preview"),
     toList: () => setStep("list"),
     backRef,
@@ -136,7 +157,6 @@ export function PickerPanes({
   list,
   preview,
   backLabel,
-  showBack,
 }: {
   steps: PickerSteps;
   /** The list pane's content: what is current, the search, the rows. */
@@ -145,8 +165,6 @@ export function PickerPanes({
   preview: ReactNode;
   /** The phone's back button words. */
   backLabel: string;
-  /** Something is selected: the phone offers the way back to the list. */
-  showBack: boolean;
 }) {
   return (
     <div className="flex min-h-[320px] flex-1 gap-4 md:h-[60vh]">
@@ -162,7 +180,7 @@ export function PickerPanes({
           steps.phoneStep === "list" ? "hidden md:flex" : "flex"
         } min-w-0 flex-1 flex-col gap-2`}
       >
-        {showBack && (
+        {steps.showBack && (
           <Button
             size="sm"
             variant="light"
