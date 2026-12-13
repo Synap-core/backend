@@ -624,6 +624,17 @@ export {
   isCheckGateHold,
   lockHeldSubject,
 } from "./services/waits/hold-waits.js";
+// A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
+// slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
+// what @synap/jobs' evaluator reads is exported.
+export {
+  ASK_WAIT_ORIGIN,
+  askWaitSlotIn,
+  askWaitStanding,
+  endAskWait,
+  readAskWaitSession,
+  type AskWaitSlot,
+} from "./services/waits/ask-waits.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

@@ -134,10 +134,30 @@ export const AskResolvedBySchema = z
   .object({
     /** The `resolvesWhen.moves` that fired, in its stored spelling. */
     ref: z.string().min(1).max(RESOLVES_WHEN_MOVES_MAX_CHARS),
-    /** The event (or transition) that carried it. */
-    eventId: z.string().min(1).max(200),
-    /** ISO — when it closed. */
+    /**
+     * The event (or transition) that carried it: the fact itself (the
+     * proposal's decision, the thing's move, the PR's merge), never the
+     * question's own move. Null when no recorded fact names an id (a state
+     * read with no transition on file, a date).
+     */
+    eventId: z.string().min(1).max(200).nullable(),
+    /**
+     * ISO — when what it waited on HAPPENED (the decision's, the move's, the
+     * fact's own time), which the line says ("was approved at 14:02"). When
+     * the question closed is the slot's `retiredAt`.
+     */
     at: z.string().min(1).max(40),
+    /**
+     * The Wait that closed it (`waits.id`): its durable `wait.fired` row and
+     * the cause chain (the slot's owed → retired move carries `by: "wait"`)
+     * answer "why did this close?".
+     */
+    waitId: z.string().min(1).max(64).optional(),
+    /**
+     * Where the awaited thing landed, in one word (`approved`, `merged`,
+     * `done`, `answered`…): what the line about it says. Absent for a date.
+     */
+    to: z.string().min(1).max(80).optional(),
   })
   .strict();
 export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;

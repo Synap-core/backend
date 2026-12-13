@@ -611,6 +611,9 @@ export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.j
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
 // gate held because AI was not available grades again when AI is back.
 export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
+// Exported for @synap/jobs' `registerAskCloser` IoC slot (A7): a question's
+// Wait closes it through the slot door, in the Wait's own transaction.
+export { closeAskOnWait } from "./services/focus-sessions/close-ask.js";
 // Exported for @synap/jobs' `registerAiAvailabilityNotifier` IoC slot: the
 // payers' notice when the pulled AI availability changes (W3 C5).
 export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js";

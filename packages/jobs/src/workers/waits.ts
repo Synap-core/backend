@@ -24,6 +24,19 @@
  *      effect's compare-and-set loses (someone moved it first) the Wait ends
  *      `superseded`; when the Wait already ended, the move is rolled back.
  *
+ * A QUESTION'S WAIT (plan b4e8769a A7, origin `ask`, bound by every slot
+ * door, `@synap/database` `ask-waits.ts`) takes the same path with its own
+ * standing and effect: judged against its question as it stands now (the
+ * person answered first → superseded; retired, done or handed back, or
+ * another `resolvesWhen` → cancelled), then `waitMet`, the chain guard, and
+ * `close_ask` (the question retired `resolved` with its receipt, never an
+ * answer written) through the slot door apps/api registers
+ * (`registerAskCloser`), in one transaction with the fire. Its lapse sends it
+ * back to the agent (retired `lapsed`). Its birth check is the slot's move
+ * into `owed` (the reactor below judges the slot's own Waits); a question
+ * born owed (a new slot) owes no move, and is judged by the doors that file
+ * it with an event (PR2) or, at the latest, by the safety net.
+ *
  * THE BIRTH CHECK. A pause that records a Wait (its transition carries
  * `hold.waitId`) sends that Wait one job at once: it is judged against the
  * facts ALREADY recorded, read with W1's look-back rules (a state ref is met
@@ -78,6 +91,12 @@ import {
   cancelWait,
   waitRecordOf,
   waits,
+  ASK_WAIT_ORIGIN,
+  askWaitSlotIn,
+  askWaitStanding,
+  endAskWait,
+  readAskWaitSession,
+  type AskWaitSlot,
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { createLogger } from "@synap-core/core";
@@ -185,7 +204,8 @@ async function waitingIds(
 async function waitsOn(keys: WaitFactKeys): Promise<string[]> {
   const refs = [...new Set(keys.refs ?? [])];
   const answer = keys.answerSessionId?.toLowerCase();
-  if (refs.length === 0 && !answer) return [];
+  const subjects = keys.subjects ?? [];
+  if (refs.length === 0 && !answer && subjects.length === 0) return [];
   const byRef = refs.length > 0 ? inArray(waits.untilRef, refs) : undefined;
   // An `answer:<session>/<slot>` ref names one slot: an ended or answered
   // session wakes every Wait on any of its slots (a uuid holds no LIKE
@@ -193,10 +213,26 @@ async function waitsOn(keys: WaitFactKeys): Promise<string[]> {
   const byAnswer = answer
     ? drizzleSql`${waits.untilRef} LIKE ${`answer:${answer}/%`}`
     : undefined;
+  // A thing's OWN Waits (`idx_waits_subject`): a question that became the
+  // person's is judged at once against the facts already recorded (its
+  // birth check: an event that came before the question).
+  const bySubject =
+    subjects.length > 0
+      ? drizzleSql`(${drizzleSql.join(
+          subjects.map(
+            (s) =>
+              drizzleSql`(${waits.subjectType} = ${s.subjectType} AND ${waits.subjectId} = ${s.subjectId})`
+          ),
+          drizzleSql` OR `
+        )})`
+      : undefined;
+  const parts = [byRef, byAnswer, bySubject].filter(
+    (p): p is NonNullable<typeof p> => p != null
+  );
   const { ids, next } = await waitingIds(
-    byRef && byAnswer
-      ? drizzleSql`(${byRef} OR ${byAnswer})`
-      : (byRef ?? byAnswer),
+    parts.length === 1
+      ? parts[0]
+      : drizzleSql`(${drizzleSql.join(parts, drizzleSql` OR `)})`,
     FANOUT_CAP
   );
   if (next) {
@@ -493,8 +529,12 @@ export async function evaluateWait(
     return outcome;
   };
 
-  // Only a hold makes Waits so far (W2): another door's Wait has no effect
-  // here yet, and is never judged against a hold it does not describe.
+  // A question's Wait (A7) is judged against its question, never a hold.
+  if (wait.origin === ASK_WAIT_ORIGIN) {
+    return evaluateAskWait(wait, input, now, hooks, log);
+  }
+  // Only a hold and a question make Waits so far: another door's Wait has no
+  // effect here yet, and is never judged against a hold it does not describe.
   if (wait.origin !== HOLD_WAIT_ORIGIN) {
     return log("effect_unavailable", { origin: wait.origin });
   }
@@ -646,6 +686,327 @@ export async function evaluateWait(
   return log("fired", { by: met.by, depth: cause.depth });
 }
 
+// ── A question's Wait (plan b4e8769a A7) ──────────────────────────────────
+
+/** How a question closes when its Wait ends (the closer's input). */
+export interface AskCloseInput {
+  wait: WaitRecord;
+  sessionId: string;
+  /** The slot as it stands under the lock (the one the close retires). */
+  slot: AskWaitSlot;
+  close:
+    | {
+        /** Its `resolvesWhen` happened: retired `resolved`, with the receipt. */
+        reason: "resolved";
+        resolvedBy: {
+          ref: string;
+          /** The fact's own id; null when no recorded fact names one. */
+          eventId: string | null;
+          /** When the fact happened (the line's time), not when it closed. */
+          at: string;
+          waitId: string;
+          to?: string;
+        };
+      }
+    /** Nobody answered by its lapse: back to the agent, retired `lapsed`. */
+    | { reason: "lapsed" };
+  /** The fire's cause (`by: "wait"`), on the slot's owed → retired move. */
+  cause: TransitionCause | null;
+  now: Date;
+}
+
+export interface AskCloseResult {
+  /** False: the question was no longer the person's (nothing written). */
+  closed: boolean;
+  /** What the close owes once the transaction commits (its room line). */
+  afterCommit: () => Promise<void>;
+}
+
+/**
+ * THE CLOSE OF A QUESTION (`close_ask`): the session's slot door, which lives
+ * in @synap/api, filled at boot by apps/api (`registerAskCloser`, the
+ * `registerReactionEffect` pattern). It writes IN the evaluator's
+ * transaction (the executor it is handed), so the Wait's end and the
+ * question's close commit together. Unfilled, a question's Wait is left
+ * waiting and logged `effect_unavailable`: fail-closed, never a guess.
+ */
+export type AskCloser = (
+  executor: unknown,
+  input: AskCloseInput
+) => Promise<AskCloseResult>;
+
+let askCloser: AskCloser | null = null;
+
+export function registerAskCloser(fn: AskCloser | null): void {
+  askCloser = fn;
+}
+
+class QuestionMovedOn extends Error {
+  constructor(readonly standing: "answered" | "closed" | "changed") {
+    super(`the question moved on before its Wait ended (${standing})`);
+  }
+}
+
+/**
+ * Where the awaited thing landed, in one word, for the receipt and its line:
+ * the proposal's decision, the thing's status, the PR's end, the job's
+ * verdict, the answer. Undefined for a date, main or the AI.
+ */
+function metTo(met: WaitMet, facts: WaitFacts): string | undefined {
+  switch (met.by) {
+    case "decided":
+      return facts.proposal?.status ?? undefined;
+    case "moved":
+    case "stands":
+      return met.move.to;
+    case "answered":
+    case "ended":
+      return met.by;
+    case "fact": {
+      const s = met.settled;
+      if (s.by === "checks")
+        return s.verdict === "green" ? "checks_green" : "checks_failed";
+      if (s.by === "job") return s.verdict;
+      if (s.by === "main_green") return undefined;
+      return s.by;
+    }
+    case "date":
+    case "ai":
+      return undefined;
+  }
+}
+
+/** The last move of a subject that ENDED it (done or lost), off the log. */
+async function lastEndingMove(
+  subjectType: string,
+  subjectId: string
+): Promise<{ transitionId: string | null; at: Date | null } | null> {
+  const moves = await listSubjectMoves(db, [{ subjectType, subjectId }]);
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const m = moves[i]!;
+    if (m.category === "done" || m.category === "lost") {
+      const t = Date.parse(String(m.recordedAt));
+      return {
+        transitionId: m.transitionId ?? null,
+        at: Number.isFinite(t) ? new Date(t) : null,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * THE FACT a question's Wait closed on, for its receipt: the recorded fact's
+ * own id and the time it HAPPENED (the decision's, the move's, the PR's), so
+ * the line says when the thing happened, not when the close ran. Never the
+ * question's own move. `sourceEventId` is the job's fact (a fan-out of that
+ * very fact); without one (a birth check, the safety net) the fact is read
+ * off the transition log (a proposal's decision, the answered slot's move,
+ * the session's end), else the proposal's `reviewed_at`. Unknown → null.
+ */
+async function askFactOf(
+  wait: WaitRecord,
+  met: WaitMet,
+  facts: WaitFacts,
+  sourceEventId: string | null
+): Promise<{ eventId: string | null; at: Date | null }> {
+  const id = (v: string | null | undefined) => (v && isUuid(v) ? v : null);
+  switch (met.by) {
+    case "date":
+      return { eventId: null, at: met.at };
+    case "ai":
+      return { eventId: id(sourceEventId), at: null };
+    case "fact": {
+      const row = met.eventId
+        ? facts.factRows?.find((r) => r.id === met.eventId)
+        : undefined;
+      const t = row ? new Date(row.timestamp).getTime() : NaN;
+      return {
+        eventId: id(met.eventId) ?? id(sourceEventId),
+        at: Number.isFinite(t) ? new Date(t) : null,
+      };
+    }
+    case "moved":
+    case "stands": {
+      const t = Date.parse(String(met.move.recordedAt));
+      return {
+        eventId: id(met.move.transitionId) ?? id(sourceEventId),
+        at: Number.isFinite(t) ? new Date(t) : null,
+      };
+    }
+    case "decided":
+    case "answered":
+    case "ended": {
+      const target = parseWaitUntil({ moves: wait.untilRef });
+      if (target?.kind !== "wait") return { eventId: null, at: null };
+      const subject =
+        target.ref.kind === "proposal"
+          ? { type: "proposal", id: target.ref.proposalId }
+          : { type: "slot", id: `${target.ref.sessionId}/${target.ref.slot}` };
+      const move =
+        (await lastEndingMove(subject.type, subject.id)) ??
+        (met.by === "ended" && target.ref.kind === "answer"
+          ? await lastEndingMove("focus_session", target.ref.sessionId)
+          : null);
+      let at = move?.at ?? null;
+      if (
+        !at &&
+        target.ref.kind === "proposal" &&
+        isUuid(target.ref.proposalId)
+      ) {
+        const [row] = await db
+          .select({ reviewedAt: proposals.reviewedAt })
+          .from(proposals)
+          .where(eq(proposals.id, target.ref.proposalId))
+          .limit(1);
+        at = row?.reviewedAt ?? null;
+      }
+      return {
+        eventId: id(sourceEventId) ?? id(move?.transitionId),
+        at,
+      };
+    }
+  }
+}
+
+/**
+ * Evaluate ONE question's Wait: judged against its question as it stands
+ * (answered first → superseded; retired, done or handed back → cancelled;
+ * another `resolvesWhen` → cancelled), then THE evaluator (`waitMet`), then
+ * R2's chain guard, then the close, IN ONE TRANSACTION with the Wait's end,
+ * under the session's row lock (the lock every slot door takes first, then
+ * the Wait's, as the pause doors do). Its lapse: back to the agent.
+ */
+async function evaluateAskWait(
+  wait: WaitRecord,
+  input: {
+    waitId: string;
+    eventId: string | null;
+    cause?: TransitionCause | null;
+    why: Extract<WaitsJobData, { waitId: string }>["why"];
+  },
+  now: Date,
+  hooks: { beforeFire?: () => Promise<void> },
+  log: (outcome: WaitOutcome, extra?: Record<string, unknown>) => WaitOutcome
+): Promise<WaitOutcome> {
+  const endFor = async (
+    standing: "answered" | "closed" | "changed",
+    extra: Record<string, unknown> = {}
+  ) => {
+    const r = await endAskWait(db, wait, standing, now);
+    return log(
+      r.status !== "settled"
+        ? "ended"
+        : standing === "answered"
+          ? "superseded"
+          : "cancelled",
+      { standing, ...extra }
+    );
+  };
+  const session = await readAskWaitSession(db, wait);
+  const standing = session
+    ? askWaitStanding(wait, session.expectedOutputs)
+    : "closed";
+  if (standing !== "same") return endFor(standing);
+
+  const facts = await readWaitFacts(wait, now);
+  const met = waitMet(wait, facts);
+  const lapsing =
+    !met &&
+    input.why === "lapse" &&
+    wait.lapsesAt != null &&
+    wait.lapsesAt.getTime() <= now.getTime();
+  if (!met && !lapsing) return log("waiting");
+  const closer = askCloser;
+  if (!closer) {
+    return log("effect_unavailable", { effect: "close_ask" });
+  }
+
+  let cause: TransitionCause | null = null;
+  let settledEventId: string | null = null;
+  let fact: { eventId: string | null; at: Date | null } = {
+    eventId: null,
+    at: null,
+  };
+  if (met) {
+    // R2's guard, as a hold's Wait takes it (see evaluateWait).
+    const source = await sourceOf(input, met);
+    if (!chainAllowsNextLink(source.cause)) {
+      const r = await supersedeWait(
+        db,
+        { id: wait.id, outcomeCode: "chain_depth" },
+        now
+      );
+      return log(r.status === "settled" ? "chain_depth" : "ended", {
+        depth: nextLinkDepth(source.cause),
+        chainId: source.cause?.chainId ?? null,
+      });
+    }
+    // The real fact (never the question's own move): its id names the
+    // chain link and the receipt, its time is the line's.
+    fact = await askFactOf(wait, met, facts, source.eventId);
+    cause = waitFireCause(wait, fact.eventId, source.cause);
+    settledEventId = settledEventIdOf(met, fact.eventId);
+  }
+  const to = met ? metTo(met, facts) : undefined;
+
+  await hooks.beforeFire?.();
+  let afterCommit: (() => Promise<void>) | null = null;
+  try {
+    await db.transaction(async (tx) => {
+      const locked = await readAskWaitSession(tx, wait, { lock: true });
+      const under = locked
+        ? askWaitStanding(wait, locked.expectedOutputs)
+        : "closed";
+      if (under !== "same" || !locked) {
+        throw new QuestionMovedOn(under === "same" ? "closed" : under);
+      }
+      const slot = askWaitSlotIn(wait, locked.expectedOutputs)!;
+      const ended = met
+        ? await fireWait(tx, { id: wait.id, settledEventId }, now)
+        : await lapseWait(tx, { id: wait.id }, now);
+      if (ended.status !== "settled") {
+        throw new WaitEndedMeanwhile(
+          ended.status === "conflict" ? ended.state : ended.status
+        );
+      }
+      const done = await closer(tx, {
+        wait,
+        sessionId: locked.id,
+        slot,
+        close: met
+          ? {
+              reason: "resolved",
+              resolvedBy: {
+                ref: wait.untilRef,
+                eventId: fact.eventId,
+                at: (fact.at ?? now).toISOString(),
+                waitId: wait.id,
+                ...(to ? { to } : {}),
+              },
+            }
+          : { reason: "lapsed" },
+        cause,
+        now,
+      });
+      if (!done.closed) throw new QuestionMovedOn("closed");
+      afterCommit = done.afterCommit;
+    });
+  } catch (err) {
+    if (err instanceof QuestionMovedOn) {
+      return endFor(err.standing, { questionMovedBeforeClose: true });
+    }
+    if (err instanceof WaitEndedMeanwhile) {
+      return log("ended", { state: err.state });
+    }
+    throw err;
+  }
+  await (afterCommit as (() => Promise<void>) | null)?.();
+  return met
+    ? log("fired", { by: met.by, depth: cause?.depth ?? null, to })
+    : log("lapsed");
+}
+
 // ── The job ───────────────────────────────────────────────────────────────
 
 export async function handleWaits(
@@ -697,13 +1058,29 @@ export const waitsReactor: Reactor = {
     const ended =
       payload.subjectType === "focus_session" &&
       (d.category === "done" || d.category === "lost");
+    // A slot's move (`<session>/<slot>`): one answered, done or retired
+    // (closed on its own, lapsed, withdrawn) ends the waits on its answer;
+    // one that became the person's question has its own Wait judged now
+    // against the facts already recorded (the question's birth check).
+    const slotSession =
+      payload.subjectType === "slot"
+        ? (payload.subjectId.split("/")[0] ?? null)
+        : null;
+    const slotLeft =
+      !!slotSession && (d.category === "done" || d.category === "lost");
+    const slotAsked = !!slotSession && d.to === "owed";
+    const answerSessionId = ended
+      ? payload.subjectId
+      : slotLeft
+        ? slotSession
+        : null;
     await boss.send(
       WAITS_QUEUE,
       {
         fanout: {
           // A thing's move, and a proposal's (`proposal:<id>` is its key too).
           refs: [`${payload.subjectType}:${payload.subjectId}`],
-          ...(ended ? { answerSessionId: payload.subjectId } : {}),
+          ...(answerSessionId ? { answerSessionId } : {}),
         },
         eventId: transitionId,
         cause,
@@ -715,6 +1092,28 @@ export const waitsReactor: Reactor = {
           }
         : {}
     );
+    // The question's BIRTH CHECK: its own Waits, judged against the facts
+    // already recorded. Its own move into `owed` is not the fact that may
+    // close it, so this job carries no event and no cause: the evaluator
+    // reads the real fact (`askFactOf`) for the receipt and the chain.
+    if (slotAsked) {
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          fanout: {
+            subjects: [{ subjectType: "slot", subjectId: payload.subjectId }],
+          },
+          eventId: null,
+          cause: null,
+        } satisfies WaitsJobData,
+        transitionId
+          ? {
+              singletonKey: `waits:birth:${transitionId}`,
+              singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+            }
+          : {}
+      );
+    }
     const waitId = (d.hold as { waitId?: unknown } | null | undefined)?.waitId;
     if (d.category === "paused" && typeof waitId === "string") {
       await boss.send(

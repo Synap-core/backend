@@ -44465,7 +44465,7 @@
                               "maxLength": 600
                             },
                             "eventId": {
-                              "type": "string",
+                              "type": ["string", "null"],
                               "minLength": 1,
                               "maxLength": 200
                             },
@@ -44473,6 +44473,16 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 40
+                            },
+                            "waitId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
                             }
                           },
                           "required": ["ref", "eventId", "at"],
@@ -48983,7 +48993,7 @@
                               "maxLength": 600
                             },
                             "eventId": {
-                              "type": "string",
+                              "type": ["string", "null"],
                               "minLength": 1,
                               "maxLength": 200
                             },
@@ -48991,6 +49001,16 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 40
+                            },
+                            "waitId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
                             }
                           },
                           "required": ["ref", "eventId", "at"],
