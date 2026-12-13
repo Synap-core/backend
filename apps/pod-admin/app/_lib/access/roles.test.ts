@@ -27,6 +27,7 @@ import {
   roleName,
   roleChangesAnything,
   roleNever,
+  roleWhere,
   roleOfAgent,
 } from "./roles";
 
@@ -123,6 +124,32 @@ describe("what a role allows and never allows", () => {
       },
     });
     expect(roleNever(t, mixed, words)[0]).toBe("Delete or approve in Content");
+  });
+});
+
+describe("where a role applies", () => {
+  const and = words.and;
+  const names = (id: string) => ({ ws1: "Brand", ws2: "Sillage" })[id];
+  it("says Everywhere with no chip for a pod-wide role", () => {
+    expect(roleWhere(t, and, null, names)).toEqual({
+      words: "Everywhere",
+      chip: null,
+    });
+    expect(roleWhere(t, and, [], names).chip).toBeNull();
+  });
+  it("names its spaces and marks the header when it is limited", () => {
+    expect(roleWhere(t, and, ["ws1"], names)).toEqual({
+      words: "Brand",
+      chip: "Brand only",
+    });
+    expect(roleWhere(t, and, ["ws1", "ws2"], names).words).toBe(
+      "Brand and Sillage"
+    );
+  });
+  it("counts spaces whose names it cannot read, never shows an id", () => {
+    const r = roleWhere(t, and, ["ws1", "ws9"], names);
+    expect(r.words).toBe("2 spaces");
+    expect(r.chip).not.toContain("ws9");
   });
 });
 
