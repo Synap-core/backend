@@ -630,7 +630,6 @@ const SESSION_OUTCOMES_INPUT = z
           'WHERE it lives (evidence for a claimed deliverable): {"kind":"entity|document|view|cell|automation|playbook","id":"<uuid>"} of something you can see, or {"url":"https://..."}.'
         ),
       ask: ASK_INPUT.optional(),
-      resolvesWhen: RESOLVES_WHEN_INPUT.optional(),
       // A blocker (plan e7f753db §9). Shapes and meaning are taught on
       // demand (skill system/synap/asks, "Blockers"), not here: the token
       // budget ratchet. The pod checks them strictly.

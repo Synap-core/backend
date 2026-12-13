@@ -43,6 +43,7 @@ import {
 import { UNTIL_DATE_PREFIX, parseUntilDate } from "../lifecycle/hold.js";
 import { parseWaitUntil, waitDayStart } from "../waits/until.js";
 import { parsePullRequestRef } from "../events/dev-loop.js";
+import { isUuid } from "../property-render/structured-value.js";
 
 // ─── The numbers ────────────────────────────────────────────────────────────
 
@@ -328,7 +329,7 @@ function isCompleteEnvelope(
  * other ref has no clock). Pure: the door passes `now`. The ONE rule, shared
  * by {@link askEnvelopeProblems} and every door that accepts a `resolvesWhen`.
  */
-export function resolvesWhenClockProblem(
+export function resolvesWhenClockRefusal(
   resolvesWhen: { moves: string; to?: string } | null | undefined,
   opts: { now: number; timeZone?: string | null }
 ): string | null {
@@ -344,11 +345,8 @@ export function resolvesWhenClockProblem(
 
 // ─── A resolvesWhen the question implies ────────────────────────────────────
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** A pod link to one object: `…/open/<uuid>` (`openLink`). */
-const OPEN_LINK_RE =
-  /\/open\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#].*)?$/i;
+/** A pod link to one object: `…/open/<id>` (`openLink`); the id is checked by `isUuid`. */
+const OPEN_LINK_RE = /\/open\/([^/?#\s]+)(?:[/?#].*)?$/i;
 
 /** What a question names that could be the ONE thing it waits on. */
 export interface ResolvesWhenCandidates {
@@ -381,11 +379,14 @@ export function resolvesWhenCandidates(slot: {
     const pr = parsePullRequestRef(ref.url);
     if (pr) prs.add(`pr:${pr.repo.toLowerCase()}#${pr.number}`);
     const open = OPEN_LINK_RE.exec(ref.url.trim());
-    if (open) ids.add(open[1]!.toLowerCase());
+    const openId = open?.[1];
+    if (isUuid(openId)) ids.add(openId.toLowerCase());
   }
-  if (ref?.id && UUID_RE.test(ref.id)) ids.add(ref.id.toLowerCase());
+  const refId = ref?.id;
+  if (isUuid(refId)) ids.add(refId.toLowerCase());
   for (const seen of slot.ask.lookedAt ?? []) {
-    if (seen?.id && UUID_RE.test(seen.id)) ids.add(seen.id.toLowerCase());
+    const seenId = seen?.id;
+    if (isUuid(seenId)) ids.add(seenId.toLowerCase());
   }
   return { prs: [...prs], ids: [...ids] };
 }
@@ -459,7 +460,7 @@ export function askEnvelopeProblems(
         `lapsesAt is more than ${ASK_LAPSE_DAYS} days ahead.`
       );
   }
-  const clock = resolvesWhenClockProblem(env.resolvesWhen, {
+  const clock = resolvesWhenClockRefusal(env.resolvesWhen, {
     now,
     timeZone: opts.timeZone,
   });

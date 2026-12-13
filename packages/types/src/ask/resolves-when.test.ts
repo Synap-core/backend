@@ -8,7 +8,7 @@ import {
   askEnvelopeProblems,
   derivedResolvesWhen,
   resolvesWhenCandidates,
-  resolvesWhenClockProblem,
+  resolvesWhenClockRefusal,
 } from "./envelope.js";
 import { askNotAskedLine } from "./index.js";
 
@@ -16,36 +16,36 @@ const P1 = "0b8a3f7e-3c1d-4f5e-9a2b-1c2d3e4f5a6b";
 const P2 = "1c9b4a8f-4d2e-4a6f-8b3c-2d3e4f5a6b7c";
 const NOW = Date.parse("2026-12-13T12:00:00Z");
 
-describe("resolvesWhenClockProblem: the ONE clock rule", () => {
+describe("resolvesWhenClockRefusal: the ONE clock rule", () => {
   it("a date already past is refused; a future one, and any other ref, hold", () => {
     expect(
-      resolvesWhenClockProblem(
+      resolvesWhenClockRefusal(
         { moves: "date:2026-12-12T09:00:00Z" },
         { now: NOW }
       )
     ).toMatch(/already past/);
     expect(
-      resolvesWhenClockProblem(
+      resolvesWhenClockRefusal(
         { moves: "date:2026-12-20T09:00:00Z" },
         { now: NOW }
       )
     ).toBeNull();
     expect(
-      resolvesWhenClockProblem({ moves: `proposal:${P1}` }, { now: NOW })
+      resolvesWhenClockRefusal({ moves: `proposal:${P1}` }, { now: NOW })
     ).toBeNull();
-    expect(resolvesWhenClockProblem(null, { now: NOW })).toBeNull();
+    expect(resolvesWhenClockRefusal(null, { now: NOW })).toBeNull();
   });
 
   it("a calendar day is due at its start in the owner's zone", () => {
     // 13 Dec has begun in Paris (00:00 = 23:00Z the day before).
     expect(
-      resolvesWhenClockProblem(
+      resolvesWhenClockRefusal(
         { moves: "date:2026-12-13" },
         { now: NOW, timeZone: "Europe/Paris" }
       )
     ).toMatch(/already past/);
     expect(
-      resolvesWhenClockProblem(
+      resolvesWhenClockRefusal(
         { moves: "date:2026-12-14" },
         { now: NOW, timeZone: "Europe/Paris" }
       )

@@ -77,7 +77,12 @@ const ALIAS_PARENT_FORMAT =
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
 
+const RESOLVES_WHEN =
+  "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
+  "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   ...Object.fromEntries(
     [
       "properties.launch",

@@ -12,7 +12,7 @@
  *     The door says it in its reply (`derived: true`).
  *  2. ITS SHAPE: the one grammar (`AskResolvesWhenSchema`, `untilProblem`).
  *  3. ITS CLOCK: a `date:` already past is refused
- *     (`resolvesWhenClockProblem`, the envelope's own rule).
+ *     (`resolvesWhenClockRefusal`, the envelope's own rule).
  *  4. WHOSE: a question closes only on the asker's owner's own things. An
  *     `answer:` or a session / slot move names a session of the owner's; a
  *     `proposal:` one filed under a session of the owner's (the evaluator
@@ -40,7 +40,7 @@ import type { ExpectedOutput } from "@synap/playbooks";
 import {
   derivedResolvesWhen,
   resolvesWhenCandidates,
-  resolvesWhenClockProblem,
+  resolvesWhenClockRefusal,
 } from "@synap-core/types/ask/envelope";
 import {
   AskResolvesWhenSchema,
@@ -192,7 +192,7 @@ export async function vetAskResolvesWhen(input: {
   }
   const resolvesWhen: AskResolvesWhen = parsed.data;
   const words = await ownerWords(input.ownerId);
-  const clock = resolvesWhenClockProblem(resolvesWhen, {
+  const clock = resolvesWhenClockRefusal(resolvesWhen, {
     now: now.getTime(),
     timeZone: words.timeZone,
   });

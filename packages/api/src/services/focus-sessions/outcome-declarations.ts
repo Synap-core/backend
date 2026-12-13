@@ -97,9 +97,6 @@ export const outcomeDeclarationSchema = z
     unblocks: expectedOutputWireSchema.shape.unblocks,
     ref: expectedOutputWireSchema.shape.ref,
     ask: expectedOutputWireSchema.shape.ask,
-    // What answers a person's question without them (A7): vetted and
-    // stamped by the update door (`vetSlotListResolvesWhen`), never merged.
-    resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen,
     blocks: expectedOutputWireSchema.shape.blocks,
     blockerKey: expectedOutputWireSchema.shape.blockerKey,
     clearedBy: expectedOutputWireSchema.shape.clearedBy,
@@ -182,7 +179,6 @@ function slotOf(o: OutcomeDeclaration): ExpectedOutput {
     ...(o.unblocks ? { unblocks: o.unblocks } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.ask ? { ask: o.ask } : {}),
-    ...(o.resolvesWhen ? { resolvesWhen: o.resolvesWhen } : {}),
     ...(o.blocks ? { blocks: o.blocks } : {}),
     ...(o.blockerKey ? { blockerKey: o.blockerKey } : {}),
     ...(o.clearedBy ? { clearedBy: o.clearedBy } : {}),
@@ -207,7 +203,6 @@ const SLOT_ONLY_FIELDS = [
   "why",
   "unblocks",
   "ask",
-  "resolvesWhen",
   "ref",
   "blocks",
   "blockerKey",
