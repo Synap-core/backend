@@ -33160,6 +33160,7 @@ export interface RendererUsageReport {
 	}[];
 }
 declare const ANCHOR_KIND_SET: {
+	readonly document: true;
 	readonly entity: true;
 	readonly playbook: true;
 	readonly profile: true;
@@ -71372,7 +71373,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				anchor: {
 					id: string;
-					kind: "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
+					kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
 				};
 				label?: string | undefined;
 				position?: number | undefined;
@@ -71394,7 +71395,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				anchor: {
 					id: string;
-					kind: "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
+					kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
 				};
 				body: "bento" | "cell" | "document" | "html" | "view" | "whiteboard";
 				label?: string | undefined;
@@ -71427,7 +71428,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				anchor: {
 					id: string;
-					kind: "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
+					kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
 				};
 				reasoning?: string | undefined;
 				surface: {
@@ -71443,7 +71444,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		forObject: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				id: string;
-				kind: "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
+				kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace";
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -74422,7 +74423,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				anchorKinds: ("entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
+				anchorKinds: ("document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
@@ -74467,7 +74468,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				anchorKinds: ("entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
+				anchorKinds: ("document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
@@ -74512,7 +74513,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: Pick<{
-				anchorKinds: ("entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
+				anchorKinds: ("document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
@@ -74578,7 +74579,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				anchorKinds: ("entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
+				anchorKinds: ("document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "workspace")[] | null;
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;

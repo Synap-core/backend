@@ -56402,7 +56402,8 @@
                 "project",
                 "track",
                 "playbook",
-                "session"
+                "session",
+                "document"
               ]
             },
             "required": true,
@@ -56473,7 +56474,8 @@
                                   "project",
                                   "track",
                                   "playbook",
-                                  "session"
+                                  "session",
+                                  "document"
                                 ]
                               },
                               "id": { "type": "string" }
@@ -56574,7 +56576,8 @@
                           "project",
                           "track",
                           "playbook",
-                          "session"
+                          "session",
+                          "document"
                         ]
                       },
                       "id": { "type": "string", "format": "uuid" }
@@ -56869,7 +56872,8 @@
                           "project",
                           "track",
                           "playbook",
-                          "session"
+                          "session",
+                          "document"
                         ]
                       },
                       "id": { "type": "string", "format": "uuid" }
@@ -56984,7 +56988,8 @@
                           "project",
                           "track",
                           "playbook",
-                          "session"
+                          "session",
+                          "document"
                         ]
                       },
                       "id": { "type": "string", "format": "uuid" }
