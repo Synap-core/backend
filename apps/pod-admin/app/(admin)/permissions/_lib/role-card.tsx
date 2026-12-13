@@ -55,9 +55,7 @@ export function RoleCard({
           </span>
         ) : null}
       </div>
-      <p className="line-clamp-2 text-[12.5px] leading-5 text-foreground/70">
-        {line}
-      </p>
+      <p className="text-[12.5px] leading-5 text-foreground/70">{line}</p>
       <div className="mt-auto flex items-center gap-2 text-[12px] text-foreground/65">
         {holders}
       </div>

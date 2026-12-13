@@ -43,6 +43,42 @@ export function levelInk(level: AreaLevel | "unread"): string {
       : "text-foreground/80";
 }
 
+/**
+ * The three bars alone, for a place that already says the level's word (a
+ * level control's option). `inherit`: the bars take the surrounding ink (a
+ * selected option's), else the level's own.
+ */
+export function LevelBars({
+  level,
+  inherit = false,
+}: {
+  level: AreaLevel | "unread";
+  inherit?: boolean;
+}) {
+  const filled = levelBars(level);
+  return (
+    <span
+      aria-hidden
+      className={`inline-flex items-end gap-[2px] ${inherit ? "" : levelInk(level)}`}
+    >
+      {[1, 2, 3].map((i) => (
+        <span
+          key={i}
+          className={[
+            "inline-block w-[3px] rounded-[1px]",
+            i === 1 ? "h-[6px]" : i === 2 ? "h-[9px]" : "h-[12px]",
+            i <= filled
+              ? "bg-current"
+              : level === "unread"
+                ? "border border-dashed border-current"
+                : "bg-current opacity-25",
+          ].join(" ")}
+        />
+      ))}
+    </span>
+  );
+}
+
 export function AccessLevelMark({
   level,
   bare = false,
@@ -63,8 +99,6 @@ export function AccessLevelMark({
 }) {
   const word =
     level === "unread" ? (unreadWord ?? "") : areaLevelLabel(level, locale);
-  const filled = levelBars(level);
-  const ink = levelInk(level);
   const quiet = level === "none" || level === "unread";
   return (
     <span
@@ -72,22 +106,7 @@ export function AccessLevelMark({
       title={[word, capped ? cappedWord : null].filter(Boolean).join(" · ")}
       data-level={level}
     >
-      <span aria-hidden className={`inline-flex items-end gap-[2px] ${ink}`}>
-        {[1, 2, 3].map((i) => (
-          <span
-            key={i}
-            className={[
-              "inline-block w-[3px] rounded-[1px]",
-              i === 1 ? "h-[6px]" : i === 2 ? "h-[9px]" : "h-[12px]",
-              i <= filled
-                ? "bg-current"
-                : level === "unread"
-                  ? "border border-dashed border-current"
-                  : "bg-current opacity-25",
-            ].join(" ")}
-          />
-        ))}
-      </span>
+      <LevelBars level={level} />
       {bare && quiet ? (
         <span className="sr-only">{word}</span>
       ) : (

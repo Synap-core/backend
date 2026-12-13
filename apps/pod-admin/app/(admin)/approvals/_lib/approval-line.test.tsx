@@ -156,6 +156,27 @@ describe("an exception in its mode's group (Exceptions)", () => {
     expect(out).not.toContain('href="/proposal/pr-1"');
   });
 
+  it("leaves out an origin the pod did not record (never Not recorded on every row)", () => {
+    expect(grouped(ROWS.unknown)).not.toContain("Not recorded");
+    // CONTROL: a recorded origin is still said.
+    expect(grouped(ROWS.person)).toContain("Set by a person");
+  });
+
+  it("leads with who it is for: the agent's own mark, one quiet mark for every agent", () => {
+    const agent = grouped(row({ agentLabel: "Scout" }));
+    expect(agent).toContain('data-agent-mark="initials"');
+    expect(agent).toContain(">SC<");
+    const any = grouped(
+      row({ principalKind: "any", agentUserId: null, agentLabel: null })
+    );
+    expect(any).toContain('data-who-mark="any"');
+    expect(any).not.toContain("data-agent-mark");
+    const ai = renderToStaticMarkup(
+      <ApprovalLine row={row()} title="A" where="B" grouped ai />
+    );
+    expect(ai).toContain('data-agent-mark="ai"');
+  });
+
   it("puts its way back in a row menu, named for the row", () => {
     const out = grouped(ROWS.person);
     expect(out).toContain('aria-label="More for A title"');

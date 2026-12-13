@@ -90,7 +90,7 @@ function WideTable({ groups }: { groups: readonly RolesTableGroup[] }) {
                 <th
                   scope="colgroup"
                   colSpan={span}
-                  className="border-b border-foreground/[0.06] bg-content2 px-4 py-2 text-left text-[12px] font-medium text-foreground/75"
+                  className="border-b border-foreground/[0.06] bg-foreground/[0.03] px-4 py-2 text-left text-[12px] font-medium text-foreground/70"
                 >
                   {g.label}
                   {g.rows.length > 0 ? (

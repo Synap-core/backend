@@ -60,6 +60,7 @@ export const en = {
   "role.holders.join": "{head} · {tail}",
   "role.holderKind.computer": "Computer",
   "role.holderKind.app": "App",
+  "role.holderKind.key": "Key",
   "role.holders.people": "{n, plural, one {# person} other {# people}}",
   "role.holders.none": "No one yet",
   // A built-in role leaves no trace: its holders have the same access.
@@ -106,6 +107,7 @@ export const fr: Catalog<typeof en> = {
   "role.holders.join": "{head} · {tail}",
   "role.holderKind.computer": "Ordinateur",
   "role.holderKind.app": "App",
+  "role.holderKind.key": "Clé",
   "role.holders.people": "{n, plural, one {# personne} other {# personnes}}",
   "role.holders.none": "Personne pour l’instant",
   "role.holders.sameAccess": "Même accès que {role}",

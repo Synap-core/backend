@@ -17,7 +17,7 @@
  */
 
 import { Radio, RadioGroup } from "@heroui/react";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 
 export const LEVEL_GROUP = {
   // ml-auto: when a row wraps on a phone, the control stays on the right.
@@ -49,6 +49,7 @@ export function SegmentedLevelControl<L extends string>({
   quiet,
   isDisabled = false,
   tick,
+  mark,
   onChange,
 }: {
   /** The group's accessible name: what it sets, for which object. */
@@ -63,6 +64,8 @@ export function SegmentedLevelControl<L extends string>({
   isDisabled?: boolean;
   /** A ceiling: a tick after `after`, named `label` for assistive tech. */
   tick?: { after: L; label: string } | null;
+  /** A mark drawn before each option's word (the access bars); aria-hidden. */
+  mark?: (level: L) => ReactNode;
   onChange: (level: L) => void;
 }) {
   return (
@@ -80,7 +83,14 @@ export function SegmentedLevelControl<L extends string>({
             value={l}
             classNames={l === quiet ? LEVEL_SEGMENT_OFF : LEVEL_SEGMENT}
           >
-            {words[l]}
+            {mark ? (
+              <span className="inline-flex items-center gap-1.5">
+                {mark(l)}
+                {words[l]}
+              </span>
+            ) : (
+              words[l]
+            )}
           </Radio>
           {tick && tick.after === l && l !== levels[levels.length - 1] ? (
             <span

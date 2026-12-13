@@ -358,7 +358,7 @@ export const NAV_PAGES = [
   {
     id: "calibration",
     href: "/approvals/calibration",
-    label: "Calibration",
+    label: "To review",
     icon: "Activity",
     within: "approvals",
     audience: "admin",

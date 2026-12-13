@@ -316,7 +316,7 @@ export function AccessRequestReview({
             {(allLines ? view.lines : view.lines.slice(0, view.shown)).map(
               (line) => (
                 <li
-                  key={line.permission}
+                  key={line.key}
                   data-level={line.level}
                   className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]"
                 >
@@ -329,6 +329,9 @@ export function AccessRequestReview({
                   <span className="font-medium text-foreground">
                     {line.noun}
                   </span>
+                  {line.detail ? (
+                    <span className="text-foreground/60">{line.detail}</span>
+                  ) : null}
                 </li>
               )
             )}

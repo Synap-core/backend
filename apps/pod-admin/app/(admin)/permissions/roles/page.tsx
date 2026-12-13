@@ -108,11 +108,12 @@ function RolesInner() {
   const agentRow = (role: GrantRole) => ({
     key: role.id,
     name: roleName(tr, role),
-    tag: isBuiltInRole(role)
-      ? null
-      : meta.get(role.id)?.scope === "person"
+    // Its group already says Custom: only a role seen by its maker alone is
+    // marked (the exception).
+    tag:
+      !isBuiltInRole(role) && meta.get(role.id)?.scope === "person"
         ? tr("role.origin.mine")
-        : tr("role.origin.custom"),
+        : null,
     line: roleLine(tr, role, words),
     levels: roleLevels(role),
     href: roleHref(role.id),
@@ -253,6 +254,15 @@ function RolesInner() {
           ) : undefined
         }
       />
+      {held.isError && forWho !== "people" ? (
+        // ONE failed read with its way back; the rows then draw no holders.
+        <div className="mb-3">
+          <ResourceRowError
+            message={t("home.holdersFailed")}
+            onRetry={() => void held.refetch()}
+          />
+        </div>
+      ) : null}
       <RolesTable groups={groups} />
     </PageShell>
   );

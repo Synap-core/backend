@@ -18,8 +18,10 @@ import {
 } from "@heroui/react";
 import {
   Ban,
+  Bot,
   CheckCircle2,
   Clock,
+  Monitor,
   MoreHorizontal,
   ShieldCheck,
   type LucideIcon,
@@ -41,6 +43,7 @@ import {
   type ApprovalRowLike,
 } from "../../../../lib/governance-rules/approvals-model";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
 import type { StatusKind } from "../../components/status-pill";
 import { en, fr } from "./copy";
@@ -120,6 +123,7 @@ export function ApprovalLine({
   byWho = false,
   detail = null,
   grouped = false,
+  ai = false,
 }: {
   row: ApprovalRowLike;
   title: string;
@@ -135,6 +139,8 @@ export function ApprovalLine({
    * way back in a row menu (`approvalMenu`).
    */
   grouped?: boolean;
+  /** The agent is a person's own Synap AI (the grouped row's AI tile). */
+  ai?: boolean;
 }) {
   if (grouped && !readOnly)
     return (
@@ -143,6 +149,7 @@ export function ApprovalLine({
         title={title}
         where={where}
         onTakeBack={onTakeBack}
+        ai={ai}
       />
     );
   return (
@@ -159,17 +166,51 @@ export function ApprovalLine({
   );
 }
 
-/** An exception in its mode's group: who · where · from, then its menu. */
+/**
+ * Who an exception is for, as its row's lead: the agent's own mark (the AI
+ * tile for a person's Synap AI), or one quiet mark for every agent (or every
+ * computer), so the rows read by who at a glance, never one shield for all.
+ */
+export function ApprovalWhoMark({
+  row,
+  who,
+  ai = false,
+}: {
+  row: Pick<ApprovalRowLike, "principalKind">;
+  who: string;
+  ai?: boolean;
+}) {
+  if (row.principalKind === "agent")
+    return <AgentMark name={who} size="sm" ai={ai} />;
+  const Glyph = row.principalKind === "class" ? Monitor : Bot;
+  return (
+    <span
+      aria-hidden
+      data-who-mark={row.principalKind}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06] text-foreground/60"
+    >
+      <Glyph className="h-3.5 w-3.5" strokeWidth={2} />
+    </span>
+  );
+}
+
+/**
+ * An exception in its mode's group: its who mark, then who · where · from,
+ * then its menu. An origin the pod did not record is left out (mark the
+ * exception, never "Not recorded" on every row).
+ */
 function GroupedApprovalLine({
   row,
   title,
   where,
   onTakeBack,
+  ai,
 }: {
   row: ApprovalRowLike;
   title: string;
   where: string;
   onTakeBack?: () => void;
+  ai: boolean;
 }) {
   const t = useT(CATALOGS);
   const router = useRouter();
@@ -189,7 +230,7 @@ function GroupedApprovalLine({
   return (
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
-        Icon={ShieldCheck}
+        leading={<ApprovalWhoMark row={row} who={who} ai={ai} />}
         primary={title}
         secondary={
           <>
@@ -205,7 +246,10 @@ function GroupedApprovalLine({
               who
             )}
             {" · "}
-            {where} · {t(`origin.${origin.key}`)}
+            {where}
+            {origin.key === "unknown"
+              ? null
+              : ` · ${t(`origin.${origin.key}`)}`}
           </>
         }
         wrap
