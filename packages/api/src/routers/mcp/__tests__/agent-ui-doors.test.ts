@@ -235,6 +235,7 @@ describe("synap_set_start_page for a project goes through the surface door's Hom
     });
     expect(h.setProjectHome.mock.calls[0]![1]).toEqual({
       projectId: PROJECT,
+      keyWorkspaceId: null,
       choice: { kind: "document", documentId: DOC, title: "Brief" },
     });
     expect(h.setStartPageDoor).not.toHaveBeenCalled();
@@ -245,6 +246,7 @@ describe("synap_set_start_page for a project goes through the surface door's Hom
     await runProject({ clear: true });
     expect(h.setProjectHome.mock.calls[0]![1]).toEqual({
       projectId: PROJECT,
+      keyWorkspaceId: null,
       choice: null,
     });
   });
