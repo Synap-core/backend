@@ -563,6 +563,33 @@ export function deriveConnection(
 }
 
 /**
+ * Whether a tool just installed can reach its service, as an install's result
+ * says it (`market.install`, kind capability). `state` is null only when no
+ * tool needs a connection; a connection that could not be checked is
+ * `unverified`, never `connected`.
+ */
+export interface MarketInstallConnection {
+  required: boolean;
+  state: CapabilityCardConnection["state"] | "unverified" | null;
+}
+
+/**
+ * The installed card's connection (`deriveConnection`, what the Tools page
+ * draws), said as an install's result: never a second derivation. An
+ * unverified read (the broker faulted) is `unverified`, whatever the
+ * connectable default `state` holds.
+ */
+export function installConnectionOfCard(
+  connection: CapabilityCardConnection | undefined
+): MarketInstallConnection {
+  if (!connection?.required) return { required: false, state: null };
+  return {
+    required: true,
+    state: connection.unverified ? "unverified" : connection.state,
+  };
+}
+
+/**
  * The ONE credential ref a tool's connection is judged by, from its ways to
  * connect (most preferred first; a plain tool has one). With several: the
  * first one already connected (a live provider connection, or an existing

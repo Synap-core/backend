@@ -179,6 +179,11 @@ import {
 } from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
+import {
+  deriveCapabilityAuth,
+  type CapabilityAuthSource,
+} from "@synap-core/types/capability-manifest";
+import type { MarketInstallConnection } from "./capability-catalog.js";
 
 const logger = createLogger({ module: "marketplace-install" });
 
@@ -1321,6 +1326,47 @@ async function applyRendererBundleInstall(
 }
 
 /**
+ * Whether the tool just installed can reach its service: the installed card's
+ * own connection (`buildCapabilityCatalog` → `deriveConnection`, the one the
+ * Tools page and the tool's page draw), never a second derivation. `state` is
+ * null only when no tool of the package needs a connection
+ * (`deriveCapabilityAuth`, the shared "what it needs" rule). A card that
+ * cannot be read, or is not found, is `unverified`: never `connected`.
+ */
+export async function installedConnectionOf(input: {
+  definition: unknown;
+  capabilityId: string | null;
+  userId: string;
+}): Promise<MarketInstallConnection> {
+  const element = capabilityElementOf(input.definition);
+  const need =
+    element && typeof element === "object"
+      ? deriveCapabilityAuth(element as CapabilityAuthSource)
+      : null;
+  if (need && !need.required) return { required: false, state: null };
+  if (input.capabilityId) {
+    try {
+      const { buildCapabilityCatalog, installConnectionOfCard } =
+        await import("./capability-catalog.js");
+      const cards = await buildCapabilityCatalog({
+        userId: input.userId,
+        key: input.capabilityId,
+      });
+      const card = cards.find(
+        (c) => c.source === "installed" && c.id === input.capabilityId
+      );
+      if (card) return installConnectionOfCard(card.connection);
+    } catch (err) {
+      logger.warn(
+        { err, capabilityId: input.capabilityId },
+        "market.install could not read the installed tool's connection"
+      );
+    }
+  }
+  return { required: true, state: "unverified" };
+}
+
+/**
  * The ONE apply function per kind. Called by BOTH the direct-operator path
  * (market.install builtin verb, no agent involved) and the `capability.install`
  * approve-executor (post-approval re-entry) — never re-implemented twice.
@@ -1448,11 +1494,19 @@ export async function applyMarketInstall(
       // Only Synap's own catalog may ship a reader for more than one domain.
       { officialSource: source.official }
     );
+    // Whether it can reach its service, said by the card the Tools page
+    // draws: an install never reads "works" for a tool still unconnected.
+    const connection = await installedConnectionOf({
+      definition,
+      capabilityId: result.created?.container?.id ?? null,
+      userId: input.userId,
+    });
     return {
       kind: "capability",
       key: result.capabilityKey,
       created: result.created,
       webhooks: result.webhooks,
+      connection,
       ...(result.dependencies ? { dependencies: result.dependencies } : {}),
     };
   }

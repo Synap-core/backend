@@ -1,20 +1,20 @@
 /**
- * The guided install (design b6e873ea, founder-validated 10 Dec 2026, slice
- * S1): which steps a package's page draws, what each folded step answers, and
- * the ONE review list. Pure, so every sentence and every step is tested.
+ * The guided install (design b6e873ea, founder-validated 10 Dec 2026; slice
+ * S2 after the founder's dogfood of 13 Dec 2026: fewer steps, and the truth
+ * about the connection): which steps a package's page draws, what each folded
+ * step answers, the ONE review list, and what Ready says about a tool just
+ * added. Pure, so every sentence and every step is tested.
  *
- * The steps are derived from the package, never a fixed strip:
- *   - "Where it applies" folds to its answer when the package declares one
- *     (`preflight.workspace`: `creates` builds its own space, `optional` is
- *     the whole pod unless a space is picked); only `required` asks.
- *   - "One thing to set up first" exists when the pod's preview names what
- *     only a pod admin can set up for its way to connect (`preflight.setup`,
- *     S2), or when the pod refused the install for a setup need (a missing
- *     field or account).
- *   - "Connect" exists when the tool signs in to a service
- *     (`preflight.connect`, S2): connect first, install last (founder, 10 Dec
- *     2026); the connection stays if the person stops there. Ready still
- *     leads with "Connect <service>" when the installed tool needs it.
+ * The steps are derived from the package, never a fixed strip. Typically
+ * two: Add (what you get, the ONE review list, the connect inline when the
+ * tool signs in to a service: connect first, install last) → Ready. Inserted
+ * only when needed:
+ *   - "Where it applies", first, only when the package needs a space picked
+ *     (`preflight.workspace` is `required`); any other answer is one line of
+ *     the review list (`whereLine`), its Change opening the step on demand;
+ *   - "One thing to set up first", when the pod's preview names what only a
+ *     pod admin can set up for its way to connect (`preflight.setup`), or the
+ *     pod refused the install for a setup need (a missing field or account).
  *
  * Every count is said with the vocabulary's own nouns (`countNoun`): a
  * capability is the "tool" a person adds, its verbs are its "actions". The
@@ -26,15 +26,14 @@ import {
   resolveObjectNoun,
   resolveToolLabel,
 } from "@synap-core/types/vocabulary";
-import { countNoun } from "./catalog-model";
+import { countNoun, type InstallConnection } from "./catalog-model";
 import { riskLines } from "./sources-model";
 import type { en } from "./install-copy";
 import type { MarketPreflight, PreflightReport } from "./types";
 
 export type InstallT = TFunction<typeof en>;
 
-export type StepKey =
-  "what" | "where" | "setup" | "connect" | "review" | "ready";
+export type StepKey = "where" | "setup" | "add" | "ready";
 export type StepState = "done" | "current" | "upcoming" | "attention";
 export type WorkspaceNeed = MarketPreflight["workspace"];
 
@@ -56,48 +55,47 @@ export interface FlowFacts {
   spaceName: string | null;
   /** Something only a person can set up comes first (the preview's, or a refusal's). */
   setup: boolean;
-  /** The tool signs in to a service: a Connect step before Review. */
-  connect?: boolean;
-  /** What Connect folds into once done ("Synap's GitHub App"). */
-  connectAnswer?: string | null;
-  /** What "What you get" folds into: the review's headline. */
+  /** What Add folds into once done: the review's headline. */
   headline: string | null;
+}
+
+/** The step a package's page opens on, as its declarations decide. */
+export function firstStep(
+  need: WorkspaceNeed | null,
+  ahead: { setup?: boolean } = {}
+): StepKey {
+  if (need === "required") return "where";
+  return ahead.setup ? "setup" : "add";
 }
 
 /** The step after `at`, as the package's declarations decide. */
 export function nextStep(
   at: StepKey,
-  need: WorkspaceNeed | null,
-  ahead: { setup?: boolean; connect?: boolean } = {}
+  ahead: { setup?: boolean } = {}
 ): StepKey {
-  const afterWhere = ahead.setup
-    ? "setup"
-    : ahead.connect
-      ? "connect"
-      : "review";
   switch (at) {
-    case "what":
-      return need === "required" ? "where" : afterWhere;
     case "where":
-      return afterWhere;
+      return ahead.setup ? "setup" : "add";
     case "setup":
-      return ahead.connect ? "connect" : "review";
-    case "connect":
-      return "review";
-    case "review":
+      return "add";
+    case "add":
     case "ready":
       return "ready";
   }
 }
 
-/** The rail: every step this package needs, in order, each in its state. */
+/**
+ * The rail: every step this package needs, in order, each in its state.
+ * "Where it applies" is on it only when the package needs a space picked,
+ * or while the person reopened it from the review list.
+ */
 export function installSteps(t: InstallT, facts: FlowFacts): FlowStep[] {
   const keys: StepKey[] = [
-    "what",
-    "where",
+    ...(facts.need === "required" || facts.at === "where"
+      ? (["where"] as const)
+      : []),
     ...(facts.setup ? (["setup"] as const) : []),
-    ...(facts.connect ? (["connect"] as const) : []),
-    "review",
+    "add",
     "ready",
   ];
   const at = Math.max(0, keys.indexOf(facts.at));
@@ -127,21 +125,66 @@ export function installSteps(t: InstallT, facts: FlowFacts): FlowStep[] {
 
 function answerOf(t: InstallT, key: StepKey, facts: FlowFacts): string | null {
   switch (key) {
-    case "what":
-      return facts.headline;
     case "where":
-      if (facts.need === "creates") return t("where.creates");
-      return (
-        facts.spaceName ??
-        (facts.need === "optional" ? t("where.podWide") : null)
-      );
-    case "connect":
-      return facts.connectAnswer ?? t("rail.done");
-    case "review":
-      return t("rail.done");
+      return whereAnswer(t, facts.need, facts.spaceName);
+    case "add":
+      return facts.headline ?? t("rail.done");
     default:
       return null;
   }
+}
+
+function whereAnswer(
+  t: InstallT,
+  need: WorkspaceNeed | null,
+  spaceName: string | null
+): string | null {
+  if (need === "creates") return t("where.creates");
+  return spaceName ?? (need === "optional" ? t("where.podWide") : null);
+}
+
+/**
+ * Where it applies, as one line of Add's review list when it is not a step
+ * (the package builds its own space, or is the whole pod unless a space is
+ * picked). `canChange`: the person may pick a space (the step opens on
+ * demand). Null when it is a step (`required`) or not known yet.
+ */
+export function whereLine(
+  t: InstallT,
+  need: WorkspaceNeed | null,
+  spaceName: string | null
+): { text: string; canChange: boolean } | null {
+  if (need === null || need === "required") return null;
+  const where = whereAnswer(t, need, spaceName);
+  if (!where) return null;
+  return need === "creates"
+    ? { text: where, canChange: false }
+    : { text: t("add.where", { where }), canChange: true };
+}
+
+/**
+ * Add's one filled button (connect first, install last): while the
+ * recommended way to connect can be connected here and is not, the filled
+ * move is the connect section's "Connect <service>" and Install is the quiet
+ * "Add without connecting"; once connected, or when there is no way to
+ * connect, Install is the filled move. While a sign-in or the account's read
+ * is in flight, nothing is filled (Install stays quiet). `view` is the connect
+ * view's kind (`ProviderConnectView`), null when the tool connects to nothing
+ * here.
+ */
+export function addActionOf(view: string | null): {
+  install: "primary" | "quiet";
+  label: "add" | "addWithout";
+} {
+  if (view === null || view === "connected")
+    return { install: "primary", label: "add" };
+  if (view === "not_connected" || view === "reconnect")
+    return { install: "quiet", label: "addWithout" };
+  if (view === "waiting" || view === "loading")
+    return { install: "quiet", label: "addWithout" };
+  // Nothing to connect here (no connection service, not offered, an approval
+  // pending, a failed read): adding is the move, said truthfully.
+  return { install: "primary", label: "addWithout" };
 }
 
 /**
@@ -389,7 +432,7 @@ export function reviewLines(
   return lines;
 }
 
-/** What "What you get" folds into: the first line that says what it adds. */
+/** What Add folds into once done: the first line that says what it adds. */
 export function reviewHeadline(lines: readonly ReviewLine[]): string | null {
   return (
     lines.find((l) => l.key.startsWith("adds:") || l.key === "report:create")
@@ -452,41 +495,183 @@ export interface InstalledCard {
   };
 }
 
-/**
- * What Ready offers first for a tool just added: connect its account when the
- * tool needs one that is not connected yet, else open it. Null while the card
- * is not found (another source's tool, a proposal): the page then offers the
- * Tools list.
- */
-export type ReadyNext =
-  | { kind: "connect"; id: string; provider: string; name: string }
-  | { kind: "open"; id: string; name: string };
-
-export function readyNextOf(
+/** The card of the tool `key` (its id, to open it), or null when not found. */
+export function installedCardOf(
   cards: readonly InstalledCard[],
   key: string | null
-): ReadyNext | null {
+): (InstalledCard & { id: string }) | null {
   if (!key) return null;
   const card = cards.find((c) => c.key === key && c.id);
-  if (!card?.id) return null;
-  const account = card.connection;
-  // `missing` and `expired` are connectable; `unavailable` (the pod cannot
-  // offer it) and an unverified read open the tool, whose page says why.
-  if (
-    account?.required &&
-    account.kind === "provider" &&
-    account.provider &&
-    !account.unverified &&
-    (account.state === "missing" || account.state === "expired")
-  ) {
+  return card?.id ? (card as InstalledCard & { id: string }) : null;
+}
+
+/**
+ * The card's own word on the account (`card.connection.state`), handed to the
+ * connect hook as `cardState`: the providers door lists a connection whose
+ * access died as still listed, and only the card says `expired`. Null when
+ * the card is not found, says nothing, or is about another provider than
+ * the one being connected (`provider`, when given).
+ */
+export function cardStateOf(
+  cards: readonly InstalledCard[] | undefined,
+  key: string | null,
+  provider?: string | null
+): "connected" | "missing" | "expired" | "unavailable" | null {
+  const connection = cards?.find((c) => c.key === key)?.connection;
+  if (provider && connection?.provider !== provider) return null;
+  const state = connection?.state;
+  return state === "connected" ||
+    state === "missing" ||
+    state === "expired" ||
+    state === "unavailable"
+    ? state
+    : null;
+}
+
+/**
+ * What Ready says about a tool just added: one status, its tone, its words
+ * and its ONE next move. Never "it works" unless the connection is connected
+ * or the tool needs none.
+ */
+export type TruthStatus =
+  | "ready"
+  | "not_connected"
+  | "waiting"
+  | "reconnect"
+  | "connect_failed"
+  | "unchecked"
+  | "unavailable";
+
+export interface InstallTruth {
+  status: TruthStatus;
+  tone: "healthy" | "stale" | "down" | "unknown";
+  headline: string;
+  /** A second line, when the headline needs its why. */
+  why: string | null;
+  /**
+   * The ONE filled move: try its first read, open the tool, the connect
+   * section's own Connect / Reconnect, or read the connection again. Null
+   * while the sign-in runs in the other tab (nothing to do here).
+   */
+  primary: "try" | "open" | "connect" | "reconnect" | "retry" | null;
+}
+
+/**
+ * The truth about a tool just added (founder dogfood, 13 Dec 2026).
+ * `connection` is the install result's; `client` is the live connect view's
+ * kind on this page (`ProviderConnectView`), null when the tool has no
+ * account to connect here (a key, set on the tool's page). While that view
+ * is loading, or when there is none, the install result decides; a live view
+ * that answered wins (a connect just made, an account disconnected since).
+ * `startFailed`: the last sign-in could not start.
+ */
+export function installTruthOf(
+  t: InstallT,
+  input: {
+    connection: InstallConnection | null;
+    client: string | null;
+    startFailed?: boolean;
+    name: string;
+    service: string;
+    canTry: boolean;
+  }
+): InstallTruth {
+  const { name, service, canTry } = input;
+  // An account to connect here, even while its read is in flight.
+  const connectable = input.client !== null;
+  const client = input.client === "loading" ? null : input.client;
+  const ready = (): InstallTruth => ({
+    status: "ready",
+    tone: "healthy",
+    headline: t("truth.ready", { name }),
+    why: null,
+    primary: canTry ? "try" : "open",
+  });
+  const notConnected = (): InstallTruth => ({
+    status: "not_connected",
+    tone: "stale",
+    headline: t("truth.notConnected"),
+    why: t("truth.notConnectedWhy", { service }),
+    // With no account to connect here (a key), the tool's page takes it.
+    primary: connectable ? "connect" : "open",
+  });
+  const reconnect = (): InstallTruth => ({
+    status: "reconnect",
+    tone: "down",
+    headline: t("truth.reconnect"),
+    why: t("truth.reconnectWhy", { service }),
+    primary: connectable ? "reconnect" : "open",
+  });
+  const unchecked = (): InstallTruth => ({
+    status: "unchecked",
+    tone: "unknown",
+    headline: t("truth.unchecked"),
+    why: t("truth.uncheckedWhy", { service }),
+    primary: "retry",
+  });
+  const unavailable = (): InstallTruth => ({
+    status: "unavailable",
+    tone: "down",
+    headline: t("truth.unavailable", { service }),
+    why: null,
+    primary: "open",
+  });
+
+  const connection = input.connection;
+  // The result says nothing (an older pod): nothing is claimed.
+  if (!connection) return unchecked();
+  if (!connection.required) return ready();
+
+  if (input.startFailed && client !== "waiting" && client !== "connected") {
     return {
-      kind: "connect",
-      id: card.id,
-      provider: account.provider,
-      name: card.name,
+      status: "connect_failed",
+      tone: "down",
+      headline: t("truth.connectFailed", { service }),
+      why: null,
+      primary: "connect",
     };
   }
-  return { kind: "open", id: card.id, name: card.name };
+  switch (client) {
+    case "connected":
+      return ready();
+    case "waiting":
+      return {
+        status: "waiting",
+        tone: "stale",
+        headline: t("truth.waiting", { service }),
+        why: null,
+        primary: null,
+      };
+    case "pending_install":
+      return {
+        status: "waiting",
+        tone: "stale",
+        headline: t("truth.pending", { service }),
+        why: null,
+        primary: null,
+      };
+    case "not_connected":
+      return notConnected();
+    case "reconnect":
+      return reconnect();
+    case "failed":
+      return unchecked();
+    case "no_broker":
+    case "not_offered":
+      return unavailable();
+  }
+  switch (connection.state) {
+    case "connected":
+      return ready();
+    case "missing":
+      return notConnected();
+    case "expired":
+      return reconnect();
+    case "unavailable":
+      return unavailable();
+    default:
+      return unchecked();
+  }
 }
 
 /** A template's declared first job (`meta.start.firstSession`), or null. */
@@ -507,10 +692,10 @@ export type ConnectWay = NonNullable<
 >["ways"][number];
 
 /**
- * What the Connect step offers: the recommended way that signs in to a
- * service (the step connects it inline), and every other way behind "Other
- * ways to connect". Null when no way signs in to a service (a key is asked
- * among Review's details): then there is no Connect step.
+ * What Add's connect block offers: the recommended way that signs in to a
+ * service (connected inline, connect first, install last), and every other
+ * way behind "Other ways to connect". Null when no way signs in to a service
+ * (a key is asked among Add's details): then Add has no connect block.
  */
 export function connectPlanOf(connect: MarketPreflight["connect"]): {
   way: ConnectWay & { provider: string };

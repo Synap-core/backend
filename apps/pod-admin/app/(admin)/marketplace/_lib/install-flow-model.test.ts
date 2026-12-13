@@ -1,18 +1,24 @@
 /**
- * The guided install's model (design b6e873ea, slice S1): the steps a
- * package needs, what each folds into, the ONE review list, the setup need
- * read off the pod's typed refusal, and Ready's first door.
+ * The guided install's model (design b6e873ea; S2 after the founder's dogfood
+ * of 13 Dec 2026): the steps a package needs (typically Add → Ready), what
+ * each folds into, the ONE review list, Add's one filled button, the setup
+ * need read off the pod's typed refusal, and the truth Ready says about a
+ * tool's connection.
  */
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
 import { en, fr } from "./install-copy";
 import {
+  addActionOf,
+  cardStateOf,
   connectPlanOf,
   firstRunArgs,
   firstSessionOf,
+  firstStep,
+  installedCardOf,
   installSteps,
+  installTruthOf,
   nextStep,
-  readyNextOf,
   reviewHeadline,
   reviewLines,
   setupNeedFromPreview,
@@ -21,6 +27,7 @@ import {
   updateSteps,
   wayLines,
   wayName,
+  whereLine,
   type ConnectWay,
   type FlowFacts,
 } from "./install-flow-model";
@@ -97,7 +104,7 @@ describe("reviewLines — the ONE review list", () => {
     for (const item of line!.items) expect(item).not.toMatch(/_/);
   });
 
-  it("is the folded answer of What you get", () => {
+  it("is the folded answer of Add", () => {
     expect(reviewHeadline(reviewLines(t, githubPreview()))).toBe(
       "Adds the tool GitHub with 9 actions"
     );
@@ -182,7 +189,7 @@ describe("reviewLines — the ONE review list", () => {
 
 function facts(over: Partial<FlowFacts>): FlowFacts {
   return {
-    at: "what",
+    at: "add",
     need: "optional",
     spaceName: null,
     setup: false,
@@ -192,66 +199,91 @@ function facts(over: Partial<FlowFacts>): FlowFacts {
 }
 
 describe("installSteps — derived from the package, one at a time", () => {
-  it("skips Where to its declared answer for a pod-wide tool", () => {
-    expect(nextStep("what", "optional")).toBe("review");
-    const steps = installSteps(t, facts({ at: "review" }));
+  it("is Add then Ready for a pod-wide tool: no What, no Review, no Where", () => {
+    expect(firstStep("optional")).toBe("add");
+    expect(nextStep("add")).toBe("ready");
+    const steps = installSteps(t, facts({ at: "add" }));
     expect(steps.map((s) => [s.key, s.state])).toEqual([
-      ["what", "done"],
-      ["where", "done"],
-      ["review", "current"],
+      ["add", "current"],
       ["ready", "upcoming"],
     ]);
-    const where = steps[1]!;
-    expect(where.answer).toBe("The whole pod");
-    expect(where.canChange).toBe(true);
-    expect(steps[0]!.answer).toBe("Adds the tool GitHub with 9 actions");
   });
 
-  it("folds a template's Where to the space it creates, with no Change", () => {
-    expect(nextStep("what", "creates")).toBe("review");
-    const where = installSteps(t, facts({ at: "review", need: "creates" }))[1]!;
-    expect(where.answer).toBe("Creates its own space");
-    expect(where.canChange).toBe(false);
+  it("says a declared Where as one line of Add's review list, with Change", () => {
+    expect(whereLine(t, "optional", null)).toEqual({
+      text: "Applies to: The whole pod",
+      canChange: true,
+    });
+    expect(whereLine(t, "optional", "Sales")).toEqual({
+      text: "Applies to: Sales",
+      canChange: true,
+    });
+    expect(whereLine(t, "creates", null)).toEqual({
+      text: "Creates its own space",
+      canChange: false,
+    });
+    expect(
+      installSteps(t, facts({ need: "creates" })).map((s) => s.key)
+    ).toEqual(["add", "ready"]);
   });
 
-  it("asks Where when the package needs a space", () => {
-    expect(nextStep("what", "required")).toBe("where");
+  it("asks Where first, as a step, only when the package needs a space", () => {
+    expect(whereLine(t, "required", null)).toBeNull();
+    expect(firstStep("required")).toBe("where");
+    expect(nextStep("where")).toBe("add");
     const steps = installSteps(t, facts({ at: "where", need: "required" }));
-    expect(steps[1]!.state).toBe("current");
-    expect(steps[1]!.answer).toBeNull();
+    expect(steps.map((s) => [s.key, s.state])).toEqual([
+      ["where", "current"],
+      ["add", "upcoming"],
+      ["ready", "upcoming"],
+    ]);
+    expect(steps[0]!.answer).toBeNull();
+    const after = installSteps(
+      t,
+      facts({ at: "add", need: "required", spaceName: "Sales" })
+    );
+    expect(after[0]).toMatchObject({
+      key: "where",
+      state: "done",
+      answer: "Sales",
+      canChange: true,
+    });
+  });
+
+  it("puts Where on the rail while the person reopened it from the list", () => {
+    expect(installSteps(t, facts({ at: "where" })).map((s) => s.key)).toEqual([
+      "where",
+      "add",
+      "ready",
+    ]);
   });
 
   it("shows only the name of a step not reached", () => {
-    const steps = installSteps(t, facts({ at: "what" }));
+    const steps = installSteps(t, facts({ at: "add" }));
     expect(steps.filter((s) => s.state === "current")).toHaveLength(1);
-    for (const s of steps.slice(1)) {
-      expect(s.state).toBe("upcoming");
-      expect(s.answer).toBeNull();
-    }
+    expect(steps[1]!.state).toBe("upcoming");
+    expect(steps[1]!.answer).toBeNull();
   });
 
-  it("inserts the setup step only when the pod refused for a setup need", () => {
+  it("inserts the setup step only when one is needed, before Add", () => {
     expect(installSteps(t, facts({})).map((s) => s.key)).not.toContain("setup");
+    expect(firstStep("optional", { setup: true })).toBe("setup");
+    expect(firstStep("required", { setup: true })).toBe("where");
+    expect(nextStep("where", { setup: true })).toBe("setup");
+    expect(nextStep("setup", { setup: true })).toBe("add");
     const steps = installSteps(t, facts({ at: "setup", setup: true }));
-    expect(steps.map((s) => s.key)).toEqual([
-      "what",
-      "where",
-      "setup",
-      "review",
-      "ready",
-    ]);
-    expect(steps[2]!.state).toBe("attention");
+    expect(steps.map((s) => s.key)).toEqual(["setup", "add", "ready"]);
+    expect(steps[0]!.state).toBe("attention");
   });
 
-  it("closes every door once it is added", () => {
-    const steps = installSteps(t, facts({ at: "ready", spaceName: "Sales" }));
-    expect(steps.map((s) => s.state)).toEqual([
-      "done",
-      "done",
-      "done",
-      "current",
-    ]);
-    expect(steps[1]!.answer).toBe("Sales");
+  it("folds Add into what it added, and closes every door once added", () => {
+    const steps = installSteps(
+      t,
+      facts({ at: "ready", need: "required", spaceName: "Sales" })
+    );
+    expect(steps.map((s) => s.state)).toEqual(["done", "done", "current"]);
+    expect(steps[0]!.answer).toBe("Sales");
+    expect(steps[1]!.answer).toBe("Adds the tool GitHub with 9 actions");
     expect(steps.some((s) => s.canChange)).toBe(false);
   });
 });
@@ -309,66 +341,165 @@ describe("setupNeedOf — the pod's typed refusal, never its message", () => {
   });
 });
 
-describe("readyNextOf — Ready's first door for a tool just added", () => {
-  const card = (connection?: object) => ({
-    id: "c-1",
-    key: "github",
-    name: "GitHub",
-    ...(connection ? { connection } : {}),
+describe("the tool's card on this page", () => {
+  const cards = [
+    {
+      id: "c-1",
+      key: "github",
+      name: "GitHub",
+      connection: {
+        required: true,
+        kind: "provider",
+        provider: "github",
+        state: "expired",
+      },
+    },
+    { id: null, key: "gmail", name: "Gmail" },
+  ];
+
+  it("finds the installed card to open, by key", () => {
+    expect(installedCardOf(cards, "github")?.id).toBe("c-1");
+    expect(installedCardOf(cards, "gmail")).toBeNull();
+    expect(installedCardOf(cards, null)).toBeNull();
   });
 
-  it("leads with Connect when its account is not connected yet", () => {
-    expect(
-      readyNextOf(
-        [
-          card({
-            required: true,
-            kind: "provider",
-            provider: "github",
-            state: "missing",
-          }),
-        ],
-        "github"
-      )
-    ).toEqual({
-      kind: "connect",
-      id: "c-1",
-      provider: "github",
+  it("hands the card's word on the account to the connect (expired is only the card's)", () => {
+    expect(cardStateOf(cards, "github")).toBe("expired");
+    expect(cardStateOf(cards, "github", "github")).toBe("expired");
+    // Another provider's connect never reads this card.
+    expect(cardStateOf(cards, "github", "google")).toBeNull();
+    expect(cardStateOf(cards, "gmail")).toBeNull();
+    expect(cardStateOf(undefined, "github")).toBeNull();
+  });
+});
+
+describe("installTruthOf — Ready never says it works unless it can", () => {
+  const truth = (
+    connection: Parameters<typeof installTruthOf>[1]["connection"],
+    client: string | null,
+    over: { startFailed?: boolean; canTry?: boolean } = {}
+  ) =>
+    installTruthOf(t, {
+      connection,
+      client,
       name: "GitHub",
+      service: "GitHub",
+      canTry: true,
+      ...over,
+    });
+  const MISSING = { required: true, state: "missing" } as const;
+
+  it("not connected: says so, and the connect section's Connect is the move", () => {
+    expect(truth(MISSING, "not_connected")).toEqual({
+      status: "not_connected",
+      tone: "stale",
+      headline: "Installed · not connected yet",
+      why: "Connect your GitHub account so its actions can run.",
+      primary: "connect",
+    });
+    // The live view still loading: the install result decides.
+    expect(truth(MISSING, "loading")).toMatchObject({
+      status: "not_connected",
+      primary: "connect",
+    });
+    // A key, set on the tool's page: Open is the move.
+    expect(truth(MISSING, null)).toMatchObject({
+      status: "not_connected",
+      primary: "open",
     });
   });
 
-  it("opens the tool when it is connected, needs nothing, or cannot be offered", () => {
-    for (const connection of [
-      {
-        required: true,
-        kind: "provider",
-        provider: "github",
-        state: "connected",
-      },
-      {
-        required: true,
-        kind: "provider",
-        provider: "github",
-        state: "unavailable",
-      },
-      {
-        required: true,
-        kind: "provider",
-        provider: "github",
-        state: "missing",
-        unverified: { reason: "broker", message: "down" },
-      },
-      undefined,
-    ]) {
-      expect(readyNextOf([card(connection)], "github")?.kind).toBe("open");
+  it("connecting: waits for the service, with nothing filled", () => {
+    expect(truth(MISSING, "waiting")).toMatchObject({
+      status: "waiting",
+      headline: "Waiting for GitHub…",
+      primary: null,
+    });
+  });
+
+  it("connected: ready, with Try it; a connect just made flips it", () => {
+    expect(truth({ required: true, state: "connected" }, null)).toEqual({
+      status: "ready",
+      tone: "healthy",
+      headline: "GitHub is ready",
+      why: null,
+      primary: "try",
+    });
+    expect(truth(MISSING, "connected")).toMatchObject({
+      status: "ready",
+      primary: "try",
+    });
+    const CONNECTED = { required: true, state: "connected" } as const;
+    expect(truth(CONNECTED, null, { canTry: false }).primary).toBe("open");
+  });
+
+  it("needs re-auth: says so, and Reconnect is the move", () => {
+    const EXPIRED = { required: true, state: "expired" } as const;
+    expect(truth(EXPIRED, "loading")).toMatchObject({
+      status: "reconnect",
+      headline: "Needs you to reconnect",
+    });
+    expect(truth(MISSING, "reconnect")).toMatchObject({
+      status: "reconnect",
+      tone: "down",
+      primary: "reconnect",
+    });
+  });
+
+  it("connect failed: says it did not go through, and Connect again", () => {
+    const failed = truth(MISSING, "not_connected", { startFailed: true });
+    expect(failed).toMatchObject({
+      status: "connect_failed",
+      tone: "down",
+      headline: "Connecting GitHub didn't go through",
+      primary: "connect",
+    });
+  });
+
+  it("could not check: never works, Try again", () => {
+    for (const [connection, client] of [
+      [{ required: true, state: "unverified" }, null],
+      [{ required: true, state: "unverified" }, "loading"],
+      [MISSING, "failed"],
+      // The pod reported nothing (an older pod): nothing is claimed.
+      [null, null],
+    ] as const) {
+      expect(truth(connection, client)).toMatchObject({
+        status: "unchecked",
+        headline: "Could not check the connection",
+        primary: "retry",
+      });
     }
   });
 
-  it("is null when the tool is not found", () => {
-    expect(readyNextOf([card()], "gmail")).toBeNull();
-    expect(readyNextOf([{ ...card(), id: null }], "github")).toBeNull();
-    expect(readyNextOf([card()], null)).toBeNull();
+  it("this pod cannot offer it: says so, opens the tool", () => {
+    const UNAVAILABLE = { required: true, state: "unavailable" } as const;
+    expect(truth(UNAVAILABLE, null)).toMatchObject({
+      status: "unavailable",
+      tone: "down",
+      primary: "open",
+    });
+    expect(truth(MISSING, "no_broker").status).toBe("unavailable");
+  });
+
+  it("no connection needed: ready", () => {
+    expect(truth({ required: false, state: null }, null)).toMatchObject({
+      status: "ready",
+      headline: "GitHub is ready",
+    });
+  });
+
+  it("speaks French", () => {
+    const fr_ = createT("fr", { en, fr });
+    expect(
+      installTruthOf(fr_, {
+        connection: MISSING,
+        client: "not_connected",
+        name: "GitHub",
+        service: "GitHub",
+        canTry: true,
+      }).headline
+    ).toBe("Installé · pas encore connecté");
   });
 });
 
@@ -412,39 +543,44 @@ const TOKEN_WAY: ConnectWay = {
   verbs: [],
 };
 
-describe("connect first, install last (S2)", () => {
-  it("puts Connect before Review, after a setup the preview names", () => {
-    expect(nextStep("what", "optional", { connect: true })).toBe("connect");
-    expect(nextStep("connect", "optional", { connect: true })).toBe("review");
-    expect(nextStep("what", "optional", { setup: true, connect: true })).toBe(
-      "setup"
-    );
-    expect(nextStep("setup", "optional", { setup: true, connect: true })).toBe(
-      "connect"
-    );
-    expect(nextStep("where", "required", { connect: true })).toBe("connect");
-    const steps = installSteps(
-      t,
-      facts({
-        at: "review",
-        connect: true,
-        connectAnswer: "Synap's GitHub App",
-      })
-    );
-    expect(steps.map((s) => [s.key, s.state])).toEqual([
-      ["what", "done"],
-      ["where", "done"],
-      ["connect", "done"],
-      ["review", "current"],
-      ["ready", "upcoming"],
-    ]);
-    expect(steps[2]!.answer).toBe("Synap's GitHub App");
+describe("connect first, install last (S2), inline in Add", () => {
+  it("one filled button: Connect while it can be connected and is not", () => {
+    expect(addActionOf("not_connected")).toEqual({
+      install: "quiet",
+      label: "addWithout",
+    });
+    expect(addActionOf("reconnect")).toEqual({
+      install: "quiet",
+      label: "addWithout",
+    });
+    expect(addActionOf("connected")).toEqual({
+      install: "primary",
+      label: "add",
+    });
+    // No way to connect: Install is the move.
+    expect(addActionOf(null)).toEqual({ install: "primary", label: "add" });
   });
 
-  it("a tool with no account has no Connect step", () => {
-    expect(installSteps(t, facts({})).map((s) => s.key)).not.toContain(
-      "connect"
-    );
+  it("nothing filled while a sign-in or the account's read is in flight", () => {
+    expect(addActionOf("waiting").install).toBe("quiet");
+    expect(addActionOf("loading").install).toBe("quiet");
+  });
+
+  it("nothing to connect here: adding is the move, said truthfully", () => {
+    const views = ["no_broker", "not_offered", "failed", "pending_install"];
+    for (const view of views) {
+      expect(addActionOf(view)).toEqual({
+        install: "primary",
+        label: "addWithout",
+      });
+    }
+  });
+
+  it("connecting is never a step of its own", () => {
+    expect(installSteps(t, facts({})).map((s) => s.key)).toEqual([
+      "add",
+      "ready",
+    ]);
   });
 
   it("offers the recommended way that signs in to a service, the rest behind a disclosure", () => {

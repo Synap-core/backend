@@ -18,12 +18,11 @@ export const en = {
   "rail.reassure.update": "Nothing changes until you update.",
   "rail.position": "Step {n} of {total}: {label}",
 
-  "step.what": "What you get",
   "step.where": "Where it applies",
   "step.setup": "One thing to set up first",
-  "step.connect": "Connect your account",
-  "step.review": "Review and add",
-  "step.ready": "Ready",
+  "step.add": "Add to your pod",
+  "step.ready": "Added",
+  "step.sent": "Sent for review",
   "step.news": "What's new",
   "step.reviewUpdate": "Review the update",
   "step.updated": "Updated",
@@ -37,8 +36,6 @@ export const en = {
   "where.failed": "Couldn't list the spaces.",
   "where.continue": "Continue",
 
-  "what.from": "From {source}",
-  "what.continue": "Set up {name}",
   "what.noPreview":
     "The pod couldn't check this package against your pod. Nothing was written.",
   "what.checking": "Checking it against your pod…",
@@ -58,8 +55,9 @@ export const en = {
   "connect.othersWhen":
     "Another way is chosen on the tool's page once it is added.",
   "connect.kept": "The connection stays, even if you stop here.",
-  "connect.continue": "Continue",
-  "connect.later": "Connect later",
+
+  "add.where": "Applies to: {where}",
+  "add.without": "Add without connecting",
 
   "setup.check": "Check again",
 
@@ -121,14 +119,28 @@ export const en = {
   "ready.installed": "{name} is on your pod.",
   "ready.proposed":
     "Sent for review. It is added once someone with access approves it.",
-  "ready.connect": "Connect {service}",
-  "ready.connectWhy": "Connect your {service} account so its actions can run.",
   "ready.open": "Open {name}",
   "ready.openSpace": "Open the space",
   "ready.openReview": "Open in Review",
   "ready.allTools": "All tools",
   "ready.firstSession": "First thing to do there: {title}",
   "ready.toolFailed": "Couldn't read the tool just added.",
+
+  "truth.ready": "{name} is ready",
+  "truth.notConnected": "Installed · not connected yet",
+  "truth.notConnectedWhy":
+    "Connect your {service} account so its actions can run.",
+  "truth.waiting": "Waiting for {service}…",
+  "truth.pending": "Installed · {service} waits on an approval",
+  "truth.reconnect": "Needs you to reconnect",
+  "truth.reconnectWhy":
+    "Its access to {service} stopped working: reconnect so its actions can run.",
+  "truth.connectFailed": "Connecting {service} didn't go through",
+  "truth.unchecked": "Could not check the connection",
+  "truth.uncheckedWhy":
+    "It is installed, but the pod couldn't tell whether {service} is connected. Its actions may not run.",
+  "truth.unavailable": "Installed · this pod can't connect {service} yet",
+  "truth.retry": "Try again",
 
   "update.version": "{from} → {to}",
 } as const;
@@ -144,12 +156,11 @@ export const fr: Catalog<typeof en> = {
   "rail.reassure.update": "Rien ne change tant que vous ne mettez pas à jour.",
   "rail.position": "Étape {n} sur {total} : {label}",
 
-  "step.what": "Ce que vous obtenez",
   "step.where": "Où il s’applique",
   "step.setup": "Une chose à préparer d’abord",
-  "step.connect": "Connecter votre compte",
-  "step.review": "Vérifier et ajouter",
-  "step.ready": "Prêt",
+  "step.add": "Ajouter à votre pod",
+  "step.ready": "Ajouté",
+  "step.sent": "Envoyé pour vérification",
   "step.news": "Les nouveautés",
   "step.reviewUpdate": "Vérifier la mise à jour",
   "step.updated": "Mis à jour",
@@ -163,8 +174,6 @@ export const fr: Catalog<typeof en> = {
   "where.failed": "Impossible de lister les espaces.",
   "where.continue": "Continuer",
 
-  "what.from": "Depuis {source}",
-  "what.continue": "Configurer {name}",
   "what.noPreview":
     "Le pod n’a pas pu vérifier ce paquet sur votre pod. Rien n’a été écrit.",
   "what.checking": "Vérification sur votre pod…",
@@ -186,8 +195,9 @@ export const fr: Catalog<typeof en> = {
   "connect.othersWhen":
     "Une autre façon se choisit sur la page de l’outil, une fois ajouté.",
   "connect.kept": "La connexion reste, même si vous vous arrêtez ici.",
-  "connect.continue": "Continuer",
-  "connect.later": "Connecter plus tard",
+
+  "add.where": "S’applique à : {where}",
+  "add.without": "Ajouter sans connecter",
 
   "setup.check": "Vérifier à nouveau",
 
@@ -251,15 +261,29 @@ export const fr: Catalog<typeof en> = {
   "ready.installed": "{name} est sur votre pod.",
   "ready.proposed":
     "Envoyé pour vérification. Il est ajouté dès qu’une personne autorisée l’approuve.",
-  "ready.connect": "Connecter {service}",
-  "ready.connectWhy":
-    "Connectez votre compte {service} pour que ses actions puissent s’exécuter.",
   "ready.open": "Ouvrir {name}",
   "ready.openSpace": "Ouvrir l’espace",
   "ready.openReview": "Ouvrir dans À vérifier",
   "ready.allTools": "Tous les outils",
   "ready.firstSession": "Première chose à y faire : {title}",
   "ready.toolFailed": "Impossible de lire l’outil qui vient d’être ajouté.",
+
+  "truth.ready": "{name} est prêt",
+  "truth.notConnected": "Installé · pas encore connecté",
+  "truth.notConnectedWhy":
+    "Connectez votre compte {service} pour que ses actions puissent s’exécuter.",
+  "truth.waiting": "En attente de {service}…",
+  "truth.pending": "Installé · {service} attend une approbation",
+  "truth.reconnect": "Vous devez le reconnecter",
+  "truth.reconnectWhy":
+    "Son accès à {service} ne fonctionne plus : reconnectez-le pour que ses actions puissent s’exécuter.",
+  "truth.connectFailed": "La connexion à {service} n’a pas abouti",
+  "truth.unchecked": "Impossible de vérifier la connexion",
+  "truth.uncheckedWhy":
+    "Il est installé, mais le pod n’a pas pu savoir si {service} est connecté. Ses actions risquent de ne pas s’exécuter.",
+  "truth.unavailable":
+    "Installé · ce pod ne peut pas encore connecter {service}",
+  "truth.retry": "Réessayer",
 
   "update.version": "{from} → {to}",
 };
