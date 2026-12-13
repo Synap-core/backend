@@ -438,6 +438,9 @@ export {
   notifyIntelligenceServiceUnhealthy,
   type NotifyIntelligenceServiceUnhealthyInput,
 } from "./services/connection-health/notify-service-unhealthy.js";
+// Exported for @synap/jobs' `registerParkedEventsSignal` IoC slot (the
+// event outbox sweeper's parked types → one bell card per type per day).
+export { raiseParkedEventSignals } from "./services/event-outbox/parked-events-signal.js";
 export {
   runCalBackfill,
   type RunCalBackfillResult,

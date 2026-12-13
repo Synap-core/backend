@@ -508,7 +508,9 @@ export {
   orderOwedEvents,
   pruneOwedEvents,
   countParkedEvents,
+  summarizeParkedEventTypes,
   owedEventLogged,
+  type ParkedEventTypeSummary,
   type EventOutboxInsert,
   type OwedEventRow,
 } from "./services/event-outbox.js";
