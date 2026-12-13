@@ -662,3 +662,129 @@ describe("replacing an object's look in a slot", () => {
     expect(homes.rows.map((r) => r.to_id)).toEqual([board]);
   });
 });
+
+describe("a document's own look (Look picker slice 3): the cell in its detail slot", () => {
+  const DOC = randomUUID(); // a document in W
+  const PLAIN = randomUUID(); // a document in W that carries no look
+  const anchor = { kind: "document" as const, id: DOC };
+  const lookEdges = async (docId: string) =>
+    (
+      await q<{ to_id: string; cell_type: string }>(
+        `select l.to_id, c.cell_type from links l join cell_instances c on c.id::text = l.to_id
+         where l.from_type='document' and l.from_id=$1 and l.link_type='attaches'
+           and l.metadata->>'slot' = 'detail'`,
+        [docId]
+      )
+    ).rows;
+  const looksOf = async (userId: string, docId: string) => {
+    const { readAnchorLooks } = await import("./attach.js");
+    const { AccessContext } = await import("../../access/context.js");
+    return readAnchorLooks(AccessContext.operator({ userId }), {
+      kind: "document",
+      id: docId,
+    });
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+       values ($1,$2,$3,'Board memo','markdown',1,1), ($4,$2,$3,'Plain memo','markdown',1,1)`,
+      [DOC, ALICE, W, PLAIN]
+    );
+  });
+
+  it("a document with no look reads as no look (the host draws its editor, as before)", async () => {
+    expect(await looksOf(ALICE, PLAIN)).toEqual({
+      "entity-detail": null,
+      "entity-card": null,
+    });
+  });
+
+  it("the space's editor saves a look directly: a cell in the document's space, governed in that space", async () => {
+    const res = await caller(BOB).create({
+      anchor,
+      body: "cell",
+      title: "Report",
+      spec: { cellKey: "generated:report" },
+      slot: "detail",
+    });
+    expect(res).toMatchObject({
+      status: "created",
+      surface: { type: "cell_instance" },
+    });
+    expect(h.permCalls[0]).toMatchObject({
+      subjectType: "surface",
+      action: "create",
+      workspaceId: W,
+    });
+    expect((await lookEdges(DOC)).map((r) => r.cell_type)).toEqual([
+      "generated:report",
+    ]);
+    const cell = await q<{ workspace_id: string }>(
+      `select workspace_id from cell_instances where id=$1`,
+      [(res as { surface: { id: string } }).surface.id]
+    );
+    expect(cell.rows[0]?.workspace_id).toBe(W);
+    // The one reader answers it as the document's detail look.
+    expect((await looksOf(ALICE, DOC))?.["entity-detail"]).toMatchObject({
+      body: "cell",
+      cellKey: "generated:report",
+    });
+    // And the find door lists it on the document.
+    const { rows } = await caller(ALICE).forObject({
+      kind: "document",
+      id: DOC,
+    });
+    expect(rows).toEqual([
+      expect.objectContaining({
+        relation: "attached",
+        slot: "detail",
+        body: "cell",
+        cellKey: "generated:report",
+      }),
+    ]);
+  });
+
+  it("one look per slot: a second look replaces the first, whose cell instance goes", async () => {
+    const [before] = await lookEdges(DOC);
+    await caller(ALICE).create({
+      anchor,
+      body: "cell",
+      title: "One-pager",
+      spec: { cellKey: "generated:one-pager" },
+      slot: "detail",
+    });
+    expect((await lookEdges(DOC)).map((r) => r.cell_type)).toEqual([
+      "generated:one-pager",
+    ]);
+    const gone = await q(`select id from cell_instances where id::text=$1`, [
+      before!.to_id,
+    ]);
+    expect(gone.rows).toEqual([]);
+  });
+
+  it("an agent's look is a proposal: nothing changes until it is approved", async () => {
+    const res = await caller(ALICE, true).create({
+      anchor,
+      body: "cell",
+      title: "Deck",
+      spec: { cellKey: "generated:deck" },
+      slot: "detail",
+    });
+    expect(res).toMatchObject({ status: "proposed" });
+    expect((await lookEdges(DOC)).map((r) => r.cell_type)).toEqual([
+      "generated:one-pager",
+    ]);
+  });
+
+  it("a look whose cell instance was removed reads as no look, never an error", async () => {
+    const [current] = await lookEdges(DOC);
+    await q(`delete from cell_instances where id::text=$1`, [current!.to_id]);
+    expect((await looksOf(ALICE, DOC))?.["entity-detail"]).toBeNull();
+  });
+
+  it("a document the reader cannot see carries no look they may read", async () => {
+    const outsider = randomUUID();
+    expect(await looksOf(outsider, DOC)).toBeNull();
+  });
+});

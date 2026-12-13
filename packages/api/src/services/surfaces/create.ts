@@ -47,7 +47,7 @@ import {
   attachmentMetaProblem,
   insertAttachment,
   replaceSlot,
-  isScopeHomeSlot,
+  isOneLookSlot,
   surfaceShapeProblem,
   type SurfaceActor,
   type SurfaceDenied,
@@ -223,9 +223,10 @@ export async function createSurface(
     bodyWorkspaceId: bodyWs,
     ...(input.slot ? { slot: input.slot } : {}),
     ...(input.label?.trim() ? { label: input.label.trim() } : {}),
-    // A space's or a project's Home (its `detail` slot) holds one look: a
-    // surface made there always replaces the one it had (lane H3).
-    ...((options.replaceSlot || isScopeHomeSlot(input.anchor, input.slot)) &&
+    // A slot that holds one look (a space's or a project's Home, a
+    // document's look: `isOneLookSlot`): a surface made there always
+    // replaces the one it had.
+    ...((options.replaceSlot || isOneLookSlot(input.anchor, input.slot)) &&
     input.slot
       ? { replaceSlot: true }
       : {}),

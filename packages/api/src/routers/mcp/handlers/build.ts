@@ -153,7 +153,10 @@ function refusalOf(
 async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
-    anchor: { kind: "playbook" | "workspace" | "project"; id: string };
+    anchor: {
+      kind: "playbook" | "workspace" | "project" | "document";
+      id: string;
+    };
     target: { kind: string; id: string };
     slot: string;
     cellKey: string | null;
@@ -552,6 +555,21 @@ export const buildHandlers = {
       return promoteOntoAttachment(ctx, {
         anchor: { kind: "playbook", id: target.id },
         target: { kind: "playbook", id: target.id },
+        slot,
+        cellKey: clear ? null : cellKey!,
+        props,
+        workspaceId,
+        reasoning,
+      });
+    }
+    // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
+    // store `attaches`): the same alias, the cell attached in the document's
+    // `detail` slot (made in the document's space unless `workspaceId` names
+    // another), the slot's earlier look taken off.
+    if (target.kind === "document") {
+      return promoteOntoAttachment(ctx, {
+        anchor: { kind: "document", id: target.id },
+        target: { kind: "document", id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,

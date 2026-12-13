@@ -1,7 +1,7 @@
 /**
  * Renderer TARGETS — the ONE vocabulary of "what a renderer can be bound to".
  *
- * A renderer binding says: for this target, in this slot, show this cell. Seven
+ * A renderer binding says: for this target, in this slot, show this cell. Eight
  * kinds of target carry one today, and every door reads this table instead of
  * spelling its own list:
  *
@@ -29,6 +29,17 @@
  *                    Home by the kind its id opens as, `workspace` or
  *                    `project` (`storedAs: "opened"`), never `home`: a person
  *                    may mint a kind of their own named "home".
+ *   - `document`   — ONE document's look (Look picker slice 3, decisions
+ *                    059ffd49 and 121fed9e): the cell attached in the
+ *                    document's `detail` slot, store `attaches`. It is
+ *                    written only through the surface doors (`surfaces.
+ *                    attach | create`, MCP `synap_create_surface`, and the
+ *                    aliased `synap_promote_cell_to_renderer`), never as a
+ *                    `renderer_bindings` row: the binding door refuses it
+ *                    (`assertRendererBindingTarget`). Shared by everyone who
+ *                    opens the document: no personal (`user`) look is
+ *                    stored; pod admin's header switch stays the per-device
+ *                    pick.
  *
  * Every target in `renderer_bindings` takes the four scopes (`RENDERER_SCOPES`:
  * workspace, pod, user, and project since 0487); a capability page-set only
@@ -62,11 +73,12 @@ import {
 
 /**
  * Where a target's binding is stored, and therefore which reader answers it:
- * the binding table, a capability's page-set, or (a Home) the surface
- * attached in the scope's `detail` slot.
+ * the binding table, a capability's page-set, (a Home) the surface attached
+ * in the scope's `detail` slot, or (a document) the surface attached in the
+ * object's own `detail` slot.
  */
 export type RendererStore =
-  "renderer_bindings" | "capability_pages" | "scope_home";
+  "renderer_bindings" | "capability_pages" | "scope_home" | "attaches";
 
 /** A kind `resolveObjectKind` reports (its `PROBE_ORDER`), as far as targets use it. */
 export type RendererOpenKind =
@@ -78,7 +90,8 @@ export type RendererOpenKind =
   | "automation_run"
   | "playbook_run"
   | "workspace"
-  | "project";
+  | "project"
+  | "document";
 
 export interface RendererTargetDef {
   /** `kind` = the binding covers a whole kind (named by slug); `object` = one object (named by id). */
@@ -161,6 +174,16 @@ export const RENDERER_TARGETS = {
     storedAs: "opened",
     slots: ["detail"],
     scopes: ["workspace", "pod", "project"],
+  },
+  // ONE document's look: the surface attached in its `detail` slot. Shared
+  // by everyone who opens the document: no personal (`user`) look.
+  document: {
+    subject: "object",
+    store: "attaches",
+    openAs: ["document"],
+    storedAs: "target",
+    slots: ["detail"],
+    scopes: ["workspace", "pod"],
   },
 } as const satisfies Record<string, RendererTargetDef>;
 
@@ -285,7 +308,7 @@ export function readRendererTarget(
   if (raw === undefined || raw === null) {
     return profileSlug
       ? { kind: "profile", slug: profileSlug }
-      : "Name what the renderer is for: target {kind, id} (a capability, playbook, view, automation, run, or the home of a space or project) or profileSlug (a kind's records).";
+      : "Name what the renderer is for: target {kind, id} (a capability, playbook, view, automation, run, document, or the home of a space or project) or profileSlug (a kind's records).";
   }
   if (profileSlug) {
     return "Pass target or profileSlug, not both.";

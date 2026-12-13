@@ -248,6 +248,18 @@ export async function assertRendererBindingTarget(input: {
     }
     return;
   }
+  // A document's look (`RENDERER_TARGETS.document`, store `attaches`) is the
+  // surface attached in its `detail` slot, written by the surface doors only:
+  // a binding row here would be written where no reader looks.
+  if (RENDERER_TARGETS[kind].store === "attaches") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        `A ${kind}'s look is the surface attached in its detail slot, not a renderer binding: ` +
+        `use synap_promote_cell_to_renderer with target {kind:'${kind}', id}, or synap_create_surface ` +
+        `(anchor {kind:'${kind}', id}, body 'cell', slot 'detail').`,
+    });
+  }
   const problem = rendererTargetProblem(kind, slot, scope);
   if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
   if (subjectId === null) {
@@ -290,7 +302,7 @@ export async function bindingSubjectKindOf(
 
 /** What is bound on a target's slot now, or null when nothing is. */
 export interface BoundRenderer {
-  /** A stored ref; a Home may also be a document (`scope_home`). */
+  /** A stored ref; an attached look may also be a document (`scope_home`, `attaches`). */
   ref: RendererRef | { kind: "document"; documentId: string };
   /** Which layer answered (the store's own source vocabulary). */
   source: string;
@@ -313,7 +325,8 @@ export interface RendererReadQuery {
  * The ONE reader per store — the same resolution the desktop's read doors run
  * (`profiles.getEffectiveRenderers` for `renderer_bindings`,
  * `capabilities.getEffectiveRenderer` for `capability_pages`, the scope's
- * attached look for `scope_home`, as that door answers it). Keyed by
+ * attached look for `scope_home` and the document's for `attaches`, as that
+ * door answers it). Keyed by
  * {@link RendererStore} so a new store cannot exist without a reader:
  * `renderer-targets-have-a-resolver.tripwire.test.ts` writes through each
  * target's door and reads back through this.
@@ -370,9 +383,7 @@ export const RENDERER_STORE_READERS: Record<
       : { ref: hit.ref, source: hit.source };
   },
   // A Home: the surface attached in the scope's `detail` slot (lane H3,
-  // `services/surfaces/scope-home.ts`), read on the reader's floor
-  // (`readAnchorLooks`). Loaded lazily, as the doors load the surfaces
-  // service only when an object is named.
+  // `services/surfaces/scope-home.ts`), read on the reader's floor.
   scope_home: async ({ target, slot, userId }) => {
     if (target.kind === "profile" || slot !== "detail") return null;
     let of: string;
@@ -384,37 +395,14 @@ export const RENDERER_STORE_READERS: Record<
       throw err;
     }
     if (of !== "workspace" && of !== "project") return null;
-    const [{ readAnchorLooks }, { AccessContext }] = await Promise.all([
-      import("../surfaces/attach.js"),
-      import("../../access/context.js"),
-    ]);
-    const look = (
-      await readAnchorLooks(AccessContext.operator({ userId }), {
-        kind: of,
-        id: target.id,
-      })
-    )?.["entity-detail"];
-    if (!look) return null;
-    if (look.body === "cell") {
-      return look.cellKey
-        ? {
-            ref: {
-              kind: "cell",
-              cellKey: look.cellKey,
-              props: look.props ?? {},
-            },
-            source: "attached",
-          }
-        : null;
-    }
-    if (!look.surface) return null;
-    return {
-      ref:
-        look.surface.type === "view"
-          ? { kind: "view", viewId: look.surface.id }
-          : { kind: "document", documentId: look.surface.id },
-      source: "attached",
-    };
+    return readDetailLook({ kind: of, id: target.id }, userId);
+  },
+  // A document's look: the surface attached in its own `detail` slot (Look
+  // picker slice 3), read on the reader's floor. An object the reader cannot
+  // see, or no document, has no look they may read.
+  attaches: async ({ target, slot, userId }) => {
+    if (target.kind !== "document" || slot !== "detail") return null;
+    return readDetailLook({ kind: "document", id: target.id }, userId);
   },
   capability_pages: async ({ target, slot, workspaceId }) => {
     if (target.kind === "profile") return null;
@@ -427,6 +415,46 @@ export const RENDERER_STORE_READERS: Record<
     return page ? { ref: page.ref, source } : null;
   },
 };
+
+/**
+ * The surface attached in one anchor's `detail` slot, as a bound renderer:
+ * read by `readAnchorLooks` on the reader's floor (an anchor they cannot see
+ * answers nothing). Loaded lazily, as the doors load the surfaces service
+ * only when an object is named.
+ */
+async function readDetailLook(
+  anchor: { kind: "workspace" | "project" | "document"; id: string },
+  userId: string
+): Promise<BoundRenderer | null> {
+  const [{ readAnchorLooks }, { AccessContext }] = await Promise.all([
+    import("../surfaces/attach.js"),
+    import("../../access/context.js"),
+  ]);
+  const look = (
+    await readAnchorLooks(AccessContext.operator({ userId }), anchor)
+  )?.["entity-detail"];
+  if (!look) return null;
+  if (look.body === "cell") {
+    return look.cellKey
+      ? {
+          ref: {
+            kind: "cell",
+            cellKey: look.cellKey,
+            props: look.props ?? {},
+          },
+          source: "attached",
+        }
+      : null;
+  }
+  if (!look.surface) return null;
+  return {
+    ref:
+      look.surface.type === "view"
+        ? { kind: "view", viewId: look.surface.id }
+        : { kind: "document", documentId: look.surface.id },
+    source: "attached",
+  };
+}
 
 /** Read what is bound on a target's slot, through its store's reader. */
 export function readBoundRenderer(

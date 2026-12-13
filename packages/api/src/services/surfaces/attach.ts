@@ -4,7 +4,7 @@
  * decision 23 Nov 2026).
  *
  * An object (entity · profile · workspace · project · track · playbook ·
- * session) carries 0..n extra surfaces beside its kind's look (`renders`,
+ * session · document) carries 0..n extra surfaces beside its kind's look (`renders`,
  * kind-level) and its one body. Each is a `links` row whose metadata is
  * `AttachmentMeta {position, slot?, label?}`; one surface may hang on several
  * objects.
@@ -254,6 +254,16 @@ export async function anchorWorkspaceId(
           .select({ ws: profiles.workspaceId })
           .from(profiles)
           .where(eq(profiles.id, anchor.id))
+          .limit(1)
+      );
+    // A document's look (Look picker slice 3) is judged and stamped in the
+    // document's own space.
+    case "document":
+      return one(
+        db
+          .select({ ws: documents.workspaceId })
+          .from(documents)
+          .where(eq(documents.id, anchor.id))
           .limit(1)
       );
   }
@@ -562,17 +572,21 @@ async function gate(
 }
 
 /**
- * Whether an attachment is the HOME of a space or a project: its `detail`
- * slot (lane H3, design "Home: one door"). That slot holds ONE look, so a
- * write there always replaces the one it had (`replaceSlot`): a scope never
- * carries two concurrent Homes.
+ * Whether an attachment goes in a slot that holds ONE look, so a write there
+ * always replaces the one it had (`replaceSlot`):
+ *   - the HOME of a space or a project, its `detail` slot (lane H3, design
+ *     "Home: one door"): a scope never carries two concurrent Homes;
+ *   - a DOCUMENT's look, its `detail` slot (Look picker slice 3): a document
+ *     is drawn by one look at a time.
  */
-export function isScopeHomeSlot(
+export function isOneLookSlot(
   anchor: SurfaceAnchor,
   slot: string | null | undefined
 ): boolean {
   return (
-    (anchor.kind === "workspace" || anchor.kind === "project") &&
+    (anchor.kind === "workspace" ||
+      anchor.kind === "project" ||
+      anchor.kind === "document") &&
     slot === "detail"
   );
 }
@@ -633,7 +647,7 @@ export async function attachSurface(
     attachData(title, name, input.anchor, input.surface, input)
   );
   if (!g.go) return g.result;
-  const written = isScopeHomeSlot(input.anchor, input.slot)
+  const written = isOneLookSlot(input.anchor, input.slot)
     ? await replaceSlot({
         anchor: input.anchor,
         slot: "detail",
@@ -646,8 +660,8 @@ export async function attachSurface(
           proposalId: g.receiptId,
         },
       }).then((r) => ({
-        // Honest: a new edge, or an existing one that moved into the Home
-        // slot, changed the Home; an edge already there changed nothing.
+        // Honest: a new edge, or an existing one that moved into the slot,
+        // changed the look; an edge already there changed nothing.
         inserted: r.inserted || r.moved,
         linkId: r.linkId!,
       }))
@@ -767,7 +781,7 @@ export async function applyApprovedSurfaceLink(input: {
   };
   const problem = attachmentMetaProblem(meta);
   if (problem) return { ok: false, why: problem };
-  if (isScopeHomeSlot(anchor, meta.slot)) {
+  if (isOneLookSlot(anchor, meta.slot)) {
     await replaceSlot({
       anchor,
       slot: "detail",
@@ -1082,11 +1096,11 @@ export async function readEntityLooks(
 
 /**
  * ONE non-entity anchor's own look (a playbook, a workspace's or a project's
- * Home): the first surface attached to it in its `detail` slot, read under
+ * Home, a document's look): the first surface attached to it in its `detail` slot, read under
  * the READER's floors. What `profiles.getEffectiveRenderers` answers as
- * `attached` when the caller names a playbook, a workspace or a project, and
- * what the one resolution reads first for an engine object or a home
- * (`resolveObjectRenderer`). An anchor has no card slot.
+ * `attached` when the caller names a playbook, a workspace, a project or a
+ * document, and what the one resolution reads first for an engine object, a
+ * home or a document (`resolveObjectRenderer`). An anchor has no card slot.
  *
  * Null when the anchor is not one the reader can see (the links endpoint
  * floor, the same one an attachment write passes): the answer then carries

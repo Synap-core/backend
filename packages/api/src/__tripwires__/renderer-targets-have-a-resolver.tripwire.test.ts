@@ -12,9 +12,10 @@
  *       desktop's read doors run).
  *
  * The set is DERIVED: it walks `RENDERER_TARGET_KINDS`, never a list typed
- * here, so a fifth target kind is checked the day it is declared. The writes
- * go through the real services (`setProfileRenderer`, `setCapabilityRenderer`)
- * on a real PGlite, and the reads through the real resolvers.
+ * here, so a new target kind is checked the day it is declared. The writes
+ * go through the real services (`setProfileRenderer`, `setCapabilityRenderer`,
+ * the attachment store write `replaceDetailCellLook`) on a real PGlite, and
+ * the reads through the real resolvers.
  *
  * The failure this exists for: a target declared in the vocabulary (and
  * advertised by `synap_promote_cell_to_renderer`) whose binding the write door
@@ -62,6 +63,10 @@ import {
   readBoundRenderer,
 } from "../services/renderers/renderer-target-checks.js";
 import type { RendererSlot } from "../services/profiles/renderer-slots.js";
+import {
+  anchorWorkspaceId,
+  replaceDetailCellLook,
+} from "../services/surfaces/attach.js";
 
 const USER = randomUUID();
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
@@ -113,6 +118,17 @@ const OBJECT: Record<
       [randomUUID(), id, USER]
     );
   },
+  // A document in a space its writer owns: a look is a cell, and a cell lives
+  // in a space (the document's).
+  document: async (id) => {
+    const space = randomUUID();
+    await OBJECT.home(space);
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+         values ($1, $2, $3, 'Renderer target document', 'markdown', 1, 1)`,
+      [id, USER, space]
+    );
+  },
 };
 
 /**
@@ -159,6 +175,21 @@ const WRITE: Record<
       slot,
       ref: { kind: "cell", cellKey, props: {} },
       scope: "workspace",
+    });
+  },
+  // A document's look (Look picker slice 3): the store write of the surface
+  // doors, the cell attached in the document's `detail` slot, in the
+  // document's space (`replaceDetailCellLook`, as the aliased per-object
+  // doors call it once their gate passed). Never a binding row.
+  attaches: async (target, slot, cellKey) => {
+    const id = (target as { id: string }).id;
+    await OBJECT[target.kind as PerObjectBindingTargetKind](id);
+    expect(slot).toBe("detail");
+    await replaceDetailCellLook({
+      anchor: { kind: "document", id },
+      cellKey,
+      workspaceId: await anchorWorkspaceId({ kind: "document", id }),
+      ownerUserId: USER,
     });
   },
   capability_pages: async (target, slot, cellKey) => {
@@ -216,11 +247,12 @@ beforeAll(async () => {
 });
 
 describe("renderer targets have a resolver", () => {
-  it("the derivation is not vacuous: seven targets, three stores", () => {
+  it("the derivation is not vacuous: eight targets, four stores", () => {
     expect([...RENDERER_TARGET_KINDS].sort()).toEqual(
       expect.arrayContaining([
         "automation",
         "capability",
+        "document",
         "home",
         "playbook",
         "profile",
@@ -232,6 +264,7 @@ describe("renderer targets have a resolver", () => {
       RENDERER_TARGET_KINDS.map((k) => RENDERER_TARGETS[k].store)
     );
     expect([...stores].sort()).toEqual([
+      "attaches",
       "capability_pages",
       "renderer_bindings",
       "scope_home",
@@ -300,8 +333,57 @@ describe("renderer targets have a resolver", () => {
           ).rows[0]
         ).toEqual({ n: 0 });
       }
+      if (target.kind === "document") {
+        // The document's look is ONE store, its attached `detail` cell,
+        // never a binding row.
+        expect(
+          (
+            await q(
+              `select c.cell_type from links l join cell_instances c on c.id::text = l.to_id
+               where l.from_type = 'document' and l.from_id = $1 and l.link_type = 'attaches'
+                 and l.metadata->>'slot' = 'detail'`,
+              [target.id]
+            )
+          ).rows
+        ).toEqual([{ cell_type: cellKey }]);
+        expect(
+          (
+            await q(
+              `select count(*)::int as n from renderer_bindings where subject_id = $1`,
+              [target.id]
+            )
+          ).rows[0]
+        ).toEqual({ n: 0 });
+      }
     }
   );
+
+  it("a document's look is never a binding: the binding door refuses it, naming the surface door", async () => {
+    const doc = randomUUID();
+    await OBJECT.document(doc);
+    await expect(
+      setProfileRenderer({
+        userId: USER,
+        workspaceId: null,
+        profileSlug: "document",
+        subjectId: doc,
+        slot: "detail",
+        ref: { kind: "cell", cellKey: "generated:report", props: {} },
+        scope: "workspace",
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("synap_create_surface"),
+    });
+    expect(
+      (
+        await q(
+          `select count(*)::int as n from renderer_bindings where subject_id = $1`,
+          [doc]
+        )
+      ).rows[0]
+    ).toEqual({ n: 0 });
+  });
 
   it("a project's Home lands in the project's detail slot, never a binding; no personal Home; a project's id is never a space's Home", async () => {
     const space = randomUUID();

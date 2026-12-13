@@ -7,9 +7,9 @@
  *
  *   installed      the pod's frame and HTML page cells (`renderers.status`)
  *   effective      the bindings (`profiles.getEffectiveRenderers`): an
- *                  entity slot's kind, an engine object's or a scope's Home
- *                  (`profileSlug` = its stored subject kind, `subjectId` =
- *                  the object); a view and a document read none
+ *                  entity slot's kind, an engine object's, a scope's Home or
+ *                  a document's own look (`profileSlug` = its stored subject
+ *                  kind, `subjectId` = the object); a view reads none
  *   localFallback  the pod's PACKS (decision d69849d3): the pack chosen for
  *                  the subject's content type, else the default pack, else
  *                  the only pack (`resolvePackFallback`, the one walk), its
@@ -379,6 +379,9 @@ export function readsBindings(
   subject: RendererSubject
 ): boolean {
   if (subject.kind === "engine" || subject.kind === "home") return true;
+  // A document's own look is a cell attached to it (Look picker slice 3):
+  // worth reading whenever a cell is installed here (any one may be it).
+  if (subject.kind === "document") return status.installed.length > 0;
   if (subject.kind === "host-slot") return couldDrawHere(status, subject);
   if (subject.kind !== "entity") return false;
   return subject.slot === "entity-detail" || couldDrawHere(status, subject);
@@ -410,7 +413,7 @@ export type ObjectRendererState =
 export function objectRendererState(input: {
   subject: RendererSubject;
   status: ReadLike;
-  /** For an entity slot, an engine object or a Home; a view reads no bindings. */
+  /** For an entity slot, an engine object, a Home or a document; a view reads no bindings. */
   effective?: ReadLike;
   retry?: () => void;
   /**
@@ -476,7 +479,8 @@ export function readsEffective(subject: RendererSubject): boolean {
     subject.kind === "entity" ||
     subject.kind === "engine" ||
     subject.kind === "home" ||
-    subject.kind === "host-slot"
+    subject.kind === "host-slot" ||
+    subject.kind === "document"
   );
 }
 
@@ -485,7 +489,8 @@ export function readsEffective(subject: RendererSubject): boolean {
  * switch's Save reads the very answer the drawing used. A record names its
  * kind and itself; an engine object and a Home name their STORED subject
  * kind (`playbook`, `automation`, `run`, `capability`; a Home's `workspace`
- * or `project`, `RENDERER_TARGETS.home`) and the object, in the page slot.
+ * or `project`, `RENDERER_TARGETS.home`; a document, `RENDERER_TARGETS.
+ * document`) and the object, in the page slot.
  */
 export function effectiveRenderersInput(
   subject: RendererSubject,
@@ -512,6 +517,15 @@ export function effectiveRenderersInput(
         contentKind: "entity-detail" as const,
         workspaceId: lens.workspaceId,
         subjectId: subject.id,
+      };
+    case "document":
+      // Its own look: the cell attached in its `detail` slot
+      // (`RENDERER_TARGETS.document`), answered as `attached`.
+      return {
+        profileSlug: "document",
+        contentKind: "entity-detail" as const,
+        workspaceId: lens.workspaceId,
+        subjectId: subject.documentId,
       };
     case "host-slot":
       // A whole-kind look: the slot is its subject kind, no object; inside a

@@ -40,10 +40,17 @@
  *   - view: the view's bound cell (`render.rendererRef`, kind "cell") wins
  *     only when it is installed, runs in a frame and declares this view
  *     type; otherwise the host's fallback (its built-in adapter).
- *   - document (frame contract v6, design 03ceae14 §3): a document has no
- *     kind binding and no own look, so the host's fallback answers alone:
- *     pod admin's is the bundle's `defaults.document` cell for a text
- *     document (the live editor), the desktop's its built-in editor.
+ *   - document (frame contract v6, design 03ceae14 §3; Look picker slice 3):
+ *     a document has no kind binding. Its OWN look, the cell attached in its
+ *     `detail` slot (`RENDERER_TARGETS.document`, store `attaches`, read by
+ *     the host with `profileSlug` = `document`, `subjectId` = the document),
+ *     draws it when that cell is installed and is not the host. Anything else
+ *     gives the host's fallback, never an error: no look, a look that is not
+ *     a cell, a look whose cell was removed or uninstalled (Read, the
+ *     default), a host that did not read the look. Pod admin's fallback is
+ *     the bundle's `defaults.document` cell for a text document (the live
+ *     editor), the desktop's its built-in editor. A FAILED read gives the
+ *     host's fallback, marked `readFailed`.
  *   - engine (a playbook, an automation, a run or a capability, slot
  *     `detail`) and home (the Home of a workspace or a project; wave
  *     eb60e1fd, founder 7 Dec 2026): ONE walk, `resolveObjectPage`:
@@ -686,9 +693,23 @@ export function resolveObjectRenderer(
     return fromFallback(host.localFallback(subject), false);
   }
 
-  // A document is bound to nothing: the host's own fallback draws it.
+  // A document: its own look (the cell attached in its `detail` slot) when
+  // that cell is installed here, else the host's fallback (Read, the
+  // default editor): a removed or uninstalled look is never an error.
   if (subject.kind === "document") {
-    return fromFallback(host.localFallback(subject), false);
+    const failed = input.effective?.state === "failed";
+    const result =
+      input.effective?.state === "ok" ? input.effective.result : undefined;
+    const ref = lookCell(readAttachedLooks(result)?.[PAGE_SLOT] ?? null);
+    if (ref && !self.has(ref.cellKey) && installed(ref.cellKey)) {
+      return {
+        kind: "cell",
+        ref,
+        via: "attached-surface",
+        readFailed: false,
+      };
+    }
+    return fromFallback(host.localFallback(subject), failed);
   }
 
   if (subject.kind === "engine" || subject.kind === "home") {
@@ -917,6 +938,13 @@ const view = (render?: unknown, viewType = "board"): RendererSubject => ({
   ...(render !== undefined ? { render } : {}),
 });
 const DOCUMENT = "44444444-4444-4444-8444-444444444444";
+/** A look cell made for documents (a report), attached to one document. */
+const reportCell: InstalledRenderer = {
+  key: "cell:acme:report",
+  runtime: "frame",
+  contentKind: "document",
+  viewTypes: [],
+};
 const documentSubject = (documentType = "markdown"): RendererSubject => ({
   kind: "document",
   documentId: DOCUMENT,
@@ -1574,6 +1602,97 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       localFallback: null,
     },
     expected: { kind: "none", readFailed: false },
+  },
+  {
+    name: "document: its own look, the cell attached in its detail slot, draws it",
+    input: {
+      subject: documentSubject(),
+      effective: withLooks({ "entity-detail": cellLook(reportCell.key) }),
+      installed: [documentCell, reportCell],
+      localFallback: cellRef(documentCell.key),
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(reportCell.key),
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "document: no look attached: exactly as before, the host's editor",
+    input: {
+      subject: documentSubject(),
+      effective: withLooks({}),
+      installed: [documentCell, reportCell],
+      localFallback: cellRef(documentCell.key),
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(documentCell.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "document: a look whose cell was removed or uninstalled falls back to Read (the editor), never an error",
+    input: {
+      subject: documentSubject(),
+      effective: withLooks({ "entity-detail": cellLook(reportCell.key) }),
+      installed: [documentCell],
+      localFallback: cellRef(documentCell.key),
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(documentCell.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "document: a look that is not a cell is not a document's look: the host's editor",
+    input: {
+      subject: documentSubject(),
+      effective: withLooks({
+        "entity-detail": {
+          surface: { type: "view", id: VIEW },
+          body: "view",
+        },
+      }),
+      installed: [documentCell],
+      localFallback: cellRef(documentCell.key),
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(documentCell.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "document: a look naming the host itself is never drawn inside it",
+    input: {
+      subject: documentSubject(),
+      effective: withLooks({ "entity-detail": cellLook(reportCell.key) }),
+      installed: [documentCell, reportCell],
+      selfKeys: [reportCell.key],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "document: a failed look read still draws the editor, and says so",
+    input: {
+      subject: documentSubject(),
+      effective: { state: "failed" },
+      installed: [documentCell, reportCell],
+      localFallback: cellRef(documentCell.key),
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(documentCell.key),
+      via: "host-fallback",
+      readFailed: true,
+    },
   },
   // ── engine (a playbook, an automation, a run, a capability: its page) ──
   {

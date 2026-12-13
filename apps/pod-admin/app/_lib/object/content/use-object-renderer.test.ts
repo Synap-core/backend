@@ -17,11 +17,13 @@ vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 import {
   bundleFallback,
   couldDrawHere,
+  effectiveRenderersInput,
   framePackOf,
   objectRendererState,
   packOfCell,
   readRenderersStatus,
   readsBindings,
+  readsEffective,
   resolveForPodAdmin,
   type RenderersStatus,
 } from "./use-object-renderer";
@@ -372,6 +374,115 @@ describe("a document: the bundle's document cell, for text only", () => {
     ).toMatchObject({
       state: "resolved",
       resolution: { kind: "none", readFailed: false },
+    });
+  });
+
+  describe("its own look (Look picker slice 3): the cell attached in its detail slot", () => {
+    const REPORT = "cell:acme:report";
+    const wire = {
+      ...WIRE,
+      defaults: { ...WIRE.defaults, document: "document" },
+      installed: [
+        ...WIRE.installed,
+        {
+          key: DOC_CELL,
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+        {
+          key: REPORT,
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    const looks = (cellKey: string | null) =>
+      ok({
+        attached: {
+          "entity-detail": cellKey
+            ? {
+                surface: { type: "cell_instance", id: VIEW },
+                body: "cell",
+                cellKey,
+                props: {},
+              }
+            : null,
+          "entity-card": null,
+        },
+      });
+
+    it("reads the look by the document's own id, under subject kind `document`", () => {
+      expect(
+        effectiveRenderersInput(docOf("markdown"), { workspaceId: "w1" })
+      ).toEqual({
+        profileSlug: "document",
+        contentKind: "entity-detail",
+        workspaceId: "w1",
+        subjectId: ENTITY,
+      });
+      expect(readsEffective(docOf("markdown"))).toBe(true);
+      expect(readsBindings(readRenderersStatus(wire)!, docOf("pdf"))).toBe(
+        true
+      );
+    });
+
+    it("an attached, installed look draws the document", () => {
+      expect(
+        objectRendererState({
+          subject: docOf("markdown"),
+          status: ok(wire),
+          effective: looks(REPORT),
+        })
+      ).toMatchObject({
+        state: "resolved",
+        resolution: {
+          kind: "cell",
+          ref: { cellKey: REPORT },
+          via: "attached-surface",
+        },
+      });
+    });
+
+    it("no look attached: the editor, exactly as before", () => {
+      expect(
+        objectRendererState({
+          subject: docOf("markdown"),
+          status: ok(wire),
+          effective: looks(null),
+        })
+      ).toMatchObject({
+        state: "resolved",
+        resolution: {
+          kind: "cell",
+          ref: { cellKey: DOC_CELL },
+          via: "host-fallback",
+          readFailed: false,
+        },
+      });
+    });
+
+    it("a look whose cell is no longer installed falls back to the editor (Read), never a failure", () => {
+      const uninstalled = {
+        ...wire,
+        installed: wire.installed.filter((c) => c.key !== REPORT),
+      };
+      expect(
+        objectRendererState({
+          subject: docOf("markdown"),
+          status: ok(uninstalled),
+          effective: looks(REPORT),
+        })
+      ).toMatchObject({
+        state: "resolved",
+        resolution: {
+          kind: "cell",
+          ref: { cellKey: DOC_CELL },
+          via: "host-fallback",
+          readFailed: false,
+        },
+      });
     });
   });
 
