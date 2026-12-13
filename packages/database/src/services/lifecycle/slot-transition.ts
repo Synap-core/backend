@@ -209,11 +209,18 @@ export async function oweSlotTransitions(
     cause?: TransitionCause | null;
   }
 ): Promise<SlotTransitionPayload[]> {
+  // A question's Wait: one with a `resolvesWhen`, or an ask the person owes
+  // (it lapses through its Wait, A6). The same test as `bindAskWaits`'.
   const hasAskWait = [...(input.before ?? []), ...(input.after ?? [])].some(
-    (slot) =>
-      !!slot &&
-      typeof slot === "object" &&
-      (slot as { resolvesWhen?: unknown }).resolvesWhen != null
+    (slot) => {
+      if (!slot || typeof slot !== "object") return false;
+      const s = slot as {
+        resolvesWhen?: unknown;
+        ask?: unknown;
+        owner?: unknown;
+      };
+      return s.resolvesWhen != null || (s.ask != null && s.owner === "human");
+    }
   );
   let session = input.session;
   if (hasAskWait) {

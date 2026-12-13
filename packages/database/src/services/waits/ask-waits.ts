@@ -3,11 +3,14 @@
  * "a question's `resolvesWhen` creates a Wait from the start"). A question is
  * a slot the person owes (`owner: 'human'`, an `ask`); when it carries a
  * `resolvesWhen`, the event that answers it without the person, that
- * condition is ONE `waits` row:
+ * condition is ONE `waits` row. Every OTHER question (an `ask` the person
+ * owes) has one too, on its own answer (`askUntilOf`, plan A6): all it does
+ * is lapse it back to the agent.
  *
  *   subject   `slot` `<session id>/<slot key>` (`slotSubjectId`: the slot's
  *             own transition subject);
- *   until     the `resolvesWhen` (the one grammar, `waitUntilOf`);
+ *   until     the `resolvesWhen` (the one grammar, `waitUntilOf`), else the
+ *             question's own answer (`answer:<session>/<key>`);
  *   then      `close_ask`: the question is retired `resolved`, with its
  *             receipt (`resolvedBy`), never an answer written;
  *   lapse     the slot's `lapsesAt`, else {@link ASK_LAPSE_DAYS} days after
@@ -26,8 +29,8 @@
  *
  * What it does to a question's Waits, the slots as the write locked them
  * (`before`) and as it writes them (`after`):
- *  - owed by the person with a `resolvesWhen`, and no waiting Wait on that
- *    same ref: one is created (a second write is a no-op: the unique index
+ *  - owed by the person with a `resolvesWhen` or an `ask`, and no waiting
+ *    Wait on that same ref: one is created (a second write is a no-op: the unique index
  *    and the read below);
  *  - a waiting Wait whose question is no longer the same
  *    ({@link askWaitStanding}): answered by the person first → `superseded`
@@ -40,8 +43,9 @@
  * slots without this step (a raw producer) is caught there, and by the minute
  * tick's safety net.
  *
- * A write whose slots carry no `resolvesWhen`, before or after, reads and
- * writes nothing here (the cheap path every other slot write takes).
+ * A write whose slots carry no `resolvesWhen` and no ask the person owes,
+ * before or after, reads and writes nothing here (the cheap path every other
+ * slot write takes).
  *
  * Writes go through the one door (`waits-service.ts`, tripwire
  * `wait-one-door`); this module only reads `waits` and calls the door.
@@ -137,9 +141,44 @@ function owedByPerson(slot: AskWaitSlot, outputs: readonly unknown[]): boolean {
 }
 
 /**
+ * WHAT A QUESTION'S WAIT WAITS ON (plan b4e8769a A6, "every question lapses
+ * through a Wait"): its `resolvesWhen`, else, for a question with an `ask`
+ * and a key, the person's own answer to it (`answer:<session>/<key>`). That
+ * second Wait never fires: the person answering it is its end (`answered`,
+ * superseded, judged before any fact), so all it does is LAPSE, back to the
+ * agent after {@link ASK_LAPSE_DAYS} days unanswered. Null for anything else:
+ * a slot with no ask is a hand-over, not a question, and does not lapse.
+ * Pure.
+ */
+export function askUntilOf(
+  sessionId: string,
+  slot: AskWaitSlot
+): { moves: string; to?: string } | null {
+  if (slot.resolvesWhen) return slot.resolvesWhen;
+  if (slot.ask == null || typeof slot.key !== "string" || !slot.key) {
+    return null;
+  }
+  return { moves: `answer:${sessionId}/${slot.key}` };
+}
+
+/**
+ * Is this a question's LAPSE-ONLY Wait (on its own answer, {@link askUntilOf})?
+ * Its `until` is never met by a fact: the person answering ends it as
+ * `answered` (the standing), and a session that ends with the question kept
+ * owed must not "resolve" it. The evaluator only lapses it. Pure.
+ */
+export function isLapseOnlyAskWait(
+  wait: Pick<WaitRecord, "subjectId" | "untilRef">
+): boolean {
+  return (
+    wait.untilRef.toLowerCase() === `answer:${wait.subjectId}`.toLowerCase()
+  );
+}
+
+/**
  * The Wait a question makes, or null when it makes none (not owed by the
- * person, no `resolvesWhen`, no name, or a `resolvesWhen` that names
- * nothing). Pure: the binding and the evaluator's standing share it.
+ * person, not a question ({@link askUntilOf}), no name, or an `until` that
+ * names nothing). Pure: the binding and the evaluator's standing share it.
  */
 export function askWaitInput(
   session: AskWaitSession,
@@ -147,13 +186,14 @@ export function askWaitInput(
   outputs: readonly unknown[],
   opts: { now: Date; cause?: TransitionCause | null }
 ): CreateWaitInput | null {
-  if (!slot.resolvesWhen || !owedByPerson(slot, outputs)) return null;
+  const until = askUntilOf(session.id, slot);
+  if (!until || !owedByPerson(slot, outputs)) return null;
   const subjectId = slotSubjectId(session.id, {
     key: slot.key ?? null,
     label: slot.label ?? null,
   });
   if (!subjectId) return null;
-  if (!waitUntilOf(slot.resolvesWhen)) return null;
+  if (!waitUntilOf(until)) return null;
   const since = validDate(slot.owedSince) ?? opts.now;
   const lapsesAt =
     validDate(slot.lapsesAt) ??
@@ -164,7 +204,7 @@ export function askWaitInput(
     subjectType: ASK_WAIT_SUBJECT_TYPE,
     subjectId,
     subjectPart: null,
-    until: slot.resolvesWhen,
+    until,
     then: ASK_CLOSE_RESOLVED,
     lapsesAt,
     onLapse: ASK_CLOSE_LAPSED,
@@ -176,13 +216,13 @@ export function askWaitInput(
 
 /** Where a question's Wait stands against its slot as it is NOW. */
 export type AskWaitStanding =
-  /** Still the person's open question, on the same `resolvesWhen`. */
+  /** Still the person's open question, on the same `until` (`askUntilOf`). */
   | "same"
   /** The person answered it first (plan W9: superseded). */
   | "answered"
   /** Retired, done, handed back to the agent, or gone. */
   | "closed"
-  /** Still owed, but its `resolvesWhen` is another one now (or none). */
+  /** Still owed, but it waits on another `until` now (or is no question). */
   | "changed";
 
 /**
@@ -236,7 +276,9 @@ export function askWaitStanding(
   if (!owedByPerson(slot, outputs)) {
     return hasAnswer(slot) && slot.retiredAt == null ? "answered" : "closed";
   }
-  const until = slot.resolvesWhen ? waitUntilOf(slot.resolvesWhen) : null;
+  const sessionId = askWaitSessionId(wait);
+  const wants = sessionId ? askUntilOf(sessionId, slot) : null;
+  const until = wants ? waitUntilOf(wants) : null;
   return until &&
     until.ref === wait.untilRef &&
     (until.to ?? null) === (wait.untilTo ?? null)
@@ -325,8 +367,11 @@ export async function bindAskWaits(
   };
   const before = (input.before ?? []).filter(isSlot);
   const after = (input.after ?? []).filter(isSlot);
-  // The cheap path: no question here waits on an event, before or after.
-  const asked = [...before, ...after].filter((s) => s.resolvesWhen);
+  // The cheap path: no question here (a `resolvesWhen`, or an ask the
+  // person owes, which lapses through its Wait), before or after.
+  const asked = [...before, ...after].filter(
+    (s) => s.resolvesWhen || (s.ask != null && s.owner === "human")
+  );
   if (asked.length === 0) return bound;
   const now = input.now ?? new Date();
   const session = input.session;
