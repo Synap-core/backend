@@ -620,7 +620,7 @@ declare const ASK_ON_LAPSE: readonly [
 export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];
 declare const AskResolvedBySchema: z.ZodObject<{
 	at: z.ZodString;
-	eventId: z.ZodString;
+	eventId: z.ZodNullable<z.ZodString>;
 	ref: z.ZodString;
 	to: z.ZodOptional<z.ZodString>;
 	waitId: z.ZodOptional<z.ZodString>;
@@ -52499,7 +52499,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					relationToSubject?: string | undefined;
 					resolvedBy?: {
 						at: string;
-						eventId: string;
+						eventId: string | null;
 						ref: string;
 						to?: string | undefined;
 						waitId?: string | undefined;
@@ -53964,7 +53964,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					relationToSubject?: string | undefined;
 					resolvedBy?: {
 						at: string;
-						eventId: string;
+						eventId: string | null;
 						ref: string;
 						to?: string | undefined;
 						waitId?: string | undefined;
