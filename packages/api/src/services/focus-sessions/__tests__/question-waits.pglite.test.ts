@@ -752,14 +752,14 @@ describe("every question lapses through a Wait (plan A6)", () => {
   it("its session ends with the question kept owed: nothing 'resolves' it, only the lapse can end it", async () => {
     const s = await session();
     await askPlain(s, new Date().toISOString());
-    await q(`update focus_sessions set status = 'completed' where id = $1`, [
-      s,
-    ]);
+    // `closed` is a terminal status: an `answer:` read of its slot says
+    // "ended", which a question's own lapse-only Wait must not take as met.
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [s]);
     await deliver({
       transitionId: randomUUID(),
       subjectType: "focus_session",
       subjectId: s,
-      to: "completed",
+      to: "closed",
       category: "done",
     } as unknown as AnyTransitionPayload);
     expect(await drain()).toEqual(["waiting"]);
