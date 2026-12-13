@@ -4,6 +4,7 @@ import type {
   WorkspacePrimarySurface,
   WorkspacePrimarySurfaceDefinition,
 } from "@synap/database";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 import { assertClientMetadataUrl } from "../routers/oauth/client-id-url.js";
 import { resolveIssuer } from "../routers/oauth/config.js";
 
@@ -139,7 +140,7 @@ const documentPrimarySurfaceSchema = z
   .strict();
 
 /** Persisted/runtime surfaces cannot contain unresolved template view names. */
-export const workspaceRuntimePrimarySurfaceSchema: z.ZodType<WorkspacePrimarySurface> =
+export const workspaceRuntimePrimarySurfaceSchema: z.ZodType<WorkspaceStartPage> =
   z.union([
     workspacePrimarySurfaceSchema
       .refine(

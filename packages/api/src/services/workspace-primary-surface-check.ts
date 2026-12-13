@@ -26,7 +26,8 @@
  *   - `null` (back to the space's home) always passes.
  */
 import { TRPCError } from "@trpc/server";
-import { and, db, eq, type WorkspacePrimarySurface } from "@synap/database";
+import { and, db, eq } from "@synap/database";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 import { views } from "@synap/database/schema";
 import { listRenderables } from "./cells/renderables.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
@@ -34,7 +35,7 @@ import { validateSurfaceLink } from "./surfaces/attach.js";
 
 export async function assertPrimarySurfaceOpens(
   workspaceId: string,
-  surface: WorkspacePrimarySurface | null,
+  surface: WorkspaceStartPage | null,
   userId?: string
 ): Promise<void> {
   if (surface?.kind === "view") {

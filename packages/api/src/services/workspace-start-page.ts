@@ -37,6 +37,7 @@ import {
 
 import type { WorkspacePrimarySurfaceDefinition } from "@synap/database";
 import type { SurfaceRow } from "@synap-core/types/surfaces";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 
 import { setScopeHome, type ScopeHomeChoice } from "./surfaces/scope-home.js";
 
@@ -45,7 +46,7 @@ import { setScopeHome, type ScopeHomeChoice } from "./surfaces/scope-home.js";
  * An app's `props` are not kept: no reader of the Home takes them.
  */
 export function homeChoiceOfStartPage(
-  surface: WorkspacePrimarySurface | null
+  surface: WorkspaceStartPage | null
 ): ScopeHomeChoice {
   if (!surface) return null;
   switch (surface.kind) {
@@ -100,7 +101,7 @@ export function homeChoiceOfStartPage(
  */
 export async function applyWorkspaceStartPage(input: {
   workspaceId: string;
-  primarySurface: WorkspacePrimarySurface | null;
+  primarySurface: WorkspaceStartPage | null;
   userId: string;
   /** The agent that acted, when one did: the Home is stamped as its act. */
   agentUserId?: string | null;
