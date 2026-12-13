@@ -44473,6 +44473,16 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 40
+                            },
+                            "waitId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
                             }
                           },
                           "required": ["ref", "eventId", "at"],
@@ -48991,6 +49001,16 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 40
+                            },
+                            "waitId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
                             }
                           },
                           "required": ["ref", "eventId", "at"],
