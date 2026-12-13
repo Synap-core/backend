@@ -37,7 +37,7 @@ export const en = {
   "skills.capped":
     "Only the first {n} skills were read: some code skills may be missing.",
   "where.pod": "Everywhere",
-  "where.you": "Only you",
+  "where.you": "Only me",
   "where.space": "A space",
   "row.actionsOn": "{on} of {total} actions on",
   "row.lastRan": "last ran {when}",
@@ -122,7 +122,7 @@ export const fr: Catalog<typeof en> = {
   "skills.capped":
     "Seules les {n} premières compétences ont été lues : des compétences en code peuvent manquer.",
   "where.pod": "Partout",
-  "where.you": "Vous seul",
+  "where.you": "Moi seul",
   "where.space": "Un espace",
   "row.actionsOn": "{on} actions activées sur {total}",
   "row.lastRan": "dernière exécution {when}",

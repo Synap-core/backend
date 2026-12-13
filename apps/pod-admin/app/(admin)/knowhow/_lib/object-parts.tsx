@@ -45,7 +45,7 @@ import type { Fact } from "../../../_lib/object/facts-grid";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
 import { SegmentedChoice } from "../../components/segmented-choice";
-import { StatusPill, type StatusKind } from "../../components/status-pill";
+import { StatusPill } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS, knowhowT } from "./copy";
@@ -105,9 +105,27 @@ function added(skill: KnowhowObjectSkill, label: string): Fact {
   return { label, value: formatRelative(at, { empty: "—" }) };
 }
 
-/** The facts' "Change" doors (a pod admin's; each opens the page's one edit form). */
+/**
+ * A fact's "Change" door (a pod admin's): the page's one edit form on that
+ * field, or the page where the field is set (`href`: a space's own skill is
+ * set in its space).
+ */
+export type FactDoor = (() => void) | { href: string };
+
+/** The facts' "Change" doors; a fact with none is read only. */
 export interface FactDoors {
-  where?: () => void;
+  where?: FactDoor;
+  reaches?: FactDoor;
+  agents?: FactDoor;
+}
+
+function withDoor(value: string, door: FactDoor | undefined): ReactNode {
+  if (!door) return value;
+  return typeof door === "function" ? (
+    <ChangeDoor value={value} onPress={door} />
+  ) : (
+    <ChangeDoor value={value} href={door.href} />
+  );
 }
 
 function whereFact(
@@ -116,18 +134,13 @@ function whereFact(
   doors: FactDoors | undefined
 ): Fact {
   const t = knowhowT();
-  const value = whereOf(skill, spaces);
   return {
     label: t("fact.where"),
-    value: doors?.where ? (
-      <ChangeDoor value={value} onPress={doors.where} />
-    ) : (
-      value
-    ),
+    value: withDoor(whereOf(skill, spaces), doors?.where),
   };
 }
 
-/** A skill's facts: Where, Reaches an agent, Which agents (only when limited), Added. */
+/** A skill's facts: Where, Reaches an agent, Which agents, Added. */
 export function skillFacts(
   skill: KnowhowObjectSkill,
   spaces: readonly KnowhowSpaceLike[],
@@ -141,21 +154,25 @@ export function skillFacts(
     whereFact(skill, spaces, doors),
     {
       label: t("fact.reaches"),
-      value: [
-        reach.how === "always" ? t("reach.always") : t("reach.fits"),
-        reach.when,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    },
-    ...(limited.length > 0
-      ? [
-          {
-            label: t("fact.agents"),
-            value: limited.map((a) => humanizeToken(a)).join(", "),
-          },
+      value: withDoor(
+        [
+          reach.how === "always" ? t("reach.always") : t("reach.fits"),
+          reach.when,
         ]
-      : []),
+          .filter(Boolean)
+          .join(" · "),
+        doors?.reaches
+      ),
+    },
+    {
+      label: t("fact.agents"),
+      value: withDoor(
+        limited.length > 0
+          ? limited.map((a) => humanizeToken(a)).join(", ")
+          : t("agents.all"),
+        doors?.agents
+      ),
+    },
     added(skill, addedLabel),
   ];
 }
@@ -454,10 +471,10 @@ export function RuleBody({
               label={t("rule.joins")}
               primary={fact.data?.skill.name ?? "…"}
               href={knowhowHref(role, "skill", factSkillId)}
+              // The skill's own state, as the Skills list says it: the
+              // cause is already the banner above and the title's mark.
               status={
-                factOff
-                  ? { kind: "stale", label: t("mark.skillOff") }
-                  : undefined
+                factOff ? { kind: "stale", label: t("mark.off") } : undefined
               }
             />
           )}
@@ -589,15 +606,69 @@ function StrengthRow({
   );
 }
 
+/** One agent on Reaches now, as `knowhow.reachesNow` answers it. */
+export interface ReachAgentLike {
+  agentUserId: string;
+  name: string | null;
+  synapAi?: true;
+  delivery: "turn" | "connects";
+  reaches: "always" | "when-it-fits";
+  skipped?: "too-long" | "no-room";
+}
+
+/** Why an agent the object applies to does not get it now. */
+export type NotReachedWhy = "notSent" | "tooLong" | "noRoom";
+
+/**
+ * Reaches now, split (PURE): the agents it REACHES (the count), how it
+ * usually reaches them (said once, a row marked only when it differs), and
+ * the agents it applies to but does not reach now, apart and uncounted: a
+ * rule is not sent to an agent that connects by itself (it loads what it
+ * asks for), and a rule the turn skips is too long or found no room.
+ */
+export function reachRail<A extends ReachAgentLike>(
+  kind: "skill" | "rule",
+  agents: readonly A[]
+): {
+  reached: A[];
+  usual: "always" | "when-it-fits" | null;
+  notReached: Array<{ agent: A; why: NotReachedWhy }>;
+} {
+  const reached: A[] = [];
+  const notReached: Array<{ agent: A; why: NotReachedWhy }> = [];
+  for (const a of agents) {
+    if (kind === "rule" && a.delivery === "connects")
+      notReached.push({ agent: a, why: "notSent" });
+    else if (a.skipped === "too-long")
+      notReached.push({ agent: a, why: "tooLong" });
+    else if (a.skipped === "no-room")
+      notReached.push({ agent: a, why: "noRoom" });
+    else reached.push(a);
+  }
+  const always = reached.filter((a) => a.reaches === "always").length;
+  const usual =
+    reached.length === 0
+      ? null
+      : always * 2 >= reached.length
+        ? "always"
+        : "when-it-fits";
+  return { reached, usual, notReached };
+}
+
+const NOT_REACHED_LABEL = {
+  notSent: "mark.notPushed",
+  tooLong: "mark.tooLong",
+  noRoom: "mark.noRoom",
+} as const;
+
 /**
  * Which agents a skill or a rule reaches now (`knowhow.reachesNow`,
- * backend#1847), each a door to its agent. Marks name the exception only:
- * a rule is not sent to an agent that connects by itself (it loads what it
- * asks for), so that row says "Not sent to this agent"; a rule the turn
- * skips says why (too long to send, no room). The count is the rows drawn. A rule whose skill is off
- * still reaches (its own words are pushed): its page says so beside the
- * skill, never here as "not reaching". A failed read says so with Retry; an
- * agent the read could not see is counted apart, never as "not reached".
+ * backend#1847), each a door to its agent and drawn with THE agent mark.
+ * The count is the agents it reaches; how it reaches them is said once.
+ * The agents it does not reach now are a quiet group apart, each with why.
+ * A rule whose skill is off still reaches (its own words are pushed): its
+ * page says so beside the skill, never here. A failed read says so with
+ * Retry; an agent the read could not see is counted apart.
  */
 export function ReachesNow({ skillId }: { skillId: string }) {
   const t = useT(KNOWHOW_CATALOGS);
@@ -619,67 +690,73 @@ export function ReachesNow({ skillId }: { skillId: string }) {
     );
   const data = reach.data;
   if (!data) return null;
-  const isRule = data.kind === "rule";
-  const rows = data.agents.map((a) => ({
-    ...a,
-    notPushed: isRule && a.delivery === "connects",
-  }));
-  // The count is the rows drawn, every one of them: a row marked "Not sent
-  // to this agent" is still a row the reader counts.
+  const { reached, usual, notReached } = reachRail(data.kind, data.agents);
+  const reachWord = (r: "always" | "when-it-fits") =>
+    r === "always" ? t("reaches.always") : t("reaches.fits");
+  const row = (a: ReachAgentLike, secondary?: ReactNode) => {
+    const name = a.name?.trim() || t("personality.unnamedAgent");
+    return (
+      <ResourceRow
+        key={a.agentUserId}
+        leading={<AgentMark name={name} size="sm" ai={Boolean(a.synapAi)} />}
+        primary={name}
+        secondary={secondary}
+        onSelect={
+          role === "admin"
+            ? () => router.push(agentHref(a.agentUserId))
+            : undefined
+        }
+      />
+    );
+  };
   return (
-    <RailSection
-      title={`${t("reaches.title")} · ${t("reaches.count", { n: rows.length })}`}
-    >
-      {rows.length === 0 ? (
-        <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>
-      ) : (
-        <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {rows.map((a) => {
-            const name = a.name?.trim() || t("personality.unnamedAgent");
-            const mark: { kind: StatusKind; label: string } | null = a.notPushed
-              ? { kind: "unknown", label: t("mark.notPushed") }
-              : a.skipped === "too-long"
-                ? { kind: "stale", label: t("mark.tooLong") }
-                : a.skipped === "no-room"
-                  ? { kind: "stale", label: t("mark.noRoom") }
-                  : null;
-            return (
-              <ResourceRow
-                key={a.agentUserId}
-                leading={
-                  <AgentMark name={name} size="sm" ai={Boolean(a.synapAi)} />
-                }
-                primary={name}
-                // The rail is narrow: an exception takes the subline's place
-                // (it says more than "Always"), so the name is never cut.
-                secondary={
-                  mark ? (
-                    <StatusPill kind={mark.kind} label={mark.label} />
-                  ) : a.reaches === "always" ? (
-                    t("reaches.always")
-                  ) : (
-                    t("reaches.fits")
-                  )
-                }
-                onSelect={
-                  role === "admin"
-                    ? () => router.push(agentHref(a.agentUserId))
-                    : undefined
-                }
-              />
-            );
-          })}
-        </div>
+    <div className="flex flex-col gap-4">
+      <RailSection
+        title={`${t("reaches.title")} · ${t("reaches.count", { n: reached.length })}`}
+      >
+        {usual && (
+          <p className="text-[12px] text-foreground/65">{reachWord(usual)}</p>
+        )}
+        {reached.length === 0 ? (
+          <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>
+        ) : (
+          <div className="-mx-2 divide-y divide-foreground/[0.05]">
+            {reached.map((a) =>
+              // Marked only where it differs from how it usually reaches.
+              row(a, a.reaches !== usual ? reachWord(a.reaches) : undefined)
+            )}
+          </div>
+        )}
+        {data.capped && (
+          <p className="text-[12px] text-foreground/65">
+            {t("reaches.capped")}
+          </p>
+        )}
+        {data.unreadAgents > 0 && (
+          <p className="text-[12px] text-foreground/65">
+            {t("reaches.unread", { n: data.unreadAgents })}
+          </p>
+        )}
+      </RailSection>
+      {notReached.length > 0 && (
+        <section className="flex flex-col gap-1.5">
+          <h3 className="text-[12px] text-foreground/65">
+            {t("reaches.notNow")}
+          </h3>
+          <div className="-mx-2 divide-y divide-foreground/[0.05]">
+            {notReached.map(({ agent, why }) =>
+              row(
+                agent,
+                <StatusPill
+                  kind={why === "notSent" ? "unknown" : "stale"}
+                  label={t(NOT_REACHED_LABEL[why])}
+                />
+              )
+            )}
+          </div>
+        </section>
       )}
-      {data.capped && (
-        <p className="text-[12px] text-foreground/65">{t("reaches.capped")}</p>
-      )}
-      {data.unreadAgents > 0 && (
-        <p className="text-[12px] text-foreground/65">
-          {t("reaches.unread", { n: data.unreadAgents })}
-        </p>
-      )}
-    </RailSection>
+    </div>
   );
 }
 

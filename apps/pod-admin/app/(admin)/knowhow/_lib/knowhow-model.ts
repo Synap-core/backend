@@ -89,7 +89,7 @@ export interface WhereWords {
   aSpace: string;
 }
 
-/** A Where key in words: Everywhere, Only you, or the space's name. */
+/** A Where key in words: Everywhere, Only me, or the space's name. */
 export function whereLabel(
   key: string,
   spaceName: (id: string) => string | undefined,

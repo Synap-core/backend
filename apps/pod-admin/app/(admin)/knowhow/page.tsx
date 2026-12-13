@@ -80,6 +80,15 @@ export default function KnowhowHomePage() {
       ),
     [personalities.data]
   );
+  // Who holds each shown personality: its avatar stack (one read per row).
+  const holders = trpc.useQueries((q) =>
+    people.shown.map((p) =>
+      q.personalities.usedBy(
+        { slug: p.slug },
+        { staleTime: 30_000, retry: false }
+      )
+    )
+  );
 
   return (
     <PageShell>
@@ -170,11 +179,17 @@ export default function KnowhowHomePage() {
             empty={t("personalities.empty")}
             rowCount={people.shown.length}
           >
-            {people.shown.map((p) => (
+            {people.shown.map((p, i) => (
               <PersonalityLine
                 key={p.id}
                 personality={p}
                 href={personalityHref(p.slug)}
+                holders={(holders[i]?.data?.agents ?? []).map((a) => ({
+                  id: a.agentUserId,
+                  name: a.name?.trim() || t("personality.unnamedAgent"),
+                  kind: "agent" as const,
+                  ai: Boolean(a.synapAi),
+                }))}
               />
             ))}
           </KnowhowSection>

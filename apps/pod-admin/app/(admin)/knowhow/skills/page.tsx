@@ -140,23 +140,26 @@ function SkillsInner() {
           {/* An off skill reaches no agent: say which, with the one door that
           turns it on after its words are read (an admin's door). */}
           {role === "admin" && offRows.length > 0 && (
-            <OffBanner
-              lead={
-                offRows.length === 1 ? (
-                  <>
-                    <b className="font-medium">{offRows[0]!.name}</b>{" "}
-                    {t("skills.offOne")}
-                  </>
-                ) : (
-                  t("skills.offMany", {
-                    name: offRows[0]!.name,
-                    n: offRows.length - 1,
-                  })
-                )
-              }
-              detail={t("skills.offWhy")}
-              href={turnOnHref(role, offRows[0]!.id)}
-            />
+            // Apart from the list under it, never touching its card.
+            <div className="mb-3">
+              <OffBanner
+                lead={
+                  offRows.length === 1 ? (
+                    <>
+                      <b className="font-medium">{offRows[0]!.name}</b>{" "}
+                      {t("skills.offOne")}
+                    </>
+                  ) : (
+                    t("skills.offMany", {
+                      name: offRows[0]!.name,
+                      n: offRows.length - 1,
+                    })
+                  )
+                }
+                detail={t("skills.offWhy")}
+                href={turnOnHref(role, offRows[0]!.id)}
+              />
+            </div>
           )}
 
           <ListCard

@@ -58,6 +58,7 @@ import {
   SkillRail,
   ruleFacts,
   skillFacts,
+  type FactDoors,
 } from "../../../(admin)/knowhow/_lib/object-parts";
 import {
   KnowhowEditForm,
@@ -254,8 +255,27 @@ export function SkillObject({
   const whereMovable =
     skill.scope !== "workspace" ||
     (knowhow === "rule" && ruleRead.data?.rule.form === "loop");
-  const factDoors =
-    editable && whereMovable ? { where: openEdit("where") } : undefined;
+  // A space's own skill is set in its space (where, and how it reaches an
+  // agent: the space lists its skills with a mode and a "when"): its Change
+  // opens the space. Which agents is the skill's own.
+  const spaceDoor =
+    skill.scope === "workspace" && skill.workspaceId
+      ? {
+          href: openIn({
+            kind: "object",
+            objectKind: "workspace",
+            id: skill.workspaceId,
+          }).href,
+        }
+      : undefined;
+  const factDoors: FactDoors | undefined = editable
+    ? {
+        where: whereMovable ? openEdit("where") : spaceDoor,
+        ...(knowhow === "skill"
+          ? { reaches: spaceDoor, agents: openEdit("agents") }
+          : {}),
+      }
+    : undefined;
   const instructionsSection = instruction && !wordsAreTitle && (
     <section className="flex flex-col gap-2">
       <h2 className="text-[13px] font-medium text-foreground">

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { editPlanOf, sameWords, type EditableRow } from "./edit-model";
+import {
+  agentTypeChoices,
+  agentTypesPatch,
+  editPlanOf,
+  sameWords,
+  type EditableRow,
+} from "./edit-model";
 
 /**
  * Which door an edit takes is decided by the row, never guessed: a rule the
@@ -74,5 +80,34 @@ describe("sameWords", () => {
       false
     );
     expect(sameWords("", "")).toBe(false);
+  });
+});
+
+describe("Which agents", () => {
+  it("offers one choice per agent type, named by its agents, keeping a type no agent carries now", () => {
+    expect(
+      agentTypeChoices(
+        [
+          { name: "Claude Code", agentMetadata: { agentType: "claude-code" } },
+          {
+            name: "Claude Code (devbox)",
+            agentMetadata: { agentType: "claude-code" },
+          },
+          { name: "Codex", agentMetadata: { agentType: "codex" } },
+          { name: "No type", agentMetadata: null },
+        ],
+        ["developer"]
+      )
+    ).toEqual([
+      { agentType: "claude-code", label: "Claude Code, Claude Code (devbox)" },
+      { agentType: "codex", label: "Codex" },
+      { agentType: "developer", label: "developer" },
+    ]);
+  });
+  it("sends nothing when unchanged, null for every agent, else the types", () => {
+    expect(agentTypesPatch(null, true, [])).toBeUndefined();
+    expect(agentTypesPatch(["a", "b"], false, ["b", "a"])).toBeUndefined();
+    expect(agentTypesPatch(["a"], true, ["a"])).toBeNull();
+    expect(agentTypesPatch(null, false, ["codex"])).toEqual(["codex"]);
   });
 });

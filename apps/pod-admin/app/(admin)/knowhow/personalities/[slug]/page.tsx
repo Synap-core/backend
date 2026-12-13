@@ -207,7 +207,7 @@ export default function PersonalityPage() {
   return FRAME.object({
     header: {
       kind: "personality",
-      // Only you is the exception: a pod-wide one says its noun alone.
+      // Only me is the exception: a pod-wide one says its noun alone.
       ...(p.scope === "person"
         ? {
             noun: `${resolveObjectNoun("personality")} · ${t("personality.onlyYou")}`,
@@ -318,10 +318,6 @@ function UsedBy({
           <h2 className="text-[13px] font-medium text-foreground">
             {t("personality.usedBy")}
           </h2>
-          {/* Holding it is not wearing it: say when it is worn, no more. */}
-          <p className="text-[12px] text-foreground/65">
-            {t("personality.usedBy.how")}
-          </p>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {agents.map((a) => {
               const name = a.name?.trim() || t("personality.unnamedAgent");
@@ -346,9 +342,6 @@ function UsedBy({
           <h2 className="text-[13px] font-medium text-foreground">
             {t("personality.steps")}
           </h2>
-          <p className="text-[12px] text-foreground/65">
-            {t("personality.steps.how")}
-          </p>
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
             {steps.map((step) => (
               <ResourceRow

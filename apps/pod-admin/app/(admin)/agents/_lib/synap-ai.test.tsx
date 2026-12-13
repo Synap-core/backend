@@ -589,7 +589,7 @@ describe("/agents/[id]: the four tabs", () => {
     expect(page).not.toContain("Guidance");
     expect(page).not.toContain("Always");
     expect(page).toContain("Not for this kind of agent");
-    expect(page).toContain("Only you");
+    expect(page).toContain("Only me");
     expect(page).toContain("Its skill is off");
     expect(html).toContain('href="/knowhow"');
     expect(html).toContain('href="/rules"');

@@ -57,9 +57,9 @@ export const en = {
     "No personalities yet. A personality is a way of working any agent can take on.",
   "personalities.failed": "Couldn’t load the personalities.",
   "filter.where": "Where",
-  "filter.anywhere": "All",
+  "filter.anywhere": "Where: All",
   "where.everywhere": "Everywhere",
-  "where.onlyYou": "Only you",
+  "where.onlyYou": "Only me",
   "where.space": "A space",
   "reach.always": "Always",
   "reach.fits": "When it fits",
@@ -80,6 +80,7 @@ export const en = {
   "reaches.title": "Reaches now",
   "reaches.count": "{n, plural, one {# agent} other {# agents}}",
   "reaches.none": "No agent gets it now.",
+  "reaches.notNow": "Not reaching now",
   "reaches.failed": "Couldn’t read which agents it reaches.",
   "reaches.capped": "More agents than shown here.",
   "reaches.unread":
@@ -97,6 +98,10 @@ export const en = {
   "fact.where": "Where",
   "fact.reaches": "Reaches an agent",
   "fact.agents": "Which agents",
+  "agents.all": "All agents",
+  "agents.some": "Only some",
+  "agents.pick": "Agents",
+  "agents.listFailed": "Couldn’t load the agents.",
   "skill.rules": "Rules that use it",
   "skill.personalities": "Personalities that load it",
   "skill.rulesFailed": "Couldn’t read which rules use it.",
@@ -128,7 +133,7 @@ export const en = {
   "personality.thinking": "Thinking",
   "personality.unknown":
     "{n, plural, one {# skill it names is not on this pod} other {# skills it names are not on this pod}}",
-  "personality.onlyYou": "Only you",
+  "personality.onlyYou": "Only me",
   "personality.notFound": "No such personality",
   "personality.notFound.hint": "It was archived, or it is someone else’s own.",
   "personality.loading": "Loading personality…",
@@ -144,10 +149,7 @@ export const en = {
   "personality.marks.agents":
     "{n, plural, one {# agent holds it} other {# agents hold it}}",
   "personality.usedBy": "Agents that hold it",
-  "personality.usedBy.how":
-    "An agent wears it in chat when a turn, a channel or a space picks it, or as the default of a person’s Synap AI.",
   "personality.steps": "Playbook steps",
-  "personality.steps.how": "An agent wears it when a step that names it runs.",
   "personality.default": "Default",
   "personality.unnamedAgent": "An agent with no name",
   "personality.usageFailed": "Couldn’t read who uses it.",
@@ -235,9 +237,9 @@ export const fr: Catalog<typeof en> = {
     "Aucune personnalité pour l’instant. Une personnalité est une façon de travailler que tout agent peut adopter.",
   "personalities.failed": "Impossible de charger les personnalités.",
   "filter.where": "Où",
-  "filter.anywhere": "Tous",
+  "filter.anywhere": "Où : tous",
   "where.everywhere": "Partout",
-  "where.onlyYou": "Vous seul",
+  "where.onlyYou": "Moi seul",
   "where.space": "Un espace",
   "reach.always": "Toujours",
   "reach.fits": "Quand c’est utile",
@@ -258,6 +260,7 @@ export const fr: Catalog<typeof en> = {
   "reaches.title": "Atteint maintenant",
   "reaches.count": "{n, plural, one {# agent} other {# agents}}",
   "reaches.none": "Aucun agent ne la reçoit maintenant.",
+  "reaches.notNow": "Ne l’atteint pas maintenant",
   "reaches.failed": "Impossible de lire quels agents elle atteint.",
   "reaches.capped": "Plus d’agents que ceux affichés ici.",
   "reaches.unread":
@@ -274,6 +277,10 @@ export const fr: Catalog<typeof en> = {
   "fact.where": "Où",
   "fact.reaches": "Atteint un agent",
   "fact.agents": "Quels agents",
+  "agents.all": "Tous les agents",
+  "agents.some": "Certains seulement",
+  "agents.pick": "Agents",
+  "agents.listFailed": "Impossible de charger les agents.",
   "skill.rules": "Règles qui l’utilisent",
   "skill.personalities": "Personnalités qui la chargent",
   "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",
@@ -305,7 +312,7 @@ export const fr: Catalog<typeof en> = {
   "personality.thinking": "Réflexion",
   "personality.unknown":
     "{n, plural, one {# compétence qu’elle nomme n’est pas sur ce pod} other {# compétences qu’elle nomme ne sont pas sur ce pod}}",
-  "personality.onlyYou": "Vous seul",
+  "personality.onlyYou": "Moi seul",
   "personality.notFound": "Personnalité introuvable",
   "personality.notFound.hint":
     "Elle a été archivée, ou elle appartient à quelqu’un d’autre.",
@@ -323,11 +330,7 @@ export const fr: Catalog<typeof en> = {
   "personality.marks.agents":
     "{n, plural, one {# agent l’adopte} other {# agents l’adoptent}}",
   "personality.usedBy": "Agents qui l’ont",
-  "personality.usedBy.how":
-    "Un agent l’adopte dans le chat quand un tour, un canal ou un espace la choisit, ou comme personnalité par défaut du Synap AI d’une personne.",
   "personality.steps": "Étapes de playbook",
-  "personality.steps.how":
-    "Un agent l’adopte quand une étape qui la nomme s’exécute.",
   "personality.default": "Par défaut",
   "personality.unnamedAgent": "Un agent sans nom",
   "personality.usageFailed": "Impossible de lire qui l’utilise.",

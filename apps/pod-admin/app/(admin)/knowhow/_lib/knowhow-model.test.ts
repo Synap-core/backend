@@ -66,12 +66,12 @@ describe("where a row applies", () => {
   it("names it in one word each, the space by its name", () => {
     const words = {
       everywhere: "Everywhere",
-      onlyYou: "Only you",
+      onlyYou: "Only me",
       aSpace: "A space",
     };
     const name = (id: string) => (id === BRAND ? "Brand" : undefined);
     expect(whereLabel("pod", name, words)).toBe("Everywhere");
-    expect(whereLabel("user", name, words)).toBe("Only you");
+    expect(whereLabel("user", name, words)).toBe("Only me");
     expect(whereLabel(BRAND, name, words)).toBe("Brand");
     // A space the reader cannot name is still a space, never its id.
     expect(whereLabel(SALES, name, words)).toBe("A space");

@@ -19,6 +19,10 @@ import { useRouter } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
 import { formatDate } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import {
+  HolderStack,
+  type StackHolder,
+} from "../../../_lib/access/holder-stack";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { ListCard } from "../../components/list-page";
 import { ResourceRow } from "../../components/resource-row";
@@ -96,7 +100,7 @@ export function SkillLine({
 export function MustChip() {
   const t = useT(KNOWHOW_CATALOGS);
   return (
-    <span className="inline-flex shrink-0 items-center rounded px-1.5 text-[11px] font-semibold uppercase leading-[18px] tracking-wide text-foreground/80 ring-1 ring-inset ring-foreground/25">
+    <span className="inline-flex shrink-0 items-center rounded px-1.5 text-[11px] font-semibold leading-[18px] text-foreground/80 ring-1 ring-inset ring-foreground/25">
       {t("mark.must")}
     </span>
   );
@@ -165,10 +169,13 @@ export function RuleLine({
 export function PersonalityLine({
   personality,
   href,
+  holders,
 }: {
   personality: Pick<PersonalityLike, "id" | "name" | "description" | "scope">;
   /** Its page; null where the reader may not open it (a member). */
   href: string | null;
+  /** The agents that hold it (`personalities.usedBy`), as the avatar stack. */
+  holders?: readonly StackHolder[];
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
@@ -183,6 +190,14 @@ export function PersonalityLine({
         .filter(Boolean)
         .join(" · ")}
       onSelect={href ? () => router.push(href) : undefined}
+      actions={
+        holders && holders.length > 0 ? (
+          <HolderStack
+            holders={holders}
+            label={t("personality.marks.agents", { n: holders.length })}
+          />
+        ) : undefined
+      }
       wrap
     />
   );

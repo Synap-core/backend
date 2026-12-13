@@ -4,7 +4,7 @@
  * (`edit-model.test.ts`).
  *
  *   • A skill, or a rule written as plain words: `skills.update`. Its words
- *     are its body. Where moves between Everywhere and Only you; a space's
+ *     are its body. Where moves between Everywhere and Only me; a space's
  *     own stays in its space (the door takes no space).
  *   • A rule the rule loop wrote: `skills.updateRule`, which takes a space,
  *     sent back with its draft, the skill it joins and the automations it
@@ -20,6 +20,8 @@ export interface EditableRow {
   body?: string | null;
   scope?: string | null;
   workspaceId: string | null;
+  /** The agent types a skill is limited to; null or empty = every agent. */
+  agentTypes?: string[] | null;
 }
 
 /** What `skills.getRule` answered for a rule; "words-only" = NOT_FOUND. */
@@ -101,4 +103,55 @@ export function sameWords(a: string, b: string): boolean {
       .toLowerCase();
   const x = norm(a);
   return x.length > 0 && x === norm(b);
+}
+
+/** The agents a skill offers to limit it to: one per agent type, named by its agents. */
+export interface AgentTypeChoice {
+  agentType: string;
+  label: string;
+}
+
+/**
+ * The agent-type choices (PURE): one per type the pod's agents carry
+ * (`agentMetadata.agentType`), labelled by the agents of that type, plus any
+ * type the skill already names that no agent carries now (never dropped by
+ * an edit that did not touch it).
+ */
+export function agentTypeChoices(
+  agents: ReadonlyArray<{
+    name: string | null;
+    agentMetadata?: unknown;
+  }>,
+  current: readonly string[] | null | undefined
+): AgentTypeChoice[] {
+  const names = new Map<string, string[]>();
+  for (const a of agents) {
+    const md = a.agentMetadata as { agentType?: unknown } | null | undefined;
+    const type = typeof md?.agentType === "string" ? md.agentType.trim() : "";
+    if (!type) continue;
+    const list = names.get(type) ?? [];
+    const name = a.name?.trim();
+    if (name && !list.includes(name)) list.push(name);
+    names.set(type, list);
+  }
+  for (const type of current ?? []) if (!names.has(type)) names.set(type, []);
+  return [...names.entries()]
+    .map(([agentType, list]) => ({
+      agentType,
+      label: list.length > 0 ? list.join(", ") : agentType,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** What an edit sends for Which agents: null = every agent; unchanged = undefined. */
+export function agentTypesPatch(
+  before: readonly string[] | null | undefined,
+  all: boolean,
+  picked: readonly string[]
+): string[] | null | undefined {
+  const was = [...(before ?? [])].filter(Boolean).sort();
+  const next = all ? [] : [...picked].filter(Boolean).sort();
+  if (was.length === next.length && was.every((v, i) => v === next[i]))
+    return undefined;
+  return next.length === 0 ? null : next;
 }

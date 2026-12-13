@@ -15,7 +15,7 @@
  *     words and where changed.
  *
  * Where: a rule the loop wrote moves anywhere (its door takes a space); a
- * skill or a prose rule moves between Everywhere and Only you, and a space's
+ * skill or a prose rule moves between Everywhere and Only me, and a space's
  * own stays in its space (`skills.update` takes no space). Each answer is
  * the pod's: updated, filed for approval, or its refusal in its own words.
  */
@@ -32,8 +32,9 @@ import {
   Textarea,
 } from "@heroui/react";
 import { MoreHorizontal, Pencil } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { navHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
@@ -44,33 +45,47 @@ import { ConfirmModal } from "../../components/confirm-modal";
 import { FormModal } from "../../components/form-modal";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { KNOWHOW_CATALOGS } from "./copy";
-import { editPlanOf, sameWords, type EditableRow } from "./edit-model";
+import {
+  agentTypeChoices,
+  agentTypesPatch,
+  editPlanOf,
+  sameWords,
+  type EditableRow,
+} from "./edit-model";
 import { scopeOf } from "./knowhow-model";
 
 type WhereChoice = "pod" | "workspace" | "user";
 
 /** Which field a door opened the form on (it takes the focus). */
-export type EditField = "words" | "where";
+export type EditField = "words" | "where" | "agents";
 
 /** A "Change" door beside a fact: it opens the page's one edit form. */
 export function ChangeDoor({
   value,
   onPress,
+  href,
 }: {
-  value: string;
-  onPress: () => void;
+  value: ReactNode;
+  /** Opens this page's edit form on the field. */
+  onPress?: () => void;
+  /** Or the page where the field is set (a space's own skills: its space). */
+  href?: string;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
+  const cls =
+    "rounded-sm text-[12px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
   return (
     <span className="flex flex-wrap items-center gap-x-2">
       <span>{value}</span>
-      <button
-        type="button"
-        onClick={onPress}
-        className="rounded-sm text-[12px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-      >
-        {t("edit.change")}
-      </button>
+      {href ? (
+        <Link href={href} className={cls}>
+          {t("edit.change")}
+        </Link>
+      ) : (
+        <button type="button" onClick={onPress} className={cls}>
+          {t("edit.change")}
+        </button>
+      )}
     </span>
   );
 }
@@ -124,6 +139,15 @@ export function KnowhowEditForm({
   const [words, setWords] = useState<string | null>(null);
   const [where, setWhere] = useState<WhereChoice>(scopeOf(row));
   const [spaceId, setSpaceId] = useState<string | null>(row.workspaceId);
+  const startTypes = (row.agentTypes ?? []).filter(Boolean);
+  const [allAgents, setAllAgents] = useState(startTypes.length === 0);
+  const [agentTypes, setAgentTypes] = useState<string[]>(startTypes);
+  // Which agents: a skill's, offered from the pod's agents (one per type).
+  const agents = trpc.agentUsers.list.useQuery(
+    { includeComputers: false },
+    { enabled: kind === "skill", staleTime: 30_000, retry: false }
+  );
+  const typeChoices = agentTypeChoices(agents.data ?? [], startTypes);
   const [error, setError] = useState<string | null>(null);
   const [proposed, setProposed] = useState(false);
   const shownWords = words ?? plan?.words ?? "";
@@ -156,8 +180,10 @@ export function KnowhowEditForm({
     plan !== null &&
     shownWords.trim().length > 0 &&
     (kind === "rule" || name.trim().length > 0) &&
-    (where !== "workspace" || spaceId !== null);
+    (where !== "workspace" || spaceId !== null) &&
+    (kind !== "skill" || allAgents || agentTypes.length > 0);
 
+  const typesPatch = agentTypesPatch(startTypes, allAgents, agentTypes);
   const submit = () => {
     if (!plan) return;
     setError(null);
@@ -188,6 +214,9 @@ export function KnowhowEditForm({
           : {}),
       ...(plan.whereChoices.length > 1 && where !== row.scope
         ? { scope: where === "user" ? ("user" as const) : ("pod" as const) }
+        : {}),
+      ...(kind === "skill" && typesPatch !== undefined
+        ? { agentTypes: typesPatch }
         : {}),
     });
   };
@@ -300,6 +329,44 @@ export function KnowhowEditForm({
             <SelectItem key={s.id}>{s.name}</SelectItem>
           ))}
         </Select>
+      )}
+      {kind === "skill" && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12.5px] text-foreground">
+            {t("fact.agents")}
+          </span>
+          <SegmentedChoice
+            radio
+            ariaLabel={t("fact.agents")}
+            active={allAgents ? "all" : "some"}
+            onSelect={(key) => setAllAgents(key === "all")}
+            options={[
+              { key: "all", label: t("agents.all") },
+              { key: "some", label: t("agents.some") },
+            ]}
+          />
+          {!allAgents && (
+            <Select
+              aria-label={t("agents.pick")}
+              selectionMode="multiple"
+              size="sm"
+              radius="md"
+              variant="bordered"
+              autoFocus={focus === "agents"}
+              isLoading={agents.isLoading}
+              isInvalid={agents.isError}
+              errorMessage={agents.isError ? t("agents.listFailed") : undefined}
+              selectedKeys={new Set(agentTypes)}
+              onSelectionChange={(keys) =>
+                setAgentTypes([...(keys as Set<string>)].map(String))
+              }
+            >
+              {typeChoices.map((c) => (
+                <SelectItem key={c.agentType}>{c.label}</SelectItem>
+              ))}
+            </Select>
+          )}
+        </div>
       )}
     </FormModal>
   );

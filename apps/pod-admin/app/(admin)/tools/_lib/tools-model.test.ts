@@ -252,7 +252,7 @@ describe("where and the second line", () => {
       "Everywhere"
     );
     expect(toolWhere({ scope: "user", workspaceId: null }, names)).toBe(
-      "Only you"
+      "Only me"
     );
     expect(toolWhere({ scope: "workspace", workspaceId: "w1" }, names)).toBe(
       "Sales"

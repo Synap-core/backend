@@ -12,9 +12,10 @@
  * name it.
  */
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
+import { HolderStack } from "../../../_lib/access/holder-stack";
 import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import { ListCard, PageHeader } from "../../components/list-page";
 import { PageShell } from "../../components/page-header";
@@ -72,7 +73,8 @@ export default function PersonalitiesPage() {
           {rows.map((p, i) => {
             // The marks are facts only once the skills read answered.
             const parts = known ? personalityParts(p, known) : null;
-            const agents = usage[i]?.data?.agents.length ?? 0;
+            const holders = usage[i]?.data?.agents ?? [];
+            const agents = holders.length;
             return (
               <GalleryCard
                 key={p.id}
@@ -85,19 +87,31 @@ export default function PersonalitiesPage() {
                 description={p.description ?? undefined}
                 // Each count says what it counts ("2 skills · 1 rule"),
                 // never a bare icon and a number.
-                foot={footOf([
-                  agents > 0
-                    ? t("personality.marks.agents", { n: agents })
-                    : null,
-                  parts && parts.skills.length > 0
-                    ? t("personality.marks.skills", {
-                        n: parts.skills.length,
-                      })
-                    : null,
-                  parts && parts.rules.length > 0
-                    ? t("personality.marks.rules", { n: parts.rules.length })
-                    : null,
-                ])}
+                foot={footOf(
+                  [
+                    agents > 0
+                      ? t("personality.marks.agents", { n: agents })
+                      : null,
+                    parts && parts.skills.length > 0
+                      ? t("personality.marks.skills", {
+                          n: parts.skills.length,
+                        })
+                      : null,
+                    parts && parts.rules.length > 0
+                      ? t("personality.marks.rules", { n: parts.rules.length })
+                      : null,
+                  ],
+                  // Who holds it, as the one avatar stack; the words say how many.
+                  <HolderStack
+                    holders={holders.map((a) => ({
+                      id: a.agentUserId,
+                      name: a.name?.trim() || t("personality.unnamedAgent"),
+                      kind: "agent" as const,
+                      ai: Boolean(a.synapAi),
+                    }))}
+                    label={t("personality.marks.agents", { n: agents })}
+                  />
+                )}
               />
             );
           })}
@@ -108,9 +122,12 @@ export default function PersonalitiesPage() {
 }
 
 /** The card's counts in words, one line; nothing when it counts nothing. */
-function footOf(parts: ReadonlyArray<string | null>) {
+function footOf(parts: ReadonlyArray<string | null>, stack?: ReactNode) {
   const words = parts.filter((p): p is string => Boolean(p));
   return words.length > 0 ? (
-    <span className="tabular-nums">{words.join(" · ")}</span>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {stack}
+      <span className="tabular-nums">{words.join(" · ")}</span>
+    </span>
   ) : undefined;
 }
