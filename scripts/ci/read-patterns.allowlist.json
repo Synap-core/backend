@@ -275,7 +275,7 @@
       },
       "packages/database/src/utils/needs-you-predicate.ts": {
         "count": 3,
-        "reason": "being fixed by the reaper lane (session 6310e236); earlier: correlated latest-event subqueries (max(timestamp) per row) on the Needs-you read: hot path, a candidate for the next latency lane",
+        "reason": "three unbounded max(events.timestamp) clock terms (sessionLastAgentWriteSql, sessionLastAgentWorkSql, the unbounded arm of sessionAgentEventClocks) still read by the Needs-you, owed-outputs and session-liveness readers that SHOW the clock. The reapers no longer read them: they ask sessionAgentWorkedSinceSql, bounded by the window (reaper lane, session 6310e236). Over 1% of statement time: the remaining readers are the next fix",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": true,
@@ -458,15 +458,6 @@
           "sharePct": 0.0
         },
         "reviewBy": "2027-03-13"
-      },
-      "packages/jobs/src/workers/focus-session-reaper.ts": {
-        "count": 1,
-        "reason": "being fixed by the reaper lane (session 6310e236); earlier: likely false positive: subjectId(\"hw\") renders a column expression the scan reads as a value",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-01-15"
       }
     },
     "proposal-data-whole": {
