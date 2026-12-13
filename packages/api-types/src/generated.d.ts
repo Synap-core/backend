@@ -34269,37 +34269,6 @@ export interface ImportIdentitiesSummary {
 	};
 }
 /**
- * How a folder is handled by default (decision 1ca54306). A review may later
- * change it (Ignore / Tag / Container); this module only sets the default.
- *  - `tag`: the folder stays as data on its notes (the `folder` property).
- *  - `folder-note`: one of its notes is the folder note, parent of the others.
- */
-export type CorpusFolderHandling = "folder-note" | "tag";
-export type CorpusFolderEntry = {
-	/** Op ref of the folder note, set when `handling` is `folder-note`. */
-	folderNoteRef?: string;
-	handling: CorpusFolderHandling;
-	/** Items filed directly in this folder (not in its sub-folders). */
-	items: number;
-	/** Normalized folder path, `/` separators. */
-	path: string;
-};
-/** What an import's proposal data and stats carry as `corpusMap`. */
-export type CorpusMapSummary = {
-	/**
-	 * Each folder with its default handling, for the review screen: every
-	 * `folder-note` folder, and the first `FOLDER_HANDLING_TAG_CAP` `tag` ones.
-	 */
-	folderHandling: CorpusFolderEntry[];
-	/** True when `tag` folders past the cap were left out (`folders` is the full count). */
-	folderHandlingTruncated: boolean;
-	/** Folders whose handling is `folder-note`. */
-	folderNotes: number;
-	/** Folder count. */
-	folders: number;
-	intentCounts: Record<string, number>;
-};
-/**
  * Per-op homes summary for an import graph — how create_entity ops are
  * distributed across workspaces / projects. Consumed by analyze/analyzeLarge
  * return payloads so the client can render multi-home placement before apply.
@@ -56406,91 +56375,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string | null;
 			};
 		}>;
-		analyzeLarge: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				aiStructure?: boolean | undefined;
-				forceSession?: boolean | undefined;
-				items: {
-					content: string;
-					path: string;
-					workspaceId?: string | undefined;
-				}[];
-				playbookId?: string | undefined;
-				playbookParams?: Record<string, string> | undefined;
-				previewOnly?: boolean | undefined;
-				projectId?: string | null | undefined;
-				relationType?: string | undefined;
-				sessionId?: string | undefined;
-				source: "bookmark" | "csv" | "markdown" | "obsidian";
-				workspaceId?: string | undefined;
-			};
-			meta: object;
-			output: {
-				aiTyped: number;
-				csvPlanFailures?: {
-					path: string;
-					reason: string;
-				}[] | undefined;
-				deduplicated: boolean;
-				degraded?: true | undefined;
-				degradedReason?: string | undefined;
-				droppedReferences: number;
-				homes: ImportHomesSummary;
-				identities?: ImportIdentitiesSummary | undefined;
-				intake?: RecordImportIntakeResult | undefined;
-				mode: "deep" | "shallow";
-				operations: CompositeProposalOperation[];
-				proposalId: string | null;
-				quality: ImportQualityReport;
-				requestedSessionIgnored?: boolean | undefined;
-				sessionError?: string | undefined;
-				sessionId: string | null;
-				sessionSource?: "failed" | "minted" | "none" | "playbook" | "prior" | "provided" | undefined;
-				skippedRows?: {
-					count: number;
-					reason: string;
-				} | undefined;
-				source: ImportRevealSource;
-				stats: Record<string, unknown>;
-				summary: string;
-				tablePlan: CsvTablePlan | null;
-				workspaceId: string | null;
-			} | {
-				aiTyped: number;
-				deduplicated: boolean;
-				homes: ImportHomesSummary;
-				intake?: RecordImportIntakeResult | undefined;
-				mode: "deep";
-				operations: CompositeProposalOperation[];
-				proposalId: string | null;
-				quality: ImportQualityReport;
-				requestedSessionIgnored?: boolean | undefined;
-				sessionError?: string | undefined;
-				sessionId: string | null;
-				sessionSource?: "failed" | "minted" | "none" | "playbook" | "prior" | "provided" | undefined;
-				source: "bookmark" | "connector_sync" | "json" | "markdown" | "obsidian";
-				stats: {
-					byType: Record<string, number>;
-					chunks: number;
-					corpusMap: CorpusMapSummary;
-					degradedByProfile: Record<string, number>;
-					degradedToNote: number;
-					documentCount: number;
-					duplicatesMerged: number;
-					entityCount: number;
-					homesByWorkspace: Record<string, number>;
-					itemsFailed: number;
-					itemsProcessed: number;
-					linkedToExisting: number;
-					relationCount: number;
-					sourceDocCount: number;
-					wikilinkLinksResolved: number;
-					wikilinkLinksUnresolved: number;
-				};
-				summary: string;
-				workspaceId: string | null;
-			};
-		}>;
 		applyImport: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				idempotencyKey?: string | undefined;
@@ -56513,27 +56397,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				viewProposalIds?: string[] | undefined;
 				workspaceId: string | null;
 			} | {
-				created: number;
-				linked: number;
-				relationsFailed?: MaterializeRelationFailure[] | undefined;
-				source: ImportRevealSource;
-				viewProposalIds?: string[] | undefined;
-				workspaceId: string | null;
-			};
-		}>;
-		applyLarge: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				idempotencyKey?: string | undefined;
-				operations?: Record<string, unknown>[] | undefined;
-				projectId?: string | null | undefined;
-				proposalId?: string | undefined;
-				sessionId?: string | undefined;
-				source: "bookmark" | "csv" | "markdown" | "obsidian";
-				workspaceId?: string | undefined;
-			};
-			meta: object;
-			output: {
-				chunks: number;
 				created: number;
 				linked: number;
 				relationsFailed?: MaterializeRelationFailure[] | undefined;
@@ -56577,33 +56440,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				discarded: number;
-			};
-		}>;
-		enqueueLargeImport: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				aiStructure?: boolean | undefined;
-				forceSession?: boolean | undefined;
-				items: {
-					content: string;
-					path: string;
-					workspaceId?: string | undefined;
-				}[];
-				playbookId?: string | undefined;
-				playbookParams?: Record<string, string> | undefined;
-				previewOnly?: boolean | undefined;
-				projectId?: string | null | undefined;
-				relationType?: string | undefined;
-				sessionId?: string | undefined;
-				source: "bookmark" | "csv" | "markdown" | "obsidian";
-				workspaceId?: string | undefined;
-			};
-			meta: object;
-			output: {
-				jobId: string | null;
-				queued: true;
-				requestedSessionIgnored: boolean;
-				sessionId: string | null;
-				sessionSource: "failed" | "minted" | "none" | "playbook" | "prior" | "provided";
 			};
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
