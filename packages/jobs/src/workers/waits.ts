@@ -703,7 +703,9 @@ export interface AskCloseInput {
         reason: "resolved";
         resolvedBy: {
           ref: string;
-          eventId: string;
+          /** The fact's own id; null when no recorded fact names one. */
+          eventId: string | null;
+          /** When the fact happened (the line's time), not when it closed. */
           at: string;
           waitId: string;
           to?: string;
@@ -777,71 +779,135 @@ function metTo(met: WaitMet, facts: WaitFacts): string | undefined {
   }
 }
 
-/** An `until` that already happened, as a question door reads it. */
-export interface UntilMetNow {
-  /** Which rule said so. */
-  by: WaitMet["by"];
-  /** Where the awaited thing landed, in one word, when the rule names one. */
-  to?: string;
-  /** The recorded fact (an `events` id) that met it, when one did. */
-  eventId: string | null;
-  /** When it happened, when the fact says so (else null). */
-  at: Date | null;
+/** The last move of a subject that ENDED it (done or lost), off the log. */
+async function lastEndingMove(
+  subjectType: string,
+  subjectId: string
+): Promise<{ transitionId: string | null; at: Date | null } | null> {
+  const moves = await listSubjectMoves(db, [{ subjectType, subjectId }]);
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const m = moves[i]!;
+    if (m.category === "done" || m.category === "lost") {
+      const t = Date.parse(String(m.recordedAt));
+      return {
+        transitionId: m.transitionId ?? null,
+        at: Number.isFinite(t) ? new Date(t) : null,
+      };
+    }
+  }
+  return null;
 }
 
 /**
- * Has this `until` already happened for its owner? THE question doors' birth
- * judgement (plan b4e8769a A7, birth policy): the SAME read
- * ({@link readWaitFacts}) and the SAME rule (`waitMet`) a question's Wait
- * gets on its first evaluation, run BEFORE the question is filed, so a
- * question whose fact is already there is never put in front of the person.
- * `since` is when the question would become theirs (now): a fact the Wait
- * would only see after it (a `main:` / `job:` / checks verdict) is not
- * "already happened"; a state (a proposal decided, a PR merged, a thing at
- * its status) is. Null while it has not happened.
+ * THE FACT a question's Wait closed on, for its receipt: the recorded fact's
+ * own id and the time it HAPPENED (the decision's, the move's, the PR's), so
+ * the line says when the thing happened, not when the close ran. Never the
+ * question's own move. `sourceEventId` is the job's fact (a fan-out of that
+ * very fact); without one (a birth check, the safety net) the fact is read
+ * off the transition log (a proposal's decision, the answered slot's move,
+ * the session's end), else the proposal's `reviewed_at`. Unknown → null.
  */
-export async function untilMetNow(
-  input: {
-    userId: string;
-    untilRef: string;
-    untilTo: string | null;
-    since: Date;
-  },
-  now: Date = new Date()
-): Promise<UntilMetNow | null> {
-  const wait = { id: "birth", ...input };
-  const facts = await readWaitFacts(wait, now);
-  const met = waitMet(wait, facts);
-  if (!met) return null;
-  const eventId = settledEventIdOf(met, null);
-  let at: Date | null = null;
-  if (met.by === "moved" || met.by === "stands") {
-    const t = Date.parse(String(met.move.recordedAt));
-    at = Number.isFinite(t) ? new Date(t) : null;
-  } else if (met.by === "fact" && eventId) {
-    const row = facts.factRows?.find((r) => r.id === eventId);
-    const t = row ? new Date(row.timestamp).getTime() : NaN;
-    at = Number.isFinite(t) ? new Date(t) : null;
-  } else if (met.by === "decided") {
-    const target = parseWaitUntil({ moves: input.untilRef });
-    if (
-      target?.kind === "wait" &&
-      target.ref.kind === "proposal" &&
-      isUuid(target.ref.proposalId)
-    ) {
-      const [row] = await db
-        .select({
-          reviewedAt: proposals.reviewedAt,
-          updatedAt: proposals.updatedAt,
-        })
-        .from(proposals)
-        .where(eq(proposals.id, target.ref.proposalId))
-        .limit(1);
-      at = row?.reviewedAt ?? row?.updatedAt ?? null;
+async function askFactOf(
+  wait: Pick<WaitRecord, "untilRef">,
+  met: WaitMet,
+  facts: WaitFacts,
+  sourceEventId: string | null
+): Promise<{ eventId: string | null; at: Date | null }> {
+  const id = (v: string | null | undefined) => (v && isUuid(v) ? v : null);
+  switch (met.by) {
+    case "date":
+      return { eventId: null, at: met.at };
+    case "ai":
+      return { eventId: id(sourceEventId), at: null };
+    case "fact": {
+      const row = met.eventId
+        ? facts.factRows?.find((r) => r.id === met.eventId)
+        : undefined;
+      const t = row ? new Date(row.timestamp).getTime() : NaN;
+      return {
+        eventId: id(met.eventId) ?? id(sourceEventId),
+        at: Number.isFinite(t) ? new Date(t) : null,
+      };
+    }
+    case "moved":
+    case "stands": {
+      const t = Date.parse(String(met.move.recordedAt));
+      return {
+        eventId: id(met.move.transitionId) ?? id(sourceEventId),
+        at: Number.isFinite(t) ? new Date(t) : null,
+      };
+    }
+    case "decided":
+    case "answered":
+    case "ended": {
+      const target = parseWaitUntil({ moves: wait.untilRef });
+      if (target?.kind !== "wait") return { eventId: null, at: null };
+      const subject =
+        target.ref.kind === "proposal"
+          ? { type: "proposal", id: target.ref.proposalId }
+          : { type: "slot", id: `${target.ref.sessionId}/${target.ref.slot}` };
+      const move =
+        (await lastEndingMove(subject.type, subject.id)) ??
+        (met.by === "ended" && target.ref.kind === "answer"
+          ? await lastEndingMove("focus_session", target.ref.sessionId)
+          : null);
+      let at = move?.at ?? null;
+      if (
+        !at &&
+        target.ref.kind === "proposal" &&
+        isUuid(target.ref.proposalId)
+      ) {
+        const [row] = await db
+          .select({ reviewedAt: proposals.reviewedAt })
+          .from(proposals)
+          .where(eq(proposals.id, target.ref.proposalId))
+          .limit(1);
+        at = row?.reviewedAt ?? null;
+      }
+      return {
+        eventId: id(sourceEventId) ?? id(move?.transitionId),
+        at,
+      };
     }
   }
-  const to = metTo(met, facts);
-  return { by: met.by, ...(to ? { to } : {}), eventId, at };
+  /** An `until` that already happened, as a question door reads it. */
+  export interface UntilMetNow {
+    /** Which rule said so. */
+    by: WaitMet["by"];
+    /** Where the awaited thing landed, in one word, when the rule names one. */
+    to?: string;
+    /** The recorded fact (an `events` / transition id) that met it, else null. */
+    eventId: string | null;
+    /** When it happened, when the fact says so (else null). */
+    at: Date | null;
+  }
+
+  /**
+   * Has this `until` already happened for its owner? THE question doors' birth
+   * judgement (plan b4e8769a A7, birth policy): the SAME read
+   * ({@link readWaitFacts}), the SAME rule (`waitMet`) and the SAME receipt
+   * ({@link askFactOf}) a question's Wait gets on its first evaluation, run
+   * BEFORE the question is filed, so a question whose fact is already there is
+   * never put in front of the person. `since` is when the question would
+   * become theirs (now). Null while it has not happened.
+   */
+  export async function untilMetNow(
+    input: {
+      userId: string;
+      untilRef: string;
+      untilTo: string | null;
+      since: Date;
+    },
+    now: Date = new Date()
+  ): Promise<UntilMetNow | null> {
+    const wait = { id: "birth", ...input };
+    const facts = await readWaitFacts(wait, now);
+    const met = waitMet(wait, facts);
+    if (!met) return null;
+    const fact = await askFactOf(wait, met, facts, null);
+    const to = metTo(met, facts);
+    return { by: met.by, ...(to ? { to } : {}), ...fact };
+  }
 }
 
 /**
@@ -899,6 +965,10 @@ async function evaluateAskWait(
 
   let cause: TransitionCause | null = null;
   let settledEventId: string | null = null;
+  let fact: { eventId: string | null; at: Date | null } = {
+    eventId: null,
+    at: null,
+  };
   if (met) {
     // R2's guard, as a hold's Wait takes it (see evaluateWait).
     const source = await sourceOf(input, met);
@@ -913,8 +983,11 @@ async function evaluateAskWait(
         chainId: source.cause?.chainId ?? null,
       });
     }
-    cause = waitFireCause(wait, source.eventId, source.cause);
-    settledEventId = settledEventIdOf(met, source.eventId);
+    // The real fact (never the question's own move): its id names the
+    // chain link and the receipt, its time is the line's.
+    fact = await askFactOf(wait, met, facts, source.eventId);
+    cause = waitFireCause(wait, fact.eventId, source.cause);
+    settledEventId = settledEventIdOf(met, fact.eventId);
   }
   const to = met ? metTo(met, facts) : undefined;
 
@@ -947,8 +1020,8 @@ async function evaluateAskWait(
               reason: "resolved",
               resolvedBy: {
                 ref: wait.untilRef,
-                eventId: settledEventId ?? ended.eventId,
-                at: now.toISOString(),
+                eventId: fact.eventId,
+                at: (fact.at ?? now).toISOString(),
                 waitId: wait.id,
                 ...(to ? { to } : {}),
               },
@@ -1049,13 +1122,6 @@ export const waitsReactor: Reactor = {
           // A thing's move, and a proposal's (`proposal:<id>` is its key too).
           refs: [`${payload.subjectType}:${payload.subjectId}`],
           ...(answerSessionId ? { answerSessionId } : {}),
-          ...(slotAsked
-            ? {
-                subjects: [
-                  { subjectType: "slot", subjectId: payload.subjectId },
-                ],
-              }
-            : {}),
         },
         eventId: transitionId,
         cause,
@@ -1067,6 +1133,28 @@ export const waitsReactor: Reactor = {
           }
         : {}
     );
+    // The question's BIRTH CHECK: its own Waits, judged against the facts
+    // already recorded. Its own move into `owed` is not the fact that may
+    // close it, so this job carries no event and no cause: the evaluator
+    // reads the real fact (`askFactOf`) for the receipt and the chain.
+    if (slotAsked) {
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          fanout: {
+            subjects: [{ subjectType: "slot", subjectId: payload.subjectId }],
+          },
+          eventId: null,
+          cause: null,
+        } satisfies WaitsJobData,
+        transitionId
+          ? {
+              singletonKey: `waits:birth:${transitionId}`,
+              singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+            }
+          : {}
+      );
+    }
     const waitId = (d.hold as { waitId?: unknown } | null | undefined)?.waitId;
     if (d.category === "paused" && typeof waitId === "string") {
       await boss.send(

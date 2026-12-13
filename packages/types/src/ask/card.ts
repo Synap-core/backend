@@ -514,7 +514,7 @@ export interface AskClosedReceipt {
   ref: string;
   /** Where the awaited thing landed (`approved`, `merged`, `answered`…). */
   to?: string | null;
-  /** ISO — when it closed. */
+  /** ISO — when what it waited on happened (the time the line shows). */
   at: string;
 }
 

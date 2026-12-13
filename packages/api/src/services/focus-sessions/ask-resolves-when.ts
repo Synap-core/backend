@@ -222,9 +222,9 @@ export async function vetAskResolvesWhen(input: {
   const at = (met.at ?? now).toISOString();
   const resolvedBy: AskResolvedBy = {
     ref: stored.ref,
-    // The recorded fact when one met it; a state read (a proposal decided)
-    // names no row, so the receipt names the thing it read.
-    eventId: met.eventId ?? stored.ref,
+    // The recorded fact (the decision, the move), else null: never an id
+    // the receipt would invent.
+    eventId: met.eventId,
     at,
     ...(met.to ? { to: met.to } : {}),
   };

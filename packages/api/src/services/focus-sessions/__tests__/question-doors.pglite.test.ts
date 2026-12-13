@@ -384,7 +384,7 @@ describe("the door's stamp (stampAskLife), through the slot door", () => {
     const p = await proposal(s, "approved");
     const resolvedBy = {
       ref: `proposal:${p}`,
-      eventId: `proposal:${p}`,
+      eventId: null,
       at: "2026-12-13T13:02:00.000Z",
       to: "approved",
     };
