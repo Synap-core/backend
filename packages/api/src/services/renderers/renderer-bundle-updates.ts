@@ -42,7 +42,7 @@
 
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
-import { getDb, and, eq } from "@synap/database";
+import { getDb, and, eq, drizzleSql } from "@synap/database";
 import {
   rendererBundles,
   rendererBundleUpdates,
@@ -50,7 +50,12 @@ import {
   type RendererBundleUpdatesRow,
 } from "@synap/database/schema";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
-import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
+import {
+  RENDERER_BUNDLE_KIND,
+  readRendererBundleChanges,
+  rendererBundleChangesSince,
+  type RendererBundleChange,
+} from "@synap-core/types/renderables";
 import {
   PACKAGE_UPDATES_PAUSED_EVENT_TYPE,
   PACKAGE_UPDATES_RESUMED_EVENT_TYPE,
@@ -338,6 +343,8 @@ async function syncOneRendererBundle(
   await patchState(slug, {
     latestVersion: meta.version,
     latestPublishedAt: meta.publishedAt,
+    // The newest version's notes, for "What's new" before it applies.
+    latestChanges: meta.changes,
     checkedAt: now,
     ...NO_REFUSAL,
     // A newer version releases a hold on an older one.
@@ -444,7 +451,10 @@ export async function readRendererBundleUpdateState(
   bundleSlug?: string
 ): Promise<RendererBundleUpdateState | null> {
   const slug = bundleSlug ?? (await defaultPackSlug()) ?? SYNAP_RENDERERS_SLUG;
-  const row = await readRow(slug);
+  const [row, installedChanges] = await Promise.all([
+    readRow(slug),
+    readInstalledRendererBundleChanges(slug),
+  ]);
   if (!row) return null;
   const holdReason = RENDERER_BUNDLE_HOLD_REASONS.find(
     (r) => r === row.holdReason
@@ -477,7 +487,55 @@ export async function readRendererBundleUpdateState(
     pausedAt: iso(row.pausedAt),
     waitReason,
     applyAfter: iso(row.applyAfter),
+    installedChanges,
+    latestChanges:
+      row.latestChanges === null || row.latestChanges === undefined
+        ? null
+        : readRendererBundleChanges(row.latestChanges),
   };
+}
+
+/**
+ * What updating `slug` to its newest version brings, in the notes' words
+ * (`notes` on its update plan): the newest version's notes the installed one
+ * does not carry, newest first. `[]` when the control plane sent no notes.
+ */
+export async function readRendererBundleUpdateNotes(
+  slug: string
+): Promise<string[]> {
+  const [row, installed] = await Promise.all([
+    readRow(slug),
+    readInstalledRendererBundleChanges(slug),
+  ]);
+  const latest = readRendererBundleChanges(row?.latestChanges);
+  return rendererBundleChangesSince(latest, installed).map((c) => c.summary);
+}
+
+/**
+ * The installed version's release notes: its definition's `changes`, from
+ * the copy the install kept (`renderer_bundle_versions`), projected so the
+ * multi-megabyte definition is never read whole. `[]` with no install or no
+ * notes.
+ */
+export async function readInstalledRendererBundleChanges(
+  slug: string
+): Promise<RendererBundleChange[]> {
+  const db = await getDb();
+  const [row] = await db
+    .select({
+      changes: drizzleSql<unknown>`${rendererBundleVersions.definition} -> 'changes'`,
+    })
+    .from(rendererBundles)
+    .innerJoin(
+      rendererBundleVersions,
+      and(
+        eq(rendererBundleVersions.slug, rendererBundles.slug),
+        eq(rendererBundleVersions.version, rendererBundles.version)
+      )
+    )
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  return readRendererBundleChanges(row?.changes);
 }
 
 /** The latest version the pass read for each bundle, with why when none. */

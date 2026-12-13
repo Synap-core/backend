@@ -14,6 +14,7 @@
  * is said in the popover (comes with a Synap plan), never a dead click.
  */
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
@@ -21,15 +22,18 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { bundleCellPlacement } from "../bundle-cell/placement";
 import { CellByKey, FailedWithDoor } from "../object/content/rendered-object";
 import { RendererSkeleton } from "../object/content/module-frame";
-import { ICON_PICKER_CATALOGS } from "./copy";
+import { ICON_PICKER_CATALOGS, iconPickerAbsentWords } from "./copy";
 import { IdentityMark } from "./identity-mark";
 import type { IdentityMarkInput } from "./identity-mark-model";
 
 /** The bundle's cell that draws the picker. */
 export const ICON_PICKER_CELL = "icon-picker";
 
-/** The frame's height until the cell says its own: the picker's panel fits. */
-const PICKER_FRAME_HEIGHT = 440;
+/**
+ * The frame's height until the cell says its own: a small first guess, so no
+ * blank block sits above the picker; the cell's reported height replaces it.
+ */
+const PICKER_FRAME_HEIGHT = 240;
 
 export function EditableIdentityMark({
   place,
@@ -64,7 +68,7 @@ export function EditableIdentityMark({
   const body = (() => {
     switch (placement.state) {
       case "loading":
-        return <RendererSkeleton subject="cell" />;
+        return <RendererSkeleton subject="cell" height={PICKER_FRAME_HEIGHT} />;
       case "failed":
         return (
           <FailedWithDoor
@@ -73,20 +77,28 @@ export function EditableIdentityMark({
             retry={() => void status.refetch()}
           />
         );
-      case "absent":
+      case "absent": {
+        const words = iconPickerAbsentWords(placement.reason);
         return (
           <section
-            aria-label={t("icon.plan.title")}
+            aria-label={t(words.title)}
             className="flex flex-col gap-1 px-1 py-1"
           >
             <p className="text-small font-medium text-foreground">
-              {t("icon.plan.title")}
+              {t(words.title)}
             </p>
-            <p className="text-small text-foreground/70">
-              {t("icon.plan.body")}
-            </p>
+            <p className="text-small text-foreground/70">{t(words.body)}</p>
+            {words.door && (
+              <Link
+                href="/display/renderers"
+                className="text-small font-medium text-primary hover:underline"
+              >
+                {t(words.door)}
+              </Link>
+            )}
           </section>
         );
+      }
       case "cell":
         return (
           <CellByKey
@@ -96,6 +108,7 @@ export function EditableIdentityMark({
             title={t("icon.change", { name })}
             fallback={<p className="text-small">{t("icon.unavailable")}</p>}
             subject="cell"
+            chrome="none"
             initialHeight={PICKER_FRAME_HEIGHT}
           />
         );

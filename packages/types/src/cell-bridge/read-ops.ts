@@ -600,11 +600,15 @@ export interface AutomationFrameRow {
  * The `automations.list` answer: the space's automations, lean. Inside a
  * space, the automations it USES (`reactionUsedIn`, `../automations`) and
  * `hiddenPodLevel`: how many pod-level automations it read and does not use
- * (the pod view lists them). Absent = no space, or a pod older than it.
+ * (the pod view lists them). Absent = no space, a pod older than it, or the
+ * count cannot be told (the key withholds the space's playbooks).
+ * `truncated`: more candidates existed than the read's cap, so the list and
+ * the count cover the most recently updated ones; present only when true.
  */
 export function automationsListAnswer(answer: unknown): {
   automations: AutomationFrameRow[];
   hiddenPodLevel?: number;
+  truncated?: boolean;
 } {
   const rows = listOf(answer, "automations", "The space's automations");
   const hidden = recordOf(answer).hiddenPodLevel;
@@ -612,6 +616,7 @@ export function automationsListAnswer(answer: unknown): {
     ...(typeof hidden === "number" && Number.isFinite(hidden)
       ? { hiddenPodLevel: hidden }
       : {}),
+    ...(recordOf(answer).truncated === true ? { truncated: true } : {}),
     automations: rows.map(recordOf).map((a) => {
       const nodes = recordOf(a.flowDefinition).nodes;
       return {

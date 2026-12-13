@@ -23,6 +23,11 @@ import {
   type PackageUpdateReceipt,
   type RendererBundleUpdateState,
 } from "@synap-core/types/package-updates";
+import {
+  readRendererBundleChanges,
+  rendererBundleChangesSince,
+  type RendererBundleChange,
+} from "@synap-core/types/renderables";
 import type { RenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { updateFailureOf } from "../../../marketplace/updates/_lib/updates-model";
 import type { en } from "./copy";
@@ -145,6 +150,11 @@ export function readRenderersUpdates(
     waitReason:
       RENDERER_BUNDLE_WAIT_REASONS.find((r) => r === d.waitReason) ?? null,
     applyAfter: strOrNull(d.applyAfter),
+    // Release notes: the pod's one tolerant reader; `null` = none sent.
+    installedChanges: readRendererBundleChanges(d.installedChanges),
+    latestChanges: Array.isArray(d.latestChanges)
+      ? readRendererBundleChanges(d.latestChanges)
+      : null,
   };
 }
 
@@ -220,6 +230,13 @@ export interface RenderersCardView {
   updates: "ok" | "failed" | "omit";
   /** A filed request, with its door. */
   proposalId: string | null;
+  /**
+   * The release notes behind a "What's new" disclosure (closed at rest): what
+   * the available version brings, else the installed version's own notes.
+   * null when there are none to show (the list is bounded by the definition,
+   * `RENDERER_BUNDLE_MAX_CHANGES`).
+   */
+  whatsNew: { title: RenderersLine; changes: RendererBundleChange[] } | null;
 }
 
 export interface RenderersCardInput {
@@ -377,6 +394,7 @@ export function renderersCardView(
       error: error ?? heldError,
       updates: "omit",
       proposalId,
+      whatsNew: null,
     };
   }
 
@@ -394,6 +412,7 @@ export function renderersCardView(
       error,
       updates: "omit",
       proposalId: null,
+      whatsNew: null,
     };
   }
 
@@ -408,6 +427,7 @@ export function renderersCardView(
     updatesPart === "ok" ? [paused ? "resume" : "pause"] : [];
   const notes: RenderersLine[] = [];
   if (last?.kind === "undone") notes.push(line("renderers.undone"));
+  const installedChanges = ours?.installedChanges ?? [];
 
   if (available) {
     const hold = ours?.hold?.version === available ? ours.hold.reason : null;
@@ -415,6 +435,11 @@ export function renderersCardView(
     const waits = waitLine(wait, ours?.applyAfter ?? null, input);
     if (waits) notes.push(waits);
     const needsPod = wait === "requires";
+    // What the update brings: the newest version's notes the installed one
+    // lacks (none when the control plane sent no notes).
+    const brings = ours?.latestChanges
+      ? rendererBundleChangesSince(ours.latestChanges, installedChanges)
+      : [];
     return {
       mark: needsPod
         ? { kind: "stale", label: line("renderers.state.needsPod") }
@@ -435,6 +460,15 @@ export function renderersCardView(
       error,
       updates: updatesPart,
       proposalId,
+      whatsNew:
+        brings.length > 0
+          ? {
+              title: line("renderers.whatsNew.available", {
+                version: available,
+              }),
+              changes: brings,
+            }
+          : null,
     };
   }
 
@@ -484,6 +518,13 @@ export function renderersCardView(
     error,
     updates: updatesPart,
     proposalId,
+    whatsNew:
+      installedChanges.length > 0
+        ? {
+            title: line("renderers.whatsNew.installed"),
+            changes: installedChanges,
+          }
+        : null,
   };
 }
 

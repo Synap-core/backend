@@ -15,8 +15,10 @@
  * A drawing that fails (its code, the shared parts, a frame that never
  * starts or stops) stays in the reader: `drawn` is what the resolution
  * picked, so the layout does not jump when a frame fails late. The failure
- * names its step, and the card that names the view sits under it. A cell that
- * declines this view draws that card alone, never a failure.
+ * names its step and stands ALONE: Try again and "Show the basic look"
+ * (`failureAlone`), never the card that names the view under it. A cell that
+ * declines this view draws that card alone, never a failure; so does the
+ * basic look, which says the person chose it.
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -106,7 +108,7 @@ export function ViewView({
   // which `flow.of` reads. Every other layout is named, never half-drawn.
   const snapshotKind = lens === "pipeline" ? viewKind(view.config) : null;
   const title = view.name?.trim() || t("view.untitled");
-  const identity = (notInstalled: boolean) => (
+  const identity = (notInstalled: boolean, basic: boolean) => (
     <div className="flex flex-col gap-4">
       {snapshotKind && (
         <ViewPipelineSnapshot
@@ -117,7 +119,11 @@ export function ViewView({
       <StopNote
         title={t("view.handoff.title")}
         body={
-          snapshotKind ? t("view.handoff.bodySnapshot") : t("view.handoff.body")
+          snapshotKind
+            ? t("view.handoff.bodySnapshot")
+            : basic
+              ? t("view.handoff.bodyBasic")
+              : t("view.handoff.body")
         }
         {...(notInstalled && isPodAdmin
           ? { note: frameT()("renderer.notInstalled") }
@@ -166,7 +172,9 @@ export function ViewView({
         workspaceId={view.workspaceId ?? null}
         title={title}
         fill
-        fallback={({ notInstalled }) => identity(notInstalled)}
+        fallback={({ notInstalled, basic }) => identity(notInstalled, basic)}
+        // A failed draw: its failure, Try again and the basic look only.
+        failureAlone
         // A canvas's live room is its OWN document, read from the pod with
         // the view: a cell that declares `document.room` joins it through
         // the page, never by naming it.
