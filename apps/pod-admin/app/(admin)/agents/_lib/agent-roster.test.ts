@@ -570,6 +570,23 @@ describe("agentListMark — the exception, not the default", () => {
     });
     expect(agentListMark(only(row({ origin: "system" }))).exception).toBeNull();
   });
+
+  // UX review r3 (13 Dec 2026): Léa's Synap AI was a bare grey dot. A
+  // person's Synap AI needs its key: with none live it says Not connected.
+  it("another person's Synap AI with no live key: Not connected, in words", () => {
+    const lea = {
+      origin: "system",
+      isPersonalAgent: true,
+      createdByUserId: "u-lea",
+    };
+    expect(agentListMark(only(row(lea)))).toMatchObject({
+      word: "Not connected",
+      exception: "not_connected",
+    });
+    expect(
+      agentListMark(only(row({ ...lea, activeKeys: 1 }))).exception
+    ).toBeNull();
+  });
 });
 
 describe("yourAiMark — the person's own Synap AI", () => {

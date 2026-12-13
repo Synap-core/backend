@@ -24,7 +24,7 @@ import { addToast, Button, Input } from "@heroui/react";
 import { ArrowLeft, ChevronRight, Lock, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
@@ -46,7 +46,11 @@ import { trpc } from "../../../../../lib/trpc";
 import { ACCESS_CATALOGS } from "../../../../_lib/access/copy";
 import { andList, areaWord } from "../../../../_lib/access/access-view";
 import { AgentMark } from "../../../../_lib/object/provenance-chips";
-import { AccessLevelMark } from "../../../../_lib/access/level-mark";
+import { AccessLevelMark, LevelBars } from "../../../../_lib/access/level-mark";
+import { usePersonalAgentIds } from "../../../../_lib/access/personal-agents";
+import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
+import { MODE_ICON, MODE_TONE } from "../../../approvals/_lib/approval-line";
+import { StatusPill } from "../../../components/status-pill";
 import { SegmentedLevelControl } from "../../../../_lib/access/level-control";
 import { ROLES_CATALOGS } from "../../../../_lib/access/roles-copy";
 import { holderHref } from "../../../access/_lib/who-can-model";
@@ -229,9 +233,12 @@ function RoleBody({
           description={
             <>
               {roleLine(tr, role, words)}
-              {madeBy ? (
-                <span className="block text-[12px] text-foreground/55">
-                  {tr("role.madeBy", { name: madeBy })}
+              {!fixed ? (
+                // The same mark an admin sees on the editable page.
+                <span className="block text-[11.5px] text-foreground/55">
+                  {madeBy
+                    ? tr("role.madeBy", { name: madeBy })
+                    : tr("role.origin.custom")}
                 </span>
               ) : null}
             </>
@@ -281,7 +288,9 @@ function RoleBody({
               classNames={{ input: "text-[13px] text-foreground/70" }}
             />
             <span className="text-[11.5px] text-foreground/55">
-              {tr("role.origin.custom")}
+              {madeBy
+                ? tr("role.madeBy", { name: madeBy })
+                : tr("role.origin.custom")}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -335,6 +344,7 @@ function RoleBody({
                   level={levels[a.id]}
                   words={levelWords}
                   quiet="none"
+                  mark={(l) => <LevelBars level={l} inherit />}
                   isDisabled={update.isPending}
                   onChange={(l) =>
                     save({
@@ -353,6 +363,15 @@ function RoleBody({
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl ring-1 ring-inset ring-foreground/10">
           <BoundLine
             text={t("role.exceptions")}
+            // The verdict as the shared chip, never a sentence: a role's
+            // writes ask first unless an exception says otherwise.
+            chip={
+              <StatusPill
+                kind={MODE_TONE.ask}
+                label={resolveActionRunModeLabel("ask", locale)}
+                icon={MODE_ICON.ask}
+              />
+            }
             door={t("role.exceptions.door")}
             href={navHref("approvals")}
           />
@@ -402,9 +421,12 @@ function RoleBody({
           ) : null}
         </h2>
         {entry?.match === "value" && holders.length > 0 ? (
-          // A built-in role leaves no trace: these hold the same access.
-          <p className="-mt-1 text-[12.5px] text-foreground/60">
-            {tr("role.holders.sameAccess", { role: shownName })}
+          // Held by value: a built-in role leaves no trace, so these are the
+          // holders whose access matches it. One quiet line says how.
+          <p className="-mt-1 text-[12px] text-foreground/55">
+            {fixed
+              ? tr("role.holders.byAccess")
+              : tr("role.holders.sameAccess", { role: shownName })}
           </p>
         ) : null}
         {data.held.isLoading ? (
@@ -450,11 +472,14 @@ function RoleBody({
 
 function BoundLine({
   text,
+  chip,
   door,
   href,
   lock = false,
 }: {
   text: string;
+  /** The verdict chip after the words (Writes [Asks first]). */
+  chip?: ReactNode;
   door: string;
   href: string;
   lock?: boolean;
@@ -467,17 +492,31 @@ function BoundLine({
       {lock ? (
         <Lock aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground/55" />
       ) : null}
-      <span className="flex-1 text-foreground/80">{text}</span>
+      {chip ? (
+        <span className="flex flex-1 items-center gap-2 text-foreground/80">
+          {text}
+          {chip}
+        </span>
+      ) : (
+        <span className="flex-1 text-foreground/80">{text}</span>
+      )}
       <span className="text-foreground/55">{door}</span>
       <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
     </Link>
   );
 }
 
-/** Each holder, a door to its own page, with what it is (agent, key…). */
+/**
+ * Each holder, a door to its own page, led by its mark (the AI tile for a
+ * person's Synap AI). A computer, an app or a key says what it is; an agent
+ * is the default holder and says nothing (polish rule 1: mark the
+ * exception). A key is a real object with its own page (Safety › Keys), so
+ * it is named and opens there.
+ */
 function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
   const t = useT(PERMISSIONS_CATALOGS);
   const tr = useT(ROLES_CATALOGS);
+  const personal = usePersonalAgentIds();
   const [all, setAll] = useState(false);
   const shown = all ? holders : holders.slice(0, HOLDERS_SHOWN);
   return (
@@ -486,11 +525,17 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
         const href = holderHref(h);
         const body = (
           <>
-            <AgentMark name={h.name ?? ""} />
+            <AgentMark
+              name={h.name ?? ""}
+              size="sm"
+              ai={h.kind === "agent" && personal.has(h.id)}
+            />
             <span className="flex-1 truncate">{h.name}</span>
-            <span className="text-[12px] text-foreground/55">
-              {tr(`role.holderKind.${h.kind}`)}
-            </span>
+            {h.kind !== "agent" ? (
+              <span className="text-[12px] text-foreground/55">
+                {tr(`role.holderKind.${h.kind}`)}
+              </span>
+            ) : null}
           </>
         );
         return href ? (

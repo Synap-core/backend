@@ -30,6 +30,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import type { AccessAreaId, AreaLevel } from "@synap-core/types/grants";
+import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { agentHref, computerHref } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import {
@@ -41,11 +42,20 @@ import { SectionCard } from "../../(admin)/components/section-card";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
-import { AccessLevelMark } from "./level-mark";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
+import { AccessLevelMark } from "./level-mark";
+import { AgentMark } from "../object/provenance-chips";
 import { RefusedLately, useRefusedLately } from "./refused-lately";
+import { roleNever } from "./roles";
+import { ROLES_CATALOGS } from "./roles-copy";
+import {
+  MODE_ICON,
+  MODE_TONE,
+} from "../../(admin)/approvals/_lib/approval-line";
 import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
 import {
+  andList,
+  areaWord,
   panelView,
   stateChip,
   type AccessReadingLike,
@@ -61,6 +71,9 @@ export function AccessPanel({
   appPageHref,
   onByKind,
   onChange,
+  title,
+  lead,
+  everyArea = false,
   children,
 }: {
   holder: HolderRef;
@@ -76,6 +89,18 @@ export function AccessPanel({
    * and where), since what it may do IS that one grant (decision 9bd40dfc).
    */
   onChange?: () => void;
+  /** The card's title when the page names it otherwise (an agent's "Role"). */
+  title?: string;
+  /**
+   * What heads the rows in place of the chip and the sentence: an agent's
+   * role (its name and line), so Change sits on the role it changes.
+   */
+  lead?: ReactNode;
+  /**
+   * Every area on the shared scale, None included, then what it may never
+   * do (the role page's words), instead of the one "Can't touch" line.
+   */
+  everyArea?: boolean;
   /** Anything the page adds under the rows (an app's open ask). */
   children?: ReactNode;
 }) {
@@ -86,7 +111,10 @@ export function AccessPanel({
   const [rewiden, setRewiden] = useState<AccessChangeOutcome["rewiden"]>(null);
 
   const reading = read.data as AccessReadingLike | undefined;
-  const chip = reading ? stateChip(t, reading.state) : null;
+  // Limited is the default state, so it draws no chip (mark the exception):
+  // only Full, Nothing and Ended are marked; the sentence says the rest.
+  const chip =
+    reading && reading.state !== "limited" ? stateChip(t, reading.state) : null;
   // One primary per section: with refusals listed, their Allow is it.
   const refusalsShown = (refused.data?.length ?? 0) > 0;
   const action =
@@ -112,7 +140,7 @@ export function AccessPanel({
   return (
     <SectionCard
       variant={variant}
-      title={t("access.panel.title")}
+      title={title ?? t("access.panel.title")}
       actions={action}
     >
       {read.isLoading ? (
@@ -127,13 +155,17 @@ export function AccessPanel({
       ) : (
         <div className="flex flex-col gap-3">
           {reading.state === "ended" ? null : <RefusedLately read={refused} />}
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {chip ? <StatusPill kind={chip.kind} label={chip.label} /> : null}
-            <p className="min-w-0 text-[12.5px] text-foreground/80">
-              {reading.sentence}
-            </p>
-          </div>
-          {reading.state === "ended" ? null : <AreaRows reading={reading} />}
+          {lead ?? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {chip ? <StatusPill kind={chip.kind} label={chip.label} /> : null}
+              <p className="min-w-0 text-[12.5px] text-foreground/80">
+                {reading.sentence}
+              </p>
+            </div>
+          )}
+          {reading.state === "ended" ? null : (
+            <AreaRows reading={reading} everyArea={everyArea} />
+          )}
           {reading.changeDoor === "app-page" ? (
             <p className="text-[11.5px] text-foreground/65">
               {t("access.panel.app.changeOnPage")}
@@ -176,10 +208,54 @@ export function AccessPanel({
   );
 }
 
-function AreaRows({ reading }: { reading: AccessReadingLike }) {
+function AreaRows({
+  reading,
+  everyArea,
+}: {
+  reading: AccessReadingLike;
+  everyArea: boolean;
+}) {
   const t = useT(ACCESS_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
   const locale = useConsoleLocale();
-  const view = panelView(t, reading, locale);
+  const view = panelView(t, reading, locale, { everyArea });
+  if (everyArea) {
+    // What it may never do, in the role page's words, as the shared verdict.
+    const levels = Object.fromEntries(
+      reading.areas.map((a) => [a.area, a.level])
+    ) as Record<AccessAreaId, AreaLevel>;
+    const never = roleNever(tr, levels, {
+      area: (id) => areaWord(t, id),
+      and: (items) => andList(t, items),
+    });
+    return (
+      <div className="flex flex-col gap-1">
+        {view.sharedWhere ? (
+          <p className="text-[11.5px] text-foreground/65">{view.sharedWhere}</p>
+        ) : null}
+        <ul className="flex flex-col divide-y divide-foreground/[0.05]">
+          {view.rows.map((row) => (
+            <AreaRow key={row.area} row={row} />
+          ))}
+        </ul>
+        {never.length > 0 ? (
+          <div
+            className="flex flex-wrap items-center gap-2 pt-1.5"
+            data-never=""
+          >
+            <StatusPill
+              kind={MODE_TONE.never}
+              label={resolveActionRunModeLabel("never", locale)}
+              icon={MODE_ICON.never}
+            />
+            <span className="text-[12px] text-foreground/65">
+              {never.join(" · ")}
+            </span>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   if (view.rows.length === 0)
     return (
       <p className="text-[12.5px] text-foreground/75">
@@ -220,6 +296,31 @@ function SourceDoor({ label, href }: { label: string; href: string | null }) {
   );
 }
 
+function CappedDoor({
+  label,
+  title,
+  href,
+}: {
+  label: string;
+  title: string;
+  href: string | null;
+}) {
+  const cls = "text-[11.5px] text-foreground/65";
+  return href ? (
+    <Link
+      href={href}
+      title={title}
+      className={`${cls} rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
+    >
+      {label}
+    </Link>
+  ) : (
+    <span title={title} className={cls}>
+      {label}
+    </span>
+  );
+}
+
 function AreaRow({ row }: { row: PanelRow }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
@@ -235,7 +336,12 @@ function AreaRow({ row }: { row: PanelRow }) {
         className="inline-flex items-center gap-1 text-[12.5px]"
         title={row.level === "full" ? t("access.level.full.hint") : undefined}
       >
-        <AccessLevelMark level={row.level} locale={locale} />
+        <AccessLevelMark
+          level={row.level}
+          locale={locale}
+          capped={row.clipped ? row.clipped.label : null}
+          cappedWord={row.clipped?.label}
+        />
         {row.partial ? (
           <span className="text-foreground/55">
             · {t("access.level.partial")}
@@ -246,10 +352,13 @@ function AreaRow({ row }: { row: PanelRow }) {
         <span className="text-[11.5px] text-foreground/65">{row.where}</span>
       ) : null}
       {row.clipped ? (
-        <span className="inline-flex flex-wrap items-center gap-1 text-[11.5px] text-foreground/65">
-          {t("access.panel.clipped", { wanted: row.clipped.wanted })}
-          <SourceDoor label={row.clipped.by.label} href={row.clipped.by.href} />
-        </span>
+        // The lock beside the bars marks it; the words are the door to what
+        // caps it, and what its own sources allow is their tooltip.
+        <CappedDoor
+          label={row.clipped.label}
+          title={row.clipped.ownAllows}
+          href={row.clipped.href}
+        />
       ) : row.source ? (
         <span className="inline-flex items-center gap-1 text-[11.5px] text-foreground/65">
           {t("access.panel.from")}
@@ -280,11 +389,14 @@ function HostedAgents({ reading }: { reading: AccessReadingLike }) {
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {hosted.agents.slice(0, HOSTED_SHOWN).map((a) => {
-            const chip = stateChip(t, a.state);
+            // Limited is the default: no chip (mark the exception).
+            const chip =
+              a.state === "limited" ? undefined : stateChip(t, a.state);
             return (
               <ResourceRow
                 key={a.id}
                 Icon={Bot}
+                leading={<AgentMark name={a.name} size="sm" />}
                 wrap
                 primary={a.name}
                 secondary={

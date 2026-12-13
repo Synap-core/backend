@@ -200,7 +200,8 @@ describe("Agents: the person's Synap AI comes first, as Synap AI", () => {
       ],
     });
     const page = text(renderToStaticMarkup(<AgentsPage />));
-    expect(page).toContain("Same access as Standard");
+    expect(page).toContain("Standard");
+    expect(page).not.toContain("Same access as");
     // No per-row access read any more: one roles read answers every row.
     expect(holdersRead()).toEqual([]);
   });
@@ -648,11 +649,14 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
     return renderToStaticMarkup(<AgentsPage />);
   };
 
-  it("the same access as the AI preset says so, opening Standard's page", () => {
+  // UX review r3 (13 Dec 2026, W3 d1fe3388): a built-in role held by value
+  // reads as its plain name, as Permissions calls it.
+  it("the same access as the AI preset reads Standard, opening Standard's page", () => {
     const html = holders([
       { roleId: AI_READ_PROPOSE_ROLE_ID, match: "value", ids: [OTHER] },
     ]);
-    expect(text(html)).toContain("Same access as Standard");
+    expect(text(html)).toContain("Standard");
+    expect(text(html)).not.toContain("Same access as");
     expect(html).toContain(
       `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
     );
@@ -662,7 +666,8 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
     const html = holders([
       { roleId: "full-access", match: "value", ids: [OTHER] },
     ]);
-    expect(text(html)).toContain("Same access as Full access");
+    expect(text(html)).toContain("Full access");
+    expect(text(html)).not.toContain("Same access as");
     expect(html).toContain('href="/permissions/roles/full-access"');
   });
 
@@ -797,7 +802,9 @@ describe("Agents, review round 3", () => {
     }
   });
 
-  it("a Synap AI not connected yet offers Connect in its header, never Pause", () => {
+  // UX review r3 (13 Dec 2026): ONE Connect, the role choice's own on May
+  // do; the header offers neither a second Connect nor Pause.
+  it("a Synap AI not connected yet offers Connect once, never in its header, never Pause", () => {
     answer();
     h.answers.set("synapAi.status", {
       connected: false,
@@ -808,8 +815,10 @@ describe("Agents, review round 3", () => {
     });
     const html = renderToStaticMarkup(<AgentPage />);
     const head = text(html.slice(0, html.indexOf("</header>")));
-    expect(head).toMatch(/\bConnect\b/);
+    expect(head).not.toMatch(/\bConnect\b/);
     expect(head).not.toMatch(/\bPause\b/);
+    const body = text(html.slice(html.indexOf("</header>")));
+    expect(body.match(/\bConnect\b/g)?.length).toBe(1);
   });
 
   it("Knows names a space's own skill by its space, never Everywhere", () => {

@@ -137,9 +137,10 @@ export function levelsSummary(
 }
 
 /**
- * What a role never allows, from its levels: each area it does not reach,
- * then deleting and approving where it changes or sees but is not Full
- * (Full is the level that deletes and approves).
+ * What a role never DOES, from its levels: deleting and approving where it
+ * changes or sees but is not Full (Full is the level that deletes and
+ * approves). Behaviours only: an area it does not reach is already its None
+ * row in "What it allows", so it is never repeated here.
  */
 export function roleNever(
   t: RolesT,
@@ -160,8 +161,6 @@ export function roleNever(
             areas: words.and(belowFull.map((a) => words.area(a.id))),
           })
     );
-  for (const a of ACCESS_AREAS)
-    if (levels[a.id] === "none") out.push(words.area(a.id));
   return out;
 }
 
@@ -215,9 +214,11 @@ export function roleOfAgent(
 }
 
 /**
- * What a holder's role chip says: the role's name when it was made from it,
- * "Same access as <role>" when it only has the same access as a built-in
- * one (never named as if it were made from it).
+ * What a holder's role chip says. A built-in role is ALWAYS held by value (a
+ * preset leaves no lineage), so a value match is simply holding it: its
+ * name ("Standard"). A custom role says its name when the holder was made
+ * from it, and "Same access as <role>" only when it merely has the same
+ * access (never named as if it were made from it).
  */
 export function heldRoleLabel(
   t: RolesT,
@@ -225,7 +226,7 @@ export function heldRoleLabel(
   role: Pick<GrantRole, "id" | "name" | "stored">
 ): string {
   const name = roleName(t, role);
-  return held.match === "value"
+  return held.match === "value" && !isBuiltInRole(role)
     ? t("role.holders.sameAccess", { role: name })
     : name;
 }

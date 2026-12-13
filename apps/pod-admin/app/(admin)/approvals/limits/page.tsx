@@ -135,8 +135,9 @@ function LimitsInner() {
       </p>
 
       <ListCard
-        title={t("list.title")}
-        count={limits.isLoading || limits.isError ? null : rows.length}
+        // The page names the list: the card draws no "Every limit".
+        title=""
+        count={null}
         loading={limits.isLoading}
         isError={limits.isError}
         onRetry={() => void limits.refetch()}

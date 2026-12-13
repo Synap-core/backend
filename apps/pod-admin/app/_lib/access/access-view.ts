@@ -121,6 +121,16 @@ export function sourceLabel(t: AccessT, source: AccessSource): string {
   }
 }
 
+/**
+ * What caps an area, as the lock says it ("Capped by Mac"): a computer by its
+ * name, as the grid's drawer says it; any other source in its own words.
+ */
+export function cappedByLabel(t: AccessT, source: AccessSource): string {
+  return t("access.panel.cappedBy", {
+    name: source.kind === "computer" ? source.name : sourceLabel(t, source),
+  });
+}
+
 /** Where a source opens (everything named is a door); null = no page for it. */
 export function sourceHref(source: AccessSource): string | null {
   switch (source.kind) {
@@ -179,10 +189,14 @@ export interface PanelRow {
   /** Per row only when the rows' places differ (else in `sharedWhere`). */
   readonly where: string | null;
   readonly source: { label: string; href: string | null } | null;
-  /** A ceiling holds it: what its own sources allow, and the door to it. */
+  /**
+   * A ceiling holds it: "Capped by Mac" (the lock's words and the door to
+   * what caps it), and what its own sources allow, said in the tooltip.
+   */
   readonly clipped: {
-    readonly wanted: string;
-    readonly by: { label: string; href: string | null };
+    readonly label: string;
+    readonly ownAllows: string;
+    readonly href: string | null;
   } | null;
 }
 
@@ -203,14 +217,20 @@ export interface PanelView {
 export function panelView(
   t: AccessT,
   reading: Pick<AccessReadingLike, "areas" | "where">,
-  locale?: Locale
+  locale?: Locale,
+  /**
+   * `everyArea`: every area is a row on the shared scale, None included
+   * (an agent's May do, as a role's page draws it); else the None areas
+   * fold into the one "Can't touch" line.
+   */
+  opts: { everyArea?: boolean } = {}
 ): PanelView {
   const names = Object.fromEntries(
     reading.where.spaces.map((s) => [s.id, s.name])
   );
-  const shown = reading.areas.filter(
-    (a) => a.level !== "none" || a.clippedBy !== null
-  );
+  const shown = opts.everyArea
+    ? reading.areas
+    : reading.areas.filter((a) => a.level !== "none" || a.clippedBy !== null);
   const wheres = shown
     .filter((a) => a.level !== "none")
     .map((a) => whereText(t, a.places, names));
@@ -229,23 +249,27 @@ export function panelView(
       shared !== null || a.level === "none"
         ? null
         : whereText(t, a.places, names),
+    // The holder's own key is where every row comes from (the default, so
+    // never a chip: polish rules 1 and 3); only another source is named.
     source:
-      a.source && !a.clippedBy
+      a.source && !a.clippedBy && a.source.kind !== "key"
         ? { label: sourceLabel(t, a.source), href: sourceHref(a.source) }
         : null,
     clipped: a.clippedBy
       ? {
-          wanted: areaLevelLabel(a.clippedBy.wanted, locale),
-          by: {
-            label: sourceLabel(t, a.clippedBy.source),
-            href: sourceHref(a.clippedBy.source),
-          },
+          label: cappedByLabel(t, a.clippedBy.source),
+          ownAllows: t("access.panel.ownAllows", {
+            wanted: areaLevelLabel(a.clippedBy.wanted, locale),
+          }),
+          href: sourceHref(a.clippedBy.source),
         }
       : null,
   }));
-  const none = reading.areas
-    .filter((a) => a.level === "none" && a.clippedBy === null)
-    .map((a) => areaWord(t, a.area));
+  const none = opts.everyArea
+    ? []
+    : reading.areas
+        .filter((a) => a.level === "none" && a.clippedBy === null)
+        .map((a) => areaWord(t, a.area));
   return {
     rows,
     cantTouch:

@@ -105,11 +105,12 @@ describe("what a role allows and never allows", () => {
     ).toBe("Allows nothing yet");
   });
 
-  it("never: the areas it does not reach, and deleting or approving where it is below Full", () => {
+  it("never: deleting or approving where it is below Full, never an area its None row already says", () => {
     const standard = roleLevels(builtInRoles()[0]!);
     const never = roleNever(t, standard, words);
-    expect(never[0]).toBe("Delete or approve");
-    expect(never).toContain("Secrets");
+    // Standard reaches no Secrets: that is its None row, not a Never chip.
+    expect(standard.secrets).toBe("none");
+    expect(never).toEqual(["Delete or approve"]);
     // Full access never refuses anything.
     expect(
       roleNever(t, roleLevels({ grant: { permissions: ["*"] } }), words)
@@ -160,14 +161,19 @@ describe("who holds a role", () => {
     expect(roleOfAgent(READ, "k1")).toBeUndefined();
   });
 
-  it("says Same access as for a built-in role matched by value, the name when made from it", () => {
+  it("names a built-in role plainly (a value match is how it is held); Same access as only for a custom one", () => {
     const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
     expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
-      "Same access as Standard"
+      "Standard"
     );
     const writer = roles.find((r) => r.id === "r1")!;
+    // Made from it: its name.
     expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(
       "Content writer"
+    );
+    // Only the same access as a custom role: said so, never its name alone.
+    expect(heldRoleLabel(t, { roleId: "r1", match: "value" }, writer)).toBe(
+      "Same access as Content writer"
     );
   });
 
