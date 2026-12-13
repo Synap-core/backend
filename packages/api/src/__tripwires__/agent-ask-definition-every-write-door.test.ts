@@ -278,7 +278,8 @@ describe("an agent's question definition is filed or refused at every write door
       const guard = handler.search(/\bassertNoUnfiledAskDefinition\s*\(/);
       expect(guard, file).toBeGreaterThan(-1);
       // It reads the inline body, not only the `content` argument.
-      expect(handler.slice(0, guard), file).toMatch(
+      // The inline body is read ahead of the guard (mutate) or inside its call (create).
+      expect(handler.slice(0, guard + 250), file).toMatch(
         /properties as \{ content\?: unknown \}|inlineBodyText\(/
       );
       const gate = handler.indexOf("checkPermissionOrPropose(");
