@@ -16,6 +16,11 @@
  *     (`viewReadableWhere`) and live in THIS space (lane H3: a view is the
  *     space's Home, and `synap_set_start_page` takes a `viewId`). An unknown,
  *     unreadable or foreign view gets the same refusal (no existence oracle).
+ *   - `document` — the document must exist and be readable by the caller (the
+ *     surface door's own floor, `validateSurfaceLink`). An unknown, unreadable
+ *     or malformed id gets the same refusal (no existence oracle). A document
+ *     need not live in this space: it is the caller's to read, as an attached
+ *     document is.
  *   - every other kind passes: a url is any site, an app is resolved by the
  *     host.
  *   - `null` (back to the space's home) always passes.
@@ -25,6 +30,7 @@ import { and, db, eq, type WorkspacePrimarySurface } from "@synap/database";
 import { views } from "@synap/database/schema";
 import { listRenderables } from "./cells/renderables.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
+import { validateSurfaceLink } from "./surfaces/attach.js";
 
 export async function assertPrimarySurfaceOpens(
   workspaceId: string,
@@ -51,6 +57,22 @@ export async function assertPrimarySurfaceOpens(
       message:
         `No view "${surface.viewId}" you can open in this space. Use a view ` +
         `synap_list_views lists for this workspace.`,
+    });
+  }
+  if (surface?.kind === "document") {
+    const valid = userId
+      ? await validateSurfaceLink(
+          { kind: "workspace", id: workspaceId },
+          { type: "document", id: surface.documentId },
+          userId
+        )
+      : null;
+    if (valid && "ok" in valid) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        `No document "${surface.documentId}" you can open. Use a document ` +
+        `you can read (synap_get_document), or a view or a cell.`,
     });
   }
   if (!surface || surface.kind !== "cell") return;

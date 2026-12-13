@@ -239,6 +239,16 @@ export type WorkspacePrimarySurface =
       kind: "view";
       viewId: string;
       title?: string;
+    }
+  | {
+      /**
+       * A document (markdown or HTML page) the space or project opens on. A
+       * document id means nothing on another pod, so a template cannot
+       * declare one (`WorkspacePrimarySurfaceDefinition` leaves it out).
+       */
+      kind: "document";
+      documentId: string;
+      title?: string;
     };
 
 export type WorkspacePrimarySurfaceViewReference =
@@ -257,7 +267,8 @@ export type WorkspacePrimarySurfaceViewReference =
 
 /** Package/template input. Resolved to `WorkspacePrimarySurface` before write. */
 export type WorkspacePrimarySurfaceDefinition =
-  WorkspacePrimarySurface | WorkspacePrimarySurfaceViewReference;
+  | Exclude<WorkspacePrimarySurface, { kind: "document" }>
+  | WorkspacePrimarySurfaceViewReference;
 
 export interface WorkspaceLayoutConfig {
   pinnedApps?: string[]; // App IDs pinned to the top of the activity bar

@@ -157,6 +157,7 @@ export function homeViewChoices(
 /** What the person picked as the Home. */
 export type HomeChoice =
   | { kind: "view"; viewId: string; title?: string }
+  | { kind: "document"; documentId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
 /** The anchor a Home is attached to: the space or the project. */
@@ -167,7 +168,7 @@ const HOME_SLOT = "detail";
 
 /**
  * The one write a Home choice goes through, for either owner: the surface
- * door, input only (the hook sends it). A view is ATTACHED (`surfaces.attach`,
+ * door, input only (the hook sends it). A view or a document is ATTACHED (`surfaces.attach`,
  * its name as the label); a cell is made as a new cell surface
  * (`surfaces.create`, body `cell`, in the scope's space). Both REPLACE the
  * `detail` slot's look.
@@ -177,7 +178,7 @@ export type HomeWrite =
       door: "attach";
       input: {
         anchor: HomeAnchor;
-        surface: { type: "view"; id: string };
+        surface: { type: "view" | "document"; id: string };
         slot: typeof HOME_SLOT;
         label?: string;
       };
@@ -204,13 +205,16 @@ export function homeWrite(
   workspaceId: string | null
 ): HomeWrite {
   const anchor: HomeAnchor = { kind: of, id };
-  if (choice.kind === "view") {
+  if (choice.kind === "view" || choice.kind === "document") {
     const label = choice.title?.trim().slice(0, LABEL_MAX);
     return {
       door: "attach",
       input: {
         anchor,
-        surface: { type: "view", id: choice.viewId },
+        surface:
+          choice.kind === "view"
+            ? { type: "view", id: choice.viewId }
+            : { type: "document", id: choice.documentId },
         slot: HOME_SLOT,
         ...(label ? { label } : {}),
       },
@@ -328,6 +332,51 @@ export const WHITEBOARD_KEY = "new:whiteboard";
 export const MAP_KEY = "map";
 export const AI_KEY = "ai";
 export const viewKey = (viewId: string) => `view:${viewId}`;
+export const pageKey = (documentId: string) => `page:${documentId}`;
+
+/** A page or document the Home may open on, as the picker lists it. */
+export interface HomePageChoice {
+  id: string;
+  title: string;
+  type: string;
+}
+
+/** Pages the picker reads, per kind of page (a page, a markdown document). */
+export const HOME_PAGES_LIMIT = 20;
+
+/**
+ * The documents a Home may open on: HTML pages first (a page is usually the
+ * point), then markdown documents, each by title. Only the scope's own space
+ * (a project's space for a project), never another's, and never a row with
+ * no id.
+ */
+export function homePageChoices(
+  rows: readonly {
+    id: string;
+    title: string | null;
+    type: string | null;
+    workspaceId?: string | null;
+  }[],
+  workspaceId: string | null
+): HomePageChoice[] {
+  return rows
+    .filter(
+      (r) =>
+        typeof r.id === "string" &&
+        r.id.length > 0 &&
+        (!workspaceId || r.workspaceId === workspaceId)
+    )
+    .map((r) => ({
+      id: r.id,
+      title: r.title?.trim() || "",
+      type: r.type?.trim() || "",
+    }))
+    .sort((a, b) => {
+      const ah = a.type === "html" ? 0 : 1;
+      const bh = b.type === "html" ? 0 : 1;
+      return ah - bh || a.title.localeCompare(b.title);
+    });
+}
 
 /**
  * The ONE row the picker starts on, and only a DECLARED default (ui-composition
@@ -355,6 +404,8 @@ export function preselectedCandidate(input: {
   if (d.kind === "view") {
     return input.viewIds.includes(d.viewId) ? viewKey(d.viewId) : null;
   }
+  // A template cannot declare a document (its id means nothing on this pod).
+  if (d.kind === "document") return null;
   return input.mapCellKey !== null && d.cellKey === input.mapCellKey
     ? MAP_KEY
     : null;

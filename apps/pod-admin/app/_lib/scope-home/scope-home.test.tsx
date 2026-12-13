@@ -56,6 +56,12 @@ const h = vi.hoisted(() => ({
   createThrows: null as Error | null,
   presses: new Map<string, () => unknown>(),
   toasts: [] as unknown[],
+  // The pages and documents the picker lists, per kind (`documents.list`),
+  // and the props every Home document section was drawn with.
+  docs: { html: [] as unknown[], markdown: [] as unknown[] },
+  docsError: null as unknown,
+  docsAsked: [] as unknown[],
+  sections: [] as Record<string, unknown>[],
 }));
 
 vi.mock("../../../lib/trpc", () => {
@@ -133,10 +139,33 @@ vi.mock("../../../lib/trpc", () => {
           },
         },
       },
-      documents: { get: query(() => ok(null)) },
+      documents: {
+        get: query(() => ok(null)),
+        list: {
+          useQuery: (input: { type: "html" | "markdown" }) => {
+            h.docsAsked.push(input);
+            return {
+              isLoading: false,
+              isError: !!h.docsError,
+              error: h.docsError,
+              data: h.docsError ? undefined : { documents: h.docs[input.type] },
+              refetch: () => {},
+            };
+          },
+        },
+      },
     },
   };
 });
+
+/* A Home document draws through the shared section: record how it is called. */
+vi.mock("../object/content/content-block", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../object/content/content-block")>()),
+  DocumentContentSection: (props: Record<string, unknown>) => {
+    h.sections.push(props);
+    return <div data-home-document />;
+  },
+}));
 
 /*
  * The Home write's state is local (`useState`, starting idle): a static
@@ -218,9 +247,11 @@ import { SCOPE_HOME_CATALOGS, en } from "./copy";
 import {
   AI_KEY,
   homeState,
+  homePageChoices,
   homeViewChoices,
   homeViewsInput,
   isDrawableHomeCell,
+  pageKey,
   homeWhiteboard,
   homeWrite,
   MAP_KEY,
@@ -315,6 +346,10 @@ beforeEach(() => {
   h.createThrows = null;
   h.presses = new Map();
   h.toasts = [];
+  h.docs = { html: [], markdown: [] };
+  h.docsError = null;
+  h.docsAsked = [];
+  h.sections = [];
 });
 
 /** An answer whose space or project carries `look` in its `detail` slot. */
@@ -1177,5 +1212,130 @@ describe("which tab a project's page opens on", () => {
   it("a map link (?layer=) opens the map; any other the Home", () => {
     expect(projectLandingTab("data")).toBe("map");
     expect(projectLandingTab(null)).toBe("home");
+  });
+});
+
+const DOC_HTML = "77777777-7777-4777-8777-777777777777";
+const DOC_MD = "88888888-8888-4888-8888-888888888888";
+const doc = (id: string, title: string, type: string, workspaceId = SPACE) => ({
+  id,
+  title,
+  type,
+  workspaceId,
+});
+
+describe("a page or a document is a Home too", () => {
+  it("an attached document draws BARE and filling: no section title, its own title only names the frame", () => {
+    h.effective = attachedHome({
+      surface: { type: "document", id: DOC_HTML },
+      body: "html",
+      title: "Welcome",
+    });
+    const out = html(<Page scope={space} />);
+    expect(out).toContain("data-home-document");
+    expect(h.sections).toHaveLength(1);
+    // `title` omitted is what makes DocumentContentSection fill the Home.
+    expect("title" in h.sections[0]!).toBe(false);
+    expect(h.sections[0]).toMatchObject({ frameTitle: "Welcome" });
+  });
+
+  it("the picker lists the scope's pages (HTML first) under their own heading", () => {
+    h.docs = {
+      html: [doc(DOC_HTML, "Welcome", "html")],
+      markdown: [doc(DOC_MD, "Brief", "markdown")],
+    };
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain("Pages and documents in this space");
+    expect(out.indexOf("Welcome")).toBeLessThan(out.indexOf("Brief"));
+    expect(out).toContain(en["home.pick.page.html"]);
+    expect(out).toContain(en["home.pick.page.document"]);
+    expect(h.docsAsked).toEqual(
+      expect.arrayContaining([
+        { type: "html", limit: 20, offset: 0 },
+        { type: "markdown", limit: 20, offset: 0 },
+      ])
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(filled(dialog)).toBe(0);
+    expect(controls(out)).toBeLessThanOrEqual(15);
+  });
+
+  it("a document in another space is never offered", () => {
+    h.docs = {
+      html: [doc(DOC_HTML, "Elsewhere", "html", "other-space")],
+      markdown: [],
+    };
+    const out = html(<Page scope={space} open />);
+    expect(out).not.toContain("Elsewhere");
+    expect(out).not.toContain("Pages and documents");
+  });
+
+  it("with no page the group is not drawn (OMIT)", () => {
+    const out = html(<Page scope={space} open />);
+    expect(out).not.toContain("Pages and documents");
+  });
+
+  it("a failed page read says so with Try again, never an empty list", () => {
+    h.docsError = new Error("boom");
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain(en["home.pick.pages.failed"]);
+    expect(h.presses.has(en["home.pick.views.retry"])).toBe(true);
+  });
+
+  it("choosing a page is the ONE filled act, and its write is surfaces.attach of a document in the detail slot", async () => {
+    h.docs = { html: [doc(DOC_HTML, "Welcome", "html")], markdown: [] };
+    const out = html(
+      <Page scope={space} open initialKey={pageKey(DOC_HTML)} />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(filled(dialog)).toBe(1);
+    await h.presses.get(en["home.pick.set"])!();
+    await flush();
+    expect(h.attached).toEqual([
+      {
+        anchor: { kind: "workspace", id: SPACE },
+        surface: { type: "document", id: DOC_HTML },
+        slot: "detail",
+        label: "Welcome",
+      },
+    ]);
+    expect(h.created).toEqual([]);
+  });
+
+  it("a project's page: the same door, anchored to the project (pure)", () => {
+    expect(
+      homeWrite(
+        "project",
+        PROJECT,
+        {
+          kind: "document",
+          documentId: DOC_MD,
+          title: "Brief",
+        },
+        SPACE
+      )
+    ).toEqual({
+      door: "attach",
+      input: {
+        anchor: { kind: "project", id: PROJECT },
+        surface: { type: "document", id: DOC_MD },
+        slot: "detail",
+        label: "Brief",
+      },
+    });
+  });
+
+  it("homePageChoices keeps the scope's space only, HTML first, then by title", () => {
+    expect(
+      homePageChoices(
+        [
+          doc("b", "B", "markdown"),
+          doc("a", "A", "markdown"),
+          doc("h", "Z", "html"),
+          doc("x", "X", "html", "other"),
+        ],
+        SPACE
+      ).map((p) => p.id)
+    ).toEqual(["h", "a", "b"]);
   });
 });

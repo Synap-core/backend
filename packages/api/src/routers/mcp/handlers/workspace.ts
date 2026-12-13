@@ -38,7 +38,7 @@ import { matchFocusTarget, isClearFocusArg } from "./focus-target-match.js";
 import { projectsRouter } from "../../projects.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { requestWorkspaceJoin } from "../../../utils/permission-check.js";
-import { fullUuidError } from "../tool-errors.js";
+import { fullUuidError, toolError } from "../tool-errors.js";
 import {
   archiveWorkspaceDoor,
   fileIntoProjectDoor,
@@ -922,32 +922,44 @@ export const workspaceHandlers = {
     );
   },
   /**
-   * Set what a space opens on: a stored cell (`cellKey`), a website (`url`,
-   * optionally a pod app's `podAppClientId`), or `clear` for the space's own
-   * home. One door: `workspacesRouter.setPrimarySurface` (the browser's tRPC
-   * route), which checks the surface opens in the space before its gate.
+   * Set what a space or a project opens on, its Home: a view (`viewId`), a
+   * document (`documentId`: a markdown or HTML page), a stored cell
+   * (`cellKey`, a space only), a website (`url`, optionally a pod app's
+   * `podAppClientId`, a space only), or `clear` for none. A space: one door,
+   * `workspacesRouter.setPrimarySurface` (the browser's tRPC route), which
+   * checks the surface opens in the space before its gate. A project:
+   * `setProjectHome`, the surface door's own attach in the `detail` slot.
    */
   synap_set_start_page: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const { workspaceId } = args;
-    // The input takes "": an empty id is refused here.
-    if (!workspaceId) {
-      return ok({ error: "workspaceId is required" });
-    }
     // The inputs take "" and blanks: a blank value counts as not given.
     const str = (v: string | undefined) => v?.trim() || undefined;
+    const workspaceId = str(args.workspaceId);
+    const projectId = str(args.projectId);
+    if (!workspaceId === !projectId) {
+      return ok({
+        error: workspaceId
+          ? "Name the space (workspaceId) or the project (projectId), not both."
+          : "workspaceId or projectId is required: the space or the project that opens on this page.",
+      });
+    }
     const viewId = str(args.viewId);
+    const documentId = str(args.documentId);
     const cellKey = str(args.cellKey);
     const url = str(args.url);
     const clear = args.clear === true;
-    const chosen = [viewId, cellKey, url, clear || undefined].filter(
-      Boolean
-    ).length;
+    const chosen = [
+      viewId,
+      documentId,
+      cellKey,
+      url,
+      clear || undefined,
+    ].filter(Boolean).length;
     if (chosen !== 1) {
       return ok({
         error:
-          "Name exactly one start page: viewId (a bento, board or whiteboard), cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (no Home).",
+          "Name exactly one start page: viewId (a bento, board or whiteboard), documentId (a markdown or HTML document), cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (no Home).",
       });
     }
     const title = str(args.title);
@@ -957,23 +969,79 @@ export const workspaceHandlers = {
         error: "podAppClientId goes with url: the site it signs in to.",
       });
     }
+    if (projectId) {
+      if (cellKey || url) {
+        return ok({
+          error:
+            "A project's Home is a view (viewId), a document (documentId) or none (clear). For a cell use synap_promote_cell_to_renderer with target {kind: 'home'}; a website is a space's start page (workspaceId).",
+        });
+      }
+      const { setProjectHome } =
+        await import("../../../services/surfaces/project-home.js");
+      const { surfaceKeyRefusal } =
+        await import("../../../services/surfaces/key-binding.js");
+      // A key bound to one space touches surfaces in that space only (H3).
+      const offKey = await surfaceKeyRefusal({
+        keyWorkspaceId: ctx.keyWorkspaceId,
+        userId: ctx.userId,
+        anchor: { kind: "project", id: projectId },
+        ...(viewId || documentId
+          ? {
+              surface: viewId
+                ? { type: "view" as const, id: viewId }
+                : { type: "document" as const, id: documentId! },
+            }
+          : {}),
+      });
+      if (offKey) return toolError(`Tool '${toolName}': ${offKey.error}`);
+      const outcome = await setProjectHome(
+        {
+          userId: ctx.userId,
+          agentUserId: ctx.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+          door: toolName,
+        },
+        {
+          projectId,
+          choice: viewId
+            ? { kind: "view", viewId, ...(title ? { title } : {}) }
+            : documentId
+              ? { kind: "document", documentId, ...(title ? { title } : {}) }
+              : null,
+        }
+      );
+      if (outcome.status === "refused") {
+        return toolError(`Tool '${toolName}': ${outcome.error}`);
+      }
+      if (outcome.status === "denied") {
+        return toolError(`Tool '${toolName}': ${outcome.reason}`);
+      }
+      return ok({ ...outcome, projectId });
+    }
     const primarySurface = clear
       ? null
       : viewId
         ? { kind: "view" as const, viewId, ...(title ? { title } : {}) }
-        : cellKey
-          ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
-          : {
-              kind: "url" as const,
-              url: url!,
+        : documentId
+          ? {
+              kind: "document" as const,
+              documentId,
               ...(title ? { title } : {}),
-              ...(podAppClientId
-                ? { podApp: { clientId: podAppClientId } }
-                : {}),
-            };
+            }
+          : cellKey
+            ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
+            : {
+                kind: "url" as const,
+                url: url!,
+                ...(title ? { title } : {}),
+                ...(podAppClientId
+                  ? { podApp: { clientId: podAppClientId } }
+                  : {}),
+              };
     return ok(
       await setStartPageDoor(opsActor(ctx), {
-        workspaceId,
+        workspaceId: workspaceId!,
         primarySurface,
         reasoning: readReasoning(args),
       })

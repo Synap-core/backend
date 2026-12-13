@@ -256,7 +256,7 @@ async function writeHomeThroughOneDoor(input: {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
-        "A Home set here is a view or a cell. A website start page is set with synap_set_start_page (url).",
+        "A Home set here is a view or a cell. A document, a website or an app is set with synap_set_start_page (documentId, url) or synap_attach_surface (slot detail).",
     });
   }
   const { setScopeHome } = await import("../surfaces/scope-home.js");

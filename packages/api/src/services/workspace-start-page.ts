@@ -55,6 +55,12 @@ export function homeChoiceOfStartPage(
         viewId: surface.viewId,
         ...(surface.title ? { title: surface.title } : {}),
       };
+    case "document":
+      return {
+        kind: "document",
+        documentId: surface.documentId,
+        ...(surface.title ? { title: surface.title } : {}),
+      };
     case "cell":
       return {
         kind: "cell",

@@ -126,11 +126,26 @@ function isRuntimePrimarySurface(
   return surface.kind !== "view" || "viewId" in surface;
 }
 
+/**
+ * A document Home: runtime only. A document id means nothing on another pod,
+ * so a template (the definition schema above) cannot declare one.
+ */
+const documentPrimarySurfaceSchema = z
+  .object({
+    kind: z.literal("document"),
+    documentId: z.string().min(1),
+    title: z.string().optional(),
+  })
+  .strict();
+
 /** Persisted/runtime surfaces cannot contain unresolved template view names. */
 export const workspaceRuntimePrimarySurfaceSchema: z.ZodType<WorkspacePrimarySurface> =
-  workspacePrimarySurfaceSchema
-    .refine(
-      isRuntimePrimarySurface,
-      "A persisted view surface requires a viewId"
-    )
-    .transform((surface) => surface as WorkspacePrimarySurface);
+  z.union([
+    workspacePrimarySurfaceSchema
+      .refine(
+        isRuntimePrimarySurface,
+        "A persisted view surface requires a viewId"
+      )
+      .transform((surface) => surface as WorkspacePrimarySurface),
+    documentPrimarySurfaceSchema,
+  ]);

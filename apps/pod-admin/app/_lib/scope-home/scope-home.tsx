@@ -33,7 +33,7 @@ import {
   ModalFooter,
   ModalHeader,
 } from "@heroui/react";
-import { LayoutGrid, Plus, Share2, Sparkles, X } from "lucide-react";
+import { FileText, LayoutGrid, Plus, Share2, Sparkles, X } from "lucide-react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
 import { viewBindingRender } from "@synap-core/types/renderer-resolution";
@@ -56,17 +56,21 @@ import {
   HOME_VIEW_CAP,
   homeState,
   homeSubject,
+  HOME_PAGES_LIMIT,
+  homePageChoices,
   homeViewChoices,
   homeViewsInput,
   homeWhiteboard,
   homeWrite,
   homeWriteAccess,
   MAP_KEY,
+  pageKey,
   preselectedCandidate,
   viewKey,
   visibleHomeViews,
   WHITEBOARD_KEY,
   type HomeChoice,
+  type HomePageChoice,
   type HomeViewChoice,
   type HomeWriteState,
   type HomeState,
@@ -469,9 +473,11 @@ function HomePage({
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const page = useDocumentContent(documentId);
+  // Bare: a stored page runs full size and fills the Home (no section card);
+  // `title` only names its frame.
   return (
     <DocumentContentSection
-      title={title ?? t("home.untitled")}
+      frameTitle={title ?? t("home.untitled")}
       content={page.content}
       onRetry={page.retry}
     />
@@ -701,6 +707,26 @@ function PickerBody({
       staleTime: 30_000,
     }
   );
+  // The pages and documents of the scope's space: a page runs in its frame, a
+  // document is read. Two reads (one per kind), merged; a failure of either is
+  // said, never an empty list.
+  const pagesEnabled = canPickView && Boolean(scope.workspaceId);
+  const pageReads = [
+    trpc.documents.list.useQuery(
+      { type: "html", limit: HOME_PAGES_LIMIT, offset: 0 },
+      { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
+    ),
+    trpc.documents.list.useQuery(
+      { type: "markdown", limit: HOME_PAGES_LIMIT, offset: 0 },
+      { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
+    ),
+  ];
+  const pagesFailed = pageReads.some((r) => r.isError);
+  const pages = homePageChoices(
+    pageReads.flatMap((r) => r.data?.documents ?? []),
+    scope.workspaceId
+  );
+  const [pagesExpanded, setPagesExpanded] = useState(false);
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const map = spaceMapPlacement(status);
   const mapCellKey = map.state === "cell" ? map.cellKey : null;
@@ -750,6 +776,13 @@ function PickerBody({
   const selectedView =
     choices.find((c) => viewKey(c.id) === selected) ??
     (selected ? (knownViews.current.get(selected) ?? null) : null);
+  const selectedPage: HomePageChoice | null =
+    pages.find((p) => pageKey(p.id) === selected) ?? null;
+  const pageIndex = pages.findIndex((p) => pageKey(p.id) === selected);
+  const shownPages =
+    pagesExpanded || pageIndex >= HOME_VIEW_CAP
+      ? pages
+      : pages.slice(0, HOME_VIEW_CAP);
   const pick = (key: string) => {
     setPickedKey(key);
     setStep("preview");
@@ -810,6 +843,9 @@ function PickerBody({
     </button>
   );
 
+  const pageTypeName = (type: string) =>
+    type === "html" ? t("home.pick.page.html") : t("home.pick.page.document");
+
   const groupTitle = (text: string) => (
     <h3 className="px-2 pt-2 text-tiny font-medium uppercase tracking-wide text-foreground/65">
       {text}
@@ -826,9 +862,15 @@ function PickerBody({
         viewId: selectedView.id,
         ...(selectedView.name ? { title: selectedView.name } : {}),
       }
-    : selected === MAP_KEY && mapCellKey
-      ? { kind: "cell", cellKey: mapCellKey }
-      : null;
+    : selectedPage
+      ? {
+          kind: "document",
+          documentId: selectedPage.id,
+          ...(selectedPage.title ? { title: selectedPage.title } : {}),
+        }
+      : selected === MAP_KEY && mapCellKey
+        ? { kind: "cell", cellKey: mapCellKey }
+        : null;
   if (homeChoice) {
     why = t("home.pick.why.set", { name: scope.name });
     act = (
@@ -877,6 +919,18 @@ function PickerBody({
             viewId={selectedView.id}
             title={selectedView.name || null}
             workspaceId={scope.workspaceId}
+          />
+        </PreviewFrame>
+      );
+    }
+    if (selectedPage) {
+      return previewShell(
+        selectedPage.title || t("home.untitled"),
+        `${pageTypeName(selectedPage.type)} · ${t("home.pick.live")}`,
+        <PreviewFrame>
+          <HomePage
+            documentId={selectedPage.id}
+            title={selectedPage.title || null}
           />
         </PreviewFrame>
       );
@@ -1054,6 +1108,49 @@ function PickerBody({
                             </Button>
                           )}
                         </>
+                      )}
+                    </>
+                  )}
+                  {pagesEnabled && (pagesFailed || pages.length > 0) && (
+                    <>
+                      {groupTitle(
+                        t("home.pick.group.pages", { kind: scope.of })
+                      )}
+                      {pagesFailed && (
+                        <div className="flex flex-wrap items-center gap-2 px-2">
+                          <p className="text-small text-foreground/70">
+                            {t("home.pick.pages.failed")}
+                          </p>
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            onPress={() =>
+                              void Promise.all(
+                                pageReads.map((r) => r.refetch())
+                              )
+                            }
+                          >
+                            {t("home.pick.views.retry")}
+                          </Button>
+                        </div>
+                      )}
+                      {shownPages.map((p) =>
+                        row(
+                          pageKey(p.id),
+                          <FileText className="h-4 w-4" aria-hidden />,
+                          p.title || t("home.untitled"),
+                          pageTypeName(p.type)
+                        )
+                      )}
+                      {shownPages.length < pages.length && (
+                        <Button
+                          size="sm"
+                          variant="light"
+                          className="justify-start"
+                          onPress={() => setPagesExpanded(true)}
+                        >
+                          {t("home.pick.pages.more", { n: pages.length })}
+                        </Button>
                       )}
                     </>
                   )}

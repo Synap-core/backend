@@ -6398,19 +6398,34 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set space start page",
+        title: "Set a space or project Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z.string().describe("Workspace UUID"),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("The space (workspace UUID). Not with projectId."),
+        projectId: z
+          .string()
+          .optional()
+          .describe(
+            "The project (UUID) instead of a space: its Home is a view, a document or none."
+          ),
         viewId: z
           .string()
           .optional()
           .describe("The view to open on: a bento, board or whiteboard."),
+        documentId: z
+          .string()
+          .optional()
+          .describe(
+            "The document to open on, full page: a markdown or HTML document you can read."
+          ),
         cellKey: z
           .string()
           .optional()
