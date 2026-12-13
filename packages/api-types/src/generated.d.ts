@@ -33315,6 +33315,32 @@ export interface SurfaceReads {
 	declaredUnused: string[];
 	/** Ops it asked for that the declaration does not name (all, when it declares nothing). */
 	usedUndeclared: string[];
+	/** Its reads per frame LOAD, the last {@link LOAD_WINDOW_DAYS} days. */
+	loads: SurfaceLoads;
+}
+/** How many reads one frame load of a surface makes, and how deep (observe only). */
+export interface SurfaceLoads {
+	days: number;
+	since: string;
+	/** Frame loads seen (distinct load ids). A read logged without one is not a load. */
+	loads: number;
+	/** Reads logged without a load id in the window (a host older than the load measure). */
+	readsWithoutLoad: number;
+	/** Calls per load; null when there is no load. */
+	calls: {
+		max: number;
+		p50: number;
+	} | null;
+	/** Depth per load (its deepest read); null when no load carried a depth. */
+	depth: {
+		max: number;
+		p50: number;
+	} | null;
+	/** What these are compared with: the default read budget of one load. */
+	budget: {
+		calls: number;
+		depth: number;
+	};
 }
 export interface ReadsReport {
 	days: number;
@@ -36670,6 +36696,118 @@ export interface SessionUsage {
 	/** What the session's latest run spent; null = no run turn reported. */
 	cost: RunCostRead | null;
 }
+declare const IMPORT_RUN_ITEM_STATUSES: readonly [
+	"failed",
+	"proposed",
+	"waiting",
+	"skipped",
+	"created"
+];
+export type ImportRunItemStatus = (typeof IMPORT_RUN_ITEM_STATUSES)[number];
+export interface ImportRunItem {
+	id: string;
+	title: string;
+	path: string | null;
+	status: ImportRunItemStatus;
+	/** Why it is skipped or failed: a token labelled by `resolveImportStatusLabel`. */
+	reason: string | null;
+	/** The proposal it is in, when one was built from it. */
+	proposalId: string | null;
+	/**
+	 * What its row opens: the proposal its status comes from (to review it, or
+	 * see why it was declined), else its staged source; null when the source
+	 * is gone and no proposal decided it.
+	 */
+	opens: "proposal" | "source" | null;
+}
+export interface ImportRunCounts {
+	source: number | null;
+	/** Items brought in (staged item documents, a gone one included). */
+	staged: number;
+	failed: number;
+	proposed: number;
+	waiting: number;
+	skipped: number;
+	created: number;
+	unchanged: number | null;
+	needsAHome: number | null;
+	/** The source held more than the pod accounts for: never reached the pod. */
+	unaccounted: number | null;
+	/** The pod holds more than the newest analyze recorded. */
+	surplus: number | null;
+	/** Files the newest analyze says it could not read (not per item). */
+	structureFailed: number | null;
+}
+export interface ImportRunReimport {
+	changed: number;
+	updated: number;
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	missing: number;
+	unchanged: number;
+	rows: {
+		changed: Array<{
+			applied: boolean;
+			conflicts: number;
+			entityId: string;
+			path: string;
+			title: string | null;
+		}>;
+		missing: Array<{
+			entityId: string;
+			path: string;
+			title: string | null;
+		}>;
+	};
+}
+export interface ImportRunFolders {
+	folders: number;
+	folderNotes: number;
+	rows: Array<{
+		handling: string;
+		items: number;
+		path: string;
+	}>;
+	truncated: boolean;
+}
+export interface ImportRunView {
+	status: "import";
+	sessionId: string;
+	/** The curate phase (`importCuration.phase`); null for other import doors. */
+	phase: string | null;
+	counts: ImportRunCounts;
+	/** Rows of each status the overview carries (the page's cap). */
+	overviewRows: number;
+	/**
+	 * Per status: its full count, a page of its rows, and where the next page
+	 * starts (`cursor` of the status page; null when nothing is left).
+	 */
+	items: Record<ImportRunItemStatus, {
+		nextCursor: number | null;
+		rows: ImportRunItem[];
+		total: number;
+	}>;
+	needsAHome: {
+		count: number;
+		paths: string[];
+	} | null;
+	reimport: ImportRunReimport | null;
+	folders: ImportRunFolders | null;
+	/**
+	 * A read the pod cut: `items` (more staged items than one read loads) or
+	 * `proposals` (more proposals than one read loads): statuses and counts
+	 * then cover only what was read.
+	 */
+	truncated: {
+		items: boolean;
+		proposals: boolean;
+	};
+}
+export type ImportRunRead = ImportRunView | {
+	sessionId: string;
+	status: "not_import";
+};
 /** The offer a remembered choice gets when the playbook names its own runner. */
 export interface RunnerOffer {
 	kind: "set_playbook_runner";
@@ -52849,6 +52987,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				topics?: ResumeTopic[];
 				window: WorkGraphWindow;
 			};
+		}>;
+		importRun: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: number | null | undefined;
+				limit?: number | undefined;
+				sessionId: string;
+				status?: "created" | "failed" | "proposed" | "skipped" | "waiting" | undefined;
+			};
+			meta: object;
+			output: ImportRunRead;
 		}>;
 		landed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -71175,6 +71323,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		frameRead: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				depth?: unknown;
+				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
 				projectFilter?: string | null | undefined;

@@ -125,6 +125,33 @@
  *    PERSON's enqueue AFTER the hold keeps it in: the founder's prcheck lets
  *    a held PR go; the bot's own enqueue never does (it raced the hold). An
  *    `/unhold` lets the next pass enqueue it again (A).
+ * F. STALE PRs DO NOT ROT (sweepDecisions, staleSweep; lane H9, 11 Dec 2026).
+ *    10 Dec 2026: eight PRs of dead lanes sat conflicting, or red on a stale
+ *    base, for up to a week, and only hours of hand update-branch and merge
+ *    work cleared them; the rule "a draft with no push for 48 h is closed"
+ *    had no enforcer. On sweeps only, after A-E, oldest activity first:
+ *      - STALE = the newest of its head commit's date and its author's last
+ *        comment is over STALE_HOURS old. GitHub signals only: the pod
+ *        session's own activity cannot be read from the workflow.
+ *      - stale, MERGEABLE, its checks red (statusCheckRollup FAILURE/ERROR)
+ *        and behind main (compare behind_by > 0), main green: ONE
+ *        update-branch, with one comment carrying `<!-- stale-sweep: updated
+ *        <head> -->`. Never again at that head, nor at the merge commit the
+ *        update made (its first parent is a marked head): one update per
+ *        push. A green or pending stale PR is left alone (the merge queue
+ *        tests it with main anyway).
+ *      - stale and CONFLICTING: ONE comment per head (`conflict <head>`)
+ *        naming the conflict and the `Pod session:` line; nothing pushed.
+ *      - a DRAFT idle STALE_DRAFT_HOURS: ONE comment per head saying where
+ *        its work stands; CLOSED (after its comment) only when the
+ *        repository variable STALE_DRAFT_CLOSE is `true` (default off).
+ *      - never on: /hold, a `hold` or `security` label, a negctl branch, a
+ *        main-red fix, Dependabot, a fork, a base other than main, a queued
+ *        PR, a PR this pass already acted on.
+ *    Bounded: MAX_SWEEP_UPDATES updates and MAX_SWEEP_COMMENTS comments per
+ *    pass, and no update while more than MAX_QUEUED_RUNS_FOR_UPDATES
+ *    workflow runs are queued. Markers are read from the last 50 comments.
+ *    A failure is a warning, never a red pass.
  *
  * ── IDENTITY ─────────────────────────────────────────────────────────────────
  * Events made with the Actions GITHUB_TOKEN start no workflow run (except
@@ -145,7 +172,7 @@
  * .github/workflows/merge-bot.yml: on every completed CI run (a PR's run
  * judges that PR only; a main push run sweeps), every 15 min and on demand
  * (sweep). One concurrency group, so two passes never run at once. A sweep
- * runs E, D, then A over every open PR. A maintainer's comment holding a
+ * runs E, D, A, then F over every open PR. A maintainer's comment holding a
  * `/hold` line starts a pass at once (issue_comment) that runs E ONLY: it has
  * its own concurrency group (one per PR, so an unrelated comment's skipped
  * run never replaces an enqueue pass), and therefore never enqueues.
@@ -154,11 +181,13 @@
  * (reads, checks: write), MERGE_BOT_TOKEN (writes), LAYOUT_TOKEN (optional:
  * the Reader App, to read a private repo's Depends-On target),
  * MERGE_BOT_DRY_RUN=true|1 (judge, write nothing; `--dry-run` likewise),
- * MERGE_BOT_ENQUEUE_WHILE_RED=true (override the red-main default of A).
+ * MERGE_BOT_ENQUEUE_WHILE_RED=true (override the red-main default of A),
+ * STALE_DRAFT_CLOSE=true (F closes stale drafts; from the repository
+ * variable), GITHUB_STEP_SUMMARY (F's decisions go to the job summary).
  * Transport: the `gh` CLI (`gh api`), so the tripwire drives it with a fake.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   CHECK_NAME as HOLD_CHECK,
@@ -889,6 +918,307 @@ export function victimDecision(input) {
 export const ALREADY_QUEUED =
   /already (in the merge queue|queued|enqueued)|is already in (a|the) merge queue/i;
 
+// ── F. the stale-PR sweep (pure) ────────────────────────────────────────────
+
+/** A ready PR with no push and no author comment for this long is stale. */
+export const STALE_HOURS = 24;
+/** A draft with no push and no author comment for this long is told (or closed). */
+export const STALE_DRAFT_HOURS = 48;
+/** At most this many update-branch calls per pass: each one costs a CI run. */
+export const MAX_SWEEP_UPDATES = 3;
+/** At most this many sweep comments (a close counts as one) per pass. */
+export const MAX_SWEEP_COMMENTS = 5;
+/** Above this many queued workflow runs, the sweep updates no branch (rule github-ci, "look before you add load"). */
+export const MAX_QUEUED_RUNS_FOR_UPDATES = 15;
+/** At most this many compare reads per pass (one per update candidate). */
+export const MAX_SWEEP_COMPARES = 10;
+
+/** The once-per-head marker a sweep comment carries. */
+export const sweepMarker = (kind, sha) =>
+  `<!-- stale-sweep: ${kind} ${sha} -->`;
+const SWEEP_MARKER_RE =
+  /<!-- stale-sweep: (updated|conflict|draft) ([0-9a-f]{7,40}) -->/g;
+
+/** Every sweep marker in the PR's comments, as "kind sha" strings. Pure. */
+export function sweepMarkersOf(pr) {
+  const seen = new Set();
+  for (const c of pr?.comments?.nodes ?? [])
+    for (const m of String(c?.body ?? "").matchAll(SWEEP_MARKER_RE))
+      seen.add(`${m[1]} ${m[2]}`);
+  return seen;
+}
+
+/** The head commit as the listing read it (`lastCommit`): { oid, at, parent, checks }, or null. Pure. */
+export function lastCommitOf(pr) {
+  const c = pr?.lastCommit?.nodes?.[0]?.commit;
+  if (!c?.oid) return null;
+  const t = Date.parse(c.committedDate ?? "");
+  return {
+    oid: c.oid,
+    at: Number.isFinite(t) ? t : null,
+    parent: c.parents?.nodes?.[0]?.oid ?? null,
+    checks: c.statusCheckRollup?.state ?? null,
+  };
+}
+
+/** The newest comment of the PR's author that is not a sweep comment (ms), or null. Pure. */
+export function lastAuthorCommentAt(pr) {
+  const author = String(pr?.author?.login ?? "").toLowerCase();
+  if (!author) return null;
+  let last = null;
+  for (const c of pr?.comments?.nodes ?? []) {
+    if (String(c?.author?.login ?? "").toLowerCase() !== author) continue;
+    if (String(c?.body ?? "").includes("<!-- stale-sweep:")) continue;
+    const t = Date.parse(c?.createdAt ?? "");
+    if (Number.isFinite(t) && (last === null || t > last)) last = t;
+  }
+  return last;
+}
+
+/** The PR's last sign of life: the newest of its head commit's date and its author's last comment (ms), or null when the head was not read. Pure. */
+export function lastActivityOf(pr) {
+  const head = lastCommitOf(pr);
+  if (!head || head.at === null) return null;
+  const said = lastAuthorCommentAt(pr);
+  return said !== null && said > head.at ? said : head.at;
+}
+
+/** Why the sweep never touches this PR, or null. Pure. */
+export function sweepExclusion(pr, skip = new Set()) {
+  const gates = prGates(pr).filter((g) => g !== "draft");
+  if (gates.length) return gates.join(", ");
+  const labels = (pr?.labels?.nodes ?? []).map((l) =>
+    String(l?.name ?? "").toLowerCase()
+  );
+  if (labels.includes("security")) return "labelled security";
+  if (labels.includes("hold")) return "labelled hold";
+  if (isDependabot(pr)) return "a Dependabot PR";
+  if (isMainRedFix(pr)) return "a main-red fix";
+  const held = holdOf(pr);
+  if (held) return `/hold by ${held.by}`;
+  if (pr.isInMergeQueue) return "in the merge queue";
+  if (skip.has(pr.number)) return "already acted on in this pass";
+  return null;
+}
+
+const RED_ROLLUP = ["FAILURE", "ERROR"];
+const hoursSince = (t, now) => Math.floor((now - t) / 3600_000);
+
+/**
+ * What the stale-PR sweep does with each open PR (F). Pure. Returns one
+ * decision per PR, oldest activity first: { number, action, reason, head,
+ * idleHours?, behindBy?, needs? }. action: "update" (bring main in once,
+ * with a comment), "comment-conflict", "comment-draft", "close-draft"
+ * (comment, then close), or "none".
+ * `needs` ("behindBy" | "queuedRuns") names a read the driver still owes;
+ * it reads it and calls again.
+ * env: closeDrafts (repository variable STALE_DRAFT_CLOSE == "true"),
+ * mainRed ("green" | "red" | "unknown"), queuedRuns (number; null = could
+ * not be read; undefined = not read), behindBy ({ [number]: n | null }),
+ * skip (PR numbers this pass already acted on), and the limits.
+ */
+export function sweepDecisions(prs, now, env = {}) {
+  // Closing is outward-facing: only a strict `true` closes.
+  const closeDrafts = env.closeDrafts === true;
+  const {
+    mainRed = "green",
+    queuedRuns,
+    behindBy = {},
+    skip = [],
+    staleHours = STALE_HOURS,
+    draftHours = STALE_DRAFT_HOURS,
+    maxUpdates = MAX_SWEEP_UPDATES,
+    maxComments = MAX_SWEEP_COMMENTS,
+    maxQueued = MAX_QUEUED_RUNS_FOR_UPDATES,
+  } = env;
+  const skipSet = new Set(skip);
+  const ordered = [...(prs ?? [])].sort((a, b) => {
+    const ta = lastActivityOf(a) ?? Infinity;
+    const tb = lastActivityOf(b) ?? Infinity;
+    return ta - tb || a.number - b.number;
+  });
+  let updates = 0;
+  let comments = 0;
+  const out = [];
+  for (const pr of ordered) {
+    const head = lastCommitOf(pr);
+    const d = { number: pr.number, action: "none", head: pr.headRefOid };
+    const none = (reason, extra = {}) => out.push({ ...d, reason, ...extra });
+    const ex = sweepExclusion(pr, skipSet);
+    if (ex) {
+      none(`left alone: ${ex}`);
+      continue;
+    }
+    if (!head || head.oid !== pr.headRefOid || head.at === null) {
+      none("its head commit was not read");
+      continue;
+    }
+    const idleHours = hoursSince(lastActivityOf(pr), now);
+    d.idleHours = idleHours;
+    const markers = sweepMarkersOf(pr);
+    if (pr.isDraft) {
+      if (idleHours < draftHours) {
+        none(
+          `draft, last active ${idleHours} h ago (told after ${draftHours} h)`
+        );
+        continue;
+      }
+      const told = markers.has(`draft ${head.oid}`);
+      if (!closeDrafts && told) {
+        none(`stale draft (${idleHours} h), already told at this head`);
+        continue;
+      }
+      if (comments >= maxComments) {
+        none(
+          `stale draft (${idleHours} h): comment budget spent (${maxComments}), next pass`
+        );
+        continue;
+      }
+      comments++;
+      out.push({
+        ...d,
+        action: closeDrafts ? "close-draft" : "comment-draft",
+        reason: closeDrafts
+          ? `draft with no push or author comment for ${idleHours} h; STALE_DRAFT_CLOSE=true`
+          : `draft with no push or author comment for ${idleHours} h (closing is off: STALE_DRAFT_CLOSE is not true)`,
+      });
+      continue;
+    }
+    if (idleHours < staleHours) {
+      none(`live: last push or author comment ${idleHours} h ago`);
+      continue;
+    }
+    if (pr.mergeable === "CONFLICTING") {
+      if (markers.has(`conflict ${head.oid}`)) {
+        none(
+          `stale (${idleHours} h) and conflicting, already told at this head`
+        );
+        continue;
+      }
+      if (comments >= maxComments) {
+        none(
+          `stale (${idleHours} h) and conflicting: comment budget spent (${maxComments}), next pass`
+        );
+        continue;
+      }
+      comments++;
+      out.push({
+        ...d,
+        action: "comment-conflict",
+        reason: `stale (${idleHours} h) and conflicting with main`,
+      });
+      continue;
+    }
+    if (pr.mergeable !== "MERGEABLE") {
+      none(
+        `stale (${idleHours} h), mergeability not known yet (${pr.mergeable ?? "unread"})`
+      );
+      continue;
+    }
+    if (!RED_ROLLUP.includes(head.checks)) {
+      none(
+        `stale (${idleHours} h), checks ${String(head.checks ?? "none").toLowerCase()}: no update (only a red PR is brought up to main)`
+      );
+      continue;
+    }
+    if (markers.has(`updated ${head.oid}`)) {
+      none(`stale (${idleHours} h), already updated at this head`);
+      continue;
+    }
+    if (head.parent && markers.has(`updated ${head.parent}`)) {
+      none(
+        `stale (${idleHours} h), red on the sweep's own update of main: waits for a push`
+      );
+      continue;
+    }
+    if (mainRed !== "green") {
+      none(
+        `stale (${idleHours} h) and red: main is ${mainRed}, an update would bring that in`
+      );
+      continue;
+    }
+    const behind = behindBy[pr.number];
+    if (behind === undefined) {
+      none(`stale (${idleHours} h) and red: behind main not read`, {
+        needs: "behindBy",
+      });
+      continue;
+    }
+    if (!Number.isInteger(behind) || behind < 0) {
+      none(
+        `stale (${idleHours} h) and red: could not compare its head with main`
+      );
+      continue;
+    }
+    if (behind === 0) {
+      none(
+        `stale (${idleHours} h) and red at main's tip: its own red, nothing to bring in`
+      );
+      continue;
+    }
+    if (queuedRuns === undefined) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: queued runs not read`,
+        { needs: "queuedRuns", behindBy: behind }
+      );
+      continue;
+    }
+    if (queuedRuns === null || !Number.isFinite(queuedRuns)) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: queued runs could not be read, no update this pass`
+      );
+      continue;
+    }
+    if (queuedRuns > maxQueued) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: ${queuedRuns} runs queued (> ${maxQueued}), no update this pass`
+      );
+      continue;
+    }
+    if (updates >= maxUpdates) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: update budget spent (${maxUpdates}), next pass`
+      );
+      continue;
+    }
+    if (comments >= maxComments) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: comment budget spent (${maxComments}), next pass`
+      );
+      continue;
+    }
+    updates++;
+    comments++;
+    out.push({
+      ...d,
+      action: "update",
+      behindBy: behind,
+      reason: `stale (${idleHours} h), checks red, ${behind} commit(s) behind main`,
+    });
+  }
+  return out;
+}
+
+/** The sweep's comment for one decision (marker first). Pure. */
+export function sweepComment(pr, d, { refused = null, closed = false } = {}) {
+  const head = lastCommitOf(pr);
+  const sid = podSessionFromBody(pr.body);
+  const session = sid
+    ? `its \`Pod session: ${sid}\` line names the session that owns it`
+    : "its body has no `Pod session:` line, so no session is named";
+  const tail = "(scripts/ci/merge-bot.mjs, stale-PR sweep.)";
+  if (d.action === "update")
+    return refused
+      ? `${sweepMarker("updated", d.head)}\nNo push or author comment for ${d.idleHours} h, its checks are red and it is ${d.behindBy} commit(s) behind main, so the merge bot tried to bring main in; GitHub refused (${refused}). Run \`gh pr update-branch ${pr.number}\` by hand; ${session}. The bot does not try again at this head. ${tail}`
+      : `${sweepMarker("updated", d.head)}\nNo push or author comment for ${d.idleHours} h, its checks are red and it was ${d.behindBy} commit(s) behind main, so its red may be main's old state (a stale Test ratchet, most often). The merge bot merged main into this branch once (update-branch), so CI tests it on today's main. It does not do so again until someone pushes; ${session}. ${tail}`;
+  if (d.action === "comment-conflict")
+    return `${sweepMarker("conflict", d.head)}\nThis PR conflicts with main and has had no push or author comment for ${d.idleHours} h: its lane may be gone. ${session[0].toUpperCase()}${session.slice(1)}: resolve it there (merge main, fix the conflict, push once) or close the PR. The merge bot pushes nothing to a conflicting branch and says this once per head. ${tail}`;
+  const where = `Where it stands: "${pr.title}"; ${session}; merge state ${String(pr.mergeable ?? "unknown").toLowerCase()}; checks ${String(head?.checks ?? "none").toLowerCase()}; last push ${head?.at ? new Date(head.at).toISOString() : "unknown"}.`;
+  return closed
+    ? `${sweepMarker("draft", d.head)}\nThis draft had no push or author comment for ${d.idleHours} h. ${where} The merge bot closed it (repository variable STALE_DRAFT_CLOSE is \`true\`; rule github-ci: a draft with no push for 48 h is closed). Reopen it to go on. ${tail}`
+    : `${sweepMarker("draft", d.head)}\nThis draft has had no push or author comment for ${d.idleHours} h. ${where} The repo rule closes a draft idle 48 h; the merge bot only says so while the repository variable STALE_DRAFT_CLOSE is not \`true\`. Push, mark it ready, or close it. ${tail}`;
+}
+
 // ── transport ───────────────────────────────────────────────────────────────
 
 /** `gh api` as JSON. A failed call throws with gh's stderr. */
@@ -944,6 +1274,9 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
         author { login }
         labels(first: 20) { nodes { name } }
         commits(first: 100) { nodes { commit { oid } } }
+        lastCommit: commits(last: 1) {
+          nodes { commit { oid committedDate parents(first: 1) { nodes { oid } } statusCheckRollup { state } } }
+        }
         comments(last: 50) { nodes { body createdAt authorAssociation author { login } } }
         timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
           nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
@@ -1279,6 +1612,30 @@ export async function runBot({
       queued.set(pr.number, pr.headRefOid);
     } else out.failures++;
   }
+  // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
+  // never turns the pass red and never undoes what A-E did.
+  if (!prMode) {
+    try {
+      out.swept = staleSweep({
+        gh,
+        repo,
+        prs,
+        readToken,
+        botToken,
+        dryRun,
+        log,
+        now,
+        mainRed,
+        closeDrafts: env.STALE_DRAFT_CLOSE === "true",
+        skip: [...out.enqueued, ...out.rerun, ...out.dequeued],
+        summaryFile: env.GITHUB_STEP_SUMMARY,
+      });
+    } catch (e) {
+      log(
+        `::warning::stale-PR sweep failed (${e.message}); the rest of the pass stands`
+      );
+    }
+  }
   log(
     `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.failures} write(s) failed`
   );
@@ -1506,6 +1863,182 @@ async function victims({
       log(`::error::${tag} victim: ${e.message}`);
     }
   }
+}
+
+/**
+ * F. The stale-PR sweep: judge every open PR with sweepDecisions, read what
+ * it still needs (how far each update candidate is behind main, at most
+ * MAX_SWEEP_COMPARES; the queued runs, once), judge again, then act. Writes
+ * use the bot's token; every write failure is a warning, never a failed
+ * pass. Every decision goes to the log and, when given, the job summary.
+ * Returns { updated, commented, closed, would (dry run), warnings }.
+ */
+export function staleSweep({
+  gh,
+  repo,
+  prs,
+  readToken,
+  botToken,
+  dryRun,
+  log,
+  now,
+  mainRed,
+  closeDrafts = false,
+  skip = [],
+  summaryFile,
+}) {
+  const res = {
+    updated: [],
+    commented: [],
+    closed: [],
+    would: [],
+    warnings: 0,
+  };
+  const lines = [];
+  const say = (l) => {
+    lines.push(l);
+    log(l);
+  };
+  const warn = (l) => {
+    res.warnings++;
+    say(`::warning::${l}`);
+  };
+  const env = { closeDrafts, mainRed, skip };
+  let decisions = sweepDecisions(prs, now, env);
+  const needBehind = decisions.filter((d) => d.needs === "behindBy");
+  if (needBehind.length) {
+    const behindBy = {};
+    let mainSha = null;
+    try {
+      mainSha = gh.rest(`repos/${repo}/git/ref/heads/main`, {
+        token: readToken,
+      })?.object?.sha;
+    } catch (e) {
+      warn(`stale sweep: could not read main's tip (${e.message})`);
+    }
+    for (const d of needBehind.slice(0, MAX_SWEEP_COMPARES)) {
+      behindBy[d.number] = null;
+      if (!mainSha) continue;
+      try {
+        const b = gh.rest(
+          `repos/${repo}/compare/${mainSha}...${d.head}?per_page=1`,
+          { token: readToken }
+        )?.behind_by;
+        behindBy[d.number] = Number.isInteger(b) ? b : null;
+      } catch (e) {
+        warn(
+          `stale sweep: #${d.number} could not be compared with main (${e.message})`
+        );
+      }
+    }
+    env.behindBy = behindBy;
+    decisions = sweepDecisions(prs, now, env);
+  }
+  if (decisions.some((d) => d.needs === "queuedRuns")) {
+    try {
+      const q = gh.rest(`repos/${repo}/actions/runs?status=queued&per_page=1`, {
+        token: readToken,
+      })?.total_count;
+      env.queuedRuns = Number.isInteger(q) ? q : null;
+    } catch (e) {
+      env.queuedRuns = null;
+      warn(
+        `stale sweep: could not count the queued runs (${e.message}); no update this pass`
+      );
+    }
+    decisions = sweepDecisions(prs, now, env);
+  }
+  const byNumber = new Map(prs.map((p) => [p.number, p]));
+  const comment = (pr, body) =>
+    gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+      token: botToken,
+      method: "POST",
+      body: { body },
+    });
+  for (const d of decisions) {
+    const tag = `#${d.number}`;
+    const pr = byNumber.get(d.number);
+    if (d.action === "none") {
+      say(`${tag} stale sweep: nothing: ${d.reason}`);
+      continue;
+    }
+    if (dryRun) {
+      res.would.push(d.number);
+      say(`${tag} stale sweep WOULD ${d.action}: ${d.reason}`);
+      continue;
+    }
+    if (d.action === "update") {
+      let refused = null;
+      try {
+        updateBranch(gh, repo, pr, botToken);
+        res.updated.push(d.number);
+        say(`${tag} stale sweep: main brought in: ${d.reason}`);
+      } catch (e) {
+        refused = e.message;
+        warn(
+          `${tag} stale sweep: main could not be brought in (${refused}): run \`gh pr update-branch ${d.number}\` by hand`
+        );
+      }
+      try {
+        comment(pr, sweepComment(pr, d, { refused }));
+        res.commented.push(d.number);
+      } catch (e) {
+        warn(
+          `${tag} stale sweep: the comment failed (${e.message}); without its marker this head may be judged again`
+        );
+      }
+      continue;
+    }
+    if (d.action === "close-draft") {
+      try {
+        comment(pr, sweepComment(pr, d, { closed: true }));
+        res.commented.push(d.number);
+      } catch (e) {
+        warn(
+          `${tag} stale sweep: the comment failed (${e.message}); the draft is not closed without it`
+        );
+        continue;
+      }
+      try {
+        gh.rest(`repos/${repo}/pulls/${d.number}`, {
+          token: botToken,
+          method: "PATCH",
+          body: { state: "closed" },
+        });
+        res.closed.push(d.number);
+        say(`${tag} stale sweep: draft closed: ${d.reason}`);
+      } catch (e) {
+        warn(
+          `${tag} stale sweep: the draft could not be closed (${e.message})`
+        );
+      }
+      continue;
+    }
+    try {
+      comment(pr, sweepComment(pr, d));
+      res.commented.push(d.number);
+      say(`${tag} stale sweep: commented (${d.action}): ${d.reason}`);
+    } catch (e) {
+      warn(`${tag} stale sweep: the comment failed (${e.message})`);
+    }
+  }
+  say(
+    dryRun
+      ? `stale sweep (dry run, nothing written): ${res.would.length} would act${res.would.length ? ` (#${res.would.join(", #")})` : ""}, ${res.warnings} warning(s)`
+      : `stale sweep: ${res.updated.length} updated, ${res.commented.length} commented, ${res.closed.length} closed, ${res.warnings} warning(s)`
+  );
+  if (summaryFile)
+    try {
+      appendFileSync(
+        summaryFile,
+        `### Stale-PR sweep\n\n${lines.map((l) => `- ${l.replace(/^::warning::/, "warning: ")}`).join("\n")}\n`
+      );
+    } catch (e) {
+      log(
+        `::warning::stale sweep: the job summary could not be written (${e.message})`
+      );
+    }
+  return res;
 }
 
 /** The once-only marker's text: what opened the window, and what the bot did. Pure. */

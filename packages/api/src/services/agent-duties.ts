@@ -3,7 +3,7 @@
  * 76e083c6): what an agent is FOR is chosen from the pod's duties, never
  * typed as free text.
  *
- * ONE OBJECT (0504, founder decisions of 10-11 Dec 2026): a duty IS a
+ * ONE OBJECT (0506, founder decisions of 10-11 Dec 2026): a duty IS a
  * personality. The catalog is the `personalities` table (pod-wide rows, plus
  * the agent's person's own where a door names that person); `agent_duties`
  * (0469) is frozen, read by nothing. An `AgentDuty` is the duty-shaped
@@ -72,7 +72,7 @@ export function dutyPresetLabel(dutyLabel: string): string {
   return `From the ${dutyLabel} duty`;
 }
 
-/** A personality, as a duty (0504: one object). */
+/** A personality, as a duty (0506: one object). */
 export function agentDutyOfRow(row: PersonalityRow): AgentDuty {
   return {
     slug: row.slug,
@@ -339,7 +339,7 @@ const DRAFT_PROBLEM_WORDS: Record<string, string> = {
 };
 
 /**
- * Write one pod-local duty — a pod-wide personality (0504) — for the person's
+ * Write one pod-local duty — a pod-wide personality (0506) — for the person's
  * add or an approved proposal. Never overwrites: a slug taken meanwhile (or
  * held by an archived pod-wide personality) is a CONFLICT.
  */

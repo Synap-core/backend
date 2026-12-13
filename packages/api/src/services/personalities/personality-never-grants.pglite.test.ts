@@ -1,6 +1,6 @@
 /**
  * A personality NEVER grants access (founder decisions of 10-11 Dec 2026;
- * 0504). Holding one as a default, being able to take one on, and wearing
+ * 0506). Holding one as a default, being able to take one on, and wearing
  * one with a tool emphasis and a write mode change NO permission verdict.
  *
  * Driven on PGlite through the real gate: `previewPermissionDecision` (the
@@ -143,7 +143,7 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE personalities`);
   await h.client!.exec(`DROP TABLE agent_personalities`);
   await h.client!.exec(migration("0471_personalities.sql"));
-  await h.client!.exec(migration("0504_personalities_one_object.sql"));
+  await h.client!.exec(migration("0506_personalities_one_object.sql"));
   await q(
     `INSERT INTO users (id, email, name, user_type, agent_type, created_by_user_id, email_verified, timezone, locale, is_personal_agent) VALUES
       ($1, 'p@x', 'P', 'human', NULL, NULL, true, 'UTC', 'en', false),

@@ -16,7 +16,8 @@
  * otherwise FORBIDDEN, `cause.reasonCode: "FRAME_READ_REVIEW_SAMPLE_ONLY"`.
  * The pod refuses a read the surface does not
  * declare (FORBIDDEN, `cause.reasonCode: "FRAME_READ_UNDECLARED"`), runs the
- * rest as the viewer, and logs every call. A query: it changes no pod data
+ * rest as the viewer, and logs every call, with the frame load the host
+ * names (`loadId`, `depth`, observe only). A query: it changes no pod data
  * (the log line is the door's own record).
  */
 
@@ -74,6 +75,15 @@ export const frameReadInput = z.object({
    * `cause.reasonCode: "FRAME_READ_PERSON_ONLY"`). Other surfaces ignore it.
    */
   withMyData: z.boolean().optional(),
+  /**
+   * The frame LOAD this read belongs to (the host's id for one frame load)
+   * and the read's depth in it (`@synap-core/types/cell-bridge`
+   * `read-load.ts`). Logged when valid (a load id of at most 64 characters
+   * of [A-Za-z0-9_-], a depth from 1 to 1000), dropped otherwise, never an
+   * error and never used for access.
+   */
+  loadId: z.unknown().optional(),
+  depth: z.unknown().optional(),
 });
 
 const TRPC_CODE = {

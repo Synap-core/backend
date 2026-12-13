@@ -50,9 +50,10 @@ describe("OpenObject: the card or the reader", () => {
     expect(bar.indexOf("<svg")).toBeGreaterThan(-1);
     expect(bar.indexOf("<svg")).toBeLessThan(bar.indexOf("Roadmap board"));
     expect(bar).toContain(">View<");
-    // It copies the link and says so: "Share" waits for the real Share menu.
-    expect(bar).toContain("Copy link");
-    expect(bar).not.toMatch(/>Share</);
+    // ONE Share button (founder, 11 Dec 2026): its popover copies the link;
+    // no Copy link of its own in the bar any more.
+    expect(bar.match(/>Share<\/button>/g)).toHaveLength(1);
+    expect(bar).not.toContain("Copy link");
     expect(bar).toContain('aria-label="More about Roadmap board"');
   });
 
@@ -143,7 +144,7 @@ describe("OpenObject: the card or the reader", () => {
     );
   });
 
-  it("the page's modes sit on the title row as one radio group, after the title, before Copy link", () => {
+  it("the page's modes sit on the title row as one radio group, after the title, before Share", () => {
     let chosen = "";
     const out = renderToStaticMarkup(
       <OpenObject
@@ -167,7 +168,7 @@ describe("OpenObject: the card or the reader", () => {
     const bar = out.slice(0, out.indexOf("</header>"));
     const group = bar.indexOf('role="radiogroup"');
     expect(group).toBeGreaterThan(bar.indexOf("Roadmap board"));
-    expect(group).toBeLessThan(bar.indexOf("Copy link"));
+    expect(group).toBeLessThan(bar.indexOf(">Share</button>"));
     expect(bar).toMatch(/role="radio" aria-checked="true"[^>]*>.*?Read</);
     expect(bar).toMatch(/role="radio" aria-checked="false"[^>]*>Source</);
     expect(chosen).toBe("");

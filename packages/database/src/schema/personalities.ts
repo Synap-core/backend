@@ -1,9 +1,9 @@
 /**
- * Personalities (0471, one object since 0504): a stored way an agent works —
+ * Personalities (0471, one object since 0506): a stored way an agent works —
  * worn on a chat turn, held by an agent as its default or as one it can take
  * on, named by a playbook step (`runner: { role: <slug> }`).
  *
- * 0504 merged today's agent DUTIES (0469, `agent_duties`) in: every duty is a
+ * 0506 merged today's agent DUTIES (0469, `agent_duties`) in: every duty is a
  * pod-wide personality with the same slug, carrying its `write_mode` and
  * `worker`. An agent's DEFAULT is `users.agent_role` (the default
  * personality's slug; part of the agent's identity, 0395); what it CAN ALSO
@@ -68,7 +68,7 @@ export type PersonalityContextKind = (typeof PERSONALITY_CONTEXT_KINDS)[number];
 
 /**
  * The write mode a personality SUGGESTS when its agent is approved (a duty's,
- * 0469 → 0504). The person still confirms it; nothing is applied unseen, and
+ * 0469 → 0506). The person still confirms it; nothing is applied unseen, and
  * it is never a grant.
  */
 export const PERSONALITY_WRITE_MODES = [
@@ -123,11 +123,11 @@ export const personalities = pgTable(
     updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
       .defaultNow()
       .notNull(),
-    /** The write mode it suggests at approval (0504, a duty's); null = none. */
+    /** The write mode it suggests at approval (0506, a duty's); null = none. */
     writeMode: text("write_mode").$type<PersonalityWriteMode>(),
-    /** Meant to run headless, as a worker (0504, a duty's). */
+    /** Meant to run headless, as a worker (0506, a duty's). */
     worker: boolean("worker").notNull().default(false),
-    /** Provenance: `fromDuty`, `mergedDuty`, `proposalId`… (0504). */
+    /** Provenance: `fromDuty`, `mergedDuty`, `proposalId`… (0506). */
     metadata: jsonb("metadata")
       .$type<Record<string, unknown>>()
       .notNull()
@@ -148,7 +148,7 @@ export type PersonalityRow = typeof personalities.$inferSelect;
 export type NewPersonalityRow = typeof personalities.$inferInsert;
 
 /**
- * What an agent CAN ALSO BE (0504): personalities it takes on by request or
+ * What an agent CAN ALSO BE (0506): personalities it takes on by request or
  * when a playbook step names one. Its DEFAULT is `users.agent_role`, never
  * listed here a second time. Written only by `services/personalities/
  * agent-personalities.ts`, a signed-in person's door (the agent's owner).

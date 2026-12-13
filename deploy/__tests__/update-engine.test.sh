@@ -41,6 +41,10 @@
 #   kratosdown  rollback, Kratos never ready     → rollback_failed (N1)
 #   unhealthy/starting  Docker health not healthy after the swap → rollback (N2);
 #   slowstart/unhealthybefore  long start_period / already unhealthy → warned, not rolled back
+#   smoke*      the release's console renders (H2), after the pull, before anything changes:
+#               a failed page refuses the release (the previous console keeps serving,
+#               re-checked); a smoke that did not run refuses it as unknown; --no-smoke;
+#               an unchanged console image is not smoked
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -101,6 +105,8 @@ case "$url" in */health)
   case "${FAKE_EDGE:-ok}" in down) code=000 ;; http-only) case "$url" in https:*) code=000 ;; esac ;; esac
   [ -n "$w" ] && printf '%s' "$code"; [ "$code" = 200 ]; exit $? ;;
 esac
+# Every registry URL asked for, per pod (section 9g reads which channel was fetched).
+[ -n "${FAKE:-}" ] && echo "$url" >> "$FAKE/curl_urls"
 # FAKE_REL_DOWN=1: the release registry cannot be reached (DNS), as curl says it.
 [ -n "${FAKE_REL_DOWN:-}" ] && { echo "curl: (6) Could not resolve host: rel.test" >&2; exit 6; }
 src="$FAKE_REL/${url#https://rel.test/}"
@@ -248,6 +254,8 @@ case "$*" in
   "inspect -f {{range .Config.Env}}"*) echo "PGDATA=/home/postgres/pgdata/data"; exit 0 ;;
   "inspect -f {{range .Mounts}}"*) echo "/home/postgres/pgdata"; exit 0 ;;
   "inspect -f {{.Image}} "*) echo "sha256:$(printf 'f%.0s' $(seq 1 64))"; exit 0 ;;
+  "inspect -f {{.Config.Image}} pa1") envget SYNAP_IMAGE_POD_ADMIN; exit 0 ;;   # the running console
+  "inspect -f {{if .State.Health}}"*" pa1") echo healthy; exit 0 ;;
   "inspect"*) exit 0 ;;
   "image inspect -f"*) echo "sha256:x"; exit 0 ;;
   "image inspect --format {{range .RepoDigests}}"*)   # what a pull by tag recorded
@@ -264,6 +272,24 @@ case "$*" in
     # test can find (and stop) its own sleeper without ever touching another run's.
     [ -n "${FAKE_BUILD_SLEEP:-}" ] && exec -a "fake-build $FAKE" sleep "$FAKE_BUILD_SLEEP"
     echo "$t" >> "$F/images"; exit 0 ;;
+  "run --rm --name synap-console-smoke "*)
+    # The console render smoke, run from INSIDE the release's console image
+    # ($5). FAKE_SMOKE plays its verdicts by the smoke's exit codes
+    # (scripts/ci/pod-admin-smoke.mjs EXIT): pass 0 · fail 3 (a page failed) ·
+    # and four ways of NOT running: nostart 2, nomodule 1 (node: an image
+    # without the script), daemon 125 (docker), hang (killed by the timeout).
+    echo "$5" >> "$F/smoke_runs"
+    case "${FAKE_SMOKE:-pass}" in
+      pass) echo "Console ready after 900 ms"; echo "✓ GET /home (signed in): 200"; echo "All 6 pages as expected in 1200 ms"; exit 0 ;;
+      fail) echo "Console ready after 900 ms"; echo "✓ GET /login (signed out): 200"
+        echo "✗ GET /home (signed in): status 500, expected 200; Next's empty error shell: the server render threw (read the console log below)"
+        echo "    status 500"; echo '    body: "<!DOCTYPE html><html><head>"'
+        echo "── console log (last 60 lines) ──"; echo "ReferenceError: Cannot access 'l' before initialization"; exit 3 ;;
+      nostart) echo "the console exited before it answered (code 1, signal null)" >&2; exit 2 ;;
+      nomodule) printf '%s\n' "node:internal/modules/cjs/loader:1228" "  throw err;" "  ^" "" "Error: Cannot find module '/app/scripts/ci/pod-admin-smoke.mjs'" "    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)" >&2; exit 1 ;;
+      daemon) echo "docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock." >&2; exit 125 ;;
+      hang) exec sleep 30 ;;
+    esac; exit 0 ;;
   "run --rm --entrypoint sh "*" -c "*)
     # The postgres image's TimescaleDB libraries: FAKE_TSDB_LIBS_NEW for a
     # release's moved postgres image (PG_DIGEST=b), FAKE_TSDB_LIBS otherwise —
@@ -1313,6 +1339,77 @@ NEW_SHA="$C1" run_update --release "$R2" --allow-older-or-same-commit; rc=$?
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && grep -q "Handing the rest of the update to release $R2" "$S/out" \
   && ok "hostbuild: --allow-older-or-same-commit installs it, through a release engine that predates the flag" || { bad "hostrollback: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 
+# ── 9g. the pod's own update setting (founder, 11 Dec 2026, options A+C) ─────
+# state/update-setting/updates.json is written by the backend; the operator's
+# state/update-policy.json wins key by key; the pod counts only when its owner
+# chose (explicit). Root reads a file the backend controls: an invalid one
+# stops the run with a FIXED reason, and nothing of its content is echoed.
+# Every operator file below carries window 00:00-00:00 (always in the window).
+pod_setting() { mkdir -p "$DEPLOY/state/update-setting"; printf '%s\n' "$1" > "$DEPLOY/state/update-setting/updates.json"; }
+op_policy() { printf '%s\n' "$1" > "$DEPLOY/state/update-policy.json"; }
+channel_pub() { # <fast|stable> <id> — the channel points at release <id>, signed
+  mkdir -p "$TMP/rel/channel-$1"; cp "$TMP/rel/$2/release.json" "$TMP/rel/channel-$1/release.json"
+  echo '{"bundle":"fake"}' > "$TMP/rel/channel-$1/release.json.sigstore.json"; }
+fetched() { grep -q "/channel-$1/release.json" "$FAKE/curl_urls" 2>/dev/null; }
+fetched_any() { [ -s "$FAKE/curl_urls" ] && grep -q "/release.json" "$FAKE/curl_urls"; }
+unattended() { : > "$FAKE/curl_urls"; PATH="$TMP/cosignok:$PATH" run_update --unattended; }
+POD_BAD_REASON="the pod's update setting (state/update-setting/updates.json) is not valid"
+leaks() { grep -rlF "$1" "$S/out" "$DEPLOY/state/last-update.json" "$DEPLOY/state/events.jsonl" 2>/dev/null; }
+
+setup podfast r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && ! fetched stable && [ "$(cur_id)" = "$R2" ] \
+  && ok "podsetting: the pod's channel fast (chosen by its owner) is what the nightly run fetches" || { bad "podfast: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+
+setup podopstable r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"channel": "stable", "window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
+  && ok "podsetting: the operator's channel stable wins over the pod's fast" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null)"; show; }
+
+setup podbadchan r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"beta; x","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any && [ "$(cur_id)" = "$R1" ] \
+  && ok "podsetting: a pod channel outside the enum stops the run, recorded with the fixed reason, nothing fetched" || { bad "podbadchan: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+[ -z "$(leaks 'beta; x')" ] && [ -z "$(leaks 'beta')" ] \
+  && ok "podsetting: the invalid value appears nowhere (output, last-update.json, events.jsonl)" || bad "podbadchan: the raw value leaked into: $(leaks beta | tr '\n' ' ')"
+
+setup podsymlink r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+printf '%s\n' '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"x","canary":"CANARY-7731-SECRET"}' > "$S/elsewhere.json"
+mkdir -p "$DEPLOY/state/update-setting"; ln -s "$S/elsewhere.json" "$DEPLOY/state/update-setting/updates.json"
+unattended; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any \
+  && ok "podsetting: a symlinked setting file is invalid (root never follows it), recorded with the fixed reason" || { bad "podsymlink: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+[ -z "$(leaks CANARY-7731)" ] && ok "podsetting: the symlink target's content appears nowhere" || bad "podsymlink: canary leaked into: $(leaks CANARY-7731 | tr '\n' ' ')"
+
+setup podbig r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting "{\"version\":1,\"auto\":true,\"channel\":\"fast\",\"explicit\":true,\"updatedAt\":\"$(printf 'x%.0s' $(seq 1 4200))\"}"
+unattended; rc=$?
+[ "$rc" != 0 ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any \
+  && ok "podsetting: a setting file over 4 KiB is invalid" || { bad "podbig: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+setup podnotchosen r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+echo "SYNAP_UPDATE_CHANNEL=fast" >> "$DEPLOY/.env"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":false,"channel":"stable","explicit":false,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && ! fetched stable && [ "$(cur_id)" = "$R2" ] \
+  && ok "podsetting: a pod whose owner never chose counts for nothing (its auto:false and stable ignored; .env fast)" || { bad "podnotchosen: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+
+setup podoff r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":false,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && ! fetched_any && grep -q "automatic updates are off" "$S/out" && [ "$(cur_id)" = "$R1" ] \
+  && ok "podsetting: the owner's auto off (explicit) ⇒ automatic updates are off, nothing fetched" || { bad "podoff: rc=$rc"; show; }
+
 # ── 9d. pg_dump's stderr: TimescaleDB's catalog warnings are not the operator's ─
 # A FULL dump of a TimescaleDB database always warns about the circular foreign
 # keys of its catalog tables (dumped data-only). After a successful dump only
@@ -1357,5 +1454,79 @@ mkdir -p "$TMP/rel/channel-fast"; cp "$TMP/rel/$R2/release.json" "$TMP/rel/chann
 echo "SYNAP_UPDATE_CHANNEL=fast" >> "$DEPLOY/.env"
 run_update; rc=$?
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && ok "channel: bare \`synap update\` follows SYNAP_UPDATE_CHANNEL=fast" || { bad "channel: rc=$rc current=$(cur_id)"; show; }
+
+# ── 11. the console render smoke (incident 10 Dec 2026, H2) ──────────────────
+# Before anything changes, the release's console image renders its pages
+# against a stub pod in a throwaway container. A page that fails refuses the
+# update with nothing to roll back: the previous console keeps serving, and
+# the report says what failed and which console serves. A smoke that could not
+# run refuses it too, reported as "did not run", never as a broken console.
+smokes() { [ -f "$FAKE/smoke_runs" ] && wc -l < "$FAKE/smoke_runs" | tr -d ' ' || echo 0; }
+untouched() { # the pod is exactly as it was: release, .env, no backup, no migration, no recreate
+  [ "$(cur_id)" = "$R1" ] && cmp -s "$DEPLOY/.env" "$S/env.orig" \
+    && ! grep -qE "pg_dump|backend-migrate|force-recreate|up -d" "$FAKE/log"
+}
+NEW_PA="ghcr.io/synap-core/pod-admin@sha256:$NEW_DIGEST"
+OLD_PA="ghcr.io/synap-core/pod-admin@sha256:$(D64 a)"
+
+setup smokepass r1; publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(envpin SYNAP_IMAGE_POD_ADMIN)" = "$NEW_PA" ] \
+  && ok "smokepass: a passing smoke installs the release and its new console" || { bad "smokepass: rc=$rc current=$(cur_id) console=$(envpin SYNAP_IMAGE_POD_ADMIN)"; show; }
+[ "$(smokes)" = 1 ] && [ "$(cat "$FAKE/smoke_runs")" = "$NEW_PA" ] \
+  && grep -q "^run --rm --name synap-console-smoke $NEW_PA node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/server.js$" "$FAKE/log" \
+  && ok "smokepass: the smoke ran once, inside the release's console image, by digest" || bad "smokepass: smoke runs: $(cat "$FAKE/smoke_runs" 2>/dev/null)"
+p=$(grep -n "^pull " "$FAKE/log" | tail -1 | cut -d: -f1); k=$(grep -n "^run --rm --name synap-console-smoke " "$FAKE/log" | head -1 | cut -d: -f1)
+b=$(grep -n "pg_dump" "$FAKE/log" | head -1 | cut -d: -f1)
+[ -n "$p" ] && [ -n "$k" ] && [ -n "$b" ] && [ "$p" -lt "$k" ] && [ "$k" -lt "$b" ] \
+  && grep "^run --rm --name synap-console-smoke " "$FAKE/phase-log" | head -1 | grep -q 'phase=smoke safe=1' \
+  && ok "smokepass: order is pull → smoke → backup, in phase 'smoke', safe (nothing changed yet)" || bad "smokepass: order pull=$p smoke=$k backup=$b; $(grep '^run --rm --name synap-console-smoke ' "$FAKE/phase-log" | head -1)"
+grep -q "console render smoke passed (All 6 pages as expected" "$S/out" && ok "smokepass: the pass is reported" || bad "smokepass: no pass line"
+
+setup smokefail r1; publish "$R2" 0012_new.sql
+FAKE_SMOKE=fail run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && untouched && [ "$(smokes)" = 1 ] \
+  && ok "smokefail: a page that fails refuses the release before anything changed (rc=$rc, still $R1, .env unchanged, no backup, no recreate)" || { bad "smokefail: rc=$rc current=$(cur_id)"; show; }
+[ "$(last status)" = aborted ] && case "$(last reason)" in "the new console failed its render smoke: ✗ GET /home (signed in): status 500"*) true ;; *) false ;; esac \
+  && notified aborted && ok "smokefail: recorded aborted, the reason names the failed page" || bad "smokefail: status=$(last status) reason=$(last reason)"
+grep -q "console FAILED its render smoke" "$S/out" && grep -q "✗ GET /home (signed in): status 500" "$S/out" && grep -q "    status 500" "$S/out" \
+  && ! grep -q "ReferenceError" "$S/out" \
+  && ok "smokefail: the smoke's own failure lines are printed (the console log stays in the smoke log)" || { bad "smokefail: failure lines not printed"; show; }
+grep -q "Nothing was changed: the pod keeps serving $R1; its console: $OLD_PA (healthy)" "$S/out" \
+  && grep -q "ReferenceError" "$DEPLOY/state/update/console-smoke.log" \
+  && ok "smokefail: says the previous console still serves, re-checked (image + health), and where the whole output is" || { bad "smokefail: no 'still serving' line"; show; }
+
+for how in nostart nomodule daemon; do
+  setup "smokenotrun-$how" r1; publish "$R2" 0012_new.sql
+  FAKE_SMOKE="$how" run_update --release "$R2"; rc=$?
+  [ "$rc" != 0 ] && untouched && [ "$(last status)" = aborted ] \
+    && case "$(last reason)" in "console render smoke did not run: exit "*) true ;; *) false ;; esac \
+    && grep -q "the console render smoke did not run (exit" "$S/out" && ! grep -q "FAILED its render smoke" "$S/out" \
+    && grep -q "synap update --release $R2 --no-smoke" "$S/out" \
+    && ok "smokenotrun-$how: a smoke that could not run changes nothing and says 'did not run', never 'failed' ($(last reason | cut -c1-90))" \
+    || { bad "smokenotrun-$how: rc=$rc status=$(last status) reason=$(last reason)"; show; }
+done
+if command -v timeout >/dev/null 2>&1; then
+  setup smokehang r1; publish "$R2" 0012_new.sql
+  FAKE_SMOKE=hang SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC=1 run_update --release "$R2"; rc=$?
+  [ "$rc" != 0 ] && untouched && [ "$(last reason)" = "console render smoke did not run: no verdict within 1 s (SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC)" ] \
+    && grep -q "^rm -f synap-console-smoke$" "$FAKE/log" \
+    && ok "smokehang: a smoke with no verdict in time is 'did not run', and its container is removed" || { bad "smokehang: rc=$rc reason=$(last reason)"; show; }
+fi
+
+# --no-smoke rides the environment through the handoff to the release's own
+# engine (a bundle): with a failing smoke, the release is installed anyway.
+setup smokeoff r1; publish "$R2" 0012_new.sql bundle
+FAKE_SMOKE=fail run_update --release "$R2" --no-smoke; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(smokes)" = 0 ] && grep -q "Handing the rest of the update" "$S/out" \
+  && grep -q "console render smoke OFF" "$S/out" \
+  && ok "smokeoff: --no-smoke installs without the smoke, through the handoff, and warns" || { bad "smokeoff: rc=$rc current=$(cur_id) smokes=$(smokes)"; show; }
+
+# The console image is unchanged: it already serves the pod, nothing to check.
+setup smokesame r1; publish "$R2" 0012_new.sql
+jq --arg pa "$NEW_PA" '.images.SYNAP_IMAGE_POD_ADMIN = $pa' "$DEPLOY/state/current-release.json" > "$S/cr" && mv "$S/cr" "$DEPLOY/state/current-release.json"
+FAKE_SMOKE=fail run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(smokes)" = 0 ] && grep -q "console image unchanged" "$S/out" \
+  && ok "smokesame: an unchanged console image is not smoked again" || { bad "smokesame: rc=$rc smokes=$(smokes)"; show; }
 
 exit $fail

@@ -1,4 +1,4 @@
--- 0504 — Personalities: ONE object (founder decisions of 10-11 Dec 2026,
+-- 0506 — Personalities: ONE object (founder decisions of 10-11 Dec 2026,
 -- pod admin Team and Know-how regroup). Today's agent DUTIES (0469:
 -- Developer, Reviewer, CRM keeper…) and PERSONALITIES (0471: worn on a chat
 -- turn) merge into one object, the `personalities` row. An agent holds one
@@ -76,7 +76,7 @@ SET
                     THEN NULL ELSE p."archived_at" END,
   "metadata"    = p."metadata" || jsonb_build_object(
                     'mergedDuty', to_jsonb(d) - 'id',
-                    'mergedBy', '0504_personalities_one_object.sql'),
+                    'mergedBy', '0506_personalities_one_object.sql'),
   "updated_at"  = now()
 FROM "agent_duties" d
 WHERE p."scope" = 'pod'
@@ -102,7 +102,7 @@ SELECT
   CASE WHEN d."source" = 'official' THEN 'system' ELSE 'person' END,
   d."created_by_user_id",
   COALESCE(d."metadata", '{}'::jsonb) || jsonb_build_object(
-    'fromDuty', '0504_personalities_one_object.sql',
+    'fromDuty', '0506_personalities_one_object.sql',
     'dutySource', d."source"),
   d."created_at",
   d."updated_at"
@@ -150,7 +150,7 @@ SELECT
   NULL,
   'pod',
   'person',
-  '{"backfilledBy":"0504_personalities_one_object.sql"}'::jsonb
+  '{"backfilledBy":"0506_personalities_one_object.sql"}'::jsonb
 FROM "users" u
 WHERE u."agent_role" ~ '^[a-z0-9][a-z0-9-]{0,62}$'
 GROUP BY u."agent_role"
@@ -164,7 +164,7 @@ BEGIN
    WHERE "agent_role" IS NOT NULL AND btrim("agent_role") <> ''
      AND "agent_role" !~ '^[a-z0-9][a-z0-9-]{0,62}$';
   IF n > 0 THEN
-    RAISE NOTICE '0504: % agent role value(s) are not personality slugs; left on their agents untouched', n;
+    RAISE NOTICE '0506: % agent role value(s) are not personality slugs; left on their agents untouched', n;
   END IF;
 END $$;
 

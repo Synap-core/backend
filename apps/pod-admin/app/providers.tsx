@@ -19,7 +19,8 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
+import { httpLink, splitLink } from "@trpc/client";
+import { podBatchLinks } from "@synap-core/sdk/links";
 import SuperJSON from "superjson";
 import { trpc, POD_URL } from "../lib/trpc";
 import { podFetch } from "../lib/pod-fetch";
@@ -103,8 +104,12 @@ export function Providers({
           }),
           // The pod refuses a batch over `TRPC_MAX_BATCH_SIZE` (200) whole
           // (packages/api middleware/trpc-refusal.ts); the console stays
-          // well under it.
-          false: httpBatchLink({ ...transport, maxItems: 50 }),
+          // well under it. Reads STREAM (the SDK's `podBatchLinks`, the
+          // links every Synap client uses): each call settles when its own
+          // line arrives, so a slow read (views.execute) no longer holds the
+          // fast ones batched with it (finding edf5e543). Writes stay one
+          // plain batch.
+          false: podBatchLinks({ ...transport, maxItems: 50 }),
         }),
       ],
     });

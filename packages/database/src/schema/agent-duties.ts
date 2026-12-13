@@ -1,5 +1,5 @@
 /**
- * FROZEN since 0504 (personalities, one object): every duty was copied into
+ * FROZEN since 0506 (personalities, one object): every duty was copied into
  * `personalities` (a pod-wide row, same slug) and nothing reads or writes
  * this table any more. It stays one release so a rollback finds it; a later
  * migration drops it. Read duties through `services/agent-duties.ts`.

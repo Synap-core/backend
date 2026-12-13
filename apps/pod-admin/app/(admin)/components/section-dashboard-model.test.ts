@@ -40,7 +40,9 @@ function updatesView(
 ): PodUpdatesView {
   return {
     settings: over.settings ?? { auto: false, channel: "stable" },
+    explicit: false,
     canEdit: true,
+    host: { kind: "unknown" },
     lastUpdate: over.lastUpdate ?? {
       kind: "recorded",
       outcome: {

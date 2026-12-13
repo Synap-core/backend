@@ -10,10 +10,15 @@ function harness(opts: {
   admin: boolean;
   stored?: unknown;
   readFails?: boolean;
+  hostWriteFails?: boolean;
 }) {
   let stored: unknown = opts.stored;
   const writes: PodUpdateSettings[] = [];
   const audits: string[] = [];
+  /** Every DB write and host-file write, in order. */
+  const order: string[] = [];
+  const hostWrites: unknown[] = [];
+  const warnings: string[] = [];
   const auth: MiddlewareHandler = async (c, next) => {
     c.set("userId" as never, "kratos-1" as never);
     await next();
@@ -27,15 +32,32 @@ function harness(opts: {
       return stored;
     },
     writeSettings: async (next) => {
+      order.push("db");
       writes.push(next);
       stored = next;
     },
     readLastUpdate: async () => ({ read: "absent" }),
+    readHostAutoUpdate: async () => ({ read: "absent" }),
+    writeHostSetting: async (setting) => {
+      order.push("host");
+      if (opts.hostWriteFails) throw new Error("EROFS: read-only file system");
+      hostWrites.push(setting);
+    },
+    warn: (_obj, msg) => {
+      warnings.push(msg);
+    },
     audit: async (e) => {
       audits.push(e.change);
     },
   };
-  return { app: createPodUpdatesRouter(deps), writes, audits };
+  return {
+    app: createPodUpdatesRouter(deps),
+    writes,
+    audits,
+    order,
+    hostWrites,
+    warnings,
+  };
 }
 
 const put = (body: unknown) => ({
@@ -104,5 +126,52 @@ describe("PUT /settings", () => {
     expect((await app.request("/settings", put({ auto: "no" }))).status).toBe(
       400
     );
+  });
+});
+
+describe("PUT /settings → the host's setting file (founder, 11 Dec 2026)", () => {
+  // Catches: the host file written before (or instead of) the DB, or a
+  // partial patch reaching the host as a partial file.
+  it("writes the FULL stored setting, marked explicit, after the DB write", async () => {
+    const { app, order, hostWrites } = harness({
+      admin: true,
+      stored: { auto: false, channel: "stable" },
+    });
+    const res = await app.request("/settings", put({ channel: "fast" }));
+    expect(res.status).toBe(200);
+    expect(order).toEqual(["db", "host"]);
+    expect(hostWrites).toEqual([
+      { auto: false, channel: "fast", explicit: true },
+    ]);
+  });
+
+  // Catches: a host that cannot be written (old compose, folder not yet
+  // given to the backend) failing the owner's save. The DB is the truth.
+  it("a failing host write still answers 200, with the DB updated and a warning", async () => {
+    const { app, writes, warnings, audits } = harness({
+      admin: true,
+      hostWriteFails: true,
+    });
+    const res = await app.request("/settings", put({ auto: false }));
+    expect(res.status).toBe(200);
+    expect(writes).toEqual([{ auto: false, channel: "stable" }]);
+    expect(audits).toEqual(["pod_updates.settings_changed"]);
+    expect(warnings).toHaveLength(1);
+    const body = (await res.json()) as {
+      settings: PodUpdateSettings & { explicit: boolean };
+      host: { read: string };
+    };
+    expect(body.settings).toEqual({
+      auto: false,
+      channel: "stable",
+      explicit: true,
+    });
+    expect(body.host).toEqual({ read: "absent" });
+  });
+
+  it("a refused PUT writes no host file", async () => {
+    const { app, order } = harness({ admin: false });
+    await app.request("/settings", put({ auto: false }));
+    expect(order).toEqual([]);
   });
 });

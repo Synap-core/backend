@@ -29,7 +29,7 @@ import { hasScope, httpStatusForTrpcError, type HubHono } from "./_shared.js";
 const logger = createLogger({ module: "hub-personalities" });
 
 /**
- * The documented shape: a duty's `writeMode` / `worker` (0504) are the agent
+ * The documented shape: a duty's `writeMode` / `worker` (0506) are the agent
  * page's, not what a chat turn wears, so this door keeps its contract.
  */
 function hubView(view: PersonalityView) {

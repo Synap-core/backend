@@ -2432,6 +2432,29 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   later: "Later",
   exclude: "Excluded",
   excluded: "Excluded",
+  // Where an item of an import RUN stands (`focusSessions.importRun`), in the
+  // order its page lists them: what needs the person first.
+  failed: "Failed",
+  proposed: "Waiting for your review",
+  needs_a_home: "Needs a home",
+  waiting: "Not built yet",
+  skipped: "Skipped",
+  created: "Created",
+  // Why an item of a run failed or was skipped (its `reason`).
+  ai_not_configured: "AI isn’t set up on this pod",
+  file_unreadable: "Its file couldn’t be read",
+  ai_no_answer: "The AI didn’t answer",
+  ai_budget_spent: "The AI budget is spent",
+  ai_unavailable: "AI is unavailable",
+  not_read: "Couldn’t be read",
+  approval_failed: "Couldn’t apply",
+  source_gone: "No longer in the pod",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  expired: "Expired",
+  reverted: "Reverted",
+  // A re-import's changed item.
+  updated: "Updated",
 };
 
 export function resolveImportStatusLabel(

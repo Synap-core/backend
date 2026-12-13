@@ -1,9 +1,9 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0504 — personalities, one object
+ * REAL-POSTGRES (PGlite) test for migration 0506 — personalities, one object
  * (agent duties merge in; an agent holds a default and several):
  *   - `personalities` ends with exactly the drizzle columns, and so does the
  *     baseline; `agent_personalities` likewise; the boot coherence list
- *     names what 0504 adds;
+ *     names what 0506 adds;
  *   - every duty becomes a pod-wide personality with the SAME slug: the
  *     official ones exactly as `OFFICIAL_AGENT_DUTIES` declares them, a
  *     pod-local one with its author's words and provenance;
@@ -14,7 +14,7 @@
  *   - EVERY `users.agent_role` names a pod-wide personality afterwards (one
  *     written after 0469 too); a value outside the slug grammar is left on
  *     its agent; no agent row changes (nothing re-keyed);
- *   - on a fresh pod (baseline, then 0471 and 0504) the official ones exist;
+ *   - on a fresh pod (baseline, then 0471 and 0506) the official ones exist;
  *   - runs twice: nothing added, an edited row left alone, no double merge;
  *   - `agent_personalities` goes with its agent and its personality.
  */
@@ -33,9 +33,9 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const M0469 = read("0469_agent_duties.sql");
 const M0471 = read("0471_personalities.sql");
-const M0504 = read("0504_personalities_one_object.sql");
+const M0506 = read("0506_personalities_one_object.sql");
 const BASELINE = read("0000_baseline_schema.sql");
-const FILE = "0504_personalities_one_object.sql";
+const FILE = "0506_personalities_one_object.sql";
 
 const USERS = `CREATE TABLE users (id text PRIMARY KEY, name text, agent_role text);`;
 
@@ -70,7 +70,7 @@ beforeAll(async () => {
       ('bad', 'Bad one', 'Bad Value');
   `);
   usersBefore = (await pg.query(`SELECT * FROM users ORDER BY id`)).rows;
-  await pg.exec(M0504);
+  await pg.exec(M0506);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
@@ -121,8 +121,8 @@ const count = async () =>
     ).rows[0]!.n
   );
 
-describe("migration 0504 — personalities, one object", () => {
-  it("ends with the drizzle columns, and so does the baseline; coherence names 0504's", async () => {
+describe("migration 0506 — personalities, one object", () => {
+  it("ends with the drizzle columns, and so does the baseline; coherence names 0506's", async () => {
     expect(await columns(pg, "personalities")).toEqual(declared(personalities));
     expect(await columns(pg, "agent_personalities")).toEqual(
       declared(agentPersonalities)
@@ -250,7 +250,7 @@ describe("migration 0504 — personalities, one object", () => {
     );
     const before = await count();
     const reviewerBefore = await podRow("reviewer");
-    await pg.exec(M0504);
+    await pg.exec(M0506);
     expect(await count()).toBe(before);
     expect((await podRow("dev-worker"))!.name).toBe("Dev crew");
     expect(await podRow("reviewer")).toEqual(reviewerBefore);
@@ -283,15 +283,15 @@ describe("migration 0504 — personalities, one object", () => {
   });
 });
 
-describe("migration 0504 on a fresh pod", () => {
-  it("the baseline, then 0469, 0471 and 0504: the official personalities exist, once", async () => {
+describe("migration 0506 on a fresh pod", () => {
+  it("the baseline, then 0469, 0471 and 0506: the official personalities exist, once", async () => {
     const fresh = new PGlite();
     await fresh.exec(USERS);
     await fresh.exec(BASELINE.slice(BASELINE.indexOf("-- 0469: agent duties")));
     await fresh.exec(M0469);
     await fresh.exec(M0471);
-    await fresh.exec(M0504);
-    await fresh.exec(M0504);
+    await fresh.exec(M0506);
+    await fresh.exec(M0506);
     const { rows } = await fresh.query<{ slug: string; origin: string }>(
       `SELECT slug, origin FROM personalities WHERE scope = 'pod' ORDER BY slug`
     );
@@ -303,7 +303,7 @@ describe("migration 0504 on a fresh pod", () => {
         .sort()
         .map((slug) => ({ slug, origin: "system" }))
     );
-    // The foreign keys 0504 adds to the baseline's table.
+    // The foreign keys 0506 adds to the baseline's table.
     const fks = await fresh.query<{ conname: string }>(
       `SELECT conname FROM pg_constraint WHERE conrelid = 'agent_personalities'::regclass AND contype = 'f' ORDER BY conname`
     );

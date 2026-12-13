@@ -1,7 +1,8 @@
 /**
  * Frame read log — one row per read a framed surface asked the pod's frame
  * read door for (`surfaces.frameRead`, Hub `POST /frame/read`), answered or
- * refused. Migration 0456; its project lens and spaces read, 0473.
+ * refused. Migration 0456; its project lens and spaces read, 0473; its
+ * frame load and depth, 0513.
  *
  * What it records: which surface asked (`surface_kind` cell | document |
  * draft | board | proposal | cell-version, and its key: the cell's type key,
@@ -30,6 +31,7 @@ import {
   timestamp,
   index,
   integer,
+  smallint,
 } from "drizzle-orm/pg-core";
 
 export const frameReadLog = pgTable(
@@ -50,6 +52,19 @@ export const frameReadLog = pgTable(
      * across a project), null for a read in one space. Migration 0473.
      */
     spacesRead: integer("spaces_read"),
+    /**
+     * The frame LOAD the read belongs to: an id the host minted when it
+     * mounted the frame (`@synap-core/types/cell-bridge` `read-load.ts`),
+     * as the host sent it, null when it sent none or one the door does not
+     * keep. Measures reads per load; never used for access. Migration 0513.
+     */
+    loadId: text("load_id"),
+    /**
+     * The read's depth in its load: 1 + the deepest read of the same load
+     * that had answered when it was asked (reads asked together are 1).
+     * Null with no load or an invalid depth. Migration 0513.
+     */
+    depth: smallint("depth"),
     /**
      * `cell` | `document` | `draft` (a preview of a person's own draft) |
      * `board` (a pod app's board) | `proposal` (a proposed cell in review) |

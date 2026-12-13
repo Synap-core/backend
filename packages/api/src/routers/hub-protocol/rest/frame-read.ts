@@ -7,7 +7,7 @@
  *                              | {kind:"proposal", proposalId}
  *                              | {kind:"cell-version", cellId, version},
  *                     op, params?, workspaceId?, projectId?, projectFilter?,
- *                     withMyData? }
+ *                     withMyData?, loadId?, depth? }
  *
  * A host that reads the pod over Hub REST (the desktop, relay, a generated
  * app) forwards each `window.synap.query(op, params)` of a frame here. The
@@ -86,6 +86,10 @@ const FrameReadBodySchema = z.object({
   // A review surface only (a proposal, a cell version): a PERSON chose
   // "Run with my data"; an agent or an app's key is refused.
   withMyData: z.boolean().optional(),
+  // The frame load this read belongs to and its depth (`read-load.ts`):
+  // logged when valid, dropped otherwise, never an error, never access.
+  loadId: z.unknown().optional(),
+  depth: z.unknown().optional(),
 });
 
 /** A refusal: the message, and the machine code of the door's refusals. */
@@ -190,6 +194,8 @@ export function registerFrameReadRoutes(app: HubHono): void {
           projectId: parsed.data.projectId ?? null,
           projectFilter: parsed.data.projectFilter ?? null,
           withMyData: parsed.data.withMyData,
+          loadId: parsed.data.loadId,
+          depth: parsed.data.depth,
         }
       );
       return c.json(answer as never);

@@ -13,7 +13,7 @@
  *
  * Asserted (each row rules out a rule the others would pass):
  *   - a role resolves to the person's agent — by its default (`agent_role`),
- *     a personality it can also be (0504), or a preset; an agent that is not theirs is
+ *     a personality it can also be (0506), or a preset; an agent that is not theirs is
  *     never taken (the route refuses it) and the run falls to the next rung;
  *     a role nobody has is passed over as `no_agent`;
  *   - a paused first choice is passed over (`refused`), the second takes it;
@@ -299,7 +299,7 @@ describe("the playbook names a role", () => {
     });
   });
 
-  it("a role met by a personality the agent can also be (0504): that agent, as is", async () => {
+  it("a role met by a personality the agent can also be (0506): that agent, as is", async () => {
     const id = randomUUID();
     await q(
       `insert into personalities (id, slug, name, scope, origin) values ($1, 'colorist', 'Colorist', 'pod', 'person')`,

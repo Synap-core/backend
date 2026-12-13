@@ -1,5 +1,5 @@
 /**
- * An agent's personalities (0504, founder decisions of 10-11 Dec 2026): ONE
+ * An agent's personalities (0506, founder decisions of 10-11 Dec 2026): ONE
  * default (or none) plus several it CAN ALSO BE, by request or when a
  * playbook step names one (`runner: { role: <slug> }`).
  *
