@@ -1109,6 +1109,63 @@ export const NotificationService = {
   },
 
   /**
+   * BUMP the OPEN row of a windowed type: re-render its BODY from `data` (a
+   * count that grew, a newer subject) and change nothing else. Not its
+   * status, its time, its title, its push or its socket: nothing is raised
+   * or sent again, so one card grows instead of a second card landing
+   * ("never one card per failed run"). Only an UNREAD or SNOOZED row of this
+   * user, type and dedupe key is touched; a row the person read, dismissed
+   * or acted on is left as it is.
+   *
+   *   "bumped" — the open row now says `data`;
+   *   "closed" — a row with this key exists but is not open: untouched (the
+   *              producer raises nothing until its key changes);
+   *   "none"   — no row with this key: the producer may `create()` it.
+   *
+   * `dedupeKey` is the row's `dedupe_key` (a windowed type's groupKey,
+   * `resolveNotificationDedupeKey`); a type with no `dedupeWindowMs` has
+   * none, so it is refused (it throws). Throws on a
+   * database error: the producer decides (a "none" read off a failed query
+   * would raise a second card).
+   */
+  async bumpOpenByDedupeKey(input: {
+    userId: string;
+    type: string;
+    dedupeKey: string;
+    data: Record<string, unknown>;
+  }): Promise<"bumped" | "closed" | "none"> {
+    const def = getNotificationDef(input.type);
+    if (!def?.dedupeWindowMs) {
+      throw new Error(
+        `bumpOpenByDedupeKey: ${input.type} declares no dedupeWindowMs, so its rows carry no dedupe key`
+      );
+    }
+    const { body } = renderNotificationText(def, input.data);
+    const sameKey = and(
+      eq(notifications.userId, input.userId),
+      eq(notifications.type, input.type),
+      eq(notifications.dedupeKey, input.dedupeKey)
+    );
+    const [bumped] = await db
+      .update(notifications)
+      .set({ body })
+      .where(
+        and(
+          sameKey,
+          drizzleSql`${notifications.status} IN ('unread', 'snoozed')`
+        )
+      )
+      .returning({ id: notifications.id });
+    if (bumped) return "bumped";
+    const [closed] = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(sameKey)
+      .limit(1);
+    return closed ? "closed" : "none";
+  },
+
+  /**
    * Fan-out a workspace-scoped alert to EVERY member of `workspaceId` — N
    * per-recipient rows (the ratified fan-out shape). Reuses `create()` per
    * member, so per-user read/ack/snooze state, routing prefs, quiet hours, and

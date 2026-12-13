@@ -8,10 +8,14 @@ import {
   RENDERER_BUNDLE_KIT_BUDGET_BYTES,
   RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
+  RENDERER_BUNDLE_MAX_CHANGES,
+  RENDERER_BUNDLE_CHANGE_SUMMARY_MAX,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
   RENDERER_BUNDLE_MAX_TOTAL_BYTES,
   RENDERER_HOST_MODULES_READ_MAX,
   kitLayersImportedBy,
+  readRendererBundleChanges,
+  rendererBundleChangesSince,
   rendererKitLayerOf,
   rendererSetDigestText,
   validateRendererBundleDefinition,
@@ -692,5 +696,57 @@ describe("the command bar default (contract 22, a host slot)", () => {
     expect(validateRendererBundleDefinition(withBar("command-bar"))).toEqual(
       []
     );
+  });
+});
+
+describe("release notes (changes)", () => {
+  it("keeps the well-formed notes in order, at most the cap, and drops the rest", () => {
+    const many = Array.from(
+      { length: RENDERER_BUNDLE_MAX_CHANGES + 3 },
+      (_, i) => ({
+        date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+        summary: `Change ${i}`,
+      })
+    );
+    expect(readRendererBundleChanges(many)).toHaveLength(
+      RENDERER_BUNDLE_MAX_CHANGES
+    );
+    expect(
+      readRendererBundleChanges([
+        { date: "2026-12-08", summary: "  Tables are rebuilt.  " },
+        { date: "8 Dec 2026", summary: "A date in words" },
+        { date: "2026-12-07", summary: "" },
+        {
+          date: "2026-12-07",
+          summary: "x".repeat(RENDERER_BUNDLE_CHANGE_SUMMARY_MAX + 1),
+        },
+        { date: "2026-12-06" },
+        "a string",
+        null,
+        { date: "2026-12-05", summary: "Maps draw places." },
+      ])
+    ).toEqual([
+      { date: "2026-12-08", summary: "Tables are rebuilt." },
+      { date: "2026-12-05", summary: "Maps draw places." },
+    ]);
+    expect(readRendererBundleChanges(undefined)).toEqual([]);
+    expect(
+      readRendererBundleChanges({ date: "2026-12-08", summary: "one" })
+    ).toEqual([]);
+  });
+
+  it("a note never refuses a definition: the check does not read them", () => {
+    const withChanges = { ...bundle(), changes: "not a list" };
+    expect(validateRendererBundleDefinition(withChanges)).toEqual([]);
+  });
+
+  it("what an update brings: the latest's notes the installed one lacks", () => {
+    const old = [{ date: "2026-12-01", summary: "Boards drag." }];
+    const latest = [
+      { date: "2026-12-08", summary: "Tables are rebuilt." },
+      { date: "2026-12-01", summary: "Boards drag." },
+    ];
+    expect(rendererBundleChangesSince(latest, old)).toEqual([latest[0]]);
+    expect(rendererBundleChangesSince(old, old)).toEqual([]);
   });
 });

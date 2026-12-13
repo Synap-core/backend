@@ -10,7 +10,10 @@ import {
   type SessionWorkspacePlacement,
   type SessionWorkspaceRung,
 } from "./resolve-session-workspace.js";
-import { insertFocusSessionRow } from "./insert-focus-session.js";
+import {
+  insertFocusSessionRow,
+  type SessionDefinition,
+} from "./insert-focus-session.js";
 import { isUniqueViolation } from "./pg-errors.js";
 import { startedByAgentPatch } from "./session-started-by.js";
 
@@ -68,6 +71,16 @@ export interface OpenRunSessionInput {
   automationId?: string | null;
   automationRunId?: string | null;
   expectedOutputs?: unknown[];
+  /**
+   * The playbook this run FOLLOWS, named by its door (the import door binds
+   * the pod's Import playbook by id): its stages are snapshotted onto the
+   * session and its first stage becomes `currentStage` (the row writer's
+   * birth rule). Absent: a run with no process, as before. No playbook run
+   * (`playbook_runs`) is opened: the door that minted the run moves its stage.
+   */
+  playbook?: SessionDefinition | null;
+  /** Criteria the session is born with (a followed playbook's own). */
+  criteria?: readonly unknown[];
   /** Extra run context to fold into session.metadata (trigger kind, etc.). */
   extraMetadata?: Record<string, unknown>;
   /**
@@ -291,6 +304,8 @@ export async function openRunSession(
       origin,
       agentIds: input.agentUserId ? [input.agentUserId] : [],
       expectedOutputs: input.expectedOutputs ?? [],
+      ...(input.playbook ? { playbook: input.playbook } : {}),
+      ...(input.criteria ? { criteria: input.criteria } : {}),
       metadata,
     });
     // No conflict mode: a fresh id either lands or throws.

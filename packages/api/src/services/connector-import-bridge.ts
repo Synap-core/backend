@@ -47,6 +47,8 @@ import { resolveNangoConnector } from "../connectors/index.js";
 import { gateCapabilityExecution } from "./capabilities/gate-capability-execution.js";
 import { resolveNotEnabledRefusal } from "./capabilities/propose-capability-enable.js";
 import { ImportOrchestrator } from "./import-orchestrator.js";
+import { ensureIntakeSession } from "./intake/ensure-intake-session.js";
+import { moveImportRunStage } from "./import/run-stage.js";
 import { NotificationService } from "../notifications/NotificationService.js";
 
 const logger = createLogger({ module: "connector-import-bridge" });
@@ -330,13 +332,39 @@ export type SubmitSyncGraphInput = {
 
 export async function submitSyncGraphToImport(
   input: SubmitSyncGraphInput
-): Promise<{ proposalId: string; deduplicated: boolean }> {
+): Promise<{
+  proposalId: string;
+  deduplicated: boolean;
+  /** The run session the proposal was filed in (absent on a deduplicated re-run). */
+  sessionId?: string | null;
+}> {
   const prior = await findPriorImportGraphProposal({
     userId: input.userId,
     workspaceId: input.workspaceId,
     operations: input.operations,
   });
   if (prior) return { proposalId: prior.id, deduplicated: true };
+
+  // The run session (intake waves 3+6): a connection's import proposal is a
+  // run like any import, minted by the import door so it follows the Import
+  // playbook. Keyed by the connection, so a sync that files again while the
+  // run is still open lands in the same room. Only this proposal path mints
+  // one: the steady sync's auto-approved writes open none. A mint failure
+  // files the proposal without a room, as before, and is logged.
+  const run = await ensureIntakeSession({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    door: "import",
+    goal: `Import from ${input.connectionSync.provider}`,
+    correlationKey: `connection-sync:${input.connectionSync.connectionId}`,
+  });
+  if (run.status === "failed") {
+    logger.warn(
+      { connectionId: input.connectionSync.connectionId, error: run.error },
+      "connection sync: import run session not minted; the proposal is filed without one"
+    );
+  }
+  const sessionId = run.sessionId;
 
   const targetId = randomUUID();
   const { proposal } = await createEventBackedProposal({
@@ -350,6 +378,7 @@ export async function submitSyncGraphToImport(
     // The import format is `data.source` below.
     source: "sync",
     summary: input.summary,
+    sessionId,
     data: {
       ...buildImportGraphProposalData({
         operations: input.operations,
@@ -370,6 +399,13 @@ export async function submitSyncGraphToImport(
   if (!proposalId) {
     throw new Error("connection sync: import proposal was not created");
   }
+  if (sessionId) {
+    await moveImportRunStage({
+      sessionId,
+      userId: input.userId,
+      toStage: "review",
+    });
+  }
   logger.info(
     {
       userId: input.userId,
@@ -378,10 +414,11 @@ export async function submitSyncGraphToImport(
       operations: input.operations.length,
       connectionId: input.connectionSync.connectionId,
       kinds: input.connectionSync.kinds,
+      sessionId,
     },
     "connection sync → import proposal created"
   );
-  return { proposalId, deduplicated: false };
+  return { proposalId, deduplicated: false, sessionId };
 }
 
 // ── Back-compat wrapper: Nango sync ──────────────────────────────────────────

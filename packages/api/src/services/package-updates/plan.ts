@@ -61,6 +61,7 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import { readRendererBundleUpdateNotes } from "../renderers/renderer-bundle-updates.js";
 
 /** One resolved row, compared. */
 export interface PlannedRow {
@@ -250,6 +251,11 @@ async function wholePackagePlan(
     });
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
+  // A renderer bundle's release notes: what the newest version brings.
+  const notes =
+    p.kind === "renderer-bundle"
+      ? await readRendererBundleUpdateNotes(p.slug)
+      : [];
   const consentable = items.filter((c) => !c.destructive).length;
   return {
     slug: p.slug,
@@ -258,6 +264,7 @@ async function wholePackagePlan(
     name: p.name,
     installedVersion: p.installedVersion,
     latestVersion: p.latestVersion,
+    ...(notes.length > 0 ? { notes } : {}),
     rows: [],
     ...(items.length > 0
       ? {

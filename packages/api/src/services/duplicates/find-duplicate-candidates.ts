@@ -23,6 +23,7 @@
  * (`services/import/structuring.ts`), owner-floored. They are references,
  * not creates, so routing them here would file every named employer as a twin.
  */
+import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
 import {
   and,
   asc,
@@ -79,7 +80,7 @@ const PENDING_SCAN_LIMIT = 200;
 const EVENT_TWIN_SCAN_LIMIT = 500;
 
 /** Composite proposal types whose `operations[]` carry create_entity ops. */
-const GRAPH_PROPOSAL_TYPES = ["capture.graph", "import.graph"] as const;
+const GRAPH_PROPOSAL_TYPES = IMPORT_GRAPH_PROPOSAL_TYPES;
 
 /** One create waiting in the caller's queue, reduced to what the door compares. */
 export interface PendingCreate {

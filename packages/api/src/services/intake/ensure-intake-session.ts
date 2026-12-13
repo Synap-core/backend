@@ -43,6 +43,10 @@ import {
 } from "@synap/database";
 import type { SessionWorkspaceRung } from "@synap/database";
 import { resolveVerifiedSessionId } from "../../routers/hub-protocol/_middleware/session.js";
+import {
+  resolveImportPlaybookBinding,
+  type ImportPlaybookBinding,
+} from "../import/import-playbook.js";
 
 const logger = createLogger({ module: "intake/ensure-intake-session" });
 
@@ -225,6 +229,27 @@ export function readIntakeClarification(
   return c as IntakeClarification;
 }
 
+/**
+ * The playbook an import run is minted following: the pod's Import playbook,
+ * named by THIS door (decision 1ca54306; the pod binds no default playbook,
+ * decision 5e458389, so a capture run follows none). A failed read mints the
+ * run unbound and says so in the log: the run still has its room.
+ */
+async function followedPlaybookFor(
+  door: IntakeDoor
+): Promise<ImportPlaybookBinding | null> {
+  if (door !== "import") return null;
+  try {
+    return await resolveImportPlaybookBinding();
+  } catch (err) {
+    logger.warn(
+      { err },
+      "import run minted without the Import playbook: its read failed"
+    );
+    return null;
+  }
+}
+
 function normalizeGoal(goal: string): string {
   return goal.replace(/\s+/g, " ").trim().slice(0, 240) || "Intake";
 }
@@ -310,6 +335,7 @@ export async function ensureIntakeSession(
         };
       }
     }
+    const followed = await followedPlaybookFor(input.door);
     const opened = await openRunSession({
       userId: input.userId,
       goal: normalizeGoal(input.goal),
@@ -328,6 +354,16 @@ export async function ensureIntakeSession(
         : {}),
       ...(input.subjectEntityId
         ? { subjectEntityId: input.subjectEntityId }
+        : {}),
+      ...(followed
+        ? {
+            playbook: {
+              id: followed.id,
+              name: followed.name,
+              stages: followed.stages,
+            },
+            criteria: followed.criteria,
+          }
         : {}),
       source: `intake:${input.door}`,
       extraMetadata: {

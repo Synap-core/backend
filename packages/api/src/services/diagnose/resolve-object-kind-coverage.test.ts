@@ -34,8 +34,15 @@ const { mockDb } = vi.hoisted(() => {
     queues.get(table)!.push(rows);
   }
 
+  // The candidate check (`candidateKinds`, one `db.execute`): by default
+  // every kind holds the id, so each case below walks the probes in order
+  // exactly as before; `held` narrows it to the kinds named.
+  const state = { held: null as null | string[], limits: 0 };
+
   function reset() {
     queues.clear();
+    state.held = null;
+    state.limits = 0;
   }
 
   function chainFor(table: unknown) {
@@ -54,6 +61,7 @@ const { mockDb } = vi.hoisted(() => {
       where: vi.fn(() => chain),
       orderBy: vi.fn(() => chain),
       limit: vi.fn(() => {
+        state.limits++;
         const q = queues.get(table);
         const rows = q && q.length ? q.shift()! : [];
         return Promise.resolve(rows);
@@ -66,7 +74,18 @@ const { mockDb } = vi.hoisted(() => {
     from: vi.fn((table: unknown) => chainFor(table)),
   }));
 
-  return { mockDb: { select, __push: push, __reset: reset } };
+  const execute = vi.fn(async () => ({
+    rows: [
+      new Proxy({} as Record<string, boolean>, {
+        get: (_t, kind) =>
+          state.held === null || state.held.includes(String(kind)),
+      }),
+    ],
+  }));
+
+  return {
+    mockDb: { select, execute, __push: push, __reset: reset, __state: state },
+  };
 });
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -462,5 +481,41 @@ describe("resolveObjectKind — correlationId fallbacks (a minted handle must al
 
     const result = await resolveObjectKind(ID, USER_ID);
     expect(result).toBeNull();
+  });
+});
+
+describe("resolveObjectKind — only the kinds that hold the id are probed", () => {
+  beforeEach(reset);
+
+  // Live, 11 Dec 2026: `diagnose.resolveOpen`, the first hop of every pod
+  // admin /open page, took 6.8 s cold because a document id walked fourteen
+  // floored probes before its own. The candidate check answers which tables
+  // hold the id in one statement; only those probes run.
+  it("a document id runs the document probe alone", async () => {
+    mockDb.__state.held = ["document"];
+    mockDb.__push(documents, [{ title: "Wave report" }]);
+    const result = await resolveObjectKind(ID, USER_ID);
+    expect(result).toMatchObject({ kind: "document", id: ID });
+    expect(mockDb.execute).toHaveBeenCalledTimes(1);
+    expect(mockDb.__state.limits).toBe(1);
+  });
+
+  it("precedence holds among the kinds that hold the id", async () => {
+    // A project id also left as a live entity row (migration 0151): the
+    // project probe still wins, as in the full sequence.
+    mockDb.__state.held = ["project", "entity"];
+    mockDb.__push(projects, [{ name: "Launch" }]);
+    const result = await resolveObjectKind(ID, USER_ID);
+    expect(result).toMatchObject({ kind: "project", id: ID });
+    expect(mockDb.__state.limits).toBe(1);
+  });
+
+  it("a held kind whose floor refuses falls to the next held kind", async () => {
+    mockDb.__state.held = ["view", "entity"];
+    mockDb.__push(views, []);
+    mockDb.__push(entities, [{ title: "A thing", type: "note" }]);
+    const result = await resolveObjectKind(ID, USER_ID);
+    expect(result).toMatchObject({ kind: "entity", id: ID });
+    expect(mockDb.__state.limits).toBe(2);
   });
 });

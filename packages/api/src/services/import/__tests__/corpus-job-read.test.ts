@@ -47,6 +47,7 @@ describe("readCorpusJob", () => {
     expect(job).toEqual({
       state: "created",
       userId: "user-1",
+      sessionId: null,
       output: null,
       createdOn: "2026-12-09T10:00:00.000Z",
       startedOn: null,
@@ -56,8 +57,12 @@ describe("readCorpusJob", () => {
     const select = sent[0]!.sql.split(/\bFROM\b/i)[0]!;
     // Non-vacuity: the scan sees the select list it judges.
     expect(select).toMatch(/\bstate\b/);
-    // `data` appears only as the one key the ownership floor reads.
-    expect(select.replace(/data->>'userId'/g, "")).not.toMatch(/\bdata\b/);
+    // `data` appears only as the two keys the poll reads: the owner (the
+    // ownership floor) and the run session.
+    expect(select).toContain("data->>'sessionId'");
+    expect(select.replace(/data->>'(userId|sessionId)'/g, "")).not.toMatch(
+      /\bdata\b/
+    );
     expect(sent[0]!.params).toEqual(["import-corpus", JOB]);
   });
 
@@ -72,6 +77,14 @@ describe("readCorpusJob", () => {
       "job",
       "archive",
     ]);
+  });
+
+  it("returns the run session the job was queued for", async () => {
+    const { database } = fakeDb({
+      job: [{ ...ROW, session_id: "00000000-0000-4000-8000-000000000001" }],
+    });
+    const job = await readCorpusJob(JOB, database);
+    expect(job?.sessionId).toBe("00000000-0000-4000-8000-000000000001");
   });
 
   it("no such job in either table is null", async () => {

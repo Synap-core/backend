@@ -18,10 +18,14 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { ArrowRight, MoreHorizontal, Shapes } from "lucide-react";
+import { ArrowRight, ChevronDown, MoreHorizontal, Shapes } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
-import { formatRelative, formatUntil } from "@synap-core/types/value-format";
+import { useId, useState } from "react";
+import {
+  formatAbsoluteDate,
+  formatRelative,
+  formatUntil,
+} from "@synap-core/types/value-format";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { navHref } from "../../../../../lib/console-nav";
@@ -305,6 +309,7 @@ function ReadyRow({
           )}
         </div>
       )}
+      {view.whatsNew && <WhatsNew whatsNew={view.whatsNew} say={say} />}
       {view.error && (
         <div className="flex flex-col gap-2 px-3">
           {view.error.byPassAt && (
@@ -333,6 +338,61 @@ function ReadyRow({
           message={t("renderers.updates.failed")}
           onRetry={state.onRetryUpdates}
         />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The release notes, one rung away: a quiet disclosure, closed at rest; open,
+ * each note with its day. The notes are the author's words (content), shown
+ * as written.
+ */
+function WhatsNew({
+  whatsNew,
+  say,
+}: {
+  whatsNew: NonNullable<RenderersCardView["whatsNew"]>;
+  say: (l: RenderersLine) => string;
+}) {
+  const locale = useConsoleLocale();
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  return (
+    <div className="flex flex-col gap-1.5 px-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex w-fit items-center gap-1 rounded-sm text-[12.5px] font-medium text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        {say(whatsNew.title)}
+        <ChevronDown
+          size={13}
+          aria-hidden
+          className={
+            open ? "rotate-180 transition-transform" : "transition-transform"
+          }
+        />
+      </button>
+      {open && (
+        <ul id={listId} className="flex flex-col gap-1">
+          {whatsNew.changes.map((c) => (
+            <li
+              key={`${c.date}:${c.summary}`}
+              className="text-[12.5px] leading-relaxed text-foreground/75"
+            >
+              <span className="mr-2 text-foreground/55">
+                {/* Noon, so the day never shifts with the reader's zone. */}
+                {formatAbsoluteDate(`${c.date}T12:00:00`, Date.now(), {
+                  locale,
+                })}
+              </span>
+              {c.summary}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

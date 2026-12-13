@@ -1039,6 +1039,8 @@ export interface CalendarViewConfig {
   dateField: string;
   endDateField?: string;
   colorField?: string;
+  /** How it opens (`CalendarViewConfigSchema`, views/config-schemas). */
+  layout?: "month" | "week" | "day" | "agenda";
 }
 
 export interface MatrixViewConfig {
@@ -1176,7 +1178,19 @@ export interface ViewConfigByType {
   bento: BentoViewConfig;
   whiteboard: EmptyViewConfig;
   mindmap: EmptyViewConfig;
-  map: { locationField?: string; showRoutes?: boolean };
+  /**
+   * The keys of `MapViewConfigSchema` (views/config-schemas; this leaf
+   * imports only its own files, so they are written here too).
+   */
+  map: {
+    latitudeField?: string;
+    longitudeField?: string;
+    locationField?: string;
+    colorField?: string;
+    sizeField?: string;
+    showRoutes?: boolean;
+    basemap?: "blank" | "outline" | "none";
+  };
   /** Prototype (D10): nothing to configure — the map reads structure itself. */
   zoom_map: EmptyViewConfig;
 }
