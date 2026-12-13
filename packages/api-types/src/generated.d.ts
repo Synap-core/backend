@@ -65828,9 +65828,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		getEffectiveRenderers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | undefined;
-				profileSlug: string;
+				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				subjectId?: string | undefined;
+				target?: {
+					id: string;
+					kind: "document";
+				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
