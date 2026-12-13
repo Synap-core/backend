@@ -131,7 +131,6 @@ import {
 } from "./agent-tabs";
 import { FactsGrid, type Fact } from "../facts-grid";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import { OBJECT_TAB_PARAM } from "../object-page";
 import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
