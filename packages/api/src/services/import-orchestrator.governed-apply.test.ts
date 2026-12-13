@@ -224,7 +224,7 @@ describe("analyze settles the session after the duplicate lookup (source order)"
       "  async analyze(input: ImportAnalyzeInput)",
       "  async apply(input: ImportApplyInput)",
     ],
-    ["analyzeLarge", "  async analyzeLarge(", "  async applyLarge("],
+    ["analyzeLarge", "  async analyzeLarge(", "  async queueLinkedInContacts("],
   ] as const) {
     it(`${label}: phase 1 never mints, settle runs after findPriorImportGraphProposal, a dedup stages nothing`, () => {
       const body = SRC.slice(SRC.indexOf(start), SRC.indexOf(end));
