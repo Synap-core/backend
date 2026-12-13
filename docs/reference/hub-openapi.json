@@ -52746,7 +52746,7 @@
                     ]
                   },
                   "resolvesWhen": {
-                    "type": "object",
+                    "type": ["object", "null"],
                     "properties": {
                       "moves": {
                         "type": "string",

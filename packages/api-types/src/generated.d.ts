@@ -51734,7 +51734,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resolvesWhen?: {
 					moves: string;
 					to?: string | undefined;
-				} | undefined;
+				} | null | undefined;
 				sessionId: string;
 				unblocks?: string | undefined;
 				why?: string | undefined;

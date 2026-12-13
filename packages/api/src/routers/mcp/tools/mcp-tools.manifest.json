@@ -3164,7 +3164,7 @@
             "maxLength": 120
           },
           "resolvesWhen": {
-            "type": "object",
+            "type": ["object", "null"],
             "properties": {},
             "description": "Closes it when this happens (system/synap/asks)."
           },
@@ -8514,7 +8514,7 @@
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
           },
           "resolvesWhen": {
-            "type": "object",
+            "type": ["object", "null"],
             "properties": {},
             "description": "Closes it when this happens (system/synap/asks)."
           },
