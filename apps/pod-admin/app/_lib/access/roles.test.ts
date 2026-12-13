@@ -161,14 +161,19 @@ describe("who holds a role", () => {
     expect(roleOfAgent(READ, "k1")).toBeUndefined();
   });
 
-  it("says Same access as for a built-in role matched by value, the name when made from it", () => {
+  it("names a built-in role plainly (a value match is how it is held); Same access as only for a custom one", () => {
     const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
     expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
-      "Same access as Standard"
+      "Standard"
     );
     const writer = roles.find((r) => r.id === "r1")!;
+    // Made from it: its name.
     expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(
       "Content writer"
+    );
+    // Only the same access as a custom role: said so, never its name alone.
+    expect(heldRoleLabel(t, { roleId: "r1", match: "value" }, writer)).toBe(
+      "Same access as Content writer"
     );
   });
 

@@ -421,9 +421,12 @@ function RoleBody({
           ) : null}
         </h2>
         {entry?.match === "value" && holders.length > 0 ? (
-          // A built-in role leaves no trace: these hold the same access.
-          <p className="-mt-1 text-[12.5px] text-foreground/60">
-            {tr("role.holders.sameAccess", { role: shownName })}
+          // Held by value: a built-in role leaves no trace, so these are the
+          // holders whose access matches it. One quiet line says how.
+          <p className="-mt-1 text-[12px] text-foreground/55">
+            {fixed
+              ? tr("role.holders.byAccess")
+              : tr("role.holders.sameAccess", { role: shownName })}
           </p>
         ) : null}
         {data.held.isLoading ? (
