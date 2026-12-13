@@ -26,7 +26,6 @@ import {
   ASK_ANSWER_BY_PAST_MESSAGE,
   ASK_LIMITS,
   AskSchema,
-  effectiveAskStakes,
   isAskAnswerByPast,
   type Ask,
 } from "./index.js";
@@ -127,7 +126,7 @@ export const FILE_ASK_REFUSAL_FIX: Readonly<
   unblocks_required:
     "Add `unblocks`: the next step, session or PR that moves when the person answers. A template line does not count.",
   recommended_required:
-    "Recommend ONE answer (confirm: `yes` or `no` with recommended: true; choose: one option with recommended: true), or set onLapse 'drop'.",
+    "Recommend ONE answer (confirm: `yes` or `no` with recommended: true; choose: one option with recommended: true). It is shown as your recommendation only: a question nobody answers comes back to you unanswered, it never takes that answer.",
   looked_at_required:
     "Add `ask.lookedAt`: up to 8 {kind, id} you read before asking.",
   stakes_required:
@@ -171,17 +170,18 @@ export function askHasRecommendation(ask: Ask): boolean {
 }
 
 /**
- * What a question does when it lapses (P12): its own `onLapse`, else take the
- * recommended answer when it has one and commits nobody, else drop it. A
- * commitment never lapses into an answer: it waits for the person's tap.
+ * What a question does when it lapses: ALWAYS `drop`, whatever it states. A
+ * lapsed question goes back to the asker, unanswered (its Wait's `onLapse`,
+ * `close_ask` `lapsed`, `@synap/database` `ask-waits.ts`, plan A6); it never
+ * takes the recommended answer, routine or commitment. `onLapse:
+ * 'recommended'` still PARSES (a stored slot keeps parsing) and is refused
+ * at filing ({@link AskEnvelopeSchema}); nothing honours it (#1889 review i).
  */
 export function effectiveOnLapse(
-  ask: Ask,
-  onLapse?: AskOnLapse | null
-): AskOnLapse {
-  if (effectiveAskStakes({ ask }) === "commitment") return "drop";
-  if (onLapse) return onLapse;
-  return askHasRecommendation(ask) ? "recommended" : "drop";
+  _ask: Ask,
+  _onLapse?: AskOnLapse | null
+): "drop" {
+  return "drop";
 }
 
 // ─── The envelope ───────────────────────────────────────────────────────────
@@ -195,7 +195,8 @@ export function effectiveOnLapse(
  *   - `unblocks` is given and is not a template line;
  *   - the ask cites what the agent looked at, and states its stakes;
  *   - a confirm or a choose recommends one answer;
- *   - `onLapse: 'recommended'` needs a recommended answer and a routine ask.
+ *   - `onLapse: 'recommended'` is refused: a lapsed question goes back to the
+ *     asker, unanswered, never takes an answer (`effectiveOnLapse`).
  * LIMIT: zod runs the refinement only when the structure parsed. A structural
  * issue (an unknown `ask.mode`, a wrong type, an unknown key) ABORTS the parse
  * first, so the rules above (a missing `why` included) are said only once the
@@ -251,20 +252,15 @@ export const AskEnvelopeSchema = AskSlotWireFieldsSchema.pick({
         ["ask"],
         `a ${ask.mode} ask recommends one answer.`
       );
-    if (env.onLapse === "recommended") {
-      if (!recommends)
-        refuse(
-          "recommended_required",
-          ["onLapse"],
-          "onLapse 'recommended' needs a recommended answer."
-        );
-      else if (effectiveAskStakes({ ask }) === "commitment")
-        refuse(
-          "envelope_invalid",
-          ["onLapse"],
-          "a commitment never lapses into an answer: use onLapse 'drop'."
-        );
-    }
+    // A lapsed question goes back to the asker, unanswered: it never takes
+    // an answer (`effectiveOnLapse`). Refused rather than kept as a promise
+    // nothing honours (#1889 review i).
+    if (env.onLapse === "recommended")
+      refuse(
+        "envelope_invalid",
+        ["onLapse"],
+        "onLapse 'recommended' is not honoured: a question nobody answers comes back to you unanswered, it never takes an answer. Omit onLapse."
+      );
   });
 
 /** A parsed envelope: the refinement guarantees `why` and `unblocks`. */

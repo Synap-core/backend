@@ -15,7 +15,10 @@
  *             receipt (`resolvedBy`), never an answer written;
  *   lapse     the slot's `lapsesAt`, else {@link ASK_LAPSE_DAYS} days after
  *             the later of `owedSince` and the Wait's birth, `onLapse` = `close_ask`
- *             `lapsed`: it goes back to the agent, unanswered (plan W4);
+ *             `lapsed`: it goes back to the agent, unanswered (plan W4).
+ *             ALWAYS: a lapsed question never takes an answer, the
+ *             recommended one included; the slot's own `onLapse` is not read
+ *             (`effectiveOnLapse`, #1889 review i);
  *   since     when it became the person's (the look-back reads facts against
  *             it);
  *   origin    `ask`.
@@ -196,10 +199,13 @@ export function askWaitInput(
   if (!waitUntilOf(until)) return null;
   const since = validDate(slot.owedSince) ?? opts.now;
   // The lapse counts from when the question first gets its Wait, never
-  // earlier: a question owed for 30 days before its Wait existed (bound on
-  // deploy, or on its session's next slot write) still gets the full
-  // ASK_LAPSE_DAYS, so no card leaves the person's queue on the first tick
-  // (founder's live cards, lead decision 13 Dec 2026).
+  // earlier: a question owed for 30 days before its Wait existed still gets
+  // the full ASK_LAPSE_DAYS, so no card leaves the person's queue on the
+  // first tick (founder's live cards, lead decision 13 Dec 2026). There is NO
+  // backfill: a question owed before this shipped gets its Wait only when its
+  // session's slots are next written (every slot write binds the session's
+  // open questions, `bindAskWaits`); until then it never lapses (#1889
+  // review h; a backfill with a founder digest is a founder decision).
   const anchor = Math.max(since.getTime(), opts.now.getTime());
   const lapsesAt =
     validDate(slot.lapsesAt) ?? new Date(anchor + ASK_LAPSE_DAYS * DAY_MS);
