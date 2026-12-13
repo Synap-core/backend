@@ -62,6 +62,7 @@ import { SCOPE_HOME_CATALOGS } from "./copy";
 import {
   AI_KEY,
   HOME_SEARCH_MIN,
+  HOME_VIEW_CAP,
   homeState,
   homeSubject,
   HOME_PAGES_LIMIT,
