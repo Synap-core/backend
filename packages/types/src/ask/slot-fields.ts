@@ -138,6 +138,17 @@ export const AskResolvedBySchema = z
     eventId: z.string().min(1).max(200),
     /** ISO — when it closed. */
     at: z.string().min(1).max(40),
+    /**
+     * The Wait that closed it (`waits.id`): its durable `wait.fired` row and
+     * the cause chain (the slot's owed → retired move carries `by: "wait"`)
+     * answer "why did this close?".
+     */
+    waitId: z.string().min(1).max(64).optional(),
+    /**
+     * Where the awaited thing landed, in one word (`approved`, `merged`,
+     * `done`, `answered`…): what the line about it says. Absent for a date.
+     */
+    to: z.string().min(1).max(80).optional(),
   })
   .strict();
 export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;

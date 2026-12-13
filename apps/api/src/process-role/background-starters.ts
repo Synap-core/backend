@@ -822,6 +822,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
+        const { registerAskCloser } =
+          await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
         const { registerReactionSource, registerReactionStateSource } =
@@ -885,6 +887,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // A question's Wait (A7) closes it through THE slot door, in the
+        // Wait's own transaction: its `resolvesWhen` happened (retired
+        // `resolved`, never an answer written), or it lapsed back to the
+        // agent. Unfilled, the Wait stays waiting (`effect_unavailable`).
+        registerAskCloser((executor, input) =>
+          api.closeAskOnWait(executor, input)
+        );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
           await import("@synap/jobs/workers/cp-entitlement-sync.js");

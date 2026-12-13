@@ -15,6 +15,13 @@
  * Never a wake: `focus_session.slot_answered` stays the answer's wake. No
  * built-in reactor wakes an agent on this transition (only the hold-resume
  * worker reads every transition, and it resumes holds, never a turn).
+ *
+ * THE QUESTIONS' WAITS ride the same step (plan b4e8769a A7): a question the
+ * person owes that carries a `resolvesWhen` gets its Wait here, in the same
+ * transaction, and one whose question moved on ends (`bindAskWaits`,
+ * `../waits/ask-waits.ts`). A question born owed owes no transition, so this
+ * runs before the cheap no-move return; a write with no `resolvesWhen` on
+ * either side reads nothing for it.
  */
 import { eq } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -32,6 +39,7 @@ import type {
 import type * as schema from "../../schema/index.js";
 import { focusSessions } from "../../schema/focus-sessions.js";
 import { insertTransitionOutbox } from "./transition-outbox.js";
+import { bindAskWaits } from "../waits/ask-waits.js";
 import {
   transitionBaseOf,
   type WorkUnitActor,
@@ -201,6 +209,25 @@ export async function oweSlotTransitions(
     cause?: TransitionCause | null;
   }
 ): Promise<SlotTransitionPayload[]> {
+  const hasAskWait = [...(input.before ?? []), ...(input.after ?? [])].some(
+    (slot) =>
+      !!slot &&
+      typeof slot === "object" &&
+      (slot as { resolvesWhen?: unknown }).resolvesWhen != null
+  );
+  let session = input.session;
+  if (hasAskWait) {
+    session ??= (await readSlotSessionPlace(tx, input.sessionId)) ?? undefined;
+    if (session) {
+      await bindAskWaits(tx, {
+        session,
+        before: input.before,
+        after: input.after,
+        cause: input.cause ?? null,
+        now: input.occurredAt ?? undefined,
+      });
+    }
+  }
   // Cheap first: most writes change no slot's status.
   const probe = slotTransitionsOf({
     ...input,
@@ -213,27 +240,9 @@ export async function oweSlotTransitions(
     },
   });
   if (probe.length === 0) return [];
-  let session = input.session;
   if (!session) {
-    const [row] = await tx
-      .select({
-        id: focusSessions.id,
-        userId: focusSessions.userId,
-        workspaceId: focusSessions.workspaceId,
-        projectId: focusSessions.projectId,
-        trackId: focusSessions.trackId,
-      })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, input.sessionId))
-      .limit(1);
-    if (!row) return [];
-    session = {
-      id: row.id,
-      userId: row.userId,
-      workspaceId: row.workspaceId ?? null,
-      projectId: row.projectId ?? null,
-      trackId: row.trackId ?? null,
-    };
+    session = (await readSlotSessionPlace(tx, input.sessionId)) ?? undefined;
+    if (!session) return [];
   }
   const transitions = slotTransitionsOf({ ...input, session });
   await insertTransitionOutbox(tx, transitions);
@@ -255,6 +264,32 @@ export async function oweSlotTransitions(
     );
   }
   return transitions;
+}
+
+/** Where a session stands (its owner, lens, project and goal), or null. */
+async function readSlotSessionPlace(
+  tx: Db | Tx,
+  sessionId: string
+): Promise<SlotSessionPlace | null> {
+  const [row] = await tx
+    .select({
+      id: focusSessions.id,
+      userId: focusSessions.userId,
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      trackId: focusSessions.trackId,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.userId,
+    workspaceId: row.workspaceId ?? null,
+    projectId: row.projectId ?? null,
+    trackId: row.trackId ?? null,
+  };
 }
 
 /** Write {@link stampOwedSinceOnDue} onto the stored row (in `tx`). */

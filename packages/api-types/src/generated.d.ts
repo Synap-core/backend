@@ -52508,6 +52508,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						at: string;
 						eventId: string;
 						ref: string;
+						to?: string | undefined;
+						waitId?: string | undefined;
 					} | undefined;
 					resolvesWhen?: {
 						moves: string;
@@ -53971,6 +53973,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						at: string;
 						eventId: string;
 						ref: string;
+						to?: string | undefined;
+						waitId?: string | undefined;
 					} | undefined;
 					resolvesWhen?: {
 						moves: string;
