@@ -978,22 +978,6 @@ export const workspaceHandlers = {
       }
       const { setProjectHome } =
         await import("../../../services/surfaces/project-home.js");
-      const { surfaceKeyRefusal } =
-        await import("../../../services/surfaces/key-binding.js");
-      // A key bound to one space touches surfaces in that space only (H3).
-      const offKey = await surfaceKeyRefusal({
-        keyWorkspaceId: ctx.keyWorkspaceId,
-        userId: ctx.userId,
-        anchor: { kind: "project", id: projectId },
-        ...(viewId || documentId
-          ? {
-              surface: viewId
-                ? { type: "view" as const, id: viewId }
-                : { type: "document" as const, id: documentId! },
-            }
-          : {}),
-      });
-      if (offKey) return toolError(`Tool '${toolName}': ${offKey.error}`);
       const outcome = await setProjectHome(
         {
           userId: ctx.userId,
@@ -1004,6 +988,7 @@ export const workspaceHandlers = {
         },
         {
           projectId,
+          keyWorkspaceId: ctx.keyWorkspaceId ?? null,
           choice: viewId
             ? { kind: "view", viewId, ...(title ? { title } : {}) }
             : documentId

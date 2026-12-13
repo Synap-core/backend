@@ -974,6 +974,24 @@ describe("a document is a Home too: a space's through setPrimarySurface, a proje
     expect(await projectHomes()).toEqual([{ to_type: "view", to_id: BOARD }]);
   });
 
+  it("setProjectHome judges the calling key: a key bound to another space attaches and clears nothing", async () => {
+    const { setProjectHome } = await import("./surfaces/project-home.js");
+    const before = await projectHomes();
+    const attach = await setProjectHome(actor, {
+      projectId: P,
+      keyWorkspaceId: W_OTHER,
+      choice: { kind: "document", documentId: PAGE },
+    });
+    expect(attach).toMatchObject({ status: "refused" });
+    const clear = await setProjectHome(actor, {
+      projectId: P,
+      keyWorkspaceId: W_OTHER,
+      choice: null,
+    });
+    expect(clear).toMatchObject({ status: "refused" });
+    expect(await projectHomes()).toEqual(before);
+  });
+
   it("setProjectHome with none takes the Home off, and says absent when there is none", async () => {
     const { setProjectHome } = await import("./surfaces/project-home.js");
     expect(
