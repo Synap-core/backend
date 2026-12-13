@@ -29,27 +29,34 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
-    getDb: async () => ({
-      query: { automations: { findFirst: async () => h.automation } },
-      update: () => ({
-        set: (v: Record<string, unknown>) => ({
-          // Awaited directly, or with `.returning()` (the status door).
-          where: () => {
-            h.updates.push(v);
-            const rows = Promise.resolve([{ id: "row" }]) as Promise<
-              unknown[]
-            > & { returning: () => Promise<unknown[]> };
-            rows.returning = async () => [{ id: "row" }];
-            return rows;
+    getDb: async () => {
+      const handle: Record<string, unknown> = {
+        query: { automations: { findFirst: async () => h.automation } },
+        update: () => ({
+          set: (v: Record<string, unknown>) => ({
+            // Awaited directly, or with `.returning()` (the status door).
+            where: () => {
+              h.updates.push(v);
+              const rows = Promise.resolve([{ id: "row" }]) as Promise<
+                unknown[]
+              > & { returning: () => Promise<unknown[]> };
+              rows.returning = async () => [{ id: "row" }];
+              return rows;
+            },
+          }),
+        }),
+        delete: () => ({
+          where: async () => {
+            h.deletes++;
           },
         }),
-      }),
-      delete: () => ({
-        where: async () => {
-          h.deletes++;
-        },
-      }),
-    }),
+      };
+      // The delete and flow-update doors run their write and the `starter`
+      // sync in one transaction (`syncPlaybookRunStarters`).
+      handle.transaction = async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn(handle);
+      return handle;
+    },
   };
 });
 
