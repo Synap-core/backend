@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
     gated: false,
     paused: false,
   })),
-  recheck: vi.fn(async (_input: unknown) => ({ status: "no_criteria" })),
+  recheck: vi.fn(async (_input: unknown) => ({ status: "not_found" })),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -56,10 +56,10 @@ vi.mock("../../capabilities/pod-owner.js", () => ({
 vi.mock("../../focus-sessions/advance-stage.js", () => ({
   advanceSessionStage: h.advance,
 }));
-// The one event re-check (its grading is pinned in its own suite): here only
-// that the run posts its items-accounted evidence.
-vi.mock("../../dev-loop/recheck-criteria.js", () => ({
-  recheckCriteriaForOutcome: h.recheck,
+// The one grading door (pinned in its own suite): here only that the run
+// posts its items-accounted evidence, narrowed to that criterion.
+vi.mock("../../focus-sessions/evaluations/evaluate.js", () => ({
+  evaluateSession: h.recheck,
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -446,8 +446,9 @@ describe("an applied import reaches commit and grades items-accounted", () => {
     expect(h.recheck.mock.calls[0]![0]).toMatchObject({
       sessionId: id,
       userId: USER,
-      outcomeKey: "items-accounted",
-      evidence: { passed: true },
+      evidence: { "items-accounted": { passed: true } },
+      kinds: ["evidence"],
+      criterionKeys: ["items-accounted"],
     });
   });
 
@@ -460,7 +461,7 @@ describe("an applied import reaches commit and grades items-accounted", () => {
     });
     await commitImportRun({ sessionId: id, proposalId });
     expect(h.recheck.mock.calls[0]![0]).toMatchObject({
-      evidence: { passed: false },
+      evidence: { "items-accounted": { passed: false } },
     });
   });
 

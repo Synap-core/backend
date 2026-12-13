@@ -12,8 +12,8 @@
  * not read are named in the quality report (`quality.counts.filesFailed`)
  * and reported in the detail.
  *
- * Graded through the one event re-check (`recheckCriteriaForOutcome`,
- * evidence checks only). Never throws: the approval already landed.
+ * Graded through the one grading door (`evaluateSession`), narrowed to this
+ * evidence criterion. Never throws: the approval already landed.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -126,13 +126,21 @@ export async function commitImportRun(args: {
       dispositions: args.dispositions ?? null,
       filesFailed: data.quality?.counts?.filesFailed ?? null,
     });
-    const { recheckCriteriaForOutcome } =
-      await import("../dev-loop/recheck-criteria.js");
-    await recheckCriteriaForOutcome({
+    // THE grading door, narrowed to this one evidence criterion: no judge,
+    // no capability, nothing else on the session.
+    const { evaluateSession } =
+      await import("../focus-sessions/evaluations/evaluate.js");
+    await evaluateSession({
       sessionId: args.sessionId,
       userId: session.userId,
-      outcomeKey: ITEMS_ACCOUNTED_KEY,
-      evidence: { passed: account.passed, detail: account.detail },
+      evidence: {
+        [ITEMS_ACCOUNTED_KEY]: {
+          passed: account.passed,
+          detail: account.detail,
+        },
+      },
+      kinds: ["evidence"],
+      criterionKeys: [ITEMS_ACCOUNTED_KEY],
     });
   } catch (err) {
     logger.warn(

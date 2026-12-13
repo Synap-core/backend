@@ -37,6 +37,7 @@ import {
   ne,
   drizzleSql,
   playbooks,
+  ownerAndActor,
   type SessionDefinition,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -114,6 +115,9 @@ export const IMPORT_PLAYBOOK_DEFINITION = {
   goalTemplate: "Import items into the pod",
   stages: STAGES,
   criteria: CRITERIA,
+  // No run tools: the import door's own machine moves the run (`run-stage.ts`);
+  // no agent turn is started by it.
+  tools: [] as string[],
 } as const;
 
 export type EnsureImportPlaybookResult =
@@ -171,23 +175,26 @@ export async function ensureImportPlaybook(
         .limit(1);
       if (taken) return { status: "name_taken", playbookId: taken.id };
 
+      // The pod owner owns it; the system seeds it (no agent acts).
+      const owner = await ownerAndActor(tx, ownerUserId);
       const [row] = await tx
         .insert(playbooks)
         .values({
           workspaceId: null,
-          createdBy: ownerUserId,
-          agentUserId: null,
+          createdBy: owner.ownerId,
+          agentUserId: owner.agentUserId,
           name: IMPORT_PLAYBOOK_DEFINITION.name,
           description: IMPORT_PLAYBOOK_DEFINITION.description,
           goalTemplate: IMPORT_PLAYBOOK_DEFINITION.goalTemplate,
           stages: IMPORT_PLAYBOOK_DEFINITION.stages,
           criteria: IMPORT_PLAYBOOK_DEFINITION.criteria,
+          tools: IMPORT_PLAYBOOK_DEFINITION.tools,
           status: "active",
           metadata: { [MARKER_KEY]: IMPORT_PLAYBOOK_MARKER },
         })
         .returning();
       // Version 1 is kept with the row (0416): a step may pin it.
-      await recordPlaybookVersion(tx, row!, ownerUserId);
+      await recordPlaybookVersion(tx, row!, owner.ownerId);
       return { status: "created", playbookId: row!.id };
     }
   );
