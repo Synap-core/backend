@@ -120,7 +120,7 @@ export const en = {
   "access.panel.refused.allow": "Allow",
   "access.panel.refused.sent": "Sent for approval. Nothing has changed yet.",
   "access.panel.refused.review": "Review",
-  "access.panel.refused.loadFailed": "Couldn’t read what it was refused.",
+  "access.panel.refused.loadFailed": "Couldn’t load what it was refused.",
 
   // An access request's Review page (P3, 5A), and its row in Requests.
   // The title: one clause per level its lines need, in level order
@@ -267,7 +267,7 @@ export const fr: Catalog<typeof en> = {
   "access.panel.refused.sent":
     "Envoyé pour approbation. Rien n’a encore changé.",
   "access.panel.refused.review": "Examiner",
-  "access.panel.refused.loadFailed": "Impossible de lire ses refus.",
+  "access.panel.refused.loadFailed": "Impossible de charger ses refus.",
 
   "access.request.title": "{holder} demande {clauses}",
   "access.request.title.see": "à voir : {things}",

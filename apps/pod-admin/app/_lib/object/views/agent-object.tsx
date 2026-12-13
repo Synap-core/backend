@@ -113,7 +113,7 @@ import {
 } from "../../../(admin)/agents/_lib/agent-list-row";
 import {
   AgentRoleChip,
-  AgentRoleSummary,
+  AgentRoleLead,
   useAgentRoles,
 } from "../../../(admin)/agents/_lib/agent-role-chip";
 import { agentRoleFace } from "../../../(admin)/agents/_lib/agent-role";
@@ -493,19 +493,10 @@ export function AgentScorecard({
   if (card.isError || !card.data || "error" in card.data) {
     return (
       <Section title={t("scorecard.title")}>
-        <div className="flex items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            Couldn&apos;t load the scorecard.
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void card.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("scorecard.failed")}
+          onRetry={() => void card.refetch()}
+        />
       </Section>
     );
   }
@@ -1052,11 +1043,24 @@ export function AgentObject({
   });
   const synapAi =
     synapAiRead.data?.agentUserId === id ? synapAiRead.data : null;
-  const accessSection = synapAi ? (
-    <SynapAiAccess keyId={synapAi.keyId} />
-  ) : (
-    <AccessPanel holder={{ kind: "agent", id }} />
-  );
+  // Every area on the shared scale, then what it may never do; on May do
+  // the card is its role's (`lead`), with Change on it: the role said once.
+  const accessSection = (role?: { title: string; lead: ReactNode }) =>
+    synapAi ? (
+      <SynapAiAccess
+        keyId={synapAi.keyId}
+        title={role?.title}
+        lead={role?.lead}
+        everyArea
+      />
+    ) : (
+      <AccessPanel
+        holder={{ kind: "agent", id }}
+        title={role?.title}
+        lead={role?.lead}
+        everyArea
+      />
+    );
   // Off the roster, the scorecard is the one read that can still name it —
   // and only for those the pod lets read it.
   const card = trpc.diagnose.agent.useQuery(
@@ -1101,7 +1105,7 @@ export function AgentObject({
           />
           {/* What it can do (Access P1, 2A): the pod reads it for its
               owner or a pod admin, and says who may change it. */}
-          {accessSection}
+          {accessSection()}
           {/* Off the roster its creator is unknown here: the control is
               offered to a pod admin only (the server decides either way). */}
           <AgentGovernance
@@ -1213,18 +1217,6 @@ export function AgentObject({
       onRemoved={onRemoved}
     />
   ) : null;
-  // A Synap AI not connected yet offers Connect (its role), never Pause.
-  const connectButton = unset ? (
-    <Button
-      as={Link}
-      href={`?${OBJECT_TAB_PARAM}=may`}
-      size="sm"
-      radius="md"
-      variant="flat"
-    >
-      {tv("agent.connectDoor")}
-    </Button>
-  ) : null;
   return frame.object({
     header: {
       kind: "agent",
@@ -1251,9 +1243,9 @@ export function AgentObject({
           }
         : undefined,
       breadcrumb: frame.breadcrumb?.(title),
-      primaryAction: unset ? (
-        connectButton
-      ) : view.needsReview ? (
+      // Not connected yet: Connect is the role choice's own (May do), never
+      // a second one up here; and never Pause.
+      primaryAction: unset ? undefined : view.needsReview ? (
         <Button
           as={Link}
           href={agentReviewHref(row)}
@@ -1398,10 +1390,14 @@ export function AgentObject({
             {synapAi && !synapAi.connected ? (
               <SynapAiConnect keyId={synapAi.keyId} />
             ) : (
-              <>
-                <AgentRoleSummary face={roleFace} />
-                {accessSection}
-              </>
+              accessSection(
+                roleFace.kind === "none"
+                  ? undefined
+                  : {
+                      title: tv("agent.role.title"),
+                      lead: <AgentRoleLead face={roleFace} />,
+                    }
+              )
             )}
             {/* Its exceptions apply once it has a role to hold them. */}
             {!unset && (

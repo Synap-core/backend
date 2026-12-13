@@ -217,14 +217,20 @@ export interface PanelView {
 export function panelView(
   t: AccessT,
   reading: Pick<AccessReadingLike, "areas" | "where">,
-  locale?: Locale
+  locale?: Locale,
+  /**
+   * `everyArea`: every area is a row on the shared scale, None included
+   * (an agent's May do, as a role's page draws it); else the None areas
+   * fold into the one "Can't touch" line.
+   */
+  opts: { everyArea?: boolean } = {}
 ): PanelView {
   const names = Object.fromEntries(
     reading.where.spaces.map((s) => [s.id, s.name])
   );
-  const shown = reading.areas.filter(
-    (a) => a.level !== "none" || a.clippedBy !== null
-  );
+  const shown = opts.everyArea
+    ? reading.areas
+    : reading.areas.filter((a) => a.level !== "none" || a.clippedBy !== null);
   const wheres = shown
     .filter((a) => a.level !== "none")
     .map((a) => whereText(t, a.places, names));
@@ -259,9 +265,11 @@ export function panelView(
         }
       : null,
   }));
-  const none = reading.areas
-    .filter((a) => a.level === "none" && a.clippedBy === null)
-    .map((a) => areaWord(t, a.area));
+  const none = opts.everyArea
+    ? []
+    : reading.areas
+        .filter((a) => a.level === "none" && a.clippedBy === null)
+        .map((a) => areaWord(t, a.area));
   return {
     rows,
     cantTouch:

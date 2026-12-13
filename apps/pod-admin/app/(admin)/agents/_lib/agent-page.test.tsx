@@ -340,7 +340,8 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     h.answers.set("capabilities.compositions", []);
     h.tab = "may";
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(text(html)).toContain("What it may do");
+    // Its exceptions, under their one name (UX review r3).
+    expect(text(html)).toContain("Exceptions");
     expect(html).toContain("data-agent-approvals");
     expect(html).toContain('data-row-id="rule-1"');
     expect(html).not.toContain('data-row-id="rule-other"');
@@ -424,9 +425,90 @@ describe("/agents/[id] — What it can do", () => {
     expect(html).toContain(`href="/devices/${COMPUTER}"`);
     // Its own key is every row's default source: never a "key: …" chip.
     expect(text(html)).not.toContain("key: Build worker@Build box");
-    expect(text(html)).toContain(
-      "Can’t touch: Content, Work, Activity, Schema and Secrets"
-    );
+    // UX review r3: every area on the shared scale, Secrets as None, never
+    // folded into "Can't touch"; then what it may never do, as the verdict.
+    expect(text(html)).not.toContain("Can’t touch");
+    for (const area of [
+      "records",
+      "content",
+      "work",
+      "activity",
+      "schema",
+      "agents",
+      "secrets",
+    ])
+      expect(html).toContain(`data-area="${area}"`);
+    expect(html).toMatch(/data-area="secrets" data-level="none"/);
+    expect(html).toContain("data-never");
+    expect(text(html)).toContain("Delete or approve");
+  });
+});
+
+// UX review r3 (13 Dec 2026): May do said its role twice ("Role", then
+// "What it can do" with the same line and Change). Now ONE card: the role,
+// its Change, every area on the shared scale and what it may never do.
+describe("/agents/[id] — May do: the role said once", () => {
+  it("heads the areas with its role, with Change on it, never a second card", () => {
+    answer();
+    h.failed.clear();
+    h.answers.set("grantRoles.list", []);
+    h.answers.set("grantRoles.holders", {
+      canManage: true,
+      scope: "pod",
+      roles: [
+        {
+          roleId: "full-access",
+          stored: false,
+          match: "value",
+          holders: [{ kind: "agent", id: h.id, name: null }],
+        },
+      ],
+    });
+    const full = (area: string) => ({
+      area,
+      level: "full",
+      partial: false,
+      places: [{ kind: "unbounded" }],
+      source: null,
+      clippedBy: null,
+    });
+    h.answers.set("access.forHolder", {
+      holder: { kind: "agent", id: h.id, name: "Build worker" },
+      state: "full",
+      sentence: "Everything.",
+      areas: [
+        "records",
+        "content",
+        "work",
+        "activity",
+        "schema",
+        "agents",
+        "secrets",
+      ].map(full),
+      where: { anywhere: true, spaces: [], projectIds: [] },
+      lines: [],
+      ceiling: null,
+      hosted: null,
+      mayChange: true,
+      changeDoor: "editor",
+    });
+    h.tab = "may";
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      const body = text(html.slice(html.indexOf("</header>")));
+      expect(html).toContain("data-agent-role");
+      expect(body).toContain("Role");
+      expect(body).not.toContain("What it can do");
+      expect(body.match(/Full access/g)?.length).toBe(1);
+      expect(body.match(/\bChange\b/g)?.length).toBe(1);
+      expect(html).toContain('href="/permissions/roles/full-access"');
+      // Full everywhere: nothing it may never do.
+      expect(html).not.toContain("data-never");
+    } finally {
+      h.answers.delete("access.forHolder");
+      h.answers.delete("grantRoles.list");
+      h.answers.delete("grantRoles.holders");
+    }
   });
 });
 

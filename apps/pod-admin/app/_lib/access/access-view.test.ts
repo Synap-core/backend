@@ -141,6 +141,25 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
     );
   });
 
+  // UX review r3 (13 Dec 2026): an agent's May do keeps the shared scale,
+  // every area a row, Secrets at None, nothing folded away.
+  it("everyArea: every area is a row, None included, and nothing folds", () => {
+    const view = panelView(
+      t,
+      reading({
+        areas: AREAS.map((id) =>
+          id === "records" ? area(id, "change") : area(id, "none")
+        ),
+      }),
+      undefined,
+      { everyArea: true }
+    );
+    expect(view.rows.map((r) => r.area)).toEqual([...AREAS]);
+    expect(view.rows.find((r) => r.area === "secrets")?.levelWord).toBe("None");
+    expect(view.cantTouch).toBeNull();
+    expect(view.sharedWhere).toBe("Everywhere");
+  });
+
   it("a source other than its own key is named, as a door", () => {
     const view = panelView(
       t,

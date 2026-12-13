@@ -509,8 +509,9 @@ export function agentListMark(view: AgentRowView): AgentListMark {
     ? "needs_your_ok"
     : isAgentPaused(view.row)
       ? "paused"
-      : // The pod's own agents need no key: never "Not connected".
-        view.direction === "external" &&
+      : // The pod's own agents need no key: never "Not connected". A
+        // person's Synap AI does: with no live key it is not connected.
+        (view.direction === "external" || !!view.row.isPersonalAgent) &&
           (view.mark.kind === "disconnected" || view.mark.kind === "noKey")
         ? "not_connected"
         : null;

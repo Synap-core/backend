@@ -4,8 +4,9 @@
  * An agent's role, as a chip that opens its home in Permissions › Roles
  * (polish rule 5: one home per object; everywhere else a read-only chip that
  * opens it). The role and its words are Permissions' (`heldRoleLabel`,
- * `roleHref`, lane W3): "Standard" here is "Standard" there, and an agent
- * with only the same access says "Same access as Standard". Access that
+ * `roleHref`, lane W3): "Standard" here is "Standard" there, a built-in
+ * role held by value included; only a custom one held by value says "Same
+ * access as …". Access that
  * equals no role reads "Custom" and opens the roles list. Nothing known
  * draws nothing.
  */
@@ -66,12 +67,12 @@ export function AgentRoleChip({
 }
 
 /**
- * The role at the top of May do: its name (a door to its page in
- * Permissions › Roles) and one line of what it allows (`roleLine`, the words
- * Permissions uses). The areas and the Change door follow (`AccessPanel`).
+ * The role at the top of May do, inside its card (`AccessPanel`'s `lead`):
+ * its name (a door to its page in Permissions › Roles) and one line of what
+ * it allows (`roleLine`, the words Permissions uses). The card's Change, its
+ * areas and what it may never do follow: the role is said once.
  */
-export function AgentRoleSummary({ face }: { face: AgentRoleFace }) {
-  const t = useT(CATALOGS);
+export function AgentRoleLead({ face }: { face: AgentRoleFace }) {
   const tr = useT(ROLES_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   if (face.kind === "none") return null;
@@ -87,33 +88,24 @@ export function AgentRoleSummary({ face }: { face: AgentRoleFace }) {
         })
       : null;
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-[12px] font-medium text-foreground">
-        {t("role.title")}
-      </h3>
-      <div className="flex items-center gap-3 rounded-lg px-3 py-3 ring-1 ring-inset ring-foreground/10">
-        <span
-          aria-hidden
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-content3 text-foreground/80"
+    <div className="flex items-center gap-3" data-agent-role="">
+      <span
+        aria-hidden
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-content3 text-foreground/80"
+      >
+        <LockKeyhole className="h-4 w-4" strokeWidth={1.75} />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Link
+          href={
+            face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles")
+          }
+          className="self-start text-[13px] font-medium text-foreground hover:underline"
         >
-          <LockKeyhole className="h-4 w-4" strokeWidth={1.75} />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Link
-            href={
-              face.kind === "role"
-                ? roleHref(face.role.id)
-                : navHref("permRoles")
-            }
-            className="self-start text-[13px] font-medium text-foreground hover:underline"
-          >
-            {name}
-          </Link>
-          {line && (
-            <span className="text-[12px] text-foreground/65">{line}</span>
-          )}
-        </div>
+          {name}
+        </Link>
+        {line && <span className="text-[12px] text-foreground/65">{line}</span>}
       </div>
-    </section>
+    </div>
   );
 }
