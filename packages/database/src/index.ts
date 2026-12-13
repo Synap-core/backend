@@ -625,25 +625,15 @@ export {
   lockHeldSubject,
 } from "./services/waits/hold-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
-// slot door through `oweSlotTransitions` (in-package); what @synap/jobs'
-// evaluator and the api's close read.
+// slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
+// what @synap/jobs' evaluator reads is exported.
 export {
-  ASK_CLOSE_LAPSED,
-  ASK_CLOSE_RESOLVED,
   ASK_WAIT_ORIGIN,
-  ASK_WAIT_SUBJECT_TYPE,
-  askWaitInput,
-  askWaitSessionId,
   askWaitSlotIn,
   askWaitStanding,
-  bindAskWaits,
   endAskWait,
   readAskWaitSession,
-  type AskWaitSession,
-  type AskWaitSessionRow,
   type AskWaitSlot,
-  type AskWaitStanding,
-  type AskWaitsBound,
 } from "./services/waits/ask-waits.js";
 export {
   oweSlotTransitions,
