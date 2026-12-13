@@ -200,6 +200,13 @@ beforeAll(async () => {
     "0510_session_runners_fence.sql",
   ])
     await client.exec(migration(f));
+  // The derived DDL carries no index: the roster enrolment's
+  // `on conflict (channel_id, member_id)` needs the real unique one
+  // (0000_baseline_schema.sql, `channel_members_channel_member_unique`).
+  await client.exec(
+    `create unique index if not exists "channel_members_channel_member_unique"
+       on "channel_members" ("channel_id", "member_id");`
+  );
   holder.db = drizzle(client, { schema });
   await q(
     `insert into users (id, email, name, user_type, agent_type, host_user_id) values
