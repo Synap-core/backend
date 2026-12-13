@@ -39,6 +39,7 @@ import {
 } from "@synap/database";
 import { ANCHOR_KINDS, type AnchorKind } from "@synap-core/types/surfaces";
 import {
+  ATTACHED_LOOK_TARGET_KINDS,
   bindingProjectFor,
   perObjectTargetOfSubjectKind,
 } from "../services/renderers/renderer-targets.js";
@@ -1811,39 +1812,88 @@ export const profilesRouter = router({
    * already reads per-object looks through it (`BoundObjectDetailCell`), and
    * every host already feeds its answer to the one resolution.
    *
+   * A DOCUMENT's look (`RENDERER_TARGETS.document`, store `attaches`, Look
+   * picker slice 3) is read by `target: {kind: 'document', id}` instead of
+   * `profileSlug`: `document` is also an entity kind's slug, whose
+   * bindings and records keep answering under `profileSlug: 'document'`. A
+   * document has no binding, so the answer carries only `attached`.
+   *
    * Spec: synap-app/docs/architecture/profile-renderer.md
    */
   getEffectiveRenderers: podProcedure
     .input(
-      z.object({
-        profileSlug: z.string(),
-        contentKind: ProfileContentKindSchema.optional(),
-        // Explicit lens: undefined = use header (unchanged behavior); null =
-        // pod-wide (no workspace overlay); string = that workspace's overlay.
-        workspaceId: z.string().nullable().optional(),
-        /**
-         * ONE object's id, enabling the three `·object` rungs of
-         * `renderer_bindings`. Omitted = per-KIND resolution only, byte-identical
-         * to the behaviour before the table existed.
-         *
-         * The field name is the browser's: `BoundObjectDetailCell` sends
-         * `{ profileSlug: objectKind, subjectId: objectId }`, and `subject_kind`
-         * for a non-entity IS the object-nav kind string — which is why
-         * `profileSlug` above passes an unresolved string straight through.
-         */
-        subjectId: z.string().optional(),
-        /**
-         * The project the host renders inside (0487), enabling the two
-         * `project` rungs: inside a project its choice beats the space's.
-         * Omitted = no project rungs, byte-identical to before. Honoured only
-         * when the caller can read the project (the `projects` VisibilityRule);
-         * a project they cannot see reads as no project context. A project's
-         * Home (`profileSlug` `project`) always resolves in that project.
-         */
-        projectId: z.string().uuid().optional(),
-      })
+      z
+        .object({
+          /** A kind (or a per-object target's subject kind); omitted only with `target`. */
+          profileSlug: z.string().optional(),
+          /**
+           * ONE object whose look is an attached surface and no subject kind
+           * (a document): its `detail` look, answered as `attached`. Instead
+           * of `profileSlug`.
+           */
+          target: z
+            .object({
+              kind: z.enum(ATTACHED_LOOK_TARGET_KINDS),
+              id: z.string().uuid(),
+            })
+            .optional(),
+          contentKind: ProfileContentKindSchema.optional(),
+          // Explicit lens: undefined = use header (unchanged behavior); null =
+          // pod-wide (no workspace overlay); string = that workspace's overlay.
+          workspaceId: z.string().nullable().optional(),
+          /**
+           * ONE object's id, enabling the three `·object` rungs of
+           * `renderer_bindings`. Omitted = per-KIND resolution only, byte-identical
+           * to the behaviour before the table existed.
+           *
+           * The field name is the browser's: `BoundObjectDetailCell` sends
+           * `{ profileSlug: objectKind, subjectId: objectId }`, and `subject_kind`
+           * for a non-entity IS the object-nav kind string — which is why
+           * `profileSlug` above passes an unresolved string straight through.
+           */
+          subjectId: z.string().optional(),
+          /**
+           * The project the host renders inside (0487), enabling the two
+           * `project` rungs: inside a project its choice beats the space's.
+           * Omitted = no project rungs, byte-identical to before. Honoured only
+           * when the caller can read the project (the `projects` VisibilityRule);
+           * a project they cannot see reads as no project context. A project's
+           * Home (`profileSlug` `project`) always resolves in that project.
+           */
+          projectId: z.string().uuid().optional(),
+        })
+        .refine(
+          (i) => (i.profileSlug === undefined) !== (i.target === undefined),
+          {
+            message: "Pass profileSlug or target, not both.",
+          }
+        )
     )
     .query(async ({ input, ctx }) => {
+      // A document's look: its attached `detail` surface, read on the
+      // caller's floor. No binding, no "Open in" choice: nothing else is read.
+      if (input.target) {
+        const { readAnchorLooks } =
+          await import("../services/surfaces/attach.js");
+        return {
+          "entity-detail": null,
+          "entity-card": null,
+          "entity-profile": null,
+          collection: null,
+          sources: {
+            "entity-detail": null,
+            "entity-card": null,
+            "entity-profile": null,
+            collection: null,
+          },
+          bindings: EMPTY_BINDINGS,
+          userChoice: null,
+          attached: await readAnchorLooks(AccessContext.from(ctx), {
+            kind: input.target.kind,
+            id: input.target.id,
+          }),
+        };
+      }
       const db = await getDb();
       const resolutionService = new ProfileResolutionService(db);
 
@@ -1853,12 +1903,14 @@ export const profilesRouter = router({
         input.workspaceId !== undefined ? input.workspaceId : ctx.workspaceId;
 
       // Accept UUID or human-readable slug — resolve to canonical slug first.
+      // The refine above: with no target, profileSlug is set.
+      const inputSlug = input.profileSlug as string;
       const resolved = await resolutionService.resolveProfile(
-        input.profileSlug,
+        inputSlug,
         ctx.userId,
         lensWorkspaceId
       );
-      const profileSlug = resolved?.slug ?? input.profileSlug;
+      const profileSlug = resolved?.slug ?? inputSlug;
       // The lens the bindings resolve in: the host's. A Home is no binding
       // (`RENDERER_TARGETS.home`, store `scope_home`): it is answered below
       // as the scope's `attached` look.

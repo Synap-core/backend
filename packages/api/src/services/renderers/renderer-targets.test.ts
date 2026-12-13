@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ATTACHED_LOOK_TARGET_KINDS,
   RENDERER_TARGETS,
   bindingSubjectKindFor,
   bindingSubjectKinds,
@@ -86,25 +87,20 @@ describe("isPerObjectBindingKind", () => {
   it("is exactly the subject kinds per-object targets are named by (every one but a capability's page-set)", () => {
     const targets = Object.entries(RENDERER_TARGETS)
       .filter(
-        ([, d]) => d.subject === "object" && d.store !== "capability_pages"
+        ([, d]) =>
+          d.subject === "object" &&
+          d.store !== "capability_pages" &&
+          d.store !== "attaches"
       )
       .map(([k]) => k)
       .sort();
-    expect(targets).toEqual([
-      "automation",
-      "document",
-      "home",
-      "playbook",
-      "run",
-      "view",
-    ]);
+    expect(targets).toEqual(["automation", "home", "playbook", "run", "view"]);
     const stored = targets
       .flatMap((k) => bindingSubjectKinds(k as RendererTargetKind))
       .sort();
     // A home is named by the kind its id opens as, never as `home`.
     expect(stored).toEqual([
       "automation",
-      "document",
       "playbook",
       "project",
       "run",
@@ -115,6 +111,9 @@ describe("isPerObjectBindingKind", () => {
     for (const k of [
       "home",
       "capability",
+      // An entity kind's slug on real pods: the document target is named by
+      // its target, never by this subject kind.
+      "document",
       "profile",
       "task",
       "proposal",
@@ -143,7 +142,8 @@ describe("isPerObjectBindingKind", () => {
 
   it("a document's look is the surface in its own detail slot, shared: no personal look", () => {
     expect(RENDERER_TARGETS.document.store).toBe("attaches");
-    expect(perObjectTargetOfSubjectKind("document")).toBe("document");
+    expect(perObjectTargetOfSubjectKind("document")).toBeNull();
+    expect(ATTACHED_LOOK_TARGET_KINDS).toEqual(["document"]);
     expect(rendererTargetProblem("document", "detail", "workspace")).toBeNull();
     expect(rendererTargetProblem("document", "card", "workspace")).toMatch(
       /Its slots: detail/

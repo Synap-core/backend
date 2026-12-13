@@ -358,7 +358,52 @@ describe("renderer targets have a resolver", () => {
     }
   );
 
-  it("a document's look is never a binding: the binding door refuses it, naming the surface door", async () => {
+  // `document` is ALSO an entity kind's slug on real pods (the founder's pod
+  // has one, pod-wide): the document target must never capture it. Its
+  // whole-kind bindings keep being written and cleared; a document's own id
+  // is not a subject of `renderer_bindings` (whole-kind only), so no row
+  // lands where no reader looks.
+  it("the entity kind `document` keeps its whole-kind bindings: the document target never captures the subject kind", async () => {
+    const live = async () =>
+      (
+        await q(
+          `select count(*)::int as n from renderer_bindings
+             where subject_kind = 'document' and subject_id is null and user_id = $1 and revoked_at is null`,
+          [USER]
+        )
+      ).rows[0];
+    await setProfileRenderer({
+      userId: USER,
+      workspaceId: null,
+      profileSlug: "document",
+      subjectId: null,
+      slot: "card",
+      ref: { kind: "cell", cellKey: "generated:document-card", props: {} },
+      scope: "user",
+    });
+    expect(await live()).toEqual({ n: 1 });
+    expect(
+      await readBoundRenderer({
+        target: { kind: "profile", slug: "document" },
+        slot: "card",
+        userId: USER,
+        workspaceId: null,
+      })
+    ).toMatchObject({
+      ref: { kind: "cell", cellKey: "generated:document-card" },
+    });
+    // And cleared.
+    await setProfileRenderer({
+      userId: USER,
+      workspaceId: null,
+      profileSlug: "document",
+      subjectId: null,
+      slot: "card",
+      ref: null,
+      scope: "user",
+    });
+    expect(await live()).toEqual({ n: 0 });
+    // A document's own id is no subject of the binding table.
     const doc = randomUUID();
     await OBJECT.document(doc);
     await expect(
@@ -369,12 +414,9 @@ describe("renderer targets have a resolver", () => {
         subjectId: doc,
         slot: "detail",
         ref: { kind: "cell", cellKey: "generated:report", props: {} },
-        scope: "workspace",
+        scope: "user",
       })
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: expect.stringContaining("synap_create_surface"),
-    });
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(
       (
         await q(

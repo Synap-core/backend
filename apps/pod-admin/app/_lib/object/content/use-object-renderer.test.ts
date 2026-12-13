@@ -417,10 +417,9 @@ describe("a document: the bundle's document cell, for text only", () => {
       expect(
         effectiveRenderersInput(docOf("markdown"), { workspaceId: "w1" })
       ).toEqual({
-        profileSlug: "document",
+        target: { kind: "document", id: ENTITY },
         contentKind: "entity-detail",
         workspaceId: "w1",
-        subjectId: ENTITY,
       });
       expect(readsEffective(docOf("markdown"))).toBe(true);
       expect(readsBindings(readRenderersStatus(wire)!, docOf("pdf"))).toBe(
@@ -442,6 +441,28 @@ describe("a document: the bundle's document cell, for text only", () => {
           ref: { cellKey: REPORT },
           via: "attached-surface",
         },
+      });
+    });
+
+    it("never waits on its look: the editor draws while the look is read, the look then takes its place", () => {
+      const pending = objectRendererState({
+        subject: docOf("markdown"),
+        status: ok(wire),
+        effective: { isLoading: true, error: null, data: undefined },
+      });
+      expect(pending).toMatchObject({
+        state: "resolved",
+        resolution: { kind: "cell", ref: { cellKey: DOC_CELL } },
+      });
+      expect(
+        objectRendererState({
+          subject: docOf("markdown"),
+          status: ok(wire),
+          effective: looks(REPORT),
+        })
+      ).toMatchObject({
+        state: "resolved",
+        resolution: { kind: "cell", ref: { cellKey: REPORT } },
       });
     });
 

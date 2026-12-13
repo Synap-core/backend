@@ -248,18 +248,6 @@ export async function assertRendererBindingTarget(input: {
     }
     return;
   }
-  // A document's look (`RENDERER_TARGETS.document`, store `attaches`) is the
-  // surface attached in its `detail` slot, written by the surface doors only:
-  // a binding row here would be written where no reader looks.
-  if (RENDERER_TARGETS[kind].store === "attaches") {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message:
-        `A ${kind}'s look is the surface attached in its detail slot, not a renderer binding: ` +
-        `use synap_promote_cell_to_renderer with target {kind:'${kind}', id}, or synap_create_surface ` +
-        `(anchor {kind:'${kind}', id}, body 'cell', slot 'detail').`,
-    });
-  }
   const problem = rendererTargetProblem(kind, slot, scope);
   if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
   if (subjectId === null) {
@@ -397,12 +385,17 @@ export const RENDERER_STORE_READERS: Record<
     if (of !== "workspace" && of !== "project") return null;
     return readDetailLook({ kind: of, id: target.id }, userId);
   },
-  // A document's look: the surface attached in its own `detail` slot (Look
-  // picker slice 3), read on the reader's floor. An object the reader cannot
-  // see, or no document, has no look they may read.
+  // A document's look: the CELL attached in its own `detail` slot (Look
+  // picker slice 3), read on the reader's floor, as the one resolution reads
+  // it (a cell, nothing else; `slotBodyProblem` refuses anything else at the
+  // write). An object the reader cannot see, or no document, has none.
   attaches: async ({ target, slot, userId }) => {
     if (target.kind !== "document" || slot !== "detail") return null;
-    return readDetailLook({ kind: "document", id: target.id }, userId);
+    const bound = await readDetailLook(
+      { kind: "document", id: target.id },
+      userId
+    );
+    return bound?.ref.kind === "cell" ? bound : null;
   },
   capability_pages: async ({ target, slot, workspaceId }) => {
     if (target.kind === "profile") return null;

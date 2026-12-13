@@ -35,11 +35,15 @@
  *                    written only through the surface doors (`surfaces.
  *                    attach | create`, MCP `synap_create_surface`, and the
  *                    aliased `synap_promote_cell_to_renderer`), never as a
- *                    `renderer_bindings` row: the binding door refuses it
- *                    (`assertRendererBindingTarget`). Shared by everyone who
- *                    opens the document: no personal (`user`) look is
- *                    stored; pod admin's header switch stays the per-device
- *                    pick.
+ *                    `renderer_bindings` row, and read by its target
+ *                    (`profiles.getEffectiveRenderers` with `target`). It is
+ *                    never named by the subject kind `document`, which is
+ *                    also an entity kind's slug (`perObjectTargetOfSubjectKind`).
+ *                    Shared by everyone who opens the document: no personal
+ *                    (`user`) look is stored; pod admin's header switch stays
+ *                    the per-device pick. Its scopes are the promote door's
+ *                    (`workspace` by default, `pod`): no binding row is
+ *                    written at either.
  *
  * Every target in `renderer_bindings` takes the four scopes (`RENDERER_SCOPES`:
  * workspace, pod, user, and project since 0487); a capability page-set only
@@ -193,6 +197,17 @@ export const RENDERER_TARGET_KINDS = Object.keys(
   RENDERER_TARGETS
 ) as RendererTargetKind[];
 
+/** The target kinds whose look is an attached surface, read by target (a document). */
+export type AttachedLookTargetKind = {
+  [
+    K in RendererTargetKind
+  ]: (typeof RENDERER_TARGETS)[K]["store"] extends "attaches" ? K : never;
+}[RendererTargetKind];
+
+export const ATTACHED_LOOK_TARGET_KINDS = RENDERER_TARGET_KINDS.filter(
+  (k): k is AttachedLookTargetKind => RENDERER_TARGETS[k].store === "attaches"
+) as [AttachedLookTargetKind, ...AttachedLookTargetKind[]];
+
 /** A target as the doors receive it: a kind by slug, or one object by id. */
 export type RendererTarget =
   | { kind: "profile"; slug: string }
@@ -232,14 +247,24 @@ export function bindingSubjectKindFor(
  * The per-object target a door names by `subjectKind` (`playbook` →
  * `playbook`, `workspace` → `home`), or null: any other subject kind is a
  * profile slug, a whole-kind subject. A capability is named by its own door
- * (its page-set), never by a subject kind.
+ * (its page-set), never by a subject kind; a document's look (store
+ * `attaches`) is named by its target (`{kind: 'document', id}`), never by a
+ * subject kind either: `document` is also an ENTITY kind's slug on real pods
+ * (a whole-kind binding of it, an entity record of it), which a subject kind
+ * `document` would capture.
  */
 export function perObjectTargetOfSubjectKind(
   subjectKind: string
 ): PerObjectBindingTargetKind | null {
   for (const kind of RENDERER_TARGET_KINDS) {
     const def: RendererTargetDef = RENDERER_TARGETS[kind];
-    if (def.subject !== "object" || def.store === "capability_pages") continue;
+    if (
+      def.subject !== "object" ||
+      def.store === "capability_pages" ||
+      def.store === "attaches"
+    ) {
+      continue;
+    }
     if (bindingSubjectKinds(kind).includes(subjectKind)) {
       return kind as PerObjectBindingTargetKind;
     }
