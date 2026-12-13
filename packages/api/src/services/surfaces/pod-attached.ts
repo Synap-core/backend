@@ -202,6 +202,7 @@ export async function listPodAttachedSurfaces(
     trackNames,
     playbookNames,
     sessionNames,
+    anchorDocumentNames,
     viewNames,
     documentNames,
     cellNames,
@@ -269,6 +270,15 @@ export async function listPodAttachedSurfaces(
         )
       ).map((r) => ({ id: r.id, title: r.title }))
     ),
+    // A document as an ANCHOR (its own look, Look picker slice 3).
+    readNames(anchorIds("document"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; title: string | null }>(documents, {
+          where: inArray(documents.id, ids),
+          columns: { id: true, title: true },
+        })
+      ).map((r) => ({ id: r.id, title: r.title }))
+    ),
     readNames(surfaceIds("view"), async (ids) =>
       (
         await scoped.findMany<{
@@ -323,6 +333,7 @@ export async function listPodAttachedSurfaces(
     track: trackNames,
     playbook: playbookNames,
     session: sessionNames,
+    document: anchorDocumentNames,
   };
 
   const rows = page.flatMap((e): PodAttachedSurfaceRow[] => {
