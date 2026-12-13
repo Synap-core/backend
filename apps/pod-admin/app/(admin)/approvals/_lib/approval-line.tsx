@@ -215,7 +215,9 @@ function GroupedApprovalLine({
   const t = useT(CATALOGS);
   const router = useRouter();
   const origin = approvalOrigin(row, APPROVAL_HREFS);
-  const who = humanizePrincipal(row);
+  // Every agent is "All agents", the filter's word above the list.
+  const who =
+    row.principalKind === "any" ? t("filter.anyAgent") : humanizePrincipal(row);
   const items = approvalMenu(row, APPROVAL_HREFS, !!onTakeBack);
   const word = (i: ApprovalMenuItem) =>
     i.key === "takeBack"
