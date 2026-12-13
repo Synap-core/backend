@@ -130,8 +130,9 @@ const CAPABILITY = "packages/api/src/services/capabilities/builtin-verbs.ts";
  * CLASSIFIED row above). Telling a forwarder from a writer by text is the
  * regex this file's rules warn against. Surveyed 11 Dec 2026: 18 non-test api
  * files read `input|args|params.properties`. One is NOT covered:
- * `file-upload.ts` merges a caller's `properties` onto an uploaded file's
- * entity (`uploadEntityProperties`), unchecked for a `content` key. A new
+ * `file-upload.ts` merged a caller's `properties` onto an uploaded file's
+ * entity (`uploadEntityProperties`), unchecked for a `content` key: it now
+ * guards both its entity-creating halves (pinned in the test below). A new
  * door that wrote `properties.content` directly would NOT be seen here.
  */
 const ENTITY_DOORS = [
@@ -281,6 +282,36 @@ describe("an agent's question definition is filed or refused at every write door
       const gate = handler.indexOf("checkPermissionOrPropose(");
       expect(gate, file).toBeGreaterThan(-1);
       expect(guard, file).toBeLessThan(gate);
+    }
+  });
+
+  it("the upload doors refuse an agent's `properties.content` before storing or creating", () => {
+    const src = readFileSync(
+      join(BACKEND, "packages/api/src/routers/file-upload.ts"),
+      "utf8"
+    );
+    // The helper itself calls the shared guard, with the inline body.
+    const helper = bodyOf(
+      src,
+      "function assertUploadPropertiesAskFree(",
+      "\n}\n"
+    );
+    expect(helper).toMatch(/\bassertNoUnfiledAskDefinition\s*\(/);
+    expect(helper).toMatch(/properties\?\.\["content"\]/);
+    for (const [head, after] of [
+      [
+        "export async function uploadBufferAsFileEntity(",
+        "storeDocumentFromBuffer(",
+      ],
+      [
+        "export async function createFileEntityForStoredDocument(",
+        "resolveImportEntityPlacement(",
+      ],
+    ] as const) {
+      const fn = bodyOf(src, head, "\n}\n");
+      const guard = fn.search(/\bassertUploadPropertiesAskFree\s*\(/);
+      expect(guard, head).toBeGreaterThan(-1);
+      expect(guard, head).toBeLessThan(fn.indexOf(after));
     }
   });
 
