@@ -705,7 +705,7 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
       anchor,
       body: "cell",
       title: "Report",
-      spec: { cellKey: "generated:report" },
+      spec: { cellKey: "entity-header" },
       slot: "detail",
     });
     expect(res).toMatchObject({
@@ -718,7 +718,7 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
       workspaceId: W,
     });
     expect((await lookEdges(DOC)).map((r) => r.cell_type)).toEqual([
-      "generated:report",
+      "entity-header",
     ]);
     const cell = await q<{ workspace_id: string }>(
       `select workspace_id from cell_instances where id=$1`,
@@ -728,7 +728,7 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
     // The one reader answers it as the document's detail look.
     expect((await looksOf(ALICE, DOC))?.["entity-detail"]).toMatchObject({
       body: "cell",
-      cellKey: "generated:report",
+      cellKey: "entity-header",
     });
     // And the find door lists it on the document.
     const { rows } = await caller(ALICE).forObject({
@@ -740,7 +740,7 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
         relation: "attached",
         slot: "detail",
         body: "cell",
-        cellKey: "generated:report",
+        cellKey: "entity-header",
       }),
     ]);
   });
@@ -751,11 +751,11 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
       anchor,
       body: "cell",
       title: "One-pager",
-      spec: { cellKey: "generated:one-pager" },
+      spec: { cellKey: "entity-properties" },
       slot: "detail",
     });
     expect((await lookEdges(DOC)).map((r) => r.cell_type)).toEqual([
-      "generated:one-pager",
+      "entity-properties",
     ]);
     const gone = await q(`select id from cell_instances where id::text=$1`, [
       before!.to_id,
@@ -768,12 +768,12 @@ describe("a document's own look (Look picker slice 3): the cell in its detail sl
       anchor,
       body: "cell",
       title: "Deck",
-      spec: { cellKey: "generated:deck" },
+      spec: { cellKey: "entity-links" },
       slot: "detail",
     });
     expect(res).toMatchObject({ status: "proposed" });
     expect((await lookEdges(DOC)).map((r) => r.cell_type)).toEqual([
-      "generated:one-pager",
+      "entity-properties",
     ]);
   });
 
