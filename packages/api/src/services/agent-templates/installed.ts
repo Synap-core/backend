@@ -19,6 +19,7 @@ import {
   readAgentAccepts,
   templateRunHash,
   type AgentAccept,
+  type AgentTemplateHome,
   type AgentTemplateLaunch,
   type AgentTemplateReopen,
   type AgentTemplateRun,
@@ -168,9 +169,10 @@ export async function loadTemplateToolSurface(
  * An installed template as `GET /api/hub/agent-templates/:slug` serves it to
  * a computer: what it needs to detect, connect and run the program, so it
  * keeps no copy of its own. `tried` is the EFFECTIVE one: a run that proved
- * THIS wake and run on this pod (`tried_hash` = their `templateRunHash`,
- * decision 99fec634), or the official catalog's word while the template's
- * wake and run still equal the catalog's (a person's edit of either ends it).
+ * THIS wake, run and home on this pod (`tried_hash` = their
+ * `templateRunHash`, decision 99fec634), or the official catalog's word while
+ * the template's wake, run and home still equal the catalog's (a person's
+ * edit of any ends it).
  * A failed read throws.
  */
 export async function loadServedAgentTemplates(slug?: string) {
@@ -192,6 +194,7 @@ export async function loadServedAgentTemplates(slug?: string) {
       // what the catalog's `tried` speaks of.
       catalogWake: drizzleSql<AgentTemplateWake | null>`${agentTemplates.metadata} #> '{marketSource,baseline,wake}'`,
       catalogRun: drizzleSql<AgentTemplateRun | null>`${agentTemplates.metadata} #> '{marketSource,baseline,run}'`,
+      catalogHome: drizzleSql<AgentTemplateHome | null>`${agentTemplates.metadata} #> '{marketSource,baseline,home}'`,
     })
     .from(agentTemplates);
   const rows = slug
@@ -199,7 +202,11 @@ export async function loadServedAgentTemplates(slug?: string) {
     : await q.orderBy(agentTemplates.slug);
   return Promise.all(
     rows.map(async (r) => {
-      const runHash = await templateRunHash({ wake: r.wake, run: r.run });
+      const runHash = await templateRunHash({
+        wake: r.wake,
+        run: r.run,
+        home: r.home,
+      });
       const triedHere = r.triedHash != null && r.triedHash === runHash;
       // `tried` holds only the official catalog's word (any other template
       // installs and updates false): it speaks of the catalog's wake and
@@ -207,7 +214,11 @@ export async function loadServedAgentTemplates(slug?: string) {
       const triedByCatalog =
         r.tried &&
         runHash ===
-          (await templateRunHash({ wake: r.catalogWake, run: r.catalogRun }));
+          (await templateRunHash({
+            wake: r.catalogWake,
+            run: r.catalogRun,
+            home: r.catalogHome,
+          }));
       return {
         slug: r.slug,
         name: r.name,

@@ -1,9 +1,9 @@
 /**
  * "Tried" is set by a run that succeeded (decision 99fec634, choice 2): when a
  * run handed to an agent ends `done`, the agent's template is stamped with the
- * mark of the wake and run that just worked (`tried_hash` =
+ * mark of the wake, run and home that just worked (`tried_hash` =
  * `templateRunHash`) and when (`tried_at`). Per pod, per template, per mark:
- * a template whose wake or run changes later is not tried until a run
+ * a template whose wake, run or home changes later is not tried until a run
  * succeeds on it again. `failed` and `blocked` never stamp. Idempotent: a mark
  * already held is not written again, so the first success keeps its time.
  */
@@ -74,9 +74,18 @@ export async function stampTemplateTriedOnRunEnd(p: {
       await loadInstalledAgentTemplates()
     );
     if (!template) return false;
+    // The mark covers the home too (`templateRunHash`); the roster read
+    // (`InstalledAgentTemplate`) does not carry it, so it is read here.
+    const [stored] = await db
+      .select({ home: agentTemplates.home })
+      .from(agentTemplates)
+      .where(eq(agentTemplates.slug, template.slug))
+      .limit(1);
+    if (!stored) return false;
     const hash = await templateRunHash({
       wake: template.wake,
       run: template.run,
+      home: stored.home,
     });
     const stamped = await db
       .update(agentTemplates)

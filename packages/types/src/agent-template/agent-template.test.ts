@@ -11,8 +11,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  AGENT_HOME_VARIABLES,
   AGENT_TEMPLATE_SLUG,
   MCP_ENTRY_SHAPES,
+  MCP_ENV_VARIABLES,
   agentSpecSchema,
   parseAgentTemplateSpec,
   readAgentAccepts,
@@ -293,19 +295,59 @@ describe("each mutation is refused, its field named", () => {
       },
       /^mcp\.config: config is a file under/,
     ],
-    [
-      "a home variable that is not an environment variable name",
-      { ...CODEX_IN_AGENT_HOME, home: { env: "codex home" } },
-      /^home\.env: home\.env is an environment variable name/,
-    ],
+    // home.env is set on every command the computer runs for the agent:
+    // only a program-home variable, never one that changes how any program
+    // or the loader runs, nor one the worker sets (review of #1861, S2).
+    ...[
+      "codex home",
+      "PATH",
+      "HOME",
+      "NODE_OPTIONS",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+      MCP_ENV_VARIABLES.key,
+      "ANTHROPIC_API_KEY",
+    ].map((env): [string, unknown, RegExp] => [
+      `a home variable outside the list: ${env}`,
+      { ...CODEX_IN_AGENT_HOME, home: { env } },
+      /^home\.env: home\.env is one of CLAUDE_CONFIG_DIR, CODEX_HOME$/,
+    ]),
     [
       "a home that names a folder (the computer picks it)",
       {
         ...CODEX_IN_AGENT_HOME,
         home: { env: "CODEX_HOME", path: "~/.codex-agent" },
       },
-      /path/,
+      /^home: Unrecognized key/,
     ],
+    [
+      "with home, an mcp config in the person's own home (the agent's key beside the person's)",
+      {
+        ...CODEX_IN_AGENT_HOME,
+        mcp: {
+          ...CODEX_IN_AGENT_HOME.mcp,
+          config: "~/.codex/config.toml",
+          entry: "url-http-headers",
+        },
+      },
+      /^mcp\.config: with home, config is under \{agentHome\}\/: never a file of the person's own home/,
+    ],
+    // An absolute rest after the home: a computer joining it would leave
+    // the home (review of #1861, S4).
+    ...(
+      [
+        ["~//etc/x.json", FULL],
+        ["~/\\Windows\\x.json", FULL],
+        ["~/C:/x.json", FULL],
+        ["{agentHome}//etc/config.toml", CODEX_IN_AGENT_HOME],
+        ["{agentHome}/\\config.toml", CODEX_IN_AGENT_HOME],
+        ["{agentHome}/d:config.toml", CODEX_IN_AGENT_HOME],
+      ] as const
+    ).map(([config, base]): [string, unknown, RegExp] => [
+      `an mcp config whose rest after its home is absolute: ${config}`,
+      { ...base, mcp: { ...base.mcp, config } },
+      /^mcp\.config: config stays under its home: the rest after it is not an absolute path/,
+    ]),
     [
       "an isolate argument with a placeholder",
       {
@@ -350,16 +392,36 @@ describe("MCP entry shapes and the agent's program home (finding 6051affe)", () 
     expect(r.spec.mcp).toEqual(CODEX_IN_AGENT_HOME.mcp);
   });
 
-  it("Codex with the key written in the person's own config.toml (url-http-headers)", () => {
-    const mcp = {
-      config: "~/.codex/config.toml",
-      format: "toml",
-      key: "mcp_servers",
-      entry: "url-http-headers",
-    };
-    const r = parseAgentTemplateSpec({ ...OFFICIAL["codex"], mcp });
-    if (!r.ok) throw new Error(r.reason);
-    expect(r.spec).toMatchObject({ mcp, home: null });
+  it("home is one of the program-home variables, THE list", () => {
+    expect(AGENT_HOME_VARIABLES).toEqual(["CLAUDE_CONFIG_DIR", "CODEX_HOME"]);
+  });
+
+  it("url-env-headers: the variable names a computer sets, frozen (files on disk name them)", () => {
+    expect(MCP_ENV_VARIABLES).toEqual({
+      key: "SYNAP_MCP_KEY",
+      headers: {
+        "X-Synap-Session": "SYNAP_MCP_SESSION",
+        "X-Synap-Process": "SYNAP_MCP_PROCESS",
+        "X-Synap-Runner": "SYNAP_MCP_RUNNER",
+      },
+    });
+    // None of them may be a template's home variable.
+    const names: string[] = [
+      MCP_ENV_VARIABLES.key,
+      ...Object.values(MCP_ENV_VARIABLES.headers),
+    ];
+    for (const env of names)
+      expect(
+        parseAgentTemplateSpec({ ...CODEX_IN_AGENT_HOME, home: { env } }).ok
+      ).toBe(false);
+  });
+
+  it("an mcp path that only looks absolute in its file name stays allowed", () => {
+    const r = parseAgentTemplateSpec({
+      ...CODEX_IN_AGENT_HOME,
+      mcp: { ...CODEX_IN_AGENT_HOME.mcp, config: "{agentHome}/sub/C:x.toml" },
+    });
+    expect(r.ok).toBe(true);
   });
 
   it("run.isolateArgs is kept, and a change of it is a change of what a computer runs", async () => {
@@ -463,5 +525,34 @@ describe("templateRunHash: the mark of what a computer runs", () => {
     // Other fields are not part of the mark.
     const other = { ...spec.spec, timeoutSeconds: 60, accepts: null };
     expect(await templateRunHash(other)).toBe(a);
+  });
+
+  it("covers home only when set: a template without home keeps the mark it had (review of #1861, S1)", async () => {
+    // The mark of no wake and no run, as every pod computed it before home:
+    // sha256 of '{"run":null,"wake":null}'.
+    const before =
+      "83d2179721aec9c92c082f842b25407aa02775c62d77b20bede7f288ad962dda";
+    expect(await templateRunHash({ wake: null, run: null })).toBe(before);
+    expect(await templateRunHash({ wake: null, run: null, home: null })).toBe(
+      before
+    );
+    const a = await templateRunHash({ wake, run });
+    expect(await templateRunHash({ wake, run, home: null })).toBe(a);
+    expect(await templateRunHash({ wake, run, home: undefined })).toBe(a);
+  });
+
+  it("changes when the home changes: another sign-in and config is another run", async () => {
+    const none = await templateRunHash({ wake, run });
+    const claude = await templateRunHash({
+      wake,
+      run,
+      home: { env: "CLAUDE_CONFIG_DIR" },
+    });
+    const codex = await templateRunHash({
+      wake,
+      run,
+      home: { env: "CODEX_HOME" },
+    });
+    expect(new Set([none, claude, codex]).size).toBe(3);
   });
 });

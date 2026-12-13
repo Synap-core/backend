@@ -86,6 +86,46 @@ export type McpEntryShape = (typeof MCP_ENTRY_SHAPES)[number];
  * never lands in the person's own config of the same program.
  */
 export const AGENT_HOME_PREFIX = "{agentHome}/";
+/**
+ * The variables a template may name as its program's home (`home.env`), one
+ * per program whose home moves with a variable: Claude Code
+ * (`CLAUDE_CONFIG_DIR`, code.claude.com/docs/en/env-vars) and Codex
+ * (`CODEX_HOME`, learn.chatgpt.com/docs/config-file/config-advanced). A
+ * computer sets it on every command it runs for the agent, so any other name
+ * is refused: a catalog row must never get to set `PATH`, `HOME`,
+ * `NODE_OPTIONS`, a loader variable (`LD_*`, `DYLD_*`) or a variable the
+ * worker sets itself. THE list: the catalog and synap-cli import it.
+ */
+export const AGENT_HOME_VARIABLES = [
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+] as const;
+export type AgentHomeVariable = (typeof AGENT_HOME_VARIABLES)[number];
+/**
+ * The environment variables a `url-env-headers` entry names, ONE constant
+ * (synap-cli imports it; `mcp-one-list.test.ts` holds it to this leaf). The
+ * file carries only these names, never a secret: `key` is its
+ * `bearer_token_env_var`, and `headers` its `env_http_headers` (header name →
+ * the variable its value is read from). The computer sets `key` on every
+ * command it runs for the agent (wake, launch, reopen), and the run's three
+ * when there is a run: the session it works (`X-Synap-Session`, 0497), its
+ * process identity (`X-Synap-Process`) and the runner's stamp
+ * (`X-Synap-Runner`, `synap-worker/<version>`).
+ */
+export const MCP_ENV_VARIABLES = {
+  key: "SYNAP_MCP_KEY",
+  headers: {
+    "X-Synap-Session": "SYNAP_MCP_SESSION",
+    "X-Synap-Process": "SYNAP_MCP_PROCESS",
+    "X-Synap-Runner": "SYNAP_MCP_RUNNER",
+  },
+} as const;
+/**
+ * The rest of a path after its home (`~/`, `{agentHome}/`) that is itself
+ * absolute: a leading `/` or `\`, or a drive letter (`C:`). A computer that
+ * joins it to the home would leave the home.
+ */
+export const ABSOLUTE_REMAINDER = /^(?:[\\/]|[A-Za-z]:)/;
 /** An environment variable name (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). */
 export const ENV_VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
 /** A dot path of map keys (`mcp_servers`, `mcp.servers`). */
@@ -246,6 +286,15 @@ export const agentMcpSchema = z
       .refine(
         (p) => !p.split(/[\\/]/).includes(".."),
         "config stays under its home, without .."
+      )
+      .refine(
+        (p) =>
+          !["~/", AGENT_HOME_PREFIX].some(
+            (root) =>
+              p.startsWith(root) &&
+              ABSOLUTE_REMAINDER.test(p.slice(root.length))
+          ),
+        "config stays under its home: the rest after it is not an absolute path"
       ),
     format: z.enum(MCP_CONFIG_FORMATS, {
       message: oneOf("mcp.format", MCP_CONFIG_FORMATS),
@@ -269,13 +318,14 @@ export type AgentTemplateMcp = z.infer<typeof agentMcpSchema>;
  * (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A computer sets it to the agent's own
  * folder for every command it runs for that agent (wake, sign-in check,
  * launch), and `mcp.config` may live there (`{agentHome}/…`). Absent = the
- * program runs in the person's own home.
+ * program runs in the person's own home. Only a name of
+ * {@link AGENT_HOME_VARIABLES}.
  */
 export const agentHomeSchema = z
   .object({
-    env: z
-      .string()
-      .regex(ENV_VAR_NAME, "home.env is an environment variable name"),
+    env: z.enum(AGENT_HOME_VARIABLES, {
+      message: oneOf("home.env", AGENT_HOME_VARIABLES),
+    }),
   })
   .strict();
 export type AgentTemplateHome = z.infer<typeof agentHomeSchema>;
@@ -486,6 +536,15 @@ export const agentSpecSchema = z
         path: ["mcp", "config"],
         message: `config under ${AGENT_HOME_PREFIX} needs home: the variable that sets the agent's program home`,
       });
+    // With its own home, the agent's server goes there: never in the
+    // person's own config of the same program (the agent's key would land
+    // beside the person's).
+    if (spec.home && spec.mcp?.config.startsWith("~/"))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["mcp", "config"],
+        message: `with home, config is under ${AGENT_HOME_PREFIX}: never a file of the person's own home (~/)`,
+      });
     if (spec.reopen && !spec.launch)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -619,17 +678,22 @@ export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
 
 /**
  * The mark of what a computer runs for a template: hex SHA-256 over its
- * `wake` and `run`, keys sorted (`stableStringify`), absent = null. "Tried"
- * is per pod, per template, per this mark (decision 99fec634): a change of
- * either block gives another mark, so a changed template is not tried.
+ * `wake` and `run`, keys sorted (`stableStringify`), absent = null, and its
+ * `home` only when it has one (a template without `home` keeps the mark it
+ * had before `home` existed). "Tried" is per pod, per template, per this
+ * mark (decision 99fec634): a change of any of them gives another mark, so a
+ * changed template is not tried (a new home is a program run with another
+ * sign-in and config).
  */
 export async function templateRunHash(spec: {
   wake?: AgentTemplateWake | null;
   run?: AgentTemplateRun | null;
+  home?: AgentTemplateHome | null;
 }): Promise<string> {
   const text = stableStringify({
     wake: spec.wake ?? null,
     run: spec.run ?? null,
+    ...(spec.home ? { home: spec.home } : {}),
   });
   const digest = await globalThis.crypto.subtle.digest(
     "SHA-256",

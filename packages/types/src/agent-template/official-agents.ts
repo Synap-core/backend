@@ -12,7 +12,9 @@
  *  - the leaf's own test: every official template parses.
  *
  * Re-copy it when a catalog agent yaml changes (each `spec` as published, its
- * `meta.name` beside it), and say the new commit below.
+ * `meta.name` beside it), and say the new commit below. Nothing checks that
+ * this copy still equals the catalog's yaml (no parity test exists in either
+ * repo): the re-copy is a step of the catalog change's landing.
  *
  * Pure data: no import but types.
  */

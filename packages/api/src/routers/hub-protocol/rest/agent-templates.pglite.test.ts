@@ -146,8 +146,9 @@ async function template(
         marketSource: {
           packageSlug: slug,
           packageVersion: "h-1",
-          // The catalog's wake and run, as installed: what its tried speaks of.
-          baseline: { wake: WAKE, run: RUN },
+          // The catalog's wake, run and home, as installed: what its tried
+          // speaks of (install writes the home into the baseline, 0512).
+          baseline: { wake: WAKE, run: RUN, home: over.home ?? null },
         },
       }),
       over.home === undefined ? null : JSON.stringify(over.home),
