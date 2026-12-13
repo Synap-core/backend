@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
+  const { automations } = await import("@synap/database/schema");
   return {
     ...actual,
     getDb: async () => {
@@ -45,9 +46,11 @@ vi.mock("@synap/database", async (importOriginal) => {
             },
           }),
         }),
-        delete: () => ({
+        // Counts the automation's own delete; the `starter` sync's delete on
+        // `playbook_automations` always runs and is not what this test counts.
+        delete: (table: unknown) => ({
           where: async () => {
-            h.deletes++;
+            if (table === automations) h.deletes++;
           },
         }),
       };
