@@ -976,9 +976,15 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
   });
 
   it("nothing to update, or not answering now: no card", () => {
-    expect(render({ cliUpdate: null }).page).not.toContain(
-      "Synap on this computer"
-    );
+    // Nothing to update = its version is at the minimum: the pod derives
+    // `cliUpdate` and `waker.outdated` from one rule (`cliVersionBelow`), so
+    // `cliUpdate: null` never comes with `outdated: true`.
+    expect(
+      render({
+        cliUpdate: null,
+        waker: { ...ONLINE, version: "1.13.0", outdated: false },
+      }).page
+    ).not.toContain("Synap on this computer");
     expect(
       render({
         cliUpdate: update("needed"),

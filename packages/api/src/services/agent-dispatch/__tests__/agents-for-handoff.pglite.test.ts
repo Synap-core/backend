@@ -639,7 +639,7 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
   const SWITCH_OFF = randomUUID(); // waker polled 30 s ago, switch off
   const LAPSED = randomUUID(); // waker last polled 5 min ago, switch on
   const OLD_CLI = randomUUID(); // waker polled 30 s ago on a CLI below the minimum
-  const NO_VERSION = randomUUID(); // waker polled 30 s ago, said no version
+  const NO_VERSION = randomUUID(); // waker polled 30 s ago, said no version (not outdated)
   const AGENT_ON = (m: string) => `${m.slice(0, 8)}-agent`;
   let wr: Awaited<ReturnType<typeof readAgentsForHandoff>>;
   const wrow = (machine: string) =>
@@ -710,13 +710,23 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
     });
   });
 
-  it("a waker whose CLI is below the minimum, or said no version, reads cli_outdated (plan d8d386c6 §2)", () => {
-    for (const m of [OLD_CLI, NO_VERSION])
-      expect(wrow(m).wake).toEqual({
-        state: "cant_wake",
-        how: "runner",
-        why: "cli_outdated",
-      });
+  it("a waker whose CLI is below the minimum reads cli_outdated (plan d8d386c6 §2)", () => {
+    expect(wrow(OLD_CLI).wake).toEqual({
+      state: "cant_wake",
+      how: "runner",
+      why: "cli_outdated",
+    });
+  });
+
+  it("a waker that said no version reads can_wake: the poll's door lets it work, so the roster agrees (cliVersionBelow)", () => {
+    // The door is the one rule: `cliOutdatedRefusal` refuses only a version
+    // it can read below the minimum, so the wake rule never calls a computer
+    // out of date that the door lets work.
+    expect(wrow(NO_VERSION).wake).toEqual({
+      state: "can_wake",
+      how: "runner",
+      why: null,
+    });
   });
 });
 
