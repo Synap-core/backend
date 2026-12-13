@@ -386,6 +386,8 @@ describe("Know-how's parts on a rule's page (founder, 10–11 Dec 2026)", () => 
 
   it("offers an admin the door to make the pod stop it (Exceptions)", () => {
     const html = render();
-    expect(html).toContain('href="/approvals"');
+    // Exceptions' Add form, opened with this rule named (W3's address). A
+    // pod-wide rule names no space.
+    expect(html).toContain(`href="/approvals?add=1&amp;fromRule=${ids.SKILL}"`);
   });
 });
