@@ -11,9 +11,15 @@
  * the space and by the scope ids the candidate rows name:
  *   intent    the space's `settings.intent` (THE reader `readStoredIntent`);
  *   kind      the active kinds homed in the space;
- *   playbook  the subject and output slots of the space's playbooks, the
- *             space contract's set (`spacePlaybooksWhere`), folded by
- *             `subjectProfileSlug` and `playbookOutputKinds`;
+ *   playbook  the subject and output slots of the space's playbooks (the
+ *             playbook set the space contract reads, `spacePlaybooksWhere`),
+ *             folded by `subjectProfileSlug` and `playbookOutputKinds`.
+ *             The declared kinds are folded here, in Home's "made" read
+ *             (`services/lifecycle/homes.ts`) and in the health sources from
+ *             the same pieces (`intent.produces`, the playbooks' output kinds
+ *             through `playbookOutputKinds`, an artifact word dropped by
+ *             `isMadeRecordKind`); each keeps its own query, so this is NOT
+ *             one shared reader, only shared rules;
  *   project / entity / channel  which of the candidates' scope ids are homed
  *             in the space (an entity by `workspace_id` or, a shared row, the
  *             space it was filed for).
@@ -53,6 +59,8 @@ import { isUuid } from "@synap-core/types/property-render";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { spacePlaybooksWhere } from "../space-contract/space-contract-sources.js";
+import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
+import { requestGrantReadsWhole } from "../../utils/grant-spaces.js";
 import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
 import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 
@@ -231,14 +239,15 @@ export async function readReactionSpaceFacts(
   for (const r of rows) {
     if (r.fact === "intent") {
       for (const slug of readStoredIntent(json(r.extra))?.produces ?? [])
-        declaredKinds.add(slug);
+        if (isMadeRecordKind(slug)) declaredKinds.add(slug);
     } else if (r.fact === "kind" && r.value) {
       declaredKinds.add(r.value);
     } else if (r.fact === "playbook") {
       const p = json(r.extra);
       const subject = subjectProfileSlug(p.subjectProfile);
       if (subject) declaredKinds.add(subject);
-      for (const slug of playbookOutputKinds(p)) declaredKinds.add(slug);
+      for (const slug of playbookOutputKinds(p))
+        if (isMadeRecordKind(slug)) declaredKinds.add(slug);
     } else if (r.fact === "project" && r.value) {
       homedProjectIds.add(r.value);
     } else if (r.fact === "entity" && r.value) {
@@ -257,15 +266,27 @@ export async function readReactionSpaceFacts(
 }
 
 /**
+ * Whether the reader's key withholds the space's playbooks: their subject and
+ * output kinds are then missing from the facts, so a pod-level rule that
+ * watches one of them would read as "not used". Health answers "cannot tell"
+ * for the same case (`playbooksWithheld`, `space-health-sources.ts`).
+ */
+export function playbooksWithheldFromReader(workspaceId: string): boolean {
+  return !requestGrantReadsWhole(workspaceId, "playbook");
+}
+
+/**
  * The rows a space uses (`reactionUsedIn`), in their order, and how many
  * POD-LEVEL rows it read and does not use (`hiddenPodLevel`: the pod view
- * lists them).
+ * lists them). `hiddenPodLevel` is `null` when the count cannot be told: the
+ * key withholds the space's playbooks, so a row that watches one of their
+ * kinds would be counted as hidden for want of a fact (never folded into 0).
  */
 export async function filterUsedInSpace<T extends ReactionDecl>(
   reader: SpaceRelevanceReader,
   workspaceId: string,
   rows: readonly T[]
-): Promise<{ used: T[]; hiddenPodLevel: number }> {
+): Promise<{ used: T[]; hiddenPodLevel: number | null }> {
   if (rows.length === 0) return { used: [], hiddenPodLevel: 0 };
   const facts = await readReactionSpaceFacts(reader, workspaceId, rows);
   const used: T[] = [];
@@ -274,7 +295,12 @@ export async function filterUsedInSpace<T extends ReactionDecl>(
     if (reactionUsedIn(r, facts)) used.push(r);
     else if (r.workspaceId === null) hiddenPodLevel += 1;
   }
-  return { used, hiddenPodLevel };
+  return {
+    used,
+    hiddenPodLevel: playbooksWithheldFromReader(workspaceId)
+      ? null
+      : hiddenPodLevel,
+  };
 }
 
 /** The trigger a flow keeps on itself (`flowDefinition.triggerConfig`), never its steps. */
@@ -288,7 +314,9 @@ export const flowTriggerConfigOf = (flowDefinition: unknown): unknown =>
  * the space uses, under the reader's floor and its key's grant (the same
  * `scopedDb` predicate as `automations.list`), most recently updated first,
  * paged AFTER the rule, plus the pod-level ones it does not use
- * (`hiddenPodLevel`, a door to the pod view).
+ * (`hiddenPodLevel`, a door to the pod view; `null` = cannot tell, see
+ * `filterUsedInSpace`). It reads at most `SPACE_AUTOMATION_SCAN_CAP` rows:
+ * `truncated` says when more candidates existed than were read.
  */
 export async function listAutomationsUsedInSpace(
   reader: SpaceRelevanceReader,
@@ -300,12 +328,13 @@ export async function listAutomationsUsedInSpace(
   }
 ): Promise<{
   automations: Array<typeof automations.$inferSelect>;
-  hiddenPodLevel: number;
+  hiddenPodLevel: number | null;
+  truncated: boolean;
 }> {
   const visibility = scopedDb(AccessContext.from(reader)).predicate(
     automations
   );
-  const rows = await db
+  const read = await db
     .select()
     .from(automations)
     .where(
@@ -316,7 +345,10 @@ export async function listAutomationsUsedInSpace(
       )
     )
     .orderBy(desc(automations.updatedAt), asc(automations.id))
-    .limit(SPACE_AUTOMATION_SCAN_CAP);
+    // One past the cap: a row beyond it is how a truncation is known.
+    .limit(SPACE_AUTOMATION_SCAN_CAP + 1);
+  const truncated = read.length > SPACE_AUTOMATION_SCAN_CAP;
+  const rows = truncated ? read.slice(0, SPACE_AUTOMATION_SCAN_CAP) : read;
   const { used, hiddenPodLevel } = await filterUsedInSpace(
     reader,
     input.workspaceId,
@@ -336,5 +368,6 @@ export async function listAutomationsUsedInSpace(
       .filter((r) => keep.has(r.id))
       .slice(offset, offset + input.limit),
     hiddenPodLevel,
+    truncated,
   };
 }
