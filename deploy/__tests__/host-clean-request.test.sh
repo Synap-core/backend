@@ -20,8 +20,11 @@
 #      refused, nothing runs, each one answered.
 #   L. the update lock held by a live operation: failed, nothing runs.
 #   E. every answer is a `pod.clean` event; the request is taken (no .path loop).
-#   M. the mounts: the backend writes state/kit, state/clean and state/backup-plan only, never
-#      state/requests/ (update, compose, archive requests) nor the deploy dir.
+#   M. the mounts: the backend writes state/kit, state/clean, state/backup-plan
+#      and state/update-setting only, never state/requests/ (update, compose,
+#      archive requests), state/update-policy.json (the operator's) nor the
+#      deploy dir; backend-worker writes nothing (prune-heal.test.sh: heal
+#      creates state/update-setting).
 # NOT covered: systemd itself (request-units.test.sh emulates the .path unit
 # from the rendered templates, including synap-clean.path); real Docker.
 set -u
@@ -188,8 +191,11 @@ ask "$(req prune-build-cache)"; SYNAP_CLEAN_LOCK_WAIT=1 host; rc=$?
 mounts="$(awk '/^  backend:$/ { b = 1; next } b && /^  [a-z]/ { b = 0 } b && /^      - \./ { print $2 }' "$HERE/deploy/docker-compose.yml")"
 [ -n "$mounts" ] && ok "mounts: read the backend's binds: $(echo $mounts)" || bad "mounts: no backend binds found — the scan is blind"
 rw="$(printf '%s\n' $mounts | grep -v ':ro$' | sort | tr '\n' ' ')"
-[ "$rw" = "./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw ./state/clean:/opt/synap/deploy/state/clean:rw ./state/kit:/opt/synap/deploy/state/kit:rw " ] \
-  && ok "mounts: the backend may write state/kit, state/clean and state/backup-plan (W2a) only" || bad "mounts: the backend's writable binds are: $rw"
+[ "$rw" = "./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw ./state/clean:/opt/synap/deploy/state/clean:rw ./state/kit:/opt/synap/deploy/state/kit:rw ./state/update-setting:/opt/synap/deploy/state/update-setting:rw " ] \
+  && ok "mounts: the backend may write state/kit, state/clean, state/backup-plan (W2a) and state/update-setting (its update setting) only" || bad "mounts: the backend's writable binds are: $rw"
+wmounts="$(awk '/^  backend-worker:$/ { b = 1; next } b && /^  [a-z]/ { b = 0 } b && /^      - \./ { print $2 }' "$HERE/deploy/docker-compose.yml")"
+[ "$(printf '%s\n' $wmounts | tr '\n' ' ')" = ".:/opt/synap/deploy:ro " ] \
+  && ok "mounts: backend-worker mounts the deploy dir read-only and nothing writable (the setting is written on the API side)" || bad "mounts: backend-worker binds: $(echo $wmounts)"
 grep -qE '^PathExists=@DEPLOY_DIR@/state/clean/request\.json$' "$HERE/deploy/systemd/synap-clean.path" \
   && ok "mounts: synap-clean.path watches state/clean/request.json, the file the backend writes" || bad "mounts: synap-clean.path watches $(grep PathExists "$HERE/deploy/systemd/synap-clean.path")"
 

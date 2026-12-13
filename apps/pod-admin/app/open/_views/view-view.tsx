@@ -5,7 +5,7 @@
  * view's own bound cell, else the installed bundle's default for its type,
  * picked by the one resolution in `RenderedObject`), the view itself runs in
  * the full-window reader (`OpenReader`, View template: fill): a slim bar with
- * its title, Copy link and ⋯ (its facts and Advanced), and the
+ * its title, Share and ⋯ (its facts and Advanced), and the
  * module frame filling the rest of the window. Otherwise this
  * page says which view it is, and that it is not drawn here, in ONE card; a
  * pod admin also reads there, in one line, that the renderers are not on
