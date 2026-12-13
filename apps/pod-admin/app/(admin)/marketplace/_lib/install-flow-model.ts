@@ -574,6 +574,12 @@ export function installTruthOf(
     name: string;
     service: string;
     canTry: boolean;
+    /**
+     * The viewer is a pod admin (the console role): a service the pod's
+     * connection service does not offer tells an admin what to add, and a
+     * member who does.
+     */
+    viewerIsPodAdmin?: boolean;
   }
 ): InstallTruth {
   const { name, service, canTry } = input;
@@ -614,6 +620,17 @@ export function installTruthOf(
     tone: "down",
     headline: t("truth.unavailable", { service }),
     why: null,
+    primary: "open",
+  });
+  // The pod has a connection service, which does not list this provider:
+  // who does what, never a vague "this pod".
+  const notOffered = (): InstallTruth => ({
+    status: "unavailable",
+    tone: "down",
+    headline: t("truth.notOffered", { service }),
+    why: input.viewerIsPodAdmin
+      ? t("truth.notOfferedAdmin", { service })
+      : t("truth.notOfferedMember"),
     primary: "open",
   });
 
@@ -657,8 +674,9 @@ export function installTruthOf(
     case "failed":
       return unchecked();
     case "no_broker":
-    case "not_offered":
       return unavailable();
+    case "not_offered":
+      return notOffered();
   }
   switch (connection.state) {
     case "connected":

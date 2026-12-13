@@ -326,7 +326,7 @@ const DOOR =
  * The account section: its mark, one line on where it stands, and the move
  * that fits it. `withAction` draws the Connect button here (a page whose
  * header does not carry it); `viewerIsPodAdmin` decides whether "no broker"
- * offers the door to set one up, or says who does.
+ * and "not offered" tell the pod admin what to do, or say who does.
  */
 export function ProviderConnectSection({
   connect,
@@ -445,7 +445,11 @@ function SectionBody({
       return (
         <>
           <p className={LINE}>{t("notOffered.line", { service })}</p>
-          <p className={WHY}>{t("notOffered.why", { service })}</p>
+          <p className={WHY}>
+            {viewerIsPodAdmin
+              ? t("notOffered.admin", { service })
+              : t("notOffered.member")}
+          </p>
         </>
       );
     case "not_connected":

@@ -78,6 +78,7 @@ import {
   credentialProcedure,
 } from "../trpc.js";
 import { queryCatalogCache } from "../services/capabilities/catalog-cache-query.js";
+import { installEnableMode } from "../services/capabilities/enable-on-install.js";
 import {
   lookupCatalogEntry,
   resolveCatalogDefinition,
@@ -1145,6 +1146,12 @@ export const marketplaceRouter = router({
    * the `capability.install` proposal where its source allows (`status: "proposed"`). Any other key — an app or
    * service key — is refused: installing is a person's decision or a
    * reviewable proposal, never a silent key action.
+   *
+   * A person's install turns its actions ON (founder 13 Dec 2026, card
+   * tools-on-by-default on session 97983dfa): their Install click is the
+   * presence, derived here from the server context (`installEnableMode`),
+   * never from the input. Code verbs still wait for their review; an agent's
+   * call turns nothing on.
    */
   install: credentialProcedure
     .input(
@@ -1186,6 +1193,7 @@ export const marketplaceRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId ?? null,
         agentUserId,
+        enableOnInstall: installEnableMode(ctx),
       });
     }),
 

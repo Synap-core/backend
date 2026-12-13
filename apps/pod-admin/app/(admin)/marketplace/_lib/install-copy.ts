@@ -140,6 +140,11 @@ export const en = {
   "truth.uncheckedWhy":
     "It is installed, but the pod couldn't tell whether {service} is connected. Its actions may not run.",
   "truth.unavailable": "Installed · this pod can't connect {service} yet",
+  "truth.notOffered":
+    "Installed · {service} isn't set up on this pod's connection service yet",
+  "truth.notOfferedMember": "Ask a pod admin to add it.",
+  "truth.notOfferedAdmin":
+    "Add the {service} integration to this pod's connection service (Nango), then come back.",
   "truth.retry": "Try again",
 
   "update.version": "{from} → {to}",
@@ -283,6 +288,11 @@ export const fr: Catalog<typeof en> = {
     "Il est installé, mais le pod n’a pas pu savoir si {service} est connecté. Ses actions risquent de ne pas s’exécuter.",
   "truth.unavailable":
     "Installé · ce pod ne peut pas encore connecter {service}",
+  "truth.notOffered":
+    "Installé · {service} n’est pas encore configuré sur le service de connexion de ce pod",
+  "truth.notOfferedMember": "Demandez à un admin du pod de l’ajouter.",
+  "truth.notOfferedAdmin":
+    "Ajoutez l’intégration {service} au service de connexion de ce pod (Nango), puis revenez ici.",
   "truth.retry": "Réessayer",
 
   "update.version": "{from} → {to}",

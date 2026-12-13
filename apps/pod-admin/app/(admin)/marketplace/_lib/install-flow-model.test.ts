@@ -377,7 +377,11 @@ describe("installTruthOf — Ready never says it works unless it can", () => {
   const truth = (
     connection: Parameters<typeof installTruthOf>[1]["connection"],
     client: string | null,
-    over: { startFailed?: boolean; canTry?: boolean } = {}
+    over: {
+      startFailed?: boolean;
+      canTry?: boolean;
+      viewerIsPodAdmin?: boolean;
+    } = {}
   ) =>
     installTruthOf(t, {
       connection,
@@ -480,6 +484,22 @@ describe("installTruthOf — Ready never says it works unless it can", () => {
       primary: "open",
     });
     expect(truth(MISSING, "no_broker").status).toBe("unavailable");
+  });
+
+  it("the connection service does not offer it: says who does what", () => {
+    expect(truth(MISSING, "not_offered")).toEqual({
+      status: "unavailable",
+      tone: "down",
+      headline:
+        "Installed · GitHub isn't set up on this pod's connection service yet",
+      why: "Ask a pod admin to add it.",
+      primary: "open",
+    });
+    expect(truth(MISSING, "not_offered", { viewerIsPodAdmin: true }).why).toBe(
+      "Add the GitHub integration to this pod's connection service (Nango), then come back."
+    );
+    // No connection service at all is another fact, said its own way.
+    expect(truth(MISSING, "no_broker").why).toBeNull();
   });
 
   it("no connection needed: ready", () => {

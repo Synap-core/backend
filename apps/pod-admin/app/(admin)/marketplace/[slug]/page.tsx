@@ -58,6 +58,7 @@ import {
   type PackageDefinition,
 } from "../../../../lib/marketplace";
 import { SectionCard } from "../../components/section-card";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { ErrorNote, errorDetail } from "../../../_lib/copy-button";
@@ -878,6 +879,7 @@ function ConnectBlock({
   connect: ProviderConnect;
 }) {
   const service = resolveServiceName(plan.way.provider);
+  const viewerIsPodAdmin = useConsoleRole() === "admin";
   return (
     <div className="flex flex-col gap-3" data-connect-block>
       <div className="flex flex-col gap-1 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
@@ -893,7 +895,11 @@ function ConnectBlock({
           </p>
         ))}
       </div>
-      <ProviderConnectSection connect={connect} withAction />
+      <ProviderConnectSection
+        connect={connect}
+        withAction
+        viewerIsPodAdmin={viewerIsPodAdmin}
+      />
       {plan.others.length > 0 && (
         <details className="flex flex-col gap-1">
           <summary
@@ -1102,6 +1108,7 @@ function SetupStep({
 }) {
   const provider = need.kind === "connection" ? need.provider : null;
   const connect = useProviderConnect(provider, { cardState });
+  const viewerIsPodAdmin = useConsoleRole() === "admin";
   return (
     <div className="flex flex-col gap-3 rounded-lg bg-status-stale/10 p-4">
       {need.kind === "fields" ? (
@@ -1128,7 +1135,13 @@ function SetupStep({
                 : t("setup.connectAny")}
             </p>
           )}
-          {connect && <ProviderConnectSection connect={connect} withAction />}
+          {connect && (
+            <ProviderConnectSection
+              connect={connect}
+              withAction
+              viewerIsPodAdmin={viewerIsPodAdmin}
+            />
+          )}
           <Button
             size="sm"
             radius="md"
@@ -1313,6 +1326,7 @@ function ReadyTool({
   const card = installedCardOf(cards ?? [], toolKey);
   const name = card?.name ?? pkg.name;
   const service = plan ? resolveServiceName(plan.way.provider) : name;
+  const viewerIsPodAdmin = useConsoleRole() === "admin";
   const truth = installTruthOf(t, {
     connection,
     client: plan && connect ? connect.view.kind : null,
@@ -1320,6 +1334,7 @@ function ReadyTool({
     name,
     service,
     canTry: firstRun !== null,
+    viewerIsPodAdmin,
   });
   // The connect section carries the move while there is one to make there.
   const inSection =
@@ -1355,7 +1370,11 @@ function ReadyTool({
         <TryIt t={t} firstRun={firstRun} spaceId={spaceId} />
       )}
       {inSection && connect && (
-        <ProviderConnectSection connect={connect} withAction />
+        <ProviderConnectSection
+          connect={connect}
+          withAction
+          viewerIsPodAdmin={viewerIsPodAdmin}
+        />
       )}
       {truth.primary === "retry" && (
         <Button

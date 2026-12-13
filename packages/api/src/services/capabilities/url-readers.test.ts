@@ -311,7 +311,11 @@ describe("foldUrlReaders — who can read this link", () => {
       )!;
     const gone = offerWith(new Set(["google-mail"]));
     expect(gone.state).toBe("unavailable");
-    expect(gone.hint).toMatch(/doesn't offer/);
+    // Says who does what: the connection service lacks it, a pod admin adds it.
+    expect(gone.hint).toMatch(
+      /this pod's connection service does not offer it yet: a pod admin adds the acme integration to it \(Nango\)\.$/
+    );
+    expect(gone.hint).not.toMatch(/doesn't offer/);
     // Offered by the broker (any case), or availability UNKNOWN → connectable.
     expect(offerWith(new Set(["ACME".toLowerCase()])).state).toBe("connect");
     expect(offerWith(null).state).toBe("connect");

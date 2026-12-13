@@ -130,6 +130,10 @@ import {
   type CreateCapabilityResult,
 } from "./create-from-definition.js";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+// Type-only: the enabler is imported at its call site, only when an install
+// turns something on (it pulls the enable doors' graph).
+import type { EnableOnInstall } from "./enable-on-install.js";
+import type { EnableManyItemResult } from "./enable-many.js";
 // Type-only: the resolver is imported dynamically at its call site (it imports
 // this module for its cell and skill dependencies).
 import type { ResolvedPackageDependency } from "../package-dependency-resolver.js";
@@ -743,6 +747,15 @@ export interface ApplyMarketInstallInput {
    * later.
    */
   proposedListingSha256?: string | null;
+  /**
+   * What a capability install turns ON once applied (`enable-on-install.ts`,
+   * founder 13 Dec 2026, card tools-on-by-default on session 97983dfa): `all`
+   * when a person installs from pod admin (derived from the server context,
+   * `installEnableMode`), `reads` when a person approves an agent's install,
+   * `none` (the default) for every other caller. An agent caller is always
+   * `none`.
+   */
+  enableOnInstall?: EnableOnInstall;
   /** Stamp uses / seed filing onto this project. */
   projectId?: string;
   /** Human-typed engagement name — mint/reuse Project (agents must use projectId). */
@@ -1494,6 +1507,23 @@ export async function applyMarketInstall(
       // Only Synap's own catalog may ship a reader for more than one domain.
       { officialSource: source.official }
     );
+    // What the install turns on: everything for a person's own install, the
+    // reads for an approved agent's install, nothing for any other caller
+    // (founder 13 Dec 2026, card tools-on-by-default on session 97983dfa).
+    // The applier above still lands every row off for every door.
+    const enableMode: EnableOnInstall = input.agentUserId
+      ? "none"
+      : (input.enableOnInstall ?? "none");
+    let enabled: EnableManyItemResult[] = [];
+    if (enableMode !== "none") {
+      const { enableInstalledActions } = await import("./enable-on-install.js");
+      enabled = await enableInstalledActions({
+        userId: input.userId,
+        mode: enableMode,
+        created: result.created,
+        door: "market.install",
+      });
+    }
     // Whether it can reach its service, said by the card the Tools page
     // draws: an install never reads "works" for a tool still unconnected.
     const connection = await installedConnectionOf({
@@ -1508,6 +1538,7 @@ export async function applyMarketInstall(
       webhooks: result.webhooks,
       connection,
       ...(result.dependencies ? { dependencies: result.dependencies } : {}),
+      ...(enabled.length > 0 ? { enabled } : {}),
     };
   }
 
@@ -2315,6 +2346,12 @@ export interface RunMarketInstallInput {
    * `capability.install` (or is refused), and never installs here.
    */
   mustPropose?: boolean;
+  /**
+   * What an install that applies here turns on (`ApplyMarketInstallInput`):
+   * `marketplace.install` passes what `installEnableMode` derived from its
+   * server context. Ignored for an agent's call (always `none`).
+   */
+  enableOnInstall?: EnableOnInstall;
   projectId?: string;
   projectName?: string;
 }
@@ -2582,6 +2619,7 @@ export async function runMarketInstall(
     userId: input.userId,
     workspaceId: input.workspaceId,
     agentUserId: input.agentUserId,
+    enableOnInstall: actor === "person" ? input.enableOnInstall : "none",
     projectId: input.projectId,
     projectName: input.projectName,
   });

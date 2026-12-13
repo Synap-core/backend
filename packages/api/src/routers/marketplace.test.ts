@@ -13,6 +13,8 @@
  *     sources that let agents propose, and never the list of sources;
  *   • install: a person installs, an agent files the proposal path, any other
  *     key is refused; a person's confirms reach the core, an agent's never do;
+ *     a person's install turns its actions on (`enableOnInstall: "all"`, from
+ *     the server context), an agent's never does;
  *   • sources.*: reading is pod-admin; every CHANGE is a signed-in person's —
  *     an agent or any key is refused before anything is read or written; a
  *     key swapped between check and confirm is never pinned; a removed id
@@ -775,6 +777,9 @@ describe("marketplace.install", () => {
         workspaceId: WS,
         agentUserId: null,
         acknowledge: { code: true },
+        // Their Install click is the presence: it turns the actions on
+        // (founder 13 Dec 2026, card tools-on-by-default on session 97983dfa).
+        enableOnInstall: "all",
       })
     );
   });
@@ -798,6 +803,8 @@ describe("marketplace.install", () => {
       expect.objectContaining({
         agentUserId: "agent-1",
         acknowledge: undefined,
+        // An agent's call turns nothing on, whatever it asks.
+        enableOnInstall: "none",
       })
     );
   });
