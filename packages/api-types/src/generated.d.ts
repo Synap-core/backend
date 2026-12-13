@@ -33783,11 +33783,17 @@ export interface AgentPersonalitiesView {
 export type AgentPersonalityChange = "added" | "removed" | "unchanged";
 export interface PersonalityUsage {
 	slug: string;
-	/** The agents that hold it: as their default, or as one they can also be. */
+	/**
+	 * The agents that hold it: as their default, or as one they can also be.
+	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
+	 * tile the way the Agents list draws it (one object, one look); absent for
+	 * any other agent.
+	 */
 	agents: {
 		agentUserId: string;
 		isDefault: boolean;
 		name: string | null;
+		synapAi?: true;
 	}[];
 	/**
 	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
@@ -33931,6 +33937,12 @@ export interface ReachesNow {
 		name: string | null;
 		reaches: "always" | "when-it-fits";
 		skipped?: "no-room" | "too-long";
+		/**
+		 * A person's own Synap AI (`isPersonalAgent`), drawn as the AI tile,
+		 * the way the Agents list draws it (one object, one look). Absent: any
+		 * other agent.
+		 */
+		synapAi?: true;
 	}>;
 	/** True when the roster was longer than {@link REACHES_NOW_AGENT_CAP}. */
 	capped: boolean;
