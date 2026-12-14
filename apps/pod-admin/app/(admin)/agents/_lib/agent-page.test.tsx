@@ -64,6 +64,7 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
 import AgentPage from "../[id]/page";
 import { AgentMoveTaken } from "../../../_lib/object/views/agent-move";
 import { OFFICIAL_AGENT_DUTIES } from "@synap-core/types/agents";
+import { ACCESS_AREAS } from "@synap-core/types/grants";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
 const COMPUTER = "33333333-3333-4333-8333-333333333333";
@@ -519,13 +520,14 @@ describe("/agents/[id] — May do: the role said once", () => {
       holder: { kind: "agent", id: h.id, name: "Build worker" },
       state: "full",
       sentence: "Everything.",
+      // Arrives out of order: the rows still follow ACCESS_AREAS.
       areas: [
         "records",
         "content",
-        "work",
         "activity",
-        "schema",
+        "work",
         "agents",
+        "schema",
         "secrets",
       ].map(full),
       where: { anywhere: true, spaces: [], projectIds: [] },
@@ -547,6 +549,9 @@ describe("/agents/[id] — May do: the role said once", () => {
       expect(html).toContain('href="/permissions/roles/full-access"');
       // Full everywhere: nothing it may never do.
       expect(html).not.toContain("data-never");
+      // The ONE area order, the one Permissions draws (review r3, 14 Dec).
+      const rows = [...html.matchAll(/data-area="(\w+)"/g)];
+      expect(rows.map((m) => m[1])).toEqual(ACCESS_AREAS.map((a) => a.id));
     } finally {
       h.answers.delete("access.forHolder");
       h.answers.delete("grantRoles.list");
