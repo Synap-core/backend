@@ -27,6 +27,9 @@ import {
   changeLifecycleOptions,
   setLifecycleInitialStatus,
   LifecycleDefChangeError,
+  TEMPORAL_ROLES,
+  declareTemporalRole,
+  type DeclareTemporalRoleResult,
 } from "@synap/database";
 import { entityPropertyIndex } from "@synap/database/schema";
 // PropertySlugConflictError not used, removed
@@ -328,6 +331,20 @@ export const propertyDefsRouter = router({
          * (`setLifecycleInitialStatus`); refused on a plain property.
          */
         initialStatus: z.string().min(1).nullable().optional(),
+        /**
+         * Say this DATE field is when `profileId`'s records happen (decision
+         * 34706bfd): `at`, `start`, `end` or `due`; `null` clears it. Stored
+         * on the kind's link to the field, never on the def, so it is decided
+         * by the KIND's schema owner. Every record of the kind (and its
+         * descendants) is re-indexed in the same transaction
+         * (`declareTemporalRole`), so the time window finds them at once.
+         */
+        temporalRole: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(TEMPORAL_ROLES).nullable(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -343,6 +360,31 @@ export const propertyDefsRouter = router({
         });
       }
 
+      // A temporal role lives on ONE kind's link to the field: that kind's
+      // schema owner decides it (a role on `signal_item.publishedAt` must not
+      // need the pod admin because `publishedAt` is a global def).
+      const changesDef =
+        input.slug !== undefined ||
+        input.valueType !== undefined ||
+        input.constraints !== undefined ||
+        input.uiHints !== undefined ||
+        input.initialStatus !== undefined;
+      if (input.temporalRole) {
+        const roleProfile = await new ProfileRepository(db).getById(
+          input.temporalRole.profileId
+        );
+        if (!roleProfile) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: `Profile not found: ${input.temporalRole.profileId}`,
+          });
+        }
+        await assertProfileSchemaWrite(db, ctx.userId, roleProfile, {
+          level: "editor",
+          actingWorkspaceId: null,
+        });
+      }
+
       // Gate on the DEF's owner, read from the loaded row — never a request
       // value. A def's constraints / enum / valueType apply to every entity of
       // every profile that links it, so this is never additive:
@@ -351,12 +393,14 @@ export const propertyDefsRouter = router({
       //                                    kind's base def ⇒ pod admin);
       //   • global def (no profile)      → pod admin.
       // The owner derivation is shared with the governed retirement below.
-      await assertProfileSchemaWrite(
-        db,
-        ctx.userId,
-        await resolvePropertyDefSchemaOwner(db, existing),
-        { level: "editor", actingWorkspaceId: null }
-      );
+      if (changesDef || !input.temporalRole) {
+        await assertProfileSchemaWrite(
+          db,
+          ctx.userId,
+          await resolvePropertyDefSchemaOwner(db, existing),
+          { level: "editor", actingWorkspaceId: null }
+        );
+      }
 
       // Check for slug conflict if slug is being changed.
       // Look up an exact replacement — same profile_id + same workspace_id
@@ -399,12 +443,14 @@ export const propertyDefsRouter = router({
         }
       }
 
-      const updated = await propertyDefRepo.update(input.id, {
-        slug: input.slug,
-        valueType: input.valueType as PropertyValueType | undefined,
-        constraints,
-        uiHints: input.uiHints,
-      });
+      const updated = changesDef
+        ? await propertyDefRepo.update(input.id, {
+            slug: input.slug,
+            valueType: input.valueType as PropertyValueType | undefined,
+            constraints,
+            uiHints: input.uiHints,
+          })
+        : existing;
       // An appended option can already be held by rows (unclassified until
       // now): the columns re-derive from the projection.
       if (optionsChanged) {
@@ -423,12 +469,33 @@ export const propertyDefsRouter = router({
         }
       }
 
+      // After the def write, so a field renamed in this same call is found by
+      // its new slug. The door refuses a field the kind does not link, a
+      // non-date field, or a role an ancestor gives another field.
+      let temporalRole: DeclareTemporalRoleResult | undefined;
+      if (input.temporalRole) {
+        temporalRole = await declareTemporalRole(db, {
+          profileId: input.temporalRole.profileId,
+          propertySlug: updated.slug,
+          role: input.temporalRole.role,
+        });
+        if (temporalRole.status === "refused") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Temporal role refused: ${temporalRole.reason}`,
+          });
+        }
+      }
+
       logger.info(
-        { propertyDefId: updated.id, userId: ctx.userId },
+        { propertyDefId: updated.id, userId: ctx.userId, temporalRole },
         "Property definition updated"
       );
 
-      return { propertyDef: updated };
+      return {
+        propertyDef: updated,
+        ...(temporalRole ? { temporalRole } : {}),
+      };
     }),
 
   /**

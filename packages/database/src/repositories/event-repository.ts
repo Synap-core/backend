@@ -1422,9 +1422,9 @@ export class EventRepository {
    *  - `needsLook`  ← `isFailedEvent`: type ending in ".failed".
    *
    * Timezone: `todaySince` is the caller's start-of-day boundary (the router
-   * passes `startOfUtcDay()` — UTC, consistent with the rest of the pod's
-   * "today" reads). The exact instants are returned to the caller as `sinceIso`
-   * so the band can scope-label each number honestly.
+   * passes midnight in the person's own zone, `startOfTodayIn`). The exact
+   * instants are returned to the caller as `sinceIso` so the band can
+   * scope-label each number honestly.
    */
   async activityStats(params: {
     userId: string;

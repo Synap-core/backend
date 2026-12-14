@@ -2476,7 +2476,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
+        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
       input: z.object({
         slug: z
           .string()
@@ -2555,6 +2555,13 @@ export function toolDefinitions() {
                 .optional()
                 .describe(
                   "Create the field as a workspace-scoped overlay (invisible to other workspaces) instead of a base field on the kind."
+                ),
+              temporalRole: z
+                .enum(["at", "start", "end", "due"])
+                .nullable()
+                .optional()
+                .describe(
+                  "Existing date field: when records happen; null clears."
                 ),
             })
           )
@@ -6399,19 +6406,34 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set space start page",
+        title: "Set a space or project Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z.string().describe("Workspace UUID"),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("The space (workspace UUID). Not with projectId."),
+        projectId: z
+          .string()
+          .optional()
+          .describe(
+            "The project (UUID) instead of a space: its Home is a view, a document or none."
+          ),
         viewId: z
           .string()
           .optional()
           .describe("The view to open on: a bento, board or whiteboard."),
+        documentId: z
+          .string()
+          .optional()
+          .describe(
+            "The document to open on, full page: a markdown or HTML document you can read."
+          ),
         cellKey: z
           .string()
           .optional()

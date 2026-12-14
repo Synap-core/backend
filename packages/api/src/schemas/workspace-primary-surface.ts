@@ -4,6 +4,7 @@ import type {
   WorkspacePrimarySurface,
   WorkspacePrimarySurfaceDefinition,
 } from "@synap/database";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 import { assertClientMetadataUrl } from "../routers/oauth/client-id-url.js";
 import { resolveIssuer } from "../routers/oauth/config.js";
 
@@ -126,11 +127,26 @@ function isRuntimePrimarySurface(
   return surface.kind !== "view" || "viewId" in surface;
 }
 
+/**
+ * A document Home: runtime only. A document id means nothing on another pod,
+ * so a template (the definition schema above) cannot declare one.
+ */
+const documentPrimarySurfaceSchema = z
+  .object({
+    kind: z.literal("document"),
+    documentId: z.string().min(1),
+    title: z.string().optional(),
+  })
+  .strict();
+
 /** Persisted/runtime surfaces cannot contain unresolved template view names. */
-export const workspaceRuntimePrimarySurfaceSchema: z.ZodType<WorkspacePrimarySurface> =
-  workspacePrimarySurfaceSchema
-    .refine(
-      isRuntimePrimarySurface,
-      "A persisted view surface requires a viewId"
-    )
-    .transform((surface) => surface as WorkspacePrimarySurface);
+export const workspaceRuntimePrimarySurfaceSchema: z.ZodType<WorkspaceStartPage> =
+  z.union([
+    workspacePrimarySurfaceSchema
+      .refine(
+        isRuntimePrimarySurface,
+        "A persisted view surface requires a viewId"
+      )
+      .transform((surface) => surface as WorkspacePrimarySurface),
+    documentPrimarySurfaceSchema,
+  ]);

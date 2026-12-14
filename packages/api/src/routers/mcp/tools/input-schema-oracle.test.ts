@@ -37,6 +37,9 @@ const NULLABLE =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const HOME_ANY_SURFACE =
+  "a Home is any surface: synap_set_start_page takes a document (`documentId`) and names a space OR a project (`projectId`), so `workspaceId` is optional, after the manifest was frozen";
+
 const TIME_WINDOW =
   "window added to synap_get_entities for the cross-kind time window (decision 34706bfd, backend#1577), after the manifest was frozen";
 
@@ -106,6 +109,10 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
+  "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
+  "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
+  "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,
+  "synap_set_start_page.required": HOME_ANY_SURFACE,
   "synap_create_playbook.properties.work": DECLARED_WORK,
   "synap_update_playbook.properties.work": DECLARED_WORK,
   // backend#1484 (main, after this fixture was frozen): update's criteria
@@ -141,6 +148,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_revise_proposal.properties.patch.properties.textEdits": TEXT_EDITS,
   "synap_revise_proposal.properties.patch.required": TEXT_EDITS,
   "synap_get_entities.properties.window": TIME_WINDOW,
+  "synap_define_kind.properties.properties.items.properties.temporalRole":
+    "a date field's temporal role is declared through the kind door (backend#1900, time dimension plan 298c8e20), after the manifest was frozen",
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
   "synap_create_rule.properties.strength":

@@ -4591,6 +4591,18 @@
             "type": ["string", "null"],
             "description": "A declared lifecycle's initial status: the option key a new thing or role starts in when its creator names none; null clears it. Refused on a property that is not a lifecycle, or a key that is not one of its options."
           },
+          "temporalRole": {
+            "type": "object",
+            "properties": {
+              "profileId": { "type": "string", "format": "uuid" },
+              "role": {
+                "type": ["string", "null"],
+                "enum": ["at", "start", "end", "due", null]
+              }
+            },
+            "required": ["profileId", "role"],
+            "description": "Say this DATE field is when one kind's records happen, so the time window counts it: `at` (one moment), `start`, `end`, or `due`; null clears it. Stored on that kind's link to the field; every record of the kind is re-indexed. Refused for a field the kind does not link, a field that is not a date, or a role an ancestor kind gives another field."
+          },
           "agentUserId": { "type": "string" },
           "sourceMessageId": { "type": "string" },
           "reasoning": { "type": "string" }

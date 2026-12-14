@@ -319,7 +319,17 @@ async function dispatchOne(id: string): Promise<DispatchOutcome> {
     const row = await claimOwedEvent(db, id);
     if (!row) return { complete: false, parkedType: null };
     const result = await emitOwedEvent(row);
-    const { parked } = await settleOwedEvent(db, id, result);
+    const { parked, settled } = await settleOwedEvent(db, id, result, row);
+    if (!settled) {
+      // Our lease lapsed and a later claim holds the row: its settle is the
+      // one that counts. What this attempt fanned out may reach a reactor
+      // twice (each reactor is safe on a redelivery: E-pre audit).
+      logger.warn(
+        { eventOutboxId: id, type: row.type, attempts: row.attempts },
+        "owed event settle dropped — a later dispatcher holds the row"
+      );
+      return { complete: false, parkedType: null };
+    }
     if (parked) {
       logger.error(
         {

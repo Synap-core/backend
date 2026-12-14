@@ -586,6 +586,7 @@ export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
+export { registerRepeatNextReactor } from "./services/repeat/repeat-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
 export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
 export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
