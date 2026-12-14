@@ -2850,7 +2850,15 @@ function buildConfigReviewItems(
         fields: Object.entries((op.patch ?? {}) as Record<string, unknown>)
           .filter(([, value]) => value !== undefined)
           .map(([key, value]) => {
-            const after = excerptOf(value);
+            // A body rewrite shows its new text, not its write envelope.
+            const after = excerptOf(
+              key === "body" &&
+                value &&
+                typeof value === "object" &&
+                "content" in value
+                ? (value as { content: unknown }).content
+                : value
+            );
             const now = target?.values?.[key];
             const before =
               now === undefined || now === null || now === ""

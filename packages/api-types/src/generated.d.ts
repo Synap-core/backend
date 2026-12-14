@@ -14232,6 +14232,19 @@ export interface CompositeUpdateEntityOp {
 	entityId: string;
 	/** `properties` keys are merged by the entity door (absent keys untouched). */
 	patch: {
+		/**
+		 * A new text for the entity's BODY document, written as a new version of
+		 * that same document through the document door (one `replace_all`),
+		 * compare-and-set on `baseRevision` (the revision read when the change
+		 * was planned): a body edited since is refused, never overwritten. The
+		 * write is recorded so the proposal's undo puts the previous text back
+		 * while the body still holds this one. A re-import of a changed file
+		 * uses it (`import-stable-identity`).
+		 */
+		body?: {
+			baseRevision: number;
+			content: string;
+		};
 		description?: string;
 		properties?: Record<string, unknown>;
 		title?: string;
@@ -18870,6 +18883,52 @@ export interface IdentityReceipt {
 	filled?: string[];
 	conflicts?: IdentityConflict[];
 }
+/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
+export type SectionOwner = "ai" | "human";
+/** One affected region, before and after — what the reviewer is shown. */
+export interface SectionPreview {
+	/** The section's id, or null for text outside any section. */
+	sectionId: string | null;
+	/** The section's heading (after the patch, else before), or null. */
+	title: string | null;
+	before: string;
+	after: string;
+}
+/** A rename a patch carries: the document's name before and after. */
+export interface PatchRename {
+	before: string;
+	after: string;
+}
+/** What one applied document patch changed — `data.materialized.documentEdit`. */
+export interface DocumentEditRecord {
+	documentId: string;
+	granularity: "body" | "sections";
+	/**
+	 * `sections`: one entry per changed section block (`before` "" = added).
+	 * `body`: one entry, `sectionId` null, the whole content before and after.
+	 * Empty when the patch changed no content (a rename only).
+	 */
+	changes: SectionPreview[];
+	/** The rename the patch made, when it made one. */
+	rename?: PatchRename;
+}
+/** What an undo names when it leaves a part of the document alone. */
+export type DocumentEditTarget = {
+	documentId: string;
+	kind: "document_section";
+	/** null = the whole body (`granularity: "body"`). */
+	sectionId: string | null;
+	title: string | null;
+} | {
+	documentId: string;
+	kind: "document_title";
+};
+/** The same shape as the undo engine's `RevertSkip`, for a document part. */
+export interface DocumentEditSkip {
+	target: DocumentEditTarget;
+	reason: RevertSkipReason;
+	detail: string;
+}
 /**
  * A record an approval left out on purpose: the reviewer chose "use existing
  * records" for every twin, and the same-name gate found SEVERAL existing
@@ -19093,6 +19152,8 @@ export interface MaterializeUpdateResult {
 	targetId: string;
 	before: Record<string, unknown>;
 	after: Record<string, unknown>;
+	/** An `update_entity` that rewrote the body (`patch.body`): its undo record. */
+	documentEdit?: DocumentEditRecord;
 }
 /** Per-op result for a `create_project` op (connected plan). */
 export interface MaterializeProjectResult {
@@ -19568,52 +19629,6 @@ declare const FAILURE_ERROR_CLASSES: readonly [
 	"unknown"
 ];
 export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
-/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
-export type SectionOwner = "ai" | "human";
-/** One affected region, before and after — what the reviewer is shown. */
-export interface SectionPreview {
-	/** The section's id, or null for text outside any section. */
-	sectionId: string | null;
-	/** The section's heading (after the patch, else before), or null. */
-	title: string | null;
-	before: string;
-	after: string;
-}
-/** A rename a patch carries: the document's name before and after. */
-export interface PatchRename {
-	before: string;
-	after: string;
-}
-/** What one applied document patch changed — `data.materialized.documentEdit`. */
-export interface DocumentEditRecord {
-	documentId: string;
-	granularity: "body" | "sections";
-	/**
-	 * `sections`: one entry per changed section block (`before` "" = added).
-	 * `body`: one entry, `sectionId` null, the whole content before and after.
-	 * Empty when the patch changed no content (a rename only).
-	 */
-	changes: SectionPreview[];
-	/** The rename the patch made, when it made one. */
-	rename?: PatchRename;
-}
-/** What an undo names when it leaves a part of the document alone. */
-export type DocumentEditTarget = {
-	documentId: string;
-	kind: "document_section";
-	/** null = the whole body (`granularity: "body"`). */
-	sectionId: string | null;
-	title: string | null;
-} | {
-	documentId: string;
-	kind: "document_title";
-};
-/** The same shape as the undo engine's `RevertSkip`, for a document part. */
-export interface DocumentEditSkip {
-	target: DocumentEditTarget;
-	reason: RevertSkipReason;
-	detail: string;
-}
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -19653,6 +19668,12 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	 * Undo puts each `before` back only while the document still holds `after`.
 	 */
 	documentEdit?: DocumentEditRecord;
+	/**
+	 * Entity BODIES a composite's `update_entity` rewrote (`patch.body`, a
+	 * re-import of a changed file): each body's text before and after, put
+	 * back the same way (`undoDocumentEdit`). Present only when some.
+	 */
+	documentEdits?: DocumentEditRecord[];
 	/** ISO time the record was last stamped. */
 	stampedAt?: string;
 	/**
@@ -19774,6 +19795,8 @@ export interface MaterializedOpRecord {
 	 * record's `propertyDiffs`; a config update carries it here.
 	 */
 	update?: RowPatchRecord;
+	/** `update_entity` with a body rewrite: what it changed in the body. */
+	documentEdit?: DocumentEditRecord;
 	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
 	revertedAt?: string;
 	revertedBy?: string;
@@ -34316,6 +34339,20 @@ export type ImportHomesSummary = {
 	/** create_entity ops with no targetWorkspaceId (pod-wide) */
 	podWide: number;
 };
+export interface RecordImportIntakeResult {
+	sourceDocumentIds: string[];
+	/**
+	 * Item path → the source document staged for it, so each entity can name the
+	 * document it was read from (`stampImportSourceDocuments`). Items that were
+	 * empty or failed to stage are absent.
+	 */
+	sourceDocumentIdByPath: Record<string, string>;
+	sourcesFailed: number;
+	/** Items with no content to store (nothing to fail, nothing stored). */
+	sourcesEmpty: number;
+	manifest: "failed" | "no_session" | "not_found" | "recorded";
+	errors?: string[];
+}
 export type QualitySeverity = "blocker" | "info" | "warn";
 export type QualityFinding = {
 	id: string;
@@ -34365,13 +34402,51 @@ export type ImportQualityReport = {
 	score: number;
 	summary: string;
 };
-export interface RecordImportIntakeResult {
-	sourceDocumentIds: string[];
-	sourcesFailed: number;
-	/** Items with no content to store (nothing to fail, nothing stored). */
-	sourcesEmpty: number;
-	manifest: "failed" | "no_session" | "not_found" | "recorded";
-	errors?: string[];
+export interface ReimportRow {
+	path: string;
+	entityId: string;
+	title: string | null;
+}
+export interface ReimportFieldChange {
+	field: string;
+	/** The pod's value now (excerpt). */
+	before: string | null;
+	/** The file's value now (excerpt). */
+	after: string | null;
+	status: "body_pending" | "conflict" | "update";
+}
+export interface ReimportChangedRow extends ReimportRow {
+	/** True when this proposal carries an update of this entity. */
+	applied: boolean;
+	fields: ReimportFieldChange[];
+	/** Why some or all of it is not written. */
+	reason?: string;
+}
+/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
+export interface ReimportSummary {
+	provider: string;
+	/** Keyed files in this run. */
+	files: number;
+	new: number;
+	unchanged: number;
+	/** Changed files, applied or not. */
+	changed: number;
+	/** Changed files this proposal updates. */
+	updated: number;
+	/** Fields left alone because the person changed them too. */
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	/** Imported before under this root, absent from this run: never deleted. */
+	missing: number;
+	rows: {
+		changed: ReimportChangedRow[];
+		deletedInPod: ReimportRow[];
+		missing: ReimportRow[];
+		moved: Array<ReimportRow & {
+			from: string;
+		}>;
+	};
 }
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
 /** Entities per profile slug — what a run FOUND, not what it read. */
@@ -56378,6 +56453,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				relationType?: string | undefined;
 				sessionId?: string | undefined;
 				source: "bookmark" | "csv" | "markdown" | "obsidian";
+				sourceRootId?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -56393,11 +56469,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				droppedReferences: number;
 				homes: ImportHomesSummary;
 				identities?: ImportIdentitiesSummary | undefined;
-				intake?: RecordImportIntakeResult | undefined;
+				intake?: Omit<RecordImportIntakeResult, "sourceDocumentIdByPath"> | undefined;
 				mode: "deep" | "shallow";
 				operations: CompositeProposalOperation[];
 				proposalId: string | null;
 				quality: ImportQualityReport;
+				reimport?: ReimportSummary | undefined;
 				requestedSessionIgnored?: boolean | undefined;
 				sessionError?: string | undefined;
 				sessionId: string | null;
@@ -67713,6 +67790,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					byOp?: Record<string, MaterializedOpRecord>;
 					cellIds?: string[];
 					documentEdit?: DocumentEditRecord;
+					documentEdits?: DocumentEditRecord[];
 					documentIds: never[];
 					entityDocumentIds?: string[];
 					entityIds?: string[];
