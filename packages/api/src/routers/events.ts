@@ -242,7 +242,7 @@ async function readVisibleEvents(
     userId,
     roster: rosterReadFor(ctx),
   });
-  const subjectNameByKey = await resolveSubjectNames(events, ctx.userId);
+  const subjectNameByKey = await resolveSubjectNames(events, userId);
   const named = events.map((event) => {
     const name =
       event.subjectType && event.subjectId
