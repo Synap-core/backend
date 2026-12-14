@@ -43,6 +43,7 @@ import {
 export * from "./wire.js";
 export * from "./neighbourhood.js";
 export * from "./dependency.js";
+export * from "./edge-view.js";
 export * from "./neighbour-state.js";
 export * from "./graph-health.js";
 import { isProvenanceRole } from "./neighbourhood.js";
