@@ -86,7 +86,7 @@ vi.mock("@synap/database", async (importOriginal) =>
 );
 vi.mock("@synap/shared-utils", () => ({ safePublicFetch: h.fetch }));
 
-import { getReactors } from "@synap/events";
+import { getReactors, WEBHOOK_OPT_IN_ONLY_TYPES } from "@synap/events";
 import { handleWebhookDelivery, webhookDeliveryId } from "./webhook-worker.js";
 
 const A_URL = "https://a.example/hook";
@@ -279,5 +279,33 @@ describe("domain events through the one webhook door", () => {
     h.subs[0]!.eventTypes = ["entity.create.completed"];
     await emitAndDrain(EVENT);
     expect(calls()).toEqual([]);
+  });
+
+  it("OPT-IN ONLY: a catch-all subscription never gets the person's question; one that lists it does (W-a)", async () => {
+    const ASKED = "focus_session.slot_asked.completed";
+    expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(ASKED)).toBe(true);
+    const asked = {
+      subjectType: "focus_session",
+      action: "slot_asked",
+      subjectId: SUBJECT,
+      userId: "user-a",
+      workspaceId: "ws-1",
+      data: { expectedLabel: "Stripe key", why: "Which account?" },
+      eventId: EVENT_ROW,
+    };
+    // A legacy catch-all (no types listed): nothing leaves the pod.
+    h.subs[0]!.eventTypes = [];
+    await emitAndDrain(asked);
+    expect(calls()).toEqual([]);
+    // ...while it still gets an ordinary fact.
+    await emitAndDrain(EVENT);
+    expect(calls().map((c) => c[0])).toEqual([A_URL]);
+
+    // A subscription that NAMES the type gets it.
+    h.fetch.mockClear();
+    h.subs[0]!.eventTypes = [ASKED];
+    await emitAndDrain(asked);
+    expect(calls().map((c) => c[0])).toEqual([A_URL]);
+    expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: ASKED });
   });
 });
