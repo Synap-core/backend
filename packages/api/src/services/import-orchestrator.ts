@@ -148,7 +148,10 @@ interface ImportSourceRoot {
 
 /** Why a changed file is not re-read on the AI path. */
 const DEEP_CHANGED_REASON =
-  "the AI structuring path does not re-read a changed file yet: import it again without aiStructure to update it";
+  "the file changed but its note could not be rebuilt from it: import it again to update it";
+
+/** Why a run asked to be read by the AI was read without it. */
+const AI_UNAVAILABLE = "the AI that structures notes could not be reached";
 
 /** Why a CSV row was not imported — the one sentence the response carries. */
 export const CSV_ROWS_SKIPPED_REASON =
@@ -179,6 +182,12 @@ export type ImportAnalyzeInput = {
    * explicit `true` turns it on.
    */
   aiStructure?: boolean;
+  /**
+   * Internal: why the AI read was not done although asked (the intelligence
+   * service could not be reached). The run is read deterministically and the
+   * reason is said in its stats and quality report, never silently.
+   */
+  aiUnavailable?: string;
   /**
    * The CSV column→kind table plan (one cheap IS call per CSV, not per row).
    * Its own flag, ON unless explicitly `false`: without it a CSV of people
@@ -482,6 +491,42 @@ export class ImportOrchestrator {
     });
   }
 
+  /**
+   * The AI path reads only new files; a CHANGED one still updates its own
+   * note, built from the file exactly as the deterministic path builds it
+   * (`buildImportProposal`), so the re-import plan (`planReimport`) turns it
+   * into the same field-by-field update with the same conflict rule. What
+   * the model drew out of the file earlier stays as it is. Its records only
+   * (`chg_<ref>`), never its links: those were filed with the first import.
+   */
+  private static changedFileNoteOps(
+    items: ReadonlyArray<ImportItem>,
+    root: ImportSourceRoot,
+    relationType: string | undefined,
+    validSlugs: Set<string>
+  ): { ops: CompositeProposalOperation[]; refByPath: Map<string, string> } {
+    const cls = classifyImportFiles(root.files, root.known);
+    const changed = items.filter(
+      (it) => it.sourceFile && cls.status.get(it.sourceFile) === "changed"
+    );
+    const refByPath = new Map<string, string>();
+    if (changed.length === 0) return { ops: [], refByPath };
+    const proposal = buildImportProposal(changed, relationType, validSlugs);
+    for (const it of proposal.items) {
+      if (it.sourceFile && !refByPath.has(it.sourceFile))
+        refByPath.set(it.sourceFile, `chg_${it.tempId}`);
+    }
+    const ops = (
+      importProposalToComposite(proposal)
+        .operations as CompositeProposalOperation[]
+    ).flatMap((op) =>
+      op.op === "create_entity" && op.ref
+        ? [{ ...op, ref: `chg_${op.ref}` }]
+        : []
+    );
+    return { ops, refByPath };
+  }
+
   /** Item paths the deep path should read: new files and files with no key. */
   private static newFilesOnly<T extends Pick<ImportItem, "sourceFile">>(
     items: T[],
@@ -699,6 +744,10 @@ export class ImportOrchestrator {
     // path reads only NEW files: an unchanged one has nothing to structure,
     // a changed one is listed, not re-read (`DEEP_CHANGED_REASON`).
     const root = await this.readSourceRoot(input, items);
+    // Every item, before the AI path keeps only the new files: a changed one
+    // still updates its note, and a run that falls back reads them all.
+    const allItems = items;
+    let aiFallback: string | null = input.aiUnavailable ?? null;
     if (root && isProse && input.aiStructure === true) {
       items = ImportOrchestrator.newFilesOnly(items, root);
     }
@@ -707,7 +756,7 @@ export class ImportOrchestrator {
     // only: a folder is never an entity (decision 1ca54306). Folders stay as
     // path data on their notes; a folder note parents the folder's other notes
     // (`planFolderHandling`, after the graph is built, on the reordered items).
-    const corpusMap = buildCorpusMap(
+    let corpusMap = buildCorpusMap(
       items.map((it) => ({ pathSegments: it.path, title: it.title }))
     );
     items = orderItemsByCorpusMap(
@@ -779,6 +828,16 @@ export class ImportOrchestrator {
         logger.warn(
           { e, userId },
           "import.analyze deep failed, falling back to shallow"
+        );
+        // Said, never silent: the run is read deterministically, every file
+        // (the AI path had kept only the new ones).
+        aiFallback = AI_UNAVAILABLE;
+        corpusMap = buildCorpusMap(
+          allItems.map((it) => ({ pathSegments: it.path, title: it.title }))
+        );
+        items = orderItemsByCorpusMap(
+          allItems.map((it) => ({ ...it, pathSegments: it.path })),
+          corpusMap
         );
       }
     }
@@ -902,7 +961,8 @@ export class ImportOrchestrator {
       if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
 
-    // The AI path keys the notes of the new files it read (`src<i>`).
+    // The AI path keys the notes of the new files it read (`src<i>`), and a
+    // changed file updates its own note from the file (`changedFileNoteOps`).
     if (root && !reimport && mode === "deep") {
       const srcByPath = new Map<string, string>();
       items.forEach((it, i) => {
@@ -910,10 +970,17 @@ export class ImportOrchestrator {
           srcByPath.set(it.sourceFile, `src${i}`);
         }
       });
+      const changed = ImportOrchestrator.changedFileNoteOps(
+        allItems,
+        root,
+        input.relationType,
+        validSlugs
+      );
+      for (const [path, ref] of changed.refByPath) srcByPath.set(path, ref);
       fileByRef = new Map([...srcByPath].map(([path, ref]) => [ref, path]));
       reimport = await this.planStableIdentity(
         root,
-        operations ?? [],
+        [...(operations ?? []), ...changed.ops],
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
@@ -1033,6 +1100,7 @@ export class ImportOrchestrator {
       this.ctx.workspaceId = fencedRunSpace;
     }
     homes = computeImportHomes(ops);
+    if (aiFallback) stats = { ...stats, aiFallback };
 
     const quality = buildImportQualityReport({
       operations: ops,
@@ -1622,7 +1690,9 @@ export class ImportOrchestrator {
       input.items
     );
     // Stable identity (wave 2), as in analyze(): read only NEW files; an
-    // unchanged one has nothing to structure, a changed one is listed.
+    // unchanged one has nothing to structure, a changed one updates its note
+    // from the file (`changedFileNoteOps`).
+    const allItems = items;
     const root = await this.readSourceRoot(input, items);
     if (root) items = ImportOrchestrator.newFilesOnly(items, root);
 
@@ -1635,11 +1705,28 @@ export class ImportOrchestrator {
       corpusMap
     );
 
-    const { client } = await resolveIntelligenceService({
-      userId,
-      workspaceId: wsId,
-      capability: "default",
-    });
+    let client: Awaited<
+      ReturnType<typeof resolveIntelligenceService>
+    >["client"];
+    try {
+      ({ client } = await resolveIntelligenceService({
+        userId,
+        workspaceId: wsId,
+        capability: "default",
+      }));
+    } catch (e) {
+      // No AI to read with: the run is read deterministically (every file,
+      // each one note), and says why, instead of failing the whole import.
+      logger.warn(
+        { e, userId },
+        "import.analyzeLarge: no intelligence service, reading deterministically"
+      );
+      return this.analyze({
+        ...input,
+        aiStructure: false,
+        aiUnavailable: AI_UNAVAILABLE,
+      });
+    }
     // Same one assembler as analyze(); every chunk reads the same guidelines.
     const importContext = await assembleStructureContext({
       db,
@@ -1807,10 +1894,17 @@ export class ImportOrchestrator {
           );
         }
       });
+      const changed = ImportOrchestrator.changedFileNoteOps(
+        allItems,
+        root,
+        input.relationType,
+        validSlugs
+      );
+      for (const [path, ref] of changed.refByPath) srcByPath.set(path, ref);
       fileByRef = new Map([...srcByPath].map(([path, ref]) => [ref, path]));
       reimport = await this.planStableIdentity(
         root,
-        operations,
+        [...operations, ...changed.ops],
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
