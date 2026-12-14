@@ -181,6 +181,8 @@ const CorpusJobStatusSchema = z.object({
       filesFailed: z.number().nullable(),
       chunk: z.number().optional(),
       chunks: z.number().optional(),
+      /** Why a failed run stopped, when it was a refusal a person can act on. */
+      reason: z.string().optional(),
       updatedAt: z.string(),
     })
     .nullable()

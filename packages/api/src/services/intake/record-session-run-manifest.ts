@@ -103,6 +103,12 @@ export interface RunProgress {
   /** The chunk just finished, of `chunks` (the deep path only). */
   chunk?: number;
   chunks?: number;
+  /**
+   * Why a `failed` run stopped, in words its person can act on (a refusal:
+   * items that need a home, a workspace outside the key's grant). Absent when
+   * the cause is only in the pod's log.
+   */
+  reason?: string;
   updatedAt: string;
 }
 
@@ -349,6 +355,9 @@ export function readRunProgress(raw: unknown): RunProgress | undefined {
     filesProcessed: countOrNull(p.filesProcessed),
     filesFailed: countOrNull(p.filesFailed),
     ...(chunk !== null && chunks !== null ? { chunk, chunks } : {}),
+    ...(typeof p.reason === "string" && p.reason
+      ? { reason: p.reason.slice(0, 1000) }
+      : {}),
     updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : "",
   };
 }
