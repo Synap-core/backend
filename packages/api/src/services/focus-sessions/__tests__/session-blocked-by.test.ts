@@ -172,7 +172,10 @@ describe("addSessionBlocker (producer)", () => {
     queue.push([]); // the cycle walk
     queue.push([{ id: "link-1" }]);
     await addSessionBlocker({ sessionId: A, blockerSessionId: B, userId: "u" });
-    const insertValues = calls.find((c) => c.method === "values")?.args[0] as {
+    // THE link door inserts a batch: the edge is its one row.
+    const insertValues = [
+      calls.find((c) => c.method === "values")?.args[0],
+    ].flat()[0] as {
       workspaceId: unknown;
     };
     expect(insertValues.workspaceId).toBe("ws-blocked");

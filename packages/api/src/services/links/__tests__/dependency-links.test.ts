@@ -39,8 +39,12 @@ const { queue, inserts, deletes, dbStub } = vi.hoisted(() => {
       node[m] = () => node;
     }
     node.values = (v: unknown) => {
-      inserts.push(v);
-      written = (Array.isArray(v) ? v[0] : v) as Record<string, unknown>;
+      // THE link door inserts a batch: each row is one insert here.
+      const rows = (Array.isArray(v) ? v : [v]) as Array<
+        Record<string, unknown>
+      >;
+      inserts.push(...rows);
+      written = rows[0] ?? null;
       return node;
     };
     return node;
