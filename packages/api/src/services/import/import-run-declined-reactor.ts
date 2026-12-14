@@ -13,9 +13,13 @@
  *
  * Every rule (an import run, at review, nothing pending, at least one
  * rejected, none applied, nothing owed) is `closeDeclinedImportRun`'s, read
- * from the rows: this reactor only says WHEN to ask. Idempotent: a closed
- * session no longer matches, and the close door returns a terminal session
- * as it stands.
+ * from the rows: this reactor only says WHEN to ask. When the decline settles
+ * the run's last pending graph and another one WAS applied, the run is not
+ * declined but done: it reaches `commit` (`commitImportRun`, which holds that
+ * rule; before, only an approval could commit, so a run whose last decision
+ * was a rejection stayed at review). Idempotent: a closed session no longer
+ * matches, the close door returns a terminal session as it stands, and a run
+ * already at commit is not moved again.
  *
  * Runs in the move's delivery, after the move committed: a failure never
  * undoes the decision. It is logged and re-thrown, so the fan-out records this
@@ -25,6 +29,7 @@
 import { createLogger } from "@synap-core/core";
 import { registerReactor, type Reactor } from "@synap/events";
 import { closeDeclinedImportRun } from "../focus-sessions/session-lifecycle-sweep.js";
+import { commitImportRun } from "./run-commit.js";
 
 const logger = createLogger({ module: "import/run-declined-reactor" });
 
@@ -51,6 +56,9 @@ export const importRunDeclinedReactor: Reactor = {
           { sessionId, proposalId: payload.subjectId },
           "import run closed: every proposal was declined"
         );
+      } else {
+        // Never throws (it logs); a no-op unless the run is done deciding.
+        await commitImportRun({ sessionId });
       }
     } catch (err) {
       logger.error(
