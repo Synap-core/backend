@@ -331,6 +331,39 @@ describe("deepStructureImportItems: a named run space, a failed note, same-title
     expect(result.stats.sourceDocCount).toBe(2);
   });
 
+  it("keeps a note's frontmatter as properties and names the empty files it skipped", async () => {
+    const client: StructureCapableClient = {
+      async structure() {
+        return { entities: [], relations: [] };
+      },
+    };
+    const result = await deepStructureImportItems(
+      [
+        item({
+          title: "Quel mode",
+          body: "Points a juger",
+          path: ["4. Questionnements"],
+          metadata: { Closed: false, tags: ["Reflexions"] },
+          tags: ["Reflexions"],
+        }),
+        item({ title: "Schemas", body: "", sourceFile: "Ethica/Schemas.md" }),
+      ],
+      client,
+      { validSlugs: new Set(["note"]) },
+      { logger: { warn: () => {} } }
+    );
+    const note = result.operations.find(
+      (o) => o.op === "create_entity" && o.ref === "src0"
+    );
+    expect(note?.op === "create_entity" && note.properties).toEqual({
+      Closed: false,
+      folder: "4. Questionnements",
+      tags: ["Reflexions"],
+    });
+    expect(result.stats.emptySkipped).toEqual(["Ethica/Schemas.md"]);
+    expect(result.stats.itemsFailed).toBe(0);
+  });
+
   it("a note's links start at that note, not at another note with the same title", async () => {
     const client: StructureCapableClient = {
       async structure() {

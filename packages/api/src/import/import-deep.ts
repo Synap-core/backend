@@ -118,6 +118,8 @@ export interface DeepStructureStats {
    * (their file, else folder path + title). Counted in `itemsProcessed`.
    */
   notStructured: string[];
+  /** Items with no body: nothing to import, named (never silent). */
+  emptySkipped: string[];
   entityCount: number;
   relationCount: number;
   duplicatesMerged: number;
@@ -235,6 +237,10 @@ interface DeepStructureOptions {
 interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
 }
+
+/** An item as a person names it: its file, else its folder path and title. */
+const itemName = (item: ImportItem): string =>
+  item.sourceFile ?? [...item.path, item.title].filter(Boolean).join("/");
 
 /** Canonical title normalization — shared by within-batch dedup AND the
  *  graph-merge resolver so "same entity" means the same thing in both. */
@@ -456,6 +462,7 @@ export async function deepStructureImportItems(
   let itemsProcessed = 0;
   let itemsFailed = 0;
   const notStructured: string[] = [];
+  const emptySkipped: string[] = [];
   // A named run space leaves the model's and the folders' suggestions unread.
   const homeCandidates = opts.runWorkspaceId ? [] : opts.availableWorkspaces;
 
@@ -471,18 +478,18 @@ export async function deepStructureImportItems(
     const answered = extracted[i];
     const res = answered && Array.isArray(answered.entities) ? answered : null;
     if (!res) {
-      // Nothing to read: no note, nothing failed.
-      if (!items[i].body?.trim()) continue;
+      // Nothing to read: no note, nothing failed; named, never silent.
+      if (!items[i].body?.trim()) {
+        emptySkipped.push(itemName(items[i]));
+        continue;
+      }
       if (!includeProvenance) {
         itemsFailed++;
         continue;
       }
       // The model gave no answer: the note itself is still imported below
       // (its body, folder, tags, links), only its extracted items are missing.
-      notStructured.push(
-        items[i].sourceFile ??
-          [...items[i].path, items[i].title].filter(Boolean).join("/")
-      );
+      notStructured.push(itemName(items[i]));
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -507,7 +514,14 @@ export async function deepStructureImportItems(
       // property — the provenance note IS the imported note — and its folder
       // path as data (`folder`), exactly as the default path keeps it.
       const folder = items[i].path.join("/");
+      // Its frontmatter is kept as properties, as on the default path
+      // (`buildImportProposal`): a key the body no longer carries is never lost.
+      const metadata =
+        items[i].metadata && typeof items[i].metadata === "object"
+          ? items[i].metadata
+          : {};
       const srcProperties: Record<string, unknown> = {
+        ...metadata,
         ...(folder ? { folder } : {}),
         ...(items[i].tags && items[i].tags!.length > 0
           ? { tags: items[i].tags }
@@ -817,6 +831,7 @@ export async function deepStructureImportItems(
       itemsProcessed,
       itemsFailed,
       notStructured,
+      emptySkipped,
       entityCount: operations.filter((o) => o.op === "create_entity").length,
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,

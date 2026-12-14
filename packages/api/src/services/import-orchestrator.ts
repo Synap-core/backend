@@ -1668,6 +1668,7 @@ export class ImportOrchestrator {
     let itemsProcessed = 0;
     let itemsFailed = 0;
     const notStructured: string[] = [];
+    const emptySkipped: string[] = [];
     let wikilinkLinksResolved = 0;
     let wikilinkLinksUnresolved = 0;
     const homesByWorkspace: Record<string, number> = {};
@@ -1751,6 +1752,7 @@ export class ImportOrchestrator {
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
       notStructured.push(...deep.stats.notStructured);
+      emptySkipped.push(...deep.stats.emptySkipped);
       wikilinkLinksResolved += deep.stats.wikilinkLinksResolved;
       wikilinkLinksUnresolved += deep.stats.wikilinkLinksUnresolved;
       for (const [t, n] of Object.entries(deep.stats.byType))
@@ -1835,6 +1837,7 @@ export class ImportOrchestrator {
       itemsProcessed,
       itemsFailed,
       notStructured,
+      emptySkipped,
       entityCount,
       relationCount,
       duplicatesMerged,

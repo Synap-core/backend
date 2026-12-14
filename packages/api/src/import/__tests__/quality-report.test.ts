@@ -3,6 +3,18 @@ import { buildImportQualityReport } from "../quality-report.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 
 describe("buildImportQualityReport", () => {
+  it("names the empty files it skipped", () => {
+    const q = buildImportQualityReport({
+      operations: [
+        { op: "create_entity", ref: "src0", profileSlug: "note", title: "A" },
+      ],
+      stats: { itemsProcessed: 1, emptySkipped: ["Ethica/Schemas.md"] },
+    });
+    const f = q.findings.find((x) => x.id === "empty-files");
+    expect(f?.severity).toBe("warn");
+    expect(f?.message).toContain("Ethica/Schemas.md");
+  });
+
   it("names the files imported as plain notes and counts them apart from failures", () => {
     const q = buildImportQualityReport({
       operations: [

@@ -135,11 +135,12 @@ export function buildImportQualityReport(
       : input.itemCount;
   const filesFailed =
     typeof stats.itemsFailed === "number" ? stats.itemsFailed : undefined;
-  const notStructured = Array.isArray(stats.notStructured)
-    ? (stats.notStructured as unknown[]).filter(
-        (n): n is string => typeof n === "string"
-      )
-    : undefined;
+  const names = (v: unknown): string[] | undefined =>
+    Array.isArray(v)
+      ? v.filter((n): n is string => typeof n === "string")
+      : undefined;
+  const notStructured = names(stats.notStructured);
+  const emptySkipped = names(stats.emptySkipped);
 
   const findings: QualityFinding[] = [];
   const nextUpgrades: string[] = [];
@@ -180,6 +181,18 @@ export function buildImportQualityReport(
       message:
         `${n} file(s) imported as plain notes: the AI gave no answer in time, so nothing was drawn out of them: ` +
         `${shown}${n > 20 ? ` and ${n - 20} more` : ""}.`,
+      metric: n,
+    });
+  }
+
+  if (emptySkipped && emptySkipped.length > 0) {
+    const n = emptySkipped.length;
+    findings.push({
+      id: "empty-files",
+      severity: "warn",
+      message:
+        `${n} empty file(s) skipped, nothing to import: ` +
+        `${emptySkipped.slice(0, 20).join(", ")}${n > 20 ? ` and ${n - 20} more` : ""}.`,
       metric: n,
     });
   }

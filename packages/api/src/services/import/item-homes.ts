@@ -22,10 +22,12 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  and,
   eq,
   getRequestGrant,
   inArray,
   isFullAccessGrant,
+  isNull,
   membershipHolderIds,
   resolveKindWritePin,
   workspaceMembers,
@@ -92,8 +94,15 @@ export async function reachableImportWorkspaces(
       workspaceMembers,
       eq(workspaceMembers.workspaceId, workspaces.id)
     )
-    // An agent's membership is its person's (agents hold no seat).
-    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
+    // An agent's membership is its person's (agents hold no seat). An
+    // archived space is no home: never offered to the AI, never matched by a
+    // folder, never named by an item (decision 1bf8e858).
+    .where(
+      and(
+        inArray(workspaceMembers.userId, membershipHolderIds(userId)),
+        isNull(workspaces.archivedAt)
+      )
+    );
   // The person and their agent can both hold a row for one space: once each.
   const seen = new Set<string>();
   return rows
