@@ -1470,6 +1470,16 @@ describe("W-off-a/b: a check gate's Wait re-grades it, once, beside hold-resume"
     expect((await waitRow(waitId)).state).toBe("waiting");
   });
 
+  it("the race: the Wait and hold-resume, woken by the same fact at once, run the judge exactly once", async () => {
+    const { id } = await gate();
+    await Promise.all([
+      aiBack(),
+      handleHoldResume({ devFact: "ai:available" }),
+    ]);
+    expect(gradesOf(id)).toBe(1);
+    expect(await statusOf(id)).toBe("paused");
+  });
+
   it("hold-resume grades first: the Wait, woken by the same fact, finds it claimed and does not grade again", async () => {
     const { id } = await gate();
     await handleHoldResume({ devFact: "ai:available" });
