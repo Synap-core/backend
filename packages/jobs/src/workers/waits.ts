@@ -95,6 +95,7 @@ import {
   askWaitSlotIn,
   askWaitStanding,
   endAskWait,
+  isLapseOnlyAskWait,
   readAskWaitSession,
   type AskWaitSlot,
 } from "@synap/database";
@@ -951,8 +952,11 @@ async function evaluateAskWait(
     : "closed";
   if (standing !== "same") return endFor(standing);
 
-  const facts = await readWaitFacts(wait, now);
-  const met = waitMet(wait, facts);
+  // A question with no `resolvesWhen` waits on its own answer only to lapse
+  // (A6): no fact ever meets it (its answer is the standing above).
+  const lapseOnly = isLapseOnlyAskWait(wait);
+  const facts = lapseOnly ? { now } : await readWaitFacts(wait, now);
+  const met = lapseOnly ? null : waitMet(wait, facts);
   const lapsing =
     !met &&
     input.why === "lapse" &&

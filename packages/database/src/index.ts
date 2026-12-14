@@ -632,6 +632,7 @@ export {
   askWaitSlotIn,
   askWaitStanding,
   endAskWait,
+  isLapseOnlyAskWait,
   readAskWaitSession,
   type AskWaitSlot,
 } from "./services/waits/ask-waits.js";

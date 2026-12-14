@@ -14,6 +14,7 @@
  * `expireSessionEphemerals` (own proposal sweep, not under test).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -301,6 +302,8 @@ describe("session evaluations", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await h.client!.exec(
       readFileSync(
         join(

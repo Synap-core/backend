@@ -10,8 +10,10 @@
  *   `resolvesWhen` — the event that answers it without the person: the hold
  *                    `until` grammar (`../lifecycle/hold.ts`), plus `date:`.
  *   `lapsesAt`     — when it stops being owed (14 days by default).
- *   `onLapse`      — its stated default on expiry (P12): take the recommended
- *                    answer, or drop the question.
+ *   `onLapse`      — what it states for its expiry. NOT HONOURED as an answer:
+ *                    a lapsed question ALWAYS goes back to the asker,
+ *                    unanswered (`effectiveOnLapse`, plan A6); `recommended`
+ *                    still parses (stored slots) and is refused at filing.
  *   `resolvedBy`   — RECEIPT: the event that closed it.
  *   `mergedInto`   — RECEIPT: the open question it was folded into.
  *
@@ -108,9 +110,11 @@ export const AskResolvesWhenSchema = z
 // ─── Lapse ──────────────────────────────────────────────────────────────────
 
 /**
- * What a question does when it lapses — the default it STATES (P12):
- *   `recommended` — the agent takes the recommended answer;
- *   `drop`        — the question is dropped and goes back to the agent.
+ * What a question STATES for its lapse. Only `drop` is what happens: the
+ * question goes back to the agent, unanswered. `recommended` (take the
+ * recommended answer) is NOT honoured, never will be by default: it still
+ * parses so a stored slot keeps parsing, and the filing check refuses it
+ * (`effectiveOnLapse`, `AskEnvelopeSchema`, #1889 review i).
  */
 export const ASK_ON_LAPSE = ["recommended", "drop"] as const;
 export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];

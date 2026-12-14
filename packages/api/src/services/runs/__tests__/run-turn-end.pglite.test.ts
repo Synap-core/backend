@@ -16,6 +16,7 @@
  * channel visibility predicate (its own suite).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -68,6 +69,15 @@ vi.mock("@synap/database", async (importOriginal) => {
     emitMessageEvent: async () => undefined,
   };
 });
+// A completed turn here DID its work: this suite is about what the turn end
+// does next, not about judging the turn (`run-turn-end-failed` owns
+// no_effect). Until A6 the judgement's read failed in this fixture (no
+// `events` table) and a failed read answers "applied"; with `events` stood up
+// for the questions' Waits it is pinned instead of relied on by accident.
+vi.mock("../turn-effect.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  judgeTurnEffect: async () => "applied" as const,
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
@@ -320,6 +330,8 @@ describe("complete-run settles the run from how the IS turn ended (B8)", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),

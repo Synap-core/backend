@@ -364,9 +364,12 @@ describe("a question with resolvesWhen writes its Wait (the slot door)", () => {
       origin: "ask",
     });
     expect(new Date(waits[0]!.since).toISOString()).toBe(owedSince);
-    expect(new Date(waits[0]!.lapses_at!).getTime()).toBe(
+    // ASK_LAPSE_DAYS from the later of owedSince and the Wait's birth.
+    const lapse = new Date(waits[0]!.lapses_at!).getTime();
+    expect(lapse).toBeGreaterThanOrEqual(
       Date.parse(owedSince) + ASK_LAPSE_DAYS * DAY
     );
+    expect(lapse).toBeLessThanOrEqual(Date.now() + ASK_LAPSE_DAYS * DAY);
     expect(await waitEvents(waits[0]!.id)).toEqual(["wait.created"]);
 
     // Writing the same question again makes no second Wait.
@@ -632,11 +635,11 @@ describe("the lapse (plan W4: back to the agent)", () => {
   it("nobody answered by its lapse: retired 'lapsed', unanswered, one room line", async () => {
     const s = await session();
     const p = await proposal(s);
-    const owedSince = new Date(Date.now() - (ASK_LAPSE_DAYS + 1) * DAY);
-    await ask(s, { moves: `proposal:${p}` }, owedSince.toISOString());
-    const tick = offSweep(new Date());
+    await ask(s, { moves: `proposal:${p}` });
+    // ASK_LAPSE_DAYS + 1 later.
+    const tick = offSweep(new Date(Date.now() + (ASK_LAPSE_DAYS + 1) * DAY));
     await handleWaits({}, tick);
-    expect(await drain(tick)).toEqual(["lapsed"]);
+    expect(await drain(tick)).toContain("lapsed");
     expect((await askWaitsOf(s))[0]).toMatchObject({
       state: "lapsed",
       outcome_code: "lapsed",
@@ -645,7 +648,9 @@ describe("the lapse (plan W4: back to the agent)", () => {
     expect(slot).toMatchObject({ retiredReason: "lapsed" });
     expect(slot.answer).toBeUndefined();
     expect(slot.resolvedBy).toBeUndefined();
-    expect(h.lines.map((l) => l.content)).toEqual([
+    expect(
+      h.lines.filter((l) => l.sessionId === s).map((l) => l.content)
+    ).toEqual([
       `“${QUESTION}” went back to the agent: nobody answered it in ${ASK_LAPSE_DAYS + 1} days.`,
     ]);
   });
@@ -821,5 +826,154 @@ describe("the line names the question (questionWords)", () => {
     expect(long.length).toBeLessThanOrEqual(80);
     expect(long.endsWith("…")).toBe(true);
     expect(questionWords({ label: "" } as ExpectedOutput)).not.toBe("");
+  });
+});
+
+describe("every question lapses through a Wait (plan A6)", () => {
+  /** A question with an ask and NO resolvesWhen: THE slot door. */
+  async function askPlain(sessionId: string, owedSince: string) {
+    const ok = await updateExpectedOutputsLocked(
+      sessionId,
+      (current) =>
+        current.map((o) =>
+          o.key === KEY
+            ? {
+                ...o,
+                owner: "human",
+                blockedReason: "decision",
+                ask: { mode: "confirm", prompt: QUESTION },
+                owedSince,
+              }
+            : o
+        ) as ExpectedOutput[],
+      { actor: AGENT }
+    );
+    expect(ok).toBe(true);
+  }
+
+  it("a question with no resolvesWhen gets one Wait, on its own answer, that only lapses", async () => {
+    const s = await session();
+    const owedSince = new Date().toISOString();
+    await askPlain(s, owedSince);
+    const waits = await askWaitsOf(s);
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toMatchObject({
+      subject_id: `${s}/${KEY}`,
+      until_ref: `answer:${s}/${KEY}`,
+      on_lapse: { kind: "close_ask", params: { reason: "lapsed" } },
+      state: "waiting",
+      origin: "ask",
+    });
+    // ASK_LAPSE_DAYS from the later of owedSince and the Wait's birth.
+    const lapse = new Date(waits[0]!.lapses_at!).getTime();
+    expect(lapse).toBeGreaterThanOrEqual(
+      Date.parse(owedSince) + ASK_LAPSE_DAYS * DAY
+    );
+    expect(lapse).toBeLessThanOrEqual(Date.now() + ASK_LAPSE_DAYS * DAY);
+    // Its birth check finds nothing to do: it waits.
+    await deliver((await lastSlotMove(s))!);
+    expect(await drain()).toEqual(["waiting"]);
+  });
+
+  it("answered: the answer's own write ends it (superseded), nothing is closed", async () => {
+    const s = await session();
+    await askPlain(s, new Date().toISOString());
+    await updateExpectedOutputsLocked(
+      s,
+      (current) =>
+        current.map((o) => {
+          if (o.key !== KEY) return o;
+          const { owner: _o, ...rest } = o;
+          return {
+            ...rest,
+            answer: {
+              text: "Yes",
+              answeredBy: USER,
+              answeredAt: new Date().toISOString(),
+            },
+          };
+        }) as ExpectedOutput[],
+      { actor: { kind: "human", userId: USER } }
+    );
+    expect((await askWaitsOf(s))[0]).toMatchObject({
+      state: "superseded",
+      outcome_code: "answered_first",
+    });
+    expect((await slotOf(s)).retiredReason).toBeUndefined();
+    expect(h.lines).toEqual([]);
+  });
+
+  it("nobody answered it in ASK_LAPSE_DAYS: back to the agent, retired 'lapsed', one room line", async () => {
+    const s = await session();
+    await askPlain(s, new Date().toISOString());
+    // ASK_LAPSE_DAYS + 2 later.
+    const tick = offSweep(new Date(Date.now() + (ASK_LAPSE_DAYS + 2) * DAY));
+    await handleWaits({}, tick);
+    expect(await drain(tick)).toContain("lapsed");
+    const [wait] = await askWaitsOf(s);
+    expect(wait).toMatchObject({ state: "lapsed", outcome_code: "lapsed" });
+    const slot = await slotOf(s);
+    expect(slot).toMatchObject({ retiredReason: "lapsed" });
+    expect(slot.answer).toBeUndefined();
+    expect(slot.resolvedBy).toBeUndefined();
+    expect(h.lines.map((l) => l.content)).toContain(
+      `“${QUESTION}” went back to the agent: nobody answered it in ${ASK_LAPSE_DAYS + 2} days.`
+    );
+  });
+
+  it("a question owed 30 days, given its Wait today, does not lapse before today + ASK_LAPSE_DAYS", async () => {
+    const s = await session();
+    await askPlain(s, new Date(Date.now() - 30 * DAY).toISOString());
+    const [wait] = await askWaitsOf(s);
+    expect(new Date(wait!.lapses_at!).getTime()).toBeGreaterThanOrEqual(
+      Date.now() - 60_000 + ASK_LAPSE_DAYS * DAY
+    );
+    // The tick right after deploy, and one day short of the lapse: it stays.
+    for (const ahead of [0, ASK_LAPSE_DAYS - 1]) {
+      const tick = offSweep(new Date(Date.now() + ahead * DAY));
+      await handleWaits({}, tick);
+      await drain(tick);
+      expect((await askWaitsOf(s))[0]).toMatchObject({ state: "waiting" });
+      expect((await slotOf(s)).retiredReason).toBeUndefined();
+    }
+    // Past it, it goes back to the agent, unanswered (never an answer taken).
+    const late = offSweep(new Date(Date.now() + (ASK_LAPSE_DAYS + 1) * DAY));
+    await handleWaits({}, late);
+    await drain(late);
+    const slot = await slotOf(s);
+    expect(slot.retiredReason).toBe("lapsed");
+    expect(slot.answer).toBeUndefined();
+  });
+
+  it("its session ends with the question kept owed: nothing 'resolves' it, only the lapse can end it", async () => {
+    const s = await session();
+    await askPlain(s, new Date().toISOString());
+    // `closed` is a terminal status: an `answer:` read of its slot says
+    // "ended", which a question's own lapse-only Wait must not take as met.
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [s]);
+    await deliver({
+      transitionId: randomUUID(),
+      subjectType: "focus_session",
+      subjectId: s,
+      to: "closed",
+      category: "done",
+    } as unknown as AnyTransitionPayload);
+    expect(await drain()).toEqual(["waiting"]);
+    expect((await askWaitsOf(s))[0]).toMatchObject({ state: "waiting" });
+    const slot = await slotOf(s);
+    expect(slot.retiredReason).toBeUndefined();
+    expect(slot.resolvedBy).toBeUndefined();
+  });
+
+  it("given a resolvesWhen later, the lapse-only Wait gives way to it (one Wait per question)", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    await askPlain(s, new Date().toISOString());
+    await ask(s, { moves: `proposal:${p}` });
+    const waits = await askWaitsOf(s);
+    expect(waits.map((w) => [w.until_ref, w.state, w.outcome_code])).toEqual([
+      [`answer:${s}/${KEY}`, "cancelled", "question_changed"],
+      [`proposal:${p}`, "waiting", null],
+    ]);
   });
 });
