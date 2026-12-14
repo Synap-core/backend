@@ -33,6 +33,13 @@
  * twice leaves one run marked "claim already held", as a redelivery always
  * has.
  *
+ * FULL (the switch-over, E-switch): the three session doors (the close, the
+ * answer, the stage move) owe `delivery: "full"` and emit nothing else: the
+ * delivery appends the ONE `events` row, then reaches every reactor, each
+ * at least once and safe on a redelivery (its jobs are keyed on the fact,
+ * `side-effects.ts`). A row owed in shadow before that deploy keeps
+ * `shadow` (stored per row), so nothing fires twice across the deploy.
+ *
  * ORDER (decision E4): one subject's facts are delivered in the order they
  * were owed; a row that fails its 12th try is parked (it no longer holds its
  * subject back). The sweeper returns the types it parked (`parkedTypes`),
