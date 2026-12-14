@@ -982,6 +982,11 @@ CREATE INDEX IF NOT EXISTS "entities_profile_id_idx"
 CREATE INDEX IF NOT EXISTS "entities_type_workspace_idx"
   ON "entities" ("type", "workspace_id");
 
+-- 0523: at most one live next item per repeating item (recurring items).
+CREATE UNIQUE INDEX IF NOT EXISTS "entities_repeat_previous_uq"
+  ON "entities" (("system_data" #>> '{repeat,previousId}'))
+  WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,previousId}') IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS "entities_document_id_idx"
   ON "entities" ("document_id")
   WHERE "document_id" IS NOT NULL;
