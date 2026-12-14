@@ -76,6 +76,7 @@ import {
 import {
   backfillHoldWaits,
   db,
+  holdsWithoutWaits,
   HoldRefusedError,
   setSessionStatus,
 } from "@synap/database";
@@ -876,6 +877,46 @@ describe("the dual-run with hold-resume", () => {
 });
 
 describe("the backfill", () => {
+  it("repairs a stored hold whose until the Wait rule refuses (a to on an answer) and binds it; the health read counts it until then (W-off-c)", async () => {
+    const waiter = await session("active", "u1", [
+      { key: "host", label: "Host", owner: "human" },
+    ]);
+    await pause(waiter, { moves: `answer:${waiter}/host` });
+    // As a pod with a hold stored in a spelling the rule refuses: a `to`
+    // that does not apply to a wait on the person, no Wait bound.
+    await q(`delete from waits where subject_id = $1`, [waiter]);
+    await q(
+      `update lifecycle_transition_outbox
+          set transition = jsonb_set(
+                jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId'),
+                '{hold,until,to}', '"answered"')
+        where transition->>'subjectId' = $1`,
+      [waiter]
+    );
+    expect((await movesOf(waiter)).at(-1)!.hold!.until).toEqual({
+      moves: `answer:${waiter}/host`,
+      to: "answered",
+    });
+    const before = await holdsWithoutWaits(db);
+    expect(before.unbound.map((h) => h.subjectId)).toContain(waiter);
+
+    const counts = await backfillHoldWaits(db);
+    expect(counts.invalid).toBe(0);
+    expect(await resumeWaitOf(waiter)).toMatchObject({
+      state: "waiting",
+      until_ref: `answer:${waiter}/host`,
+      until_to: null,
+      origin: "hold",
+    });
+    // The repaired Wait is the hold's (the standing match reads the same
+    // repair), so it is neither unbound nor cancelled as a replaced one.
+    const after = await holdsWithoutWaits(db);
+    expect(after.unbound.map((h) => h.subjectId)).not.toContain(waiter);
+    expect(after.ended.map((h) => h.subjectId)).not.toContain(waiter);
+    expect((await backfillHoldWaits(db)).created).toBe(0);
+    expect((await resumeWaitOf(waiter))!.state).toBe("waiting");
+  });
+
   it("gives a live hold recorded before W2 its Wait, matched by since and until; a second run creates nothing", async () => {
     const thing = await session();
     const waiter = await session();

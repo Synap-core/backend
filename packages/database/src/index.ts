@@ -622,8 +622,10 @@ export {
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
+  holdsWithoutWaits,
   isCheckGateHold,
   lockHeldSubject,
+  type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only

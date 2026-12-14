@@ -47,6 +47,7 @@ vi.mock("../../../../../routers/signals.js", async (orig) => ({
 import { DEFAULT_STUCK_THRESHOLD_HOURS } from "@synap-core/types/run-activity";
 import { RUNNING_RUNS_LIMIT } from "../../../../diagnose/stall.js";
 import { WORK_METRICS } from "../index.js";
+import { shapeHoldsWithoutWait } from "../holds-without-wait.js";
 import { shapeStuck, stuckMetric } from "../stuck.js";
 import {
   CLOSED_PROPERLY_ATTENTION,
@@ -79,7 +80,7 @@ beforeEach(() => {
 });
 
 describe("the WORK registry", () => {
-  it("registers the seven metrics in display order, each keyed work.<name>", () => {
+  it("registers the eight metrics in display order, each keyed work.<name>", () => {
     expect(WORK_METRICS.map((m) => m.key)).toEqual([
       "work.stuck",
       "work.closed_properly",
@@ -88,6 +89,7 @@ describe("the WORK registry", () => {
       "work.owed_to_person",
       "work.filed_into_goal",
       "work.link_use",
+      "work.holds_without_wait",
     ]);
     for (const m of WORK_METRICS) expect(m.section).toBe("work");
     // Only closed_properly writes in the background.
@@ -355,5 +357,44 @@ describe("work.link_use", () => {
     expect(v.reason).toBe(
       "10 links were made in the last 7 days: 2 waits, 1 decision options, 3 child sessions, 4 links between records."
     );
+  });
+});
+
+describe("work.holds_without_wait", () => {
+  const held = (subjectType: string, subjectId: string) =>
+    ({
+      subjectType,
+      subjectId,
+      hold: { on: "thing", until: { moves: "ai:available" } },
+    }) as unknown as Parameters<
+      typeof shapeHoldsWithoutWait
+    >[0]["unbound"][number];
+
+  it("0 unbound reads ok, with the ended ones counted apart", () => {
+    const r = shapeHoldsWithoutWait({ withUntil: 4, unbound: [], ended: 1 });
+    expect(r).toMatchObject({
+      value: 0,
+      mark: "ok",
+      breakdown: { withUntil: 4, unbound: 0, ended: 1 },
+    });
+    expect(r.sample).toBeUndefined();
+  });
+
+  it("an unbound hold reads attention, named in the sample (a run with no page is left out)", () => {
+    const r = shapeHoldsWithoutWait({
+      withUntil: 3,
+      unbound: [held("focus_session", "s1"), held("playbook_run", "r1")],
+      ended: 0,
+      names: new Map([["focus_session:s1", "Ship the blog"]]),
+    });
+    expect(r).toMatchObject({ value: 2, mark: "attention" });
+    expect(r.sample).toEqual([
+      {
+        kind: "session",
+        id: "s1",
+        label: "Ship the blog",
+        note: "paused until ai:available, with no Wait to resume it",
+      },
+    ]);
   });
 });
