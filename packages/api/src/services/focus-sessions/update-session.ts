@@ -185,8 +185,12 @@ import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
   fileAskList,
+  notAskedBeforeFiling,
+  notAskedMessage,
   type EnvelopeShortfall,
+  type FileAskContext,
 } from "./file-ask-list.js";
+import { readFileAskContext } from "./file-ask-context.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -2085,7 +2089,12 @@ export function applyOutputMutations(
    * `askedBy`: the agent the same callers name — stamped on every slot this
    * patch newly hands to the person (`stampAskProvenance`).
    */
-  opts: { keepUnlisted?: boolean; askedBy?: string | null } = {}
+  opts: {
+    keepUnlisted?: boolean;
+    askedBy?: string | null;
+    /** What the door read for the checks before filing (A4, `file-ask-context.ts`). */
+    context?: FileAskContext;
+  } = {}
 ): OutputMutationResult {
   // Wholesale replace goes through the ONE merge, so a client that sends back
   // the four fields it knows about cannot erase a delegation, a return note or
@@ -2211,6 +2220,7 @@ export function applyOutputMutations(
       fileAskList(current, next, {
         door: "output_mutations",
         provenance: { askedBy: opts.askedBy },
+        ...(opts.context ? { context: opts.context } : {}),
       })
     ),
     ...(completeOutput ? { completeOutput } : {}),
@@ -3158,6 +3168,22 @@ export async function updateFocusSession(
     }
   }
 
+  // THE CHECKS BEFORE FILING (A4): what they read, ONCE, before the lock
+  // (`file-ask-context.ts`); the step under the lock only reads this.
+  const askContext =
+    params.expectedOutputs !== undefined || params.addOutput
+      ? await readFileAskContext({
+          userId,
+          sessionId,
+          slots: [
+            ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
+            ...(params.addOutput
+              ? [params.addOutput as unknown as ExpectedOutput]
+              : []),
+          ],
+        })
+      : undefined;
+
   // A title is ONE line of at most SESSION_TITLE_MAX — refused, never clipped.
   if (
     params.title !== undefined &&
@@ -3881,8 +3907,13 @@ export async function updateFocusSession(
             completeOutput: params.completeOutput,
             retireOutput: changedMeanwhile ? undefined : params.retireOutput,
           },
-          // An agent's list adds and updates, never deletes (C6).
-          { keepUnlisted: !!agentUserId, askedBy: agentUserId }
+          // An agent's list adds and updates, never deletes (C6). The checks
+          // before filing read what was read once, before the lock (A4).
+          {
+            keepUnlisted: !!agentUserId,
+            askedBy: agentUserId,
+            ...(askContext ? { context: askContext } : {}),
+          }
         );
         // The questions' lives the door vetted, before the transition step
         // below binds their Waits (`stampAskLife`).
@@ -4242,14 +4273,22 @@ export async function updateFocusSession(
     ...(params.expectedOutputs ?? []),
     ...(params.addOutput ? [params.addOutput] : []),
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
+  // The questions the checks answered before filing (A4): said, never silent.
+  const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  const notAskedLabels = new Set(
+    notAsked.map((q) => normalizeExpectedLabel(q.label))
+  );
   const warnings = mutatesOutputs
     ? [
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
+        ...notAsked.map(notAskedMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
-            (s) => !dedupedLabels.has(normalizeExpectedLabel(s.label))
+            (s) =>
+              !dedupedLabels.has(normalizeExpectedLabel(s.label)) &&
+              !notAskedLabels.has(normalizeExpectedLabel(s.label))
           )
         ),
         ...dedupedQuestions.map(dedupedQuestionWarning),

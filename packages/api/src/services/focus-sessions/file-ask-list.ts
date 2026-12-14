@@ -6,6 +6,7 @@
  */
 
 import type { ExpectedOutput } from "@synap/playbooks";
+import { effectiveAskStakes, type Ask } from "@synap-core/types/ask";
 import {
   askEnvelopeProblems,
   FILE_ASK_REFUSAL_FIX,
@@ -71,6 +72,172 @@ export type FileAskDoor = (typeof FILE_ASK_DOORS)[number];
 export interface FileAskContext {
   /** The clock of the write (the envelope's clock rules, A4's windows). */
   now?: Date;
+  /** The session's stored run params (`metadata.params`): check 1b. */
+  sessionParams?: Readonly<Record<string, unknown>>;
+  /** `decisionStatus` of each decision a question's `ref` names: check 1c. */
+  decisionStatuses?: ReadonlyMap<string, string>;
+  /** The properties of each entity a question's `ref` names: check 2. */
+  entityProperties?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+}
+
+/**
+ * Why a question was not put to the person (plan b4e8769a §11.4, A4): the
+ * pod already knew. Each is the person's own earlier word or a fact on file,
+ * never an answer the pod made up.
+ */
+export type AskAnsweredFrom = "session_params" | "decision" | "pod_state";
+
+/** The decision statuses that answer a question about the decision (1c). */
+const DECIDED_STATUSES: ReadonlySet<string> = new Set(["accepted", "rejected"]);
+
+/** A value that says something (not null, not blank, not an empty list). */
+function isSet(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
+/** The question retired as answered, with the receipt of what answered it. */
+function answeredBy(
+  slot: ExpectedOutput,
+  ref: string,
+  to: string,
+  at: string
+): ExpectedOutput {
+  return {
+    ...slot,
+    retiredAt: at,
+    retiredReason: "answered_elsewhere",
+    resolvedBy: { ref, eventId: null, at, to },
+  };
+}
+
+/**
+ * THE CHECKS BEFORE FILING, on one newly posed question (A4). Deterministic
+ * and conservative: a check that is not sure files the question as asked
+ * (a wrong check costs at most one extra question).
+ *   1b. a playbook-param question whose value the session already holds;
+ *   1c. a confirm whose `ref` is a decision already accepted or rejected;
+ *   2.  a ROUTINE form whose fields name properties already set on the
+ *       entity its `ref` names: those fields are dropped, and the question is
+ *       answered when none is left.
+ * Pure: everything it reads is in `context`.
+ */
+function checkOne(
+  slot: ExpectedOutput,
+  context: FileAskContext,
+  at: string
+): ExpectedOutput {
+  const param = (slot as { paramName?: unknown }).paramName;
+  if (
+    typeof param === "string" &&
+    context.sessionParams &&
+    isSet(context.sessionParams[param])
+  ) {
+    return answeredBy(slot, `param:${param}`, "given", at);
+  }
+  const refId =
+    slot.ref && "id" in slot.ref && typeof slot.ref.id === "string"
+      ? slot.ref.id
+      : null;
+  const ask = slot.ask as Ask | undefined;
+  if (refId && ask?.mode === "confirm") {
+    const status = context.decisionStatuses?.get(refId);
+    if (status && DECIDED_STATUSES.has(status)) {
+      return answeredBy(slot, `decision:${refId}`, status, at);
+    }
+  }
+  if (
+    refId &&
+    ask?.mode === "form" &&
+    effectiveAskStakes({ ask }) !== "commitment"
+  ) {
+    const props = context.entityProperties?.get(refId);
+    if (props) {
+      const left = ask.form.fields.filter((f) => !isSet(props[f.key]));
+      if (left.length === 0) {
+        return answeredBy(slot, `entity:${refId}`, "set", at);
+      }
+      if (left.length < ask.form.fields.length) {
+        return {
+          ...slot,
+          ask: { ...ask, form: { ...ask.form, fields: left } },
+        } as ExpectedOutput;
+      }
+    }
+  }
+  return slot;
+}
+
+/**
+ * The questions this write newly poses, each run through {@link checkOne}.
+ * Every other slot is returned as is. Pure.
+ */
+export function checkBeforeFiling<T extends ExpectedOutput>(
+  before: readonly ExpectedOutput[],
+  after: readonly T[],
+  context: FileAskContext
+): T[] {
+  const posedNow = posedBy(before, after);
+  const at = (context.now ?? new Date()).toISOString();
+  return after.map((slot) =>
+    posedNow(slot) && !slot.retiredAt
+      ? (checkOne(slot, context, at) as T)
+      : slot
+  );
+}
+
+/** One question the pod did not ask, and why: what the door says back. */
+export interface NotAskedQuestion {
+  label: string;
+  from: AskAnsweredFrom;
+  /** What answered it, as stored on the receipt (`param:…`, `decision:…`, `entity:…`). */
+  ref: string;
+}
+
+/**
+ * The questions this write retired as answered before filing (diff of the
+ * locked list and the written one). Pure.
+ */
+export function notAskedBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): NotAskedQuestion[] {
+  const was = new Set(
+    before
+      .filter((o) => o?.retiredReason === "answered_elsewhere")
+      .map((o) => o.label)
+  );
+  const fromOf = (ref: string): AskAnsweredFrom =>
+    ref.startsWith("param:")
+      ? "session_params"
+      : ref.startsWith("decision:")
+        ? "decision"
+        : "pod_state";
+  return after
+    .filter(
+      (o) =>
+        o?.retiredReason === "answered_elsewhere" &&
+        !was.has(o.label) &&
+        typeof o.resolvedBy?.ref === "string"
+    )
+    .map((o) => ({
+      label: o.label,
+      from: fromOf(o.resolvedBy!.ref),
+      ref: o.resolvedBy!.ref,
+    }));
+}
+
+/** What the door says for {@link notAskedBeforeFiling}, one line each. */
+export function notAskedMessage(q: NotAskedQuestion): string {
+  const why =
+    q.from === "session_params"
+      ? "the session already has this value"
+      : q.from === "decision"
+        ? "that decision is already decided"
+        : "the entity already has these values";
+  return `"${q.label}" was not asked: ${why} (${q.ref}). Read it there.`;
 }
 
 /**
@@ -91,9 +258,13 @@ export function fileAskList<T extends ExpectedOutput>(
     context?: FileAskContext;
   }
 ): T[] {
-  return opts.provenance
+  const stamped = opts.provenance
     ? (stampAskProvenance(before, after, opts.provenance) as T[])
     : [...after];
+  // The checks before filing (A4), on what the writer read for this write.
+  return opts.context
+    ? checkBeforeFiling(before, stamped, opts.context)
+    : stamped;
 }
 
 /** One question short of the envelope: its label and what it lacks. */

@@ -248,3 +248,78 @@ describe("update_session — the envelope advice reads the question as stamped",
     expect(slot?.retiredReason).toBe("resolved");
   });
 });
+
+describe("update_session — the checks before filing read the pod (A4)", () => {
+  it("a confirm about a decision already accepted is not asked, and the reply says so", async () => {
+    const id = await session();
+    const decision = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'decision', 'Adopt the plan', $3::jsonb)`,
+      [decision, USER, JSON.stringify({ decisionStatus: "accepted" })]
+    );
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          ...bare(),
+          label: "Adopt the plan?",
+          ref: { kind: "entity", id: decision },
+        } as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    const warnings = warningsOf(res);
+    expect(
+      warnings.some((w) => /"Adopt the plan\?" was not asked/.test(w))
+    ).toBe(true);
+    // Never called short: it was not asked at all.
+    expect(warnings.filter((w) => SHORT.test(w))).toEqual([]);
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    const slot = row!.expected_outputs.find(
+      (o) => o.label === "Adopt the plan?"
+    );
+    expect(slot?.retiredReason).toBe("answered_elsewhere");
+    expect(slot?.answer).toBeUndefined();
+  });
+
+  it("CONTROL: a decision still proposed is asked", async () => {
+    const id = await session();
+    const decision = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'decision', 'Adopt the plan', $3::jsonb)`,
+      [decision, USER, JSON.stringify({ decisionStatus: "proposed" })]
+    );
+    await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          ...bare(),
+          label: "Adopt the plan?",
+          ref: { kind: "entity", id: decision },
+        } as ExpectedOutput,
+      ],
+    });
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    const slot = row!.expected_outputs.find(
+      (o) => o.label === "Adopt the plan?"
+    );
+    expect(slot?.retiredAt).toBeUndefined();
+    expect(slot?.owner).toBe("human");
+  });
+});
