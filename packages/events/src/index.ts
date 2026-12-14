@@ -35,6 +35,7 @@ export {
   getEventCatalog,
   getFactCatalog,
   getEventType,
+  WEBHOOK_OPT_IN_ONLY_TYPES,
   type EventDefinition,
   type ServedEventDefinition,
   type EventType,

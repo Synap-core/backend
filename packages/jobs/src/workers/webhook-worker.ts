@@ -32,8 +32,10 @@
  *     `X-Synap-Signature: <hmac-hex>` (no prefix), `User-Agent: Synap-Webhook/1.0`.
  *
  * MATCH RULE — one, {@link subscriptionWantsEvent}: an empty `eventTypes` list
- * means "all events", otherwise the type must be listed. (The create APIs
- * require ≥1 type, so the empty case is only reachable on legacy rows.)
+ * means "all events" except the OPT-IN-ONLY types (`webhookOptIn`: the
+ * person's questions and words, a Wait's internals), otherwise the type must
+ * be listed. (The create APIs require ≥1 type, so the empty case is only
+ * reachable on legacy rows.)
  * DIRECTION RULE — only an `outbound` row is a subscriber, read by BOTH
  * producers and again at send time: an `inbound` source (0362) is where an
  * outside service posts TO the pod; it has no url and lists no event types,
@@ -69,7 +71,7 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { getBoss } from "@synap/events";
+import { getBoss, WEBHOOK_OPT_IN_ONLY_TYPES } from "@synap/events";
 import { safePublicFetch } from "@synap/shared-utils";
 
 const logger = createLogger({ module: "webhook-worker" });
@@ -124,14 +126,20 @@ export interface WebhookEventFanoutJob {
 
 export type WebhookJob = WebhookDeliverJob | WebhookEventFanoutJob;
 
-/** THE match rule: empty list = all events; otherwise the type must be listed. */
+/**
+ * THE match rule: the type is listed, or the list is empty (a catch-all,
+ * legacy rows only) and the type is not OPT-IN ONLY: a type carrying what a
+ * person was asked or said, or a Wait's internals
+ * (`WEBHOOK_OPT_IN_ONLY_TYPES`, the catalog's `webhookOptIn`), reaches only a
+ * subscription that names it.
+ */
 export function subscriptionWantsEvent(
   eventTypes: readonly string[] | null | undefined,
   eventType: string
 ): boolean {
-  return (
-    !eventTypes || eventTypes.length === 0 || eventTypes.includes(eventType)
-  );
+  if (eventTypes && eventTypes.length > 0)
+    return eventTypes.includes(eventType);
+  return !WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType);
 }
 
 /**
