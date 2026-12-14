@@ -656,7 +656,10 @@ describe("the block door (post_message question, tRPC / Hub block)", () => {
     expect(slot.retiredAt).toBeUndefined();
     expect(slot.resolvesWhen).toBeUndefined();
     expect(isOwedByYouIn(slot, await slotsOf(s))).toBe(true);
-    expect(await askWaitsOf(s)).toEqual([]);
+    // Only its lapse Wait (A6, on its own answer): nothing closes it on an event.
+    expect(await askWaitsOf(s)).toEqual([
+      { until_ref: `answer:${s}/${KEY}`, state: "waiting" },
+    ]);
     expect(h.notified).toBe(1);
   });
 
@@ -676,7 +679,10 @@ describe("the block door (post_message question, tRPC / Hub block)", () => {
     });
     expect(r.status).toBe("blocked");
     expect((await slotOf(s)).resolvesWhen).toBeUndefined();
-    expect(await askWaitsOf(s)).toEqual([]);
+    // Only its lapse Wait (A6, on its own answer): nothing closes it on an event.
+    expect(await askWaitsOf(s)).toEqual([
+      { until_ref: `answer:${s}/${KEY}`, state: "waiting" },
+    ]);
   });
 
   it("a system producer (askCause) never gets one derived", async () => {
@@ -697,7 +703,10 @@ describe("the block door (post_message question, tRPC / Hub block)", () => {
     });
     expect(r.status).toBe("blocked");
     expect((await slotOf(s)).resolvesWhen).toBeUndefined();
-    expect(await askWaitsOf(s)).toEqual([]);
+    // Only its lapse Wait (A6, on its own answer): nothing closes it on an event.
+    expect(await askWaitsOf(s)).toEqual([
+      { until_ref: `answer:${s}/${KEY}`, state: "waiting" },
+    ]);
   });
 
   it("a refusal (another person's request) files nothing", async () => {
