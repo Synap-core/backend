@@ -12,24 +12,50 @@
  *  - a cell whose read fails, or that never says it is ready, is a failed
  *    boot: ⌘K opens pod admin's bar, never an empty overlay (rules out "a
  *    failed boot is an empty bar");
- *  - the frame's own dismiss and ⌘K close the bar; another window's do not.
+ *  - the frame's own dismiss and ⌘K close the bar; another window's do not;
+ *  - words handed to the bar (Home's pill) open pod admin's bar ON them, even
+ *    with the cell ready (rules out "the bar opens empty and drops them");
+ *  - a new page's pending read keeps the warm frame mounted, and ⌘K still
+ *    opens the cell (rules out "the frame boots again on every first visit");
+ *  - on a project page the cell is told, and its frame reads and writes in,
+ *    the project AND its space (rules out "every action refused there");
+ *  - Tab leaving the open frame goes back into it (rules out "focus reaches
+ *    the page behind a modal").
  *
  * Stood in: tRPC (the cell's row), the host modules read, the theme and the
  * language. The frame host and its protocol are `module-frame`'s, tested
  * there.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, type ReactElement } from "react";
+import { act, useEffect, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({
   cell: { data: undefined as unknown, error: null as unknown },
   modules: { state: "loading" } as Record<string, unknown>,
+  // `surfaces.context`: a project's context, and what was asked.
+  projectContext: undefined as unknown,
+  contextAsked: [] as unknown[],
+  // The lens each frame host was built with.
+  hostLenses: [] as unknown[],
 }));
 
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
+    surfaces: {
+      context: {
+        useQuery: (input: unknown, opts: { enabled?: boolean }) => {
+          if (opts?.enabled) h.contextAsked.push(input);
+          return {
+            data: opts?.enabled ? h.projectContext : undefined,
+            isError: false,
+            error: null,
+            refetch: () => {},
+          };
+        },
+      },
+    },
     widgetDefinitions: {
       get: {
         useQuery: () => ({
@@ -50,6 +76,19 @@ vi.mock("next-themes", () => ({
 vi.mock("../../../lib/i18n/locale-provider", () => ({
   useConsoleLocale: () => "en",
 }));
+vi.mock("../object/content/module-frame", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../object/content/module-frame")>();
+  return {
+    ...real,
+    createModuleFrameHost: (
+      options: Parameters<typeof real.createModuleFrameHost>[0]
+    ) => {
+      h.hostLenses.push(options.lens);
+      return real.createModuleFrameHost(options);
+    },
+  };
+});
 vi.mock("../object/content/frame-link-door", () => ({
   useFrameLinkDoor: () => null,
 }));
@@ -57,15 +96,31 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/open/entity/e-1",
   useRouter: () => ({ push() {}, replace() {} }),
 }));
-// Pod admin's own bar, as a probe: whether it is open.
+// Pod admin's own bar, as a probe: whether it is open, and on which words.
 vi.mock("../../(admin)/components/search-modal", () => ({
-  SearchModal: ({ isOpen }: { isOpen: boolean }) => (
-    <span data-builtin={isOpen ? "open" : "closed"} />
+  SearchModal: ({
+    isOpen,
+    initialQuery,
+  }: {
+    isOpen: boolean;
+    initialQuery?: string;
+  }) => (
+    <span
+      data-builtin={isOpen ? "open" : "closed"}
+      data-query={initialQuery ?? ""}
+    />
   ),
 }));
 
-import { FRAME_COMMAND_BAR_DISMISS_TYPE } from "@synap-core/types/cell-bridge";
-import { CommandBarProvider } from "./command-bar";
+import {
+  FRAME_COMMAND_BAR_DISMISS_TYPE,
+  type CommandBarContext,
+} from "@synap-core/types/cell-bridge";
+import {
+  CommandBarProvider,
+  useCommandBar,
+  type CommandBarControls,
+} from "./command-bar";
 import { ResolvedCommandBar } from "./resolved-command-bar";
 import {
   CommandBarFrame,
@@ -104,6 +159,9 @@ afterEach(() => {
   host = null;
   h.cell = { data: undefined, error: null };
   h.modules = { state: "loading" };
+  h.projectContext = undefined;
+  h.contextAsked = [];
+  h.hostLenses = [];
   vi.useRealTimers();
 });
 
@@ -117,35 +175,61 @@ const q = (sel: string) => document.querySelector(sel);
 
 /**
  * The provider with the resolved bar, its frame a probe that reports the
- * state the test sets (the real frame is driven below).
+ * state the test sets (the real frame is driven below). `resolve` swaps the
+ * slot the resolution answers and draws again; `controls` are the bar's
+ * (Home's pill opens it through them).
  */
-function withProbeFrame(slot: CommandBarSlot) {
-  const report: { set: ((s: CommandBarFrameState) => void) | null } = {
+function withProbeFrame(
+  first: CommandBarSlot,
+  page: CommandBarContext = CONTEXT
+) {
+  const report: {
+    set: ((s: CommandBarFrameState) => void) | null;
+    mounts: number;
+    context: CommandBarContext | null;
+    controls: CommandBarControls | null;
+    resolve: (slot: CommandBarSlot) => void;
+  } = {
     set: null,
+    mounts: 0,
+    context: null,
+    controls: null,
+    resolve: () => {},
   };
   function ProbeFrame(props: {
     open: boolean;
+    context: CommandBarContext;
     onState: (s: CommandBarFrameState) => void;
   }) {
     report.set = (s) => act(() => props.onState(s));
+    report.context = props.context;
+    useEffect(() => {
+      report.mounts += 1;
+    }, []);
     return <span data-probe-frame={props.open ? "open" : "warm"} />;
   }
-  mount(
+  function Pill() {
+    report.controls = useCommandBar();
+    return null;
+  }
+  const tree = (slot: CommandBarSlot) => (
     <CommandBarProvider
       signedIn
       role="member"
       bar={(p) => (
         <ResolvedCommandBar
           {...p}
-          useContext={() => CONTEXT}
+          usePageContextSeam={() => page}
           useSlot={() => slot}
           Frame={ProbeFrame as never}
         />
       )}
     >
-      <span />
+      <Pill />
     </CommandBarProvider>
   );
+  mount(tree(first));
+  report.resolve = (slot) => act(() => root!.render(tree(slot)));
   return report;
 }
 
@@ -199,15 +283,84 @@ describe("the resolved bar in the provider", () => {
     pressCommandK();
     expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("open");
   });
+
+  it("words handed over (Home's pill) open pod admin's bar ON them, even with the cell ready", () => {
+    const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
+    frame.set!("ready");
+    act(() => frame.controls!.open("crm"));
+    const builtin = q("[data-builtin]")!;
+    expect(builtin.getAttribute("data-builtin")).toBe("open");
+    expect(builtin.getAttribute("data-query")).toBe("crm");
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "warm"
+    );
+    // Closed, a bare ⌘K opens the cell again, empty.
+    act(() => frame.controls!.close());
+    pressCommandK();
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "open"
+    );
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+  });
+
+  it("a new page's pending read keeps the warm frame mounted, and ⌘K opens the cell", () => {
+    const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
+    frame.set!("ready");
+    expect(frame.mounts).toBe(1);
+    // The first visit to another space: its bindings read is pending.
+    frame.resolve({ kind: "loading" });
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "warm"
+    );
+    expect(frame.mounts).toBe(1);
+    pressCommandK();
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "open"
+    );
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+    expect(frame.mounts).toBe(1);
+    // An ANSWER replaces it: that space draws pod admin's bar.
+    pressCommandK();
+    frame.resolve({ kind: "builtin" });
+    expect(q("[data-probe-frame]")).toBeNull();
+  });
+
+  it("on a project page the cell is told the project AND its space; a space page is its own", () => {
+    const P = "33333333-3333-4333-8333-333333333333";
+    const S = "22222222-2222-4222-8222-222222222222";
+    h.projectContext = { workspaceId: S, workspaceIds: [S] };
+    const frame = withProbeFrame(
+      { kind: "cell", cellKey: KEY },
+      { workspaceId: null, projectId: P, anchor: null }
+    );
+    expect(h.contextAsked).toContainEqual(
+      expect.objectContaining({ kind: "project", id: P })
+    );
+    expect(frame.context).toEqual({
+      workspaceId: S,
+      projectId: P,
+      anchor: null,
+    });
+  });
+
+  it("a pod-wide page (the pod's Home) has no space, and asks for none", () => {
+    const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
+    expect(h.contextAsked).toEqual([]);
+    expect(frame.context).toEqual(CONTEXT);
+  });
 });
 
 describe("the real overlay frame", () => {
   const states: CommandBarFrameState[] = [];
-  const draw = (open: boolean, onClose = () => undefined) => (
+  const draw = (
+    open: boolean,
+    onClose = () => undefined,
+    context: CommandBarContext = CONTEXT
+  ) => (
     <CommandBarFrame
       cellKey={KEY}
       open={open}
-      context={CONTEXT}
+      context={context}
       onClose={onClose}
       onState={(s) => states.push(s)}
     />
@@ -257,6 +410,60 @@ describe("the real overlay frame", () => {
     // The cell draws the field, the list and its card; a second surface here
     // is the box the founder saw around the palette (11 Dec 2026).
     expect(dialog.className).not.toMatch(/\bbg-|\bshadow|\brounded/);
+  });
+
+  it("its frame reads and writes in the page's project and space (never projectId null)", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    mount(
+      draw(false, undefined, {
+        workspaceId: "w-1",
+        projectId: "p-1",
+        anchor: null,
+      })
+    );
+    expect(h.hostLenses.at(-1)).toEqual({
+      workspaceId: "w-1",
+      projectId: "p-1",
+    });
+  });
+
+  it("open, Tab leaving the frame goes back into it, never to the page behind", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    mount(draw(false));
+    // Warm (hidden): no guard takes a Tab stop on the page.
+    expect(q("[data-focus-guard]")).toBeNull();
+    act(() => root!.render(draw(true)));
+    const iframe = q("iframe") as HTMLIFrameElement;
+    for (const edge of ["start", "end"]) {
+      const guard = q(`[data-focus-guard="${edge}"]`) as HTMLElement;
+      expect(guard.tabIndex).toBe(0);
+      act(() => guard.focus());
+      expect(document.activeElement).toBe(iframe);
+    }
   });
 
   it("a cell whose read fails is a failed boot, with no frame", () => {

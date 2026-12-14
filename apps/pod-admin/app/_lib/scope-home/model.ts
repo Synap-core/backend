@@ -331,8 +331,30 @@ export const AI_KEY = "ai";
 export const viewKey = (viewId: string) => `view:${viewId}`;
 
 /**
- * The ONE row the picker starts on, and only a DECLARED default (ui-composition
- * section 12): a project with no Home starts on a new whiteboard (founder,
+ * The row the CURRENT Home is, when it is one of the picker's candidates: a
+ * view it opens on, or the map cell. Anything else (a document, another
+ * cell, one this pod cannot draw, none) is no row: null.
+ */
+export function currentHomeKey(
+  home: HomeState,
+  mapCellKey: string | null
+): string | null {
+  if (home.state === "surface" && home.surface.type === "view")
+    return viewKey(home.surface.id);
+  if (
+    home.state === "cell" &&
+    mapCellKey !== null &&
+    home.cellKey === mapCellKey
+  )
+    return MAP_KEY;
+  return null;
+}
+
+/**
+ * The ONE row the picker starts on. A scope that HAS a Home starts on it
+ * (Change Home starts from what is there, when it is a listed candidate).
+ * One with none starts only on a DECLARED default (ui-composition section
+ * 12): a project with no Home starts on a new whiteboard (founder,
  * 7 Dec 2026); a space with no Home starts on the start page its INSTALLED template
  * declared (`workspaces.adminGet` `declaredHome`, computed on the pod from the
  * package definition, never from the retired `primarySurface` mirror), and
@@ -348,8 +370,16 @@ export function preselectedCandidate(input: {
   viewIds: readonly string[];
   /** The map's cell key when the bundle carries it, else null. */
   mapCellKey: string | null;
+  /** The current Home's row (`currentHomeKey`), when it has one. */
+  current?: string | null;
 }): string | null {
-  if (!input.unbound) return null;
+  if (!input.unbound) {
+    const c = input.current ?? null;
+    if (c === MAP_KEY) return input.mapCellKey !== null ? c : null;
+    return c !== null && input.viewIds.some((id) => viewKey(id) === c)
+      ? c
+      : null;
+  }
   if (input.of === "project") return WHITEBOARD_KEY;
   const d = input.declared;
   if (!d) return null;
@@ -383,4 +413,19 @@ export function visibleHomeViews<T extends { name: string; type: string }>(
     cap: HOME_VIEW_CAP,
     text: (c) => `${c.name} ${c.type}`,
   });
+}
+
+/**
+ * The name of the space a Home reads in, from the reader's own spaces
+ * (`workspaces.list`, the read the Home's write access already makes), or
+ * null when it is not there (unread, failed, or a space the reader holds no
+ * seat in): the words then say "this project's space".
+ */
+export function homeSpaceName(
+  workspaceId: string | null,
+  spaces: readonly { id: string; name?: string | null }[] | undefined
+): string | null {
+  if (!workspaceId || !spaces) return null;
+  const name = spaces.find((s) => s.id === workspaceId)?.name?.trim();
+  return name ? name : null;
 }
