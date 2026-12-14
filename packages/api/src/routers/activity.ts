@@ -30,6 +30,11 @@ import {
   ACTIVITY_SOURCES,
   parseActivityActorFilter,
 } from "@synap-core/types/activity";
+import {
+  happenedWiderWith,
+  happenedWindowMaxDays,
+  timeCapRefusal,
+} from "@synap-core/types/cell-bridge";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext } from "../access/index.js";
 import { rosterReadFor } from "../access/session-visibility.js";
@@ -42,6 +47,43 @@ import { PROPOSAL_SUBJECT_KINDS } from "../services/proposals/object-subject.js"
 import { proposalUserFloor } from "./proposals/scope-conditions.js";
 import { db, proposals, and, eq, isNotNull, count } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A `list` read with a `since` is a WINDOW of what happened, `[since, until
+ * or now)`, and takes THE time cap of its scope (`TIME_READ_CAPS.happened`):
+ * one object's history a year, one session or one goal a quarter, anything
+ * wider a month. Without `since` it is a history paged by its cursor from
+ * now back (an object's or a session's whole history), and no cap applies.
+ * Null when the window may be read; the refusal (the cap, and how to read
+ * more) otherwise.
+ */
+export function activityWindowRefusal(input: {
+  since?: string;
+  until?: string;
+  subject?: unknown;
+  sessionId?: string;
+  trackId?: string;
+}): string | null {
+  if (!input.since) return null;
+  const since = Date.parse(input.since);
+  const until = input.until ? Date.parse(input.until) : Date.now();
+  const maxDays = happenedWindowMaxDays({
+    subjectIds: input.subject ? 1 : 0,
+    subjectTypes: Boolean(input.subject),
+    // A goal narrows like a session: its sessions' acts.
+    sessionId: Boolean(input.sessionId || input.trackId),
+  });
+  if (until - since <= maxDays * DAY_MS) return null;
+  return timeCapRefusal(
+    maxDays,
+    happenedWiderWith(maxDays, {
+      narrowed: "a sessionId or a trackId",
+      named: "one subject",
+    })
+  );
+}
 
 export const activityRouter = router({
   /**
@@ -109,6 +151,10 @@ export const activityRouter = router({
           code: "BAD_REQUEST",
           message: "actor must be all | agents | me | agent:<id>",
         });
+      }
+      const tooWide = activityWindowRefusal(input);
+      if (tooWide) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: tooWide });
       }
       return listActivity({
         access: AccessContext.from(ctx).withLens(input.workspaceId),

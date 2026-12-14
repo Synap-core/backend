@@ -183,7 +183,8 @@
  *      through `relationsFromAnswer`), what a graph view's frame reads to
  *      draw the relations among its rows
  *  33  time (`time-reads.ts`): `events.window` (`from`, `to` required,
- *      `[from, to)` at most 93 days; `subjectIds`, `types`, `subjectTypes`
+ *      `[from, to)` at most its scope's `TIME_READ_CAPS` days; `subjectIds`,
+ *      `types`, `subjectTypes`
  *      list params; `sessionId`, `cursor`, `limit`), what happened, newest
  *      first, through the events door's floor, lean (`eventsWindowAnswer`)
  *      and keyset-paged, refused on a project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);

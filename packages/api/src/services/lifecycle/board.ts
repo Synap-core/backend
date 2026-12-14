@@ -6,6 +6,7 @@
  * (`resolveBoardLens`), same grouping (`groupThingsByStatus`), same windows,
  * stuck rule, unclassified column, `workedBy` and card faces. Never a copy.
  */
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -56,7 +57,9 @@ export const boardInput = z.object({
   ...boardLensInput,
   /** done/lost columns count what entered them within the last N days. */
   window: z
-    .object({ days: z.number().int().min(1).max(366) })
+    .object({
+      days: z.number().int().min(1).max(TIME_READ_CAPS.dated.narrowedDays),
+    })
     .default({ days: 30 }),
   /** Items per column (capped list; the count is always exact). */
   firstN: z.number().int().min(0).max(50).default(10),

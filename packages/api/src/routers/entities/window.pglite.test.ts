@@ -413,6 +413,13 @@ describe("entities.window — every record dated in a window, across kinds", () 
     await expect(
       window({ projectId: P, to: "2027-03-14T00:00:00.000Z" })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // THE refusal past a cap: the cap (TIME_READ_CAPS.dated.wideDays) and
+    // how to read more.
+    await expect(
+      window({ projectId: P, to: "2027-03-14T00:00:00.000Z" })
+    ).rejects.toThrow(
+      /at most 93 days for its scope: ask for consecutive windows/
+    );
     expect(
       (await window({ projectId: P, to: "2027-03-13T00:00:00.000Z" })).items
         .length

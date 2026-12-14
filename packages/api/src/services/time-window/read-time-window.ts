@@ -44,7 +44,7 @@
  * `entityReadVisibleWhere` + `projectLensWhere` for a project, and
  * `listableEntityWhere` (no probe or demo rows).
  */
-import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
+import { TIME_READ_CAPS, timeCapRefusal } from "@synap-core/types/cell-bridge";
 import {
   and,
   drizzleSql as sql,
@@ -65,11 +65,6 @@ import {
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
-/**
- * The widest window one read may ask for: the dated cap of THE time caps
- * (`TIME_READ_CAPS.dated.wideDays`, a quarter), never a second number.
- */
-export const TIME_WINDOW_MAX_DAYS = TIME_READ_CAPS.dated.wideDays;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const TIME_WINDOW_DEFAULT_LIMIT = 200;
 export const TIME_WINDOW_MAX_LIMIT = 1000;
@@ -187,13 +182,12 @@ export function assertTimeWindow(input: {
       "from must be earlier than to — that window is empty or inverted and can never match a record."
     );
   }
-  if (
-    input.to.getTime() - input.from.getTime() >
-    TIME_WINDOW_MAX_DAYS * DAY_MS
-  ) {
-    throw new TimeWindowInputError(
-      `A window spans at most ${TIME_WINDOW_MAX_DAYS} days; ask for consecutive windows (to of one = from of the next).`
-    );
+  // THE time caps, the dated ladder: a space or a project reads a quarter
+  // (`TIME_READ_CAPS.dated.wideDays`). The window names no kind or thing
+  // yet, so no narrower scope widens it.
+  const maxDays = TIME_READ_CAPS.dated.wideDays;
+  if (input.to.getTime() - input.from.getTime() > maxDays * DAY_MS) {
+    throw new TimeWindowInputError(timeCapRefusal(maxDays));
   }
 }
 
