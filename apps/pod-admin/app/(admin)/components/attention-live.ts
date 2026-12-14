@@ -167,6 +167,23 @@ function readTicket(answer: unknown): { userId: string; token: string } | null {
 }
 
 /**
+ * Another read the same socket keeps live (one socket per tab): the pushes
+ * that may change it, and its OWN coalesced refresh, so a busy stream of one
+ * read's events never refreshes the other's at that pace. `refresh` only
+ * invalidates: a read no page has mounted does not run.
+ */
+export interface LiveRead {
+  /** The pushes that may change this read. */
+  events: readonly string[];
+  /** Refresh it once (an invalidation). */
+  refresh: () => void;
+  /** At most one refresh per window: the first push at once, a burst folded. */
+  windowMs: number;
+  /** Is a read of it in flight? The refresh waits for it. */
+  busy?: () => boolean;
+}
+
+/**
  * Start the live refresh; returns its stop. Pure of React and of socket.io:
  * the page passes `open` (socket.io) and `askTicket` (the tRPC mutation).
  */
@@ -182,6 +199,8 @@ export function startAttentionLive(options: {
   clearTimer?: ClearTimer;
   /** The jitter draw (tests); `Math.random` otherwise. */
   random?: () => number;
+  /** Other reads this socket keeps live, each on its own refresh. */
+  also?: readonly LiveRead[];
 }): () => void {
   const setTimer = options.setTimer ?? defaultSetTimer;
   const clearTimer = options.clearTimer ?? defaultClearTimer;
@@ -195,6 +214,15 @@ export function startAttentionLive(options: {
       clearTimer,
     }
   );
+  const others = (options.also ?? []).map((read) => ({
+    events: read.events,
+    refresher: createCoalescedRefresh(read.refresh, {
+      windowMs: read.windowMs,
+      busy: read.busy,
+      setTimer,
+      clearTimer,
+    }),
+  }));
   let gone = false;
   let socket: AttentionSocket | null = null;
   let retry: unknown = null;
@@ -230,11 +258,21 @@ export function startAttentionLive(options: {
         if (!gone) refresher.request();
       });
     }
+    for (const other of others) {
+      for (const event of other.events) {
+        s.on(event, () => {
+          if (!gone) other.refresher.request();
+        });
+      }
+    }
     s.on("connect", () => {
       if (gone) return;
       connectedAt = Date.now();
       // A reconnect: what changed while the socket was down is unknown.
-      if (connectedBefore) refresher.request();
+      if (connectedBefore) {
+        refresher.request();
+        for (const other of others) other.refresher.request();
+      }
       connectedBefore = true;
     });
     s.on("disconnect", (reason: unknown) => {
@@ -280,6 +318,7 @@ export function startAttentionLive(options: {
   return () => {
     gone = true;
     refresher.dispose();
+    for (const other of others) other.refresher.dispose();
     if (retry !== null) clearTimer(retry);
     retry = null;
     socket?.disconnect();
