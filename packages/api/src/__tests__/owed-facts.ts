@@ -67,8 +67,22 @@ function captured(
  */
 export function captureOwedFacts(
   actual: Record<string, unknown>,
-  onFact: (fact: OwedFactCapture) => void
+  onFact: (fact: OwedFactCapture) => void,
+  opts: {
+    /**
+     * The catalog type whose owe FAILS (throws) now, or null: a test that
+     * proves a door owes IN its write's transaction makes the owe fail and
+     * reads the write rolled back with it.
+     */
+    failType?: () => string | null;
+  } = {}
 ): { oweEvent: OweEvent; oweAndDispatch: OweAndDispatch } {
+  const refuse = (f: Record<string, unknown>) => {
+    const type = `${String(f.subjectType)}.${String(f.action)}.completed`;
+    if (opts.failType?.() === type) {
+      throw new Error(`owe failed (test): ${type}`);
+    }
+  };
   // `@synap/events` exports the one-fact doors; every session door owes
   // through one of them.
   const owe = actual.oweEvent as OweEvent;
@@ -80,11 +94,13 @@ export function captureOwedFacts(
   }
   return {
     oweEvent: async (tx, f) => {
+      refuse(f);
       const owed = await owe(tx, f);
       onFact(captured(f, owed));
       return owed;
     },
     oweAndDispatch: async (f) => {
+      refuse(f);
       const owed = await oweAfter(f);
       if (owed) onFact(captured(f, owed));
       return owed;

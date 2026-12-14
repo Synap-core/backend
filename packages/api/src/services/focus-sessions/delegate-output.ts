@@ -73,6 +73,7 @@ import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { oweEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
@@ -81,6 +82,9 @@ import { gateAgentHandOff } from "./agent-hand-off.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { carrySlotKeys } from "./slot-keys.js";
+
+/** A transaction a fact can be owed in (`oweEvent`). */
+type OweExecutor = Parameters<typeof oweEvent>[0];
 
 const logger = createLogger({ module: "focus-sessions/delegate-output" });
 
@@ -356,6 +360,18 @@ export async function updateExpectedOutputsLocked(
      * Absent: this door opens its own.
      */
     executor?: unknown;
+    /**
+     * The facts this write owes (durable events E2: `oweEvent`), in ITS
+     * transaction, after the write: they commit iff the write does, so a
+     * door never owes a fact after its commit. Runs only when the slots were
+     * written (never on an abort or an unchanged array); what it throws rolls
+     * the write back. The caller delivers what it owed (`dispatchOwed`) once
+     * this returns.
+     */
+    owe?: (
+      tx: OweExecutor,
+      slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    ) => Promise<unknown>;
   } = {}
 ): Promise<boolean> {
   // A caller's transaction nests (a savepoint); the pod's database opens one.
@@ -406,6 +422,7 @@ export async function updateExpectedOutputsLocked(
       reason: mover.reason,
       cause: mover.cause ?? null,
     });
+    if (mover.owe) await mover.owe(tx, { before: current, after: next });
     return true;
   });
 }

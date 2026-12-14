@@ -58,8 +58,10 @@ import {
   focusSessions,
 } from "@synap/database";
 import {
+  dispatchOwed,
   isDualEmittedStatusUpdate,
   registerReactor,
+  type OwedEvent,
   type Reactor,
 } from "@synap/events";
 import type { ExpectedOutput, SlotAsk, SlotAskCause } from "@synap/playbooks";
@@ -79,7 +81,7 @@ import { stampDefaultOptionAuthor } from "./decision-timeout.js";
 import { reconcileOwedSince } from "../focus-sessions/update-session.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
 import {
-  logSlotsAsked,
+  oweSlotsAsked,
   stampAskProvenance,
 } from "../focus-sessions/slot-asked-event.js";
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
@@ -464,58 +466,72 @@ export async function ensureDecisionAsk(
   let before: ExpectedOutput[] = [];
   let after: ExpectedOutput[] = [];
   let wrote = false;
-  await updateExpectedOutputsLocked(homeId, (current) => {
-    // Re-checked under the lock: a concurrent emit may have just added it.
-    if (current.some((o) => isOpenDecisionAsk(o, decision.id))) return null;
-    const taken = new Set(
-      current.map((o) => normalizeExpectedLabel(o?.label) ?? "")
-    );
-    before = current;
-    // A slot that already carries this decision (answered, retired) is
-    // re-asked IN PLACE rather than duplicated.
-    const prior = current.findIndex((o) => o?.decisionId === decision.id);
-    const fresh = decisionSlot(decision, taken);
-    const asked =
-      prior >= 0
-        ? current.map((o, i) => {
-            if (i !== prior) return o;
-            const {
-              retiredAt: _r,
-              retiredReason: _rr,
-              answerPickedUpAt: _p,
-              ...rest
-            } = o;
-            const history = [
-              ...(rest.answerHistory ?? []),
-              ...(rest.answer ? [rest.answer] : []),
-            ];
-            const { answer: _a, ...kept } = rest;
-            return {
-              ...kept,
-              ...(history.length ? { answerHistory: history.slice(-10) } : {}),
-              owner: "human" as const,
-              blockedReason: "decision" as const,
-              why: fresh.why,
-              ask: fresh.ask,
-              owedSince: fresh.owedSince,
-            };
-          })
-        : [...current, fresh];
-    after = stampAskProvenance(current, asked, {
-      askedBy: decision.agentUserId,
-      askCause: decisionAskCause(decision),
-    });
-    wrote = true;
-    return after;
-  });
+  // The ask AS POSED (`focus_session.slot_asked`), owed in the write's own
+  // transaction (durable events E2) and delivered after it.
+  let askedOwed: OwedEvent[] = [];
+  const sessionId = homeId;
+  await updateExpectedOutputsLocked(
+    homeId,
+    (current) => {
+      // Re-checked under the lock: a concurrent emit may have just added it.
+      if (current.some((o) => isOpenDecisionAsk(o, decision.id))) return null;
+      const taken = new Set(
+        current.map((o) => normalizeExpectedLabel(o?.label) ?? "")
+      );
+      before = current;
+      // A slot that already carries this decision (answered, retired) is
+      // re-asked IN PLACE rather than duplicated.
+      const prior = current.findIndex((o) => o?.decisionId === decision.id);
+      const fresh = decisionSlot(decision, taken);
+      const asked =
+        prior >= 0
+          ? current.map((o, i) => {
+              if (i !== prior) return o;
+              const {
+                retiredAt: _r,
+                retiredReason: _rr,
+                answerPickedUpAt: _p,
+                ...rest
+              } = o;
+              const history = [
+                ...(rest.answerHistory ?? []),
+                ...(rest.answer ? [rest.answer] : []),
+              ];
+              const { answer: _a, ...kept } = rest;
+              return {
+                ...kept,
+                ...(history.length
+                  ? { answerHistory: history.slice(-10) }
+                  : {}),
+                owner: "human" as const,
+                blockedReason: "decision" as const,
+                why: fresh.why,
+                ask: fresh.ask,
+                owedSince: fresh.owedSince,
+              };
+            })
+          : [...current, fresh];
+      after = stampAskProvenance(current, asked, {
+        askedBy: decision.agentUserId,
+        askCause: decisionAskCause(decision),
+      });
+      wrote = true;
+      return after;
+    },
+    {
+      owe: async (tx, slots) => {
+        askedOwed = await oweSlotsAsked(tx, {
+          userId: decision.userId,
+          sessionId,
+          before: slots.before,
+          after: slots.after,
+          agentUserId: decision.agentUserId,
+        });
+      },
+    }
+  );
   if (wrote) {
-    await logSlotsAsked({
-      userId: decision.userId,
-      sessionId: homeId,
-      before,
-      after,
-      agentUserId: decision.agentUserId,
-    });
+    await dispatchOwed(askedOwed);
     const { notifySessionNeedsYou } =
       await import("../focus-sessions/notify-needs-you.js");
     await notifySessionNeedsYou({

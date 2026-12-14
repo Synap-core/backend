@@ -61,6 +61,8 @@ import {
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
+import { oweSlotsAsked } from "../slot-asked-event.js";
+import type { OwedEvent } from "@synap/events";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
@@ -417,17 +419,29 @@ export function criterionVerdictOf(
  * thrown over a session that exists. `outputs` is the list as written, `null`
  * when nothing changed.
  */
-export async function fileDeclaredGradeSlots(sessionId: string): Promise<{
+export async function fileDeclaredGradeSlots(
+  sessionId: string,
+  opts: {
+    /**
+     * Owe the grade asks this write POSES (`focus_session.slot_asked`) in
+     * its own transaction, as this caller's: the caller delivers
+     * `askedOwed` (`dispatchOwed`). Absent: none owed.
+     */
+    asked?: { userId: string; agentUserId: string | null };
+  } = {}
+): Promise<{
   filed: string[];
   outputs: ExpectedOutput[] | null;
+  askedOwed: OwedEvent[];
   error?: string;
 }> {
+  let askedOwed: OwedEvent[] = [];
   try {
     const session = await db.query.focusSessions.findFirst({
       where: eq(focusSessions.id, sessionId),
       columns: { criteria: true, userId: true, expectedOutputs: true },
     });
-    if (!session) return { filed: [], outputs: null };
+    if (!session) return { filed: [], outputs: null, askedOwed };
     const criteria = readCriteria(session.criteria);
     // Nothing declares a grade and no declared grade slot is left to withdraw:
     // no evaluation read, no lock (most writes to most sessions).
@@ -435,7 +449,7 @@ export async function fileDeclaredGradeSlots(sessionId: string): Promise<{
       ? (session.expectedOutputs as ExpectedOutput[])
       : [];
     if (!criteria.some(declaresGrade) && !stored.some(isDeclaredGradeSlot)) {
-      return { filed: [], outputs: null };
+      return { filed: [], outputs: null, askedOwed };
     }
     const graded = new Set(
       (await listSessionEvaluations({ sessionId, userId: session.userId }))
@@ -443,12 +457,29 @@ export async function fileDeclaredGradeSlots(sessionId: string): Promise<{
         .map((r) => r.criterionKey)
     );
     let result: ReturnType<typeof reconcileGradeSlots> = null;
-    await updateExpectedOutputsLocked(sessionId, (current) => {
-      result = reconcileGradeSlots(current, criteria, graded);
-      return result?.outputs ?? null;
-    });
+    const asked = opts.asked;
+    await updateExpectedOutputsLocked(
+      sessionId,
+      (current) => {
+        result = reconcileGradeSlots(current, criteria, graded);
+        return result?.outputs ?? null;
+      },
+      asked
+        ? {
+            owe: async (tx, slots) => {
+              askedOwed = await oweSlotsAsked(tx, {
+                userId: asked.userId,
+                sessionId,
+                before: slots.before,
+                after: slots.after,
+                agentUserId: asked.agentUserId,
+              });
+            },
+          }
+        : {}
+    );
     const written = result as ReturnType<typeof reconcileGradeSlots>;
-    if (!written) return { filed: [], outputs: null };
+    if (!written) return { filed: [], outputs: null, askedOwed };
     // The list as stored (the lock stamps the new slot's key).
     const row = await db.query.focusSessions.findFirst({
       where: eq(focusSessions.id, sessionId),
@@ -459,11 +490,12 @@ export async function fileDeclaredGradeSlots(sessionId: string): Promise<{
       outputs: Array.isArray(row?.expectedOutputs)
         ? (row.expectedOutputs as ExpectedOutput[])
         : written.outputs,
+      askedOwed,
     };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     logger.warn({ err, sessionId }, "declared grade slots not reconciled");
-    return { filed: [], outputs: null, error };
+    return { filed: [], outputs: null, askedOwed: [], error };
   }
 }
 
