@@ -15,9 +15,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-vi.mock("../../../lib/trpc", () => ({ POD_URL: "https://pod.test" }));
-
+import { setPodAddress } from "../../../lib/pod-address";
 import { useVoiceDoor } from "./voice-door";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`).
+setPodAddress("https://pod.test");
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;

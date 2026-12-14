@@ -14,7 +14,8 @@
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { POD_URL, trpc } from "../../../lib/trpc";
+import { trpc } from "../../../lib/trpc";
+import { podUrlOrNull } from "../../../lib/pod-address";
 import {
   ATTENTION_READ_PATHS,
   startAttentionLive,
@@ -27,7 +28,8 @@ export function useAttentionLive(): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!POD_URL) return;
+    const pod = podUrlOrNull();
+    if (!pod) return;
     return startAttentionLive({
       askTicket: () => utils.client.realtime.presenceTicket.mutate(),
       caches: utils,
@@ -47,7 +49,7 @@ export function useAttentionLive(): void {
       ],
       open: async (auth) => {
         const { io } = await import("socket.io-client");
-        const socket = io(`${POD_URL.replace(/\/+$/, "")}/presence`, {
+        const socket = io(`${pod.replace(/\/+$/, "")}/presence`, {
           path: "/socket.io/",
           // Wired first, then connected (`startAttentionLive`).
           autoConnect: false,

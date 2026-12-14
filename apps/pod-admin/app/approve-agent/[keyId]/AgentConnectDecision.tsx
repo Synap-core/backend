@@ -16,11 +16,11 @@
  * Each host draws its own frame and its own outcome.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@heroui/react";
 import { Check } from "lucide-react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { publicPodUrl } from "../../../lib/public-pod-url";
+import { usePodAddress } from "../../../lib/pod-address";
 import {
   approveLabel,
   viewPendingAccess,
@@ -69,7 +69,7 @@ export type AgentConnectStep =
 
 export function useAgentConnect(keyId: string, agentType: string) {
   const [step, setStep] = useState<AgentConnectStep>({ kind: "idle" });
-  const podUrl = useMemo(() => publicPodUrl(), []);
+  const podUrl = usePodAddress();
   const [details, setDetails] = useState<DetailsRead>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The agent's other connections the person chose to switch off too.
