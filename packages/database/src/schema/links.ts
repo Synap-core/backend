@@ -321,9 +321,9 @@ export type LinkType =
  * W2 L1; decision 0180ee35: a link is never deleted to express a change of
  * state). Only these three are stored (plan D1):
  *
- *   - `active`   — the relationship holds. Once the unique edge index is
- *                  partial (plan D4, L2) it is the only state the index
- *                  covers, so a released pair is linked again as a NEW row.
+ *   - `active`   — the relationship holds. The unique edge index covers
+ *                  only this state (0521), so a released pair is linked
+ *                  again as a NEW row.
  *   - `released` — it held, and was let go (a dependency dropped, an
  *                  assignment ended). A fact about the LINK, so it is stored,
  *                  with `released_at` / `released_by` / `release_reason`.
@@ -406,14 +406,20 @@ export const links = pgTable(
     fromIdx: index("idx_links_from").on(table.fromType, table.fromId),
     toIdx: index("idx_links_to").on(table.toType, table.toId),
     typeIdx: index("idx_links_type").on(table.linkType),
-    /** One edge per (from, to, type). Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`. */
-    uniqueEdge: uniqueIndex("idx_links_unique_edge").on(
-      table.fromType,
-      table.fromId,
-      table.toType,
-      table.toId,
-      table.linkType
-    ),
+    /**
+     * One ACTIVE edge per (from, to, type) (0521): a released or voided row
+     * stays as history and the pair can be linked again. See
+     * `LINK_UNIQUE_EDGE_CONFLICT`.
+     */
+    uniqueEdge: uniqueIndex("idx_links_unique_edge")
+      .on(
+        table.fromType,
+        table.fromId,
+        table.toType,
+        table.toId,
+        table.linkType
+      )
+      .where(sql`state = 'active'`),
     /** Finds the rows that point at a deleted successor (the FK's SET NULL). */
     replacedByIdx: index("idx_links_replaced_by")
       .on(table.replacedByLinkId)
@@ -430,8 +436,8 @@ export const links = pgTable(
  * edge: `.onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)`. Raw SQL spells it
  * `ON CONFLICT (from_type, from_id, to_type, to_id, link_type) WHERE state = 'active'`.
  *
- * Why the predicate: `idx_links_unique_edge` becomes partial on
- * `state = 'active'` (plan D4, lane L2), so that a released pair can be linked
+ * Why the predicate: `idx_links_unique_edge` is partial on
+ * `state = 'active'` (0521, plan D4, lane L2), so that a released pair can be linked
  * again as a new row while the old row stays as history. Postgres infers a
  * PARTIAL unique index as the arbiter only when the conflict clause carries a
  * predicate that implies the index's own; a bare column list then fails with
