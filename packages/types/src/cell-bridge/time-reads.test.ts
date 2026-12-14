@@ -18,7 +18,9 @@ import {
   CELL_BRIDGE_PROJECT_MERGED_OPS,
   CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_READ_OPS,
+  TIME_READ_CAPS,
   TIME_READ_MAX_DAYS,
+  happenedWindowMaxDays,
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
   entitiesWindowAnswer,
@@ -228,5 +230,50 @@ describe("entitiesWindowAnswer — identity, status and dates, never properties"
     expect(() => entitiesWindowAnswer({ truncated: false })).toThrow(
       /could not be read/
     );
+  });
+});
+
+describe("THE time caps: the window widens as the scope narrows", () => {
+  it("are one constant: happened 31 d wide, 93 d narrowed, a year for <=50 named subjects; dated 93 d; prior run 7 d", () => {
+    expect(TIME_READ_CAPS).toEqual({
+      happened: {
+        wideDays: 31,
+        narrowedDays: 93,
+        namedDays: 366,
+        namedMax: 50,
+      },
+      dated: { wideDays: 93, narrowedDays: 366 },
+      priorSettledRunDays: 7,
+    });
+    expect(TIME_READ_MAX_DAYS).toBe(TIME_READ_CAPS.dated.wideDays);
+    expect(Object.isFrozen(TIME_READ_CAPS.happened)).toBe(true);
+  });
+
+  it("happenedWindowMaxDays reads the ladder from what the read names", () => {
+    expect(happenedWindowMaxDays({})).toBe(31);
+    expect(happenedWindowMaxDays({ sessionId: true })).toBe(93);
+    expect(happenedWindowMaxDays({ types: true })).toBe(93);
+    // Named subjects with their types: the subject index's leading column.
+    expect(happenedWindowMaxDays({ subjectIds: 1, subjectTypes: true })).toBe(
+      366
+    );
+    expect(happenedWindowMaxDays({ subjectIds: 50, subjectTypes: true })).toBe(
+      366
+    );
+    // Without their types (92-125 ms for one rare subject over a year) or
+    // more than 50: narrowed, not named.
+    expect(happenedWindowMaxDays({ subjectIds: 1 })).toBe(93);
+    expect(happenedWindowMaxDays({ subjectIds: 51, subjectTypes: true })).toBe(
+      93
+    );
+  });
+
+  it("timeWindowProblem takes the scope's cap", () => {
+    const from = new Date(Date.UTC(2026, 0, 1));
+    const at = (days: number) => new Date(from.getTime() + days * DAY);
+    expect(timeWindowProblem(from, at(31), 31)).toBeNull();
+    expect(timeWindowProblem(from, at(32), 31)).toMatch(/at most 31 days/);
+    expect(timeWindowProblem(from, at(366), 366)).toBeNull();
+    expect(timeWindowProblem(from, at(367), 366)).toMatch(/366 days/);
   });
 });

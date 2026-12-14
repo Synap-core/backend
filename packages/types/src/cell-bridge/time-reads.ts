@@ -22,8 +22,75 @@ function listOf(value: unknown, what: string): unknown[] {
   return value;
 }
 
-/** The widest window one time read may ask for: a quarter. */
-export const TIME_READ_MAX_DAYS = 93;
+/**
+ * THE time caps (founder, 14 Dec 2026: "the time limit should possibly be
+ * extended ... only if we filter to one or a few objects; and a 1-year cap
+ * would be interesting for certain use cases"): how wide one time read may
+ * be scales with how narrow its scope is. ONE constant: every time read and
+ * the time-architecture plan (research session 9c36edea) read and extend it,
+ * never a second number.
+ *
+ *  - `happened` (`events.window`): `wideDays` for a space or the pod,
+ *    `narrowedDays` for one session or named event types, `namedDays` for at
+ *    most `namedMax` named subjects of named subject types (the subject index
+ *    is then probed on its leading column).
+ *  - `dated` (`entities.window`): `wideDays` for a space or a project,
+ *    `narrowedDays` reserved for a read narrowed to named kinds or things.
+ *  - `priorSettledRunDays`: how far before its cursor the change feed looks
+ *    for an earlier settled run of the same key (decision 7d2c2899).
+ *
+ * MEASURED on the founder's pod (14 Dec 2026, read-only, 101-row pages under
+ * the events floor): pod-wide 31 d plans in 2-10 ms and runs in 78-82 ms, 93 d
+ * 72-76 ms (the floor's cost, not the range's); one subject (13,534 events a
+ * year) over 366 d 4-8 ms, the 50 busiest subjects over 366 d 1.7-2.0 ms; a
+ * subject with ONE event over 366 d 92-125 ms without its subject type and
+ * 3-4 ms with it; one type (dev.pr_merged) over 93 d 1.1-1.5 ms; one session
+ * whose events sit in compressed chunks over 93 d 205-354 ms.
+ */
+export const TIME_READ_CAPS = Object.freeze({
+  happened: Object.freeze({
+    wideDays: 31,
+    narrowedDays: 93,
+    namedDays: 366,
+    namedMax: 50,
+  }),
+  dated: Object.freeze({ wideDays: 93, narrowedDays: 366 }),
+  priorSettledRunDays: 7,
+});
+
+/**
+ * The widest window a read of what is DATED may ask for without naming
+ * things: `TIME_READ_CAPS.dated.wideDays` (frame contract 33's flat cap).
+ */
+export const TIME_READ_MAX_DAYS = TIME_READ_CAPS.dated.wideDays;
+
+/** How narrow an `events.window` read is: what it names. */
+export interface HappenedWindowScope {
+  /** How many subjects it names (`subjectIds`). */
+  subjectIds?: number;
+  /** Whether it names their subject types (`subjectTypes`). */
+  subjectTypes?: boolean;
+  /** Whether it reads one session (`sessionId`). */
+  sessionId?: boolean;
+  /** Whether it names exact event types (`types`). */
+  types?: boolean;
+}
+
+/**
+ * The widest window an `events.window` read of this scope may ask for
+ * ({@link TIME_READ_CAPS}`.happened`): named subjects of named subject types
+ * (at most `namedMax`) a year, one session or named event types a quarter,
+ * anything else a month.
+ */
+export function happenedWindowMaxDays(scope: HappenedWindowScope): number {
+  const caps = TIME_READ_CAPS.happened;
+  const named = scope.subjectIds ?? 0;
+  if (named > 0 && named <= caps.namedMax && scope.subjectTypes) {
+    return caps.namedDays;
+  }
+  if (named > 0 || scope.sessionId || scope.types) return caps.narrowedDays;
+  return caps.wideDays;
+}
 /** The rows one `events.window` page carries by default. */
 export const EVENTS_WINDOW_DEFAULT_LIMIT = 100;
 /** The most rows one `events.window` page carries. */
@@ -41,18 +108,23 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Why a window `[from, to)` cannot be read, or null when it can: both ends
- * are instants, `from` is before `to`, and it spans at most
- * {@link TIME_READ_MAX_DAYS} days.
+ * are instants, `from` is before `to`, and it spans at most `maxDays` days
+ * (default {@link TIME_READ_MAX_DAYS}; an `events.window` read passes
+ * {@link happenedWindowMaxDays} of its scope).
  */
-export function timeWindowProblem(from: Date, to: Date): string | null {
+export function timeWindowProblem(
+  from: Date,
+  to: Date,
+  maxDays: number = TIME_READ_MAX_DAYS
+): string | null {
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) {
     return "A window needs `from` and `to`, two ISO-8601 instants.";
   }
   if (!(from.getTime() < to.getTime())) {
     return "A window's `from` must be before its `to` (`to` is exclusive).";
   }
-  if (to.getTime() - from.getTime() > TIME_READ_MAX_DAYS * DAY_MS) {
-    return `A window spans at most ${TIME_READ_MAX_DAYS} days; ask for consecutive windows (to of one = from of the next).`;
+  if (to.getTime() - from.getTime() > maxDays * DAY_MS) {
+    return `A window of this scope spans at most ${maxDays} days; ask for consecutive windows (to of one = from of the next), or name fewer things for a wider one.`;
   }
   return null;
 }

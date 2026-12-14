@@ -431,3 +431,84 @@ describe("events.window — the same floor, always bounded, lean, keyset-paged (
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
+
+describe("events.window — scope-scaled caps and a cheap, exact page order", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const win = async (ctx: never, input: Record<string, unknown>) =>
+    eventsRouter.createCaller(ctx).window(input as never);
+  const CAROL = "carol-ev";
+  const AT = new Date(Date.now() - 5 * 60 * 1000);
+  const TIE = Array.from({ length: 5 }, () => randomUUID());
+  const BEFORE = randomUUID();
+  const AFTER = randomUUID();
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [CAROL]);
+    // A batch write: five of Carol's personal events at ONE instant, one
+    // before it and one after it.
+    const at = (ms: number) => new Date(AT.getTime() + ms).toISOString();
+    for (const [id, when] of [
+      ...TIE.map((id) => [id, at(0)] as const),
+      [BEFORE, at(-1000)] as const,
+      [AFTER, at(1000)] as const,
+    ]) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, $2, 'entity.update.completed', $3, 'entity', '{}'::jsonb, $4, null)`,
+        [id, when, randomUUID(), CAROL]
+      );
+    }
+  });
+
+  it("pages a tie at the page's edge exactly: every row once, newest first, ties by id", async () => {
+    const window = {
+      from: new Date(Date.now() - DAY),
+      to: new Date(Date.now() + DAY),
+    };
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const r = await win(human(CAROL), {
+        ...window,
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...r.items.map((i) => i.id));
+      if (!r.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    expect(seen).toEqual([AFTER, ...[...TIE].sort().reverse(), BEFORE]);
+  });
+
+  it("a wide read is a month; one session or named types a quarter; named, typed subjects a year", async () => {
+    const to = new Date();
+    const back = (days: number) => new Date(to.getTime() - days * DAY);
+    await expect(
+      win(human(ALICE), { from: back(32), to })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      win(human(ALICE), { from: back(31), to })
+    ).resolves.toBeDefined();
+    await expect(
+      win(human(ALICE), { from: back(93), to, sessionId: S_ROSTER })
+    ).resolves.toBeDefined();
+    await expect(
+      win(human(ALICE), { from: back(93), to, types: ["entity.created"] })
+    ).resolves.toBeDefined();
+    await expect(
+      win(human(ALICE), {
+        from: back(366),
+        to,
+        subjectIds: [S_PRIVATE],
+        subjectTypes: ["focus_session"],
+      })
+    ).resolves.toBeDefined();
+    // Named subjects without their types are refused at any width, with why.
+    await expect(
+      win(human(ALICE), { from: back(7), to, subjectIds: [S_PRIVATE] })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/needs `subjectTypes`/),
+    });
+  });
+});
