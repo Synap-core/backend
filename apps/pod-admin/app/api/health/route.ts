@@ -9,7 +9,7 @@ import { getErrorLedger } from "../../../lib/error-ledger";
  * ask without a Kratos session. It answers from this process alone (no pod
  * call): `{ok, app, errors}`, and 503 `degraded: "render-errors"` while the
  * console has failed at least POD_ADMIN_HEALTH_ERROR_THRESHOLD (default 3)
- * renders in the last 60 s (`lib/console-health.ts`). Not force-static: the
+ * renders in the last 60 s (`lib/console-health.ts`). Never prerendered: the
  * answer changes with the ledger.
  *
  * `?probe=liveness` is the container healthcheck's door: the same body, always
