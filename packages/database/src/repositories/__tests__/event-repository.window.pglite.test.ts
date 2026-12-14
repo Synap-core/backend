@@ -132,6 +132,14 @@ describe("searchEvents — the window options", () => {
     ]);
   });
 
+  it("a lean read is a window read: without its lower bound it is refused, nothing sent", async () => {
+    seen.length = 0;
+    await expect(repo.searchEvents({ lean: true, limit: 1 })).rejects.toThrow(
+      /needs fromDate/
+    );
+    expect(seen).toHaveLength(0);
+  });
+
   it("a lean read selects no payload", async () => {
     seen.length = 0;
     const [row] = await repo.searchEvents({ ...WINDOW, lean: true, limit: 1 });

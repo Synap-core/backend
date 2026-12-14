@@ -892,9 +892,15 @@ export class EventRepository {
       dataEquals?: { key: string; value: string };
     } = {}
   ): Promise<EventRecord[]> {
+    // A lean read is a window read (`events.window`): it is never sent
+    // without its lower time bound, which is appended below at run time.
+    if (filters.lean && !filters.fromDate) {
+      throw new Error("searchEvents: a lean read needs fromDate (a window)");
+    }
     const opened = openEventsWhere(
       filters.lean
-        ? `SELECT ${LEAN_EVENT_COLUMNS} FROM events`
+        ? // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
+          `SELECT ${LEAN_EVENT_COLUMNS} FROM events`
         : "SELECT * FROM events",
       filters.visibleWhere
     );
