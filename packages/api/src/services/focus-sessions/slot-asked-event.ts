@@ -24,13 +24,14 @@ import {
   type Ask,
   type AskCardSlot,
 } from "@synap-core/types/ask";
-import { logEvent } from "../../lib/event-helpers.js";
+import { db, eq, focusSessions } from "@synap/database";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { storedTwins } from "./slot-keys.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
+  FOCUS_SESSION_SLOT_ASK_ACTION,
 } from "./lifecycle-events.js";
 
 const logger = createLogger({ module: "slot-asked-event" });
@@ -225,7 +226,13 @@ export function slotAskedEventData(
   };
 }
 
-/** Log one `slot_asked` row per newly posed ask. Never throws. */
+/**
+ * One `focus_session.slot_asked` fact per newly posed ask, OWED and delivered
+ * (durable-events E2, FULL): its history row, then every reactor. Called
+ * after the slot write committed, so each fact is owed in its own
+ * transaction right after it (the write's door spans several), never fired
+ * and forgotten. Never throws.
+ */
 export async function logSlotsAsked(p: {
   userId: string;
   sessionId: string;
@@ -234,24 +241,46 @@ export async function logSlotsAsked(p: {
   agentUserId?: string | null;
 }): Promise<number> {
   const asked = newlyAskedSlots(p.before, p.after);
+  if (asked.length === 0) return 0;
+  let workspaceId: string | null = null;
+  try {
+    const [row] = await db
+      .select({ workspaceId: focusSessions.workspaceId })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.sessionId))
+      .limit(1);
+    workspaceId = row?.workspaceId ?? null;
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: p.sessionId },
+      "slot_asked: the session's space could not be read — owed without it"
+    );
+  }
+  const owed: OwedEvent[] = [];
   for (const slot of asked) {
     try {
-      await logEvent(
-        p.userId,
-        FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
-        slotAskedEventData(p.sessionId, slot, p.agentUserId ?? null),
-        {
-          subjectId: p.sessionId,
+      owed.push(
+        await oweEvent(db, {
           subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+          action: FOCUS_SESSION_SLOT_ASK_ACTION,
+          subjectId: p.sessionId,
+          userId: p.userId,
+          workspaceId,
+          sessionId: p.sessionId,
+          agentUserId: p.agentUserId ?? null,
           source: p.agentUserId ? "intelligence" : "api",
-        }
+          data: slotAskedEventData(p.sessionId, slot, p.agentUserId ?? null),
+          delivery: "full",
+        })
       );
     } catch (err) {
       logger.error(
         { err, sessionId: p.sessionId, label: slot.label },
-        "slot_asked history row FAILED to append — the ask is on the slot, but its posed form is not recorded"
+        "slot_asked FAILED to be owed — the ask is on the slot, but its posed form is not recorded"
       );
     }
   }
+  // Delivered in owe order; never throws (the sweeper retries what fails).
+  if (owed.length > 0) await dispatchOwed(owed);
   return asked.length;
 }
