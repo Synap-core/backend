@@ -3187,6 +3187,11 @@ export const focusSessionsRouter = router({
             partIds: grantParts.map((p) => p.id),
           });
         }
+        return null;
+      });
+      // NEGCTL: owed after the grant committed.
+      const granted2 = await (async (tx: typeof db) => {
+        void granted;
         return oweEvent(tx, {
           subjectType: "focus_session",
           action: "grant_capability",
@@ -3200,8 +3205,8 @@ export const focusSessionsRouter = router({
           },
           delivery: "full",
         });
-      });
-      await dispatchOwed(granted);
+      })(db);
+      await dispatchOwed(granted2);
 
       return { granted: true, status: "granted" as const };
     }),
