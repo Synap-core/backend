@@ -47,7 +47,14 @@ const STARTERS = join(
  * Slots that intentionally have no boot-time filler. Each entry must say WHY;
  * an empty reason is the same as no entry.
  */
-const UNFILLED_BY_DESIGN: Record<string, string> = {};
+const UNFILLED_BY_DESIGN: Record<string, string> = {
+  // A many-slot seam, not one IoC slot: each Wait effect kind is registered
+  // by the PR that brings its door (the first, `regrade_gate`, in W-off-a,
+  // which removes this entry). Until then every kind is empty and a Wait of
+  // that kind stays waiting (`effect_unavailable`), fail-closed.
+  registerWaitEffect:
+    "W-seam ships the seam before its first effect; W-off-a registers regrade_gate at boot and removes this entry",
+};
 
 function read(file: string): string {
   if (!existsSync(file)) {
