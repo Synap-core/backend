@@ -338,10 +338,10 @@ export function KnowhowEditForm({
           <SegmentedChoice
             radio
             ariaLabel={t("fact.agents")}
-            active={allAgents ? "all" : "some"}
-            onSelect={(key) => setAllAgents(key === "all")}
+            active={allAgents ? "every" : "some"}
+            onSelect={(key) => setAllAgents(key === "every")}
             options={[
-              { key: "all", label: t("agents.all") },
+              { key: "every", label: t("agents.every") },
               { key: "some", label: t("agents.some") },
             ]}
           />

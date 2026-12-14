@@ -169,7 +169,7 @@ export function skillFacts(
       value: withDoor(
         limited.length > 0
           ? limited.map((a) => humanizeToken(a)).join(", ")
-          : t("agents.all"),
+          : t("agents.every"),
         doors?.agents
       ),
     },

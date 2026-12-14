@@ -92,6 +92,7 @@ vi.mock("react", async (importOriginal) => {
   return { ...actual, default: { ...actual, useState }, useState };
 });
 
+import { navHref } from "../../../../lib/console-nav";
 import AgentsPage from "../page";
 import AgentPage from "../[id]/page";
 import { SynapAiAccess } from "../../../_lib/access/synap-ai-access";
@@ -592,7 +593,8 @@ describe("/agents/[id]: the four tabs", () => {
     expect(page).toContain("Only me");
     expect(page).toContain("Its skill is off");
     expect(html).toContain('href="/knowhow"');
-    expect(html).toContain('href="/rules"');
+    // Rules' own page, wherever the console puts it (Know-how's, since W4).
+    expect(html).toContain(`href="${navHref("rules")}"`);
   });
 
   it("an agent that connects by itself is told once that no rule is pushed", () => {
