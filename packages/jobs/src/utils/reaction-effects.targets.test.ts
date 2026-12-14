@@ -5,8 +5,11 @@
  * `explicit-target-effects.pglite.test.ts`).
  */
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
-vi.mock("@synap/database", () => ({}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {})
+);
 vi.mock("@synap/events", () => ({}));
 
 import {
