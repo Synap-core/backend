@@ -434,4 +434,59 @@ describe("update_session — fields already on file (A4 check 2, review item 4)"
       )
     ).toBe(true);
   });
+
+  /** A form on `contact`'s email, filed through the real door; returns its warnings. */
+  async function askEmail(contact: string): Promise<string[]> {
+    const id = await session();
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: "Grace's email?",
+          owner: "human",
+          blockedReason: "decision",
+          unblocks: "The intro mail",
+          ref: { kind: "entity", id: contact },
+          ask: {
+            mode: "form",
+            form: { fields: [{ key: "email", label: "Email", type: "text" }] },
+          },
+        } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    return warningsOf(res);
+  }
+
+  it("an entity whose provenance is ai_agent (no agent user on the row) is said written by an agent", async () => {
+    const contact = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, created_by_kind)
+       values ($1, $2, 'person', 'Grace', $3::jsonb, 'ai_agent')`,
+      [contact, USER, JSON.stringify({ email: "grace@x.io" })]
+    );
+    const warnings = await askEmail(contact);
+    expect(
+      warnings.some((w) =>
+        /Email = "grace@x\.io" \(written by an agent, not the person\)/.test(w)
+      )
+    ).toBe(true);
+  });
+
+  it("CONTROL: an entity the person wrote is never said written by an agent", async () => {
+    const contact = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, created_by_kind)
+       values ($1, $2, 'person', 'Grace', $3::jsonb, 'human')`,
+      [contact, USER, JSON.stringify({ email: "grace@x.io" })]
+    );
+    const warnings = await askEmail(contact);
+    expect(
+      warnings.some((w) => /"Grace's email\?" was not asked/.test(w))
+    ).toBe(true);
+    expect(warnings.some((w) => /written by an agent/.test(w))).toBe(false);
+  });
 });
