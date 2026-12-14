@@ -173,14 +173,12 @@ import {
   type BlockExpectedOutputResult,
 } from "./block-output.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
-import { emitSideEffects } from "@synap/events";
-import { logEvent } from "../../lib/event-helpers.js";
+import { oweAndDispatch } from "@synap/events";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_RELAY_CORRECT_ACTION,
-  FOCUS_SESSION_RELAY_CORRECTED_EVENT_TYPE,
-  FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE,
-  FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE,
+  FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
+  FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
 } from "./lifecycle-events.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { shortenTitle } from "@synap-core/types/titles";
@@ -1765,7 +1763,7 @@ export async function notMineSessionSlot(p: {
       eq(focusSessions.id, p.sessionId),
       eq(focusSessions.userId, p.userId)
     ),
-    columns: { id: true, channelId: true },
+    columns: { id: true, channelId: true, workspaceId: true },
   });
   const result = await unblockExpectedOutput(p);
   if (result.status !== "unblocked" || !session) return result;
@@ -1795,33 +1793,30 @@ export async function notMineSessionSlot(p: {
       );
     }
   }
-  try {
-    await logEvent(
-      p.userId,
-      FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE,
-      {
-        sessionId: session.id,
-        expectedLabel: result.expectedLabel,
-        kind: result.kind,
-        blockedReason: slot.blockedReason ?? null,
-        askMode: slot.ask?.mode ?? null,
-        askedBy: slot.askedBy ?? null,
-        handedBackBy: p.userId,
-        handedBackAt: at,
-        messageId,
-      },
-      {
-        subjectId: session.id,
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        source: "api",
-      }
-    );
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: session.id },
-      "not mine: the history row failed — the slot is handed back"
-    );
-  }
+  // The hand-back's event (durable-events E2, FULL), owed once the stamp
+  // and the room line are in: its history row, then every reactor. Never
+  // throws; a committed hand-back never comes back as a 500.
+  await oweAndDispatch({
+    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+    action: FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
+    subjectId: session.id,
+    userId: p.userId,
+    workspaceId: session.workspaceId ?? null,
+    sessionId: session.id,
+    source: "api",
+    data: {
+      sessionId: session.id,
+      expectedLabel: result.expectedLabel,
+      kind: result.kind,
+      blockedReason: slot.blockedReason ?? null,
+      askMode: slot.ask?.mode ?? null,
+      askedBy: slot.askedBy ?? null,
+      handedBackBy: p.userId,
+      handedBackAt: at,
+      messageId,
+    },
+    delivery: "full",
+  });
   return result;
 }
 
@@ -2686,31 +2681,27 @@ async function withdrawRelayedQuestion(p: {
   if (!questionId && !handedBack) return { status: "not_open" };
 
   const expectedLabel = p.slot?.label ?? null;
-  try {
-    await logEvent(
-      p.userId,
-      FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE,
-      {
-        sessionId: p.sessionId,
-        expectedLabel,
-        questionId,
-        withdrawnBy: p.agentUserId,
-        note,
-        handedBack,
-        withdrawnAt: p.now.toISOString(),
-      },
-      {
-        subjectId: p.sessionId,
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        source: "api",
-      }
-    );
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: p.sessionId },
-      "relay withdraw: the history row failed — the withdraw stands"
-    );
-  }
+  // The withdraw's event (durable-events E2, FULL), owed once its writes
+  // are in. Never throws: the withdraw stands.
+  await oweAndDispatch({
+    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+    action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
+    subjectId: p.sessionId,
+    userId: p.userId,
+    sessionId: p.sessionId,
+    agentUserId: p.agentUserId,
+    source: "api",
+    data: {
+      sessionId: p.sessionId,
+      expectedLabel,
+      questionId,
+      withdrawnBy: p.agentUserId,
+      note,
+      handedBack,
+      withdrawnAt: p.now.toISOString(),
+    },
+    delivery: "full",
+  });
   return {
     status: "withdrawn",
     questionId,
@@ -3013,27 +3004,20 @@ export async function correctRelayedAnswer(p: {
     relayedBy: result.relayedBy,
     correctedAt: now.toISOString(),
   };
-  try {
-    await logEvent(p.userId, FOCUS_SESSION_RELAY_CORRECTED_EVENT_TYPE, data, {
-      subjectId: session.id,
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      source: "api",
-    });
-    await emitSideEffects({
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
-      subjectId: session.id,
-      userId: p.userId,
-      workspaceId: session.workspaceId ?? undefined,
-      sessionId: session.id,
-      data,
-    });
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: session.id },
-      "relay correction: the history row / reactor hop failed — the correction stands"
-    );
-  }
+  // The correction's event (durable-events E2, FULL), owed once its writes
+  // are in: its history row, then every reactor. Never throws: the
+  // correction stands.
+  await oweAndDispatch({
+    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+    action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
+    subjectId: session.id,
+    userId: p.userId,
+    workspaceId: session.workspaceId ?? null,
+    sessionId: session.id,
+    source: "api",
+    data,
+    delivery: "full",
+  });
   return result;
 }
 
