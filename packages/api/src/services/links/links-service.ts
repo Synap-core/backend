@@ -57,11 +57,7 @@ const logger = createLogger({ module: "links-door" });
 // ── THE WRITE DOOR ──────────────────────────────────────────────────────────
 
 /** The event subject of a `links` row (`@synap-core/types/events` SUBJECT_TYPES). */
-export const LINK_EVENT_SUBJECT = "link" as const;
-
-/** The actions the door owes: `link.<action>.completed`. */
-export const LINK_ACTIONS = ["create", "release", "void", "delete"] as const;
-export type LinkAction = (typeof LINK_ACTIONS)[number];
+const LINK_EVENT_SUBJECT = "link" as const;
 
 /**
  * Why a link may be DELETED (plan §11.2): it was never meant to exist, or the
@@ -171,7 +167,7 @@ function linkEventData(
  */
 async function oweLinkFacts(
   tx: LinkExecutor,
-  // Spelled as the union (not `LinkAction`): the trigger tripwire
+  // Spelled as a literal union: the trigger tripwire
   // (`trigger-subject-has-producer`) resolves the log call's shorthand
   // `action` from it.
   action: "create" | "release" | "void" | "delete",
@@ -352,7 +348,21 @@ export async function releaseLinks(
 /**
  * Delete links, for a reason in {@link LINK_DELETE_REASONS} only. Owes
  * `link.delete.completed` per row removed, with the reason.
+ *
+ * HISTORY IS KEPT: a delete by `edge` or `where` removes only ACTIVE rows. A
+ * released or voided row of the same pair is the record of what the link
+ * was (decision 0180ee35), and an undo, a revert, a mistake or a change has
+ * no business erasing it. Only {@link HISTORY_ERASING_REASONS} (purge, merge,
+ * uninstall: the thing itself is going) remove history rows too. A delete by
+ * `ids` names its rows and takes them as named.
  */
+/** The delete reasons that may remove released and voided rows too. */
+export const HISTORY_ERASING_REASONS: ReadonlySet<LinkDeleteReason> = new Set([
+  "purge",
+  "merge",
+  "uninstall",
+]);
+
 export async function deleteLinks(
   tx: LinkExecutor,
   selector: LinkSelector,
@@ -363,8 +373,12 @@ export async function deleteLinks(
       `deleteLinks: "${opts.reason}" is not a delete reason; release the link instead`
     );
   }
-  const where = selectorWhere(selector);
-  if (!where) return NOTHING;
+  const selected = selectorWhere(selector);
+  if (!selected) return NOTHING;
+  const where =
+    "ids" in selector || HISTORY_ERASING_REASONS.has(opts.reason)
+      ? selected
+      : and(selected, eq(links.state, "active"));
   const removed = (await tx.delete(links).where(where).returning()) as Link[];
   return oweLinkFacts(tx, "delete", removed, opts.actor, () => ({
     reason: opts.reason,

@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  *
  * WHY A RATCHET, NOT A HARD BAN: 92 backend files read `links`, and each link
  * type's writers and readers convert together, one PR per type (L5–L8). So
- * today's other writers stand as an EXACT allowance, per file, in three
+ * today's other writers stand as an EXACT allowance, per file, in four
  * kinds:
  *
  *   1. RAW WRITES: a Drizzle `.insert|update|delete(links)` or a raw SQL
@@ -22,7 +22,11 @@ import { describe, expect, it } from "vitest";
  *   2. LEGACY CALLS: the door's older entry points that write with no actor
  *      and owe no event (`createLink`, `createLinks`, `deleteLink`);
  *   3. CHANGE DELETES: a `deleteLinks` with reason `expresses_change`, the
- *      anti-pattern named so it can be counted.
+ *      anti-pattern named so it can be counted;
+ *   4. DOOR DELETES: every `deleteLinks(` call, whatever its reason. The
+ *      reason is a value the scan cannot judge (a dropped blocker deleted as
+ *      a "mistake", a reason held in a variable): a NEW delete through the
+ *      door turns this red too, so each one is looked at.
  *
  * The allowance is compared EXACTLY. A new writer turns it red; so does a
  * writer moved into the door: LOWER its number in the same PR (or drop the
@@ -34,30 +38,34 @@ import { describe, expect, it } from "vitest";
  * scan by existing.
  *
  * What this does NOT see, measured: a `links` table imported under another
- * name or passed through a variable, SQL assembled from fragments, a write
- * on a line after a `//` that is not a comment (the stripper is a regex), and
- * the apps (`apps/*`, UI, no table access). Granularity is the file: two
- * writes in one file trade freely between kinds of the same count.
+ * name, reached as `schema.links` (`.delete(schema.links)`), passed through a
+ * variable or through a dynamic import's alias, SQL assembled from fragments,
+ * a write on a line after a `//` that is not a comment (the stripper is a
+ * regex), whether a door delete's REASON is honest (kind 4 only counts the
+ * calls), and the apps (`apps/*`, UI, no table access). Granularity is the
+ * file: two writes in one file trade freely between kinds of the same count.
  *
  * Ledger:
  * - 14 Dec 2026 (L2): set. The 4 callers of the old `recordLinkMutation`
  *   (dependency-links, project-workspace, attach, revert-creations through
  *   safe-revert) write through the door; what they still write raw is below.
+ *   Raw deletes that EXPRESS A CHANGE (each becomes a release in its link
+ *   type's PR, L5–L8), marked "CHANGE" on their allowance line.
  */
 const PACKAGES = join(__dirname, "..", "..", "..");
 const DOOR = "api/src/services/links/links-service.ts";
 
 /** Raw writes outside the door, per file (relative to `packages/`). */
 const RAW_WRITE_ALLOWANCE: Record<string, number> = {
-  "api/src/routers/agent-users.ts": 1,
+  "api/src/routers/agent-users.ts": 1, // CHANGE :1262 (dispatched_via rebind, L7a)
   "api/src/routers/capability-containers.ts": 2,
   "api/src/routers/capture.ts": 1,
   "api/src/routers/entities/create.ts": 1,
-  "api/src/routers/focus-sessions.ts": 1,
-  "api/src/routers/playbooks.ts": 1,
+  "api/src/routers/focus-sessions.ts": 1, // CHANGE :1236 (spawned_from unparenting, L7c)
+  "api/src/routers/playbooks.ts": 1, // CHANGE :1074 (automation member_of playbook, L8)
   "api/src/routers/proposals/apply-approval.ts": 1,
   "api/src/routers/proposals/executors/entity.ts": 1,
-  "api/src/services/agent-dispatch/agent-assignment.ts": 2,
+  "api/src/services/agent-dispatch/agent-assignment.ts": 2, // CHANGE :168, :465 (assigned_to, L7a)
   "api/src/services/capabilities/addon.ts": 1,
   "api/src/services/capabilities/capability-shadows.ts": 1,
   "api/src/services/capabilities/uninstall-capability.ts": 1,
@@ -66,10 +74,10 @@ const RAW_WRITE_ALLOWANCE: Record<string, number> = {
   "api/src/services/focus-sessions/start-orchestrator.ts": 1,
   "api/src/services/links/dependency-links.ts": 2,
   "api/src/services/proposals/stamp-materialized.ts": 1,
-  "api/src/services/rules/index.ts": 1,
+  "api/src/services/rules/index.ts": 1, // CHANGE :718 (activates, L8)
   "api/src/services/surfaces/attach.ts": 2,
   "api/src/services/tracks/tracks-service.ts": 1,
-  "api/src/services/workspace-edge-service.ts": 1,
+  "api/src/services/workspace-edge-service.ts": 1, // CHANGE :147 (feeds, L7b)
   "api/src/utils/project-workspace.ts": 1,
   "database/scripts/repair-duplicate-config-rows.ts": 3,
   "database/src/conversions/engine.ts": 8,
@@ -115,6 +123,14 @@ const CHANGE_DELETE_ALLOWANCE: Record<string, number> = {
   "api/src/utils/project-workspace.ts": 2,
 };
 
+/** `deleteLinks(` calls outside the door, per file (any reason). */
+const DOOR_DELETE_ALLOWANCE: Record<string, number> = {
+  "api/src/services/links/dependency-links.ts": 1,
+  "api/src/services/reversibility/safe-revert.ts": 2,
+  "api/src/services/surfaces/attach.ts": 1,
+  "api/src/utils/project-workspace.ts": 2,
+};
+
 /** Block comments, then `//` comments that do not follow `:` (a URL) or a quote. */
 function stripComments(src: string): string {
   return src
@@ -127,6 +143,7 @@ const SQL_WRITE =
   /\b(?:insert\s+into|update|delete\s+from)\s+"?links"?(?=[\s(;`]|$)/gim;
 const LEGACY_CALL = /(?<![\w.])(?:createLinks?|deleteLink)\(/g;
 const CHANGE_DELETE = /["']expresses_change["']/g;
+const DOOR_DELETE = /(?<![\w.])deleteLinks\(/g;
 
 const count = (re: RegExp, src: string) => [...src.matchAll(re)].length;
 
@@ -134,12 +151,14 @@ function countsIn(src: string): {
   writes: number;
   legacy: number;
   change: number;
+  doorDeletes: number;
 } {
   const code = stripComments(src);
   return {
     writes: count(DRIZZLE_WRITE, code) + count(SQL_WRITE, code),
     legacy: count(LEGACY_CALL, code),
     change: count(CHANGE_DELETE, code),
+    doorDeletes: count(DOOR_DELETE, code),
   };
 }
 
@@ -169,6 +188,7 @@ function scan() {
   const writes: Record<string, number> = {};
   const legacy: Record<string, number> = {};
   const change: Record<string, number> = {};
+  const doorDeletes: Record<string, number> = {};
   let scanned = 0;
   let doorSrc = "";
   for (const pkg of readdirSync(PACKAGES)) {
@@ -191,10 +211,11 @@ function scan() {
         if (c.writes) writes[rel] = c.writes;
         if (c.legacy) legacy[rel] = c.legacy;
         if (c.change) change[rel] = c.change;
+        if (c.doorDeletes) doorDeletes[rel] = c.doorDeletes;
       }
     }
   }
-  return { writes, legacy, change, scanned, doorSrc };
+  return { writes, legacy, change, doorDeletes, scanned, doorSrc };
 }
 
 describe("tripwire: links has one write door (a ratchet)", () => {
@@ -209,10 +230,16 @@ describe("tripwire: links has one write door (a ratchet)", () => {
     expect(countsIn(`await insertLinks(tx, [], a);`).legacy).toBe(0);
     expect(countsIn(`await deleteLinks(tx, s, o);`).legacy).toBe(0);
     expect(countsIn(`{ reason: "expresses_change" }`).change).toBe(1);
+    expect(
+      countsIn(`await deleteLinks(tx, s, { reason: why });`).doorDeletes
+    ).toBe(1);
+    expect(countsIn(`export async function deleteLinks(`).doorDeletes).toBe(1);
+    expect(countsIn(`await deleteLink(id);`).doorDeletes).toBe(0);
     expect(countsIn(`// db.insert(links)\n/* DELETE FROM links */`)).toEqual({
       writes: 0,
       legacy: 0,
       change: 0,
+      doorDeletes: 0,
     });
     expect(
       countsIn(`const u = "https://x.dev"; db.delete(links).where(w);`).writes
@@ -252,5 +279,12 @@ describe("tripwire: links has one write door (a ratchet)", () => {
       scan().change,
       "a delete with reason expresses_change: release the link (releaseLinks) instead; or lower CHANGE_DELETE_ALLOWANCE"
     ).toEqual(CHANGE_DELETE_ALLOWANCE);
+  });
+
+  it("deletes through the door match the allowance exactly (whatever their reason)", () => {
+    expect(
+      scan().doorDeletes,
+      "a new deleteLinks( call: is it a mistake, an undo, a revert, a merge, an uninstall or a purge, or does it say a link stopped holding (release it)? Then set DOOR_DELETE_ALLOWANCE"
+    ).toEqual(DOOR_DELETE_ALLOWANCE);
   });
 });

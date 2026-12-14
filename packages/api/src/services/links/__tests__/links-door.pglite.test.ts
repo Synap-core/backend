@@ -16,7 +16,10 @@
  *     nothing and owes nothing;
  *   - a released pair is linked again as a NEW row, the old one kept;
  *   - a delete needs a reason from `LINK_DELETE_REASONS`, a release any
- *     reason in words; a voided link owes `link.void`.
+ *     reason in words; a voided link owes `link.void`;
+ *   - a delete by edge or where keeps the RELEASED history rows (an undo of
+ *     a `uses` link leaves the released `advances` rows alone); only purge,
+ *     merge and uninstall take them.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -67,7 +70,7 @@ vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { db, eventOutbox, links } from "@synap/database";
+import { db, eventOutbox, links, projectTracks } from "@synap/database";
 import {
   commitLinkWrite,
   deleteLinks,
@@ -76,6 +79,7 @@ import {
   type LinkActor,
   type LinkDeleteReason,
 } from "../links-service.js";
+import { removeProjectPillarEdges } from "../../../utils/project-workspace.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-door";
@@ -87,7 +91,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 beforeAll(async () => {
   await h.init();
-  for (const t of [links, eventOutbox])
+  for (const t of [links, eventOutbox, projectTracks])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   // The partial unique edge the door is built for (the contract step of
   // 0495, its own migration, held until 0495 ships in a release): the DDL
@@ -323,5 +327,75 @@ describe("the link write door", () => {
       "link.create.completed",
       "link.void.completed",
     ]);
+  });
+
+  it("a delete by edge keeps the released history; a purge takes it", async () => {
+    const e = edge();
+    await commitLinkWrite((tx) => insertLinks(tx, [e], actor));
+    await commitLinkWrite((tx) =>
+      releaseLinks(tx, { edge: e }, { actor, reason: "dropped" })
+    );
+    await commitLinkWrite((tx) => insertLinks(tx, [e], actor));
+    const undone = await commitLinkWrite((tx) =>
+      deleteLinks(tx, { edge: e }, { actor, reason: "undo" })
+    );
+    expect(undone.rows.map((r) => r.state)).toEqual(["active"]);
+    const left = async () =>
+      (
+        await q<{ state: string }>(
+          `select state from links where from_id = $1 order by state`,
+          [e.fromId]
+        )
+      ).rows.map((r) => r.state);
+    expect(await left()).toEqual(["released"]);
+    const purged = await commitLinkWrite((tx) =>
+      deleteLinks(tx, { edge: e }, { actor, reason: "purge" })
+    );
+    expect(purged.rows.map((r) => r.state)).toEqual(["released"]);
+    expect(await left()).toEqual([]);
+  });
+
+  it("an undo of a uses link leaves the project's released advances rows alone", async () => {
+    const project = randomUUID();
+    const workspace = randomUUID();
+    const goalLive = randomUUID();
+    const goalOld = randomUUID();
+    for (const goal of [goalLive, goalOld]) {
+      await q(`insert into project_tracks (id, project_id) values ($1, $2)`, [
+        goal,
+        project,
+      ]);
+    }
+    const advances = (goal: string) => ({
+      workspaceId: null,
+      fromType: "track" as const,
+      fromId: goal,
+      toType: "workspace" as const,
+      toId: workspace,
+      linkType: "advances" as const,
+    });
+    await commitLinkWrite((tx) =>
+      insertLinks(tx, [advances(goalLive), advances(goalOld)], actor)
+    );
+    await commitLinkWrite((tx) =>
+      releaseLinks(
+        tx,
+        { edge: advances(goalOld) },
+        { actor, reason: "The goal moved pillars" }
+      )
+    );
+    const removed = await commitLinkWrite((tx) =>
+      removeProjectPillarEdges(
+        tx,
+        { projectId: project, workspaceId: workspace },
+        { actor, reason: "undo" }
+      )
+    );
+    expect(removed.rows.map((r) => r.fromId)).toEqual([goalLive]);
+    const left = await q<{ from_id: string; state: string }>(
+      `select from_id, state from links where to_id = $1 and link_type = 'advances'`,
+      [workspace]
+    );
+    expect(left.rows).toEqual([{ from_id: goalOld, state: "released" }]);
   });
 });
