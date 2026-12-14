@@ -10,7 +10,7 @@
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
  *   `stepRunner.<kind>`, `stepField.<field>`, `deviceStatus.<status>`, `need.<slug>`,
- *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`. A row added to a table is a key of this
+ *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`, `importStatus.<token>`. A row added to a table is a key of this
  *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
  *   without it;
  * - the SENTENCES the door used to splice by hand (titles, button labels,
@@ -38,6 +38,7 @@ import type {
   AgentWakeStateLabelRows,
   AgentWakeRefusalLabelRows,
   AgentWakeRefusalFixRows,
+  ImportStatusLabelRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
 
@@ -74,6 +75,7 @@ type AgentWakeRefusalKey =
   | `agentWake.state.${keyof AgentWakeStateLabelRows & string}`
   | `agentWake.refusal.${keyof AgentWakeRefusalLabelRows & string}`
   | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
+type ImportStatusKey = `importStatus.${keyof ImportStatusLabelRows & string}`;
 
 /**
  * The door's sentences. Each English text reproduces what the door returned
@@ -308,7 +310,8 @@ export type VocabularyEn = Readonly<
     | DeviceStatusKey
     | NeedKey
     | IntentKey
-    | AgentWakeRefusalKey,
+    | AgentWakeRefusalKey
+    | ImportStatusKey,
     string
   >
 > &
@@ -334,6 +337,7 @@ export interface VocabularyTables {
   readonly agentWakeStates: Readonly<Record<string, string>>;
   readonly agentWakeRefusals: Readonly<Record<string, string>>;
   readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
+  readonly importStatuses: Readonly<Record<string, string>>;
 }
 
 /**
@@ -397,6 +401,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [why, fix] of Object.entries(tables.agentWakeRefusalFixes)) {
     words[`agentWake.fix.${why}`] = fix;
+  }
+  for (const [token, label] of Object.entries(tables.importStatuses)) {
+    words[`importStatus.${token}`] = label;
   }
   return { ...words, ...vocabularySentencesEn } as VocabularyEn;
 }
