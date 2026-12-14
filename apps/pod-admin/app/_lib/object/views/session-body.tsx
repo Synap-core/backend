@@ -171,7 +171,7 @@ import {
   reviewLeads,
   runProgressOf,
 } from "../import-run/import-run-model";
-import { sessionReviewHref } from "../../proposal/[id]/proposal-session-model";
+import { sessionReviewHref } from "../../../proposal/[id]/proposal-session-model";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
