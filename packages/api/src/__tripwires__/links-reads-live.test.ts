@@ -22,9 +22,13 @@ import { describe, expect, it } from "vitest";
  *
  * HOW IT COUNTS (per file, comments stripped): read sites (Drizzle
  * `.from(links)`, `*Join(links,`, `.query.links.`; raw SQL `FROM links` /
- * `JOIN links` / `FROM ${links}`) minus live filters (`liveLinkWhere(`,
- * `links.state`, `state = 'active'`, `isLiveEdgeRow(`, `edgeViewOf(`),
- * floored at 0.
+ * `JOIN links` / `FROM ${links}`) minus live filters, ONLY these: `liveLinkWhere(`,
+ * an explicit active test (`state = 'active'` in SQL, `eq(links.state,
+ * "active")`), `isLiveEdgeRow(`, `edgeViewOf(`; floored at 0. A bare
+ * `links.state` is NOT a filter: a writer's `.set({ state })` or a lookup of
+ * released rows would otherwise cancel an unfiltered read in the same file.
+ * An explicit active test still counts wherever it sits, a writer's
+ * compare-and-set on `active` included (the granularity below).
  *
  * What this does NOT see, measured: which read a filter belongs to (the
  * granularity is the file: a filter on one read covers another in the same
@@ -168,8 +172,8 @@ const READS = [
 ];
 const FILTERS = [
   /\bliveLinkWhere\(/g,
-  /\blinks\.state\b/g,
   /\bstate\s*=\s*'active'/g,
+  /\beq\(\s*links\.state\s*,\s*"active"\s*\)/g,
   /\bisLiveEdgeRow\(/g,
   /\bedgeViewOf\(/g,
 ];
@@ -241,6 +245,26 @@ describe("tripwire: reads of links ask whether the link still holds (a ratchet)"
       0
     );
     expect(unfilteredIn(".from(linksArchive)")).toBe(0);
+    expect(
+      unfilteredIn(
+        'db.select().from(links).where(and(x, eq(links.state, "active")))'
+      )
+    ).toBe(0);
+    // A released-only lookup, or a writer naming the column, is no filter:
+    // the read beside it still counts.
+    expect(
+      unfilteredIn('db.select().from(links).where(eq(links.state, "released"))')
+    ).toBe(1);
+    expect(
+      unfilteredIn(
+        'tx.update(links).set({ state: "released" }).where(eq(links.state, "active")); db.select().from(links)'
+      )
+    ).toBe(0);
+    expect(
+      unfilteredIn(
+        'tx.update(links).set({ state: "released" }); db.select().from(links).where(w)'
+      )
+    ).toBe(1);
   });
 
   it("the scan reads the codebase, and the filtered doors filter", () => {
