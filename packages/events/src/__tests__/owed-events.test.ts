@@ -292,6 +292,19 @@ describe("dispatchOwed", () => {
     expect(h.settled[0].delivered).toHaveLength(4);
   });
 
+  it("an agent's fact names the agent, never `isAgent`: it spends no daily write budget", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({ payload: { delivery: "full", agentUserId: "agent-1" } })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(1);
+    expect(h.appended[0].agentUserId).toBe("agent-1");
+    // `is_agent AND proposal_id IS NULL` is what `countAgentWritesTodayUtc`
+    // counts: a fact of an already-governed write must never set it.
+    expect(h.appended[0].isAgent).toBeUndefined();
+  });
+
   it("a row the door already logged under the fact's id is adopted: no second append", async () => {
     h.rows.set("fact-1", stored());
     h.logged = true;

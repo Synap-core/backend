@@ -289,7 +289,10 @@ export async function emitOwedEvent(
         metadata: {},
         userId: row.userId,
         workspaceId: row.workspaceId ?? undefined,
-        isAgent: p.agentUserId ? true : undefined,
+        // `agentUserId` only, never `isAgent` (as the base repository's
+        // echo): `is_agent AND proposal_id IS NULL` is the "ungoverned AI
+        // write" the daily ceiling counts (`countAgentWritesTodayUtc`), and
+        // a session fact is the record of a write its door already governed.
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
         source: eventSource(p.source),
@@ -344,7 +347,7 @@ interface DispatchOutcome {
  * marking (`probe`), an automation run (`automationRun`). The person is the
  * row's `user_id` and the chain its `cause`, both on the fan-out payload.
  */
-export function asTheRow<T>(row: EventOutboxRow, fn: () => T): T {
+function asTheRow<T>(row: EventOutboxRow, fn: () => T): T {
   const p = row.payload;
   return runOutsideRequestContext(() =>
     runWithActingAgent(p.agentUserId ?? undefined, () =>

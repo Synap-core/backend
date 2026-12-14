@@ -856,7 +856,7 @@ export async function completeFocusSession(
   // connection (and, on a one-connection database, wait on itself).
   const closeVerdict = (await loadSessionEvaluationSummary(session)).verdict;
   let closeOwed: OwedEvent | undefined;
-  const [updated] = await db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     // Every exit may retire a slot now, so every exit reads the array under
     // the lock it writes it with.
     const [locked] = await tx
@@ -952,26 +952,31 @@ export async function completeFocusSession(
     // grade read before the transaction (the close changes neither the
     // criteria nor their evaluations).
     const closed = rows[0];
-    if (closed) {
-      closeOwed = await oweEvent(tx, {
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        action: FOCUS_SESSION_CLOSE_ACTION,
-        subjectId: closed.id,
-        userId: params.userId,
-        workspaceId: closed.workspaceId,
-        sessionId: closed.id,
-        agentUserId: params.agentUserId ?? null,
-        source: params.agentUserId ? "intelligence" : "api",
-        data: closeEventDataOf(closed, {
-          userId: params.userId,
-          summary,
-          verdict: closeVerdict,
-          closedNotDone,
-        }),
-        delivery: "full",
-      });
+    // No row moved (the session is gone): nothing is closed, so nothing
+    // above commits either (its questions stay open) and no fact is owed.
+    if (!closed) {
+      throw new Error(
+        `Focus session ${sessionId} was not closed: no row moved`
+      );
     }
-    return rows;
+    closeOwed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_CLOSE_ACTION,
+      subjectId: closed.id,
+      userId: params.userId,
+      workspaceId: closed.workspaceId,
+      sessionId: closed.id,
+      agentUserId: params.agentUserId ?? null,
+      source: params.agentUserId ? "intelligence" : "api",
+      data: closeEventDataOf(closed, {
+        userId: params.userId,
+        summary,
+        verdict: closeVerdict,
+        closedNotDone,
+      }),
+      delivery: "full",
+    });
+    return closed;
   });
 
   // A successful close drops this subject from that playbook's pin list.

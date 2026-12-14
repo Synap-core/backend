@@ -10,7 +10,11 @@
  *    id; the outbox row is delivered with that reactor recorded;
  *  - a crash after the commit and before the dispatch (the inline dispatch
  *    lost) is delivered by the sweep, once, and a second sweep delivers
- *    nothing more.
+ *    nothing more;
+ *  - an agent's close names the agent on its `events` row but is never an
+ *    "ungoverned AI write": it spends nothing of the agent's daily write
+ *    budget (`countAgentWritesTodayUtc`). Negative control: `isAgent: true`
+ *    back on the delivery's append, and the count is one.
  *
  * The counting reactor stands for every reactor: it is registered in the
  * one registry the fan-out reads. Negative control: put a door's older
@@ -112,6 +116,7 @@ vi.mock("../assert-output-ref-visible.js", () => ({
 }));
 
 import { dispatchDueOwedEvents, registerReactor } from "@synap/events";
+import { countAgentWritesTodayUtc } from "@synap/database/agent-governance";
 import { completeFocusSession } from "../complete-session.js";
 import { answerExpectedOutput } from "../answer-slot.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -279,4 +284,26 @@ describe("each session fact reaches every reactor exactly once, through the outb
       expect(await eventRows(owed.id, f.type)).toBe(1);
     });
   }
+});
+
+describe("an agent's session fact spends none of its daily write budget", () => {
+  it("an agent close names the agent and leaves countAgentWritesTodayUtc where it was", async () => {
+    const AGENT = randomUUID();
+    const id = await session(false);
+    const before = await countAgentWritesTodayUtc(h.db as never, AGENT);
+    await completeFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+    });
+
+    const fact = await factOf(id, "focus_session.closed.completed");
+    expect(fact.emitted).toBe(true);
+    const row = await q<{
+      agent_user_id: string | null;
+      is_agent: boolean | null;
+    }>(`select agent_user_id, is_agent from events where id = $1`, [fact.id]);
+    expect(row.rows).toEqual([{ agent_user_id: AGENT, is_agent: null }]);
+    expect(await countAgentWritesTodayUtc(h.db as never, AGENT)).toBe(before);
+  });
 });
