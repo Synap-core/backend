@@ -259,6 +259,7 @@ export const askPersonHandlers = {
         : {}),
       ...(args.why !== undefined ? { why: args.why } : {}),
       ...(args.unblocks !== undefined ? { unblocks: args.unblocks } : {}),
+      ...(args.subjectKey !== undefined ? { subjectKey: args.subjectKey } : {}),
       ...(args.ref !== undefined ? { ref: args.ref } : {}),
       ask: rawAsk,
     });

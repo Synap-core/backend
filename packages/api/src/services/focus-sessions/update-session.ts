@@ -960,6 +960,12 @@ export const CLIENT_DECLARABLE_OUTPUT_FIELDS = [
   // DECLARED by the author, read only by the generate run, like
   // `relationToSubject`.
   "lands",
+  // WHICH subject the question is about, '<namespace>:<what>' (plan b4e8769a
+  // §11.4, lead decision 14 Dec): the asker's word, its format checked by
+  // the wire (`AskSubjectKeySchema`). It closes nothing and receipts
+  // nothing: the question door's checks (A4) read it, and only a ROUTINE
+  // question folds or reuses an answer on it, never a commitment.
+  "subjectKey",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 export const SERVER_STAMPED_OUTPUT_FIELDS = [
@@ -1025,14 +1031,13 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
-  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable,
-  // until the question door (`fileAsk`, A3) is their one writer: it checks an
-  // envelope first (a key's format, a wait on the asker's OWN session, a lapse
-  // at most 14 days out), which a wholesale patch would skip. An agent that
+  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable:
+  // the doors vet them first (a wait on the asker's OWN session, a lapse at
+  // most 14 days out), which a wholesale patch would skip. An agent that
   // could author them through a patch would keep its question alive past its
-  // lapse, close it on an event of another person's session, or file it under
-  // another question's subject.
-  "subjectKey",
+  // lapse or close it on an event of another person's session. (`subjectKey`
+  // is declarable: its format is the wire's, and what it may do is the
+  // question door's checks, A4.)
   "resolvesWhen",
   "lapsesAt",
   "onLapse",
