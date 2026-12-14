@@ -681,13 +681,14 @@ heal_tick
 # pod setting (the README-style policy), and a person who disabled the timer
 # must not get it back. With no pod file, and with the pod's own chosen auto
 # on (the operator's `auto` decides first, so the pod's does not count here).
-for c in "nopod" "podon"; do
-  heal_units "timer-op-on-$c"; echo '{"auto": true, "window": "03:00-05:00"}' > "$DEPLOY/state/update-policy.json"
-  [ "$c" = podon ] && podset "$(podjson true true)"
+# (`opc`, not `c`: setup's release-image loop assigns a global `c`.)
+for opc in nopod podon; do
+  heal_units "timer-op-on-$opc"; echo '{"auto": true, "window": "03:00-05:00"}' > "$DEPLOY/state/update-policy.json"
+  want_pod=absent; [ "$opc" = podon ] && { podset "$(podjson true true)"; want_pod=ok; }
   heal_tick
   [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && [ "$(units_ev auto-update-on)" = 0 ] \
-    && jq -e '.source.auto == "operator" and .effective.auto == true and .timer == "disabled"' "$DEPLOY/state/auto-update.json" >/dev/null \
-    && ok "timer: the operator's auto:true never turns a disabled timer on ($c)" || { bad "timer-op-on-$c: calls=$(timer_calls) state=$(timer_state) log=$(tr '\n' ';' < "$FAKE/systemctl_log")"; show; }
+    && jq -e --arg p "$want_pod" '.source.auto == "operator" and .effective.auto == true and .timer == "disabled" and .pod.read == $p' "$DEPLOY/state/auto-update.json" >/dev/null \
+    && ok "timer: the operator's auto:true never turns a disabled timer on ($opc, pod file $want_pod)" || { bad "timer-op-on-$opc: calls=$(timer_calls) state=$(timer_state) log=$(tr '\n' ';' < "$FAKE/systemctl_log") $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
 done
 
 heal_units timer-masked; echo masked > "$FAKE/unit-synap-update.timer"; podset "$(podjson true true)"
