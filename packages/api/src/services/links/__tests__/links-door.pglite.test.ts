@@ -174,6 +174,22 @@ describe("the link write door", () => {
     });
   });
 
+  it("the fact is owed by the commit itself: no after-commit is needed for it to be in the outbox", async () => {
+    // A crash between the commit and the after-commit must not lose the
+    // fact: the sweeper delivers what the transaction owed.
+    const e = edge();
+    const w = await db.transaction((tx) => insertLinks(tx, [e], actor));
+    const id = w.rows[0]!.id;
+    expect((await owedFor(id)).map((r) => r.type)).toEqual([
+      "link.create.completed",
+    ]);
+    expect(w.owed.map((o) => o.id)).toEqual(
+      (await owedFor(id)).map((r) => r.id)
+    );
+    expect(h.logged).toEqual([]);
+    expect(h.dispatched).toEqual([]);
+  });
+
   it("a transaction that rolls back leaves neither the link nor its event, and runs no after-commit", async () => {
     const e = edge();
     await expect(
