@@ -8,6 +8,7 @@
  */
 
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
+import { isUuid } from "@synap-core/types/property-render";
 
 export interface ExceptionDraft {
   who: "any" | "agent";
@@ -72,8 +73,6 @@ export const ADD_PARAM = "add";
 export const FROM_RULE_PARAM = "fromRule";
 export const SPACE_PARAM = "space";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * What the address asks of Add exception (Know-how's "Turn into an
  * exception" on a Must rule, lane W4: `?space=<id>&add=1&fromRule=<id>`):
@@ -91,7 +90,7 @@ export function addFromAddress(params: { get(key: string): string | null }): {
     return { open: false, draft: EMPTY_EXCEPTION_DRAFT, fromRule: null };
   const space = params.get(SPACE_PARAM);
   const rule = params.get(FROM_RULE_PARAM);
-  const spaceId = space && UUID.test(space) ? space : null;
+  const spaceId = isUuid(space) ? space : null;
   return {
     open: true,
     draft: {
@@ -100,6 +99,6 @@ export function addFromAddress(params: { get(key: string): string | null }): {
       workspaceId: spaceId,
       mode: "ask",
     },
-    fromRule: rule && UUID.test(rule) ? rule : null,
+    fromRule: isUuid(rule) ? rule : null,
   };
 }
