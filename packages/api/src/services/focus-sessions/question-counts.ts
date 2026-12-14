@@ -7,6 +7,7 @@
  *             (owned by them, answered, or closed as a question);
  *   open      owed now, with a card;
  *   parked    owed, filed parked (A4 check 3): no card;
+ *   folded    owed, folded under an open head (A5): no card yet;
  *   answered  answered by the person (a refusal included: it is an answer);
  *   notAsked  answered before filing (A4: the pod already knew);
  *   merged    folded under an open question on the same subject (A4 4);
@@ -15,13 +16,15 @@
  */
 
 import type { ExpectedOutput } from "@synap/playbooks";
-import { isParked } from "@synap-core/types/needs-you";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
 import { isOwedSlot } from "./owed-outputs.js";
 
 export interface QuestionCounts {
   asked: number;
   open: number;
   parked: number;
+  /** Folded under an open head (A5): owed, no card yet. */
+  folded: number;
   answered: number;
   notAsked: number;
   merged: number;
@@ -45,6 +48,7 @@ export function questionCountsOf(
     asked: 0,
     open: 0,
     parked: 0,
+    folded: 0,
     answered: 0,
     notAsked: 0,
     merged: 0,
@@ -66,6 +70,7 @@ export function questionCountsOf(
     else if (reason === "lapsed") counts.lapsed += 1;
     else if (isOwedSlot(slot, all)) {
       if (isParked(slot)) counts.parked += 1;
+      else if (isFoldedHidden(slot, all as never)) counts.folded += 1;
       else counts.open += 1;
     }
   }

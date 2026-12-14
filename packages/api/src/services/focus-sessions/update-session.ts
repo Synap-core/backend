@@ -193,6 +193,8 @@ import {
   fileAskList,
   parkedBeforeFiling,
   parkedMessage,
+  foldedBeforeFiling,
+  foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
   notAskedBeforeFiling,
@@ -1074,6 +1076,9 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // Filed parked (A4 check 3): an agent that could author it would file a
   // question with no card the person ever sees, or bring a parked one back.
   "parkedAt",
+  // Folded under a head (A5): an agent that could author it would hide its
+  // own question from the person, or bring a folded one back early.
+  "foldedInto",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -3204,6 +3209,8 @@ export async function updateFocusSession(
           sessionId,
           // The lives this door vetted and stamps after the step (check 3).
           lives: params.askLife,
+          // The fold's day cap reads this agent's asks today (A5).
+          agentUserId: agentUserId ?? null,
           // Only what this write newly POSES is read for.
           stored: Array.isArray(existing.expectedOutputs)
             ? (existing.expectedOutputs as ExpectedOutput[])
@@ -4361,6 +4368,7 @@ export async function updateFocusSession(
           .map(notAskedMessage),
         ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
         ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
+        ...foldedBeforeFiling(outputsBefore, outputsAfter).map(foldedMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>

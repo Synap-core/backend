@@ -74,6 +74,8 @@ export async function readFileAskContext(input: {
   sessionId?: string | null;
   /** The slots the write may pose. */
   slots: readonly (ExpectedOutput | null | undefined)[];
+  /** The asking agent: its asks today are read for the fold's day cap (A5). */
+  agentUserId?: string | null;
   /**
    * The session's stored slots, when the caller holds them: only a slot the
    * write newly POSES is read for (an echo of a stored question reads
@@ -120,6 +122,11 @@ export async function readFileAskContext(input: {
       : {}),
   };
   if (asks.length === 0) return context;
+
+  if (input.agentUserId) {
+    const today = await askedTodayBy(input.agentUserId, context.now!);
+    if (today !== null) context.askedTodayByAgent = today;
+  }
 
   const keys = [
     ...new Set(
@@ -342,4 +349,30 @@ export function askCostWarning(cost: AskCost): string | null {
     );
   if (over.length === 0) return null;
   return `Asking costs the person: ${over.join("; ")}. Fold what you can into one question, answer what the pod already knows, and ask only what blocks you.`;
+}
+
+/** The asks this agent posed today (UTC), from their durable record; null when unread. */
+async function askedTodayBy(
+  agentUserId: string,
+  now: Date
+): Promise<number | null> {
+  const dayStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  try {
+    const [row] = await db
+      .select({ n: drizzleSql<number>`count(*)::int` })
+      .from(events)
+      .where(
+        and(
+          eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
+          gte(events.timestamp, dayStart),
+          drizzleSql`${events.data} ->> 'askedByAgentUserId' = ${agentUserId}`
+        )
+      );
+    return Number(row?.n ?? 0);
+  } catch (err) {
+    logger.warn({ err }, "asks today not read (no day cap for this write)");
+    return null;
+  }
 }

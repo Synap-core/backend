@@ -123,6 +123,7 @@ const FORGED: Record<string, unknown> = {
     key: "forged-question",
   },
   parkedAt: "2026-09-02T09:00:00.000Z",
+  foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
 };
 
 describe("a declared slot carries no receipt it did not earn", () => {

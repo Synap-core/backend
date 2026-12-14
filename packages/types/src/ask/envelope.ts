@@ -91,6 +91,11 @@ export const AskSlotWireFieldsSchema = z.object({
   mergedInto: AskMergedIntoSchema.optional(),
   /** RECEIPT: filed parked (A4 check 3), never an asker's. */
   parkedAt: z.string().min(1).max(40).optional(),
+  /** RECEIPT: folded under the asker's head question (A5), never an asker's. */
+  foldedInto: z
+    .object({ key: z.string().min(1).max(80), at: z.string().min(1).max(40) })
+    .strict()
+    .optional(),
 });
 
 // ─── Refusals ───────────────────────────────────────────────────────────────

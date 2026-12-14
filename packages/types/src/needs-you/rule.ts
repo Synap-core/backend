@@ -220,6 +220,8 @@ export interface NeedsYouSlotFacts {
    * session read counts it ("N parked").
    */
   parkedAt?: unknown;
+  /** Folded under a head question of the same session (A5): `{ key }`. */
+  foldedInto?: unknown;
 }
 
 /** The session facts the rule reads, measured by the pod in one batched read. */
@@ -406,6 +408,57 @@ export function needsYouAgentWorking(
   return work !== null && work >= at - NEEDS_YOU_WORKING_WINDOW_MS;
 }
 
+/** A slot still waiting on the person, by its plain facts (A5 fold). */
+function isStillAsked(o: {
+  owner?: unknown;
+  answer?: unknown;
+  retiredAt?: unknown;
+  status?: unknown;
+}): boolean {
+  return (
+    o.owner === "human" &&
+    o.answer === undefined &&
+    !o.retiredAt &&
+    o.status !== "done"
+  );
+}
+
+const foldKeyOf = (o: { foldedInto?: unknown }): string | null => {
+  const f = o.foldedInto as { key?: unknown } | null | undefined;
+  return f && typeof f.key === "string" && f.key ? f.key : null;
+};
+
+/**
+ * FOLDED AND HIDDEN (A5, lead decision 14 Dec): a question folded under a
+ * head (`foldedInto.key`) has no card while that head is still asked, nor
+ * while an EARLIER question folded under the same head is (the earliest
+ * becomes the head when the head closes: one card at a time, never auto-
+ * answered). Reads only the session's own slots; the SQL twin is
+ * `FOLDED_HIDDEN_SQL` (@synap/database).
+ */
+export function isFoldedHidden(
+  slot: {
+    foldedInto?: unknown;
+    owedSince?: unknown;
+    label?: unknown;
+  },
+  slots: ReadonlyArray<Record<string, unknown> | null | undefined>
+): boolean {
+  const head = foldKeyOf(slot);
+  if (!head) return false;
+  const since = typeof slot.owedSince === "string" ? slot.owedSince : "";
+  const label = typeof slot.label === "string" ? slot.label : "";
+  for (const o of slots) {
+    if (!o || o === slot || !isStillAsked(o)) continue;
+    if (o.key === head) return true;
+    if (foldKeyOf(o) !== head) continue;
+    const s = typeof o.owedSince === "string" ? o.owedSince : "";
+    const l = typeof o.label === "string" ? o.label : "";
+    if (s < since || (s === since && l < label)) return true;
+  }
+  return false;
+}
+
 /** Filed parked (A4 check 3): a non-empty `parkedAt` stamp. */
 export function isParked(slot: { parkedAt?: unknown }): boolean {
   return typeof slot.parkedAt === "string" && slot.parkedAt.length > 0;
@@ -427,6 +480,14 @@ export function classifyOwedAsk(
   if (isPlannedSessionStatus(session.status)) return null;
   // Parked (A4 check 3): owed, but no card until its fact or its lapse.
   if (isParked(slot)) return null;
+  // Folded under an open head (A5): no card until it is the head.
+  if (
+    isFoldedHidden(
+      slot,
+      (session.expectedOutputs ?? []) as ReadonlyArray<Record<string, unknown>>
+    )
+  )
+    return null;
   if (!needsYouHasRealAsker(slot)) return "from_system";
   const at = now instanceof Date ? now.getTime() : now;
   // The person's own Later wins until its time, like a request's

@@ -15,6 +15,14 @@ import {
   ASK_PER_AGENT_PER_DAY_CAP,
 } from "@synap-core/types/ask/envelope";
 import { questionCountsOf } from "../question-counts.js";
+import {
+  fileAskList,
+  foldedBeforeFiling,
+  foldedMessage,
+  withMoreLine,
+  type FileAskContext,
+} from "../file-ask-list.js";
+import { newlyOwedSlots } from "../notify-needs-you.js";
 import { askCostWarning } from "../file-ask-context.js";
 import {
   ASKS_PER_DAY_ATTENTION,
@@ -110,5 +118,108 @@ describe("work.asks_per_day", () => {
       value: 0,
       mark: "neutral",
     });
+  });
+});
+
+describe("the fold (A5): past a soft cap, a routine question waits under its head", () => {
+  const AGENT = "agent-1";
+  const NOW = new Date("2026-12-14T12:00:00.000Z");
+  const open = (key: string, hoursAgo: number, extra: object = {}) =>
+    ({
+      key,
+      label: `${key}?`,
+      kind: "decision",
+      owner: "human",
+      blockedReason: "decision",
+      owedSince: new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString(),
+      askedBy: AGENT,
+      ask: { mode: "confirm" },
+      ...extra,
+    }) as unknown as ExpectedOutput;
+  const posed = (label: string, extra: object = {}) =>
+    ({
+      label,
+      kind: "decision",
+      owner: "human",
+      blockedReason: "decision",
+      ask: { mode: "confirm" },
+      ...extra,
+    }) as unknown as ExpectedOutput;
+  const file = (
+    before: ExpectedOutput[],
+    q: ExpectedOutput,
+    extra: Partial<FileAskContext> = {}
+  ) =>
+    fileAskList(before, [...before, q], {
+      door: "output_mutations",
+      provenance: { askedBy: AGENT },
+      context: { now: NOW, ...extra },
+    });
+
+  it("the 4th open question folds under the agent's oldest, whose card says +1 more", () => {
+    const before = [open("a", 3), open("b", 2), open("c", 1)];
+    const after = file(before, posed("Fourth?"));
+    const fourth = after.find((o) => o.label === "Fourth?")!;
+    expect(fourth.foldedInto).toEqual({ key: "a", at: NOW.toISOString() });
+    expect(after.find((o) => o.key === "a")!.why).toBe(
+      "+1 more question from this agent: open the session."
+    );
+    expect(foldedBeforeFiling(before, after)).toEqual([
+      { label: "Fourth?", head: "a?" },
+    ]);
+    expect(foldedMessage({ label: "Fourth?", head: "a?" })).toMatch(
+      /folded under "a\?"/
+    );
+  });
+
+  it("CONTROLS: under the cap, a commitment, no head of this agent: filed as asked", () => {
+    expect(
+      file([open("a", 3), open("b", 2)], posed("Third?")).find(
+        (o) => o.label === "Third?"
+      )!.foldedInto
+    ).toBeUndefined();
+    const three = [open("a", 3), open("b", 2), open("c", 1)];
+    expect(
+      file(
+        three,
+        posed("Deploy?", { ask: { mode: "confirm", stakes: "commitment" } })
+      ).find((o) => o.label === "Deploy?")!.foldedInto
+    ).toBeUndefined();
+    const others = three.map((o) => ({ ...o, askedBy: "someone-else" }));
+    expect(
+      file(others, posed("Fourth?")).find((o) => o.label === "Fourth?")!
+        .foldedInto
+    ).toBeUndefined();
+  });
+
+  it("the day cap folds too, when the door read the agent's asks today", () => {
+    const after = file([open("a", 3)], posed("Ninth today?"), {
+      askedTodayByAgent: 8,
+    });
+    expect(after.find((o) => o.label === "Ninth today?")!.foldedInto?.key).toBe(
+      "a"
+    );
+  });
+
+  it("folded: never pushed, counted, and the head line is kept current", () => {
+    const head = open("a", 3);
+    const folded = open("f", 1, { foldedInto: { key: "a", at: "x" } });
+    expect(newlyOwedSlots([head], [head, folded])).toEqual([]);
+    expect(questionCountsOf([head, folded])).toMatchObject({
+      open: 1,
+      folded: 1,
+    });
+    expect(
+      withMoreLine(
+        "Why.\n\n+1 more question from this agent: open the session.",
+        2
+      )
+    ).toBe("Why.\n\n+2 more questions from this agent: open the session.");
+    expect(
+      withMoreLine(
+        "Why.\n\n+1 more question from this agent: open the session.",
+        0
+      )
+    ).toBe("Why.");
   });
 });
