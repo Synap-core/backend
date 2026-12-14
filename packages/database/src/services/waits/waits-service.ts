@@ -9,6 +9,9 @@
  *    {@link supersedeWait}: ONE compare-and-set from `waiting`
  *    ({@link settleWait}); a Wait ends once, whoever comes second gets
  *    `conflict` with the state that won, and nothing is written.
+ *  - {@link claimWait} / {@link deferWait}: a waiting Wait's `until_at`
+ *    moves (an effect that runs outside a transaction claims it; a "not yet"
+ *    re-checks it later). It does not end: no event.
  *
  * Every change appends its durable `wait.*` event (`WAIT_EVENT_TYPES`) in the
  * SAME transaction as the row: a Wait's history cannot be lost after its
@@ -308,6 +311,70 @@ export async function createWait(
       "createWait: the waiting Wait it conflicted with kept ending before it could be read; retry."
     );
   });
+}
+
+/**
+ * THE CLAIM of a waiting Wait whose effect runs OUTSIDE a transaction (a
+ * check gate's re-grade calls the AI judge; W-off-a): one compare-and-set, on
+ * the row, that no second runner wins. Still `waiting`, and no claim still
+ * running: `until_at` is null or has come (a `date:` Wait's own date has, once
+ * due). The winner moves `until_at` to `until`: no other claim wins before it,
+ * and the minute tick sends the Wait again then (a runner that died leaves it
+ * to the next). The Wait stays waiting; nothing ended, so no event.
+ * `leased` = another runner holds it until `until`.
+ */
+export type ClaimWaitResult =
+  | { status: "claimed"; wait: WaitRecord }
+  | { status: "leased"; until: Date }
+  | { status: "conflict"; state: WaitState }
+  | { status: "not_found" };
+
+export async function claimWait(
+  db: WaitsExecutor,
+  input: { id: string; until: Date },
+  now: Date = new Date()
+): Promise<ClaimWaitResult> {
+  const t = db as Db;
+  const [row] = await t
+    .update(waits)
+    .set({ untilAt: input.until, updatedAt: now })
+    .where(
+      and(
+        eq(waits.id, input.id),
+        eq(waits.state, "waiting"),
+        sql`(${waits.untilAt} IS NULL OR ${waits.untilAt} <= ${now})`
+      )
+    )
+    .returning();
+  if (row) return { status: "claimed", wait: waitRecordOf(row) };
+  const [current] = await t
+    .select({ state: waits.state, untilAt: waits.untilAt })
+    .from(waits)
+    .where(eq(waits.id, input.id))
+    .limit(1);
+  if (!current) return { status: "not_found" };
+  return current.state === "waiting" && current.untilAt
+    ? { status: "leased", until: current.untilAt }
+    : { status: "conflict", state: current.state as WaitState };
+}
+
+/**
+ * A waiting Wait is judged again from `until` (its effect said "not yet":
+ * the AI judge still refused). Compare-and-set on `waiting` only: the runner
+ * that holds the claim moves its own `until_at`. The minute tick (and the
+ * caller's delayed job) sends it then.
+ */
+export async function deferWait(
+  db: WaitsExecutor,
+  input: { id: string; until: Date },
+  now: Date = new Date()
+): Promise<{ status: "deferred" } | { status: "ended" }> {
+  const [row] = await (db as Db)
+    .update(waits)
+    .set({ untilAt: input.until, updatedAt: now })
+    .where(and(eq(waits.id, input.id), eq(waits.state, "waiting")))
+    .returning({ id: waits.id });
+  return row ? { status: "deferred" } : { status: "ended" };
 }
 
 /** How a Wait ends, as its door is told. */

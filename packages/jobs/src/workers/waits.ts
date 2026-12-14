@@ -58,9 +58,11 @@
  * and the Waits act too. A resume is a compare-and-set from the paused
  * status, so the second one finds the thing moved and does nothing: a Wait
  * that loses to hold-resume ends `superseded` (`left_pause`). A CHECK GATE's
- * Wait (`regrade_gate`) does not act during the dual-run: a re-grade runs the
- * AI judge, which a second run would repeat (not harmless like a resume); it
- * stays hold-resume's (`left_to_hold_resume`) until its effect is registered.
+ * Wait (`regrade_gate`, {@link regradeGateWaitEffect}) runs the AI judge,
+ * which a second run would repeat (not harmless like a resume): the Wait and
+ * hold-resume each CLAIM the hold's Wait before grading (`claimWait`, a
+ * compare-and-set on its row), so one of them grades. Unregistered, it stays
+ * hold-resume's (`left_to_hold_resume`).
  *
  * Known limits, said: a goal's resume emits its own receipt when its door's
  * transaction ends, which inside a fire is before the outer commit (a rolled
@@ -94,6 +96,8 @@ import {
   readPodAiAvailability,
   supersedeWait,
   cancelWait,
+  claimWait,
+  deferWait,
   waitRecordOf,
   waits,
   ASK_WAIT_ORIGIN,
@@ -121,7 +125,12 @@ import {
 } from "@synap-core/types/waits";
 import type { HoldEnded } from "@synap-core/types";
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
-import { readFactRows, resumeHeldThing } from "./hold-resume.js";
+import {
+  AI_HOLD_RETRY_AFTER_S,
+  readFactRows,
+  regradeCheckGateHold,
+  resumeHeldThing,
+} from "./hold-resume.js";
 import {
   WAIT_FACT_DEDUP_SECONDS,
   WAITS_QUEUE,
@@ -171,7 +180,9 @@ export type WaitOutcome =
   | "not_found"
   | "chain_depth"
   | "left_to_hold_resume"
-  | "effect_unavailable";
+  | "effect_unavailable"
+  /** Claimed by another runner, or judged again later (`claimWait`). */
+  | "deferred";
 
 /**
  * The ids of the waiting Waits matching `where`, ordered by id, read page by
@@ -542,21 +553,7 @@ export type WaitEffectResult =
    */
   | { status: "lost"; outcomeCode?: string };
 
-/**
- * ONE effect of the Wait grammar (`WAIT_EFFECT_KINDS`), through ONE existing
- * door. `apply` writes IN the executor it is handed (the evaluator's
- * transaction, which then fires or lapses the Wait), so the effect and the
- * Wait's end commit together; it never commits on its own.
- *
- * THE RULE OF ITS ANSWER: a target that is gone, moved, or refused by its
- * door is an ANSWER, `{ status: "lost", outcomeCode }` (the Wait ends,
- * terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a lost
- * connection, a timeout): a throw rolls the fire back and leaves the Wait
- * waiting, so the job's retry and the 10-minute safety net try it again,
- * forever. A handler that throws for a permanent refusal is a Wait that never
- * ends.
- */
-export interface WaitEffectHandler {
+interface WaitEffectBase {
   /**
    * False for an effect that moves nothing (a notice): R2's chain guard does
    * not apply to it. Default true.
@@ -567,11 +564,54 @@ export interface WaitEffectHandler {
    * of another origin finds no handler (`effect_unavailable`).
    */
   origins?: readonly string[];
+}
+
+/**
+ * ONE effect of the Wait grammar (`WAIT_EFFECT_KINDS`), through ONE existing
+ * door, IN the transaction: `apply` writes in the executor it is handed (the
+ * evaluator's transaction, which then fires or lapses the Wait), so the
+ * effect and the Wait's end commit together; it never commits on its own.
+ *
+ * THE RULE OF ITS ANSWER (both modes): a target that is gone, moved, or
+ * refused by its door is an ANSWER, `{ status: "lost", outcomeCode }` (the
+ * Wait ends, terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a
+ * lost connection, a timeout): a throw leaves the Wait waiting, so the job's
+ * retry and the 10-minute safety net try it again, forever. A handler that
+ * throws for a permanent refusal is a Wait that never ends.
+ */
+export interface WaitEffectInTransaction extends WaitEffectBase {
   apply(
     executor: WaitsExecutor,
     input: WaitEffectInput
   ): Promise<WaitEffectResult>;
+  run?: never;
 }
+
+/** What an effect run outside a transaction answers. */
+export type WaitRunResult =
+  /** It did its work: the Wait fires (or lapses). */
+  | { status: "applied" }
+  /** Its target moved first: the Wait ends `superseded` with `outcomeCode`. */
+  | { status: "lost"; outcomeCode?: string }
+  /** Not yet (the AI judge still refused): judged again in `afterSeconds`. */
+  | { status: "again"; afterSeconds: number };
+
+/**
+ * ONE effect that runs OUTSIDE a transaction, because it calls out (a check
+ * gate's re-grade runs the AI judge, W-off-a): the evaluator first CLAIMS the
+ * Wait (`claimWait`: a compare-and-set no second runner wins, held
+ * `leaseSeconds`), runs `run` once the claim committed, then ends the Wait
+ * by its answer, or re-checks it later (`again`). A runner that dies leaves
+ * the Wait waiting: the minute tick sends it again once the claim ran out.
+ */
+export interface WaitEffectOutside extends WaitEffectBase {
+  run(input: WaitEffectInput): Promise<WaitRunResult>;
+  /** How long a claim holds the Wait (and the least time between two runs). */
+  leaseSeconds: number;
+  apply?: never;
+}
+
+export type WaitEffectHandler = WaitEffectInTransaction | WaitEffectOutside;
 
 /**
  * THE BUILT-INS, which every process has: a hold's `resume` (the held thing's
@@ -766,6 +806,24 @@ export async function evaluateWait(
     settledEventId = settledEventIdOf(met, source.eventId);
   }
 
+  if (handler.run) {
+    return runOutside(handler, {
+      wait,
+      effect,
+      target: effect.target ?? {
+        subjectType: wait.subjectType,
+        subjectId: wait.subjectId,
+      },
+      phase: met ? "fire" : "lapse",
+      met,
+      hold: current,
+      cause,
+      settledEventId,
+      now,
+      log,
+    });
+  }
+
   await hooks.beforeFire?.();
   let afterCommit: (() => Promise<void>) | null = null;
   try {
@@ -863,6 +921,102 @@ export async function evaluateWait(
       })
     : log("lapsed", { effect: effect.kind });
 }
+
+/**
+ * An effect that runs outside a transaction (see {@link WaitEffectOutside}):
+ * claim, run, then end the Wait by its answer. Two runners (two jobs, or
+ * hold-resume during the dual-run, which claims the same Wait) never both
+ * run it: the loser of the claim is `deferred`.
+ */
+async function runOutside(
+  handler: WaitEffectOutside,
+  input: WaitEffectInput & {
+    log: (outcome: WaitOutcome, extra?: Record<string, unknown>) => WaitOutcome;
+  }
+): Promise<WaitOutcome> {
+  const { log, ...effectInput } = input;
+  const { wait, met, now, settledEventId } = effectInput;
+  const claim = await claimWait(
+    db,
+    {
+      id: wait.id,
+      until: new Date(now.getTime() + handler.leaseSeconds * 1000),
+    },
+    now
+  );
+  if (claim.status === "leased") {
+    return log("deferred", { until: claim.until.toISOString() });
+  }
+  if (claim.status !== "claimed") return log("ended");
+  const result = await handler.run(effectInput);
+  if (result.status === "again") {
+    const until = new Date(now.getTime() + result.afterSeconds * 1000);
+    const r = await deferWait(db, { id: wait.id, until }, now);
+    if (r.status !== "deferred") return log("ended");
+    // Its own delayed job (the tick's is a backstop, one per 10 minutes).
+    await getBoss().send(
+      WAITS_QUEUE,
+      { waitId: wait.id, eventId: null, why: "due" } satisfies WaitsJobData,
+      {
+        startAfter: result.afterSeconds,
+        singletonKey: `wait:${wait.id}:again:${until.getTime()}`,
+        singletonSeconds: result.afterSeconds,
+      }
+    );
+    return log("deferred", {
+      effect: effectInput.effect.kind,
+      until: until.toISOString(),
+    });
+  }
+  if (result.status === "lost") {
+    const r = await supersedeWait(
+      db,
+      { id: wait.id, outcomeCode: result.outcomeCode ?? "moved_first" },
+      now
+    );
+    return log(r.status === "settled" ? "superseded" : "ended", {
+      effect: effectInput.effect.kind,
+    });
+  }
+  const ended = met
+    ? await fireWait(db, { id: wait.id, settledEventId }, now)
+    : await lapseWait(db, { id: wait.id }, now);
+  if (ended.status !== "settled") return log("ended");
+  return log(met ? "fired" : "lapsed", {
+    effect: effectInput.effect.kind,
+    ...(met ? { by: met.by, depth: effectInput.cause?.depth ?? null } : {}),
+  });
+}
+
+/**
+ * A CHECK GATE'S RE-GRADE (`regrade_gate`, W-off-a): the gate its AI judge
+ * left held is graded again through the api's slot
+ * (`registerAiHeldGateRegrader`), never un-paused here. It calls the judge,
+ * so it runs outside a transaction under a claim of the hold's Wait, the
+ * same claim hold-resume takes before it grades (the dual-run grades once).
+ * A pass fires the Wait. A grade that replaced the hold (re-held at the
+ * check, re-dated, sent back to `onFail`) went through a pause door, which
+ * ended this Wait as replaced; the new hold brings its own Waits.
+ * Still held on the SAME hold (the AI service's cache still refuses): judged
+ * again after `AI_HOLD_RETRY_AFTER_S`, the hold-resume retry's delay. Filled
+ * at boot by apps/api (`registerWaitEffect`), beside the regrader.
+ */
+export const regradeGateWaitEffect: WaitEffectOutside = {
+  origins: [HOLD_WAIT_ORIGIN],
+  leaseSeconds: AI_HOLD_RETRY_AFTER_S,
+  async run({ wait, hold }) {
+    if (!hold) return { status: "lost", outcomeCode: "left_pause" };
+    const graded = await regradeCheckGateHold(hold);
+    if (graded === "passed") return { status: "applied" };
+    if (graded === "not_gate") {
+      return { status: "lost", outcomeCode: "left_pause" };
+    }
+    const after = await currentHoldOf(db, wait);
+    return after?.transitionId === hold.transitionId
+      ? { status: "again", afterSeconds: AI_HOLD_RETRY_AFTER_S }
+      : { status: "applied" };
+  },
+};
 
 // ── A question's Wait (plan b4e8769a A7) ──────────────────────────────────
 
