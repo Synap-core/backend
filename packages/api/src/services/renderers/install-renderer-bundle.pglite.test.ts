@@ -141,7 +141,10 @@ import {
   widgetDefinitionVersions,
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
-import { cellDeclaresInput } from "@synap-core/types/cell-bridge";
+import {
+  cellDeclaresInput,
+  cellPresentation,
+} from "@synap-core/types/cell-bridge";
 import {
   installRendererBundle,
   rendererSetSha256,
@@ -1419,6 +1422,57 @@ describe("declared inputs: the proposed state (frame contract v9)", () => {
       (err as { cause?: { problems?: Array<{ path: string }> } }).cause
         ?.problems?.[0]?.path
     ).toBe("cells[0].inputs");
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+  });
+});
+
+describe("declared presentation: a control cell is shown directly", () => {
+  function declaring(presentation: unknown) {
+    const def = bundle();
+    return {
+      ...def,
+      cells: def.cells.map((cell) =>
+        cell.key === "entity-card" ? { ...cell, presentation } : cell
+      ),
+    };
+  }
+  const configOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ default_config: unknown }>(
+        `select default_config from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.default_config;
+  const CARD = "cell:synap-renderers:entity-card";
+  const opts = { userId: "user-1", source: "acme", version: "1.0.0" };
+
+  it("stores a control cell's presentation in its config, where every host reads it", async () => {
+    await installRendererBundle(declaring("control"), opts);
+    const config = await configOf(CARD);
+    expect(config).toEqual({ presentation: "control" });
+    expect(cellPresentation({ defaultConfig: config })).toBe("control");
+    expect(
+      cellPresentation({
+        defaultConfig: await configOf("cell:synap-renderers:board"),
+      })
+    ).toBe("content");
+  });
+
+  it("an update that drops the declaration drops it from the cell", async () => {
+    await installRendererBundle(declaring("control"), opts);
+    await installRendererBundle(bundle(), { ...opts, version: "1.0.1" });
+    expect(cellPresentation({ defaultConfig: await configOf(CARD) })).toBe(
+      "content"
+    );
+  });
+
+  it("an unknown presentation is refused as invalid, nothing written", async () => {
+    const err = await installRendererBundle(declaring("card"), opts).catch(
+      (e: unknown) => e
+    );
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_INVALID);
     expect(
       await count(`select count(*)::int as n from widget_definitions`)
     ).toBe(0);

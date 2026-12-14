@@ -17,6 +17,10 @@ import {
   CELL_FRAME_MAX_BYTES,
   htmlByteLength,
 } from "../cell-bridge/frame-size.js";
+import {
+  parseCellPresentation,
+  type CellPresentation,
+} from "../cell-bridge/cell-presentation.js";
 import { FRAME_ROOM_OP } from "../cell-bridge/live-room.js";
 import {
   parseCellFrameInputs,
@@ -225,6 +229,12 @@ export interface RendererBundleCell {
    * host passes an input ONLY to a cell that declares it. Absent: none.
    */
   inputs?: CellFrameInput[];
+  /**
+   * How a host presents it (`cell-bridge/cell-presentation.ts`): `content`
+   * (the default, the host's card chrome) or `control` (placed by the host,
+   * no layout UI of its own). A pod that does not know it draws `content`.
+   */
+  presentation?: CellPresentation;
 }
 
 /**
@@ -670,6 +680,10 @@ export function validateRendererBundleDefinition(
       if (cell.inputs !== undefined) {
         const inputs = parseCellFrameInputs(cell.inputs);
         if (!inputs.ok) add(`${path}.inputs`, inputs.error);
+      }
+      if (cell.presentation !== undefined) {
+        const presentation = parseCellPresentation(cell.presentation);
+        if (!presentation.ok) add(`${path}.presentation`, presentation.error);
       }
       if (!text(cell.code)) {
         add(`${path}.code`, "The cell has no code.");

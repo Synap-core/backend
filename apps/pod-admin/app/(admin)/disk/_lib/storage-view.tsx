@@ -24,6 +24,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
+import { bundleCellAbsenceKind } from "../../../_lib/bundle-cell/absence";
 import type { BundleCellPlacement } from "../../../_lib/bundle-cell/placement";
 import { RendererSkeleton } from "../../../_lib/object/content/module-frame";
 import {
@@ -141,22 +142,27 @@ function HealthDoor() {
   );
 }
 
-function ForecastAbsent({ plan }: { plan: boolean }) {
+function ForecastAbsent({ why }: { why: "plan" | "older" | "unavailable" }) {
   const t = useT(STORAGE_CATALOGS);
+  const titled = why !== "unavailable";
+  const title =
+    why === "older" ? t("forecast.old.title") : t("forecast.plan.title");
+  const body =
+    why === "older"
+      ? t("forecast.old.body")
+      : why === "plan"
+        ? t("forecast.plan.body")
+        : t("forecast.unavailable");
   return (
     <section
-      aria-label={t("forecast.plan.title")}
+      aria-label={title}
       className="flex flex-col items-start gap-1 rounded-lg bg-content2 px-4 py-4"
       data-testid="forecast-absent"
     >
-      {plan && (
-        <p className="text-small font-medium text-foreground">
-          {t("forecast.plan.title")}
-        </p>
+      {titled && (
+        <p className="text-small font-medium text-foreground">{title}</p>
       )}
-      <p className="max-w-prose text-small text-foreground/70">
-        {plan ? t("forecast.plan.body") : t("forecast.unavailable")}
-      </p>
+      <p className="max-w-prose text-small text-foreground/70">{body}</p>
       <HealthDoor />
     </section>
   );
@@ -186,7 +192,7 @@ export function ForecastSection({
       );
       break;
     case "absent":
-      body = <ForecastAbsent plan />;
+      body = <ForecastAbsent why={bundleCellAbsenceKind(placement.reason)} />;
       break;
     case "cell":
       body = (
@@ -198,7 +204,7 @@ export function ForecastSection({
           // The section is the one box: the frame wears no ring around the
           // cell's own cards (UI review: no box in a box).
           bare
-          fallback={<ForecastAbsent plan={false} />}
+          fallback={<ForecastAbsent why="unavailable" />}
           subject="cell"
         />
       );

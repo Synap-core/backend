@@ -5,6 +5,7 @@
  * words are the cell's (`cell:synap-renderers:icon-picker`), never these.
  */
 import type { Catalog } from "@synap-core/types/i18n";
+import { bundleCellAbsenceKind } from "../bundle-cell/absence";
 
 export const en = {
   "icon.change": "Change icon of {name}",
@@ -40,7 +41,7 @@ export function iconPickerAbsentWords(
 ):
   | { title: "icon.plan.title"; body: "icon.plan.body"; door?: undefined }
   | { title: "icon.old.title"; body: "icon.old.body"; door: "icon.old.door" } {
-  return reason === "no-cell"
+  return bundleCellAbsenceKind(reason) === "older"
     ? { title: "icon.old.title", body: "icon.old.body", door: "icon.old.door" }
     : { title: "icon.plan.title", body: "icon.plan.body" };
 }
