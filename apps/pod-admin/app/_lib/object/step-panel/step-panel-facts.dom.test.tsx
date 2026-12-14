@@ -18,6 +18,7 @@ vi.mock("../../../../lib/i18n/locale-provider", async () => {
 });
 
 import { AutomationStepPanel, StepPanelShell } from "./step-panel";
+import { automationStepDetail } from "./step-panel-model";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -74,6 +75,40 @@ describe("a long field of an automation step", () => {
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     act(() => toggle().click());
     expect(field().textContent).not.toContain(LONG);
+  });
+});
+
+describe("Show all on a field that holds a secret", () => {
+  it("uncovers the masked text only: the secret is nowhere in the page", () => {
+    const SECRET =
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXBhcnQ";
+    const detail = automationStepDetail(
+      {
+        nodes: [
+          {
+            id: "n",
+            type: "command",
+            data: {
+              promptOverride: `${LONG} Authorization: Bearer ${SECRET} the-tail-words`,
+            },
+          },
+        ],
+      },
+      { type: "step", id: "n" }
+    )!;
+    act(() =>
+      root.render(<AutomationStepPanel onClose={() => {}} detail={detail} />)
+    );
+    const field = () => host.querySelector('[data-step-field="prompt"]')!;
+    const toggle = [...field().querySelectorAll("button")].find((b) =>
+      /Show all/.test(b.textContent ?? "")
+    )!;
+    expect(field().textContent).not.toContain("the-tail-words");
+    act(() => toggle.click());
+    // The whole text is in place, and what it uncovers is the masked text.
+    expect(field().textContent).toContain("the-tail-words");
+    expect(host.innerHTML).not.toContain(SECRET);
+    expect(host.innerHTML).not.toContain("eyJhbGci");
   });
 });
 
