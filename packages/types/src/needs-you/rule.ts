@@ -459,6 +459,57 @@ export function isFoldedHidden(
   return false;
 }
 
+/**
+ * How many folded questions wait behind THIS one (A5): the "+N more" a
+ * surface says on the current head, DERIVED from the session's slots (lead,
+ * 14 Dec: never stored, so a promoted head says it and an old one does not).
+ * A folded question waits behind its head while that head is still asked,
+ * else behind the earliest still-asked question folded under the same head.
+ * 0 for a slot that is not still asked or is itself hidden. Pure.
+ */
+export function foldedBehind(
+  slot: Record<string, unknown>,
+  slots: ReadonlyArray<Record<string, unknown> | null | undefined>
+): number {
+  if (!isStillAsked(slot) || isFoldedHidden(slot, slots)) return 0;
+  const all = slots.filter(
+    (o): o is Record<string, unknown> => !!o && isStillAsked(o)
+  );
+  const order = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+    const sa = typeof a.owedSince === "string" ? a.owedSince : "";
+    const sb = typeof b.owedSince === "string" ? b.owedSince : "";
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    const la = typeof a.label === "string" ? a.label : "";
+    const lb = typeof b.label === "string" ? b.label : "";
+    return la < lb ? -1 : la > lb ? 1 : 0;
+  };
+  let n = 0;
+  for (const f of all) {
+    const head = foldKeyOf(f);
+    if (!head || f === slot || !isFoldedHidden(f, slots)) continue;
+    const original = all.find((o) => o.key === head);
+    const behind =
+      original ?? all.filter((o) => foldKeyOf(o) === head).sort(order)[0];
+    if (behind === slot) n += 1;
+  }
+  return n;
+}
+
+/** The "+N more" line the owed projection adds to a head's `why` (A5). */
+const MORE_LINE_RE =
+  /\n*\+\d+ more questions? from this agent: open the session\.$/;
+
+/**
+ * `why` with the head's "+N more" line set to `n` (none at 0): the owed
+ * projection's, on read. Any line a client echoed back is replaced. Pure.
+ */
+export function withMoreLine(why: string | undefined, n: number): string {
+  const base = (why ?? "").replace(MORE_LINE_RE, "");
+  if (n <= 0) return base;
+  const line = `+${n} more ${n === 1 ? "question" : "questions"} from this agent: open the session.`;
+  return base ? `${base}\n\n${line}` : line;
+}
+
 /** Filed parked (A4 check 3): a non-empty `parkedAt` stamp. */
 export function isParked(slot: { parkedAt?: unknown }): boolean {
   return typeof slot.parkedAt === "string" && slot.parkedAt.length > 0;

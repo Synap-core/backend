@@ -456,17 +456,7 @@ const visibleOpen = (o: ExpectedOutput) =>
   !o.parkedAt &&
   !o.foldedInto;
 
-/** The "+N more" line the server writes on a head's `why` (A5). */
-const MORE_LINE_RE =
-  /\n*\+\d+ more questions? from this agent: open the session\.$/;
-
-/** `why` with the head's "+N more" line set to `n` (none at 0). Pure. */
-export function withMoreLine(why: string | undefined, n: number): string {
-  const base = (why ?? "").replace(MORE_LINE_RE, "");
-  if (n <= 0) return base;
-  const line = `+${n} more ${n === 1 ? "question" : "questions"} from this agent: open the session.`;
-  return base ? `${base}\n\n${line}` : line;
-}
+export { withMoreLine } from "@synap-core/types/needs-you";
 
 /**
  * THE FOLD (A5 friction, lead decision 14 Dec): a ROUTINE question an agent
@@ -475,8 +465,8 @@ export function withMoreLine(why: string | undefined, n: number): string {
  * when the door read it) is filed FOLDED under that agent's oldest open
  * question of the session: owed, its own lapse and Wait, no card while the
  * head is asked (`isFoldedHidden`). A commitment is never folded; with no
- * head it is filed as asked. The head's `why` carries the server's
- * "+N more" line, so a surface that renders it already says so. Pure.
+ * head it is filed as asked. The current head's card says "+N more" (the
+ * owed projection derives it, `foldedBehind`). Pure.
  */
 function foldOverCaps<T extends ExpectedOutput>(
   before: readonly ExpectedOutput[],
@@ -524,20 +514,10 @@ function foldOverCaps<T extends ExpectedOutput>(
     open -= 1;
     folded = true;
   }
-  if (!folded) return out;
-  // The "+N more" line on each head, counted on what this write stores.
-  return out.map((o) => {
-    if (!o.key || !visibleOpen(o)) return o;
-    const n = out.filter(
-      (f) =>
-        f.foldedInto?.key === o.key &&
-        f.owner === "human" &&
-        f.answer === undefined &&
-        !f.retiredAt
-    ).length;
-    if (n === 0) return o;
-    return { ...o, why: withMoreLine(o.why, n) } as T;
-  });
+  // The "+N more" line is DERIVED on read (`foldedBehind`, the owed
+  // projection), never stored: whichever question is the head now says it.
+  void folded;
+  return out;
 }
 
 /** The questions this write folded, each with the head it went under. Pure. */

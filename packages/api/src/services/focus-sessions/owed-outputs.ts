@@ -74,6 +74,8 @@ import {
 import type { SQL } from "@synap/database";
 import {
   classifyOwedAsk,
+  foldedBehind,
+  withMoreLine,
   NEEDS_YOU_STOPPED_AFTER_MS,
   type NeedsYouFoldCounts,
   type NeedsYouSlotClass,
@@ -538,7 +540,9 @@ export function projectOwedSlots(
       ...(slot.blockedReason !== undefined
         ? { blockedReason: slot.blockedReason }
         : {}),
-      ...(slot.why !== undefined ? { why: slot.why } : {}),
+      // The current head of folded questions says how many wait behind it
+      // (A5), derived here on read so a promoted head says it too.
+      ...withFoldedLine(slot, outputs),
       owedSince,
       ...(slot.claimedDone !== undefined
         ? { claimedDone: slot.claimedDone }
@@ -566,6 +570,19 @@ export function projectOwedSlots(
     });
   }
   return owed;
+}
+
+/** `why`, plus the "+N more" line when folded questions wait behind it (A5). */
+function withFoldedLine(
+  slot: ExpectedOutput,
+  outputs: readonly ExpectedOutput[]
+): Pick<OwedSlot, "why"> {
+  const n = foldedBehind(
+    slot as unknown as Record<string, unknown>,
+    outputs as unknown as ReadonlyArray<Record<string, unknown>>
+  );
+  if (n === 0) return slot.why !== undefined ? { why: slot.why } : {};
+  return { why: withMoreLine(slot.why, n) };
 }
 
 /** The declared blocker trio, carried as stored (absent fields stay absent). */

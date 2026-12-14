@@ -23,6 +23,7 @@ import {
   type FileAskContext,
 } from "../file-ask-list.js";
 import { newlyOwedSlots } from "../notify-needs-you.js";
+import { projectOwedSlots } from "../owed-outputs.js";
 import { askCostWarning } from "../file-ask-context.js";
 import {
   ASKS_PER_DAY_ATTENTION,
@@ -156,14 +157,12 @@ describe("the fold (A5): past a soft cap, a routine question waits under its hea
       context: { now: NOW, ...extra },
     });
 
-  it("the 4th open question folds under the agent's oldest, whose card says +1 more", () => {
+  it("the 4th open question folds under the agent's oldest; nothing is written on the head", () => {
     const before = [open("a", 3), open("b", 2), open("c", 1)];
     const after = file(before, posed("Fourth?"));
     const fourth = after.find((o) => o.label === "Fourth?")!;
     expect(fourth.foldedInto).toEqual({ key: "a", at: NOW.toISOString() });
-    expect(after.find((o) => o.key === "a")!.why).toBe(
-      "+1 more question from this agent: open the session."
-    );
+    expect(after.find((o) => o.key === "a")!.why).toBeUndefined();
     expect(foldedBeforeFiling(before, after)).toEqual([
       { label: "Fourth?", head: "a?" },
     ]);
@@ -221,5 +220,61 @@ describe("the fold (A5): past a soft cap, a routine question waits under its hea
         0
       )
     ).toBe("Why.");
+  });
+});
+
+describe("the fold's '+N more' is derived on read: the current head says it (A5)", () => {
+  const at = (h: number) =>
+    new Date(Date.UTC(2026, 11, 14, 12 - h)).toISOString();
+  const head = {
+    key: "head",
+    label: "Head?",
+    kind: "decision",
+    owner: "human",
+    blockedReason: "decision",
+    owedSince: at(3),
+    askedBy: "agent-1",
+    ask: { mode: "confirm" },
+  };
+  const fold = (key: string, h: number) => ({
+    ...head,
+    key,
+    label: `${key}?`,
+    owedSince: at(h),
+    foldedInto: { key: "head", at: at(h) },
+  });
+  const answered = <T extends object>(o: T) => ({
+    ...o,
+    answer: {
+      text: "Yes",
+      messageId: null,
+      answeredBy: "p",
+      answeredAt: at(0),
+    },
+  });
+  const whyOf = (slots: object[], key: string) =>
+    projectOwedSlots({
+      id: "s1",
+      goal: "g",
+      status: "active",
+      workspaceId: null,
+      projectId: null,
+      expectedOutputs: slots as ExpectedOutput[],
+    } as never).find(
+      (r) => r.label === `${key}?` || (key === "head" && r.label === "Head?")
+    )?.why;
+  const f1 = fold("first", 2);
+  const f2 = fold("second", 1);
+
+  it("the head says +2; answered, the promoted one says +1; answered too, the last says nothing", () => {
+    expect(whyOf([head, f1, f2], "head")).toBe(
+      "+2 more questions from this agent: open the session."
+    );
+    expect(whyOf([head, f1, f2], "first")).toBeUndefined();
+    expect(whyOf([answered(head), f1, f2], "first")).toBe(
+      "+1 more question from this agent: open the session."
+    );
+    expect(whyOf([answered(head), f1, f2], "second")).toBeUndefined();
+    expect(whyOf([answered(head), answered(f1), f2], "second")).toBeUndefined();
   });
 });
