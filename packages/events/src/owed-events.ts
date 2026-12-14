@@ -293,6 +293,7 @@ export async function emitOwedEvent(
         // echo): `is_agent AND proposal_id IS NULL` is the "ungoverned AI
         // write" the daily ceiling counts (`countAgentWritesTodayUtc`), and
         // a session fact is the record of a write its door already governed.
+        isAgent: p.agentUserId ? true : undefined,
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
         source: eventSource(p.source),
