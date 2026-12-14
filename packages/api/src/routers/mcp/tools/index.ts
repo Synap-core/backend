@@ -117,6 +117,7 @@ import {
   RELAY_SURFACE_MAX_CHARS,
 } from "@synap-core/types/ask";
 import { RELAY_DISPOSITIONS } from "../../../services/focus-sessions/session-answer.js";
+import { TIMELINE_PRESETS } from "../handlers/timeline-window.js";
 
 import { automationDataContractSchema } from "../../automations.js";
 import { playbookStageSchema } from "../../../schemas/playbook-stage.js";
@@ -4181,14 +4182,23 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened to a goal, a session or a pull request, newest first — read-only. Name exactly ONE: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, its status moves with their `hold`, the dev facts of its PRs and devbox jobs: pr_opened / pr_merged / pr_closed, checks_finished; its decisions and asks; its chain: stage_moved, child_started, runner_seen, room_post (one line, never the body: open the room at refs.messageId)) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event: `id`, `kind`, `at` (when it HAPPENED), `recordedAt` only when the pod recorded it a second or more later (a backdated move, a late webhook), `actor` (named by the pod) and `refs` (doors: sessionId, proposalId, url, messageId, channelId, runnerId). `truncated` = older events exist.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
-        goalId: z.string().optional().describe("A goal (track) id."),
-        sessionId: z.string().optional().describe("A focus session id."),
-        pr: z
-          .string()
+        goalId: z.string().optional(),
+        sessionId: z.string().optional(),
+        pr: z.string().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        preset: z.enum(TIMELINE_PRESETS).optional(),
+        workspaceId: z.string().optional(),
+        subjectIds: z.array(z.string()).max(50).optional(),
+        subjectTypes: z
+          .array(z.string())
+          .max(20)
           .optional()
-          .describe("A pull request: `owner/name#n` or its GitHub url."),
+          .describe("Default: entity, document."),
+        types: z.array(z.string()).max(20).optional(),
+        cursor: z.string().optional(),
       }),
     }),
     defineTool({

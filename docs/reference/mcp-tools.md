@@ -1001,13 +1001,21 @@ No parameters.
 
 **Get a timeline** · Group: `sessions` · readOnlyHint: true · openWorldHint: false
 
-What happened to a goal, a session or a pull request, newest first — read-only. Name exactly ONE: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, its status moves with their `hold`, the dev facts of its PRs and devbox jobs: pr_opened / pr_merged / pr_closed, checks_finished; its decisions and asks; its chain: stage_moved, child_started, runner_seen, room_post (one line, never the body: open the room at refs.messageId)) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event: `id`, `kind`, `at` (when it HAPPENED), `recordedAt` only when the pod recorded it a second or more later (a backdated move, a late webhook), `actor` (named by the pod) and `refs` (doors: sessionId, proposalId, url, messageId, channelId, runnerId). `truncated` = older events exist.
+What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.
 
-| Parameter   | Type   | Required | Description                                       |
-| ----------- | ------ | -------- | ------------------------------------------------- |
-| `goalId`    | string | no       | A goal (track) id.                                |
-| `sessionId` | string | no       | A focus session id.                               |
-| `pr`        | string | no       | A pull request: `owner/name#n` or its GitHub url. |
+| Parameter      | Type          | Required | Description                                                                                            |
+| -------------- | ------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `goalId`       | string        | no       |                                                                                                        |
+| `sessionId`    | string        | no       |                                                                                                        |
+| `pr`           | string        | no       |                                                                                                        |
+| `from`         | string        | no       |                                                                                                        |
+| `to`           | string        | no       |                                                                                                        |
+| `preset`       | enum          | no       | One of: `today`, `yesterday`, `last-7-days`, `this-week`, `this-month`, `last-30-days`, `on-this-day`. |
+| `workspaceId`  | string        | no       |                                                                                                        |
+| `subjectIds`   | array<string> | no       |                                                                                                        |
+| `subjectTypes` | array<string> | no       | Default: entity, document.                                                                             |
+| `types`        | array<string> | no       |                                                                                                        |
+| `cursor`       | string        | no       |                                                                                                        |
 
 ## synap_list_agents
 

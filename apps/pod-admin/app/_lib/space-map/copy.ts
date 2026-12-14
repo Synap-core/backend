@@ -27,6 +27,7 @@ export const en = {
   // The space page (/workspaces/<id>). Its way back is the sidebar's
   // "Your pod" (scope nav), not a button of the page.
   "space.tabs.label": "Space sections",
+  "space.tab.history": "History",
   "space.tab.overview": "Overview",
   "space.tab.members": "Members",
   "space.tab.apiKeys": "API keys",
@@ -63,6 +64,7 @@ export const fr: Catalog<typeof en> = {
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",
   "project.loadFailed": "Ce projet n’a pas pu être chargé.",
   "space.tabs.label": "Sections de l’espace",
+  "space.tab.history": "Historique",
   "space.tab.overview": "Vue d’ensemble",
   "space.tab.members": "Membres",
   "space.tab.apiKeys": "Clés d’API",

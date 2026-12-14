@@ -70606,6 +70606,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds?: ("access-request" | "activity" | "capture" | "convertible-goals" | "draft-asks" | "event" | "live-session" | "notification" | "output" | "owed-slot" | "proposal-cluster" | "rule-run" | "session-permission" | "session-review" | "space-invite")[] | undefined;
 				lens?: "happening" | "history" | "needs-you" | "page" | "produced" | "proposed" | "suggestions" | undefined;
 				limit?: number | undefined;
+				partial?: boolean | undefined;
 				picks?: boolean | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
@@ -70618,6 +70619,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				page?: LensPageWire;
 				signals: Signal[];
+				unreadable?: SignalSubRead[];
 			};
 		}>;
 		needsYou: import("@trpc/server").TRPCQueryProcedure<{
