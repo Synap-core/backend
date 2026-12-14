@@ -326,8 +326,7 @@ export async function fetchOfficialRendererBundle(input: {
   try {
     body = await requestOfficialRendererBundle(input);
   } catch (err) {
-    const publicSlug = await publicPartAfter(input.slug, err);
-    const row = await requestPublicPart({ ...input, publicSlug });
+    const { publicSlug, row } = await publicPartInstead(input, err);
     return {
       version: row.version,
       definition: row.definition,
@@ -376,6 +375,34 @@ async function publicPartAfter(slug: string, err: unknown): Promise<string> {
     throw err;
   }
   return publicSlug;
+}
+
+/** The catalog has no public part to read (its newest read answered 404). */
+const NO_PUBLIC_PART = "renderer_bundle_no_public_part";
+
+/**
+ * Read `slug`'s public part after `/internal` refused `err`. When the catalog
+ * has none yet, `err` stands: the pod's honest reason is still the plan (or
+ * the control plane) it lacks, never "the catalog has no such bundle".
+ */
+async function publicPartInstead(
+  input: {
+    slug: string;
+    version?: string | null;
+    timer?: RendererInstallTimer;
+  },
+  err: unknown
+): Promise<{ publicSlug: string; row: PublicPartRow }> {
+  const publicSlug = await publicPartAfter(input.slug, err);
+  try {
+    return {
+      publicSlug,
+      row: await requestPublicPart({ ...input, publicSlug }),
+    };
+  } catch (publicErr) {
+    if (rendererBundleReasonCode(publicErr) === NO_PUBLIC_PART) throw err;
+    throw publicErr;
+  }
 }
 
 /** What the catalog's public read answered for a public part. */
@@ -434,6 +461,7 @@ async function requestPublicPart(input: {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: `Synap's catalog has no public renderers "${input.publicSlug}" for "${input.slug}".`,
+      cause: { reasonCode: NO_PUBLIC_PART },
     });
   }
   if (!res.ok) {
@@ -491,8 +519,7 @@ export async function fetchOfficialRendererBundleMeta(input: {
   } catch (err) {
     // The public part has no metadata read of its own: its row is small,
     // and its digest is computed here from what was served.
-    const publicSlug = await publicPartAfter(input.slug, err);
-    const row = await requestPublicPart({ ...input, publicSlug });
+    const { row } = await publicPartInstead(input, err);
     return {
       slug: input.slug,
       version: row.version,

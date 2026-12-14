@@ -747,6 +747,17 @@ describe("the public part: read when there is no plan or no control plane", () =
     expect(h.install).toHaveBeenCalledTimes(1);
   });
 
+  it("no public part in the catalog yet: the pod's own refusal stands (no plan), never 'not found'", async () => {
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
+    answer(404, { error: "Package not found" });
+    expect(await refusal(installNewest())).toEqual({
+      code: "FORBIDDEN",
+      reason: RENDERER_BUNDLE_PLAN_REQUIRED,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(h.install).not.toHaveBeenCalled();
+  });
+
   it("a pod that runs the full bundle (its plan ended) keeps it: the refusal stands, nothing is read", async () => {
     h.installedPart.mockImplementation(async () => "full");
     answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
