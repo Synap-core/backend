@@ -383,7 +383,7 @@ async function writeAttachment(
         toId: input.surface.id,
         // The literal, not the constant: `links-type-ssot` finds producers by it.
         linkType: "attaches",
-        metadata,
+        metadata: { ...metadata },
         createdBy: input.createdBy,
       },
     ],

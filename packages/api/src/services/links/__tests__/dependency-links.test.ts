@@ -13,10 +13,18 @@ const { queue, inserts, deletes, dbStub } = vi.hoisted(() => {
   const queue: unknown[][] = [];
   const inserts: unknown[] = [];
   const deletes: unknown[] = [];
+  // An insert's RETURNING is the row it wrote: the queued result (its id)
+  // over the values given, as Postgres returns it.
+  let written: Record<string, unknown> | null = null;
   function chain(): Record<string, unknown> {
     const node: Record<string, unknown> = {
       then(resolve: (v: unknown) => unknown) {
-        return Promise.resolve(queue.shift() ?? []).then(resolve);
+        const rows = (queue.shift() ?? []) as Array<Record<string, unknown>>;
+        const over = written;
+        written = null;
+        return Promise.resolve(
+          over ? rows.map((r) => ({ ...over, ...r })) : rows
+        ).then(resolve);
       },
     };
     for (const m of [
@@ -32,18 +40,21 @@ const { queue, inserts, deletes, dbStub } = vi.hoisted(() => {
     }
     node.values = (v: unknown) => {
       inserts.push(v);
+      written = (Array.isArray(v) ? v[0] : v) as Record<string, unknown>;
       return node;
     };
     return node;
   }
   const shared = chain();
-  const dbStub = {
+  const dbStub: Record<string, unknown> = {
     select: () => shared,
     insert: () => shared,
     delete: () => {
       deletes.push(true);
       return shared;
     },
+    // THE link door writes in a transaction: the stub is its own.
+    transaction: async (fn: (tx: unknown) => unknown) => fn(dbStub),
   };
   return { queue, inserts, deletes, dbStub };
 });
@@ -52,6 +63,19 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, db: dbStub };
 });
+// THE link door owes its fact in the write's transaction: the owe and the
+// after-commit dispatch are captured here (their suites: links-door.pglite
+// and events owed-events.test.ts).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  oweEvent: async (_tx: unknown, fact: { subjectId: string }) => ({
+    id: `owed-${fact.subjectId}`,
+    at: new Date(0),
+    type: "link.owed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 
 const visibility = vi.fn(
   async (_e: unknown, _u: string, _w: unknown) =>

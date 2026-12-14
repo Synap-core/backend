@@ -119,6 +119,14 @@ import {
   notTakenRecordedSql,
 } from "../focus-sessions/session-closed-as.js";
 
+export interface DependencyEdgeInput {
+  fromType: string;
+  fromId: string;
+  toType: string;
+  toId: string;
+  linkType: WorkLinkType;
+}
+
 /** Who/what the write is attributed to, for the event spine (the door's actor, less the person). */
 export type LinkAttribution = Omit<LinkActor, "userId">;
 

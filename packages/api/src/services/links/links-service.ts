@@ -171,7 +171,10 @@ function linkEventData(
  */
 async function oweLinkFacts(
   tx: LinkExecutor,
-  action: LinkAction,
+  // Spelled as the union (not `LinkAction`): the trigger tripwire
+  // (`trigger-subject-has-producer`) resolves the log call's shorthand
+  // `action` from it.
+  action: "create" | "release" | "void" | "delete",
   rows: Link[],
   actor: LinkActor,
   extra: (row: Link) => Record<string, unknown> = () => ({})
@@ -218,14 +221,7 @@ async function oweLinkFacts(
       try {
         await recordDomainMutation({
           subjectType: LINK_EVENT_SUBJECT,
-          action:
-            action === "create"
-              ? "create"
-              : action === "release"
-                ? "release"
-                : action === "void"
-                  ? "void"
-                  : "delete",
+          action,
           subjectId: row.id,
           userId: actor.userId,
           workspaceId: row.workspaceId,

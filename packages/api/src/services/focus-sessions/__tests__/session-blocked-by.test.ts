@@ -38,7 +38,7 @@ const { queue, calls, dbStub } = vi.hoisted(() => {
   }
 
   const shared = chain();
-  const dbStub = {
+  const dbStub: Record<string, unknown> = {
     select: (...a: unknown[]) =>
       (shared.select as (...x: unknown[]) => unknown)(...a),
     insert: (...a: unknown[]) => {
@@ -49,6 +49,9 @@ const { queue, calls, dbStub } = vi.hoisted(() => {
       calls.push({ method: "delete", args: a });
       return shared;
     },
+    // THE link door writes in a transaction: the stub is its own.
+    transaction: async (fn: (tx: unknown) => unknown): Promise<unknown> =>
+      fn(dbStub),
   };
   return { queue, calls, dbStub };
 });
@@ -60,6 +63,23 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, db: dbStub };
 });
+// THE link door owes its fact in the write's transaction: the owe and the
+// after-commit dispatch are captured here (their suites: links-door.pglite
+// and events owed-events.test.ts).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  oweEvent: async (_tx: unknown, fact: { subjectId: string }) => ({
+    id: `owed-${fact.subjectId}`,
+    at: new Date(0),
+    type: "link.owed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
+vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDomainMutation: async () => null,
+}));
 
 import {
   addSessionBlocker,
