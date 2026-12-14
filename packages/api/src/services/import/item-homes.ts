@@ -322,6 +322,15 @@ export async function placeImportItems(input: {
     refs: input.refs,
     reachable: input.runWorkspaceId ? null : input.reachable,
   });
+  // A record drawn out of a note (the note `references` it) is named by that
+  // note's file: a refusal lists the files a person can give a home to, not
+  // the records the AI made of them.
+  for (const op of input.operations) {
+    if (op.op !== "create_relation" || op.type !== "references") continue;
+    const from = labelByRef.get(op.sourceRef);
+    if (from && !labelByRef.has(op.targetRef))
+      labelByRef.set(op.targetRef, from);
+  }
   const homeOf = (op: { ref?: string }) =>
     op.ref ? homeByRef.get(op.ref) : undefined;
   await pinWorkspaceKindsToHomes(
