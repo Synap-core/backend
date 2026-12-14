@@ -1121,6 +1121,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_FIRED: {
@@ -1136,6 +1138,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_LAPSED: {
@@ -1151,6 +1155,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_CANCELLED: {
@@ -1165,6 +1171,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_SUPERSEDED: {
@@ -1180,6 +1188,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
 } as const satisfies Record<string, EventDefinition>;
