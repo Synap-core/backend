@@ -40,14 +40,12 @@
 
 import { db, and, eq, focusSessions, links } from "@synap/database";
 import type { FocusSession } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
-import { logEvent } from "../../lib/event-helpers.js";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { safeRevert } from "../reversibility/safe-revert.js";
 import { mergeSessionMetadata } from "./session-metadata.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_REVERT_ACTION,
-  FOCUS_SESSION_CONVERSION_REVERTED_EVENT_TYPE,
 } from "./lifecycle-events.js";
 
 /** The kinds a session can be converted INTO. */
@@ -115,13 +113,28 @@ function readConversion(metadata: unknown): StoredConversion | null {
  * promote and spawn can never disagree about the shape.
  */
 export async function recordConversion(params: {
-  session: Pick<FocusSession, "id" | "goal">;
+  session: Pick<FocusSession, "id" | "goal" | "workspaceId">;
   kind: ConversionKind;
   createdId: string;
   createdName: string;
   userId: string;
+  /**
+   * The conversion's event (`focus_session.spawned_project` /
+   * `focus_session.promoted`): OWED in the stamp's transaction
+   * (durable-events E2, FULL) and delivered after commit, its history row
+   * first, then every reactor. `data` sees the receipt (the rename).
+   */
+  event: {
+    action: string;
+    agentUserId?: string | null;
+    source: string;
+    data: (receipt: {
+      renamedFrom: string | null;
+      renamedTo: string;
+    }) => Record<string, unknown>;
+  };
 }): Promise<ConversionReceipt> {
-  const { session, kind, createdId, createdName, userId } = params;
+  const { session, kind, createdId, createdName, userId, event } = params;
   const renamedTo = conversionGoal(session.goal, kind, createdName);
   const renamed = renamedTo !== session.goal;
   const at = new Date();
@@ -134,14 +147,29 @@ export async function recordConversion(params: {
     by: userId,
   };
 
-  await db
-    .update(focusSessions)
-    .set({
-      goal: renamedTo,
-      metadata: mergeSessionMetadata({ conversion: stored }),
-      updatedAt: at,
-    })
-    .where(eq(focusSessions.id, session.id));
+  const owed = await db.transaction(async (tx) => {
+    await tx
+      .update(focusSessions)
+      .set({
+        goal: renamedTo,
+        metadata: mergeSessionMetadata({ conversion: stored }),
+        updatedAt: at,
+      })
+      .where(eq(focusSessions.id, session.id));
+    return oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: event.action,
+      subjectId: session.id,
+      userId,
+      workspaceId: session.workspaceId ?? null,
+      sessionId: session.id,
+      agentUserId: event.agentUserId ?? null,
+      source: event.source,
+      data: event.data({ renamedFrom: stored.renamedFrom, renamedTo }),
+      delivery: "full",
+    });
+  });
+  await dispatchOwed(owed);
 
   return {
     created: { kind, id: createdId, name: createdName },
@@ -211,6 +239,7 @@ export async function revertConversion(params: {
   // session, i.e. the undo never worked at all there.
   const restoredGoal = conversion.renamedFrom ?? session.goal;
   const revertedAt = new Date();
+  let revertOwed: OwedEvent | undefined;
   const outcome = await safeRevert({
     targets: [{ kind: conversion.kind, id: conversion.id }],
     mode: "all_or_nothing",
@@ -248,40 +277,34 @@ export async function revertConversion(params: {
           updatedAt: revertedAt,
         })
         .where(eq(focusSessions.id, session.id));
+      // The revert's event, OWED in the revert's transaction (durable-events
+      // E2, FULL): it commits iff the undo does.
+      revertOwed = await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_REVERT_ACTION,
+        subjectId: session.id,
+        userId: params.userId,
+        workspaceId: session.workspaceId ?? null,
+        sessionId: session.id,
+        source: "api",
+        data: {
+          sessionId: session.id,
+          workspaceId: session.workspaceId,
+          projectId: session.projectId,
+          userId: params.userId,
+          goal: restoredGoal,
+          revertedKind: conversion.kind,
+          revertedId: conversion.id,
+          revertedName: conversion.name,
+        },
+        delivery: "full",
+      });
     },
   });
   // Refused before anything was written: the object has been used.
   if (outcome.skipped.length > 0) return { ok: false, reason: "object_in_use" };
-
-  const data = {
-    sessionId: session.id,
-    workspaceId: session.workspaceId,
-    projectId: session.projectId,
-    userId: params.userId,
-    goal: restoredGoal,
-    revertedKind: conversion.kind,
-    revertedId: conversion.id,
-    revertedName: conversion.name,
-  };
-  await logEvent(
-    params.userId,
-    FOCUS_SESSION_CONVERSION_REVERTED_EVENT_TYPE,
-    data,
-    {
-      subjectId: session.id,
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      source: "api",
-    }
-  );
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_REVERT_ACTION,
-    subjectId: session.id,
-    userId: params.userId,
-    workspaceId: session.workspaceId,
-    sessionId: session.id,
-    data,
-  });
+  // Delivered after commit: the history row first, then every reactor.
+  if (revertOwed) await dispatchOwed(revertOwed);
 
   return {
     ok: true,
