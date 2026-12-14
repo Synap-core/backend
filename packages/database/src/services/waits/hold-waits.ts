@@ -48,7 +48,9 @@ import type {
   TransitionCause,
   TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
+import { isUuid } from "@synap-core/types/property-render";
 import {
+  repairHoldUntil,
   waitUntilOf,
   type WaitEffect,
   type WaitRecord,
@@ -139,16 +141,28 @@ const validDate = (iso: string | null | undefined): Date | null => {
 /**
  * The Waits a hold makes, or null when it makes none (no `until`). Pure: the
  * one mapping the doors, the backfill and the evaluator's match share.
+ *
+ * A hold stored in a spelling the Wait's rule refuses is REPAIRED here
+ * (W-off-c): its `until` re-spelled (`repairHoldUntil`: what it waits for
+ * kept, a `to` that does not apply dropped...), a workspace id that is not a
+ * uuid left out. So the doors, the backfill (which then binds a hold that
+ * failed before) and the standing match all read the same Wait. A hold with
+ * no repair still makes its input, which the door refuses (`invalid`):
+ * counted by the health metric `work.holds_without_wait`.
  */
 export function holdWaitInputs(
   subject: HoldWaitSubject,
   hold: RecordedHold
 ): HoldWaitInputs | null {
   if (!hold.until) return null;
+  const until = repairHoldUntil(hold.until, { dateRef: true }) ?? hold.until;
   const since = new Date(hold.since);
   const base = {
     userId: subject.userId,
-    workspaceId: subject.workspaceId,
+    workspaceId:
+      subject.workspaceId && isUuid(subject.workspaceId)
+        ? subject.workspaceId
+        : null,
     subjectType: subject.subjectType,
     subjectId: subject.subjectId,
     subjectPart: holdWaitPart(subject.facetId),
@@ -160,7 +174,7 @@ export function holdWaitInputs(
   return {
     resume: {
       ...base,
-      until: hold.until,
+      until,
       then: {
         kind: isCheckGateHold(subject.subjectType, hold)
           ? "regrade_gate"
@@ -502,6 +516,56 @@ export async function bindHoldWaits(
       );
     }
   }
+}
+
+/** The live holds no Wait can resume (W-off-c; health `work.holds_without_wait`). */
+export interface HoldsWithoutWaits {
+  /** Current holds with an `until` (the ones that make Waits). */
+  withUntil: number;
+  /**
+   * No resume Wait of this hold at all: its bind was refused (`invalid`, the
+   * `hold_wait_invalid` log line), or the backfill has not run since. Only
+   * hold-resume resumes these: hold-resume is switched off once this is 0.
+   */
+  unbound: CurrentHold[];
+  /**
+   * Its resume Wait ENDED while the hold stands: its safety lapse came
+   * (`still_waiting`) or a chain cap stopped it (`chain_depth`). Terminal by
+   * decision (the owner was told); counted apart.
+   */
+  ended: CurrentHold[];
+}
+
+/**
+ * Every live hold with an `until`, judged against its Waits (one read for
+ * all, the subject index): the ones with a WAITING resume Wait are fine, the
+ * rest are {@link HoldsWithoutWaits}. A Wait is the hold's by the evaluator's
+ * own rule ({@link holdStillWaits}).
+ */
+export async function holdsWithoutWaits(
+  db: Db,
+  now: Date = new Date()
+): Promise<HoldsWithoutWaits> {
+  const live = (await listHolds(db, { current: true }, now)).filter(
+    (h) => h.hold.until != null
+  );
+  const known = await holdWaitsOf(db, live);
+  const unbound: CurrentHold[] = [];
+  const ended: CurrentHold[] = [];
+  for (const h of live) {
+    const part = holdWaitPart(h.facetId);
+    const resume = known.filter(
+      (w) =>
+        w.subjectType === h.subjectType &&
+        w.subjectId === h.subjectId &&
+        w.subjectPart === part &&
+        w.then.kind !== HOLD_REVIEW_SIGNAL.kind &&
+        holdStillWaits(h, w) === "same"
+    );
+    if (resume.some((w) => w.state === "waiting")) continue;
+    (resume.length > 0 ? ended : unbound).push(h);
+  }
+  return { withUntil: live.length, unbound, ended };
 }
 
 export interface HoldWaitBackfillCounts {
