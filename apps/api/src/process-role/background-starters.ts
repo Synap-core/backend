@@ -901,6 +901,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // dual-run runs the judge once. Unfilled, the Wait stays
         // hold-resume's (`left_to_hold_resume`).
         registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+        // A decision's timeout arm, on time (W5c): its Wait at `answerBy`
+        // settles it through the same door the hourly sweep uses (only the
+        // person's default decides; anything else reminds).
+        registerWaitEffect("settle_arms", api.decisionTimeoutWaitEffect);
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

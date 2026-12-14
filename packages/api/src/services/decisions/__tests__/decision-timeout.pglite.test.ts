@@ -61,9 +61,11 @@ import {
   allSchemaTables,
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
+import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import {
   DECIDED_BY_TIMEOUT_NOTIFICATION_TYPE,
   DECISION_OVERDUE_NOTIFICATION_TYPE,
+  decisionTimeoutWaitEffect,
   authorKindOfEvent,
   planDecisionTimeout,
   stampDefaultOptionAuthor,
@@ -331,5 +333,105 @@ describe("sweepDecisionTimeouts — past answerBy", () => {
     expect(await sweepDecisionTimeouts(NOW)).toBe(0);
     expect(h.updates).toHaveLength(0);
     expect(h.created).toHaveLength(0);
+  });
+});
+
+describe("the timeout on time, through its Wait (W5c)", () => {
+  /** The decision's timeout Waits, oldest first. */
+  const waitsOf = async (id: string) =>
+    (
+      await q<{
+        id: string;
+        until_ref: string;
+        state: string;
+        outcome_code: string | null;
+        then: Record<string, unknown>;
+      }>(
+        `select id, until_ref, state, outcome_code, "then" from waits
+          where origin = 'decision_timeout' and subject_id = $1 order by created_at`,
+        [id]
+      )
+    ).rows;
+  const AFTER = new Date("2026-11-24T09:00:30.000Z");
+  const due = (waitId: string, at = AFTER) =>
+    evaluateWait({ waitId, eventId: null, why: "due" }, at);
+
+  beforeAll(() => {
+    registerWaitEffect("settle_arms", decisionTimeoutWaitEffect);
+  });
+
+  it("the sweep binds a Wait at answerBy; at its minute the person's default applies, once (the sweep after it does nothing more)", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(0);
+    const [wait] = await waitsOf(id);
+    expect(wait).toMatchObject({
+      until_ref: `date:${FUTURE}`,
+      state: "waiting",
+      then: { kind: "settle_arms" },
+    });
+    // A second sweep binds nothing more.
+    await sweepDecisionTimeouts(NOW);
+    expect(await waitsOf(id)).toHaveLength(1);
+
+    expect(await due(wait!.id, new Date("2026-11-24T08:59:00.000Z"))).toBe(
+      "waiting"
+    );
+    expect(await due(wait!.id)).toBe("fired");
+    expect(await statusOf(id)).toBe("accepted");
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(1);
+    expect(
+      h.created.filter(
+        (n) =>
+          n.sourceId === id && n.type === DECIDED_BY_TIMEOUT_NOTIFICATION_TYPE
+      )
+    ).toHaveLength(1);
+    await sweepDecisionTimeouts(AFTER);
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(1);
+  });
+
+  it("an agent's default only reminds through the Wait, once per due date (the sweep after it reminds nothing more)", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "raise" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, AGENT));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+    expect(await due(wait!.id)).toBe("fired");
+    expect(await statusOf(id)).toBe("proposed");
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(0);
+    const overdue = () =>
+      h.created.filter(
+        (n) =>
+          n.sourceId === id && n.type === DECISION_OVERDUE_NOTIFICATION_TYPE
+      );
+    expect(overdue()).toHaveLength(1);
+    await sweepDecisionTimeouts(AFTER);
+    expect(overdue()).toHaveLength(1);
+  });
+
+  it("the sweep and the Wait on one due date at once: the person's default applies once", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+    await Promise.all([sweepDecisionTimeouts(AFTER), due(wait!.id)]);
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(1);
+  });
+
+  it("its date moved later: the old Wait ends superseded (answer_by_moved), nothing is decided", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+    await q(
+      `update entities set properties = properties || '{"answerBy":"2026-11-30T09:00:00.000Z"}'::jsonb where id = $1`,
+      [id]
+    );
+    expect(await due(wait!.id)).toBe("superseded");
+    expect((await waitsOf(id))[0]).toMatchObject({
+      state: "superseded",
+      outcome_code: "answer_by_moved",
+    });
+    expect(await statusOf(id)).toBe("proposed");
   });
 });

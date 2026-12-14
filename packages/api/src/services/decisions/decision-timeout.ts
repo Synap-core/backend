@@ -15,6 +15,16 @@
  *     the decision does not list never decides for the person. One notice
  *     per due date (`decision.overdue`), "N steps wait".
  *
+ * WHEN (Waits plan W5c): ON TIME, through a Wait. The hourly sweep binds, for
+ * every `proposed` decision due within its 24-hour horizon, one Wait
+ * `until { date: answerBy }`, `then: settle_arms` (origin
+ * `decision_timeout`, {@link bindDecisionTimeoutWait}); the Waits' minute
+ * tick fires it within a minute of `answerBy`, and its effect
+ * ({@link decisionTimeoutWaitEffect}) runs the SAME settle under the Wait's
+ * claim. The sweep stays the net (a decision due before its first sweep, or
+ * one with no Wait), and claims the decision's Wait before it settles, so the
+ * two never act twice on one due date.
+ *
  * WHO SET THE DEFAULT is the pod's fact, never the caller's: the decision-ask
  * reactor stamps `systemData.defaultOptionBy` ({@link stampDefaultOptionAuthor})
  * from the write's own `events` row (`agent_user_id` / `is_agent`). No entity
@@ -25,6 +35,8 @@ import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
+  claimWait,
+  createWait,
   eq,
   isNull,
   notInArray,
@@ -34,7 +46,11 @@ import {
   focusSessions,
   links,
   profileSlugScopeCondition,
+  waits,
 } from "@synap/database";
+import { isUuid } from "@synap-core/types/property-render";
+import { waitUntilOf } from "@synap-core/types/waits";
+import type { WaitEffectOutside } from "@synap/jobs/workers/waits.js";
 import { decisionRecordView } from "@synap-core/types/ask";
 import { DEPENDENCY_LINK_TYPE } from "@synap-core/types/connections";
 import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
@@ -229,7 +245,30 @@ export async function sweepDecisionTimeouts(
   let decided = 0;
   for (const row of rows) {
     try {
-      if (await settleDecisionTimeout(row, now)) decided++;
+      const answerBy = (row.properties as Record<string, unknown> | null)
+        ?.answerBy;
+      const due =
+        typeof answerBy === "string" && Date.parse(answerBy) <= now.getTime();
+      if (!due) {
+        // Due within the horizon: its Wait settles it on time.
+        await bindDecisionTimeoutWait(row);
+        continue;
+      }
+      // One runner per due date: the decision's Wait, when it has one, is
+      // claimed first (its effect claims it too); held by the other, left.
+      const waitId = await timeoutWaitIdOf(row);
+      if (waitId) {
+        const claim = await claimWait(
+          db,
+          {
+            id: waitId,
+            until: new Date(now.getTime() + DECISION_TIMEOUT_CLAIM_S * 1000),
+          },
+          now
+        );
+        if (claim.status === "leased") continue;
+      }
+      if ((await settleDecisionTimeout(row, now)) === "decided") decided++;
     } catch (err) {
       logger.error(
         { err, decisionId: row.id },
@@ -250,10 +289,12 @@ type DecisionRow = {
   systemData: unknown;
 };
 
+type DecisionTimeoutOutcome = "decided" | "reminded" | "waiting";
+
 async function settleDecisionTimeout(
   row: DecisionRow,
   now: Date
-): Promise<boolean> {
+): Promise<DecisionTimeoutOutcome> {
   const props = (row.properties ?? {}) as Record<string, unknown>;
   const system = (row.systemData ?? {}) as Record<string, unknown>;
   const view = decisionRecordView(props);
@@ -267,7 +308,7 @@ async function settleDecisionTimeout(
     optionKeys: view.options.map((o) => o.key),
     now,
   });
-  if (plan.action === "wait") return false;
+  if (plan.action === "wait") return "waiting";
   const title = row.title ?? "A decision";
   const waiting = await countWaitingSteps(row.id);
 
@@ -304,8 +345,10 @@ async function settleDecisionTimeout(
       chosenOption: label,
       waitingSteps: waiting,
     });
-    return true;
+    return "decided";
   }
+  // Reminded once per due date (the sweep and the Wait alike).
+  if (system[OVERDUE_NOTIFIED_KEY] === props.answerBy) return "reminded";
 
   await notify(OVERDUE.type, row, {
     decisionId: row.id,
@@ -314,8 +357,119 @@ async function settleDecisionTimeout(
     answerBy: String(props.answerBy),
   });
   await mergeSystemData(row.id, { [OVERDUE_NOTIFIED_KEY]: props.answerBy });
-  return false;
+  return "reminded";
 }
+
+// ── The Wait (W5c) ────────────────────────────────────────────────────────
+
+/** The `origin` of a decision's timeout Wait. */
+export const DECISION_TIMEOUT_WAIT_ORIGIN = "decision_timeout";
+/** How long a runner's claim on a decision's Wait holds. */
+const DECISION_TIMEOUT_CLAIM_S = 300;
+
+/**
+ * Bind a decision's timeout Wait at its `answerBy` (idempotent: the one
+ * already waiting on that date stands). A decision whose date moved gets a
+ * Wait for the new date; the old one finds it not due and ends. Never
+ * throws: the sweep stays the net.
+ */
+export async function bindDecisionTimeoutWait(
+  row: Pick<DecisionRow, "id" | "userId" | "workspaceId" | "properties">
+): Promise<void> {
+  const answerBy = (row.properties as Record<string, unknown> | null)?.answerBy;
+  if (typeof answerBy !== "string" || Number.isNaN(Date.parse(answerBy))) {
+    return;
+  }
+  try {
+    const r = await createWait(db, {
+      userId: row.userId,
+      workspaceId:
+        row.workspaceId && isUuid(row.workspaceId) ? row.workspaceId : null,
+      subjectType: "entity",
+      subjectId: row.id,
+      until: { date: new Date(answerBy).toISOString() },
+      then: { kind: "settle_arms", params: { answerBy } },
+      origin: DECISION_TIMEOUT_WAIT_ORIGIN,
+    });
+    if (r.status === "invalid") {
+      logger.warn(
+        { decisionId: row.id, message: r.message },
+        "decision timeout: its Wait could not be stored — the sweep settles it"
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err, decisionId: row.id },
+      "decision timeout: binding its Wait failed — the sweep settles it"
+    );
+  }
+}
+
+/** The decision's waiting timeout Wait for its CURRENT answerBy, or null. */
+async function timeoutWaitIdOf(
+  row: Pick<DecisionRow, "id" | "properties">
+): Promise<string | null> {
+  const answerBy = (row.properties as Record<string, unknown> | null)?.answerBy;
+  if (typeof answerBy !== "string") return null;
+  const until = waitUntilOf({ date: answerBy });
+  if (!until) return null;
+  const [w] = await db
+    .select({ id: waits.id })
+    .from(waits)
+    .where(
+      and(
+        eq(waits.subjectType, "entity"),
+        eq(waits.subjectId, row.id),
+        eq(waits.origin, DECISION_TIMEOUT_WAIT_ORIGIN),
+        eq(waits.untilRef, until.ref),
+        eq(waits.state, "waiting")
+      )
+    )
+    .limit(1);
+  return w?.id ?? null;
+}
+
+/**
+ * THE TIMEOUT AS A WAIT'S EFFECT (`settle_arms`, origin `decision_timeout`):
+ * the same settle the sweep runs ({@link settleDecisionTimeout}: only the
+ * person's default decides, anything else reminds), outside a transaction
+ * under the Wait's claim (it writes through the decision door and sends a
+ * notice). A decision no longer due on this Wait's date (decided, its date
+ * moved, gone) ends the Wait superseded. Registered at boot by apps/api.
+ */
+export const decisionTimeoutWaitEffect: WaitEffectOutside = {
+  origins: [DECISION_TIMEOUT_WAIT_ORIGIN],
+  leaseSeconds: DECISION_TIMEOUT_CLAIM_S,
+  async run({ wait, now }) {
+    const [row] = await db
+      .select({
+        id: entities.id,
+        userId: entities.userId,
+        workspaceId: entities.workspaceId,
+        title: entities.title,
+        status: entities.status,
+        properties: entities.properties,
+        systemData: entities.systemData,
+      })
+      .from(entities)
+      .where(and(eq(entities.id, wait.subjectId), isNull(entities.deletedAt)))
+      .limit(1);
+    if (!row) return { status: "lost", outcomeCode: "gone" };
+    const answerBy = (row.properties as Record<string, unknown> | null)
+      ?.answerBy;
+    // Its date moved: the Wait of the new date (bound by the sweep) acts.
+    if (
+      typeof answerBy !== "string" ||
+      waitUntilOf({ date: answerBy })?.ref !== wait.untilRef
+    ) {
+      return { status: "lost", outcomeCode: "answer_by_moved" };
+    }
+    const out = await settleDecisionTimeout(row, now);
+    return out === "waiting"
+      ? { status: "lost", outcomeCode: "not_due" }
+      : { status: "applied" };
+  },
+};
 
 /** Open steps that wait on the decision (any `blocked_by`, arm or not). */
 async function countWaitingSteps(decisionId: string): Promise<number> {
