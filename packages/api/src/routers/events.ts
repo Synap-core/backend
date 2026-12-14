@@ -46,6 +46,7 @@ import type { EventType } from "@synap/events";
 import { randomUUID } from "crypto";
 import { personTimeZone } from "@synap/database";
 import {
+  DAY_MS,
   isTimeZone,
   periodStartIn,
   shiftPeriodIn,
@@ -183,21 +184,6 @@ function defaultRange(
   const end = shiftPeriodIn(new Date(), period, 1, tz);
   const from = shiftPeriodIn(end, period, -bucketCount, tz);
   return { from, to: end };
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function recordProfileSlug(value: unknown): string | undefined {
-  const record = asRecord(value);
-  const direct = record.profileSlug ?? record.profile_slug ?? record.type;
-  if (typeof direct === "string") return direct;
-  const entity = asRecord(record.entity);
-  const nested = entity.profileSlug ?? entity.profile_slug ?? entity.type;
-  return typeof nested === "string" ? nested : undefined;
 }
 
 type VisibleEventsFilters = Omit<
@@ -852,61 +838,64 @@ export const eventsRouter = router({
 
       const tz = input.timeZone ?? (await personTimeZone(db, userId));
       const fallbackRange = defaultRange(input.period, tz);
-      const fromDate = input.range?.from ?? fallbackRange.from;
+      const askedFrom = input.range?.from ?? fallbackRange.from;
       const toDate = input.range?.to ?? fallbackRange.to;
+      // The time caps (`TIME_READ_CAPS`, one ladder per scope): a chart of
+      // one named subject of a named type reads up to a year, a narrower
+      // scope less. A wider ask is cut to its latest whole periods within
+      // the cap, and says so (`truncated`), never silently.
+      const maxDays = happenedWindowMaxDays({
+        subjectIds: input.subjectId ? 1 : 0,
+        subjectTypes: Boolean(input.subjectType),
+        types: Boolean(input.eventTypes?.length),
+      });
+      const capFrom = new Date(toDate.getTime() - maxDays * DAY_MS);
+      const truncated = askedFrom.getTime() < capFrom.getTime();
+      // Not cut: the first bucket is the period `askedFrom` falls in, counted
+      // from `askedFrom` on. Cut: the first WHOLE period inside the cap.
+      let fromDate = askedFrom;
+      let firstBucket = periodStartIn(askedFrom, input.period, tz);
+      if (truncated) {
+        firstBucket = periodStartIn(capFrom, input.period, tz);
+        if (firstBucket.getTime() < capFrom.getTime()) {
+          firstBucket = shiftPeriodIn(firstBucket, input.period, 1, tz);
+        }
+        fromDate = firstBucket;
+      }
       const bucketStarts: Date[] = [];
       for (
-        let cursor = periodStartIn(fromDate, input.period, tz);
+        let cursor = firstBucket;
         cursor.getTime() < toDate.getTime();
         cursor = shiftPeriodIn(cursor, input.period, 1, tz)
       ) {
         bucketStarts.push(cursor);
       }
 
-      const buckets = new Map(
-        bucketStarts.map((start) => [start.toISOString(), 0])
-      );
-      const events = await eventRepo.searchEvents({
+      // Counted in SQL, bucketed in the zone: every event of the window
+      // counts (the previous read stopped at 5,000 rows, newest first, and
+      // said nothing).
+      const counts = await eventRepo.countEventsPerPeriod({
         userId,
-        workspaceId: input.workspaceId,
-        subjectId: input.subjectId,
-        subjectType: input.subjectType,
         fromDate,
         toDate,
-        limit: 5000,
+        period: input.period,
+        timeZone: tz,
+        workspaceId: input.workspaceId,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId,
+        eventTypes: input.eventTypes,
+        profileSlug: input.profileSlug,
       });
-      const eventTypeSet = input.eventTypes?.length
-        ? new Set(input.eventTypes)
-        : null;
-
-      for (const event of events) {
-        if (eventTypeSet && !eventTypeSet.has(event.eventType)) continue;
-        if (input.profileSlug) {
-          const dataSlug = recordProfileSlug(event.data);
-          const metadataSlug = recordProfileSlug(event.metadata);
-          if (
-            dataSlug !== input.profileSlug &&
-            metadataSlug !== input.profileSlug
-          ) {
-            continue;
-          }
-        }
-        const timestamp = new Date(event.timestamp).getTime();
-        if (Number.isNaN(timestamp)) continue;
-        const bucketKey = periodStartIn(
-          new Date(timestamp),
-          input.period,
-          tz
-        ).toISOString();
-        if (!buckets.has(bucketKey)) continue;
-        buckets.set(bucketKey, (buckets.get(bucketKey) ?? 0) + 1);
-      }
+      const byBucket = new Map(
+        counts.map((c) => [c.bucket.getTime(), c.count])
+      );
 
       return {
         points: bucketStarts.map((start) => ({
           x: start.toISOString(),
-          y: buckets.get(start.toISOString()) ?? 0,
+          y: byBucket.get(start.getTime()) ?? 0,
         })),
+        truncated,
       };
     }),
 
