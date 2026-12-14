@@ -346,7 +346,16 @@ describe("eventSessionFloor: a probe by primary key, not a hash of every session
       const query = db
         .select({ id: events.id })
         .from(events)
-        .where(and(eq(events.sessionId, S_PRIVATE), floor))
+        // The session arm alone: S_PRIVATE also holds an event ABOUT another
+        // session (SUBJECT_ROSTER_IN_PRIVATE), and the subject arm (kept
+        // as-is) checks that one per row, so it is left out of this count.
+        .where(
+          and(
+            eq(events.sessionId, S_PRIVATE),
+            eq(events.subjectType, "entity"),
+            floor
+          )
+        )
         .toSQL();
       const { rows } = await q(
         `explain (analyze, format json) ${query.sql}`,
