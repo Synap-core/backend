@@ -605,6 +605,9 @@ export { registerSessionCriteriaUnmetReactor } from "./notifications/session-cri
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
+// An import run whose every proposal was declined closes on the decision
+// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
+export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";

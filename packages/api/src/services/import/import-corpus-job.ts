@@ -254,6 +254,22 @@ function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
   return `Import finished: ${read}${lost}. The result is waiting for your review.`;
 }
 
+/**
+ * The words of a REFUSAL a person can act on (the run's items need a home, a
+ * workspace outside the key's grant): a `FORBIDDEN` or `BAD_REQUEST` the
+ * import doors throw with a message written for them. `null` for any other
+ * failure, whose text can carry database or internal detail and stays in the
+ * pod's log. Pure.
+ */
+export function actionableRefusalOf(err: unknown): string | null {
+  const e = err as { name?: unknown; code?: unknown; message?: unknown } | null;
+  if (!e || e.name !== "TRPCError") return null;
+  if (e.code !== "FORBIDDEN" && e.code !== "BAD_REQUEST") return null;
+  return typeof e.message === "string" && e.message.trim()
+    ? e.message.trim().slice(0, 1000)
+    : null;
+}
+
 export async function runImportCorpusJob(
   p: ImportCorpusPayload,
   meta: ImportCorpusJobMeta,
@@ -269,7 +285,10 @@ export async function runImportCorpusJob(
   const progress = (
     state: RunProgress["state"],
     counts: Partial<
-      Pick<RunProgress, "filesProcessed" | "filesFailed" | "chunk" | "chunks">
+      Pick<
+        RunProgress,
+        "filesProcessed" | "filesFailed" | "chunk" | "chunks" | "reason"
+      >
     > = {}
   ): RunProgress => ({
     state,
@@ -280,6 +299,7 @@ export async function runImportCorpusJob(
     ...(counts.chunk !== undefined && counts.chunks !== undefined
       ? { chunk: counts.chunk, chunks: counts.chunks }
       : {}),
+    ...(counts.reason ? { reason: counts.reason } : {}),
     updatedAt: new Date().toISOString(),
   });
 
@@ -327,13 +347,18 @@ export async function runImportCorpusJob(
       { err, jobId: meta.jobId, sessionId: p.sessionId ?? null },
       "import corpus: run failed"
     );
+    // A refusal the person can act on is said where they look (the room and
+    // the poll's progress); any other cause stays in the pod's log.
+    const refused = actionableRefusalOf(err);
     await notice(
       p.sessionId ?? null,
-      `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
+      refused
+        ? `Import refused (job ${meta.jobId}): ${refused}`
+        : `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
       `${key}:failed`
     );
     await recordRun(p.sessionId ?? null, p.userId, {
-      progress: progress("failed"),
+      progress: progress("failed", refused ? { reason: refused } : {}),
     });
     // Rethrown: pg-boss fails the job, and the poller reads `failed`.
     throw err;

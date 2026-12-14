@@ -13644,6 +13644,7 @@
                       }
                     },
                     "sessionId": { "type": ["string", "null"] },
+                    "progressUnreadable": { "type": "boolean" },
                     "progress": {
                       "type": ["object", "null"],
                       "properties": {
@@ -13657,6 +13658,7 @@
                         "filesFailed": { "type": ["number", "null"] },
                         "chunk": { "type": "number" },
                         "chunks": { "type": "number" },
+                        "reason": { "type": "string" },
                         "updatedAt": { "type": "string" }
                       },
                       "required": [

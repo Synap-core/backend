@@ -21,6 +21,9 @@
  * every group's bundle was FILED (`builtAt`), not applied: it maps to
  * `review`; only an applied import proposal reaches `commit`.
  *
+ * Stages only move FORWARD (collect → structure → review → commit): a move
+ * to an earlier stage than the run stands at is `behind`, never applied.
+ *
  * A session that does not declare the stage (a run minted before the Import
  * playbook existed, a run minted unbound, a person's own session that received
  * an import) is never moved: it reads as it always did.
@@ -30,7 +33,7 @@ import { createLogger } from "@synap-core/core";
 import type { ImportPhase } from "@synap-core/types/imports";
 import { db, focusSessions, and, eq } from "@synap/database";
 import { INTAKE_SESSION_METADATA_KEY } from "../intake/ensure-intake-session.js";
-import type { ImportStageKey } from "./import-playbook.js";
+import { IMPORT_STAGE_KEYS, type ImportStageKey } from "./import-playbook.js";
 
 const logger = createLogger({ module: "import/run-stage" });
 
@@ -69,6 +72,8 @@ export function isImportRunMetadata(metadata: unknown): boolean {
 export type MoveImportRunStageResult =
   | "moved"
   | "unchanged"
+  /** The run already stands at a LATER stage: stages only move forward. */
+  | "behind"
   | "not_import_run"
   | "undeclared"
   | "stale"
@@ -126,6 +131,20 @@ export async function moveImportRunStage(args: {
       return "undeclared";
     }
     if (row.currentStage === args.toStage) return "unchanged";
+    // Forward only: a later bundle filed after the run committed, or a curate
+    // phase that steps back, never sends the run to an earlier stage.
+    const at = IMPORT_STAGE_KEYS.indexOf(row.currentStage as ImportStageKey);
+    if (at > IMPORT_STAGE_KEYS.indexOf(args.toStage)) {
+      logger.info(
+        {
+          sessionId: args.sessionId,
+          currentStage: row.currentStage,
+          toStage: args.toStage,
+        },
+        "import run: already at a later stage, not moved back"
+      );
+      return "behind";
+    }
     const { advanceSessionStage } =
       await import("../focus-sessions/advance-stage.js");
     const result = await advanceSessionStage({

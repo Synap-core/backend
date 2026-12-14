@@ -140,6 +140,38 @@ function missingProperties(
   return patch;
 }
 
+/**
+ * The baseline a keyed row records on a pod entity it links that has NONE
+ * (no `sourcePath`, no `importFieldHashes`: a note an import made before
+ * stable keys, linked by name): the file's path and each field's hash, so a
+ * later run reads the file's own edits against it (an update where the pod
+ * still holds what the file said, a conflict where the person changed it).
+ * Without it such a note read "changed" with every field a conflict, forever.
+ * NOT `contentHash`: that would claim the pod holds the file's text (a later
+ * unchanged file would then skip the comparison). `{}` when the row is not
+ * keyed or the entity already has a baseline.
+ */
+function baselineForLinked(
+  row: Record<string, unknown> | undefined,
+  existing: Record<string, unknown>
+): Record<string, unknown> {
+  if (
+    !row ||
+    typeof row.sourcePath !== "string" ||
+    !row.importFieldHashes ||
+    typeof row.importFieldHashes !== "object"
+  ) {
+    return {};
+  }
+  if (existing.sourcePath != null || existing.importFieldHashes != null) {
+    return {};
+  }
+  return {
+    sourcePath: row.sourcePath,
+    importFieldHashes: row.importFieldHashes,
+  };
+}
+
 export function planImportIdentities(args: {
   operations: CompositeProposalOperation[];
   /** key(kind, title) → visible same-kind same-name pod entities, oldest first. */
@@ -204,7 +236,10 @@ export function planImportIdentities(args: {
     ) => {
       operations[index] = { ...op, existingEntityId: pod.id };
       record(matchedBy, pod.id);
-      const patch = missingProperties(op.properties, pod.properties);
+      const patch = {
+        ...missingProperties(op.properties, pod.properties),
+        ...baselineForLinked(op.properties, pod.properties),
+      };
       if (Object.keys(patch).length > 0) {
         fills.push({
           op: "update_entity",
