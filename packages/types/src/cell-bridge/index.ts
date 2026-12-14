@@ -276,6 +276,7 @@ export {
   EVENTS_WINDOW_MAX_LIMIT,
   TIME_READ_CAPS,
   TIME_READ_MAX_DAYS,
+  happenedDefaultSince,
   happenedWindowMaxDays,
   type HappenedWindowScope,
   decodeEventsWindowCursor,

@@ -21,6 +21,7 @@ import {
   EVENTS_WINDOW_MAX_LIMIT,
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
+  happenedDefaultSince,
   happenedWindowMaxDays,
   timeWindowProblem,
   type EventsWindowAnswer,
@@ -457,7 +458,13 @@ export const eventsRouter = router({
         // pod-wide rows that belong to every workspace. An `eq` never matches
         // NULL, so without this the feed drops them silently.
         includePodWide: true,
-        fromDate: input.since,
+        // No start given: a constant default floor (THE time caps), so the
+        // hypertable never plans every chunk for a feed.
+        fromDate:
+          input.since ??
+          (input.sessionId || input.appId
+            ? undefined
+            : happenedDefaultSince(input.until ?? new Date())),
         toDate: input.until,
         limit: input.limit,
         offset: input.offset,
@@ -542,7 +549,17 @@ export const eventsRouter = router({
         subjectIds: input.subjectIds,
         correlationId: input.correlationId,
         sessionId: input.sessionId,
-        fromDate: input.fromDate,
+        fromDate:
+          input.fromDate ??
+          // Narrowed by an identity: a history its callers page to the
+          // start (ThingHistory, AppActivityPage): no default.
+          (input.userId ||
+          input.subjectId ||
+          input.subjectIds?.length ||
+          input.correlationId ||
+          input.sessionId
+            ? undefined
+            : happenedDefaultSince(input.toDate ?? new Date())),
         toDate: input.toDate,
         limit: input.limit,
         offset: input.offset,
@@ -908,7 +925,11 @@ export const eventsRouter = router({
         workspaceId: input.workspaceId,
         eventType: input.eventType,
         subjectType: input.subjectType,
-        fromDate: input.fromDate,
+        // The same default floor as `search`, so a count pages what it counts.
+        fromDate:
+          (input.fromDate ?? input.userId)
+            ? undefined
+            : happenedDefaultSince(input.toDate ?? new Date()),
         toDate: input.toDate,
       });
 

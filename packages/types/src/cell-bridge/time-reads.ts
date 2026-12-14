@@ -64,6 +64,27 @@ export const TIME_READ_CAPS = Object.freeze({
  */
 export const TIME_READ_MAX_DAYS = TIME_READ_CAPS.dated.wideDays;
 
+/**
+ * The lower bound a BROAD read of what happened takes when its caller names
+ * no start (`events.read`, `events.search`, `events.count`, the system event
+ * reads): {@link TIME_READ_CAPS}`.happened.narrowedDays` before its upper
+ * bound (or now). A constant computed here, so the events hypertable plans
+ * only the chunks it covers.
+ *
+ * Only a BROAD read (no session, app, subject, actor or correlation) takes
+ * it. A read narrowed by an identity is a history (a thing's history, an
+ * app's activity, a session's whole lens): its callers page it to the start
+ * (browser ThingHistory and AppActivityPage, relay ThingStatus, the session
+ * lens), and its identity index keeps it cheap without a bound (a thing's
+ * history, founder's pod: 10 ms warm planning + 2 ms, against 7-13 + 1 ms
+ * bounded to a year), so it keeps no default.
+ */
+export function happenedDefaultSince(until: Date = new Date()): Date {
+  return new Date(
+    until.getTime() - TIME_READ_CAPS.happened.narrowedDays * DAY_MS
+  );
+}
+
 /** How narrow an `events.window` read is: what it names. */
 export interface HappenedWindowScope {
   /** How many subjects it names (`subjectIds`). */
