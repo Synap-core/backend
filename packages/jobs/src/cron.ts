@@ -49,6 +49,10 @@ import {
   BLOCKED_SLOT_RECURRENCE_CRON,
 } from "./workers/blocked-slot-recurrence-scanner.js";
 import {
+  REPEAT_PAST_DUE_SCAN_QUEUE,
+  REPEAT_PAST_DUE_SCAN_CRON,
+} from "./workers/repeat-next.js";
+import {
   PLAYBOOK_LESSONS_QUEUE,
   PLAYBOOK_LESSONS_CRON,
 } from "./workers/playbook-lessons-scanner.js";
@@ -475,6 +479,16 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info(
     "Registered cron: blocked-slot.recurrence-scan (daily at 3:50 AM UTC)"
   );
+
+  // Recurring items: the hourly past-due sweep (at :07). A bounded read of
+  // the dated index; each late item through the one next-item door.
+  await scheduleSafe(
+    boss,
+    REPEAT_PAST_DUE_SCAN_QUEUE,
+    REPEAT_PAST_DUE_SCAN_CRON,
+    {}
+  );
+  logger.info("Registered cron: repeat.past-due-scan (hourly at :07)");
 
   // Structure-guideline scanner (daily at 3:55 AM UTC — after the blocked-slot
   // scanner). Files PENDING governance.structure_guideline proposals from
