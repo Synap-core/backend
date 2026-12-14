@@ -25,14 +25,18 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { is } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import * as schema from "./index.js";
+
+const dialect = new PgDialect();
 
 type Entry = { name: string; key: string };
 
 const colName = (c: unknown): string => {
   const col = c as { name?: string; queryChunks?: unknown[] };
   if (typeof col.name === "string") return col.name;
-  return JSON.stringify(col.queryChunks ?? String(c));
+  // An expression index key: compare by its SQL text.
+  return dialect.sqlToQuery(c as never).sql;
 };
 
 /** The duplicate groups of one table's config, as `[table, names...]`. */
@@ -41,7 +45,7 @@ export function duplicateGroups(table: PgTable): string[][] {
   const entries: Entry[] = [];
   for (const ix of cfg.indexes) {
     const c = ix.config;
-    const where = c.where ? JSON.stringify(c.where.queryChunks ?? "w") : "";
+    const where = c.where ? dialect.sqlToQuery(c.where).sql : "";
     entries.push({
       name: String(c.name),
       key: [c.columns.map(colName).join(","), where, c.method ?? "btree"].join(
@@ -54,6 +58,21 @@ export function duplicateGroups(table: PgTable): string[][] {
       name: String(u.name ?? `unique(${u.columns.map(colName).join(",")})`),
       key: [u.columns.map(colName).join(","), "", "btree"].join("|"),
     });
+  }
+  // Column-level `.unique()` / `.primaryKey()` are not in `uniqueConstraints`.
+  for (const col of cfg.columns) {
+    if (col.isUnique) {
+      entries.push({
+        name: String(col.uniqueName ?? `unique(${col.name})`),
+        key: [col.name, "", "btree"].join("|"),
+      });
+    }
+    if (col.primary) {
+      entries.push({
+        name: `pk(${col.name})`,
+        key: [col.name, "", "btree"].join("|"),
+      });
+    }
   }
   for (const pk of cfg.primaryKeys) {
     entries.push({
