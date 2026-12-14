@@ -41,6 +41,7 @@ import {
   or,
   inArray,
   links,
+  liveLinkWhere,
   LINK_UNIQUE_EDGE_CONFLICT,
   playbookAutomations,
 } from "@synap/database";
@@ -518,6 +519,9 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
  * powers a detail page's related panel + the capability graph:
  *   WHERE (from_type, from_id) = (type, id) OR (to_type, to_id) = (type, id)
  *
+ * LIVE only (`liveLinkWhere`, links plan L4): a released or voided link is
+ * not related any more; its history is `readEdgeViews({ history: true })`.
+ *
  * SCOPED: results are restricted to edges the user may see —
  * `userVisibleWhere(links.workspaceId, userId)` = pod-wide (workspaceId NULL)
  * OR a workspace the user belongs to. Without this, any authenticated user could
@@ -539,7 +543,10 @@ export async function getLinksFor(
         or(
           and(eq(links.fromType, type), eq(links.fromId, id)),
           and(eq(links.toType, type), eq(links.toId, id))
-        )
+        ),
+        // What is linked NOW (links plan L4): a released or voided link is
+        // history, read through `readEdgeViews({ history: true })`.
+        liveLinkWhere()
       )
     );
 
