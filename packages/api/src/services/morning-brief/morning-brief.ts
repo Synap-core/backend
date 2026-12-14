@@ -79,7 +79,7 @@ import {
   localHourMinute,
   type CreateNotificationInput,
 } from "../../notifications/NotificationService.js";
-import { CRITERIA_UNMET_NOTIFICATION_TYPE } from "../../notifications/session-criteria-unmet-reactor.js";
+import { CRITERIA_UNMET_NOTIFICATION_TYPE } from "../../notifications/session-criteria-unmet-notice.js";
 import { readPushPrefs } from "../../notifications/push-prefs.js";
 import { isPushCategoryEnabled, type PushPrefs } from "@synap-core/types/push";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
