@@ -617,8 +617,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     const at = (t: string) => [...(result.types.get(t) ?? [])].sort();
     // A literal pair at the fan-out door.
     expect(at("entity.create.completed")).toContain("emitSideEffects");
-    // A template of constants (`lifecycle-events.ts`), at a log door.
-    expect(at("focus_session.triage_accepted.completed")).toContain("logEvent");
+    // A pair of constants (`lifecycle-events.ts`), at the durable door: the
+    // session facts are owed since the emit waves (no log door spells one).
+    expect(at("focus_session.triage_accepted.completed")).toContain("oweEvent");
     // A pair of constants (`close-event.ts`), at the durable door: since the
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
