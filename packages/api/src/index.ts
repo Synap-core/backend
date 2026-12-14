@@ -623,6 +623,31 @@ export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js
 export { meetOutcomesReactionEffect } from "./services/reactions/meet-outcomes-effect.js";
 export { reachStageStatusReactionEffect } from "./services/reactions/reach-stage-status-effect.js";
 export { advanceStageReactionEffect } from "./services/reactions/advance-stage-effect.js";
+// The explicit-target effects (R3), shared by reactions and Waits: each acts
+// on one target through its own door.
+export {
+  notifyEffect,
+  notifyReactionEffect,
+  registerReactionNotice,
+  type ReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./services/reactions/notify-effect.js";
+export {
+  closeAskEffect,
+  closeAskReactionEffect,
+} from "./services/reactions/close-ask-effect.js";
+export {
+  resumeEffect,
+  resumeReactionEffect,
+} from "./services/reactions/resume-effect.js";
+export {
+  runFlowEffect,
+  runFlowReactionEffect,
+} from "./services/reactions/run-flow-effect.js";
+export {
+  startPlaybookEffect,
+  startPlaybookReactionEffect,
+} from "./services/reactions/start-playbook-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,

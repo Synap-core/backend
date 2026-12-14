@@ -72,6 +72,13 @@ export interface ReactionWhen {
  * The relation arm carries the roll-ups a link declares.
  */
 export type ReactionVia =
+  /**
+   * The thing that moved IS the target: the effect acts on it (resumes it,
+   * notifies its owner, starts a run about it). The explicit-target effects
+   * (R3: `notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`)
+   * resolve their target this way; a Wait names its own (`then.target`).
+   */
+  | { link: "subject" }
   /** An approved proposal → every outcome (slot) whose own `ref` names its target. */
   | { link: "outcome_ref" }
   /** A run → the session it drives. */
@@ -108,7 +115,36 @@ export type ReactionDo =
    * at least one is, the parent moves to `to`, else to its next status
    * (`moveStatus`, the thing's own door).
    */
-  | { effect: "roll_up"; to?: string };
+  | { effect: "roll_up"; to?: string }
+  // ── The explicit-target effects (R3): each acts on ONE target its via
+  // names, through the target's own door, and is shared with the Waits that
+  // name the same effect (`then.kind`).
+  /**
+   * Tell the target's owner (the one notification door,
+   * `NotificationService.create`). `notification` names a registry type
+   * whose notice the api builds from the target's rows (`registerReactionNotice`),
+   * never from the move's payload. It moves nothing.
+   */
+  | { effect: "notify"; notification: string }
+  /** Resume the target's pause through its own door (`resumeHeldThing`). */
+  | { effect: "resume" }
+  /**
+   * Close the target question (a slot): retired `resolved`, with the move as
+   * its receipt, through the one slot door (`close-ask.ts`). No answer is
+   * written.
+   */
+  | { effect: "close_ask" }
+  /**
+   * Run this automation's steps about the target, through the one starter
+   * (`fireAutomationRun`): the matcher's claim, daily cap and caused-runs
+   * guard apply. It moves nothing itself.
+   */
+  | { effect: "run_flow"; automationId: string }
+  /**
+   * Start this playbook on the target thing through the one run door
+   * (`runPlaybook`), at most one live run per thing. It moves nothing itself.
+   */
+  | { effect: "start_playbook"; playbookId: string };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -334,6 +370,15 @@ export interface PlannedWrite {
   expectedFrom: string | null;
   /** The person the target belongs to (the log's owner). */
   ownerUserId: string;
+  /**
+   * `move` (the default): the target lands on `to`, a status, so two rules
+   * writing it differently conflict and a move into done or lost is
+   * proposed (D3). `act`: the write sends something (a notice, a run) and
+   * moves no status; `to` names the act (`notify:<type>`, `run_flow:<id>`),
+   * so the same act twice is one (`same_write`), two different acts on one
+   * target both apply, and D3 never applies.
+   */
+  kind?: "move" | "act";
   /** The effect's own facts (the session, the slot, the hold). */
   detail: Record<string, unknown>;
   /**
@@ -587,6 +632,14 @@ const targetKey = (w: PlannedWrite) =>
   `${w.target.subjectType}:${w.target.subjectId}`;
 
 /**
+ * What two writes must share to compete: a move, its target (two values on
+ * one target conflict); an act, its target AND the act (the same act twice is
+ * one; different acts never conflict).
+ */
+const competesOn = (w: PlannedWrite) =>
+  w.kind === "act" ? `act:${targetKey(w)}:${w.to}` : targetKey(w);
+
+/**
  * The reactions half of {@link decideDispatch}, for a caller that has only
  * rules to decide (its tests). Same decisions, same order.
  */
@@ -671,10 +724,11 @@ function decideReactions(input: {
     for (const write of writes) live.push({ reaction, write, cause });
   }
 
-  // Conflicts: two rules writing one target with different values.
+  // Conflicts: two rules writing one target with different values (an act
+  // competes only with the same act, `competesOn`).
   const byTarget = new Map<string, typeof live>();
   for (const l of live) {
-    const k = targetKey(l.write);
+    const k = competesOn(l.write);
     byTarget.set(k, [...(byTarget.get(k) ?? []), l]);
   }
   for (const group of byTarget.values()) {
@@ -704,8 +758,11 @@ function decideReactions(input: {
         detail: `${first!.reaction.id} writes ${g.write.to}`,
       });
     }
+    // D3 is about a status landing in done or lost: an act moves none.
     const terminal =
-      first!.write.toCategory === "done" || first!.write.toCategory === "lost";
+      first!.write.kind !== "act" &&
+      (first!.write.toCategory === "done" ||
+        first!.write.toCategory === "lost");
     decided.push({
       ...first!,
       mode:

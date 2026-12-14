@@ -31190,8 +31190,17 @@ export interface ReactionWhen {
  * The relation arm carries the roll-ups a link declares.
  */
 export type ReactionVia = 
-/** An approved proposal → every outcome (slot) whose own `ref` names its target. */
+/**
+ * The thing that moved IS the target: the effect acts on it (resumes it,
+ * notifies its owner, starts a run about it). The explicit-target effects
+ * (R3: `notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`)
+ * resolve their target this way; a Wait names its own (`then.target`).
+ */
 {
+	link: "subject";
+}
+/** An approved proposal → every outcome (slot) whose own `ref` names its target. */
+ | {
 	link: "outcome_ref";
 }
 /** A run → the session it drives. */
@@ -31242,6 +31251,45 @@ export type ReactionDo =
  | {
 	effect: "roll_up";
 	to?: string;
+}
+/**
+ * Tell the target's owner (the one notification door,
+ * `NotificationService.create`). `notification` names a registry type
+ * whose notice the api builds from the target's rows (`registerReactionNotice`),
+ * never from the move's payload. It moves nothing.
+ */
+ | {
+	effect: "notify";
+	notification: string;
+}
+/** Resume the target's pause through its own door (`resumeHeldThing`). */
+ | {
+	effect: "resume";
+}
+/**
+ * Close the target question (a slot): retired `resolved`, with the move as
+ * its receipt, through the one slot door (`close-ask.ts`). No answer is
+ * written.
+ */
+ | {
+	effect: "close_ask";
+}
+/**
+ * Run this automation's steps about the target, through the one starter
+ * (`fireAutomationRun`): the matcher's claim, daily cap and caused-runs
+ * guard apply. It moves nothing itself.
+ */
+ | {
+	automationId: string;
+	effect: "run_flow";
+}
+/**
+ * Start this playbook on the target thing through the one run door
+ * (`runPlaybook`), at most one live run per thing. It moves nothing itself.
+ */
+ | {
+	effect: "start_playbook";
+	playbookId: string;
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
