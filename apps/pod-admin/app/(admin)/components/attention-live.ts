@@ -110,14 +110,17 @@ export interface AttentionCaches {
   signals: {
     count: { invalidate: () => Promise<void> | void };
     list: { invalidate: () => Promise<void> | void };
+    /** The per-project counts on Home's project cards. */
+    countByProject: { invalidate: () => Promise<void> | void };
   };
   proposals: { list: { invalidate: () => Promise<void> | void } };
 }
 
-/** The tRPC paths of the three reads (`AttentionCaches`), for the in-flight check. */
+/** The tRPC paths of the four reads (`AttentionCaches`), for the in-flight check. */
 export const ATTENTION_READ_PATHS: readonly (readonly [string, string])[] = [
   ["signals", "count"],
   ["signals", "list"],
+  ["signals", "countByProject"],
   ["proposals", "list"],
 ];
 
@@ -125,6 +128,7 @@ export const ATTENTION_READ_PATHS: readonly (readonly [string, string])[] = [
 export function invalidateAttention(caches: AttentionCaches): void {
   void caches.signals.count.invalidate();
   void caches.signals.list.invalidate();
+  void caches.signals.countByProject.invalidate();
   void caches.proposals.list.invalidate();
 }
 

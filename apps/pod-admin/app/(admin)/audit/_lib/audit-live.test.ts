@@ -92,7 +92,11 @@ async function start(busy: () => boolean = () => false) {
   const needsYou = vi.fn();
   const audit = vi.fn();
   const caches: AttentionCaches = {
-    signals: { count: { invalidate: needsYou }, list: { invalidate: vi.fn() } },
+    signals: {
+      count: { invalidate: needsYou },
+      list: { invalidate: vi.fn() },
+      countByProject: { invalidate: vi.fn() },
+    },
     proposals: { list: { invalidate: vi.fn() } },
   };
   const stop = startAttentionLive({
