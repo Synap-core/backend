@@ -552,7 +552,7 @@ describe("review of #1941: never answering for the person", () => {
     const { tools } = await import("../../../routers/mcp/tools/index.js");
     const list = await tools.list();
     const outcomes = list.find((t) => t.name === "synap_update_session")!
-      .inputSchema as {
+      .inputSchema as unknown as {
       properties: {
         outcomes: { items: { properties: Record<string, unknown> } };
       };
