@@ -6,9 +6,9 @@
  * until it is named here. An answer without its list was not that read: it
  * throws, so the frame gets an error, never an empty window.
  *
- * Both windows are `[from, to)` and at most {@link TIME_READ_MAX_DAYS} wide:
- * a read of time is always bounded, so the `events` hypertable plans and scans
- * only the chunks of the window.
+ * Both windows are `[from, to)` and at most {@link TIME_READ_MAX_DAYS} wide,
+ * by scope: a read of time is always bounded, so the `events` hypertable plans
+ * and scans only the chunks of the window.
  */
 
 const recordOf = (v: unknown): Record<string, unknown> =>
@@ -22,8 +22,47 @@ function listOf(value: unknown, what: string): unknown[] {
   return value;
 }
 
-/** The widest window one time read may ask for: a quarter. */
-export const TIME_READ_MAX_DAYS = 93;
+/**
+ * THE widest window one time read may ask for, by how narrow the read is: the
+ * fewer things it reads, the longer it may look back. The founder's default
+ * (14 Dec 2026, "30 days only if we filter to one or a few objects, and a
+ * 1-year cap for certain use cases"), until his answer to the time-cap-policy
+ * ask on session 9c36edea: change it HERE, every door reads it.
+ *
+ * Measured on his pod the same day (read-only EXPLAIN ANALYZE, a page of
+ * 101): a page's cost is set by the newest chunk it reads and by what narrows
+ * it, not by the width. One subject over a year: 15 ms plus 19-36 ms of
+ * planning (a year is ~50 weekly chunks to plan; 31 days: 2-9 ms). Fifty
+ * subjects with no subject type: 300-430 ms at 31 days, 93 days and a year
+ * alike; with their type, 4 ms plus 46 ms of planning.
+ */
+export const TIME_READ_MAX_DAYS = {
+  /** What happened, pod-wide or in a space (`events.window`): a month. */
+  happened: 31,
+  /** What happened in one session, or to some kinds (`subjectTypes`): a quarter. */
+  happenedNarrowed: 93,
+  /** What happened to at most 50 named things (`subjectIds`): a year. */
+  happenedToThings: 366,
+  /** What is dated in the window (`entities.window`): a quarter. */
+  dated: 93,
+} as const;
+
+/** The scopes of {@link TIME_READ_MAX_DAYS}. */
+export type TimeReadScope = keyof typeof TIME_READ_MAX_DAYS;
+
+/**
+ * The scope of an `events.window` read: named things widest, then one session
+ * or some kinds, else pod-wide or a space.
+ */
+export function eventsWindowScope(read: {
+  subjectIds?: readonly string[];
+  sessionId?: string;
+  subjectTypes?: readonly string[];
+}): TimeReadScope {
+  if (read.subjectIds?.length) return "happenedToThings";
+  if (read.sessionId || read.subjectTypes?.length) return "happenedNarrowed";
+  return "happened";
+}
 /** The rows one `events.window` page carries by default. */
 export const EVENTS_WINDOW_DEFAULT_LIMIT = 100;
 /** The most rows one `events.window` page carries. */
@@ -41,18 +80,23 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Why a window `[from, to)` cannot be read, or null when it can: both ends
- * are instants, `from` is before `to`, and it spans at most
- * {@link TIME_READ_MAX_DAYS} days.
+ * are instants, `from` is before `to`, and it spans at most the days
+ * {@link TIME_READ_MAX_DAYS} gives its scope.
  */
-export function timeWindowProblem(from: Date, to: Date): string | null {
+export function timeWindowProblem(
+  from: Date,
+  to: Date,
+  scope: TimeReadScope
+): string | null {
+  const maxDays = TIME_READ_MAX_DAYS[scope];
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) {
     return "A window needs `from` and `to`, two ISO-8601 instants.";
   }
   if (!(from.getTime() < to.getTime())) {
     return "A window's `from` must be before its `to` (`to` is exclusive).";
   }
-  if (to.getTime() - from.getTime() > TIME_READ_MAX_DAYS * DAY_MS) {
-    return `A window spans at most ${TIME_READ_MAX_DAYS} days; ask for consecutive windows (to of one = from of the next).`;
+  if (to.getTime() - from.getTime() > maxDays * DAY_MS) {
+    return `This window spans at most ${maxDays} days; ask for consecutive windows (to of one = from of the next), or narrow the read.`;
   }
   return null;
 }

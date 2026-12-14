@@ -193,6 +193,40 @@ function openEventsWhere(
   };
 }
 
+/**
+ * Whether a `searchEvents` page finds its boundary by timestamp alone before
+ * it sorts (see there). Not when an identity narrows the read to a few rows
+ * (subjects, a session, a correlation, an app, an agent, a user, a data key,
+ * the ungoverned lane): the planner then reads those rows by their own index
+ * and sorts them, and a walk of the timestamp index would scan the window to
+ * find them (on the founder's pod, 14 Dec 2026: one subject 15 → 220 ms, one
+ * session 54 → 140 ms). Every other read, pod-wide, a space, types, subject
+ * types, walks the boundary.
+ */
+function walksPageBoundary(
+  f: {
+    sessionId?: string;
+    correlationId?: string;
+    appId?: string;
+    agentUserId?: string;
+    userId?: string;
+    dataEquals?: unknown;
+    ungoverned?: boolean;
+  },
+  narrowedToSubjects: boolean
+): boolean {
+  return !(
+    narrowedToSubjects ||
+    f.sessionId ||
+    f.correlationId ||
+    f.appId ||
+    f.agentUserId ||
+    f.userId ||
+    f.dataEquals ||
+    f.ungoverned
+  );
+}
+
 export class EventRepository {
   private eventHooks: EventHook[] = [];
 
@@ -898,11 +932,10 @@ export class EventRepository {
       throw new Error("searchEvents: a lean read needs fromDate (a window)");
     }
     // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
-    const leanSelect = `SELECT ${LEAN_EVENT_COLUMNS} FROM events`;
-    const opened = openEventsWhere(
-      filters.lean ? leanSelect : "SELECT * FROM events",
-      filters.visibleWhere
-    );
+    const select = filters.lean
+      ? `SELECT ${LEAN_EVENT_COLUMNS} FROM events`
+      : "SELECT * FROM events";
+    const opened = openEventsWhere(select, filters.visibleWhere);
     let query = opened.query;
     const params = opened.params;
     let paramIndex = opened.paramIndex;
@@ -1103,6 +1136,25 @@ export class EventRepository {
       query += ` AND (timestamp, id) < ($${paramIndex}::timestamptz, $${paramIndex + 1}::uuid)`;
       params.push(filters.before.at, filters.before.id);
       paramIndex += 2;
+    }
+
+    if (filters.limit && walksPageBoundary(filters, subjectIdSet.size > 0)) {
+      // THE PAGE'S BOUNDARY FIRST. The order below has `id` in it, and no
+      // index has: on the hypertable that sorts every row of the window's
+      // newest chunk to keep a page (a pod-wide or space page of 101: 510-860
+      // ms on the founder's pod, 14 Dec 2026). The newest `offset + limit`
+      // rows by timestamp alone walk the timestamp index backward and stop;
+      // the oldest of them is the boundary, and every row of the page is at
+      // or after it (ties at the boundary included), so the sort below reads
+      // only those rows (the same page: 0.8-70 ms). Same filters, same
+      // parameters: the subquery's `events` is its own row, so the floor's
+      // correlated probes read the inner row.
+      const where = query.slice(select.length);
+      query +=
+        ` AND timestamp >= (SELECT min(page.timestamp) FROM (SELECT timestamp FROM events${where}` +
+        ` ORDER BY timestamp DESC LIMIT $${paramIndex}) page)`;
+      params.push((filters.offset ?? 0) + filters.limit);
+      paramIndex++;
     }
 
     // `id` breaks timestamp ties: ms-precision timestamps collide on batch writes,

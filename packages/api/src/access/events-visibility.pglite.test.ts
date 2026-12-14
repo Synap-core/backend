@@ -415,13 +415,34 @@ describe("events.window — the same floor, always bounded, lean, keyset-paged (
     expect(seen).toEqual(all);
   });
 
-  it("a window wider than 93 days, inverted, or a cursor that is not one is the caller's error", async () => {
+  it("a window wider than its scope's cap, inverted, or a cursor that is not one is the caller's error", async () => {
     const now = Date.now();
+    const DAY = 24 * HOUR;
+    const back = (days: number) => ({
+      from: new Date(now - days * DAY),
+      to: new Date(now),
+    });
+    // Pod-wide or a space: a month.
+    await expect(win(human(ALICE), back(31))).resolves.toBeTruthy();
+    await expect(win(human(ALICE), back(32))).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
     await expect(
-      win(human(ALICE), {
-        from: new Date(now - 94 * 24 * HOUR),
-        to: new Date(now),
-      })
+      win(human(ALICE), { ...back(32), workspaceId: WS })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // Some kinds: a quarter.
+    await expect(
+      win(human(ALICE), { ...back(93), subjectTypes: ["entity"] })
+    ).resolves.toBeTruthy();
+    await expect(
+      win(human(ALICE), { ...back(94), subjectTypes: ["entity"] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // Named things: a year.
+    await expect(
+      win(human(ALICE), { ...back(366), subjectIds: ["anything"] })
+    ).resolves.toBeTruthy();
+    await expect(
+      win(human(ALICE), { ...back(367), subjectIds: ["anything"] })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(
       win(human(ALICE), { from: new Date(now), to: new Date(now - HOUR) })

@@ -9,7 +9,13 @@
  *  - two rows in ONE millisecond, a microsecond apart, are paged one by one
  *    with no skip and no repeat (rules out "a millisecond cursor drops one");
  *  - `excludePhases` drops `*.requested` and keeps two-segment types;
- *  - a lean read never selects `data` or `metadata`.
+ *  - a lean read never selects `data` or `metadata`;
+ *  - three rows at ONE instant (a batch write) are paged by id across page
+ *    boundaries, with and without an offset (rules out "the page boundary
+ *    found by timestamp alone cuts a tie group");
+ *  - a broad read finds its page boundary by timestamp before it sorts, a
+ *    read narrowed to subjects or a session does not (rules out the sort of
+ *    a whole chunk, 510-860 ms a page on the founder's pod).
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
@@ -22,6 +28,9 @@ const ids = {
   requested: "00000000-0000-4000-8000-000000000004",
   atBound: "00000000-0000-4000-8000-000000000005",
   merged: "00000000-0000-4000-8000-000000000006",
+  tieA: "00000000-0000-4000-8000-00000000000a",
+  tieB: "00000000-0000-4000-8000-00000000000b",
+  tieC: "00000000-0000-4000-8000-00000000000c",
 };
 const nameOf = new Map(Object.entries(ids).map(([k, v]) => [v, k]));
 const names = (rows: Array<{ id: string }>) =>
@@ -55,6 +64,9 @@ beforeAll(async () => {
     [ids.requested, "entity.update.requested", "2026-12-03T10:00:00Z"],
     [ids.merged, "dev.pr_merged", "2026-12-04T10:00:00Z"],
     [ids.atBound, "entity.update.completed", "2026-12-08T00:00:00Z"],
+    [ids.tieB, "entity.update.completed", "2026-12-10T10:00:00.000007Z"],
+    [ids.tieA, "entity.update.completed", "2026-12-10T10:00:00.000007Z"],
+    [ids.tieC, "entity.update.completed", "2026-12-10T10:00:00.000007Z"],
   ];
   for (const [id, type, ts] of rows) {
     await pg.query(
@@ -148,5 +160,86 @@ describe("searchEvents — the window options", () => {
     expect(seen[0]).not.toMatch(/\bdata\b,|\bmetadata\b/);
     expect(row!.data).toBeUndefined();
     expect(row!.metadata).toBeUndefined();
+  });
+});
+
+describe("searchEvents — the page boundary, ties at one instant", () => {
+  const TIES = {
+    fromDate: new Date("2026-12-10T00:00:00Z"),
+    toDateExclusive: new Date("2026-12-11T00:00:00Z"),
+  };
+
+  it("pages three rows of one instant by id, one and two a page, no skip and no repeat", async () => {
+    for (const limit of [1, 2]) {
+      const pages: string[][] = [];
+      let before: { at: string; id: string } | undefined;
+      for (let i = 0; i < 5; i++) {
+        const rows = await repo.searchEvents({
+          ...TIES,
+          lean: true,
+          limit,
+          ...(before ? { before } : {}),
+        });
+        if (rows.length === 0) break;
+        pages.push(names(rows));
+        const last = rows[rows.length - 1]!;
+        before = { at: last.cursorAt!, id: last.id };
+      }
+      expect(pages.flat()).toEqual(["tieC", "tieB", "tieA"]);
+      expect(pages[0]).toHaveLength(limit);
+    }
+  });
+
+  it("an offset inside a tie group reads the same rows as the whole order", async () => {
+    const all = await repo.searchEvents({ ...TIES, limit: 10 });
+    expect(names(all)).toEqual(["tieC", "tieB", "tieA"]);
+    const second = await repo.searchEvents({ ...TIES, limit: 1, offset: 1 });
+    expect(names(second)).toEqual(["tieB"]);
+    const tail = await repo.searchEvents({ ...TIES, limit: 5, offset: 2 });
+    expect(names(tail)).toEqual(["tieA"]);
+  });
+
+  it("a broad read finds its boundary by timestamp first; one narrowed to subjects or a session sorts its own rows", async () => {
+    const boundary =
+      /AND timestamp >= \(SELECT min\(page\.timestamp\) FROM \(SELECT timestamp FROM events WHERE .* ORDER BY timestamp DESC LIMIT \$\d+\) page\) ORDER BY timestamp DESC, id DESC LIMIT/;
+    const sqlOf = async (
+      filters: Parameters<EventRepository["searchEvents"]>[0]
+    ) => {
+      seen.length = 0;
+      await repo.searchEvents(filters);
+      expect(seen).toHaveLength(1);
+      return seen[0]!;
+    };
+    const windowSql = await sqlOf({ ...TIES, lean: true, limit: 2 });
+    expect(windowSql).toMatch(boundary);
+    // The window's bounds are the caller's constants, bound as parameters:
+    // a `now()`-relative bound is not pruned at plan time on the hypertable
+    // (68 ms of planning against 11 ms, knowledge 5de6825d).
+    expect(windowSql).not.toMatch(/now\(\)|interval/i);
+    expect(windowSql).toMatch(/timestamp >= \$\d+ AND timestamp < \$\d+/);
+    expect(
+      await sqlOf({
+        ...TIES,
+        workspaceId: "ws",
+        includePodWide: true,
+        limit: 2,
+      })
+    ).toMatch(boundary);
+    expect(
+      await sqlOf({ ...TIES, types: ["entity.update.completed"], limit: 2 })
+    ).toMatch(boundary);
+    expect(
+      await sqlOf({ ...TIES, subjectIds: ["e1"], lean: true, limit: 2 })
+    ).not.toMatch(/min\(page\.timestamp\)/);
+    expect(
+      await sqlOf({
+        ...TIES,
+        sessionId: "00000000-0000-4000-8000-0000000000ff",
+        lean: true,
+        limit: 2,
+      })
+    ).not.toMatch(/min\(page\.timestamp\)/);
+    // No limit, no page: nothing to bound.
+    expect(await sqlOf({ ...TIES })).not.toMatch(/min\(page\.timestamp\)/);
   });
 });

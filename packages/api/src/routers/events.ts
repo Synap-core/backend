@@ -21,6 +21,7 @@ import {
   EVENTS_WINDOW_MAX_LIMIT,
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
+  eventsWindowScope,
   timeWindowProblem,
   type EventsWindowAnswer,
 } from "@synap-core/types/cell-bridge";
@@ -541,7 +542,9 @@ export const eventsRouter = router({
    * the caller may see in `[from, to)`, newest first, lean (never a payload),
    * one keyset page at a time. The same floored read as `search`
    * (`readVisibleEvents`), always bounded in time: `from` and `to` are
-   * required and at most `TIME_READ_MAX_DAYS` apart, so the hypertable plans
+   * required and at most `TIME_READ_MAX_DAYS` apart for the read's scope
+   * (`eventsWindowScope`: a month pod-wide or in a space, a quarter for one
+   * session or some kinds, a year for named things), so the hypertable plans
    * and scans only the chunks of the window.
    *
    * Scope narrows only: a space (`workspaceId`: its rows and the pod-wide
@@ -575,7 +578,11 @@ export const eventsRouter = router({
       })
     )
     .query(async ({ ctx, input }): Promise<EventsWindowAnswer> => {
-      const problem = timeWindowProblem(input.from, input.to);
+      const problem = timeWindowProblem(
+        input.from,
+        input.to,
+        eventsWindowScope(input)
+      );
       if (problem)
         throw new TRPCError({ code: "BAD_REQUEST", message: problem });
       const before = input.cursor

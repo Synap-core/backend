@@ -8,7 +8,9 @@
  *    calendar misses a thing that covers the whole window");
  *  - an answer without its list throws (rules out "a failed read is an empty
  *    window");
- *  - a window is bounded: inverted, empty or wider than 93 days is refused;
+ *  - a window is bounded by its scope (a month pod-wide, a quarter for a
+ *    session or kinds, a year for named things): wider, inverted or empty is
+ *    refused;
  *  - a cursor round-trips, and anything else is not a cursor.
  */
 import { describe, expect, it } from "vitest";
@@ -20,6 +22,7 @@ import {
   CELL_BRIDGE_READ_OPS,
   TIME_READ_MAX_DAYS,
   decodeEventsWindowCursor,
+  eventsWindowScope,
   encodeEventsWindowCursor,
   entitiesWindowAnswer,
   eventsWindowAnswer,
@@ -75,23 +78,44 @@ describe("the time read ops", () => {
   });
 });
 
-describe("timeWindowProblem — a read of time is always bounded", () => {
+describe("timeWindowProblem — a read of time is always bounded, by scope", () => {
   const from = new Date(Date.UTC(2026, 11, 1));
-  it("a window up to 93 days is read", () => {
-    expect(TIME_READ_MAX_DAYS).toBe(93);
-    expect(
-      timeWindowProblem(from, new Date(from.getTime() + 93 * DAY))
-    ).toBeNull();
+  const after = (days: number, ms = 0) =>
+    new Date(from.getTime() + days * DAY + ms);
+  it("one constant: a month pod-wide, a quarter narrowed or dated, a year for named things", () => {
+    expect(TIME_READ_MAX_DAYS).toEqual({
+      happened: 31,
+      happenedNarrowed: 93,
+      happenedToThings: 366,
+      dated: 93,
+    });
   });
-  it("wider, inverted, empty or not an instant is refused", () => {
-    expect(
-      timeWindowProblem(from, new Date(from.getTime() + 93 * DAY + 1))
-    ).toMatch(/93 days/);
-    expect(timeWindowProblem(from, new Date(from.getTime() - 1))).toMatch(
-      /before/
+  it("each scope reads up to its cap and refuses one millisecond more", () => {
+    for (const [scope, days] of Object.entries(TIME_READ_MAX_DAYS)) {
+      const s = scope as keyof typeof TIME_READ_MAX_DAYS;
+      expect(timeWindowProblem(from, after(days), s)).toBeNull();
+      expect(timeWindowProblem(from, after(days, 1), s)).toMatch(
+        new RegExp(`at most ${days} days`)
+      );
+    }
+  });
+  it("inverted, empty or not an instant is refused", () => {
+    expect(timeWindowProblem(from, after(0, -1), "happened")).toMatch(/before/);
+    expect(timeWindowProblem(from, from, "happened")).toMatch(/before/);
+    expect(timeWindowProblem(new Date("nope"), from, "happened")).toMatch(
+      /ISO/
     );
-    expect(timeWindowProblem(from, from)).toMatch(/before/);
-    expect(timeWindowProblem(new Date("nope"), from)).toMatch(/ISO/);
+  });
+  it("an events.window read's scope: named things, then a session or kinds, else broad", () => {
+    expect(eventsWindowScope({})).toBe("happened");
+    expect(eventsWindowScope({ subjectIds: [] })).toBe("happened");
+    expect(eventsWindowScope({ subjectTypes: ["entity"] })).toBe(
+      "happenedNarrowed"
+    );
+    expect(eventsWindowScope({ sessionId: ID })).toBe("happenedNarrowed");
+    expect(eventsWindowScope({ subjectIds: [ID], sessionId: ID })).toBe(
+      "happenedToThings"
+    );
   });
 });
 

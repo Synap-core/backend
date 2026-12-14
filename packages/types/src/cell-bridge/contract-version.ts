@@ -183,12 +183,15 @@
  *      through `relationsFromAnswer`), what a graph view's frame reads to
  *      draw the relations among its rows
  *  33  time (`time-reads.ts`): `events.window` (`from`, `to` required,
- *      `[from, to)` at most 93 days; `subjectIds`, `types`, `subjectTypes`
+ *      `[from, to)` at most `TIME_READ_MAX_DAYS` for its scope: 31 days
+ *      pod-wide or in a space, 93 for a session or `subjectTypes`, 366 for
+ *      `subjectIds`; `subjectIds`, `types`, `subjectTypes`
  *      list params; `sessionId`, `cursor`, `limit`), what happened, newest
  *      first, through the events door's floor, lean (`eventsWindowAnswer`)
  *      and keyset-paged, refused on a project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
- *      and `entities.window` (`from`, `to`, `statusCategories`, `timeZone`,
- *      `limit`), what is dated in the window across kinds, lean
+ *      and `entities.window` (`from`, `to` at most 93 days,
+ *      `statusCategories`, `timeZone`, `limit`), what is dated in the window
+ *      across kinds, lean
  *      (`entitiesWindowAnswer`), on a project read once
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`)
  */
