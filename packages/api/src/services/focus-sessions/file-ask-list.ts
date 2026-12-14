@@ -20,7 +20,7 @@ import {
 /**
  * Every producer that writes a slot list which can hand a question to the
  * person, by name. Each name is used at exactly one call site of
- * {@link fileAskSlots} (tripwire `ask-one-door`).
+ * {@link fileAskList} (tripwire `ask-one-door`).
  */
 export const FILE_ASK_DOORS = [
   /** `blockExpectedOutput`: the one targeted hand-over (`fileAsk`, ./file-ask.ts). */
@@ -69,7 +69,7 @@ export type FileAskDoor = (typeof FILE_ASK_DOORS)[number];
  * person (`stampAskProvenance`); without it, a producer that names its cause
  * on the slot itself keeps the list as built.
  */
-export function fileAskSlots<T extends ExpectedOutput>(
+export function fileAskList<T extends ExpectedOutput>(
   before: readonly ExpectedOutput[],
   after: readonly T[],
   opts: { door: FileAskDoor; provenance?: AskProvenance }

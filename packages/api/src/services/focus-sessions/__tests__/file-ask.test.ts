@@ -1,11 +1,11 @@
 /**
- * The question door's step (`file-ask-slots.ts`, plan b4e8769a §11.4 A3):
- * every slot-list writer files its questions through `fileAskSlots`, and the
+ * The question door's step (`file-ask-list.ts`, plan b4e8769a §11.4 A3):
+ * every slot-list writer files its questions through `fileAskList`, and the
  * envelope a question falls short of is SAID to the agent (`envelopeShortfalls`,
  * warning only until A10), never refused.
  *
  * Each rule pairs the row that passes with its one-fact-away twin. Negative
- * control: `envelopeShortfalls` returning [] (or `fileAskSlots` dropping the
+ * control: `envelopeShortfalls` returning [] (or `fileAskList` dropping the
  * provenance) turns the "short" and "stamped" rows red.
  */
 import { describe, expect, it } from "vitest";
@@ -13,9 +13,9 @@ import type { ExpectedOutput } from "@synap/playbooks";
 import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
-  fileAskSlots,
+  fileAskList,
   FILE_ASK_DOORS,
-} from "../file-ask-slots.js";
+} from "../file-ask-list.js";
 import { stampAskProvenance } from "../slot-asked-event.js";
 import { applyOutputMutations } from "../update-session.js";
 
@@ -48,10 +48,10 @@ const FULL: ExpectedOutput = {
   },
 } as ExpectedOutput;
 
-describe("fileAskSlots — the step every slot-list writer runs", () => {
+describe("fileAskList — the step every slot-list writer runs", () => {
   it("with provenance, stamps who asked exactly as the provenance stamp does", () => {
     const after = [BARE];
-    const filed = fileAskSlots([AGENT_SLOT], after, {
+    const filed = fileAskList([AGENT_SLOT], after, {
       door: "output_mutations",
       provenance: { askedBy: AGENT },
     });
@@ -66,7 +66,7 @@ describe("fileAskSlots — the step every slot-list writer runs", () => {
       ...BARE,
       askCause: { kind: "external_approval", ref: { kind: "run", id: "r1" } },
     } as ExpectedOutput;
-    const filed = fileAskSlots([], [own], { door: "pod_care" });
+    const filed = fileAskList([], [own], { door: "pod_care" });
     expect(filed).toEqual([own]);
     expect(filed[0]!.askCause).toEqual(own.askCause);
   });

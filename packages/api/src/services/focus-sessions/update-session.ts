@@ -184,9 +184,9 @@ import {
 import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
-  fileAskSlots,
+  fileAskList,
   type EnvelopeShortfall,
-} from "./file-ask-slots.js";
+} from "./file-ask-list.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -2203,7 +2203,7 @@ export function applyOutputMutations(
   return {
     outputs: carrySlotKeys(
       current,
-      fileAskSlots(current, next, {
+      fileAskList(current, next, {
         door: "output_mutations",
         provenance: { askedBy: opts.askedBy },
       })

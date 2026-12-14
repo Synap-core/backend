@@ -68,7 +68,7 @@ import {
   outputKeyWarnings,
   sanitizeDeclaredOutputs,
 } from "./update-session.js";
-import { fileAskSlots } from "./file-ask-slots.js";
+import { fileAskList } from "./file-ask-list.js";
 import {
   withBirthStageSlots,
   writeSessionBirthSubjectMove,
@@ -1298,7 +1298,7 @@ export async function createFocusSession(
   // them. The follow door merges them the same way (`playbook-slots.ts`), so
   // following the same playbook later adds none twice. Not stamped with the
   // agent's ask provenance: the playbook declared them, not the agent.
-  const declaredSlots = fileAskSlots(
+  const declaredSlots = fileAskList(
     [],
     sanitizeDeclaredOutputs(expectedOutputs),
     { door: "session_start", provenance: { askedBy: agentUserId } }
@@ -1368,7 +1368,7 @@ export async function createFocusSession(
     const derivedTitle = title ? null : derivedSessionTitle({ goal, playbook });
     // The playbook's own slots and its missing parameters: filed by the
     // playbook, never stamped with the agent's provenance.
-    const birthSlots = fileAskSlots(
+    const birthSlots = fileAskList(
       declaredSlots,
       [
         // An agent declaring a slot the person owes from birth asked it.

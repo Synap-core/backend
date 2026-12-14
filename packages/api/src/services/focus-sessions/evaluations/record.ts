@@ -61,7 +61,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
-import { fileAskSlots } from "../file-ask-slots.js";
+import { fileAskList } from "../file-ask-list.js";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
@@ -448,7 +448,7 @@ export async function fileDeclaredGradeSlots(sessionId: string): Promise<{
       const reconciled = reconcileGradeSlots(current, criteria, graded);
       result = reconciled;
       return reconciled
-        ? fileAskSlots(current, reconciled.outputs, {
+        ? fileAskList(current, reconciled.outputs, {
             door: "criterion_grade",
           })
         : null;
@@ -627,7 +627,7 @@ async function fileCriterionSlot(
     const next = withEscalationSlot(current, criterion, why, wanted);
     return next === current
       ? null
-      : fileAskSlots(current, next, { door: "criterion_escalation" });
+      : fileAskList(current, next, { door: "criterion_escalation" });
   });
 }
 

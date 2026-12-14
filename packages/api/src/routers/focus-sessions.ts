@@ -94,7 +94,7 @@ import { delegateExpectedOutput } from "../services/focus-sessions/delegate-outp
 import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-model.js";
 import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
 import { fileAsk } from "../services/focus-sessions/file-ask.js";
-import { fileAskSlots } from "../services/focus-sessions/file-ask-slots.js";
+import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
 import { BLOCKED_REASONS } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
@@ -2702,7 +2702,7 @@ export const focusSessionsRouter = router({
       if (patch.expectedOutputs !== undefined) {
         const stored =
           (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
-        set.expectedOutputs = fileAskSlots(
+        set.expectedOutputs = fileAskList(
           stored,
           mergeExpectedOutputs(stored, patch.expectedOutputs),
           { door: "person_update" }
@@ -2799,7 +2799,7 @@ export const focusSessionsRouter = router({
           if (patch.expectedOutputs !== undefined) {
             const stored =
               (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
-            extra.expectedOutputs = fileAskSlots(
+            extra.expectedOutputs = fileAskList(
               stored,
               mergeExpectedOutputs(stored, patch.expectedOutputs),
               { door: "person_update_governed" }

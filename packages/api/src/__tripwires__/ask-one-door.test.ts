@@ -5,16 +5,16 @@
  * refusals (A10) reach every producer at once.
  *
  * The door has two entrances (`file-ask.ts` says why): `fileAsk` for one
- * declared slot, whose writer is `blockExpectedOutput`; `fileAskSlots` for a
+ * declared slot, whose writer is `blockExpectedOutput`; `fileAskList` for a
  * producer that writes a whole slot list under its own lock, naming its door
  * (`FILE_ASK_DOORS`).
  *
  * THE RULES, over every non-test source file of the api, the jobs and the api
  * app (derived by walking the trees; parsed with the TypeScript compiler, so a
  * string or a comment never counts):
- *   1. `stampAskProvenance(` (who asked) is called only by `file-ask-slots.ts`.
+ *   1. `stampAskProvenance(` (who asked) is called only by `file-ask-list.ts`.
  *   2. `blockExpectedOutput(` (the writer) is called only by `file-ask.ts`.
- *   3. The `door` of every `fileAskSlots(…)` call is one of `FILE_ASK_DOORS`,
+ *   3. The `door` of every `fileAskList(…)` call is one of `FILE_ASK_DOORS`,
  *      and every door is used at exactly one call: a new producer adds its
  *      door, and a door nobody uses is removed.
  *   4. A slot handed to the person is built where it is a literal
@@ -37,7 +37,7 @@ const BACKEND_ROOT = join(import.meta.dirname, "../../../..");
 const ROOTS = ["packages/api/src", "packages/jobs/src", "apps/api/src"];
 const FOCUS = "packages/api/src/services/focus-sessions";
 const DOOR_FILE = `${FOCUS}/file-ask.ts`;
-const SLOTS_FILE = `${FOCUS}/file-ask-slots.ts`;
+const SLOTS_FILE = `${FOCUS}/file-ask-list.ts`;
 
 /**
  * Rule 4's allowance: the files that build an `owner: "human"` literal, how
@@ -175,7 +175,7 @@ function callsOf(sf: ts.SourceFile, name: string): ts.CallExpression[] {
   return out;
 }
 
-/** The `door` a `fileAskSlots(before, after, { door })` call names, or null. */
+/** The `door` a `fileAskList(before, after, { door })` call names, or null. */
 function doorOf(call: ts.CallExpression, sf: ts.SourceFile): string | null {
   const opts = call.arguments[2];
   if (!opts || !ts.isObjectLiteralExpression(opts)) return null;
@@ -231,12 +231,12 @@ describe("ask-one-door — every question goes through one door", () => {
         "const b = { owner: 'human' };",
         'if (s.owner === "human") {}',
         'const t = "owner: \\"human\\"";',
-        'fileAskSlots(x, y, { door: "pod_care" });',
+        'fileAskList(x, y, { door: "pod_care" });',
         "stampAskProvenance(x, y, {});",
       ].join("\n")
     );
     expect(humanOwnerLiterals(sf)).toBe(2);
-    const [call] = callsOf(sf, "fileAskSlots");
+    const [call] = callsOf(sf, "fileAskList");
     expect(call && doorOf(call, sf)).toBe("pod_care");
     expect(callsOf(sf, "stampAskProvenance")).toHaveLength(1);
     expect(declaredDoors().length).toBeGreaterThanOrEqual(15);
@@ -257,16 +257,16 @@ describe("ask-one-door — every question goes through one door", () => {
     expect(callers).toEqual([DOOR_FILE]);
   });
 
-  it("each fileAskSlots call names a declared door, used once", () => {
+  it("each fileAskList call names a declared door, used once", () => {
     const declared = declaredDoors();
     const used: Array<{ door: string | null; file: string }> = [];
     for (const s of scanned) {
       if (s.file === SLOTS_FILE) continue;
-      for (const call of callsOf(s.sf, "fileAskSlots"))
+      for (const call of callsOf(s.sf, "fileAskList"))
         used.push({ door: doorOf(call, s.sf), file: s.file });
     }
     const unnamed = used.filter((u) => u.door === null).map((u) => u.file);
-    expect(unnamed, "a fileAskSlots call with no literal door").toEqual([]);
+    expect(unnamed, "a fileAskList call with no literal door").toEqual([]);
     const unknown = used.filter((u) => !declared.includes(u.door!));
     expect(unknown, "a door FILE_ASK_DOORS does not declare").toEqual([]);
     const counts = new Map<string, number>();

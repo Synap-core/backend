@@ -11,7 +11,7 @@
  *     agent or a system cause that asks on a slot that exists; the writer
  *     behind it is `blockExpectedOutput` (block-output.ts), and only this
  *     module calls it (tripwire `ask-one-door`).
- *   - {@link fileAskSlots}: the ONE step a producer that writes a whole slot
+ *   - {@link fileAskList}: the ONE step a producer that writes a whole slot
  *     list runs on that list, under its own lock, before it writes. It names
  *     its door ({@link FILE_ASK_DOORS}) and stamps who asked
  *     (`stampAskProvenance`, which only this module calls).
@@ -38,11 +38,11 @@ import {
 export {
   envelopeAdvisedMessage,
   envelopeShortfalls,
-  fileAskSlots,
+  fileAskList,
   FILE_ASK_DOORS,
   type EnvelopeShortfall,
   type FileAskDoor,
-} from "./file-ask-slots.js";
+} from "./file-ask-list.js";
 
 /**
  * Hand ONE declared slot to the person: THE door for a question on a slot

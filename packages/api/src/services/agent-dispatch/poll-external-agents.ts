@@ -64,7 +64,7 @@ import { applyRunCapture } from "../runs/apply-run-capture.js";
 import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
-import { fileAskSlots } from "../focus-sessions/file-ask-slots.js";
+import { fileAskList } from "../focus-sessions/file-ask-list.js";
 
 const logger = createLogger({ module: "agent-dispatch/poll" });
 
@@ -271,7 +271,7 @@ async function oweAgentApprovalSlot(p: {
   };
   const wanted = normalizeExpectedLabel(label);
   const written = await updateExpectedOutputsLocked(p.sessionId, (current) =>
-    fileAskSlots(
+    fileAskList(
       current,
       [
         ...current.filter((o) => normalizeExpectedLabel(o?.label) !== wanted),

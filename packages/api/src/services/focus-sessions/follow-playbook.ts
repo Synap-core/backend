@@ -101,7 +101,7 @@ import {
   retireSuppliedParamSlots,
   suppliedParamNames,
 } from "./param-slots.js";
-import { fileAskSlots } from "./file-ask-slots.js";
+import { fileAskList } from "./file-ask-list.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
@@ -614,7 +614,7 @@ export async function followPlaybook(
     // A value this follow gives (or the row already holds) retires the owed
     // slot still asking for it: a re-follow with the answer leaves no card
     // open (decision a93a7086 Q4, finding 08c8dd19).
-    const nextOutputs = fileAskSlots(
+    const nextOutputs = fileAskList(
       currentOutputs,
       retireSuppliedParamSlots(
         merged,

@@ -97,7 +97,7 @@ import {
 } from "../../../services/playbooks/playbook-lifecycle.js";
 import { resolveFilingStage } from "../../../services/tracks/tracks-service.js";
 import { paramOwedSlots } from "../../../services/focus-sessions/param-slots.js";
-import { fileAskSlots } from "../../../services/focus-sessions/file-ask-slots.js";
+import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
 import { z } from "zod";
 import {
   sessionCriteriaSchema,
@@ -417,7 +417,7 @@ export function registerFocusSessionExecutors(): void {
             // the slot actually becomes owed.
             // Track param slots are server-minted and appended AFTER the floor
             // (see create-session.ts) — never run through it.
-            expectedOutputs: fileAskSlots(
+            expectedOutputs: fileAskList(
               [],
               sanitizeDeclaredOutputs(
                 (innerData.expectedOutputs as ExpectedOutput[] | undefined) ??

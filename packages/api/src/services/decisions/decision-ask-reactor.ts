@@ -79,7 +79,7 @@ import { stampDefaultOptionAuthor } from "./decision-timeout.js";
 import { reconcileOwedSince } from "../focus-sessions/update-session.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
 import { logSlotsAsked } from "../focus-sessions/slot-asked-event.js";
-import { fileAskSlots } from "../focus-sessions/file-ask-slots.js";
+import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { mergeSessionMetadata } from "../focus-sessions/session-metadata.js";
 import {
@@ -499,7 +499,7 @@ export async function ensureDecisionAsk(
             };
           })
         : [...current, fresh];
-    after = fileAskSlots(current, asked, {
+    after = fileAskList(current, asked, {
       door: "decision_reactor",
       provenance: {
         askedBy: decision.agentUserId,

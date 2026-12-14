@@ -78,8 +78,8 @@ import {
 import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
-  fileAskSlots,
-} from "./file-ask-slots.js";
+  fileAskList,
+} from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
   DECLINED_REASK_MESSAGE,
@@ -417,7 +417,7 @@ export async function blockExpectedOutput(
         lockedAfter = current;
         return current;
       }
-      lockedAfter = fileAskSlots(current, stampedSlots, {
+      lockedAfter = fileAskList(current, stampedSlots, {
         door: "block",
         provenance: {
           askedBy: params.agentUserId,

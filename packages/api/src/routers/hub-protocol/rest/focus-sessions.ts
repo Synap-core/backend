@@ -212,7 +212,7 @@ import {
   isOwnSessionCriteriaChange,
   postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
-import { fileAskSlots } from "../../../services/focus-sessions/file-ask-slots.js";
+import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
 import {
   readSessionUndoSnapshot,
   stampSessionUpdate,
@@ -3194,7 +3194,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (patch.expectedOutputs !== undefined) {
         const stored =
           (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
-        set.expectedOutputs = fileAskSlots(
+        set.expectedOutputs = fileAskList(
           stored,
           mergeExpectedOutputs(stored, patch.expectedOutputs, {
             keepUnlisted: !!agentUserId,
