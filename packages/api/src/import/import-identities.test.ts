@@ -276,7 +276,7 @@ describe("planImportIdentities", () => {
     expect(byHand.matchedByName.map((d) => d.target)).toEqual([NOTE_HAND]);
   });
 
-  it("a name link never fills the import's own keys onto the pod entity", () => {
+  it("a name link never fills contentHash or the source document; it records the baseline a legacy note lacks", () => {
     // Filled from the file, a `contentHash` would claim the pod holds the
     // file's text: every later run would read it as unchanged.
     const POD_NOTE = "77777777-7777-4777-8777-777777777777";
@@ -307,6 +307,43 @@ describe("planImportIdentities", () => {
     });
     const fill = plan.operations.find((o) => o.op === "update_entity") as
       Extract<CompositeProposalOperation, { op: "update_entity" }> | undefined;
-    expect(fill?.patch.properties).toEqual({ stage: "draft" });
+    // Its baseline is recorded (the pod note had none), never `contentHash`
+    // or the staged source document.
+    expect(fill?.patch.properties).toEqual({
+      stage: "draft",
+      sourcePath: "plan.md",
+      importFieldHashes: { title: "x" },
+    });
+  });
+
+  it("a keyed row linking a note with a baseline records none; an unkeyed row records none", () => {
+    const POD_NOTE = "88888888-8888-4888-8888-888888888888";
+    const keyed = {
+      op: "create_entity" as const,
+      profileSlug: "note",
+      ref: "t1",
+      title: "Plan",
+      properties: {
+        sourcePath: "plan.md",
+        contentHash: "h",
+        importFieldHashes: { title: "x" },
+      },
+    };
+    const linked = (properties: Record<string, unknown>, op = keyed) =>
+      planImportIdentities({
+        operations: [op],
+        podCandidates: new Map([
+          [
+            "note|plan",
+            [{ id: POD_NOTE, type: "note", title: "Plan", properties }],
+          ],
+        ]),
+        signalHits: new Map(),
+        sourceByRef: new Map([["t1", "plan.md"]]),
+      }).operations.filter((o) => o.op === "update_entity");
+    expect(
+      linked({ sourcePath: "plan.md", importFieldHashes: { title: "y" } })
+    ).toEqual([]);
+    expect(linked({}, { ...keyed, properties: {} as never })).toEqual([]);
   });
 });
