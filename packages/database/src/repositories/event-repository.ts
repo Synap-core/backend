@@ -1455,15 +1455,14 @@ export class EventRepository {
       const slug = p(filters.profileSlug);
       where += ` AND (${profileSlugOfSql("data")} = ${slug} OR ${profileSlugOfSql("metadata")} = ${slug})`;
     }
-    const result = await this.query(
-      `SELECT (date_trunc($1, timestamp AT TIME ZONE $2) AT TIME ZONE $2) AS bucket,
+    // read-guard: the WHERE above always carries `timestamp >= fromDate AND timestamp < toDate` (both required); it is spliced in as text, where a static scan cannot see it.
+    const statement = `SELECT (date_trunc($1, timestamp AT TIME ZONE $2) AT TIME ZONE $2) AS bucket,
               count(*)::int AS count
        FROM events
        WHERE ${where}
        GROUP BY 1
-       ORDER BY 1`,
-      params
-    );
+       ORDER BY 1`;
+    const result = await this.query(statement, params);
     return (result.rows as Array<{ bucket: Date | string; count: number }>).map(
       (r) => ({ bucket: new Date(r.bucket), count: Number(r.count) })
     );
