@@ -512,3 +512,69 @@ describe("events.window — scope-scaled caps and a cheap, exact page order", ()
     });
   });
 });
+
+describe("the events read doors: a default lower bound when the caller names no start (THE time caps)", () => {
+  const DAVE = "dave-ev";
+  const RECENT = randomUUID();
+  const MID = randomUUID(); // 120 days ago: past the broad default (93 d)
+  const ANCIENT = randomUUID(); // 400 days ago: past the narrowed default (366 d)
+  const byId = new Map([
+    [RECENT, "RECENT"],
+    [MID, "MID"],
+    [ANCIENT, "ANCIENT"],
+  ]);
+  const seen = (rows: Array<{ id: string }>) =>
+    rows.map((r) => byId.get(r.id) ?? r.id).sort();
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [DAVE]);
+    for (const [id, days] of [
+      [RECENT, 0],
+      [MID, 120],
+      [ANCIENT, 400],
+    ] as const) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, now() - make_interval(days => $2), 'entity.update.completed', $3, 'entity', '{}'::jsonb, $4, null)`,
+        [id, days, randomUUID(), DAVE]
+      );
+    }
+  });
+
+  it("events.search: a broad read keeps 93 days; narrowed by an actor, 366; an explicit start is kept", async () => {
+    const search = (input: Record<string, unknown> = {}) =>
+      eventsRouter
+        .createCaller(human(DAVE))
+        .search({ limit: 100, offset: 0, ...input }) as Promise<
+        Array<{ id: string }>
+      >;
+    expect(seen(await search())).toEqual(["RECENT"]);
+    expect(seen(await search({ userId: DAVE }))).toEqual(["MID", "RECENT"]);
+    expect(
+      seen(
+        await search({
+          fromDate: new Date(Date.now() - 2 * 366 * 24 * 60 * 60 * 1000),
+        })
+      )
+    ).toEqual(["ANCIENT", "MID", "RECENT"]);
+  });
+
+  it("events.read and events.count take the same default floor", async () => {
+    const caller = eventsRouter.createCaller(human(DAVE));
+    expect(
+      seen((await caller.read({ limit: 100 })) as Array<{ id: string }>)
+    ).toEqual(["RECENT"]);
+    expect((await caller.count({})).count).toBe(1);
+    expect((await caller.count({ userId: DAVE })).count).toBe(2);
+  });
+
+  it("system.getRecentEvents and system.searchEvents too; the total counts the same window", async () => {
+    const sys = systemRouter.createCaller(human(DAVE));
+    expect(seen((await sys.getRecentEvents({ limit: 100 })).events)).toEqual([
+      "RECENT",
+    ]);
+    const r = await sys.searchEvents({ limit: 100, offset: 0 });
+    expect(seen(r.events)).toEqual(["RECENT"]);
+    expect(r.pagination.total).toBe(1);
+  });
+});

@@ -64,6 +64,25 @@ export const TIME_READ_CAPS = Object.freeze({
  */
 export const TIME_READ_MAX_DAYS = TIME_READ_CAPS.dated.wideDays;
 
+/**
+ * The lower bound a read of what HAPPENED takes when its caller names none
+ * (`events.read`, `events.search`, `events.count`, the system event reads):
+ * {@link TIME_READ_CAPS}`.happened.narrowedDays` before its upper bound (or
+ * now) for a broad read, `namedDays` when an identity narrows it (a session,
+ * an app, a subject, an actor, a correlation). A constant computed here, so
+ * the events hypertable plans only the chunks it covers: unbounded, a read
+ * planned every chunk (134-530 ms on a fresh connection, 10-21 ms warm, on the
+ * founder's pod; 0.5-0.7 ms bounded to 7 days). An explicit start is kept.
+ */
+export function happenedDefaultSince(
+  narrowed: boolean,
+  until: Date = new Date()
+): Date {
+  const caps = TIME_READ_CAPS.happened;
+  const days = narrowed ? caps.namedDays : caps.narrowedDays;
+  return new Date(until.getTime() - days * DAY_MS);
+}
+
 /** How narrow an `events.window` read is: what it names. */
 export interface HappenedWindowScope {
   /** How many subjects it names (`subjectIds`). */
