@@ -231,69 +231,150 @@ export type HostLineToken =
   | "unreadable"
   | "unknown";
 
-/** The mark the line wears: ok / needs a hand / waiting / not known. */
-export type HostLineMark = "ok" | "attention" | "waiting" | "unknown";
+/**
+ * The mark the line wears, named by its WORD (`copy.ts` `auto.host.mark.<mark>`).
+ * A failed read, a server that has not reported yet and a server whose own
+ * policy decides are three different facts and never share one pill.
+ */
+export type HostMark =
+  | "scheduled"
+  | "notRunning"
+  | "waiting"
+  | "notScheduled"
+  | "serverDecides"
+  | "notReportedYet"
+  | "unreadable";
+
+/** Where the sentence sends the owner, when it does. */
+export type HostDoor = "update-now";
 
 export interface HostLine {
   token: HostLineToken;
-  mark: HostLineMark;
+  /** Null: no pill at all (an old pod: one quiet line). */
+  mark: HostMark | null;
   /** The status kind the shared pill draws for the mark. */
   kind: StatusKind;
   /** Arguments of the sentence (`copy.ts` `auto.host.<token>`). */
   params: { channel: string; window: string };
+  /** The server's own policy decides: the switch and the channel are not the owner's to change here. */
+  overridden: boolean;
+  /** Shows `sudo synap units install` under the sentence. */
+  installCommand: boolean;
+  /** A link to the manual update, when that is the next step. */
+  door: HostDoor | null;
 }
 
-const MARK_KIND: Record<HostLineMark, StatusKind> = {
-  ok: "healthy",
-  attention: "down",
+const MARK_KIND: Record<HostMark, StatusKind> = {
+  scheduled: "healthy",
+  notRunning: "down",
   waiting: "stale",
-  unknown: "unknown",
+  notScheduled: "stale",
+  // The server decides for good: nothing is waiting and nothing is broken.
+  serverDecides: "unknown",
+  notReportedYet: "unknown",
+  unreadable: "down",
 };
+
+/** The channel the server will really use, as a known channel; null when it names another. */
+function hostChannel(host: HostView): UpdateChannel | null {
+  return host.kind === "ok" && isChannel(host.effective.channel)
+    ? host.effective.channel
+    : null;
+}
+
+/** The server's own policy (operator file) decides the switch or the channel. */
+function isOverridden(host: HostView): boolean {
+  return (
+    host.kind === "ok" &&
+    (host.source.auto === "operator" || host.source.channel === "operator")
+  );
+}
+
+/** What the switch shows: the server's choice when the server decides, else the owner's. */
+export function shownAuto(view: PodUpdatesView): boolean {
+  return isOverridden(view.host) && view.host.kind === "ok"
+    ? view.host.effective.auto
+    : view.settings.auto;
+}
+
+/** What the channel radios show: the channel really in force, never a setting the server ignores. */
+export function shownChannel(view: PodUpdatesView): UpdateChannel {
+  return (
+    (isOverridden(view.host) && hostChannel(view.host)) || view.settings.channel
+  );
+}
 
 /**
  * The ONE line the Auto-update card shows about the host, or null when there
  * is nothing to add (the setting is off and the host agrees). First match wins:
- * what the host did not report, the host's own policy, a timer that is not
- * running, a setting the host has not picked up, then the healthy case.
+ * what the host did not report or we could not read, the host's own policy, a
+ * timer that is not running, a setting the host has not picked up, then the
+ * healthy case.
  */
 export function hostLine(view: PodUpdatesView): HostLine | null {
   const { host, settings, explicit } = view;
   const line = (
     token: HostLineToken,
-    mark: HostLineMark,
-    params: Partial<HostLine["params"]> = {}
+    mark: HostMark | null,
+    extra: {
+      params?: Partial<HostLine["params"]>;
+      overridden?: boolean;
+      installCommand?: boolean;
+      door?: HostDoor;
+    } = {}
   ): HostLine => ({
     token,
     mark,
-    kind: MARK_KIND[mark],
-    params: { channel: "", window: "", ...params },
+    kind: mark ? MARK_KIND[mark] : "unknown",
+    params: { channel: "", window: "", ...extra.params },
+    overridden: extra.overridden ?? false,
+    installCommand: extra.installCommand ?? false,
+    door: extra.door ?? null,
   });
 
-  if (host.kind === "unknown") return line("unknown", "unknown");
-  if (host.kind === "absent") return line("absent", "unknown");
-  if (host.kind === "unreadable") return line("unreadable", "unknown");
+  if (host.kind === "unknown") return line("unknown", null);
+  if (host.kind === "absent") return line("absent", "notReportedYet");
+  if (host.kind === "unreadable") {
+    return line("unreadable", "unreadable", { door: "update-now" });
+  }
 
   const { timer, effective, source, pod } = host;
+  const channel = hostChannel(host);
   const effectiveParams = {
-    channel: effective.channel,
-    window: effective.window,
+    // The channel's own label ("Stable"), never the raw token.
+    channel: channel
+      ? (UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel)
+      : effective.channel,
+    window: effective.window.trim(),
   };
 
-  if (source.auto === "operator" || source.channel === "operator") {
-    return line(
-      effective.auto ? "overrideOn" : "overrideOff",
-      "waiting",
-      effectiveParams
-    );
+  if (isOverridden(host)) {
+    return effective.auto
+      ? line("overrideOn", "serverDecides", {
+          params: effectiveParams,
+          overridden: true,
+        })
+      : line("overrideOff", "serverDecides", {
+          overridden: true,
+          door: "update-now",
+        });
+  }
+  // A settings file the host cannot read is a failed read, not a calm state.
+  if (pod.read === "invalid") {
+    return line("unreadable", "unreadable", { door: "update-now" });
   }
   // An untouched pod keeps its timer as installed: calm, never a warning.
   if (!explicit && settings.auto && timer !== "enabled") {
-    return line("hostOff", "waiting");
+    return line("hostOff", "notScheduled", { door: "update-now" });
   }
   if (explicit && settings.auto && timer !== "enabled") {
+    // Installing the timer only helps when there is none to start.
     return timer === "disabled" || timer === "not-installed"
-      ? line("timerOff", "attention")
-      : line("timerInactive", "attention");
+      ? line("timerOff", "notRunning", {
+          installCommand: true,
+          door: "update-now",
+        })
+      : line("timerInactive", "notRunning", { door: "update-now" });
   }
   if (
     explicit &&
@@ -304,10 +385,42 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
     return line("pending", "waiting");
   }
   if (effective.auto && timer === "enabled") {
-    return line("on", "ok", effectiveParams);
+    return line("on", "scheduled", { params: effectiveParams });
   }
-  if (settings.auto && !effective.auto) return line("hostOff", "waiting");
+  if (settings.auto && !effective.auto) {
+    return line("hostOff", "notScheduled", { door: "update-now" });
+  }
   return null;
+}
+
+/** The sentence under the switch; never opposes the host line below it. */
+export type AutoSubline = "on" | "off" | "intentOn" | "intentOff" | null;
+
+/**
+ * "New releases are installed as they come" is only true when the host says
+ * so. Otherwise the sub-line states the owner's setting and nothing about the
+ * outcome, and the host line owns the outcome. When the server's own policy
+ * decides there is no sub-line: the host sentence is the whole answer.
+ */
+export function autoSubline(view: PodUpdatesView): AutoSubline {
+  const line = hostLine(view);
+  if (!line) return view.settings.auto ? "intentOn" : "off";
+  if (line.overridden) return null;
+  if (line.token === "on") return view.settings.auto ? "on" : null;
+  return view.settings.auto ? "intentOn" : "intentOff";
+}
+
+/** How often to ask again: only while the host has not picked a change up. */
+export const PENDING_REFETCH_MS = 30_000;
+/** After this long still pending, the line adds "check the server". */
+export const PENDING_STUCK_MS = 180_000;
+
+export function podUpdatesRefetchMs(
+  view: PodUpdatesView | undefined
+): number | false {
+  return view && hostLine(view)?.token === "pending"
+    ? PENDING_REFETCH_MS
+    : false;
 }
 
 // ─── The last outcome, in words ──────────────────────────────────────────────

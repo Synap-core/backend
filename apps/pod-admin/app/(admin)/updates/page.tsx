@@ -28,7 +28,7 @@ import { Button, Radio, RadioGroup, Switch, addToast } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "@synap-core/types/i18n";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CommandLine } from "../../_lib/command-line";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { navLabel } from "../../../lib/console-nav";
@@ -43,10 +43,15 @@ import { SectionCard } from "../components/section-card";
 import { StatusPill } from "../components/status-pill";
 import {
   AUTO_UPDATE_ANCHOR,
+  autoSubline,
   currentRelease,
   hostLine,
   type HostLine,
+  type HostMark,
   outcomeView,
+  PENDING_STUCK_MS,
+  shownAuto,
+  shownChannel,
   UPDATE_CHANNELS,
   UPDATE_NOW_ANCHOR,
   updateCommand,
@@ -104,7 +109,7 @@ export default function UpdatesPage() {
             <AutoUpdateCard view={q.data} />
           </div>
           <div id={UPDATE_NOW_ANCHOR} className="scroll-mt-4">
-            <UpdateNowCard channel={q.data.settings.channel} />
+            <UpdateNowCard channel={shownChannel(q.data)} />
           </div>
         </div>
       )}
@@ -213,26 +218,29 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
 /** The mark's word and the line's sentence: the words are `copy.ts`'s, the choice is `hostLine`'s. */
 type T = TFunction<typeof en>;
 
-function hostMark(t: T, line: HostLine): string {
-  switch (line.mark) {
-    case "ok":
-      return t("auto.host.mark.ok");
-    case "attention":
-      return t("auto.host.mark.attention");
-    case "waiting":
-      return t("auto.host.mark.waiting");
-    case "unknown":
-      return t("auto.host.mark.unknown");
-  }
-}
+const MARK_KEYS: Record<HostMark, keyof typeof en> = {
+  scheduled: "auto.host.mark.scheduled",
+  notRunning: "auto.host.mark.notRunning",
+  waiting: "auto.host.mark.waiting",
+  notScheduled: "auto.host.mark.notScheduled",
+  serverDecides: "auto.host.mark.serverDecides",
+  notReportedYet: "auto.host.mark.notReportedYet",
+  unreadable: "auto.host.mark.unreadable",
+};
 
 function hostSentence(t: T, line: HostLine): string {
   const { channel, window } = line.params;
+  // An empty window drops its clause rather than printing "nightly  (server time)".
+  const hasWindow = window.length > 0;
   switch (line.token) {
     case "on":
-      return t("auto.host.on", { channel, window });
+      return hasWindow
+        ? t("auto.host.on", { channel, window })
+        : t("auto.host.onNoWindow", { channel });
     case "overrideOn":
-      return t("auto.host.overrideOn", { channel, window });
+      return hasWindow
+        ? t("auto.host.overrideOn", { channel, window })
+        : t("auto.host.overrideOnNoWindow", { channel });
     case "overrideOff":
       return t("auto.host.overrideOff");
     case "timerOff":
@@ -251,6 +259,27 @@ function hostSentence(t: T, line: HostLine): string {
       return t("auto.host.unknown");
   }
 }
+
+/** True once `active` has held for `ms`; resets the moment it stops. */
+function useHeldFor(active: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setHeld(false);
+      return;
+    }
+    const id = setTimeout(() => setHeld(true), ms);
+    return () => clearTimeout(id);
+  }, [active, ms]);
+  return held;
+}
+
+const SUBLINE_KEYS = {
+  on: "auto.on",
+  off: "auto.off",
+  intentOn: "auto.intentOn",
+  intentOff: "auto.intentOff",
+} as const;
 
 function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
   const t = useT(CATALOGS);
@@ -281,10 +310,14 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
   });
 
   const host = hostLine(view);
-  const locked = !canEdit || save.isPending;
+  const overridden = host?.overridden ?? false;
+  const locked = !canEdit || save.isPending || overridden;
+  const subline = autoSubline(view);
+  const channel = shownChannel(view);
   const consequence = UPDATE_CHANNELS.find(
-    (c) => c.id === settings.channel
+    (c) => c.id === channel
   )?.consequence;
+  const stuck = useHeldFor(host?.token === "pending", PENDING_STUCK_MS);
 
   return (
     <SectionCard title={t("auto.title")} hint={t("auto.hint")}>
@@ -294,36 +327,66 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
             <span className="text-[13px] text-foreground">
               {t("auto.switch")}
             </span>
-            <span className="text-[12.5px] text-foreground/65">
-              {settings.auto ? t("auto.on") : t("auto.off")}
-            </span>
+            {subline && (
+              <span className="text-[12.5px] text-foreground/65">
+                {t(SUBLINE_KEYS[subline])}
+              </span>
+            )}
           </div>
           <Switch
             size="sm"
-            isSelected={settings.auto}
+            isSelected={shownAuto(view)}
             isDisabled={locked}
             onValueChange={(auto) => save.mutate({ auto })}
             aria-label={t("auto.switch")}
           />
         </div>
 
-        {host && (
-          // What the server itself does: one mark and one sentence.
-          <div className="flex flex-wrap items-start gap-3">
-            <StatusPill kind={host.kind} label={hostMark(t, host)} />
-            <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
-              {hostSentence(t, host)}
-            </p>
-          </div>
-        )}
+        {/* Polite live region, always mounted so a change of line is announced. */}
+        <div aria-live="polite">
+          {host && (
+            // What the server itself does: one mark (none for an old pod) and one sentence.
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-start gap-3">
+                {host.mark && (
+                  <StatusPill
+                    kind={host.kind}
+                    label={t(MARK_KEYS[host.mark])}
+                  />
+                )}
+                <p
+                  className={`min-w-0 flex-1 text-[12.5px] ${
+                    host.mark ? "text-foreground" : "text-foreground/65"
+                  }`}
+                >
+                  {hostSentence(t, host)}
+                  {stuck && host.token === "pending" && (
+                    <> {t("auto.host.pendingStuck")}</>
+                  )}
+                </p>
+              </div>
+              {host.installCommand && (
+                <CommandLine command="sudo synap units install" />
+              )}
+              {host.door === "update-now" && (
+                <Link
+                  href={`#${UPDATE_NOW_ANCHOR}`}
+                  className="w-fit text-[12.5px] text-primary underline underline-offset-2"
+                >
+                  {t("auto.door.updateNow")}
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
 
         <RadioGroup
           label={t("auto.channel")}
           size="sm"
-          value={settings.channel}
+          value={channel}
           isDisabled={locked}
-          onValueChange={(channel) =>
-            save.mutate({ channel: channel as UpdateChannel })
+          onValueChange={(next) =>
+            save.mutate({ channel: next as UpdateChannel })
           }
           classNames={{ label: "text-[12px] text-foreground/65" }}
         >
