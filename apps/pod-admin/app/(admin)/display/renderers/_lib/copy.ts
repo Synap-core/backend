@@ -8,6 +8,7 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  "tabs.label": "Renderers sections",
   "renderers.title": "Renderers",
   "renderers.hint": "What draws your pod’s cards and boards in this console",
   "renderers.name": "Synap’s renderers",
@@ -102,9 +103,7 @@ export const en = {
   "trust.held": "Held",
   "trust.read.failed": "Couldn’t read whether Synap’s catalog is signed.",
   "packs.title": "Packs",
-  "packs.hint":
-    "The renderer packs on this pod, and which one draws each kind of content",
-  "packs.synap": "Synap renderers",
+  "packs.hint": "The renderer packs on this pod, and which one is the default",
   "packs.installed": "Installed {date}",
   "packs.installed.undated": "Installed",
   "packs.version": "Version {version}",
@@ -121,6 +120,11 @@ export const en = {
   "packs.who.hint":
     "What another pack can draw. Everything else is drawn by the default pack.",
   "packs.who.default": "Default pack ({name})",
+  "packs.who.invite":
+    "Add a second pack to choose which one draws each kind of content.",
+  "packs.who.invite.action": "Find a pack in the catalog",
+  "packs.who.nothing":
+    "No other pack declares anything to draw, so the default pack draws everything.",
   "packs.who.save": "Save",
   "packs.who.saved": "Saved. Pages draw with the new choices.",
   "packs.who.failed": "Couldn’t save these choices.",
@@ -128,6 +132,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "tabs.label": "Sections des affichages",
   "renderers.title": "Affichages",
   "renderers.hint":
     "Ce qui dessine les fiches et les tableaux de votre pod dans cette console",
@@ -232,9 +237,7 @@ export const fr: Catalog<typeof en> = {
   "trust.held": "Bloqué",
   "trust.read.failed": "Impossible de lire si le catalogue de Synap est signé.",
   "packs.title": "Packs",
-  "packs.hint":
-    "Les packs d’affichage de ce pod, et celui qui dessine chaque type de contenu",
-  "packs.synap": "Affichages de Synap",
+  "packs.hint": "Les packs d’affichage de ce pod, et celui par défaut",
   "packs.installed": "Installé le {date}",
   "packs.installed.undated": "Installé",
   "packs.version": "Version {version}",
@@ -251,6 +254,11 @@ export const fr: Catalog<typeof en> = {
   "packs.who.hint":
     "Ce qu’un autre pack peut dessiner. Tout le reste est dessiné par le pack par défaut.",
   "packs.who.default": "Pack par défaut ({name})",
+  "packs.who.invite":
+    "Ajoutez un deuxième pack pour choisir lequel dessine chaque type de contenu.",
+  "packs.who.invite.action": "Trouver un pack dans le catalogue",
+  "packs.who.nothing":
+    "Aucun autre pack ne déclare de contenu à dessiner : le pack par défaut dessine tout.",
   "packs.who.save": "Enregistrer",
   "packs.who.saved": "Enregistré. Les pages dessinent avec ces nouveaux choix.",
   "packs.who.failed": "Impossible d’enregistrer ces choix.",

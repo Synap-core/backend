@@ -1,30 +1,22 @@
 "use client";
 
 /**
- * Display › Renderers › Packs: the pod's renderer packs (decision d69849d3)
- * and who draws what, from ONE pure view (`packsView`, `packs-model.ts`).
+ * Display › Renderers › Packs: the pod's renderer packs (decision d69849d3),
+ * from ONE pure view (`packsView`, `packs-model.ts`). One row per installed
+ * pack: its name (Synap's own pack by the one name the page gives it,
+ * "Synap’s renderers"), the day its version was installed (the version
+ * itself in a tooltip), a "Default" mark on the default pack; ⋯ Make
+ * default, Remove (a confirmation first: what it drew goes back to the
+ * default pack). Who draws what is the page's own tab (`who-draws-card.tsx`).
  *
- *   Packs           one row per installed pack: its name, the day its
- *                   version was installed (the version itself in a
- *                   tooltip), a "Default" mark on the default pack; ⋯ Make default,
- *                   Remove (a confirmation first: what it drew goes back to
- *                   the default pack)
- *   Who draws what  each content type another pack can draw, by group (a
- *                   Select's label is not drawn when it only repeats its
- *                   group's heading, "Documents" under "Documents"), with
- *                   a choice of pack ("Default pack (…)" or one that
- *                   declares it); Save sends only what changed
- *                   (`renderers.setChoices`). Save is filled only while a
- *                   choice waits to be saved: at rest the card has no
- *                   filled button.
- *
- * Shown with two packs or more (one pack: nothing to choose, Synap's card
+ * Shown with two packs or more (one pack: nothing to manage, Synap's card
  * names it). A failed read is a ResourceRowError with Retry; a refused act
  * stays on the card as an ErrorNote with the pod's words. Both writes are a
  * person's act (the doors refuse an agent); every change is in the pod's log.
  */
 
 import { useState } from "react";
+import type { TFunction } from "@synap-core/types/i18n";
 import { formatAbsoluteDate } from "@synap-core/types/value-format";
 import {
   Button,
@@ -32,8 +24,6 @@ import {
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
-  Select,
-  SelectItem,
   Tooltip,
 } from "@heroui/react";
 import { MoreHorizontal, Shapes } from "lucide-react";
@@ -47,12 +37,6 @@ import {
   readRenderersStatus,
   type RenderersStatus,
 } from "../../../../_lib/object/content/use-object-renderer";
-import {
-  contentTypeKey,
-  en as typeEn,
-  fr as typeFr,
-} from "../../../../_lib/object/content/local-pack/copy";
-import type { ContentTypeGroup } from "../../../../_lib/object/content/local-pack/local-pack-model";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { SectionCard } from "../../../components/section-card";
 import {
@@ -61,35 +45,31 @@ import {
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
 import { en, fr } from "./copy";
-import {
-  choicesPatch,
-  packsView,
-  type PackRowView,
-  type PacksView,
-} from "./packs-model";
+import { packsView, type PackRowView, type PacksView } from "./packs-model";
 
-const CATALOGS = { en, fr };
-const TYPE_CATALOGS = { en: typeEn, fr: typeFr };
+export const CATALOGS = { en, fr };
 
-const GROUP_KEYS = {
-  documents: "localPack.group.documents",
-  views: "localPack.group.views",
-  records: "localPack.group.records",
-  engine: "localPack.group.engine",
-  console: "localPack.group.console",
-} as const satisfies Record<ContentTypeGroup, keyof typeof typeEn>;
+/**
+ * A pack's name as a person reads it: Synap's own pack by the ONE name the
+ * page gives it everywhere (`renderers.name`), any other by its slug. Shared
+ * with Who draws what ("Default pack (Synap’s renderers)").
+ */
+export function packName(
+  view: Pick<PacksView, "packs">,
+  slug: string | null,
+  t: TFunction<typeof en>
+): string {
+  if (slug === null) return "";
+  return view.packs.find((p) => p.slug === slug)?.synap
+    ? t("renderers.name")
+    : slug;
+}
 
-/** The choice that means "the default pack draws it" in a Select. */
-const DEFAULT_KEY = "__default";
-
-type Last =
-  | null
-  | { kind: "saved" }
-  | {
-      kind: "failed";
-      what: "save" | "remove" | "default";
-      detail: string | null;
-    };
+type Last = null | {
+  kind: "failed";
+  what: "remove" | "default";
+  detail: string | null;
+};
 
 export type PacksBodyState =
   | { kind: "loading" }
@@ -97,11 +77,8 @@ export type PacksBodyState =
   | {
       kind: "ready";
       view: PacksView;
-      dirty: boolean;
-      pending: "save" | "remove" | "default" | null;
+      pending: "remove" | "default" | null;
       last: Last;
-      onPick: (type: string, slug: string | null) => void;
-      onSave: () => void;
       onMakeDefault: (slug: string) => void;
       onRemove: (slug: string) => void;
     };
@@ -111,7 +88,6 @@ export function PacksCard() {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const setChoices = trpc.renderers.setChoices.useMutation();
   const removePack = trpc.renderers.removePack.useMutation();
-  const [draft, setDraft] = useState<Record<string, string | null>>({});
   const [pending, setPending] =
     useState<
       Exclude<PacksBodyState, { kind: "loading" | "failed" }>["pending"]
@@ -120,23 +96,16 @@ export function PacksCard() {
 
   const parsed: RenderersStatus | null = readRenderersStatus(status.data);
 
-  async function act(
-    which: "save" | "remove" | "default",
-    run: () => Promise<unknown>
-  ) {
+  async function act(which: "remove" | "default", run: () => Promise<unknown>) {
     setLast(null);
     setPending(which);
     try {
       await run();
-      if (which === "save") {
-        setDraft({});
-        setLast({ kind: "saved" });
-      }
     } catch (err) {
       setLast({ kind: "failed", what: which, detail: errorDetail(err) });
     } finally {
       setPending(null);
-      // Every frame redraws with the new choices.
+      // Every frame redraws with the new packs.
       void utils.renderers.invalidate();
     }
   }
@@ -148,24 +117,16 @@ export function PacksCard() {
         state={{ kind: "failed", onRetry: () => void status.refetch() }}
       />
     );
-  const view = packsView(parsed, draft);
-  // One pack: nothing to choose (OMIT).
+  const view = packsView(parsed);
+  // One pack: nothing to manage (OMIT).
   if (!view.show) return null;
-  const patch = choicesPatch(parsed, draft);
   return (
     <PacksBody
       state={{
         kind: "ready",
         view,
-        dirty: Object.keys(patch).length > 0,
         pending,
         last,
-        onPick: (type, slug) => {
-          setLast(null);
-          setDraft((d) => ({ ...d, [type]: slug }));
-        },
-        onSave: () =>
-          void act("save", () => setChoices.mutateAsync({ types: patch })),
         onMakeDefault: (slug) =>
           void act("default", () => setChoices.mutateAsync({ default: slug })),
         onRemove: (slug) =>
@@ -202,23 +163,11 @@ function Ready({
   state: Extract<PacksBodyState, { kind: "ready" }>;
 }) {
   const t = useT(CATALOGS);
-  const tt = useT(TYPE_CATALOGS);
   const locale = useConsoleLocale();
   const [removing, setRemoving] = useState<PackRowView | null>(null);
   const { view, pending, last } = state;
   const busy = pending !== null;
-  const nameOf = (slug: string | null) =>
-    slug === null
-      ? ""
-      : (view.packs.find((p) => p.slug === slug)?.synap ?? false)
-        ? t("packs.synap")
-        : slug;
-  const typeLabel = (type: string) => {
-    const k = contentTypeKey(type);
-    return k.key === "localPack.type.view"
-      ? tt(k.key, { name: k.name })
-      : tt(k.key);
-  };
+  const nameOf = (slug: string | null) => packName(view, slug, t);
 
   return (
     <div className="flex flex-col gap-4" aria-busy={busy || undefined}>
@@ -303,93 +252,13 @@ function Ready({
         ))}
       </div>
 
-      {view.groups.length > 0 && (
-        <section
-          aria-label={t("packs.who.title")}
-          className="flex flex-col gap-3 px-3"
-        >
-          <div className="flex flex-col gap-0.5">
-            <h3 className="text-[13px] font-semibold">
-              {t("packs.who.title")}
-            </h3>
-            <p className="text-[12.5px] text-foreground/65">
-              {t("packs.who.hint")}
-            </p>
-          </div>
-          {view.groups.map(({ group, rows }) => (
-            <div key={group} className="flex flex-col gap-2">
-              <p className="text-[12px] font-medium text-foreground/70">
-                {tt(GROUP_KEYS[group])}
-              </p>
-              {rows.map((row) => (
-                <Select
-                  key={row.type}
-                  // The heading carries the structure: a label that only
-                  // repeats it ("Documents" under "Documents") is dropped
-                  // from view and kept for a screen reader.
-                  label={
-                    typeLabel(row.type) === tt(GROUP_KEYS[group])
-                      ? undefined
-                      : typeLabel(row.type)
-                  }
-                  aria-label={typeLabel(row.type)}
-                  size="sm"
-                  radius="md"
-                  variant="bordered"
-                  isDisabled={busy}
-                  selectedKeys={[row.chosen ?? DEFAULT_KEY]}
-                  disallowEmptySelection
-                  onSelectionChange={(keys) => {
-                    const key = Array.from(keys as Set<string>)[0];
-                    if (!key) return;
-                    state.onPick(row.type, key === DEFAULT_KEY ? null : key);
-                  }}
-                >
-                  {[
-                    <SelectItem key={DEFAULT_KEY}>
-                      {t("packs.who.default", {
-                        name: nameOf(view.defaultSlug),
-                      })}
-                    </SelectItem>,
-                    ...row.options.map((slug) => (
-                      <SelectItem key={slug}>{nameOf(slug)}</SelectItem>
-                    )),
-                  ]}
-                </Select>
-              ))}
-            </div>
-          ))}
-          <div className="flex items-center justify-end gap-3">
-            {last?.kind === "saved" && !state.dirty && (
-              <p className="text-[12.5px] text-foreground/75">
-                {t("packs.who.saved")}
-              </p>
-            )}
-            <Button
-              size="sm"
-              radius="md"
-              // Filled only while a choice waits to be saved.
-              color={state.dirty ? "primary" : "default"}
-              variant={state.dirty ? "solid" : "flat"}
-              isDisabled={!state.dirty || (busy && pending !== "save")}
-              isLoading={pending === "save"}
-              onPress={state.onSave}
-            >
-              {t("packs.who.save")}
-            </Button>
-          </div>
-        </section>
-      )}
-
       {last?.kind === "failed" && (
         <div className="px-3">
           <ErrorNote
             message={t(
-              last.what === "save"
-                ? "packs.who.failed"
-                : last.what === "remove"
-                  ? "packs.remove.failed"
-                  : "packs.default.failed"
+              last.what === "remove"
+                ? "packs.remove.failed"
+                : "packs.default.failed"
             )}
             detail={last.detail}
           />

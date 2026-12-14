@@ -1,11 +1,10 @@
 /**
  * The Packs card, rendered (react-dom/server) in the states it answers:
  * loading (a skeleton), a failed read (error + Retry), ready (each pack, the
- * Default mark, who draws what with "Default pack (…)"), Save filled only
- * while a choice waits, and a refused act as an ErrorNote. Words a person
- * reads: a pack's version is the day it was installed (the hash only on
- * demand), a view type is named ("Table views", never `views.table`), and a
- * Select's label is not drawn when it only repeats its group's heading.
+ * Default mark), and a refused act as an ErrorNote. Words a person reads:
+ * Synap's own pack has the ONE name the page gives it ("Synap’s renderers"),
+ * and a pack's version is the day it was installed (the hash only on
+ * demand). Who draws what is the page's other tab (`who-draws-card.test.tsx`).
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,11 +59,8 @@ const ready = (
 ): PacksBodyState => ({
   kind: "ready",
   view: VIEW,
-  dirty: false,
   pending: null,
   last: null,
-  onPick: noop,
-  onSave: noop,
   onMakeDefault: noop,
   onRemove: noop,
   ...over,
@@ -78,15 +74,20 @@ describe("PacksBody", () => {
   it("a failed read is an error with Retry, never an empty list", () => {
     const out = render({ kind: "failed", onRetry: noop });
     expect(out).toContain(en["packs.read.failed"]);
-    expect(out).not.toContain(en["packs.synap"]);
+    expect(out).not.toContain(en["renderers.name"]);
   });
 
-  it("ready: each pack, the Default mark, and who draws what", () => {
+  // Catches: a second name for Synap's pack ("Synap renderers" here,
+  // "Synap’s renderers" on its own card).
+  it("ready: each pack, Synap's by the page's one name, the Default mark", () => {
     const out = render(ready());
-    expect(out).toContain(en["packs.synap"]);
+    expect(out).toContain(`>${en["renderers.name"]}<`);
+    expect(out).not.toContain("Synap renderers");
     expect(out).toContain("acme-pack");
     expect(out).toContain(en["packs.default"]);
-    expect(out).toContain(en["packs.who.title"]);
+    // Who draws what is its own tab, never a section of this card.
+    expect(out).not.toContain(en["packs.who.title"]);
+    expect(out).not.toContain(en["packs.who.save"]);
   });
 
   it("a pack's version reads as the day it was installed, never as its hash", () => {
@@ -99,70 +100,18 @@ describe("PacksBody", () => {
     expect(out).not.toContain("Version 2.0.0");
   });
 
-  it("a view type is named through the vocabulary, never as its raw token", () => {
-    const out = render(ready());
-    expect(out).toContain("Table views");
-    expect(out).not.toMatch(/>table views</);
-    expect(out).not.toContain("views.table");
-  });
-
-  it("a Select's label is not drawn when it only repeats its group's heading", () => {
-    const out = render(
-      ready({
-        view: {
-          ...VIEW,
-          groups: [
-            {
-              group: "documents",
-              rows: [
-                { type: "document", chosen: null, options: ["acme-pack"] },
-              ],
-            },
-            ...VIEW.groups,
-          ],
-        },
-      })
-    );
-    // The headings stay: they carry the structure.
-    expect(out).toMatch(/>Documents</);
-    expect(out).toMatch(/>Views</);
-    // "Documents" under "Documents": drawn once, the Select keeps an aria-label.
-    expect(out.match(/>Documents</g)).toHaveLength(1);
-    expect(out).toContain('aria-label="Documents"');
-    // "Table views" under "Views" says more: it stays labelled.
-    expect(out).toMatch(/>Table views</);
-  });
-
-  it("at rest Save is not filled; a waiting choice fills it", () => {
-    const rest = render(ready());
-    const dirty = render(ready({ dirty: true }));
-    const saveOf = (html: string) =>
-      html.match(
-        /<button[^>]*>(?:(?!<\/button>)[\s\S])*Save(?:(?!<\/button>)[\s\S])*<\/button>/
-      )?.[0] ?? "";
-    expect(saveOf(rest)).toContain("disabled");
-    expect(saveOf(rest)).not.toContain("bg-primary");
-    expect(saveOf(dirty)).toContain("bg-primary");
-  });
-
-  it("a refused save stays on the card with the pod's words", () => {
+  it("a refused removal stays on the card with the pod's words", () => {
     const out = render(
       ready({
         last: {
           kind: "failed",
-          what: "save",
-          detail: "does not draw views.kanban",
+          what: "remove",
+          detail: "the last pack stays",
         },
       })
     );
-    expect(out).toContain(en["packs.who.failed"]);
+    expect(out).toContain(en["packs.remove.failed"]);
     // The pod's words are the note's details (Copy details), never lost.
     expect(out).toContain('role="alert"');
-  });
-
-  it("no type another pack draws: no Who draws what section, no Save", () => {
-    const out = render(ready({ view: { ...VIEW, groups: [] } }));
-    expect(out).not.toContain(en["packs.who.title"]);
-    expect(out).not.toContain(en["packs.who.save"]);
   });
 });
