@@ -127,7 +127,7 @@ import {
   registerReactionNotice,
   resetReactionNoticesForTests,
 } from "../notify-effect.js";
-import { resumeReactionEffect } from "../resume-effect.js";
+import { resumeEffect, resumeReactionEffect } from "../resume-effect.js";
 import { closeAskReactionEffect } from "../close-ask-effect.js";
 import { runFlowReactionEffect } from "../run-flow-effect.js";
 import { startPlaybookReactionEffect } from "../start-playbook-effect.js";
@@ -175,7 +175,8 @@ async function moved(
   subjectType: string,
   subjectId: string,
   to: string,
-  category: string
+  category: string,
+  cause: Record<string, unknown> | null = null
 ): Promise<string> {
   const transitionId = randomUUID();
   const at = new Date().toISOString();
@@ -205,6 +206,7 @@ async function moved(
         recordedAt: at,
         backdated: false,
         hold: null,
+        ...(cause ? { cause } : {}),
       }),
     ]
   );
@@ -317,6 +319,77 @@ describe("resume", () => {
       transitionId: transitions[0]!.transitionId,
     });
     expect(again).toEqual({ applied: 0, proposed: 0, skipped: 0 });
+  });
+});
+
+describe("resume, against a pause that changed", () => {
+  it("a resume and a re-pause between the plan and the move: the new pause stands", async () => {
+    const sessionId = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, expected_outputs, criteria, metadata, workspace_id, started_at, created_at, updated_at)
+       values ($1, $2, 'Lease', 'Lease', 'active', '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, $3, now(), now(), now())`,
+      [sessionId, OWNER, SPACE]
+    );
+    const pause = (reason: string) =>
+      setSessionStatus(
+        h.db as never,
+        {
+          sessionId,
+          from: "active",
+          to: "paused",
+          actor: { kind: "human", userId: OWNER },
+          hold: {
+            on: "thing",
+            reason,
+            until: { moves: `entity:${randomUUID()}` },
+          },
+        } as never
+      );
+    const first = await pause("First pause");
+    const r = rule(
+      "r-resume-race",
+      { subjectType: "focus_session", to: ["paused"] },
+      { effect: "resume" }
+    );
+    const target = {
+      subjectType: "focus_session" as const,
+      subjectId: sessionId,
+    };
+    const write = await resumeEffect.planFor(
+      target,
+      {},
+      {
+        reaction: r,
+        transition: first.transitions[0] as never,
+      }
+    );
+    expect(write).not.toBeNull();
+
+    // Meanwhile a person resumes it and pauses it again, on another hold.
+    await setSessionStatus(
+      h.db as never,
+      {
+        sessionId,
+        from: "paused",
+        to: "active",
+        actor: { kind: "human", userId: OWNER },
+      } as never
+    );
+    await pause("Second pause");
+
+    const out = await resumeEffect.apply(write!, {
+      transition: first.transitions[0] as never,
+      reaction: r,
+      cause: { reactionId: r.id, transitionId: "t", chainId: "t", depth: 1 },
+    });
+    expect(out.status).toBe("moved_meanwhile");
+    const [row] = (
+      await q<{ status: string }>(
+        `select status from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    expect(row!.status).toBe("paused");
   });
 });
 
@@ -436,6 +509,27 @@ describe("notify", () => {
     ]);
   });
 
+  it("never plans a type with no dedupe window: a retried move would send it twice", async () => {
+    const id = await thing();
+    registerReactionNotice("track.loop_stopped", async () => ({
+      sourceType: "entity",
+      sourceId: id,
+      data: {},
+    }));
+    rules = [
+      rule(
+        "r-notify-no-window",
+        { subjectType: "entity", category: ["done"] },
+        { effect: "notify", notification: "track.loop_stopped" }
+      ),
+    ];
+    const out = await handleReactions({
+      transitionId: await moved("entity", id, "done", "done"),
+    });
+    expect(out.applied).toBe(0);
+    expect(h.notices).toEqual([]);
+  });
+
   it("sends nothing for a type no builder wrote words for", async () => {
     const id = await thing();
     rules = [
@@ -529,6 +623,34 @@ describe("run_flow", () => {
       workspaceId: SPACE,
       cause: { by: "automation", automationId, depth: 1 },
     });
+  });
+
+  it("never runs an automation its chain already ran (the self-cycle list)", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-run-cycle",
+        { subjectType: "entity", category: ["done"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    // The automation's own run moved the thing: its write carries its link.
+    const runId = randomUUID();
+    await handleReactions({
+      transitionId: await moved("entity", id, "done", "done", {
+        by: "automation",
+        automationId,
+        transitionId: runId,
+        chainId: runId,
+        depth: 1,
+        seenAutomationIds: [automationId],
+      }),
+    });
+    expect(h.sends).toEqual([]);
+    expect(await logOf("r-run-cycle")).toEqual([
+      expect.objectContaining({ outcome: "skipped", code: "refused" }),
+    ]);
   });
 
   it("refuses an automation that is not active, and logs why", async () => {

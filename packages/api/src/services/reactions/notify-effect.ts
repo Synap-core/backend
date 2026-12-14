@@ -15,9 +15,10 @@
  * cannot send words nobody wrote.
  *
  * Exactly once per rule, move and target: the builder's `groupKey` (default:
- * the rule, the move and the target) is the type's dedupe key when the type
- * declares a dedupe window (`dedupeWindowMs`), so a retried move does not
- * notify twice. A type with no window has no such guard: its builder says so.
+ * the rule, the move and the target) is the type's dedupe key, which the door
+ * honours only for a type that declares a dedupe window (`dedupeWindowMs`).
+ * The reactions job retries the whole move when any write throws, so a type
+ * with no window is NOT planned: a rule cannot send it at all.
  *
  * Registered at boot by apps/api (`registerReactionEffect`).
  */
@@ -78,7 +79,11 @@ export const notifyEffect: TargetedEffect<"notify"> = {
   key: "notify",
   async planFor(target, { notification }, { reaction, transition }) {
     const build = builders.get(notification);
-    if (!build || !getNotificationDef(notification)) return null;
+    const def = getNotificationDef(notification);
+    // Exactly once needs the type's dedupe window: the reactions job retries
+    // the WHOLE move when any of its writes throws, and a notice with no
+    // window would be sent again. Such a type is not planned.
+    if (!build || !def?.dedupeWindowMs) return null;
     const facts = await readEffectTarget(target);
     if (!facts) return null;
     const notice = await build({ target, facts, transition });

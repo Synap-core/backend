@@ -12,7 +12,8 @@
  *
  * The run is the move's next link (`nextRunCause` from the move's own
  * cause), as if the matcher had fired on the move: the chain cap, the
- * self-cycle list and P5 bound a reaction's run like any other. It runs in
+ * self-cycle list (an automation its chain already ran is refused here, as
+ * the matcher skips it) and P5 bound a reaction's run like any other. It runs in
  * the automation's own space, else the target's; an automation that is not
  * active, one whose rule's review date has passed (as the matcher), or
  * one in another space than its target, is refused.
@@ -137,6 +138,15 @@ export const runFlowEffect: TargetedEffect<"run_flow"> = {
     }
     const t = ctx.transition;
     const cause = t.cause ?? null;
+    // The self-cycle list, as the matcher's dispatcher reads it
+    // (`decideDispatch`): an automation the chain already ran never runs
+    // again in it, whichever engine would start it.
+    if ((cause?.seenAutomationIds ?? []).includes(automationId)) {
+      return {
+        status: "refused",
+        detail: `automation ${automationId} already ran in chain ${cause?.chainId ?? "-"}`,
+      };
+    }
     const out = await fireAutomationRun({
       boss: getBoss(),
       automationId,

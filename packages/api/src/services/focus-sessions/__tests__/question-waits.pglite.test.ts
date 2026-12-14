@@ -440,6 +440,9 @@ describe("it closes itself when what it waits on happens", () => {
       /^“Validate the March post\?” closed on its own: the request “Publish the March post” was approved at \d{2}:\d{2}\.$/
     );
     expect(h.lines[0]!.content).not.toContain(p);
+    // closeAskOnWait is a wrapper over closeAsk (R3a): the line is still
+    // keyed by the Wait, so a refired Wait never posts it twice.
+    expect(h.lines[0]!.key).toBe(`ask-closed:${wait!.id}`);
   });
 
   it("a refusal closes it too, and says so", async () => {

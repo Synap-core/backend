@@ -7,10 +7,10 @@
  *
  * Planned on the hold that stands (`listHolds`): no pause, or a pause that
  * recorded nowhere to go back to (`resumeTo`), is nothing to do. Applied as a
- * compare-and-set on THAT pause: under the transaction the hold is read
- * again, and a thing resumed and paused again since the plan read it (another
- * pause, maybe a person's) is left as it is (`moved_meanwhile`), like a
- * Wait's resume (`workers/waits.ts`). The hold's own Waits then find the
+ * compare-and-set on THAT pause: under the held thing's row lock
+ * (`lockHeldSubject`) the hold is read again, and a thing resumed and paused
+ * again since the plan read it (another pause, maybe a person's) is left as
+ * it is (`moved_meanwhile`), like a Wait's resume (`workers/waits.ts`). The hold's own Waits then find the
  * pause gone and end `superseded` (`left_pause`) on their next read.
  *
  * Registered at boot by apps/api (`registerReactionEffect`).
@@ -20,6 +20,7 @@ import {
   eq,
   lifecycleTransitionOutbox,
   listHolds,
+  lockHeldSubject,
   type CurrentHold,
 } from "@synap/database";
 import { resumeHeldThing } from "@synap/jobs/workers/hold-resume.js";
@@ -100,6 +101,11 @@ export const resumeEffect: TargetedEffect<"resume"> = {
   async apply(write, ctx) {
     let afterCommit: (() => Promise<void>) | null = null;
     const outcome = await db.transaction(async (tx) => {
+      // The held thing's own row first (the lock order every pause door
+      // takes, as a Wait's resume does, `workers/waits.ts`): under it, the
+      // pause read again is the one that stands, and nobody re-pauses the
+      // thing between this read and the move.
+      await lockHeldSubject(tx, write.target);
       const hold = await holdOfTarget(tx, write.target);
       if (
         !hold ||
