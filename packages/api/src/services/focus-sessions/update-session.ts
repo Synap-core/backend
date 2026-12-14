@@ -79,7 +79,10 @@ import {
   type AskResolvesWhen,
   type PendingRelayedAnswer,
 } from "@synap-core/types/ask";
-import { AskSlotWireFieldsSchema } from "@synap-core/types/ask/envelope";
+import {
+  AskSlotWireFieldsSchema,
+  type AskCost,
+} from "@synap-core/types/ask/envelope";
 import type {
   OutputRefKind,
   SlotAnswerProvenance,
@@ -179,6 +182,7 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import {
   oweSlotsAsked,
   posedBy,
+  newlyAskedSlots,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
@@ -197,6 +201,8 @@ import {
   type FileAskContext,
 } from "./file-ask-list.js";
 import {
+  askCostWarning,
+  readAskCost,
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
@@ -552,6 +558,12 @@ export type UpdateFocusSessionResult =
        * (`restatedAskHints`). Absent when there is nothing to say.
        */
       warnings?: string[];
+      /**
+       * WHAT ASKING COSTS (A5 friction): on an agent's write that posed a
+       * question, the open questions of the session and the agent's asks
+       * today against their soft caps. Absent otherwise, or unread.
+       */
+      askCost?: AskCost;
       /**
        * An agent's `addAgentId` naming ANOTHER agent is a hand-off, decided by
        * its own door (`agent-hand-off.ts`). Present only when the patch carried
@@ -4364,6 +4376,15 @@ export async function updateFocusSession(
   // throws; the sweeper retries what fails).
   await dispatchOwed(askedOwed);
 
+  // WHAT ASKING COSTS (A5): an agent's write that posed a question hears
+  // the soft caps, its own count included (logged just above).
+  const askCost =
+    agentUserId && newlyAskedSlots(outputsBefore, outputsAfter).length > 0
+      ? await readAskCost({ agentUserId, outputs: outputsAfter })
+      : null;
+  const costLine = askCost ? askCostWarning(askCost) : null;
+  if (costLine && mutatesOutputs) warnings.push(costLine);
+
   // A question NOT asked again (A4 check 1a) is said in the room, where the
   // person sees when they answered and what, and can answer anew.
   await tellRoomNotAskedAgain({
@@ -4416,6 +4437,7 @@ export async function updateFocusSession(
     ...(stageRun ? { stageRun } : {}),
     ...(sentBack ? { sentBack } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(askCost ? { askCost } : {}),
     ...(handOff ? { handOff } : {}),
     ...(removal ? { removal } : {}),
     ...(filing ? { filing } : {}),

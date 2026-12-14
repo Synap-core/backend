@@ -21,6 +21,7 @@
 
 import {
   db,
+  events,
   entities,
   focusSessions,
   and,
@@ -37,6 +38,13 @@ import {
   askNotAskedOnFileRoomLine,
 } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  ASK_OPEN_PER_SESSION_CAP,
+  ASK_PER_AGENT_PER_DAY_CAP,
+  type AskCost,
+} from "@synap-core/types/ask/envelope";
+import { questionCountsOf } from "./question-counts.js";
+import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
@@ -279,4 +287,59 @@ export async function tellRoomNotAskedAgain(input: {
       "not-asked-again room line failed (the question was not asked)"
     );
   }
+}
+
+/**
+ * WHAT ASKING COSTS (A5 friction, §11.4): said back to the agent on every
+ * write that poses a question. `openInSession` is read off the list the
+ * write stored; `askedTodayByAgent` from the durable record of posed asks
+ * (`focus_session.slot_asked.completed`, today in UTC, this write's
+ * included: it logs before this reads). A failed read is said as unknown
+ * (null), never as zero.
+ */
+export async function readAskCost(input: {
+  agentUserId: string;
+  outputs: readonly ExpectedOutput[];
+  now?: Date;
+}): Promise<AskCost | null> {
+  const now = input.now ?? new Date();
+  const dayStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  try {
+    const [row] = await db
+      .select({ n: drizzleSql<number>`count(*)::int` })
+      .from(events)
+      .where(
+        and(
+          eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
+          gte(events.timestamp, dayStart),
+          drizzleSql`${events.data} ->> 'askedByAgentUserId' = ${input.agentUserId}`
+        )
+      );
+    return {
+      openInSession: questionCountsOf(input.outputs).open,
+      openPerSessionCap: ASK_OPEN_PER_SESSION_CAP,
+      askedTodayByAgent: Number(row?.n ?? 0),
+      perAgentPerDayCap: ASK_PER_AGENT_PER_DAY_CAP,
+    };
+  } catch (err) {
+    logger.warn({ err }, "ask cost not read (the question is filed)");
+    return null;
+  }
+}
+
+/** The line for a cost over a soft cap, or null under both. Pure. */
+export function askCostWarning(cost: AskCost): string | null {
+  const over: string[] = [];
+  if (cost.openInSession > cost.openPerSessionCap)
+    over.push(
+      `${cost.openInSession} questions are open in this session (soft cap ${cost.openPerSessionCap})`
+    );
+  if (cost.askedTodayByAgent > cost.perAgentPerDayCap)
+    over.push(
+      `you asked ${cost.askedTodayByAgent} questions today (soft cap ${cost.perAgentPerDayCap})`
+    );
+  if (over.length === 0) return null;
+  return `Asking costs the person: ${over.join("; ")}. Fold what you can into one question, answer what the pod already knows, and ask only what blocks you.`;
 }

@@ -490,3 +490,50 @@ describe("update_session — fields already on file (A4 check 2, review item 4)"
     expect(warnings.some((w) => /written by an agent/.test(w))).toBe(false);
   });
 });
+
+describe("update_session — what asking costs (A5)", () => {
+  it("says the cost on a write that poses a question, and the cap once passed", async () => {
+    const id = await session();
+    // Eight asks this agent already posed today, on record.
+    for (let i = 0; i < 8; i++) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+        [randomUUID(), id, JSON.stringify({ askedByAgentUserId: AGENT }), USER]
+      );
+    }
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [{ ...bare(), label: "Ninth?" } as ExpectedOutput],
+    });
+    expect(res).toMatchObject({
+      status: "updated",
+      askCost: {
+        openInSession: 1,
+        openPerSessionCap: 3,
+        askedTodayByAgent: 8,
+        perAgentPerDayCap: 8,
+      },
+    });
+    // At the cap, not past it (the logged ask is stubbed here): no line.
+    expect(warningsOf(res).some((w) => /soft cap/.test(w))).toBe(false);
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+       values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+      [randomUUID(), id, JSON.stringify({ askedByAgentUserId: AGENT }), USER]
+    );
+    const again = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [{ ...bare(), label: "Tenth?" } as ExpectedOutput],
+    });
+    expect(
+      warningsOf(again).some((w) =>
+        /you asked 9 questions today \(soft cap 8\)/.test(w)
+      )
+    ).toBe(true);
+  });
+});
