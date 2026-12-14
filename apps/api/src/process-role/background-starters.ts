@@ -483,6 +483,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // a hold resume, a reaction): the undecided proposals the move made moot
       // are retired with their reason (`retire-satisfied-reactor.ts`).
       api.registerRetireSatisfiedProposalsReactor();
+      // A proposal's move that leaves an import run with every proposal
+      // declined closes that run at once (`import-run-declined-reactor.ts`).
+      api.registerImportRunDeclinedReactor();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
