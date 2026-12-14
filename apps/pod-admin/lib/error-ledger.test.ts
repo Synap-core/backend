@@ -50,8 +50,8 @@ describe("error ledger", () => {
     l.record(new Error("b"), ctx, 30_000);
     l.record(new Error("c"), ctx, 60_000);
     expect(l.perMinute()).toEqual({ 0: 2, 1: 1 });
-    l.record(new Error("d"), ctx, 61 * 60_000);
-    expect(Object.keys(l.perMinute())).toEqual(["1", "61"]);
+    l.record(new Error("d"), ctx, 60 * 60_000);
+    expect(Object.keys(l.perMinute())).toEqual(["1", "60"]);
   });
 
   it("countSince filters by time and kind", () => {
