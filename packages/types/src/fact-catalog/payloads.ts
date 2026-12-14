@@ -245,6 +245,19 @@ export const SlotAttestedPayload = z.looseObject({
   unblocksTarget: z.unknown().optional(),
 });
 
+/**
+ * `focus_session.update.completed`: a session's fields edited, LOGGED by its
+ * two doors through `auditLog`: the person's own edit
+ * (`recordSessionEdited`, `session-edited-event.ts`) and an agent's
+ * own-session bookkeeping receipt (`recordSessionBookkeepingReceipt`,
+ * `utils/session-bookkeeping-receipt.ts`, with the verdict that let it
+ * through). Field NAMES only, never values: the row holds them.
+ */
+export const SessionUpdatedPayload = z.looseObject({
+  fields: z.array(z.string()),
+  autoApproved: z.looseObject({}).optional(),
+});
+
 /** `focus_session.slot_asked`: an ask posed on a slot (`slotAskedEventData`). */
 export const SlotAskedPayload = z.looseObject({
   sessionId: id,
@@ -279,7 +292,8 @@ export const SlotHandedBackPayload = z.looseObject({
   askedBy: z.string().nullable(),
   handedBackBy: id,
   handedBackAt: z.string(),
-  messageId: id.nullable(),
+  /** Rows logged before W-a only: the fact is owed before its room line. */
+  messageId: id.nullable().optional(),
 });
 
 export const RelayCorrectedPayload = z.looseObject({
