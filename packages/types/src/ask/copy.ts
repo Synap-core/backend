@@ -145,6 +145,11 @@ export const en = {
   // A question nobody answered in time went back to the agent (the lapse).
   "ask.lapsed.room":
     "“{question}” went back to the agent: nobody answered it in {days} days.",
+  // A question the person had already answered (same subject, asked the same
+  // way, within 30 days; plan §11.4 A4): never asked again, and said in the
+  // room so they can answer anew.
+  "ask.notAskedAgain.room":
+    "Not asked again: “{question}”. You answered this on {date}: {answer}",
   "ask.closedBy.request":
     "{named, select, yes {the request “{name}”} other {the request it waited on}} {to, select, approved {was approved} rejected {was refused} expired {expired} withdrawn {was withdrawn} other {was settled}} at {time}",
   "ask.closedBy.pr":
@@ -277,6 +282,8 @@ export const fr: Catalog<typeof en> = {
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
+  "ask.notAskedAgain.room":
+    "Pas reposée : « {question} ». Vous y avez répondu le {date} : {answer}",
   "ask.closedBy.request":
     "{named, select, yes {la demande « {name} »} other {la demande attendue}} {to, select, approved {a été acceptée} rejected {a été refusée} expired {a expiré} withdrawn {a été retirée} other {a été réglée}} à {time}",
   "ask.closedBy.pr":

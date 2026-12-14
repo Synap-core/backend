@@ -185,12 +185,17 @@ import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
   fileAskList,
+  mergedBeforeFiling,
+  mergedMessage,
   notAskedBeforeFiling,
   notAskedMessage,
   type EnvelopeShortfall,
   type FileAskContext,
 } from "./file-ask-list.js";
-import { readFileAskContext } from "./file-ask-context.js";
+import {
+  readFileAskContext,
+  tellRoomNotAskedAgain,
+} from "./file-ask-context.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -4278,8 +4283,9 @@ export async function updateFocusSession(
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
   // The questions the checks answered before filing (A4): said, never silent.
   const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  const merged = mergedBeforeFiling(outputsBefore, outputsAfter);
   const notAskedLabels = new Set(
-    notAsked.map((q) => normalizeExpectedLabel(q.label))
+    [...notAsked, ...merged].map((q) => normalizeExpectedLabel(q.label))
   );
   const warnings = mutatesOutputs
     ? [
@@ -4287,6 +4293,7 @@ export async function updateFocusSession(
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
         ...notAsked.map(notAskedMessage),
+        ...merged.map(mergedMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>
@@ -4306,6 +4313,14 @@ export async function updateFocusSession(
     before: outputsBefore,
     after: outputsAfter,
     agentUserId: agentUserId ?? null,
+  });
+
+  // A question NOT asked again (A4 check 1a) is said in the room, where the
+  // person sees when they answered and what, and can answer anew.
+  await tellRoomNotAskedAgain({
+    session: { id: sessionId, userId, channelId: existing.channelId ?? null },
+    notAsked,
+    context: askContext,
   });
 
   // An AGENT that handed the person a slot tells them — once per session

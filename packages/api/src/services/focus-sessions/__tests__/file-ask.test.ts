@@ -16,6 +16,8 @@ import {
   envelopeShortfalls,
   fileAskList,
   FILE_ASK_DOORS,
+  mergedBeforeFiling,
+  mergedMessage,
   notAskedBeforeFiling,
   notAskedMessage,
   type FileAskContext,
@@ -284,5 +286,132 @@ describe("the checks before filing (A4): the pod already knew", () => {
     expect(notAskedMessage(notAsked[0]!)).toMatch(
       /"Answer: Region" was not asked: the session already has this value/
     );
+  });
+});
+
+describe("the checks before filing (A4): the same subject (1a, 4)", () => {
+  const K = "deploy-target:eu";
+  const OTHER = "00000000-0000-4000-8000-0000000000f1";
+  const HERE = "00000000-0000-4000-8000-0000000000f2";
+  const daysAgo = (n: number) =>
+    new Date(NOW.getTime() - n * 86_400_000).toISOString();
+  const choose = (labels: string[], stakes?: "commitment") => ({
+    mode: "choose" as const,
+    ...(stakes ? { stakes } : {}),
+    options: labels.map((label) => ({ label })),
+  });
+  const asked = (ask: object, extra: object = {}): ExpectedOutput =>
+    ({
+      kind: "decision",
+      label: "Which region?",
+      key: "region",
+      owner: "human",
+      blockedReason: "decision",
+      subjectKey: K,
+      ask,
+      ...extra,
+    }) as unknown as ExpectedOutput;
+  const answeredThere = (ask: object, when: string, extra: object = {}) => ({
+    sessionId: OTHER,
+    key: "where",
+    slot: asked(ask, {
+      label: "Where do we deploy?",
+      answer: {
+        text: "EU",
+        messageId: null,
+        answeredBy: "owner",
+        answeredAt: when,
+        ...extra,
+      },
+    }),
+  });
+  const run = (q: ExpectedOutput, history: object[]) =>
+    checkBeforeFiling([], [q], {
+      now: NOW,
+      sessionId: HERE,
+      subjectQuestions: history as never,
+    })[0]!;
+
+  it("1a: the person's answer to the same question, asked the same way, within 30 days, answers it", () => {
+    const out = run(asked(choose(["EU", "US"])), [
+      answeredThere(choose(["US", "EU"]), daysAgo(3)),
+    ]);
+    expect(out.retiredReason).toBe("answered_elsewhere");
+    expect(out.resolvedBy).toMatchObject({
+      ref: `answer:${OTHER}/where`,
+      to: "answered",
+    });
+    // Never written as this question's answer.
+    expect(out.answer).toBeUndefined();
+  });
+
+  it("1a CONTROLS: a commitment, an old answer, other options, a declined answer, its own slot are asked", () => {
+    const q = asked(choose(["EU", "US"]));
+    expect(
+      run(asked(choose(["EU", "US"], "commitment")), [
+        answeredThere(choose(["EU", "US"]), daysAgo(3)),
+      ]).retiredAt
+    ).toBeUndefined();
+    expect(
+      run(q, [answeredThere(choose(["EU", "US"]), daysAgo(31))]).retiredAt
+    ).toBeUndefined();
+    expect(
+      run(q, [answeredThere(choose(["EU", "APAC"]), daysAgo(3))]).retiredAt
+    ).toBeUndefined();
+    expect(
+      run(q, [
+        answeredThere(choose(["EU", "US"]), daysAgo(3), {
+          value: { type: "declined" },
+        }),
+      ]).retiredAt
+    ).toBeUndefined();
+    expect(
+      run(q, [
+        {
+          ...answeredThere(choose(["EU", "US"]), daysAgo(3)),
+          sessionId: HERE,
+          key: "region",
+        },
+      ]).retiredAt
+    ).toBeUndefined();
+  });
+
+  it("4: a routine question folds under an open commitment on the same subject", () => {
+    const open = {
+      sessionId: OTHER,
+      key: "deploy",
+      slot: asked(
+        { mode: "confirm", prompt: "Deploy to EU?", stakes: "commitment" },
+        { label: "Deploy to EU?" }
+      ),
+    };
+    const out = run(asked(choose(["EU", "US"])), [open]);
+    expect(out.retiredReason).toBe("merged");
+    expect(out.mergedInto).toEqual({ sessionId: OTHER, key: "deploy" });
+    expect(mergedBeforeFiling([], [out])).toEqual([
+      { label: "Which region?", into: { sessionId: OTHER, key: "deploy" } },
+    ]);
+    expect(mergedMessage(mergedBeforeFiling([], [out])[0]!)).toMatch(
+      /was not asked: the person already has an open question/
+    );
+  });
+
+  it("4 CONTROL: never the reverse — a commitment is asked even beside an open routine one", () => {
+    const openRoutine = {
+      sessionId: OTHER,
+      key: "where",
+      slot: asked(choose(["EU", "US"]), { label: "Where?", kind: "output" }),
+    };
+    expect(
+      run(asked({ mode: "confirm", prompt: "Deploy?", stakes: "commitment" }), [
+        openRoutine,
+      ]).retiredAt
+    ).toBeUndefined();
+    // …and a routine one beside an open ROUTINE question is asked too.
+    expect(
+      run(asked(choose(["EU", "US"]), { label: "Region?", key: "r2" }), [
+        openRoutine,
+      ]).retiredAt
+    ).toBeUndefined();
   });
 });

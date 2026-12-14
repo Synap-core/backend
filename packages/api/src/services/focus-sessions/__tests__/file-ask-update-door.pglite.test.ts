@@ -147,7 +147,10 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  postChannelMessage: async () => ({ messageId: "m-1", ackState: "acked" }),
+  postChannelMessage: async (m: { content: string }) => {
+    (h as unknown as { posted: string[] }).posted.push(m.content);
+    return { messageId: "m-1", ackState: "acked" };
+  },
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -157,6 +160,8 @@ import { updateFocusSession } from "../update-session.js";
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
+(h as unknown as { posted: string[] }).posted = [];
+const posted = () => (h as unknown as { posted: string[] }).posted;
 const USER = randomUUID();
 const AGENT = randomUUID();
 const LABEL = "Publish the March post?";
@@ -173,13 +178,13 @@ const bare = (): ExpectedOutput =>
     ask: { mode: "confirm", prompt: LABEL },
   }) as ExpectedOutput;
 
-async function session(): Promise<string> {
+async function session(outputs: ExpectedOutput[] = []): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into focus_sessions
-       (id, user_id, title, goal, status, origin, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
-     values ($1, $2, 'Q', 'Ask a question', 'active', 'agent', '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
-    [id, USER]
+       (id, user_id, title, goal, status, origin, channel_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+     values ($1, $2, 'Q', 'Ask a question', 'active', 'agent', $3, $4::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
+    [id, USER, randomUUID(), JSON.stringify(outputs)]
   );
   return id;
 }
@@ -321,5 +326,66 @@ describe("update_session — the checks before filing read the pod (A4)", () => 
     );
     expect(slot?.retiredAt).toBeUndefined();
     expect(slot?.owner).toBe("human");
+  });
+});
+
+describe("update_session — the same subject, through the real door (A4 1a)", () => {
+  it("a routine question the person answered recently is not asked again, and the room says when and what", async () => {
+    const choice = {
+      mode: "choose",
+      options: [{ label: "EU" }, { label: "US" }],
+    };
+    await session([
+      {
+        kind: "decision",
+        key: "where",
+        label: "Where do we deploy?",
+        owner: "human",
+        blockedReason: "decision",
+        subjectKey: "deploy-target:eu",
+        ask: choice,
+        answer: {
+          text: "EU",
+          messageId: null,
+          answeredBy: USER,
+          answeredAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+        },
+      } as unknown as ExpectedOutput,
+    ]);
+    const id = await session();
+    posted().length = 0;
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: "Which region?",
+          owner: "human",
+          blockedReason: "decision",
+          unblocks: "The deploy",
+          subjectKey: "deploy-target:eu",
+          ask: choice,
+        } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    expect(
+      warningsOf(res).some((w) => /"Which region\?" was not asked/.test(w))
+    ).toBe(true);
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    const slot = row!.expected_outputs.find((o) => o.label === "Which region?");
+    expect(slot?.retiredReason).toBe("answered_elsewhere");
+    expect(slot?.subjectKey).toBe("deploy-target:eu");
+    expect(slot?.answer).toBeUndefined();
+    expect(posted().some((c) => /You answered this on .*: EU/.test(c))).toBe(
+      true
+    );
   });
 });

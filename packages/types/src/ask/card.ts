@@ -670,6 +670,29 @@ export function askNotAskedLine(
   );
 }
 
+/**
+ * The room's line of a question NOT asked again (A4 check 1a): the person
+ * answered the same question on the same subject recently. Says when and
+ * what, so they can answer anew if it changed.
+ */
+export function askNotAskedAgainRoomLine(
+  question: string,
+  answer: string,
+  answeredAt: string,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string {
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const when = new Date(answeredAt);
+  const date = Number.isFinite(when.getTime())
+    ? when.toLocaleDateString(locale, {
+        day: "numeric",
+        month: "short",
+        ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+      })
+    : answeredAt;
+  return askT(locale)("ask.notAskedAgain.room", { question, date, answer });
+}
+
 /** The room's line of a question that lapsed back to the agent. */
 export function askLapsedRoomLine(
   question: string,

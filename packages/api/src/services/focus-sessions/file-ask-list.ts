@@ -6,7 +6,11 @@
  */
 
 import type { ExpectedOutput } from "@synap/playbooks";
-import { effectiveAskStakes, type Ask } from "@synap-core/types/ask";
+import {
+  effectiveAskStakes,
+  isDeclinedAnswer,
+  type Ask,
+} from "@synap-core/types/ask";
 import {
   askEnvelopeProblems,
   FILE_ASK_REFUSAL_FIX,
@@ -78,14 +82,33 @@ export interface FileAskContext {
   decisionStatuses?: ReadonlyMap<string, string>;
   /** The properties of each entity a question's `ref` names: check 2. */
   entityProperties?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  /** The session the write files on (a question never matches its own slot). */
+  sessionId?: string;
+  /**
+   * The owner's questions under the subject keys this write poses, from any
+   * of their sessions touched in the last 30 days: checks 1a and 4.
+   */
+  subjectQuestions?: ReadonlyArray<SubjectQuestion>;
 }
+
+/** One stored question of the owner, where it lives. */
+export interface SubjectQuestion {
+  sessionId: string;
+  /** Its slot key in that session. */
+  key: string;
+  slot: ExpectedOutput;
+}
+
+/** An earlier answer is reused only this recently (1a). */
+export const SAME_SUBJECT_WINDOW_DAYS = 30;
 
 /**
  * Why a question was not put to the person (plan b4e8769a §11.4, A4): the
  * pod already knew. Each is the person's own earlier word or a fact on file,
  * never an answer the pod made up.
  */
-export type AskAnsweredFrom = "session_params" | "decision" | "pod_state";
+export type AskAnsweredFrom =
+  "session_params" | "decision" | "pod_state" | "same_subject";
 
 /** The decision statuses that answer a question about the decision (1c). */
 const DECIDED_STATUSES: ReadonlySet<string> = new Set(["accepted", "rejected"]);
@@ -111,6 +134,116 @@ function answeredBy(
     retiredReason: "answered_elsewhere",
     resolvedBy: { ref, eventId: null, at, to },
   };
+}
+
+/** Normalized words, for comparing two option sets. */
+const norm = (t: unknown) =>
+  typeof t === "string" ? t.trim().toLowerCase() : "";
+
+/**
+ * "The same question asked the same way" (1a): the same mode and the same
+ * choices (a choose's option labels, a form's field keys; a confirm has
+ * none). An act or a provide is never reused: doing it, or a secret, is not
+ * an answer that carries over. Pure.
+ */
+function sameAskShape(a: Ask, b: Ask): boolean {
+  if (a.mode !== b.mode) return false;
+  const set = (xs: string[]) => [...new Set(xs)].sort().join("\u0000");
+  if (a.mode === "confirm") return true;
+  if (a.mode === "choose" && b.mode === "choose")
+    return (
+      set(a.options.map((o) => norm(o.label))) ===
+      set(b.options.map((o) => norm(o.label)))
+    );
+  if (a.mode === "form" && b.mode === "form")
+    return (
+      set(a.form.fields.map((f) => f.key)) ===
+      set(b.form.fields.map((f) => f.key))
+    );
+  return false;
+}
+
+/** Is this stored question still open (owed, unanswered, not retired, not done)? */
+const isOpen = (o: ExpectedOutput) =>
+  o.owner === "human" &&
+  o.answer === undefined &&
+  !o.retiredAt &&
+  o.status !== "done";
+
+/**
+ * 1a and 4, on a ROUTINE question that names a `subjectKey` (lead decision,
+ * 14 Dec: never a commitment):
+ *   1a. the person answered the same question, asked the same way, within
+ *       30 days → answered there; the earlier answer is never written as
+ *       this one's (the receipt points at it);
+ *   4.  an open commitment or decision question on the same subject → this
+ *       one folds under it (`merged`), never the reverse.
+ */
+function checkSameSubject(
+  slot: ExpectedOutput,
+  ask: Ask,
+  context: FileAskContext,
+  at: string
+): ExpectedOutput {
+  const key = slot.subjectKey;
+  if (!key || !context.subjectQuestions?.length) return slot;
+  if (effectiveAskStakes({ ask }) === "commitment") return slot;
+  const nowMs = Date.parse(at);
+  const since = nowMs - SAME_SUBJECT_WINDOW_DAYS * 86_400_000;
+  const same = context.subjectQuestions.filter(
+    (q) =>
+      q.slot.subjectKey === key &&
+      // Never its own slot (an agent re-posing its question means it).
+      !(
+        q.sessionId === context.sessionId &&
+        (q.key === slot.key || norm(q.slot.label) === norm(slot.label))
+      )
+  );
+  const answered = same
+    .filter((q) => {
+      const a = q.slot.answer;
+      if (!a || isDeclinedAnswer(a)) return false;
+      const when = Date.parse(String(a.answeredAt ?? ""));
+      const was = q.slot.ask as Ask | undefined;
+      return (
+        Number.isFinite(when) &&
+        when >= since &&
+        when <= nowMs &&
+        !!was &&
+        sameAskShape(ask, was)
+      );
+    })
+    .sort(
+      (x, y) =>
+        Date.parse(String(y.slot.answer!.answeredAt)) -
+        Date.parse(String(x.slot.answer!.answeredAt))
+    );
+  const reuse = answered[0];
+  if (reuse) {
+    return answeredBy(
+      slot,
+      `answer:${reuse.sessionId}/${reuse.key}`,
+      "answered",
+      at
+    );
+  }
+  const under = same.find(
+    (q) =>
+      isOpen(q.slot) &&
+      (effectiveAskStakes({ ask: (q.slot.ask as Ask) ?? null }) ===
+        "commitment" ||
+        q.slot.kind === "decision" ||
+        !!q.slot.decisionId)
+  );
+  if (under) {
+    return {
+      ...slot,
+      retiredAt: at,
+      retiredReason: "merged",
+      mergedInto: { sessionId: under.sessionId, key: under.key },
+    };
+  }
+  return slot;
 }
 
 /**
@@ -167,7 +300,7 @@ function checkOne(
       }
     }
   }
-  return slot;
+  return ask ? checkSameSubject(slot, ask, context, at) : slot;
 }
 
 /**
@@ -214,7 +347,9 @@ export function notAskedBeforeFiling(
       ? "session_params"
       : ref.startsWith("decision:")
         ? "decision"
-        : "pod_state";
+        : ref.startsWith("answer:")
+          ? "same_subject"
+          : "pod_state";
   return after
     .filter(
       (o) =>
@@ -236,8 +371,37 @@ export function notAskedMessage(q: NotAskedQuestion): string {
       ? "the session already has this value"
       : q.from === "decision"
         ? "that decision is already decided"
-        : "the entity already has these values";
+        : q.from === "same_subject"
+          ? "the person answered the same question on this subject within 30 days"
+          : "the entity already has these values";
   return `"${q.label}" was not asked: ${why} (${q.ref}). Read it there.`;
+}
+
+/** One routine question folded under an open one on the same subject (4). */
+export interface MergedQuestion {
+  label: string;
+  into: { sessionId: string; key: string };
+}
+
+/** The questions this write folded under another before filing. Pure. */
+export function mergedBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): MergedQuestion[] {
+  const was = new Set(
+    before.filter((o) => o?.retiredReason === "merged").map((o) => o.label)
+  );
+  return after
+    .filter(
+      (o) =>
+        o?.retiredReason === "merged" && !was.has(o.label) && !!o.mergedInto
+    )
+    .map((o) => ({ label: o.label, into: o.mergedInto! }));
+}
+
+/** What the door says for {@link mergedBeforeFiling}. */
+export function mergedMessage(q: MergedQuestion): string {
+  return `"${q.label}" was not asked: the person already has an open question on the same subject (session ${q.into.sessionId}, "${q.into.key}"); it answers this one too. Wait for that answer.`;
 }
 
 /**

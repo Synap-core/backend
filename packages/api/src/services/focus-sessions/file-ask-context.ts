@@ -96,3 +96,45 @@ export async function readFileAskContext(input: {
   }
   return context;
 }
+
+const logger = createLogger({ module: "file-ask-context" });
+
+/**
+ * The room line of each question NOT asked again (A4 check 1a, lead
+ * decision 14 Dec): "Not asked again: … You answered this on <date>:
+ * <answer>". Auditable by the person, who can answer anew. After the write;
+ * a failed line is logged, never fails the write (the question is filed).
+ */
+export async function tellRoomNotAskedAgain(input: {
+  session: { id: string; userId: string; channelId: string | null };
+  notAsked: readonly NotAskedQuestion[];
+  context: FileAskContext | undefined;
+}): Promise<void> {
+  const again = input.notAsked.filter((q) => q.from === "same_subject");
+  if (again.length === 0 || !input.session.channelId) return;
+  try {
+    const { ownerWords } = await import("./close-ask.js");
+    const words = await ownerWords(input.session.userId);
+    const { roomLine } = await import("../playbooks/stage-child.js");
+    for (const q of again) {
+      const source = input.context?.subjectQuestions?.find(
+        (s) => `answer:${s.sessionId}/${s.key}` === q.ref
+      );
+      const answer = source?.slot.answer;
+      if (!answer?.text || !answer.answeredAt) continue;
+      await roomLine(
+        input.session,
+        askNotAskedAgainRoomLine(q.label, answer.text, answer.answeredAt, {
+          locale: words.locale,
+          timeZone: words.timeZone,
+        }),
+        `ask-not-asked-again:${input.session.id}:${q.label}:${q.ref}`
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.session.id },
+      "not-asked-again room line failed (the question was not asked)"
+    );
+  }
+}
