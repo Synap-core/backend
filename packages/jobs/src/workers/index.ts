@@ -327,6 +327,12 @@ import {
   handleBlockedSlotRecurrenceScan,
 } from "./blocked-slot-recurrence-scanner.js";
 import {
+  REPEAT_NEXT_QUEUE,
+  REPEAT_PAST_DUE_SCAN_QUEUE,
+  handleRepeatNext,
+  handleRepeatPastDueScan,
+} from "./repeat-next.js";
+import {
   STRUCTURE_GUIDELINE_SCAN_QUEUE,
   handleStructureGuidelineScan,
 } from "./structure-guideline-scanner.js";
@@ -386,6 +392,10 @@ const ALL_QUEUES = [
   // widen-lane scanner). `queues-are-created.tripwire.test.ts` derives THIS list from
   // source and cross-checks it against every worked and scheduled queue.
   BLOCKED_SLOT_RECURRENCE_QUEUE,
+  // Recurring items (time plan slice 11): one item's next item (enqueued by
+  // the api's repeat-next transition reactor) and the hourly past-due sweep.
+  REPEAT_NEXT_QUEUE,
+  REPEAT_PAST_DUE_SCAN_QUEUE,
   // The daily structure-guideline scanner. Files PENDING
   // governance.structure_guideline proposals only (same created-queue class as
   // the scanner above — pinned by queues-are-created.tripwire.test.ts).
@@ -1419,6 +1429,18 @@ export async function registerAllWorkers(): Promise<void> {
     handleBlockedSlotRecurrenceScan()
   );
   logger.info("Registered worker: blocked-slot.recurrence-scan");
+
+  // Recurring items: one item's next item (enqueued on its close), and the
+  // hourly sweep for late ones (cron :07). Exactly one next item is the
+  // door's unique index, so a retried job answers `exists`.
+  await boss.work(REPEAT_NEXT_QUEUE, async ([job]: any[]) =>
+    handleRepeatNext(job?.data)
+  );
+  logger.info("Registered worker: repeat.next");
+  await boss.work(REPEAT_PAST_DUE_SCAN_QUEUE, async () =>
+    handleRepeatPastDueScan()
+  );
+  logger.info("Registered worker: repeat.past-due-scan");
 
   // Playbook lessons scanner (cron: weekly Mon 04:10 UTC — files playbook/update
   // proposals carrying IS-reconciled stage lessons; never writes a playbook)

@@ -66,7 +66,11 @@ import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { installOfficialAgentTemplates } from "./official.js";
 import { installAgentTemplate, isOfficialAgentTemplate } from "./install.js";
-import { loadInstalledAgentTemplates } from "./installed.js";
+import {
+  leanAgentTemplate,
+  loadInstalledAgentTemplates,
+  loadServedAgentTemplates,
+} from "./installed.js";
 import { checkConnectTemplate, linkAgentToTemplate } from "./link.js";
 import { resolveAgentTemplate } from "../agent-dispatch/agent-wake.js";
 
@@ -229,8 +233,9 @@ describe("D8 — the catalog installs every official agent template on the pod",
       // No starting tool surface named: the pod's default (d812debd).
       toolProfile: null,
       toolGroups: [],
-      // Not declared by this template (0496): null, as written.
+      // Not declared by this template (0496, 0512): null, as written.
       mcp: null,
+      home: null,
       accepts: null,
       run: null,
       requires: null,
@@ -364,6 +369,75 @@ describe("the roster's seam reads the installed template", () => {
         installed
       )?.version
     ).toBe("h-bbbbbbbbbbbb");
+  });
+});
+
+describe("0512 — the agent's own program home (finding 6051affe)", () => {
+  it("home and an mcp config under it land in their columns and the baseline, and are served", async () => {
+    const agent = {
+      ...CLAUDE_CODE.agent,
+      home: { env: "CLAUDE_CONFIG_DIR" },
+      mcp: {
+        config: "{agentHome}/.claude.json",
+        format: "json",
+        key: "mcpServers",
+        entry: "http-url-headers",
+      },
+    };
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent, name: "Claude Code" },
+      official: true,
+    });
+    expect(res.status).toBe("installed");
+    const row = (
+      await q<Record<string, unknown>>(
+        `select home, mcp, metadata from agent_templates where slug = 'claude-code'`
+      )
+    ).rows[0]!;
+    expect(row).toMatchObject({ home: agent.home, mcp: agent.mcp });
+    expect(
+      (row.metadata as { marketSource: { baseline: Record<string, unknown> } })
+        .marketSource.baseline
+    ).toMatchObject({ home: agent.home, mcp: agent.mcp });
+    const [served] = await loadServedAgentTemplates("claude-code");
+    expect(leanAgentTemplate(served!)).toMatchObject({
+      home: agent.home,
+      mcp: agent.mcp,
+    });
+  });
+
+  it("a config under {agentHome}/ with no home is refused at install: nothing is written", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: {
+        agent: {
+          ...CLAUDE_CODE.agent,
+          mcp: {
+            config: "{agentHome}/.claude.json",
+            format: "json",
+            key: "mcpServers",
+            entry: "http-url-headers",
+          },
+        },
+      },
+      official: true,
+    });
+    expect(res).toMatchObject({
+      status: "refused",
+      reason: expect.stringMatching(
+        /^mcp\.config: config under \{agentHome\}\/ needs home/
+      ),
+    });
+    expect(
+      (await q(`select 1 from agent_templates where slug = 'claude-code'`)).rows
+    ).toEqual([]);
   });
 });
 

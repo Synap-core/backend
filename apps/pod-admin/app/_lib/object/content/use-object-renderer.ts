@@ -73,7 +73,13 @@ export type RendererPackDefaults = {
 /** One installed pack (`renderers.status.packs`). */
 export interface RenderersPack {
   slug: string;
+  /** The machine version (`h-<hash>` for Synap's): a detail, never the line a person reads. */
   version: string;
+  /**
+   * When its CURRENT version was installed (ISO; an update moves it): what a
+   * person reads as its version. Null or absent: the pod did not say.
+   */
+  versionInstalledAt?: string | null;
   setSha256: string;
   /** The catalog source it came from (`synap`). */
   source: string;
@@ -217,6 +223,9 @@ function readPack(row: unknown): RenderersPack | null {
   return {
     slug: r.slug,
     version: isStr(r.version) ? r.version : "",
+    versionInstalledAt: isStr(r.versionInstalledAt)
+      ? r.versionInstalledAt
+      : null,
     setSha256: r.setSha256,
     source: isStr(r.source) ? r.source : "",
     defaults: readDefaults(r.defaults),

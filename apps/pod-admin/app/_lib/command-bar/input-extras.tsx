@@ -16,7 +16,7 @@ import { Mic, Paperclip, Plus, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
-import { POD_URL } from "../../../lib/trpc";
+import { podUrl } from "../../../lib/pod-address";
 import { attachmentProblem, type Words } from "./attach-model";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import {
@@ -141,8 +141,15 @@ type VoicePhase = "idle" | "starting" | "listening" | "writing";
  * recording or an answer that belongs to an earlier or cancelled start is
  * dropped.
  */
-export function useDictation({ onText }: { onText: (said: string) => void }) {
-  const door = useVoiceDoor();
+export function useDictation({
+  onText,
+  active = true,
+}: {
+  onText: (said: string) => void;
+  /** The input is in view: only then is the pod asked about dictation. */
+  active?: boolean;
+}) {
+  const door = useVoiceDoor({ active });
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [problem, setProblem] = useState<Words | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -191,7 +198,7 @@ export function useDictation({ onText }: { onText: (said: string) => void }) {
     let text: string | null = null;
     try {
       const res = await fetch(
-        `${POD_URL.replace(/\/$/, "")}/api/media/transcribe`,
+        `${podUrl().replace(/\/$/, "")}/api/media/transcribe`,
         { method: "POST", body, credentials: "include" }
       );
       if (!res.ok) said = transcribeRefusal(res.status);

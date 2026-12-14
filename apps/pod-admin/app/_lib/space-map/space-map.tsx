@@ -42,11 +42,17 @@ export type MapAbsentReason = SpaceMapAbsence | "unavailable";
 
 /**
  * The map comes with a Synap plan (founder, 2 Dec 2026): a pod with no
- * bundle, or a bundle without the `space-map` cell, has no plan that carries
- * it. Not a failure: the page keeps its identity and its tabs.
+ * bundle has no plan that carries it (a bundle without the `space-map` cell is
+ * a pod with older renderers: `rendersAreOlder`, `bundleCellAbsenceKind`).
+ * Not a failure: the page keeps its identity and its tabs.
  */
 export function comesWithPlan(reason: MapAbsentReason): boolean {
-  return reason === "no-bundle" || reason === "no-cell";
+  return reason === "no-bundle";
+}
+
+/** A bundle without the map cell: the pod's renderers are older than the map. */
+export function rendersAreOlder(reason: MapAbsentReason): boolean {
+  return reason === "no-cell";
 }
 
 /**
@@ -77,6 +83,21 @@ export function MapAbsent({
         </p>
         <p className="max-w-prose text-small text-foreground/70">
           {t("map.plan.body", { kind: anchor.kind })}
+        </p>
+      </section>
+    );
+  }
+  if (rendersAreOlder(reason)) {
+    return (
+      <section
+        aria-label={t("map.old.title")}
+        className="flex flex-col gap-1 rounded-lg bg-content2 px-4 py-4"
+      >
+        <p className="text-small font-medium text-foreground">
+          {t("map.old.title")}
+        </p>
+        <p className="max-w-prose text-small text-foreground/70">
+          {t("map.old.body")}
         </p>
       </section>
     );

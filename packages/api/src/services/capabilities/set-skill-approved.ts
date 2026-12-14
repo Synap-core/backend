@@ -65,10 +65,15 @@ export async function setSkillApproved(input: {
    * Proof of presence (W3, founder 4 Nov: turning a skill ON is sensitive).
    * The `skill/*` executor passes `presenceChecked` instead: the approval that
    * runs it already checked the proof (`applyProposalApproval`); so does
-   * `enableMany` (`capabilityBatch`): one proof named the whole set.
+   * `enableMany` (`capabilityBatch`): one proof named the whole set. A
+   * marketplace install (`marketInstall`, `enable-on-install.ts`): the
+   * person's Install click, or their approval of an agent's install, is the
+   * presence (founder 13 Dec 2026, card tools-on-by-default on session
+   * 97983dfa); that file decides which rows, and only it passes this.
    */
   presence?: PresenceProof | null;
-  presenceChecked?: "applyProposalApproval" | "capabilityBatch";
+  presenceChecked?:
+    "applyProposalApproval" | "capabilityBatch" | "marketInstall";
   door?: string;
 }) {
   refuseAgentApprover(input.agentUserId);

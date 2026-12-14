@@ -60,7 +60,31 @@ const ALLOWLIST = join(here, "read-patterns.allowlist.json");
 
 const keyOf = (abs: string) => relative(REPO, abs).split(sep).join("/");
 
-type AllowlistEntry = { count: number; reason?: string };
+/**
+ * What an entry cost on a live pod when it was last reviewed (rule
+ * read-performance, 13 Dec 2026: a "likely false positive" entry hid a 27.7 s
+ * statement). `window` is the pg_stat_statements window read (`<from>..<to>`,
+ * ISO dates). `seen: false` = no statement of the file's sites ran in the
+ * window (rare, or never: not proven cheap).
+ */
+type MeasuredCost =
+  | {
+      window: string;
+      seen: true;
+      calls: number;
+      meanMs: number;
+      totalS: number;
+      sharePct: number;
+    }
+  | { window: string; seen: false };
+
+type AllowlistEntry = {
+  count: number;
+  reason: string;
+  measured: MeasuredCost;
+  /** ISO date: measure again by then (a past date is a printed warning, never red). */
+  reviewBy: string;
+};
 
 type Allowlist = {
   taken: string;
@@ -718,6 +742,15 @@ const FIXED: Array<{
     regressed: "ar.id::text = ${focusSessions.metadata} ->> 'automationRunId'",
   },
   {
+    // The packet's session edges probed the session key cast to text: a seq
+    // scan of every session per page (MEASURED 13 Dec 2026, founder's pod:
+    // 124,720 calls at 124 ms, 5.2% of all statement time; 3 ms as a probe).
+    pattern: "key-cast-to-text",
+    file: "packages/api/src/services/focus-sessions/session-path-sections.ts",
+    fixed: "eq(focusSessions.id, uuidFromTextSql(drizzleSql`${other}`))",
+    regressed: "eq(drizzleSql`${focusSessions.id}::text`, other)",
+  },
+  {
     pattern: "key-cast-to-text",
     file: "packages/api/src/services/runs/run-blocked-ask.ts",
     fixed: "ar.id = ${uuidFromTextSql(drizzleSql`${m} ->> 'automationRunId'`)}",
@@ -769,12 +802,12 @@ const FIXED: Array<{
     fixed: "columns: { workingState: false },",
     regressed: "",
   },
-  {
-    pattern: "subquery-unqualified-column",
-    file: "packages/api/src/services/agent-dispatch/nobody-running.ts",
-    fixed: "WHERE pr.session_id = ${outer(focusSessions.id)}",
-    regressed: "WHERE pr.session_id = ${focusSessions.id}",
-  },
+  // nobody-running.ts was pinned here (backend#1791) until backend#1867 took
+  // its selected `handedAt` subqueries out: the field is now
+  // `sessionHandedAtSql` (@synap/database utils/session-started-by.ts), built
+  // in another module, which the scan does not see (header "Not seen"); it
+  // names the session's columns qualified (`focusSessionColumnSql`). No
+  // selected subquery is left in nobody-running.ts to pin.
   {
     pattern: "subquery-unqualified-column",
     file: "packages/api/src/services/focus-sessions/owed-outputs.ts",
@@ -889,17 +922,45 @@ describe("read-patterns: no new slow read (per-file ratchet)", () => {
 
   // An entry with no `reason` is debt nobody has reviewed yet; a reviewed one
   // says why in a non-empty `reason`.
-  it("every allowlist entry is a positive count; a reason, when given, is not empty", () => {
+  // Rule read-performance (13 Dec 2026): an entry is debt with a price, so it
+  // says what it cost on a live pod (measured) and when to look again
+  // (reviewBy). A past reviewBy is a printed warning, never red: a date
+  // check that turns red by itself is a time bomb.
+  it("every allowlist entry is a positive count with a reason, its measured live cost and a review date", () => {
     const bad: string[] = [];
+    const due: string[] = [];
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+    const num = (v: unknown) =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0;
     for (const pattern of PATTERNS) {
       expect(allowlist.patterns[pattern], pattern).toBeDefined();
-      for (const [file, e] of Object.entries(allowlist.patterns[pattern]))
+      for (const [file, e] of Object.entries(allowlist.patterns[pattern])) {
+        const m = e.measured as Partial<Record<string, unknown>> | undefined;
+        const measuredOk =
+          !!m &&
+          typeof m.window === "string" &&
+          /^\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/.test(m.window) &&
+          (m.seen === false ||
+            (m.seen === true &&
+              num(m.calls) &&
+              num(m.meanMs) &&
+              num(m.totalS) &&
+              num(m.sharePct)));
         if (
           !(e.count > 0) ||
-          ("reason" in e && !(typeof e.reason === "string" && e.reason.trim()))
+          !(typeof e.reason === "string" && e.reason.trim()) ||
+          !measuredOk ||
+          !(typeof e.reviewBy === "string" && isoDate.test(e.reviewBy))
         )
           bad.push(`${pattern} ${file}`);
+        else if (e.reviewBy < new Date().toISOString().slice(0, 10))
+          due.push(`${pattern} ${file} (review was due ${e.reviewBy})`);
+      }
     }
+    if (due.length)
+      console.warn(
+        `read-patterns: measure these entries again (pg_stat_statements on a live pod) and update measured + reviewBy:\n  ${due.join("\n  ")}`
+      );
     expect(Object.keys(allowlist.patterns).sort()).toEqual(
       [...PATTERNS].sort()
     );

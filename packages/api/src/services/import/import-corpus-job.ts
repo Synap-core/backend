@@ -13,9 +13,27 @@
  * best-effort: one that cannot post never fails the import. The proposal
  * itself carries the session id (`createEventBackedProposal`), which is how a
  * session lists the proposals it filed.
+ *
+ * The run is READABLE ON ITS SESSION (intake waves 3+6): the job writes where
+ * it stands into the run manifest (`metadata.run.progress`: running, files
+ * structured of the total, the chunk it is on → finished or failed) and
+ * what it produced (`metadata.run.result`: the same projection pg-boss keeps
+ * as the job output), through the manifest's one writer. It moves the run's
+ * stage to `structure` when it starts (`run-stage.ts`); filing the proposal
+ * moves it to `review`. Each write is best-effort: one that fails is logged
+ * and never fails the import; the job output stays the poll's answer.
  */
 
 import { createLogger } from "@synap-core/core";
+import {
+  describeReimport,
+  type ReimportSummary,
+} from "../../import/import-stable-identity.js";
+import type {
+  RunProgress,
+  RunResult,
+} from "../intake/record-session-run-manifest.js";
+import type { ImportStageKey } from "./import-playbook.js";
 import type {
   ImportCorpusJobMeta,
   ImportCorpusPayload,
@@ -35,12 +53,45 @@ export interface ImportCorpusAnalyzeResult {
     counts?: { filesProcessed?: number; filesFailed?: number };
     findings?: Array<{ id?: string; severity: string; message: string }>;
   };
+  /** A re-run of a source root (`import-stable-identity.ts`). */
+  reimport?: ReimportSummary;
+}
+
+/** What the job learns while the analyze runs (the deep path's chunks). */
+export interface ImportCorpusAnalyzeHooks {
+  onChunk?: (c: {
+    chunk: number;
+    chunks: number;
+    itemsProcessed: number;
+    itemsFailed: number;
+  }) => Promise<void>;
 }
 
 export interface ImportCorpusJobDeps {
-  analyze?: (p: ImportCorpusPayload) => Promise<ImportCorpusAnalyzeResult>;
+  analyze?: (
+    p: ImportCorpusPayload,
+    hooks?: ImportCorpusAnalyzeHooks
+  ) => Promise<ImportCorpusAnalyzeResult>;
+  /** Write the run's progress / result onto its session (test seam). */
+  recordRun?: (
+    sessionId: string | null,
+    userId: string,
+    patch: { progress?: RunProgress; result?: RunResult }
+  ) => Promise<void>;
+  /** Move the run's stage (test seam). */
+  moveStage?: (
+    sessionId: string | null,
+    userId: string,
+    toStage: ImportStageKey
+  ) => Promise<void>;
   /** Is the queuing key still active (not revoked, not expired)? */
   keyActive?: (apiKeyId: string) => Promise<boolean>;
+  /** Close the run session through the one close door (test seam). */
+  closeRun?: (
+    sessionId: string,
+    userId: string,
+    summary: string
+  ) => Promise<void>;
   notice?: (
     sessionId: string | null,
     content: string,
@@ -49,7 +100,8 @@ export interface ImportCorpusJobDeps {
 }
 
 async function analyzeWithOrchestrator(
-  p: ImportCorpusPayload
+  p: ImportCorpusPayload,
+  hooks: ImportCorpusAnalyzeHooks = {}
 ): Promise<ImportCorpusAnalyzeResult> {
   const { ImportOrchestrator } = await import("../import-orchestrator.js");
   const { runWithGrant } = await import("@synap/database");
@@ -65,14 +117,45 @@ async function analyzeWithOrchestrator(
       // proposal it files (null for a human caller).
       trpcCtx: { agentUserId: p.agentUserId ?? null },
       sessionId: p.sessionId ?? null,
-    }).analyzeLarge({
-      source: p.source as never,
-      items: p.items,
-      sessionId: p.sessionId ?? null,
-      // The caller's opt-in, carried by the job (deterministic when absent).
-      ...(p.aiStructure === true ? { aiStructure: true } : {}),
-    })
+    }).analyzeLarge(
+      {
+        source: p.source as never,
+        items: p.items,
+        sessionId: p.sessionId ?? null,
+        // The caller's opt-in, carried by the job (deterministic when absent).
+        ...(p.aiStructure === true ? { aiStructure: true } : {}),
+        // The source root's stable identity (wave 2); absent on older jobs.
+        ...(p.sourceRootId ? { sourceRootId: p.sourceRootId } : {}),
+      },
+      hooks.onChunk ? { onChunk: hooks.onChunk } : undefined
+    )
   )) as ImportCorpusAnalyzeResult;
+}
+
+/** The run's progress / result, through the manifest's one writer. */
+async function recordRunOnSession(
+  sessionId: string | null,
+  userId: string,
+  patch: { progress?: RunProgress; result?: RunResult }
+): Promise<void> {
+  if (!sessionId) return;
+  try {
+    const { recordSessionRunManifest } =
+      await import("../intake/record-session-run-manifest.js");
+    await recordSessionRunManifest({ sessionId, userId, patch });
+  } catch (err) {
+    logger.warn({ err, sessionId }, "import corpus: run progress not recorded");
+  }
+}
+
+async function moveRunStage(
+  sessionId: string | null,
+  userId: string,
+  toStage: ImportStageKey
+): Promise<void> {
+  if (!sessionId) return;
+  const { moveImportRunStage } = await import("./run-stage.js");
+  await moveImportRunStage({ sessionId, userId, toStage });
 }
 
 /** The key row's own state: active, not revoked, not expired. */
@@ -130,11 +213,30 @@ async function roomNotice(
   }
 }
 
+/** The one close door; a close that fails is logged, never fails the run. */
+async function closeRunSession(
+  sessionId: string,
+  userId: string,
+  summary: string
+): Promise<void> {
+  try {
+    const { completeFocusSession } =
+      await import("../focus-sessions/complete-session.js");
+    await completeFocusSession({ sessionId, userId, summary });
+  } catch (err) {
+    logger.warn({ err, sessionId }, "import corpus: run session not closed");
+  }
+}
+
 function files(n: number): string {
   return `${n} file${n === 1 ? "" : "s"}`;
 }
 
 function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
+  if (!res.proposalId && res.reimport) {
+    const rest = describeReimport(res.reimport);
+    return `Import finished: nothing changed since the last import that can be applied (${files(res.reimport.files)} read${rest ? `: ${rest}` : ""}).`;
+  }
   if (!res.proposalId) return "Import finished: nothing to propose.";
   if (res.deduplicated) {
     return "Import finished: this same import was already proposed, so no second proposal was filed.";
@@ -152,6 +254,22 @@ function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
   return `Import finished: ${read}${lost}. The result is waiting for your review.`;
 }
 
+/**
+ * The words of a REFUSAL a person can act on (the run's items need a home, a
+ * workspace outside the key's grant): a `FORBIDDEN` or `BAD_REQUEST` the
+ * import doors throw with a message written for them. `null` for any other
+ * failure, whose text can carry database or internal detail and stays in the
+ * pod's log. Pure.
+ */
+export function actionableRefusalOf(err: unknown): string | null {
+  const e = err as { name?: unknown; code?: unknown; message?: unknown } | null;
+  if (!e || e.name !== "TRPCError") return null;
+  if (e.code !== "FORBIDDEN" && e.code !== "BAD_REQUEST") return null;
+  return typeof e.message === "string" && e.message.trim()
+    ? e.message.trim().slice(0, 1000)
+    : null;
+}
+
 export async function runImportCorpusJob(
   p: ImportCorpusPayload,
   meta: ImportCorpusJobMeta,
@@ -159,8 +277,31 @@ export async function runImportCorpusJob(
 ): Promise<ImportCorpusResult> {
   const analyze = deps.analyze ?? analyzeWithOrchestrator;
   const notice = deps.notice ?? roomNotice;
+  const recordRun = deps.recordRun ?? recordRunOnSession;
+  const moveStage = deps.moveStage ?? moveRunStage;
+  const closeRun = deps.closeRun ?? closeRunSession;
   const total = p.items?.length ?? 0;
   const key = `import-corpus:${meta.jobId}`;
+  const progress = (
+    state: RunProgress["state"],
+    counts: Partial<
+      Pick<
+        RunProgress,
+        "filesProcessed" | "filesFailed" | "chunk" | "chunks" | "reason"
+      >
+    > = {}
+  ): RunProgress => ({
+    state,
+    jobId: meta.jobId,
+    filesTotal: total,
+    filesProcessed: counts.filesProcessed ?? null,
+    filesFailed: counts.filesFailed ?? null,
+    ...(counts.chunk !== undefined && counts.chunks !== undefined
+      ? { chunk: counts.chunk, chunks: counts.chunks }
+      : {}),
+    ...(counts.reason ? { reason: counts.reason } : {}),
+    updatedAt: new Date().toISOString(),
+  });
 
   const refusal = await refusalOf(p, deps.keyActive ?? keyIsActive);
   if (refusal) {
@@ -169,6 +310,9 @@ export async function runImportCorpusJob(
       `Import refused (job ${meta.jobId}): ${refusal}.`,
       `${key}:refused`
     );
+    await recordRun(p.sessionId ?? null, p.userId, {
+      progress: progress("failed"),
+    });
     // pg-boss fails the job with this reason; nothing was filed.
     throw new Error(`Import corpus job refused: ${refusal}.`);
   }
@@ -178,10 +322,24 @@ export async function runImportCorpusJob(
     `Import started: ${files(total)} from ${p.source}.`,
     `${key}:started`
   );
+  await recordRun(p.sessionId ?? null, p.userId, {
+    progress: progress("running"),
+  });
+  await moveStage(p.sessionId ?? null, p.userId, "structure");
 
   let res: ImportCorpusAnalyzeResult;
   try {
-    res = await analyze(p);
+    res = await analyze(p, {
+      onChunk: (c) =>
+        recordRun(p.sessionId ?? null, p.userId, {
+          progress: progress("running", {
+            filesProcessed: c.itemsProcessed,
+            filesFailed: c.itemsFailed,
+            chunk: c.chunk,
+            chunks: c.chunks,
+          }),
+        }),
+    });
   } catch (err) {
     // The error itself stays in the log: its text can carry database or
     // internal detail that does not belong in the room.
@@ -189,20 +347,25 @@ export async function runImportCorpusJob(
       { err, jobId: meta.jobId, sessionId: p.sessionId ?? null },
       "import corpus: run failed"
     );
+    // A refusal the person can act on is said where they look (the room and
+    // the poll's progress); any other cause stays in the pod's log.
+    const refused = actionableRefusalOf(err);
     await notice(
       p.sessionId ?? null,
-      `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
+      refused
+        ? `Import refused (job ${meta.jobId}): ${refused}`
+        : `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
       `${key}:failed`
     );
+    await recordRun(p.sessionId ?? null, p.userId, {
+      progress: progress("failed", refused ? { reason: refused } : {}),
+    });
     // Rethrown: pg-boss fails the job, and the poller reads `failed`.
     throw err;
   }
 
-  await notice(
-    res.sessionId ?? p.sessionId ?? null,
-    finishedLine(res, total),
-    `${key}:finished`
-  );
+  const runSessionId = res.sessionId ?? p.sessionId ?? null;
+  await notice(runSessionId, finishedLine(res, total), `${key}:finished`);
 
   // Project the orchestrator's own numbers into the queue's OUTPUT contract
   // (ImportCorpusResult). pg-boss persists whatever the worker resolves to as
@@ -210,7 +373,7 @@ export async function runImportCorpusJob(
   // Only a PROJECTION travels: the full return carries every operation of
   // the graph, which belongs on the proposal, not in the job row. No count is
   // recomputed here.
-  return {
+  const output: ImportCorpusResult = {
     proposalId: res.proposalId ?? null,
     workspaceId: res.workspaceId ?? null,
     ...(typeof res.quality?.counts?.filesProcessed === "number"
@@ -230,5 +393,27 @@ export async function runImportCorpusJob(
         severity: f.severity,
         message: f.message,
       })),
+    ...(res.reimport
+      ? { reimport: res.reimport as unknown as Record<string, unknown> }
+      : {}),
   };
+  // The same projection on the run session, where the run page reads it.
+  await recordRun(res.sessionId ?? p.sessionId ?? null, p.userId, {
+    progress: progress("finished", {
+      ...(output.filesProcessed !== undefined
+        ? { filesProcessed: output.filesProcessed }
+        : {}),
+      ...(output.filesFailed !== undefined
+        ? { filesFailed: output.filesFailed }
+        : {}),
+    }),
+    result: { ...output, ...(res.deduplicated ? { deduplicated: true } : {}) },
+  });
+  // A re-run with nothing to file: its run is done (its result, `reimport`
+  // included, is on the run), not left hanging with a room that says nothing
+  // happened.
+  if (!res.proposalId && res.reimport && runSessionId) {
+    await closeRun(runSessionId, p.userId, finishedLine(res, total));
+  }
+  return output;
 }

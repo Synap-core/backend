@@ -4,11 +4,16 @@
  * " · " (never one sentence assembled from parts, rule i18n §3).
  */
 
-import type { TFunction } from "@synap-core/types/i18n";
+import type { Locale, TFunction } from "@synap-core/types/i18n";
+import {
+  resolveObjectNoun,
+  resolveToolLabel,
+} from "@synap-core/types/vocabulary";
 import {
   packageUpdateNeedsLabel,
   resolveTemplateStepLabel,
   type PackageFieldState,
+  type PackageUpdatePlan,
   type PackageUpdateSummary,
 } from "./contract";
 import { catalogKindLabel } from "../../_lib/catalog-model";
@@ -100,4 +105,80 @@ export function groupHeading(group: UpdateGroup): string {
   return group === "approval"
     ? resolveTemplateStepLabel("awaiting-approval")
     : packageUpdateNeedsLabel(group);
+}
+
+/** One line of a capability update said as actions, its names behind "See them". */
+export interface ActionChangeLine {
+  key: "added" | "changed" | "removed";
+  text: string;
+  /** The actions, named by their label, never their id. */
+  items: string[];
+}
+
+/** One action an update may break, and what on the pod uses it (each a door). */
+export interface ActionBreakLine {
+  action: string;
+  text: string;
+  usedBy: Array<{ key: string; text: string; href: string }>;
+}
+
+/**
+ * A capability update said as actions (`plan.actions`, S2): what it adds,
+ * changes and removes, and each change that can break something the pod
+ * uses. A plan the pod could not compare says so (`unread`), never "nothing
+ * changes"; one that changes no action says that.
+ */
+export function actionChangeWords(
+  t: T,
+  actions: NonNullable<PackageUpdatePlan["actions"]>,
+  locale?: Locale
+): {
+  unread: string | null;
+  lines: ActionChangeLine[];
+  breaking: ActionBreakLine[];
+} {
+  if (actions.state === "unread") {
+    return {
+      unread: t("actions.unread", { reason: actions.reason }),
+      lines: [],
+      breaking: [],
+    };
+  }
+  const named = (names: string[]) =>
+    names.map((n) => resolveToolLabel(n, "imperative"));
+  const lines: ActionChangeLine[] = [];
+  if (actions.added.length > 0)
+    lines.push({
+      key: "added",
+      text: t("actions.added", { n: actions.added.length }),
+      items: named(actions.added),
+    });
+  if (actions.changed.length > 0)
+    lines.push({
+      key: "changed",
+      text: t("actions.changed", { n: actions.changed.length }),
+      items: named(actions.changed),
+    });
+  if (actions.removed.length > 0)
+    lines.push({
+      key: "removed",
+      text: t("actions.removed", { n: actions.removed.length }),
+      items: named(actions.removed),
+    });
+  const breaking = actions.breaking.map((b) => {
+    const action = resolveToolLabel(b.action, "imperative");
+    return {
+      action: b.action,
+      text:
+        b.change === "removed"
+          ? t("actions.removedUse", { action })
+          : t("actions.argumentsUse", { action }),
+      usedBy: b.usedBy.map((u) => ({
+        key: `${u.kind}:${u.id}`,
+        text: `${resolveObjectNoun(u.kind, locale)} · ${u.name}`,
+        href: `/open/${u.kind}/${encodeURIComponent(u.id)}`,
+      })),
+    };
+  });
+  return { unread: null, lines, breaking };
 }

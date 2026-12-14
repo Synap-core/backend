@@ -14,6 +14,17 @@
  *   3. no procedure of that router is key-reachable (none carries the API-key
  *      middleware), and the Hub tRPC router does not mount it.
  *
+ * ONE OBJECT (0506): duties merged into personalities, so two more writes
+ * reach the table, both a person's:
+ *   4. a pod-wide personality added as a DUTY (`insertPodPersonality`) is
+ *      written only by the duty door (`services/agent-duties.ts`), whose
+ *      `insertPodDuty` is called only there (a person's add, signed in) and
+ *      by the `agentDuty/create` executor (the person's approval of an
+ *      agent's proposal);
+ *   5. what an agent can also be (`agent_personalities`) is written by ONE
+ *      file (`services/personalities/agent-personalities.ts`), whose write
+ *      functions are called only from the person's door.
+ *
  * If this fails because an AI write door is being added: route it through
  * `checkPermissionOrPropose` with gate doors, their executors and a shared
  * proposal reading (the readings ratchet), then rewrite this test for it.
@@ -28,6 +39,9 @@ import { apiKeyMiddleware } from "../middleware/api-key-auth.js";
 const SRC = join(process.cwd(), "src");
 const WRITER = "services/personalities/personalities.ts";
 const DOOR = "routers/personalities.ts";
+const DUTY_DOOR = "services/agent-duties.ts";
+const DUTY_APPROVAL = "routers/proposals/executors/agent-duty.ts";
+const AGENT_WRITER = "services/personalities/agent-personalities.ts";
 
 function sourceFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -74,6 +88,36 @@ describe("tripwire: personalities are written by a person only", () => {
     expect(callers).toEqual([DOOR]);
   });
 
+  it("a duty reaches the table only through the duty door (0506)", () => {
+    const callers = (re: RegExp, except: string) =>
+      files
+        .filter((f) => f.rel !== except && re.test(f.text))
+        .map((f) => f.rel)
+        .sort();
+    expect(callers(/\binsertPodPersonality\b/, WRITER)).toEqual([DUTY_DOOR]);
+    expect(callers(/\binsertPodDuty\b/, DUTY_DOOR)).toEqual([DUTY_APPROVAL]);
+  });
+
+  it("exactly one file writes agent_personalities, called only from the person's door", () => {
+    const writers = files
+      .filter((f) =>
+        /\.(insert|update|delete)\(\s*agentPersonalities\s*\)/.test(f.text)
+      )
+      .map((f) => f.rel)
+      .sort();
+    expect(writers).toEqual([AGENT_WRITER]);
+    const callers = files
+      .filter((f) => f.rel !== AGENT_WRITER)
+      .filter((f) =>
+        /\b(setAgentDefaultPersonality|addAgentPersonality|removeAgentPersonality)\b/.test(
+          f.text
+        )
+      )
+      .map((f) => f.rel)
+      .sort();
+    expect(callers).toEqual([DOOR]);
+  });
+
   it("no personalities procedure is key-reachable, and the Hub does not mount it", () => {
     const keyMw = (apiKeyMiddleware as unknown as { _middlewares: unknown[] })
       ._middlewares;
@@ -82,10 +126,15 @@ describe("tripwire: personalities are written by a person only", () => {
         .procedures as Record<string, { _def: { middlewares?: unknown[] } }>
     );
     expect(procedures.map(([name]) => name).sort()).toEqual([
+      "addToAgent",
       "archive",
+      "forAgent",
       "get",
       "list",
+      "removeFromAgent",
+      "setAgentDefault",
       "upsert",
+      "usedBy",
     ]);
     const keyed = procedures
       .filter(([, p]) =>

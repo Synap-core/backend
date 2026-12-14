@@ -40,6 +40,7 @@ import {
   writeImportCuration,
   type ImportDb,
 } from "./session.js";
+import { followCurationPhase } from "../import/run-stage.js";
 
 /** A bad import edit (the shared {@link CurateOpError}). */
 export class ImportCurateError extends CurateOpError {
@@ -258,7 +259,7 @@ export async function curateImport(args: {
   ops: readonly ImportCurateOp[];
 }): Promise<void> {
   const database = args.database ?? defaultDb;
-  await database.transaction(async (tx) => {
+  const written = await database.transaction(async (tx) => {
     const session = await loadImportSession({
       database: tx as unknown as ImportDb,
       userId: args.userId,
@@ -307,5 +308,12 @@ export async function curateImport(args: {
       sessionId: session.id,
       curation: next,
     });
+    return next.phase;
+  });
+  // The run's stage follows the phase, once the write committed.
+  await followCurationPhase({
+    sessionId: args.sessionId,
+    userId: args.userId,
+    phase: written,
   });
 }

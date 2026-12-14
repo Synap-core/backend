@@ -1,5 +1,12 @@
 import { TRPCError } from "@trpc/server";
-import { db, proposals, eq, transitionProposal } from "@synap/database";
+import {
+  db,
+  proposals,
+  eq,
+  transitionProposal,
+  isTemporalRole,
+  type TemporalRole,
+} from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import type { ProposalMaterializedRecord } from "@synap-core/types";
 import {
@@ -12,6 +19,22 @@ import {
   type StoredProposalData,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+
+/**
+ * The `temporalRole` patch a `property_def/update` proposal carries, read back
+ * as the door takes it; anything else is left out (the door then never sees a
+ * half-formed role).
+ */
+function temporalRoleOf(
+  value: unknown
+): { profileId: string; role: TemporalRole | null } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const v = value as Record<string, unknown>;
+  const role = v.role;
+  if (typeof v.profileId !== "string") return undefined;
+  if (role === null) return { profileId: v.profileId, role: null };
+  return isTemporalRole(role) ? { profileId: v.profileId, role } : undefined;
+}
 
 /** Register the property_def/* approve executors. */
 export function registerPropertyDefExecutors(): void {
@@ -143,6 +166,7 @@ export function registerPropertyDefExecutors(): void {
         });
       }
 
+      const temporalRole = temporalRoleOf(innerData.temporalRole);
       await updatePropertyDef({
         userId,
         workspaceId,
@@ -171,6 +195,7 @@ export function registerPropertyDefExecutors(): void {
         innerData.initialStatus === null
           ? { initialStatus: innerData.initialStatus }
           : {}),
+        ...(temporalRole ? { temporalRole } : {}),
       });
 
       // Same as create: `ProposalMaterializedRecord` has no field for a

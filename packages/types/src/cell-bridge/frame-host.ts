@@ -30,7 +30,11 @@
  *     own params (`pickBridgeParams`), at most 8 in flight, an answer of at
  *     most 1 M characters (`cellBridgeAnswer`); a failed read is an ERROR;
  *     a read asked again while it runs (the page SDK's retry) is read,
- *     counted and answered once (`cellBridgeReadKey`);
+ *     counted and answered once (`cellBridgeReadKey`); every read handed to
+ *     `read` carries this load's id and its depth (`read-load.ts`, observe
+ *     only: one warning per load past `CELL_BRIDGE_DEFAULT_READ_BUDGET`,
+ *     naming `surfaceLabel`, never a refusal; a review's sample read reaches
+ *     no door and is not measured);
  *   - a write: refused, every one, while the frame draws a proposed state
  *     (its init carries `proposed`, contract v9: a pending request is
  *     read-only, deciding it is the host's bar); refused for a page and for
@@ -102,8 +106,10 @@ import {
   CELL_FRAME_REVIEW_WRITE_REFUSED,
   cellFrameReviewRead,
   type CellFrameReview,
+  type CellFrameSampleRead,
 } from "./review-mode.js";
 import type { SurfaceContext } from "./surface-context.js";
+import { createFrameLoadMeter, type CellBridgeReadLoad } from "./read-load.js";
 
 /** The lens the host stamps on every read and write: never the frame's. */
 export interface CellFrameLens {
@@ -149,11 +155,21 @@ export interface CellFrameHostOptions {
    * frame reads an error. Throws on a failed read.
    */
   context?: () => SurfaceContext | Promise<SurfaceContext>;
-  /** One allowed read, as the viewer. Throws on a failed read. Absent: every read is refused. */
+  /**
+   * One allowed read, as the viewer. Throws on a failed read. Absent: every
+   * read is refused. `load` is this frame load's id and the read's depth
+   * (`read-load.ts`), for the host's door to send to the frame read door.
+   */
   read?: (
     op: CellBridgeReadOp,
-    params: Record<string, CellBridgeParamValue>
+    params: Record<string, CellBridgeParamValue>,
+    load: CellBridgeReadLoad
   ) => Promise<unknown>;
+  /**
+   * The surface the frame draws, as the host names it (pod admin's
+   * `frameSurfaceKey`): named in the read-budget warning. Absent: "a frame".
+   */
+  surfaceLabel?: string;
   /** One checked write, through the pod's governed door. Absent: every write is denied. */
   write?: (request: CellFrameWriteRequest) => Promise<CellBridgeMutateResult>;
   /**
@@ -249,6 +265,10 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
   const review = options.review;
   // In review, sample data unless the person chose "Run with my data".
   const read = cellFrameReviewRead(review, options.read);
+  // A sample read reaches no door: it is not a pod read, and not measured.
+  const sample = read === options.read ? null : (read as CellFrameSampleRead);
+  // This host is one load of its frame: its id, each read's depth.
+  const meter = createFrameLoadMeter(options.surfaceLabel);
   // In review, nothing the frame asks leaves it: links reach no host door.
   const on: NonNullable<CellFrameHostOptions["on"]> = review
     ? {
@@ -356,12 +376,18 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         }
         inFlight += 1;
         running.add(key);
+        const door = sample ? null : options.read;
+        const measured = door ? meter.begin() : null;
         try {
-          const data = await read(msg.operation, params);
+          const data =
+            door && measured
+              ? await door(msg.operation, params, measured.load)
+              : await sample!(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data, msg.operation));
         } catch (err) {
           fail(cellBridgeErrorText(err));
         } finally {
+          measured?.end();
           inFlight -= 1;
           running.delete(key);
         }

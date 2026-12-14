@@ -716,6 +716,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_via",
     addedBy: "0225_users_created_via.sql",
   },
+  {
+    table: "users",
+    column: "timezone_chosen_at",
+    addedBy: "0518_users_timezone_chosen_at.sql",
+  },
   // widget_definitions
   {
     table: "widget_definitions",
@@ -806,6 +811,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "spaces_read",
     addedBy: "0473_frame_read_log_project.sql",
   },
+  // The door writes the frame load and the read's depth on every line; a
+  // missing column fails every frame read.
+  {
+    table: "frame_read_log",
+    column: "depth",
+    addedBy: "0513_frame_read_log_load_depth.sql",
+  },
   // The frame read door claims a draft id here before it answers a draft's
   // read; a missing table fails every draft read.
   {
@@ -831,6 +843,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "personalities",
     column: "slug",
     addedBy: "0471_personalities.sql",
+  },
+  // Personalities, one object (0506): every door that sets an agent's duty
+  // reads a personality's write mode and worker flag; an agent's "can also
+  // be" list and the runner's `{ role }` match read agent_personalities.
+  {
+    table: "personalities",
+    column: "write_mode",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "personalities",
+    column: "worker",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "personalities",
+    column: "metadata",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "agent_personalities",
+    column: "personality_id",
+    addedBy: "0506_personalities_one_object.sql",
   },
   // Pod health (0476): the 15-min health tick writes every due metric's
   // reading here and diagnose `work` / `reactions` read it; a missing table
@@ -874,6 +909,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "renderer_bundle_updates",
     column: "waiting_since_published_at",
     addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
+  // Renderer bundle release notes (0493): every update pass writes the
+  // newest version's notes; a missing column fails the pass.
+  {
+    table: "renderer_bundle_updates",
+    column: "latest_changes",
+    addedBy: "0493_renderer_bundle_latest_changes.sql",
   },
   // Draft cell versions (0482): every version write names whether it is a
   // draft; a missing column fails every cell write.
@@ -2567,6 +2609,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "launched_by",
     addedBy: "0497_session_runners_run_end.sql",
   },
+  // The run fence (0510). Absence means every runner stamp fails (its insert
+  // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
+  // replaced run's writes are never refused.
+  {
+    table: "session_runners",
+    column: "run_epoch",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_at",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_by",
+    addedBy: "0510_session_runners_fence.sql",
+  },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
   {
@@ -3055,6 +3115,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "tried_at",
     addedBy: "0496_agent_template_run_fields.sql",
+  },
+  // The agent's own program home (0512): every agent_templates select reads it.
+  {
+    table: "agent_templates",
+    column: "home",
+    addedBy: "0512_agent_template_home.sql",
   },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {

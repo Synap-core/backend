@@ -702,7 +702,8 @@ const coreProcedures = {
       // learns which cells the space holds (the views.create order).
       if (
         input.primarySurface?.kind === "cell" ||
-        input.primarySurface?.kind === "view"
+        input.primarySurface?.kind === "view" ||
+        input.primarySurface?.kind === "document"
       ) {
         const preview = await previewPermissionDecision(gateOpts);
         if (preview.decision === "deny") {

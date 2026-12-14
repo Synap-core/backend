@@ -7,7 +7,9 @@
  * re-key and no downtime.
  *
  * Only a duty the pod lists is accepted (`resolveAgentDutyForTrpc`): never
- * free text. Setting a duty NEVER renames the agent (founder: "name and duty
+ * free text. Since 0506 a duty IS a personality, and this is the door that
+ * sets an agent's DEFAULT personality (`personalities.setAgentDefault` calls
+ * it): a pod-wide one, or one of its person's own. Setting a duty NEVER renames the agent (founder: "name and duty
  * are separate"); renaming is its own action (`agentUsers.update`). The
  * duty's skills ride with it as the agent's `duty` preset.
  *
@@ -53,7 +55,12 @@ export interface SetAgentJobResult {
 export async function setAgentJob(
   input: SetAgentJobInput
 ): Promise<SetAgentJobResult> {
-  const duty = await resolveAgentDutyForTrpc({ role: input.role });
+  // Owner-only door: the caller is the agent's person, so their own
+  // personalities are theirs to give it (0506).
+  const duty = await resolveAgentDutyForTrpc({
+    role: input.role,
+    ownerUserId: input.callerId,
+  });
   const role = duty?.slug ?? null;
 
   const [agent] = await db

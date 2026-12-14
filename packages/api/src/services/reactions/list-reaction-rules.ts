@@ -90,6 +90,8 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
 /** VIA, in words. Pure. */
 export function reactionViaWords(r: ReactionDeclaration): string {
   switch (r.via.link) {
+    case "subject":
+      return "it";
     case "outcome_ref":
       return "every outcome, in any of your sessions, that points at what it approved";
     case "run_session":
@@ -125,6 +127,16 @@ export function reactionDoWords(r: ReactionDeclaration): string {
         : "moves to its next status";
       return `${to} once every part is done (a dropped part does not count)`;
     }
+    case "notify":
+      return "is announced to its owner";
+    case "resume":
+      return "resumes, if it is paused";
+    case "close_ask":
+      return "closes as resolved, with no answer written";
+    case "run_flow":
+      return "has an automation's steps run on it";
+    case "start_playbook":
+      return "has a playbook started on it, unless one already runs on it";
   }
 }
 

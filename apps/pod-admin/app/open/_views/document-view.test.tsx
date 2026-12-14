@@ -14,7 +14,6 @@ const loading = () => ({
 /** The changes waiting on the document (`proposals.list`, pending). */
 let waiting: unknown[] = [];
 vi.mock("../../../lib/trpc", () => ({
-  POD_URL: "",
   trpc: {
     proposals: {
       list: {
@@ -52,7 +51,7 @@ vi.mock("../../../lib/trpc", () => ({
           refetch: () => {},
         }),
       },
-      // The header's Export menu: the engine is off on this pod.
+      // Share → Download a copy: the engine is off on this pod.
       exportStatus: {
         useQuery: () => ({ data: { pdfEngine: "off" }, error: null }),
       },
@@ -186,12 +185,37 @@ describe("/open/document: the header", () => {
     }
   });
 
-  it("the bar copies the link and says so, never 'Share' (it shares nothing until the Share menu)", () => {
+  it("the bar holds ONE Share button, where Copy link and Export were (founder, 11 Dec 2026)", () => {
     answer = doc("Just a note.", false);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     const bar = out.slice(0, out.indexOf("</header>"));
-    expect(bar).toContain("Copy link");
-    expect(bar).not.toMatch(/>Share</);
+    expect(bar.match(/>Share<\/button>/g)).toHaveLength(1);
+    expect(bar).not.toContain("Copy link");
+    expect(bar).not.toMatch(/>Export</);
+    // The body carries no second Share or Export either.
+    expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
+    expect(out).not.toMatch(/>Export</);
+  });
+
+  it("a living document's bar keeps ONE status chip: Share adds none", () => {
+    answer = doc(LIVING, false);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    const bar = out.slice(0, out.indexOf("</header>"));
+    expect(bar.match(/font-medium tabular/g)).toHaveLength(1);
+    expect(bar).toContain(">Live<");
+    expect(bar).toContain(">Share</button>");
+  });
+
+  it("the bar speaks French: Partager", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      answer = doc("Just a note.", false);
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      const bar = out.slice(0, out.indexOf("</header>"));
+      expect(bar).toContain(">Partager</button>");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });
 
@@ -374,7 +398,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
         ["Lire", true],
         ["Source", false],
       ]);
-      expect(out).toContain("Copier le lien");
+      expect(out).toContain(">Partager</button>");
     } finally {
       setAmbientCatalogLocale("en");
     }

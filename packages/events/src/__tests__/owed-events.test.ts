@@ -29,6 +29,9 @@ const h = vi.hoisted(() => ({
   logged: false,
   fanned: [] as Array<{ payload: any; skip: string[] }>,
   parkNext: false,
+  /** The next settle finds its lease taken by a later claim. */
+  staleNext: false,
+  claims: [] as number[],
   warn: vi.fn(),
   error: vi.fn(),
   order: null as string[] | null,
@@ -46,7 +49,17 @@ vi.mock("@synap/database", (importOriginal) =>
       }));
     },
     claimOwedEvent: async (_db: unknown, id: string) => h.rows.get(id) ?? null,
-    settleOwedEvent: async (_db: unknown, id: string, r: any) => {
+    settleOwedEvent: async (
+      _db: unknown,
+      id: string,
+      r: any,
+      claim: { attempts: number }
+    ) => {
+      h.claims.push(claim.attempts);
+      if (h.staleNext) {
+        h.staleNext = false;
+        return { parked: false, settled: false };
+      }
       h.settled.push({ id, ...r });
       const row = h.rows.get(id);
       if (row) {
@@ -55,7 +68,7 @@ vi.mock("@synap/database", (importOriginal) =>
       }
       const parked = h.parkNext;
       h.parkNext = false;
-      return { parked };
+      return { parked, settled: true };
     },
     orderOwedEvents: async (_db: unknown, ids: string[]) => h.order ?? ids,
     owedEventLogged: async () => h.logged,
@@ -150,6 +163,8 @@ beforeEach(() => {
   h.logged = false;
   h.fanned.length = 0;
   h.parkNext = false;
+  h.staleNext = false;
+  h.claims.length = 0;
   h.order = null;
   h.warn.mockClear();
   h.error.mockClear();
@@ -328,6 +343,21 @@ describe("dispatchOwed", () => {
     expect(h.settled.map((s) => s.id)).toEqual(["b", "a"]);
   });
 
+  it("THE LEASE: the settle names the claim it holds; a stale one counts nothing delivered", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({ attempts: 3, payload: { delivery: "full" } })
+    );
+    h.staleNext = true;
+    expect(await dispatchOwed("fact-1")).toBe(0);
+    expect(h.claims).toEqual([3]);
+    expect(h.settled).toEqual([]);
+    expect(h.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ eventOutboxId: "fact-1", attempts: 3 }),
+      expect.stringMatching(/later dispatcher holds the row/)
+    );
+  });
+
   it("a park is said loudly", async () => {
     h.rows.set("fact-1", stored({ attempts: 12 }));
     h.appendError = new Error("still down");
@@ -346,6 +376,16 @@ describe("dispatchDueOwedEvents", () => {
       due: 2,
       delivered: 2,
       pruned: 0,
+      parkedTypes: [],
     });
+  });
+
+  it("reports the type of a row that parked in the sweep", async () => {
+    h.rows.set("fact-1", stored({ attempts: 12 }));
+    h.appendError = new Error("still down");
+    h.parkNext = true;
+    const swept = await dispatchDueOwedEvents();
+    expect(swept.delivered).toBe(0);
+    expect(swept.parkedTypes).toEqual([stored().type]);
   });
 });

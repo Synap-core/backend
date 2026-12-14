@@ -400,6 +400,33 @@ describe("the guards", () => {
     ]);
   });
 
+  it("an act competes only with the same act: two different acts on one target both apply, the same act twice is one", () => {
+    const act = (subjectId: string, to: string): PlannedWrite => ({
+      ...write(subjectId, to),
+      kind: "act",
+      expectedFrom: null,
+    });
+    const out = decideReactionWrites({
+      source: SOURCE,
+      planned: [
+        { reaction: rule("a"), writes: [act("e1", "notify:x")] },
+        { reaction: rule("b"), writes: [act("e1", "run_flow:f")] },
+        { reaction: rule("c"), writes: [act("e1", "notify:x")] },
+        // A move on the same target is not an act's competitor either.
+        { reaction: rule("d"), writes: [write("e1", "shipped")] },
+      ],
+      causedBy: null,
+    });
+    expect(out.decided.map((d) => [d.reaction.id, d.write.to])).toEqual([
+      ["a", "notify:x"],
+      ["b", "run_flow:f"],
+      ["d", "shipped"],
+    ]);
+    expect(out.skipped.map((s) => [s.reaction.id, s.code])).toEqual([
+      ["c", "same_write"],
+    ]);
+  });
+
   it("D3: a move into done or lost is proposed, unless the rule opts out", () => {
     const decide = (r: ReactionDeclaration, cat: PlannedWrite["toCategory"]) =>
       decideReactionWrites({
@@ -411,6 +438,19 @@ describe("the guards", () => {
     expect(decide(rule("a"), "lost")).toBe("propose");
     expect(decide(rule("a"), "paused")).toBe("apply");
     expect(decide(rule("a", { terminal: "apply" }), "done")).toBe("apply");
+    // An act moves no status: D3 never applies to it.
+    expect(
+      decideReactionWrites({
+        source: SOURCE,
+        planned: [
+          {
+            reaction: rule("a"),
+            writes: [{ ...write("e1", "notify:x", "done"), kind: "act" }],
+          },
+        ],
+        causedBy: null,
+      }).decided[0]!.mode
+    ).toBe("apply");
   });
 });
 

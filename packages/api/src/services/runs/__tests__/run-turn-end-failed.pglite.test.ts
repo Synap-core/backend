@@ -303,6 +303,8 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       schema.notificationPreferences,
       schema.eventOutbox,
       schema.lifecycleTransitionOutbox,
+      // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+      schema.sessionRunners,
       // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
       schema.waits,
       // What a turn did (`turn-effect.ts`): its writes and its room posts.

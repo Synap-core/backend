@@ -73,6 +73,9 @@ const SURFACE_DOORS: Record<string, [number, number]> = {
   "routers/mcp/handlers/entity.ts": [1, 1],
   // synap_attach_surface: one check guards its attach-or-detach branch.
   "routers/mcp/handlers/build.ts": [6, 5],
+  // synap_set_start_page {projectId}: the attach branch and the clear branch
+  // each judge the key before they write.
+  "services/surfaces/project-home.ts": [2, 2],
 };
 const CELL_DOORS: Record<string, [number, number]> = {
   "routers/hub-protocol/rest/cells.ts": [3, 3],

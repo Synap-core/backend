@@ -55,6 +55,12 @@ const MAX_ERRORS_REPORTED = 20;
 
 export interface RecordImportIntakeResult {
   sourceDocumentIds: string[];
+  /**
+   * Item path → the source document staged for it, so each entity can name the
+   * document it was read from (`stampImportSourceDocuments`). Items that were
+   * empty or failed to stage are absent.
+   */
+  sourceDocumentIdByPath: Record<string, string>;
   sourcesFailed: number;
   /** Items with no content to store (nothing to fail, nothing stored). */
   sourcesEmpty: number;
@@ -123,6 +129,13 @@ export async function recordImportIntake(input: {
     );
   }
   const sourceDocumentIds = ids.filter((v): v is string => Boolean(v));
+  const sourceDocumentIdByPath: Record<string, string> = {};
+  input.items.forEach((item, i) => {
+    const id = ids[i];
+    if (id && !(item.path in sourceDocumentIdByPath)) {
+      sourceDocumentIdByPath[item.path] = id;
+    }
+  });
   if (failed > 0) {
     logger.error(
       { userId: input.userId, sessionId: input.sessionId, failed },
@@ -154,6 +167,7 @@ export async function recordImportIntake(input: {
 
   return {
     sourceDocumentIds,
+    sourceDocumentIdByPath,
     sourcesFailed: failed,
     sourcesEmpty: empty,
     manifest,

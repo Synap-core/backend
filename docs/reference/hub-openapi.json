@@ -2703,7 +2703,11 @@
           "sessionId": { "type": "string", "format": "uuid" },
           "projectId": { "type": ["string", "null"], "format": "uuid" },
           "forceSession": { "type": "boolean" },
-          "previewOnly": { "type": "boolean" }
+          "previewOnly": { "type": "boolean" },
+          "sourceRootId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,200}$"
+          }
         },
         "required": ["userId", "source", "items"]
       },
@@ -4586,6 +4590,18 @@
           "initialStatus": {
             "type": ["string", "null"],
             "description": "A declared lifecycle's initial status: the option key a new thing or role starts in when its creator names none; null clears it. Refused on a property that is not a lifecycle, or a key that is not one of its options."
+          },
+          "temporalRole": {
+            "type": "object",
+            "properties": {
+              "profileId": { "type": "string", "format": "uuid" },
+              "role": {
+                "type": ["string", "null"],
+                "enum": ["at", "start", "end", "due", null]
+              }
+            },
+            "required": ["profileId", "role"],
+            "description": "Say this DATE field is when one kind's records happen, so the time window counts it: `at` (one moment), `start`, `end`, or `due`; null clears it. Stored on that kind's link to the field; every record of the kind is re-indexed. Refused for a field the kind does not link, a field that is not a date, or a role an ancestor kind gives another field."
           },
           "agentUserId": { "type": "string" },
           "sourceMessageId": { "type": "string" },
@@ -7346,6 +7362,29 @@
           "revokedAt"
         ]
       },
+      "CliOutdated": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string", "enum": ["cli_outdated"] },
+          "error": { "type": "string" },
+          "minimum": { "type": "string" },
+          "current": { "type": "string" },
+          "computer": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": ["string", "null"] },
+              "autoUpdate": { "type": "boolean" },
+              "trustedFolders": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "required": ["id", "name", "autoUpdate", "trustedFolders"]
+          }
+        },
+        "required": ["code", "error", "minimum", "current", "computer"]
+      },
       "DesignCatalog": {
         "type": "object",
         "properties": {
@@ -7569,9 +7608,14 @@
             "type": "object",
             "properties": {
               "id": { "type": "string" },
-              "name": { "type": ["string", "null"] }
+              "name": { "type": ["string", "null"] },
+              "autoUpdate": { "type": "boolean" },
+              "trustedFolders": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
             },
-            "required": ["id", "name"]
+            "required": ["id", "name", "autoUpdate", "trustedFolders"]
           },
           "wakesAgents": { "type": "boolean" },
           "takes": {
@@ -7716,6 +7760,7 @@
           "tried": { "type": "boolean" },
           "detect": {},
           "mcp": {},
+          "home": {},
           "accepts": {
             "type": ["array", "null"],
             "items": { "type": "string" }
@@ -13477,6 +13522,10 @@
                     "additionalProperties": { "type": "string" }
                   },
                   "previewOnly": { "type": "boolean" },
+                  "sourceRootId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._:-]{1,200}$"
+                  },
                   "userId": { "type": "string", "minLength": 1 }
                 },
                 "required": ["source", "items"]
@@ -13533,7 +13582,7 @@
       "get": {
         "tags": ["Import"],
         "summary": "Poll a background corpus-import job",
-        "description": "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods.",
+        "description": "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods. `sessionId` is the run session the job belongs to (the run's page); `progress` is where the run stands as that session records it (state, files structured of the total, chunk); both null when the job has no session or wrote no progress yet, absent on older pods.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -13599,8 +13648,39 @@
                             },
                             "required": ["severity", "message"]
                           }
+                        },
+                        "reimport": {
+                          "type": "object",
+                          "additionalProperties": {}
                         }
                       }
+                    },
+                    "sessionId": { "type": ["string", "null"] },
+                    "progressUnreadable": { "type": "boolean" },
+                    "progress": {
+                      "type": ["object", "null"],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": ["running", "finished", "failed"]
+                        },
+                        "jobId": { "type": ["string", "null"] },
+                        "filesTotal": { "type": "number" },
+                        "filesProcessed": { "type": ["number", "null"] },
+                        "filesFailed": { "type": ["number", "null"] },
+                        "chunk": { "type": "number" },
+                        "chunks": { "type": "number" },
+                        "reason": { "type": "string" },
+                        "updatedAt": { "type": "string" }
+                      },
+                      "required": [
+                        "state",
+                        "jobId",
+                        "filesTotal",
+                        "filesProcessed",
+                        "filesFailed",
+                        "updatedAt"
+                      ]
                     }
                   },
                   "required": [
@@ -44440,7 +44520,7 @@
                               "maxLength": 600
                             },
                             "eventId": {
-                              "type": "string",
+                              "type": ["string", "null"],
                               "minLength": 1,
                               "maxLength": 200
                             },
@@ -44448,6 +44528,16 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 40
+                            },
+                            "waitId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
                             }
                           },
                           "required": ["ref", "eventId", "at"],
@@ -48958,7 +49048,7 @@
                               "maxLength": 600
                             },
                             "eventId": {
-                              "type": "string",
+                              "type": ["string", "null"],
                               "minLength": 1,
                               "maxLength": 200
                             },
@@ -48966,6 +49056,16 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 40
+                            },
+                            "waitId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
                             }
                           },
                           "required": ["ref", "eventId", "at"],
@@ -52699,6 +52799,23 @@
                       },
                       { "type": "null" }
                     ]
+                  },
+                  "resolvesWhen": {
+                    "type": ["object", "null"],
+                    "properties": {
+                      "moves": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 600
+                      },
+                      "to": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": ["moves"],
+                    "additionalProperties": false
                   }
                 },
                 "required": ["expectedLabel", "blockedReason"]
@@ -53692,7 +53809,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "Wait (bounded long-poll) for the session owner's next answer",
-        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided).",
+        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -53792,6 +53909,117 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/focus-sessions/{id}/run-claim": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Claim the session for a worker run about to launch",
+        "description": "The run fence (0510): a worker calls it with its key BEFORE it launches a run, naming the run's process (its `X-Synap-Process`). Answers the run's `epoch` (the same one again for the same process) and replaces every other worker run of the session: their writes are then refused `409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the session is live: do not launch. 409 `RUN_SUPERSEDED` when this process was already replaced. 426 `cli_outdated` when the CLI is below the minimum. 403 `SESSION_NOT_YOURS` when the session is not the key's person's, has ended, or does not have the calling agent on its roster. A 404 comes only from an older pod: launch without a claim.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": ["process"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claimed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "epoch": { "type": "integer" },
+                    "claimedAt": { "type": "string" }
+                  },
+                  "required": ["epoch", "claimedAt"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "SESSION_NOT_YOURS (not the key's person's session, ended, or the agent is not on it), or not a key",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "RUN_HELD (another run is live: `heldBy {process, computer, since}`) or RUN_SUPERSEDED (`by`, `epoch`, `message`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": ["RUN_HELD", "RUN_SUPERSEDED"]
+                    },
+                    "heldBy": {
+                      "type": "object",
+                      "properties": {
+                        "process": { "type": "string" },
+                        "computer": { "type": ["string", "null"] },
+                        "since": { "type": "string" }
+                      },
+                      "required": ["process", "computer", "since"]
+                    },
+                    "by": { "type": "string" },
+                    "epoch": { "type": ["integer", "null"] },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["code"]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "cli_outdated: the CLI is below the minimum this pod takes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
               }
             }
           },
@@ -57160,7 +57388,9 @@
                     "type": ["string", "null"],
                     "format": "uuid"
                   },
-                  "withMyData": { "type": "boolean" }
+                  "withMyData": { "type": "boolean" },
+                  "loadId": {},
+                  "depth": {}
                 },
                 "required": ["surface", "op"]
               }
@@ -60236,6 +60466,14 @@
               }
             }
           },
+          "426": {
+            "description": "Its Synap CLI is older than this pod takes: run `synap update` on it",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
+              }
+            }
+          },
           "503": {
             "description": "The agents could not be read",
             "content": {
@@ -60875,7 +61113,7 @@
       "post": {
         "tags": ["HostJobs"],
         "summary": "Lease the next host job of an installation on this computer",
-        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version; an `agent_add` job (leased only when `jobKinds` names it) has no installation, its `spec` says which agent to add. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version; an `agent_add` or `cli_update` job (leased only when `jobKinds` names it) has no installation: an `agent_add`'s `spec` says which agent to add, a `cli_update` updates the Synap CLI on the computer (`synap update`; its `spec` is empty). Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -61215,7 +61453,7 @@
         },
         "responses": {
           "200": {
-            "description": "Stored (`installationId` null for an `agent_add`)",
+            "description": "Stored (`installationId` null for an `agent_add` or a `cli_update`)",
             "content": {
               "application/json": {
                 "schema": {

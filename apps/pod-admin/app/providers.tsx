@@ -19,9 +19,11 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
+import { httpLink, splitLink } from "@trpc/client";
+import { podBatchLinks } from "@synap-core/sdk/links";
 import SuperJSON from "superjson";
-import { trpc, POD_URL } from "../lib/trpc";
+import { trpc } from "../lib/trpc";
+import { fetchPodAddress, podUrl, setPodAddress } from "../lib/pod-address";
 import { podFetch } from "../lib/pod-fetch";
 import { PodUrlMissing } from "./_lib/pod-url-missing";
 import {
@@ -30,6 +32,7 @@ import {
   QUERY_CACHE_BUSTER,
 } from "../lib/query-persist";
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
+import { DeviceTimeZoneSync } from "../lib/time-zone/device-zone-sync";
 import { markFrameReadsStale } from "./_lib/object/content/frame-read-cache";
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
@@ -38,11 +41,7 @@ import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-p
 import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
 import type { ConsoleRole } from "../lib/route-policy";
 
-export function Providers({
-  children,
-  identityId,
-  consoleRole,
-}: {
+type ProvidersProps = {
   children: ReactNode;
   /**
    * The viewer's role as the proxy found it (`x-pod-console-role`; `member`
@@ -55,7 +54,42 @@ export function Providers({
    * cache kept in this browser; with none, nothing is kept.
    */
   identityId: string | null;
+};
+
+/**
+ * Mounts nothing of the console until it knows where its pod is. The address
+ * comes from the root layout's `podUrl` prop (props travel in the RSC payload,
+ * which a browser that renders alone after a failed server render still has);
+ * with none, from the console's own `/api/runtime-config`. If neither gives a
+ * usable address, the one notice is drawn and nothing is sent
+ * (`lib/pod-fetch.ts` would refuse a relative target anyway).
+ */
+export function Providers({
+  podUrl: seed,
+  ...rest
+}: ProvidersProps & {
+  /** The address the server read from POD_PUBLIC_URL for this request ("" when unusable). */
+  podUrl: string;
 }) {
+  const [state, setState] = useState<"ready" | "loading" | "missing">(() =>
+    setPodAddress(seed) ? "ready" : "loading"
+  );
+  useEffect(() => {
+    if (state !== "loading") return;
+    let live = true;
+    void fetchPodAddress().then((address) => {
+      if (live) setState(setPodAddress(address) ? "ready" : "missing");
+    });
+    return () => {
+      live = false;
+    };
+  }, [state]);
+  if (state === "missing") return <PodUrlMissing />;
+  if (state === "loading") return null;
+  return <ProvidersReady {...rest} />;
+}
+
+function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
   // QueryClient + tRPC client created once per mount — `useState` keeps
   // them stable across re-renders without using a ref.
   const [queryClient] = useState(() => {
@@ -83,7 +117,7 @@ export function Providers({
 
   const [trpcClient] = useState(() => {
     const transport = {
-      url: `${POD_URL}/trpc`,
+      url: `${podUrl()}/trpc`,
       transformer: SuperJSON,
       fetch: podFetch,
     };
@@ -103,8 +137,12 @@ export function Providers({
           }),
           // The pod refuses a batch over `TRPC_MAX_BATCH_SIZE` (200) whole
           // (packages/api middleware/trpc-refusal.ts); the console stays
-          // well under it.
-          false: httpBatchLink({ ...transport, maxItems: 50 }),
+          // well under it. Reads STREAM (the SDK's `podBatchLinks`, the
+          // links every Synap client uses): each call settles when its own
+          // line arrives, so a slow read (views.execute) no longer holds the
+          // fast ones batched with it (finding edf5e543). Writes stay one
+          // plain batch.
+          false: podBatchLinks({ ...transport, maxItems: 50 }),
         }),
       ],
     });
@@ -134,10 +172,6 @@ export function Providers({
     });
   }, [queryClient, identityId]);
 
-  // No pod address (a deployment error, or a browser that rendered alone after
-  // a failed server render): say so once, send nothing (`lib/pod-fetch.ts`).
-  if (POD_URL === "") return <PodUrlMissing />;
-
   return (
     <NextThemesProvider
       attribute="class"
@@ -166,6 +200,9 @@ export function Providers({
                   radius: "md",
                 }}
               />
+              {/* The person's zone filled in from the device, once, while it
+                  is still the default (lib/time-zone). */}
+              <DeviceTimeZoneSync />
               {/* The person's language, once (rule i18n §4). */}
               <ConsoleLocaleProvider>
                 {/* The ONE command bar (⌘K) for every signed-in page, the

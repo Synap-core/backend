@@ -78,7 +78,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
-import { ExportMenu } from "../../_lib/object/export/export-menu";
+import { ShareMenu } from "../../_lib/object/share/share-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
@@ -193,6 +193,8 @@ export function DocumentView({
   // reads the document once, so its Source would show the text as it was
   // when the page opened, as if it were current.
   const source = editorPage || changeShown ? null : documentSource(content);
+  // The full-window reader when the body draws here; the card otherwise.
+  const reader = readerLayout("document", { drawn, page });
   const showing: DocumentMode = source ? mode : "read";
   const modes = source
     ? {
@@ -208,7 +210,7 @@ export function DocumentView({
     : null;
   // The body bare: no section, no "Content" row, no Full size or Page /
   // Source inside it (they are the page's: its fill and its bar's switch).
-  const reader = (
+  const readBody = (
     <DocumentContentSection
       content={content}
       measure="wide"
@@ -220,8 +222,10 @@ export function DocumentView({
   return (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
-      reader={readerLayout("document", { drawn, page })}
+      reader={reader}
       modes={modes}
+      // Share: the reader's bar draws it (Copy link, Download a copy).
+      shareDocumentId={id}
       header={{
         kind: "document",
         title,
@@ -233,8 +237,9 @@ export function DocumentView({
           : null,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
-        // then Export (a PDF on the pod, or the print view), then the Time
-        // door: its requests, versions and comments beside.
+        // then Share (in the card; the reader's bar draws its own: one
+        // Share either way), then the Time door: its requests, versions and
+        // comments beside.
         secondaryActions: (
           <>
             {editable && (
@@ -243,7 +248,7 @@ export function DocumentView({
                 workspaceId={workspaceId}
               />
             )}
-            <ExportMenu documentId={id} />
+            {!reader && <ShareMenu documentId={id} />}
             <TimeDoor documentId={id} />
           </>
         ),
@@ -288,10 +293,10 @@ export function DocumentView({
               title={title}
               roomDocumentId={id}
               fill={editorPage}
-              fallback={() => reader}
+              fallback={() => readBody}
             />
           ) : (
-            reader
+            readBody
           )}
         </div>
         {showing === "source" && source && (

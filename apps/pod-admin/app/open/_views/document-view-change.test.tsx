@@ -87,7 +87,6 @@ const loaded = (data: unknown) => ({
 });
 
 vi.mock("../../../lib/trpc", async () => ({
-  POD_URL: "",
   trpc: {
     presence: (
       await import("../../_lib/presence/__tests__/trpc-double")
@@ -158,7 +157,7 @@ vi.mock("../../../lib/trpc", async () => ({
     },
     documents: {
       get: { useQuery: () => loaded(state.document) },
-      // The header's Export menu (not under test here).
+      // The header's Share → Download a copy (not under test here).
       exportStatus: { useQuery: () => loaded({ pdfEngine: "off" }) },
       exportPdf: {
         useMutation: () => ({

@@ -59,10 +59,15 @@ import {
   expectedOutputWireSchema,
   mergeSessionMetadataSql,
   sanitizeDeclaredOutputs,
+  stampAskLife,
   withEvidenceVerdict,
   type CompleteOutputOutcome,
   type RetireOutputOutcome,
 } from "../../../services/focus-sessions/update-session.js";
+import {
+  AskResolvedBySchema,
+  AskResolvesWhenSchema,
+} from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
@@ -92,6 +97,7 @@ import {
 } from "../../../services/playbooks/playbook-lifecycle.js";
 import { resolveFilingStage } from "../../../services/tracks/tracks-service.js";
 import { paramOwedSlots } from "../../../services/focus-sessions/param-slots.js";
+import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
 import { z } from "zod";
 import {
   sessionCriteriaSchema,
@@ -411,9 +417,14 @@ export function registerFocusSessionExecutors(): void {
             // the slot actually becomes owed.
             // Track param slots are server-minted and appended AFTER the floor
             // (see create-session.ts) — never run through it.
-            expectedOutputs: sanitizeDeclaredOutputs(
-              (innerData.expectedOutputs as ExpectedOutput[] | undefined) ?? []
-            ).concat(trackParamSlots),
+            expectedOutputs: fileAskList(
+              [],
+              sanitizeDeclaredOutputs(
+                (innerData.expectedOutputs as ExpectedOutput[] | undefined) ??
+                  []
+              ).concat(trackParamSlots),
+              { door: "proposal_start" }
+            ),
             channelId: (innerData.channelId as string | undefined) ?? null,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
             criteria,
@@ -1848,6 +1859,18 @@ async function applyProposedOutputMutations(
       ? innerData.retireOutput
       : undefined;
 
+  // The question lives the door vetted when it filed the patch: stamped
+  // after the merge, as on the direct path (`stampAskLife`). Parsed, never
+  // cast: a malformed one stamps nothing.
+  const askLife = z
+    .array(
+      z.object({
+        label: z.string().min(1),
+        resolvesWhen: AskResolvesWhenSchema,
+        resolvedBy: AskResolvedBySchema.optional(),
+      })
+    )
+    .safeParse(innerData.askLife);
   const patch = {
     ...(expectedOutputs.success
       ? { expectedOutputs: expectedOutputs.data }
@@ -1865,7 +1888,9 @@ async function applyProposedOutputMutations(
     const applied = applyOutputMutations(current, patch, opts);
     report = applied.completeOutput;
     retired = applied.retireOutput;
-    return applied.outputs;
+    return askLife.success
+      ? stampAskLife(applied.outputs, askLife.data)
+      : applied.outputs;
   });
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;

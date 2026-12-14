@@ -17,14 +17,18 @@ import {
   type ComponentType,
 } from "react";
 import { usePathname } from "next/navigation";
+import { useTheme } from "next-themes";
 import type { CommandBarContext } from "@synap-core/types/cell-bridge";
 import { SearchModal } from "../../(admin)/components/search-modal";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
+import { useFrameContext } from "../object/content/use-frame-context";
 import {
   COMMAND_BAR_SUBJECT,
   barForOpening,
   commandBarContextOf,
+  commandBarScopeOf,
   commandBarSlotOf,
+  heldSlot,
   type CommandBarSlot,
 } from "./command-bar-slot";
 import {
@@ -54,6 +58,23 @@ function usePageContext(isOpen: boolean): CommandBarContext {
   );
 }
 
+/**
+ * The bar's scope: the page's, and on a project page the project's own space
+ * as well (`commandBarScopeOf`), read from the pod's one context door
+ * (`surfaces.context`, the read every project frame makes).
+ */
+function useCommandBarScope(page: CommandBarContext): CommandBarContext {
+  const { resolvedTheme } = useTheme();
+  const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
+  const projectId = page.projectId && !page.workspaceId ? page.projectId : null;
+  const anchor = useMemo(
+    () => (projectId ? { kind: "project" as const, id: projectId } : null),
+    [projectId]
+  );
+  const project = useFrameContext(anchor, theme);
+  return useMemo(() => commandBarScopeOf(page, project), [page, project]);
+}
+
 /** The bar the one resolution picks, read on the viewer's floor in the page's lens. */
 function useCommandBarSlot(context: CommandBarContext): CommandBarSlot {
   return commandBarSlotOf(
@@ -64,22 +85,40 @@ function useCommandBarSlot(context: CommandBarContext): CommandBarSlot {
   );
 }
 
+/**
+ * The slot as last answered: a ready cell stays while a new page's read is
+ * pending (`heldSlot`), so the warm frame is never torn down on the first
+ * visit to a space or a project.
+ */
+function useHeldSlot(slot: CommandBarSlot): CommandBarSlot {
+  const last = useRef<CommandBarSlot | null>(null);
+  last.current = heldSlot(last.current, slot);
+  return last.current;
+}
+
 export function ResolvedCommandBar({
   isOpen,
   onClose,
-  // Test seams: what reads the page, which bar resolves, and what draws them.
-  useContext = usePageContext,
+  initialQuery = "",
+  // Test seams: what reads the page and its scope, which bar resolves, and
+  // what draws them.
+  usePageContextSeam = usePageContext,
+  useScopeSeam = useCommandBarScope,
   useSlot = useCommandBarSlot,
-  Frame,
-  Builtin,
+  Frame = CommandBarFrame,
+  Builtin = SearchModal,
 }: CommandBarSlotProps & {
-  useContext?: (isOpen: boolean) => CommandBarContext;
+  usePageContextSeam?: (isOpen: boolean) => CommandBarContext;
+  useScopeSeam?: (page: CommandBarContext) => CommandBarContext;
   useSlot?: (context: CommandBarContext) => CommandBarSlot;
   Frame?: ComponentType<Parameters<typeof CommandBarFrame>[0]>;
   Builtin?: ComponentType<CommandBarSlotProps>;
 }) {
-  const context = useContext(isOpen);
-  const slot = useSlot(context);
+  const page = usePageContextSeam(isOpen);
+  // The binding is read in the page's own lens; the cell is told, and reads
+  // and writes in, the bar's scope (a project page: the project's space too).
+  const slot = useHeldSlot(useSlot(page));
+  const context = useScopeSeam(page);
   const cellKey = slot.kind === "cell" ? slot.cellKey : null;
   // The frame's state, per cell: a new cell starts again.
   const [frame, setFrame] = useState<{
@@ -98,38 +137,28 @@ export function ResolvedCommandBar({
     isOpen,
     cellReady: cellKey !== null && frameState === "ready",
     cellFailed: cellKey === null || frameState === "failed",
+    handed: initialQuery !== "",
     current: opening.current,
   });
   const shows = opening.current;
 
   return (
     <>
-      {cellKey &&
-        frameState !== "failed" &&
-        (Frame ? (
-          <Frame
-            key={cellKey}
-            cellKey={cellKey}
-            open={shows === "cell"}
-            context={context}
-            onClose={onClose}
-            onState={onState}
-          />
-        ) : (
-          <CommandBarFrame
-            key={cellKey}
-            cellKey={cellKey}
-            open={shows === "cell"}
-            context={context}
-            onClose={onClose}
-            onState={onState}
-          />
-        ))}
-      {Builtin ? (
-        <Builtin isOpen={shows === "builtin"} onClose={onClose} />
-      ) : (
-        <SearchModal isOpen={shows === "builtin"} onClose={onClose} />
+      {cellKey && frameState !== "failed" && (
+        <Frame
+          key={cellKey}
+          cellKey={cellKey}
+          open={shows === "cell"}
+          context={context}
+          onClose={onClose}
+          onState={onState}
+        />
       )}
+      <Builtin
+        isOpen={shows === "builtin"}
+        onClose={onClose}
+        initialQuery={initialQuery}
+      />
     </>
   );
 }

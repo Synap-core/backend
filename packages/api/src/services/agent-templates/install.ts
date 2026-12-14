@@ -66,6 +66,7 @@ export const AGENT_TEMPLATE_FIELDS = [
   "toolProfile",
   "toolGroups",
   "mcp",
+  "home",
   "accepts",
   "run",
   "requires",
@@ -81,7 +82,8 @@ export const AGENT_TEMPLATE_FIELDS = [
  * `manualFields`): it waits in the update plan for a person's apply. Each
  * says which program runs or with which arguments (the wake, how its run is
  * read, its sign-in check, the commands a person is told to run) or where
- * the pod's key is written (`mcp.config`, a file under ~/); or which
+ * the pod's key is written (`mcp.config`, a file under ~/) and which
+ * program home its agents run in (`home`); or which
  * harness's commands and account door a template supplies (`aliases`,
  * `doors`: `resolveHarnessFacts` reads them); or `tried`, which the pod
  * writes and a person may apply from Synap's catalog, never an agent.
@@ -97,6 +99,7 @@ export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
   "reopen",
   "doors",
   "mcp",
+  "home",
 ] as const satisfies ReadonlyArray<(typeof AGENT_TEMPLATE_FIELDS)[number]>;
 
 /** `slug:key` pairs already logged, so a key a newer catalog adds is named once. */
@@ -186,6 +189,7 @@ export async function installAgentTemplate(input: {
     toolProfile: spec.toolProfile,
     toolGroups: spec.toolGroups,
     mcp: spec.mcp,
+    home: spec.home,
     accepts: spec.accepts,
     run: spec.run,
     requires: spec.requires,

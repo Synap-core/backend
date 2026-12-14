@@ -82,7 +82,7 @@ import {
 } from "../../access/grant-door-fence.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { loadSessionLiveness } from "../runs/session-liveness.js";
-import { readPullRequestStates } from "./pr-state.js";
+import { prFactsSinceUnanchored, readPullRequestStates } from "./pr-state.js";
 
 const logger = createLogger({ module: "dev-loop/work-release" });
 
@@ -362,7 +362,9 @@ export async function readWorkRelease(
         merge ? rowRefs(snapshots) : snapshotPullRequests(snapshots),
         reader,
         database,
-        { now }
+        // A snapshot's PRs are anchored by no session start: their facts are
+        // read over the unanchored lookback (finding bd8582d0).
+        { now, since: prFactsSinceUnanchored(now) }
       );
       if (!merge) return facts;
       // The MERGE facts only, by an ALLOW-LIST (a field added to the facts

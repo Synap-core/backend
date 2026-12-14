@@ -17,7 +17,9 @@ import {
   parseHoldDevRef,
   HOLD_AI_MOVES,
   parseHoldWaitRef,
+  repairHoldUntil,
   resolveOccurredAt,
+  untilProblem,
   type RecordedHold,
 } from "./hold.js";
 
@@ -569,5 +571,62 @@ describe("a hold that waits on the person (answer: / proposal:)", () => {
     expect(holdWaitSlotMatches(slot, "founder picks a HOST")).toBe(true);
     expect(holdWaitSlotMatches(slot, "Founder picks")).toBe(false);
     expect(holdWaitSlotMatches(null, "host-choice")).toBe(false);
+  });
+});
+
+describe("repairHoldUntil: a stored until the rule refuses, re-spelled (W-off-c)", () => {
+  const S = "8c1f2c1e-5a8e-4f39-9d55-0d1f6b1c2a33";
+  const valid = (u: Parameters<typeof untilProblem>[0]) =>
+    untilProblem(u, { dateRef: true }) === null;
+
+  it("leaves a valid until as it is (the same object)", () => {
+    const u = { moves: `focus_session:${S}`, to: "done" };
+    expect(repairHoldUntil(u, { dateRef: true })).toBe(u);
+  });
+
+  it("drops a to where none applies: a wait on the person or a proposal, a fact that takes none, a date: ref", () => {
+    for (const [given, want] of [
+      [
+        { moves: `answer:${S}/host`, to: "answered" },
+        { moves: `answer:${S}/host` },
+      ],
+      [{ moves: `proposal:${S}`, to: "approved" }, { moves: `proposal:${S}` }],
+      [{ moves: "ai:available", to: "yes" }, { moves: "ai:available" }],
+      [{ moves: "main:acme/app", to: "green" }, { moves: "main:acme/app" }],
+      [
+        { moves: "date:2026-12-15T10:00:00Z", to: "x" },
+        { moves: "date:2026-12-15T10:00:00Z" },
+      ],
+    ] as const) {
+      expect(valid(given)).toBe(false);
+      const r = repairHoldUntil(given, { dateRef: true });
+      expect(r).toEqual(want);
+      expect(valid(r)).toBe(true);
+    }
+  });
+
+  it("trims, and lowercases a fact's to the fact accepts", () => {
+    expect(
+      repairHoldUntil(
+        { moves: "  pr:acme/app#12 ", to: " Merged " },
+        { dateRef: true }
+      )
+    ).toEqual({ moves: "pr:acme/app#12", to: "merged" });
+    expect(
+      repairHoldUntil({ moves: "job:nightly", to: "" }, { dateRef: true })
+    ).toEqual({ moves: "job:nightly" });
+  });
+
+  it("has no repair for what names nothing, or a to the fact does not accept", () => {
+    expect(
+      repairHoldUntil({ moves: "nonsense" }, { dateRef: true })
+    ).toBeNull();
+    expect(
+      repairHoldUntil(
+        { moves: "pr:acme/app#12", to: "deployed" },
+        { dateRef: true }
+      )
+    ).toBeNull();
+    expect(repairHoldUntil(null)).toBeNull();
   });
 });

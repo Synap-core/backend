@@ -226,6 +226,11 @@ export function createModuleFrameHost(options: {
   onWriteError?: (err: unknown, request: CellFrameWriteRequest) => void;
 }): (event: CellBridgeEventLike) => Promise<void> {
   const { identity, lens, client } = options;
+  const readSurface =
+    options.readSurface ??
+    (identity.typeKey
+      ? { kind: "cell" as const, typeKey: identity.typeKey }
+      : null);
   const workspaceScope: CellFrameWorkspaceScope = lens.workspaceId
     ? { type: "workspace", workspaceId: lens.workspaceId }
     : { type: "pod" };
@@ -234,6 +239,8 @@ export function createModuleFrameHost(options: {
     mechanism: options.mechanism ?? "module",
     ...(options.acts === true ? { acts: true } : {}),
     lens,
+    // Named in the leaf's read-budget warning (observe only).
+    ...(readSurface ? { surfaceLabel: frameSurfaceKey(readSurface) } : {}),
     identity: {
       ...(identity.typeKey ? { typeKey: identity.typeKey } : {}),
       ...(identity.viewId ? { viewId: identity.viewId } : {}),
@@ -257,10 +264,7 @@ export function createModuleFrameHost(options: {
     read: refusalAware(
       frameReadFor(
         client,
-        options.readSurface ??
-          (identity.typeKey
-            ? { kind: "cell", typeKey: identity.typeKey }
-            : null),
+        readSurface,
         {
           workspaceId: lens.workspaceId,
           projectId: lens.projectId ?? null,
@@ -308,9 +312,9 @@ function refusalAware(
   onRefused: (() => void) | undefined
 ): FrameRead {
   if (!onRefused) return read;
-  return async (op, params) => {
+  return async (op, params, load) => {
     try {
-      return await read(op, params);
+      return await read(op, params, load);
     } catch (err) {
       if (isProjectFilterRefusal(err)) onRefused();
       throw err;
@@ -795,8 +799,11 @@ export function RendererSkeleton({
   fill = false,
   subject = "cell",
   announce = true,
+  height,
 }: {
   fill?: boolean;
+  /** Its own height instead of `FRAME_INITIAL_HEIGHT` (a frame that starts small). */
+  height?: number;
   subject?: RendererWordSubject;
   announce?: boolean;
 }) {
@@ -817,10 +824,31 @@ export function RendererSkeleton({
       {...(speaks
         ? { role: "status", "aria-busy": true, "aria-label": label }
         : { "aria-hidden": true })}
-      style={{ height: fillHeight ?? FRAME_INITIAL_HEIGHT }}
+      style={{ height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }}
       className="w-full rounded-lg bg-foreground/[0.05] shimmer-pulse"
     />
   );
+}
+
+/**
+ * What a frame wears around its cell, decided ONCE (pure, so a test reads it):
+ * the ring on the iframe, the Full size row above it, and whether its
+ * skeleton starts at the frame's own first height. `chrome: "none"` is a
+ * placed control cell shown directly; every other combination is what each
+ * caller already got (ring unless `bare` or `fill`, Full size unless `fill`).
+ */
+export function moduleFrameChrome(o: {
+  fill: boolean;
+  bare: boolean;
+  chrome: "card" | "none";
+  starting: boolean;
+}): { sandboxBare: boolean; sizeRow: boolean; ownSkeletonHeight: boolean } {
+  const none = o.chrome === "none";
+  return {
+    sandboxBare: o.fill || o.bare || none,
+    sizeRow: !o.fill && !none && !o.starting,
+    ownSkeletonHeight: none,
+  };
 }
 
 /** The sandboxed element itself. Presentational: no bridge, no data. */
@@ -891,6 +919,7 @@ export function ModuleFrame({
   title,
   fill = false,
   bare = false,
+  chrome = "card",
   refusedAction,
   subject = "cell",
   cover,
@@ -925,6 +954,13 @@ export function ModuleFrame({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
+  /**
+   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
+   * no Full size row, and the skeleton in the frame's own first height. Pod
+   * admin places it; the cell is the whole UI. Default `"card"` is every
+   * other cell's look (ring unless `bare`, Full size row).
+   */
+  chrome?: "card" | "none";
   refusedAction?: ReactNode;
   /** What it draws, for its words. */
   subject?: RendererWordSubject;
@@ -1308,7 +1344,14 @@ export function ModuleFrame({
     );
   }
   const starting = status !== "ready";
-  const coverNode = cover ?? <RendererSkeleton fill={fill} subject={subject} />;
+  const look = moduleFrameChrome({ fill, bare, chrome, starting });
+  const coverNode = cover ?? (
+    <RendererSkeleton
+      fill={fill}
+      subject={subject}
+      height={look.ownSkeletonHeight ? initialHeight : undefined}
+    />
+  );
   return (
     <div
       ref={area.ref}
@@ -1318,7 +1361,7 @@ export function ModuleFrame({
       className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-reads-wide={fill ? "" : undefined}
     >
-      {!fill && !starting && (
+      {look.sizeRow && (
         <div className="flex justify-end">
           <Button
             size="sm"
@@ -1351,7 +1394,7 @@ export function ModuleFrame({
               srcDoc={srcDoc}
               height={fill ? fillHeight : (height ?? initialHeight)}
               full={fullSize.isFull}
-              bare={fill || bare}
+              bare={look.sandboxBare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}
               onLoad={() => {

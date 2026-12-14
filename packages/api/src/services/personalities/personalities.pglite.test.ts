@@ -51,6 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     getRequestGrant: () => null,
   };
 });
+// Setting an agent's default goes through the duty door, which audits.
+vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => userId === "admin",
@@ -73,6 +75,23 @@ const M0471 = readFileSync(
   resolve(HERE, "../../../../database/migrations/0471_personalities.sql"),
   "utf8"
 );
+// 0506: duties merged in (the six official duties are pod-wide personalities).
+const M0506 = readFileSync(
+  resolve(
+    HERE,
+    "../../../../database/migrations/0506_personalities_one_object.sql"
+  ),
+  "utf8"
+);
+const LENSES = ["brainstorm", "cofounder", "critic", "operator"];
+const DUTIES = [
+  "crm-worker",
+  "developer",
+  "editor",
+  "researcher",
+  "reviewer",
+  "video-render",
+];
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
@@ -110,7 +129,9 @@ beforeAll(async () => {
   // The real table from the real migration: its checks, partial unique
   // indexes, defaults and the four seeded lenses.
   await h.client!.exec(`DROP TABLE personalities`);
+  await h.client!.exec(`DROP TABLE agent_personalities`);
   await h.client!.exec(M0471);
+  await h.client!.exec(M0506);
   await q(
     `INSERT INTO workspaces (id, name, settings) VALUES
       ($1, 'Builder', '{"agentPersonality":"brainstorm"}'),
@@ -127,14 +148,18 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("scope: who reads which personality", () => {
-  it("every person reads the four seeded pod-wide lenses", async () => {
+  it("every person reads the four seeded pod-wide lenses and the six official duties", async () => {
     const { personalities } = await as(B).list();
-    expect(personalities.map((p) => p.slug).sort()).toEqual([
-      "brainstorm",
-      "cofounder",
-      "critic",
-      "operator",
-    ]);
+    expect(personalities.map((p) => p.slug).sort()).toEqual(
+      [...LENSES, ...DUTIES].sort()
+    );
+    // A duty is a personality: its write mode and worker flag ride the view.
+    expect(personalities.find((p) => p.slug === "reviewer")).toMatchObject({
+      name: "Reviewer",
+      writeMode: "ask-first",
+      worker: true,
+      origin: "system",
+    });
     expect(personalities.every((p) => p.scope === "pod" && !p.mine)).toBe(true);
     expect(
       personalities.find((p) => p.slug === "critic")!.instructions
@@ -158,13 +183,9 @@ describe("scope: who reads which personality", () => {
     });
 
     const mine = (await as(A).list()).personalities;
-    expect(mine.map((p) => p.slug).sort()).toEqual([
-      "brainstorm",
-      "cofounder",
-      "critic",
-      "deep-work",
-      "operator",
-    ]);
+    expect(mine.map((p) => p.slug).sort()).toEqual(
+      [...LENSES, ...DUTIES, "deep-work"].sort()
+    );
     const critic = mine.find((p) => p.slug === "critic")!;
     expect(critic).toMatchObject({
       scope: "person",
@@ -214,7 +235,7 @@ describe("scope: who reads which personality", () => {
   });
 });
 
-describe("turn resolution: pick › channel › space › none", () => {
+describe("turn resolution: pick › channel › space › the agent's default › none", () => {
   const resolveFor = (
     userId: string,
     o: { pick?: string; channelId?: string; workspaceId?: string }
@@ -265,6 +286,53 @@ describe("turn resolution: pick › channel › space › none", () => {
     expect(
       await resolveFor(B, { channelId: CH_TEXT, workspaceId: WS_TEXT })
     ).toEqual({ ok: true, personality: null });
+  });
+
+  it("no channel or space value: the turn wears the default of the person's Synap AI (0506)", async () => {
+    // C's ONE personal AI (decision 6b45c6c3): the agent every chat turn of
+    // C's acts as. Its default is set through the real door.
+    const C = "carol";
+    const C_AI = randomUUID();
+    await q(
+      `INSERT INTO users (id, email, user_type, agent_type, created_by_user_id, is_personal_agent, email_verified, timezone, locale) VALUES
+        ($1, 'c@x', 'human', NULL, NULL, false, true, 'UTC', 'en'),
+        ($2, 'c-ai@x', 'agent', 'orchestrator', $1, true, true, 'UTC', 'en')`,
+      [C, C_AI]
+    );
+    expect(await resolveFor(C, {})).toEqual({ ok: true, personality: null });
+    await as(C).setAgentDefault({ agentUserId: C_AI, slug: "researcher" });
+
+    // Nothing set on the channel or the space: its default, every field.
+    expect(await resolveFor(C, { channelId: CH_NONE })).toMatchObject({
+      ok: true,
+      personality: { slug: "researcher", name: "Researcher" },
+    });
+    expect(
+      await resolveTurnPersonality({ userId: C, inheritedSlug: null })
+    ).toMatchObject({ personality: { slug: "researcher" } });
+    // The HTTP doors resolve through the same function.
+    expect(
+      await resolveTurnPersonalityForDoor({ userId: C }, () => undefined)
+    ).toMatchObject({ ok: true, personality: { slug: "researcher" } });
+    // What the turn, the channel or the space names wins over it.
+    expect(await resolveFor(C, { pick: "critic" })).toMatchObject({
+      personality: { slug: "critic" },
+    });
+    expect(
+      await resolveFor(C, { channelId: CH_OPERATOR, workspaceId: WS })
+    ).toMatchObject({ personality: { slug: "operator" } });
+    expect(
+      await resolveFor(C, { channelId: CH_NONE, workspaceId: WS })
+    ).toMatchObject({ personality: { slug: "brainstorm" } });
+    // A channel's free text is never overridden by it.
+    expect(
+      await resolveFor(C, { channelId: CH_TEXT, workspaceId: WS_TEXT })
+    ).toEqual({ ok: true, personality: null });
+    // Another person's turn does not wear C's AI's default.
+    expect(await resolveFor(B, {})).toEqual({ ok: true, personality: null });
+    // Back to no default: none.
+    await as(C).setAgentDefault({ agentUserId: C_AI, slug: null });
+    expect(await resolveFor(C, {})).toEqual({ ok: true, personality: null });
   });
 
   it("an inherited slug the caller already read resolves without a re-read", async () => {
@@ -355,5 +423,30 @@ describe("writes: a person's own, on the person's doors", () => {
     expect(
       await resolveTurnPersonality({ userId: B, pick: "scout" })
     ).toMatchObject({ personality: { name: "Scout 3" } });
+  });
+
+  it("an edit that leaves a duty's write mode and worker flag out keeps them (0506)", async () => {
+    await as(ADMIN).upsert({
+      slug: "reviewer",
+      name: "Reviewer",
+      instructions: "Say what must change, never ship.",
+      scope: "pod",
+    });
+    expect(await as(B).get({ slug: "reviewer" })).toMatchObject({
+      instructions: "Say what must change, never ship.",
+      writeMode: "ask-first",
+      worker: true,
+    });
+    await as(ADMIN).upsert({
+      slug: "reviewer",
+      name: "Reviewer",
+      scope: "pod",
+      writeMode: null,
+      worker: false,
+    });
+    expect(await as(B).get({ slug: "reviewer" })).toMatchObject({
+      writeMode: null,
+      worker: false,
+    });
   });
 });

@@ -791,6 +791,10 @@ export async function addCatalogCapability(
     params: {},
     userId: approverId,
     workspaceId: null,
+    // The person approved an agent's ask: their approval is the presence for
+    // its READS only (founder 13 Dec 2026, card tools-on-by-default on
+    // session 97983dfa); writes stay off.
+    enableOnInstall: "reads",
   });
   return loadInstallableCapability(addition.slug);
 }

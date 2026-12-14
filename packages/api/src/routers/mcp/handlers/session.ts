@@ -74,7 +74,11 @@ import {
   fitWorkGraphReply,
   MCP_WORK_GRAPH_CEILING,
 } from "./work-graph-reply.js";
-import type { UpdateFocusSessionParams } from "../../../services/focus-sessions/update-session.js";
+import type {
+  AskLifeStamp,
+  UpdateFocusSessionParams,
+} from "../../../services/focus-sessions/update-session.js";
+import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import {
   ok,
@@ -1783,10 +1787,55 @@ export const sessionHandlers = {
               .limit(1)
           )[0]?.projectId
         : undefined;
+    // A QUESTION'S `resolvesWhen` (A7): vetted here, against the stored
+    // slots, before anything is filed; stamped by the service after its
+    // merge (`askLife`), because a client never writes it through the list.
+    let askLife: AskLifeStamp[] | undefined;
+    let askLifeNotes: AskLifeNote[] = [];
+    // Top-level reply lines (#1888 review g): each question NOT asked, and
+    // each filed although the proposal it implies is already decided.
+    let askLifeWarnings: string[] = [];
+    let listToFile = outcomeLists?.expectedOutputs ?? slots.expectedOutputs;
+    let addToFile = slots.addOutput;
+    if (listToFile !== undefined || addToFile !== undefined) {
+      const [stored] = await db
+        .select({ expectedOutputs: focusSessions.expectedOutputs })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+        )
+        .limit(1);
+      if (stored) {
+        const { vetSlotListResolvesWhen } =
+          await import("../../../services/focus-sessions/ask-resolves-when.js");
+        const vetted = await vetSlotListResolvesWhen({
+          ownerId: userId,
+          stored: Array.isArray(stored.expectedOutputs)
+            ? (stored.expectedOutputs as ExpectedOutput[])
+            : [],
+          incoming: [
+            ...(listToFile ?? []),
+            ...(addToFile ? [addToFile as ExpectedOutput] : []),
+          ],
+        });
+        if (vetted.status === "refused") return reply({ error: vetted.reason });
+        if (listToFile !== undefined) {
+          listToFile = vetted.incoming.slice(0, listToFile.length);
+        }
+        if (addToFile !== undefined) {
+          addToFile = vetted.incoming[vetted.incoming.length - 1] as
+            typeof addToFile | undefined;
+        }
+        if (vetted.askLife.length > 0) askLife = vetted.askLife;
+        askLifeNotes = vetted.notes;
+        askLifeWarnings = vetted.warnings;
+      }
+    }
     const result = await updateFocusSession({
       sessionId,
       userId,
       agentUserId,
+      ...(askLife ? { askLife } : {}),
       // `null` CLEARS, a string renames. The length bound is the service's.
       ...(args.title !== undefined ? { title: args.title } : {}),
       goal: args.goal,
@@ -1815,7 +1864,7 @@ export const sessionHandlers = {
         ? // Checked above against `stageRunnerSchema` (the input takes any).
           { stageRunner: args.stageRunner as PlaybookRunner | null }
         : {}),
-      addOutput: slots.addOutput,
+      addOutput: addToFile,
       completeOutput: args.completeOutput,
       ...(args.retireOutput !== undefined
         ? { retireOutput: args.retireOutput }
@@ -1862,7 +1911,7 @@ export const sessionHandlers = {
       // re-typed inline shape: an inline copy silently narrows what this door
       // believes a slot is, which is how the per-door shapes drifted in the
       // first place — and a cast narrows nothing while checking nothing.
-      expectedOutputs: outcomeLists?.expectedOutputs ?? slots.expectedOutputs,
+      expectedOutputs: listToFile,
       // THREE meanings on the wire, like `subjectEntityId`: `undefined` leaves
       // the playbook alone, `null` RELEASES it, a string FOLLOWS it. The stage
       // key, the visibility floor and the refusals all live in
@@ -1921,7 +1970,9 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length > 0 ? { warnings: outcomeWarnings } : {}),
+          ...(outcomeWarnings.length + askLifeWarnings.length > 0
+            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+            : {}),
           session: null,
         });
       case "updated": {
@@ -1976,6 +2027,10 @@ export const sessionHandlers = {
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),
+          // What answers each question without the person: given, chosen by
+          // the door (`derived`), or already happened (`notAsked`: stored
+          // closed, never shown; also a top-level `warnings` line).
+          ...(askLifeNotes.length > 0 ? { resolvesWhen: askLifeNotes } : {}),
           ...(result.targets ? { targets: result.targets } : {}),
           ...(result.completeOutput
             ? { completeOutput: result.completeOutput }
@@ -2028,8 +2083,15 @@ export const sessionHandlers = {
           ...(result.sentBack ? { sentBack: result.sentBack } : {}),
           // Same reason as `completeOutput`: part of the patch the pod did not
           // keep as sent (an ask on a slot that is not the person's).
-          ...(result.warnings || outcomeWarnings.length > 0
-            ? { warnings: [...(result.warnings ?? []), ...outcomeWarnings] }
+          ...(result.warnings ||
+          outcomeWarnings.length + askLifeWarnings.length > 0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           // Same reason as `completeOutput`: a hand-off to another agent that
           // is WAITING on a person is not on the roster yet, and the session

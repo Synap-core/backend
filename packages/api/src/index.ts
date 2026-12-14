@@ -438,6 +438,9 @@ export {
   notifyIntelligenceServiceUnhealthy,
   type NotifyIntelligenceServiceUnhealthyInput,
 } from "./services/connection-health/notify-service-unhealthy.js";
+// Exported for @synap/jobs' `registerParkedEventsSignal` IoC slot (the
+// event outbox sweeper's parked types → one bell card per type per day).
+export { raiseParkedEventSignals } from "./services/event-outbox/parked-events-signal.js";
 export {
   runCalBackfill,
   type RunCalBackfillResult,
@@ -583,6 +586,7 @@ export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
+export { registerRepeatNextReactor } from "./services/repeat/repeat-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
 export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
 export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
@@ -602,18 +606,49 @@ export { registerSessionCriteriaUnmetReactor } from "./notifications/session-cri
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
+// An import run whose every proposal was declined closes on the decision
+// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
+export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
 // gate held because AI was not available grades again when AI is back.
 export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
+// Exported for @synap/jobs' `registerAskCloser` IoC slot (A7): a question's
+// Wait closes it through the slot door, in the Wait's own transaction.
+export { closeAskOnWait } from "./services/focus-sessions/close-ask.js";
 // Exported for @synap/jobs' `registerAiAvailabilityNotifier` IoC slot: the
 // payers' notice when the pulled AI availability changes (W3 C5).
 export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js";
 export { meetOutcomesReactionEffect } from "./services/reactions/meet-outcomes-effect.js";
 export { reachStageStatusReactionEffect } from "./services/reactions/reach-stage-status-effect.js";
 export { advanceStageReactionEffect } from "./services/reactions/advance-stage-effect.js";
+// The explicit-target effects (R3), shared by reactions and Waits: each acts
+// on one target through its own door.
+export {
+  notifyEffect,
+  notifyReactionEffect,
+  registerReactionNotice,
+  type ReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./services/reactions/notify-effect.js";
+export {
+  closeAskEffect,
+  closeAskReactionEffect,
+} from "./services/reactions/close-ask-effect.js";
+export {
+  resumeEffect,
+  resumeReactionEffect,
+} from "./services/reactions/resume-effect.js";
+export {
+  runFlowEffect,
+  runFlowReactionEffect,
+} from "./services/reactions/run-flow-effect.js";
+export {
+  startPlaybookEffect,
+  startPlaybookReactionEffect,
+} from "./services/reactions/start-playbook-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,
@@ -751,6 +786,7 @@ export {
 } from "./services/reconcile-installed-packs.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,

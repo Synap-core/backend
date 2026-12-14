@@ -115,6 +115,12 @@ export interface EventRecord {
   // the writer through `isOwnSessionBookkeeping`); the daily write count skips
   // it. Undefined (stored NULL) on every other event: counted.
   ceilingExempt?: boolean;
+
+  // ── Keyset position (a `searchEvents({ lean: true })` read only) ────────────
+  // The row's timestamp at MICROSECOND precision, as UTC ISO text: what a
+  // keyset cursor carries, since `timestamp` (a JS Date) keeps milliseconds
+  // and two rows of one millisecond would otherwise be skipped or repeated.
+  cursorAt?: string;
 }
 
 export interface EventStreamOptions {
@@ -146,6 +152,45 @@ export const UNGOVERNED_INSTRUMENTATION_EPOCH = new Date(
 );
 
 const visibilityDialect = new PgDialect();
+
+/**
+ * Whether an identity narrows a `searchEvents` read: then its rows are found
+ * through that identity's index, and the page keeps its full
+ * `(timestamp, id)` order (see `orderByTimestampOnly`).
+ */
+export function narrowedRead(filters: {
+  subjectId?: string;
+  subjectIds?: readonly string[];
+  sessionId?: string;
+  userId?: string;
+  correlationId?: string;
+  appId?: string;
+  agentUserId?: string;
+  dataEquals?: unknown;
+  ungoverned?: boolean;
+}): boolean {
+  return Boolean(
+    filters.subjectId ||
+    filters.subjectIds?.length ||
+    filters.sessionId ||
+    filters.userId ||
+    filters.correlationId ||
+    filters.appId ||
+    filters.agentUserId ||
+    filters.dataEquals ||
+    filters.ungoverned
+  );
+}
+
+/**
+ * The columns of a LEAN `searchEvents` read: never `data` or `metadata` (a
+ * payload can be kilobytes; a list never ships it), plus `cursor_at`, the
+ * row's timestamp at microsecond precision for a keyset cursor.
+ */
+const LEAN_EVENT_COLUMNS =
+  "id, timestamp, type, subject_type, subject_id, user_id, source, " +
+  "is_agent, agent_user_id, workspace_id, session_id, " +
+  `to_char(timestamp AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at`;
 
 /**
  * The keys `searchEvents({ dataEquals })` may read from `data`: a plain
@@ -651,8 +696,17 @@ export class EventRepository {
    * SECURITY: same tenancy clamp as getCorrelatedEvents — events are restricted
    * to `userId` so another tenant's events sharing a correlation id never leak.
    *
+   * TIME BOUND (finding cb8a0090): `since` is required and is a constant
+   * lower bound on `timestamp`, so the hypertable plans and scans only the
+   * chunks from `since` on, never every chunk since the pod began (unbounded,
+   * this read cost 447 ms a call, 0.71% of database time, 7-14 Dec 2026). A
+   * caller passes the earliest moment a correlated event of its rows can be
+   * recorded (proposals display: an hour before its page's earliest
+   * proposal, `CORRELATED_EVENT_LEAD_MS`).
+   *
    * @param correlationIds - de-duplicated correlation ids for the page
    * @param userId - owner clamp (required)
+   * @param since - constant lower time bound (inclusive)
    * @param limit - hard cap on rows returned across ALL ids (defense against a
    *   pathological correlation fan-out); default 2000 covers normal pages.
    * @returns flat list of EventRecord ordered by timestamp ASC; caller groups
@@ -661,6 +715,7 @@ export class EventRepository {
   async getCorrelatedEventsBatch(
     correlationIds: string[],
     userId: string,
+    since: Date,
     limit: number = 2000
   ): Promise<EventRecord[]> {
     if (correlationIds.length === 0) {
@@ -681,10 +736,11 @@ export class EventRepository {
       FROM events
       WHERE correlation_id = ANY($1::uuid[])
       AND user_id = $2
+      AND timestamp >= $3
       ORDER BY timestamp ASC
-      LIMIT $3
+      LIMIT $4
     `,
-      [correlationIds, userId, limit]
+      [correlationIds, userId, since.toISOString(), limit]
     );
 
     return result.rows.map((row) => this.mapRow(row));
@@ -729,6 +785,53 @@ export class EventRepository {
       workspaceId?: string;
       fromDate?: Date;
       toDate?: Date;
+      /**
+       * EXCLUSIVE upper bound (`timestamp < toDateExclusive`), for a window
+       * `[from, to)`: consecutive windows tile, no row is read twice.
+       * `toDate` stays the inclusive bound its readers already use.
+       */
+      toDateExclusive?: Date;
+      /** Only these exact types (`type IN (...)`). */
+      types?: string[];
+      /**
+       * Drop these PHASES: the third segment of a type
+       * (`entity.create.requested` → `requested`). Governance traffic
+       * (`requested`, `validated`) is not something that happened.
+       */
+      excludePhases?: string[];
+      /**
+       * Keyset paging over the position `(timestamp DESC, id DESC)`: only
+       * rows strictly before this one (`at` = a row's `cursorAt`, its
+       * timestamp at microsecond precision). Exact where `offset` is not: a
+       * row written while a reader pages shifts nothing. Written with a plain
+       * `timestamp <=` so the timestamp index bounds the scan.
+       */
+      before?: { at: string; id: string };
+      /**
+       * For a BROAD read, order by `timestamp DESC` alone, not `timestamp
+       * DESC, id DESC`: the hypertable then walks its timestamp index
+       * backward and stops at the limit. With the `id` tiebreaker it sorts
+       * the whole window first (MEASURED, founder's pod, a pod-wide 31-day
+       * page of 101: 617-648 ms against 72-86 ms). Rows of one timestamp come
+       * in no set order: a caller that pages settles a tie at the page's edge
+       * itself (`atTimestamp`).
+       *
+       * IGNORED when an identity narrows the read ({@link narrowedRead}:
+       * subjects, a session, an actor, a correlation, an app, a data key):
+       * there the timestamp walk hunts rare rows across the window and the
+       * full order is the cheap plan (MEASURED, 31 days: a session with 20
+       * events 26-30 ms by timestamp vs 1.1-1.2 ms by (timestamp, id); an
+       * untyped subject 82-97 vs 8-10 ms; a busy session 137-160 vs
+       * 109-120 ms).
+       */
+      orderByTimestampOnly?: boolean;
+      /** Only rows at exactly this instant (a `cursorAt`): a tie's rows. */
+      atTimestamp?: string;
+      /**
+       * Project only the lean columns ({@link LEAN_EVENT_COLUMNS}: no `data`,
+       * no `metadata`) and fill `cursorAt`.
+       */
+      lean?: boolean;
       limit?: number;
       offset?: number;
       /** Filter by the action verb (middle segment of type, e.g. "create", "update"). */
@@ -839,8 +942,15 @@ export class EventRepository {
       dataEquals?: { key: string; value: string };
     } = {}
   ): Promise<EventRecord[]> {
+    // A lean read is a window read (`events.window`): it is never sent
+    // without its lower time bound, which is appended below at run time.
+    if (filters.lean && !filters.fromDate) {
+      throw new Error("searchEvents: a lean read needs fromDate (a window)");
+    }
+    // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
+    const leanSelect = `SELECT ${LEAN_EVENT_COLUMNS} FROM events`;
     const opened = openEventsWhere(
-      "SELECT * FROM events",
+      filters.lean ? leanSelect : "SELECT * FROM events",
       filters.visibleWhere
     );
     let query = opened.query;
@@ -1015,9 +1125,50 @@ export class EventRepository {
       paramIndex++;
     }
 
+    if (filters.toDateExclusive) {
+      query += ` AND timestamp < $${paramIndex}`;
+      params.push(filters.toDateExclusive.toISOString());
+      paramIndex++;
+    }
+
+    if (filters.types && filters.types.length > 0) {
+      const placeholders = filters.types
+        .map(() => `$${paramIndex++}`)
+        .join(", ");
+      query += ` AND type IN (${placeholders})`;
+      params.push(...filters.types);
+    }
+
+    if (filters.excludePhases && filters.excludePhases.length > 0) {
+      const placeholders = filters.excludePhases
+        .map(() => `$${paramIndex++}`)
+        .join(", ");
+      query += ` AND split_part(type, '.', 3) NOT IN (${placeholders})`;
+      params.push(...filters.excludePhases);
+    }
+
+    if (filters.before) {
+      // `(timestamp, id) < (at, id)`, spelled so the timestamp index bounds
+      // the scan (a row value alone is not an index condition on it).
+      query +=
+        ` AND timestamp <= $${paramIndex}::timestamptz` +
+        ` AND (timestamp < $${paramIndex}::timestamptz OR id < $${paramIndex + 1}::uuid)`;
+      params.push(filters.before.at, filters.before.id);
+      paramIndex += 2;
+    }
+
+    if (filters.atTimestamp) {
+      query += ` AND timestamp = $${paramIndex}::timestamptz`;
+      params.push(filters.atTimestamp);
+      paramIndex++;
+    }
+
     // `id` breaks timestamp ties: ms-precision timestamps collide on batch writes,
     // and without a total order LIMIT/OFFSET pages can repeat or skip a row.
-    query += " ORDER BY timestamp DESC, id DESC";
+    query +=
+      filters.orderByTimestampOnly && !narrowedRead(filters)
+        ? " ORDER BY timestamp DESC"
+        : " ORDER BY timestamp DESC, id DESC";
 
     if (filters.limit) {
       query += ` LIMIT $${paramIndex}`;
@@ -1271,9 +1422,9 @@ export class EventRepository {
    *  - `needsLook`  ← `isFailedEvent`: type ending in ".failed".
    *
    * Timezone: `todaySince` is the caller's start-of-day boundary (the router
-   * passes `startOfUtcDay()` — UTC, consistent with the rest of the pod's
-   * "today" reads). The exact instants are returned to the caller as `sinceIso`
-   * so the band can scope-label each number honestly.
+   * passes midnight in the person's own zone, `startOfTodayIn`). The exact
+   * instants are returned to the caller as `sinceIso` so the band can
+   * scope-label each number honestly.
    */
   async activityStats(params: {
     userId: string;
@@ -1442,6 +1593,7 @@ export class EventRepository {
       appId: (row.app_id as string | null) ?? undefined,
       // Daily-ceiling bookkeeping exemption (0365). Absent unless TRUE.
       ceilingExempt: row.ceiling_exempt === true ? true : undefined,
+      cursorAt: (row.cursor_at as string | null) ?? undefined,
     };
   }
 }

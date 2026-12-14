@@ -615,8 +615,16 @@ export function StoryDepth({ children }: { children: ReactNode }) {
         {t("story.depth")}
       </Button>
       {/* Kept in the page while closed (hidden), so what it holds stays one
-          read away and is never fetched twice. */}
-      <div id={id} hidden={!open} className="flex flex-col gap-3">
+          read away and is never fetched twice. A class's `display` beats the
+          `hidden` attribute (Tailwind's `.flex` comes after its preflight):
+          keep both, or the panel shows closed and Show opens nothing
+          (founder, 13 Dec 2026). */}
+      <div
+        id={id}
+        hidden={!open}
+        data-story-depth-panel=""
+        className={`${open ? "flex" : "hidden"} flex-col gap-3`}
+      >
         {children}
       </div>
     </div>

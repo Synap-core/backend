@@ -59,6 +59,7 @@ import type { NeedsYouFold } from "../needs-you/rule.js";
 import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
+import type { CliUpdateRefusal } from "../host-jobs/index.js";
 import type { ProcessNeed } from "../processes/read.js";
 import { canonicalNeedSlug, parseNeedRef } from "../needs/index.js";
 import type {
@@ -2415,7 +2416,7 @@ export function resolveCaptureDoorLabel(
  * so it names what the person can do ("Needs the file"), not a failure.
  * `title_only` says what Build will use, not what is missing.
  */
-export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
+const IMPORT_STATUS_ROWS = {
   // Phase
   collecting: "Collecting",
   curating: "Curating",
@@ -2432,14 +2433,56 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   later: "Later",
   exclude: "Excluded",
   excluded: "Excluded",
-};
+  // Where an item of an import RUN stands (`focusSessions.importRun`), in the
+  // order its page lists them: what needs the person first.
+  failed: "Failed",
+  proposed: "Waiting for your review",
+  needs_a_home: "Needs a home",
+  waiting: "Not created yet",
+  skipped: "Skipped",
+  created: "Created",
+  // Why an item of a run failed or was skipped (its `reason`).
+  ai_not_configured: "AI isn’t set up on this pod",
+  file_unreadable: "Its file couldn’t be read",
+  ai_no_answer: "The AI didn’t answer",
+  ai_budget_spent: "The AI budget is spent",
+  ai_unavailable: "AI is unavailable",
+  not_read: "Couldn’t be read",
+  approval_failed: "Couldn’t apply",
+  source_gone: "No longer in the pod",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  expired: "Expired",
+  reverted: "Reverted",
+  // A re-import's changed item, and one it found missing.
+  updated: "Updated",
+  not_applied: "Not applied",
+  missing: "Missing from the source",
+  // How an import handled a folder (`corpusMap` handling, the run's folders).
+  "folder-note": "Folder note",
+  tag: "Tag",
+} as const;
 
+/** The import state rows, exactly typed: the keys of `importStatus.*`. */
+export type ImportStatusLabelRows = typeof IMPORT_STATUS_ROWS;
+
+export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> =
+  IMPORT_STATUS_ROWS;
+
+/**
+ * An import state's word, in `locale` (else the ambient catalog locale),
+ * through `importStatus.<token>`; an unknown token humanizes, never leaks.
+ */
 export function resolveImportStatusLabel(
-  status: string | null | undefined
+  status: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!status) return "";
+  const token = status.trim().toLowerCase();
+  if (!Object.hasOwn(IMPORT_STATUS_ROWS, token)) return humanizeToken(status);
   return (
-    IMPORT_STATUS_LABELS[status.trim().toLowerCase()] ?? humanizeToken(status)
+    translatedWord(`importStatus.${token}`, catalogLocaleOf(locale)) ??
+    IMPORT_STATUS_ROWS[token as keyof ImportStatusLabelRows]
   );
 }
 
@@ -2671,10 +2714,12 @@ export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
  * process and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
  * by the stored field: a playbook stage's `goal`, `runner`, `tools` (with its
  * `requires`), `expectedOutputs`, `subjectStatus` and `onApproved`; an
- * automation flow node's `expression` and `cases`. A step's GATE has its own
+ * automation flow node's `expression`, `cases` and the fields that say what
+ * it does. A step's GATE has its own
  * words (`trackStepGateLabel`, `@synap-core/types/units`).
  */
 export const STEP_FIELD_LABELS = {
+  name: "Name",
   goal: "Instruction",
   runner: "Worked by",
   tools: "Uses",
@@ -2683,6 +2728,35 @@ export const STEP_FIELD_LABELS = {
   onApproved: "Once approved",
   expression: "Looks at",
   cases: "Branches",
+  // What an automation step DOES (founder, 14 Dec 2026): the fields of its
+  // flow node (`@synap-core/types/automations` `AutomationNode` `data`).
+  outputType: "Does",
+  profileSlug: "Kind",
+  entityId: "Record",
+  title: "Title",
+  dedupeBy: "Matched by",
+  properties: "Sets",
+  filter: "Where",
+  limit: "At most",
+  when: "If",
+  ifTrue: "Then",
+  ifFalse: "Otherwise",
+  checks: "Requires",
+  duration: "Waits",
+  prompt: "Prompt",
+  inputMapping: "Inputs",
+  paramsMapping: "Parameters",
+  payloadMapping: "Passes on",
+  playbookId: "Runs",
+  automationId: "Starts",
+  verbId: "Action",
+  skillId: "Skill",
+  method: "Method",
+  url: "Calls",
+  headers: "Headers",
+  body: "Body",
+  mode: "Mode",
+  goalOverride: "Goal",
 } as const satisfies Readonly<Record<string, string>>;
 
 /** The step field rows, exactly typed: the keys of the `stepField.*` catalog. */
@@ -4127,6 +4201,34 @@ export function resolveRouteRefusalLine(p: {
 }
 
 /**
+ * Why "Update now" (`machines.updateCli`) refused a click
+ * ({@link CliUpdateRefusal}), one sentence per reason: the door's message
+ * and any surface that words its `reasonCode` read this one place.
+ */
+export function resolveCliUpdateRefusalLine(p: {
+  reason: CliUpdateRefusal;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  switch (p.reason) {
+    case "installs_off":
+      return t("vocabulary.refusal.cliUpdate.installs_off");
+  }
+}
+
+/**
+ * Why `machines.setTrustedFolders` refused a folder (`isTrustedFolderPath`):
+ * what a trusted folder must be.
+ */
+export function resolveTrustedFolderRefusalLine(
+  opts: { locale?: Locale } = {}
+): string {
+  return sentences(catalogLocaleOf(opts.locale))(
+    "vocabulary.refusal.trustedFolder"
+  );
+}
+
+/**
  * The word for ONE step of "Approve the plan", by the pod's answer for it
  * ({@link PlanStepOutcome}). Only `failed` has a step word: the pod refused
  * the step and it stays pending ("Not approved"), the same word on the desk
@@ -4619,6 +4721,7 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   no_computer: "No computer",
   no_waker: "Nothing can start it yet",
   computer_offline: "Computer offline",
+  cli_outdated: "Synap out of date",
   wakes_off: "Starting agents is off",
 } as const;
 
@@ -4662,6 +4765,8 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
     "Nothing on its computer starts agents yet. Set that computer up to start its agents.",
   computer_offline:
     "Its computer is offline. Turn it on, or start Synap on it.",
+  cli_outdated:
+    "Synap on its computer is too old to start it. Update Synap on that computer.",
   wakes_off:
     "Its computer is set not to start agents. Turn that back on there.",
 } as const;
@@ -4852,6 +4957,7 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeStates: AGENT_WAKE_STATE_LABELS,
   agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
+  importStatuses: IMPORT_STATUS_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

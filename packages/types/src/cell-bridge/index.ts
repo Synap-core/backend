@@ -32,6 +32,10 @@
  *      The host loop that applies these rules is here too, written once
  *      (`createCellBridgeHost`, `host.ts`): pod admin's and the desktop's
  *      HTML pages both run it, each with its own frame and read door.
+ *      Each host is one LOAD of its frame (`read-load.ts`): every read it
+ *      forwards carries the load's id and the read's depth, which the door
+ *      logs; past `CELL_BRIDGE_DEFAULT_READ_BUDGET` the host warns once per
+ *      load (observe only, nothing refused).
  *   4. Read-only for a PAGE. A host of a stored HTML page (pod admin's and
  *      the desktop's) refuses every `synap:mutate` (`CELL_BRIDGE_WRITE_REFUSED`).
  *      A MODULE frame (`module-frame.ts`, its host `frame-host.ts`) may ask
@@ -106,6 +110,7 @@ export {
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
+  CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_SPACE_READ_OPS,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
@@ -236,6 +241,10 @@ export {
   mapSelectionMeta,
   mergeEngineMaps,
   parseMapSelection,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
+  type RelationsFromAnswer,
+  type RelationsFromEdge,
   type DataKindsAnswer,
   type DataKindsKind,
   type DataKindsLink,
@@ -260,6 +269,31 @@ export {
   type MapSelection,
   type MapSelectionType,
 } from "./graph-maps.js";
+export {
+  ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+  EVENTS_WINDOW_DEFAULT_LIMIT,
+  EVENTS_WINDOW_INTENT_PHASES,
+  EVENTS_WINDOW_MAX_LIMIT,
+  TIME_READ_CAPS,
+  TIME_READ_MAX_DAYS,
+  happenedDefaultSince,
+  happenedWindowMaxDays,
+  happenedWiderWith,
+  type HappenedWindowScope,
+  decodeEventsWindowCursor,
+  encodeEventsWindowCursor,
+  entitiesWindowAnswer,
+  eventsWindowAnswer,
+  timeCapRefusal,
+  timeWindowProblem,
+  type EntitiesWindowAnswer,
+  type EntitiesWindowItem,
+  type EntitiesWindowMatch,
+  type EntitiesWindowSpanEnd,
+  type EventsWindowActor,
+  type EventsWindowAnswer,
+  type EventsWindowItem,
+} from "./time-reads.js";
 export {
   GRAPH_SKELETON_MAX_LINKS,
   GRAPH_SKELETON_MAX_NODES,
@@ -409,6 +443,19 @@ export {
   type CellBridgeHostOptions,
   type CellBridgeTarget,
 } from "./host.js";
+export {
+  CELL_BRIDGE_DEFAULT_READ_BUDGET,
+  FRAME_READ_LOAD_ID_MAX_CHARS,
+  FRAME_READ_MAX_DEPTH,
+  createFrameLoadMeter,
+  createLoadTracker,
+  frameLoadOverBudget,
+  mintFrameLoadId,
+  sanitizeFrameReadLoad,
+  type CellBridgeReadLoad,
+  type FrameLoadRead,
+  type FrameLoadTracker,
+} from "./read-load.js";
 export { CELL_BRIDGE_SDK } from "./sdk.js";
 export {
   CELL_FRAME_CHANNEL_SCRIPT,
@@ -462,6 +509,13 @@ export {
   type CellModuleFrameInput,
   type CellModuleFrameKit,
 } from "./module-frame.js";
+export {
+  CELL_PRESENTATIONS,
+  CELL_PRESENTATION_CONFIG_KEY,
+  cellPresentation,
+  parseCellPresentation,
+  type CellPresentation,
+} from "./cell-presentation.js";
 export {
   CELL_FRAME_INPUTS,
   CELL_FRAME_INPUTS_CONFIG_KEY,

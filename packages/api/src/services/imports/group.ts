@@ -49,6 +49,7 @@ import {
   writeImportCuration,
   type ImportDb,
 } from "./session.js";
+import { followCurationPhase } from "../import/run-stage.js";
 
 const logger = createLogger({ module: "imports/group" });
 
@@ -444,7 +445,7 @@ export async function groupImport(args: {
   }
 
   // Write under the session lock so a concurrent curate is never lost.
-  await database.transaction(async (tx) => {
+  const phase = await database.transaction(async (tx) => {
     const t = tx as unknown as ImportDb;
     const locked = await loadImportSession({
       database: t,
@@ -479,6 +480,13 @@ export async function groupImport(args: {
       sessionId: session.id,
       curation: next,
     });
+    return next.phase;
+  });
+  // The run's stage follows the phase, once the write committed.
+  await followCurationPhase({
+    sessionId: session.id,
+    userId: args.userId,
+    phase,
   });
   return degradedReason
     ? { groupingDegraded: true, degradedReason }

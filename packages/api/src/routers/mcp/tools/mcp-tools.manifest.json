@@ -967,7 +967,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
+      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1567,7 +1567,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
+      "description": "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1642,6 +1642,11 @@
                 "overlay": {
                   "description": "Create the field as a workspace-scoped overlay (invisible to other workspaces) instead of a base field on the kind.",
                   "type": "boolean"
+                },
+                "temporalRole": {
+                  "type": ["string", "null"],
+                  "enum": ["at", "start", "end", "due", null],
+                  "description": "Existing date field: when records happen; null clears."
                 }
               },
               "required": ["slug", "valueType"]
@@ -3162,6 +3167,11 @@
             "description": "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one.",
             "type": "string",
             "maxLength": 120
+          },
+          "resolvesWhen": {
+            "type": ["object", "null"],
+            "properties": {},
+            "description": "Closes it when this happens (system/synap/asks)."
           },
           "sessionId": {
             "description": "Optional: a session of yours, still open, to file it on. Omit it: the ask lands where this conversation's writes are grouped, else on your standing asks session.",
@@ -7584,21 +7594,29 @@
     {
       "name": "synap_set_start_page",
       "annotations": {
-        "title": "Set space start page",
+        "title": "Set a space or project Home",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+      "description": "Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot \"detail\". Governed: an agent always proposes — `proposed` is success.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "workspaceId": {
-            "type": "string",
-            "description": "Workspace UUID"
+            "description": "The space (workspace UUID). Not with projectId.",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "The project (UUID) instead of a space: its Home is a view, a document or none.",
+            "type": "string"
           },
           "viewId": {
             "description": "The view to open on: a bento, board or whiteboard.",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "The document to open on, full page: a markdown or HTML document you can read.",
             "type": "string"
           },
           "cellKey": {
@@ -7629,8 +7647,7 @@
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
             "type": "string"
           }
-        },
-        "required": ["workspaceId"]
+        }
       }
     },
     {
@@ -7651,7 +7668,7 @@
           },
           "key": {
             "type": "string",
-            "description": "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck, produced-vs-declared, outputs-undeclared)."
+            "description": "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck, produced-vs-declared, outputs-undeclared, surface-over-budget)."
           },
           "reason": {
             "description": "Why it is accepted. Required, unless clear is true.",
@@ -8086,7 +8103,7 @@
             "type": "string"
           },
           "config": {
-            "description": "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField.",
+            "description": "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none.",
             "type": "object"
           },
           "initialContent": {
@@ -8507,6 +8524,11 @@
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
+          },
+          "resolvesWhen": {
+            "type": ["object", "null"],
+            "properties": {},
+            "description": "Closes it when this happens (system/synap/asks)."
           },
           "toSessionId": {
             "description": "Instead of channelId: the session (one of yours) this message is for. It lands in that session's room for its agent.",

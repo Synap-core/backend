@@ -90,6 +90,7 @@ export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
 export * from "./utils/runner-live.js";
+export * from "./utils/run-fence.js";
 export * from "./utils/stage-run-waiting.js";
 export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
@@ -508,7 +509,9 @@ export {
   orderOwedEvents,
   pruneOwedEvents,
   countParkedEvents,
+  summarizeParkedEventTypes,
   owedEventLogged,
+  type ParkedEventTypeSummary,
   type EventOutboxInsert,
   type OwedEventRow,
 } from "./services/event-outbox.js";
@@ -555,6 +558,23 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// Recurring items (time plan slice 11): the ONE next-item door.
+export {
+  createNextOccurrence,
+  findNextOccurrence,
+  isLate,
+  repeatKindFields,
+  defaultRepeatNextDeps,
+  type CreateNextOccurrenceInput,
+  type CreateNextOccurrenceResult,
+  type RepeatNextDeps,
+  type RepeatKindFields,
+  type RepeatCreateInput,
+  listLateRepeatCandidates,
+  lateRepeatCandidatesSql,
+  REPEAT_SWEEP_LOOKBACK_DAYS,
+  REPEAT_SWEEP_BATCH,
+} from "./services/repeat/index.js";
 export {
   SessionStageConflictError,
   sessionStageIs,
@@ -619,9 +639,23 @@ export {
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
+  holdsWithoutWaits,
   isCheckGateHold,
   lockHeldSubject,
+  type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
+// A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
+// slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
+// what @synap/jobs' evaluator reads is exported.
+export {
+  ASK_WAIT_ORIGIN,
+  askWaitSlotIn,
+  askWaitStanding,
+  endAskWait,
+  isLapseOnlyAskWait,
+  readAskWaitSession,
+  type AskWaitSlot,
+} from "./services/waits/ask-waits.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

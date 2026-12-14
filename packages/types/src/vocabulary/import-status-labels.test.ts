@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
+import { setAmbientCatalogLocale } from "../i18n/ambient.js";
 import {
   IMPORT_CONTENT_STATUSES,
   IMPORT_ITEM_DECISIONS,
@@ -33,9 +34,57 @@ describe("resolveImportStatusLabel — one word per import state", () => {
     expect(resolveImportStatusLabel("exclude")).toBe("Excluded");
   });
 
+  it("says where an item of an import run stands, what needs the person first", () => {
+    expect(resolveImportStatusLabel("proposed")).toBe(
+      "Waiting for your review"
+    );
+    expect(resolveImportStatusLabel("waiting")).toBe("Not created yet");
+    expect(resolveImportStatusLabel("needs_a_home")).toBe("Needs a home");
+    expect(resolveImportStatusLabel("approval_failed")).toBe("Couldn’t apply");
+    expect(resolveImportStatusLabel("source_gone")).toBe(
+      "No longer in the pod"
+    );
+  });
+
+  it("names a re-import's rows and a folder's handling", () => {
+    expect(resolveImportStatusLabel("not_applied")).toBe("Not applied");
+    expect(resolveImportStatusLabel("missing")).toBe("Missing from the source");
+    expect(resolveImportStatusLabel("folder-note")).toBe("Folder note");
+  });
+
   it("never leaks a raw token", () => {
     expect(resolveImportStatusLabel("some_new_state")).toBe("Some new state");
     expect(resolveImportStatusLabel(null)).toBe("");
+  });
+});
+
+describe("resolveImportStatusLabel — in the page's language", () => {
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it("answers in French when asked, and in the ambient locale with none", () => {
+    expect(resolveImportStatusLabel("proposed", "fr")).toBe(
+      "Attend votre examen"
+    );
+    expect(resolveImportStatusLabel("needs_a_home", "fr")).toBe("À ranger");
+    setAmbientCatalogLocale("fr");
+    expect(resolveImportStatusLabel("created")).toBe("Créé");
+    expect(resolveImportStatusLabel("source_gone")).toBe(
+      "N’est plus dans le pod"
+    );
+  });
+
+  it("every English word has a French one", () => {
+    for (const token of Object.keys(IMPORT_STATUS_LABELS)) {
+      expect(resolveImportStatusLabel(token, "fr"), token).not.toBe(
+        IMPORT_STATUS_LABELS[token]
+      );
+    }
+  });
+
+  it("an unknown token humanizes in any locale, never leaks", () => {
+    expect(resolveImportStatusLabel("some_new_state", "fr")).toBe(
+      "Some new state"
+    );
   });
 });
 

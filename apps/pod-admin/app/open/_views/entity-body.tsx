@@ -265,7 +265,7 @@ function AttachedPageLook({
 /**
  * The body document this record's page reads as text (its "Content"), or
  * null: none, or its body IS its media (a file, a picture). What the
- * header's Export menu exports, so the two never disagree.
+ * header's Share copies (Download a copy), so the two never disagree.
  */
 export function entityBodyDocumentId(
   id: string,

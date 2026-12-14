@@ -254,6 +254,13 @@ export interface StartHere {
           goal: string | null;
           startedAt: string | null;
           /**
+           * When THIS agent was last put on the session's roster (ISO, pod
+           * clock): the add that put it there (a hand-off, `addAgentId`, a
+           * roster set that brought it), else the session's start. A roster
+           * patch that keeps it never moves it. Absent on an older pod.
+           */
+          handedAt?: string;
+          /**
            * A stale session: continue its existing conversation, never
            * launch it fresh (with no record of one, launch nothing).
            */

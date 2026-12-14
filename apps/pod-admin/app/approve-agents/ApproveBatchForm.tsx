@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ReceiverShell } from "../_lib/receiver-shell";
 import { Button, CardBody, CardHeader, Chip, Skeleton } from "@heroui/react";
 import { AlertTriangle, Bot, Check, Laptop, X } from "lucide-react";
 import { resolveServiceMark } from "@synap-core/types/service-marks";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
-import { publicPodUrl } from "../../lib/public-pod-url";
+import { usePodAddress } from "../../lib/pod-address";
 import { Outcome, Row } from "../approve-agent/[keyId]/ApproveForm";
 import {
   approveLabel,
@@ -129,7 +129,7 @@ export function ApproveBatchForm({
   const [keys, setKeys] = useState<PendingKey[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const podUrl = useMemo(() => publicPodUrl(), []);
+  const podUrl = usePodAddress();
   const { prove } = usePresence();
 
   const load = useCallback(async () => {

@@ -289,6 +289,12 @@ services:
       # backup loop writes (pgdata-safety.sh `_bk_plan_base_write`). Owned by
       # the backend's uid (the loop and heal keep it so).
       - ./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw
+      # The pod's auto-update setting (founder, 11 Dec 2026): the backend writes
+      # state/update-setting/updates.json when a pod admin saves it (and every
+      # 10 min if it drifted); the host's update policy reads it (`synap`
+      # _ue_policy_effective). Never state/update-policy.json, the operator's
+      # own file. Heal keeps the dir owned by uid 10001. API service only.
+      - ./state/update-setting:/opt/synap/deploy/state/update-setting:rw
     depends_on:
       postgres:
         condition: service_healthy
@@ -542,8 +548,11 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      # /api/health answers from the process alone (force-static, outside the
-      # proxy's matcher). `/` went through the proxy, which asked the backend
+      # /api/health answers from the process alone (outside the proxy's
+      # matcher). `?probe=liveness` is always 200: the plain URL turns 503
+      # while the console fails renders (a signal for people and monitors),
+      # and an unhealthy container is restarted by `synap heal`, which does
+      # not fix a render bug. `/` went through the proxy, which asked the backend
       # twice (Kratos whoami + sync.getStatus) on every probe: 240 backend
       # calls an hour on the founder's pod (measured 6 Dec 2026), for a
       # liveness check that must not depend on the backend at all.
@@ -552,7 +561,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "require('http').get('http://localhost:3000/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
+          "require('http').get('http://localhost:3000/api/health?probe=liveness', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
         ]
       interval: 30s
       timeout: 10s
@@ -710,6 +719,11 @@ services:
     # REPLACES the file's, so it must keep `timescaledb`
     # (pg-connection-budget.test.sh I). Takes effect when postgres restarts:
     # the next `synap update` recreates it, its definition having changed.
+    # pg_stat_statements.track_planning: count planning time per statement too
+    # (plan D6, time lane 14 Dec 2026). Off, planning appears in no total: on
+    # the founder's pod an unbounded events read planned in 134-530 ms on a
+    # fresh connection and no statistic showed it. A statistic, not sizing:
+    # it changes no memory and no plan.
     command:
       [
         "postgres",
@@ -717,6 +731,8 @@ services:
         "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}",
         "-c",
         "shared_preload_libraries=timescaledb,pg_stat_statements",
+        "-c",
+        "pg_stat_statements.track_planning=on",
       ]
     volumes:
       - postgres_data:/home/postgres/pgdata

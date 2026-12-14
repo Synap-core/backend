@@ -96,8 +96,15 @@ export interface WaitAnswerSession {
  * THE RULE of a wait on the person's answer: `answered` when the slot (its key
  * or label) of a session the wait's OWNER owns carries an answer by that owner
  * (a relayed answer is the person's words too); `ended` when that session
- * ended (closed, cancelled, failed) without one, since nobody will answer it
- * now; else null. Another person's session never answers it.
+ * ended (closed, cancelled, failed) without one, or when the slot itself was
+ * RETIRED without one (`retiredAt`: it closed on its own when its
+ * `resolvesWhen` happened, it lapsed, its asker withdrew it, its parameter
+ * arrived by another door), since nobody will answer it now; else null.
+ * Another person's session never answers it.
+ *
+ * A slot the asking agent withdrew itself resumes a pause on it too, on
+ * purpose: the wait is over either way, and a pause left on a question nobody
+ * can answer any more would only lapse later.
  */
 export function answerWaitMet(
   slotName: string,
@@ -110,16 +117,19 @@ export function answerWaitMet(
         key?: unknown;
         label?: unknown;
         answer?: { answeredAt?: unknown; answeredBy?: unknown } | null;
+        retiredAt?: unknown;
       }>)
     : [];
-  const answered = slots.some(
+  const named = slots.filter((slot) => holdWaitSlotMatches(slot, slotName));
+  const answered = named.some(
     (slot) =>
-      holdWaitSlotMatches(slot, slotName) &&
       typeof slot.answer?.answeredAt === "string" &&
       slot.answer.answeredBy === session.userId
   );
   if (answered) return "answered";
-  return isTerminalSessionStatus(session.status) ? "ended" : null;
+  // `!= null`, as the owed floor reads it (`isDeliverableOutstanding`).
+  const retired = named.length > 0 && named.every((s) => s.retiredAt != null);
+  return retired || isTerminalSessionStatus(session.status) ? "ended" : null;
 }
 
 /** The proposal a wait on a decision reads, with its session's owner. */

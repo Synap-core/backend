@@ -24,14 +24,16 @@ import {
   drizzleSql,
   eq,
   gte,
-  inArray,
   or,
   proposals,
 } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
+import { LANDABLE_APPLIED_PREDICATE } from "@synap/database/schema";
 import type { ObjectNextAction } from "@synap-core/types/units";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
-import { resolveLandedObjects } from "../proposals/landed-read.js";
+import {
+  landedDataSql,
+  resolveLandedObjects,
+} from "../proposals/landed-read.js";
 import type { LandedNeedSignalInput } from "./needs-you-union.js";
 import {
   ACCESS_REQUEST_SCAN_LIMIT,
@@ -46,8 +48,6 @@ export const PERSON_ONLY_NEXT_ACTIONS = [
   "turn_on",
   "enable",
 ] as const satisfies readonly ObjectNextAction[];
-
-const APPLIED = [ProposalStatus.APPROVED, ProposalStatus.AUTO_APPROVED];
 
 const isPersonOnly = (
   action: string
@@ -73,23 +73,23 @@ export async function listLandedNeedsPerson(args: {
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       targetId: proposals.targetId,
-      data: proposals.data,
+      // Only the keys the landed read uses (finding d6a044f9: the whole
+      // payload, ~3 KB a row for 101 rows a call, was 3.9% of DB time).
+      data: landedDataSql(proposals.data),
       workspaceId: proposals.workspaceId,
       updatedAt: proposals.updatedAt,
     })
     .from(proposals)
     .where(
       and(
-        inArray(proposals.status, APPLIED),
+        // Applied, and only a row that can land an automation or a playbook
+        // (its target, a plan's records, or the landed stamp): the literal
+        // predicate of the partial index idx_proposals_landable_applied
+        // (0519), so the planner can use it in a generic plan. Without it
+        // the read scanned every proposal (finding d6a044f9: 41,220 calls at
+        // 301 ms mean; a parallel seq scan of 95,644 rows).
+        drizzleSql.raw(`(${LANDABLE_APPLIED_PREDICATE})`),
         gte(proposals.updatedAt, since),
-        // Only a row that can land an automation or a playbook: its target,
-        // a plan's records, or the landed stamp.
-        or(
-          inArray(proposals.targetType, ["automation", "playbook"]),
-          drizzleSql`(${proposals.data} -> 'materialized') ?| array['automationIds','playbookIds']`,
-          drizzleSql`(${proposals.data} -> 'landed') @> '[{"kind":"automation"}]'::jsonb`,
-          drizzleSql`(${proposals.data} -> 'landed') @> '[{"kind":"playbook"}]'::jsonb`
-        ),
         or(
           eq(proposals.reviewedBy, args.userId),
           eq(proposals.subjectUserId, args.userId),
