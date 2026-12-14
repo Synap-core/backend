@@ -534,10 +534,13 @@ export async function pullRequestsInDeploy(
   if (unique.size === 0 || deploy.type !== DEV_LOOP_EVENT_TYPES.deployed) {
     return [];
   }
+  // A deploy carries merges made before it: the PRs' facts are read over the
+  // unanchored lookback before the deploy (no session start anchors them).
   const prRows = await readPullRequestFactRows(
     [...unique.values()],
     eventVisibleWhere(reader),
-    database
+    database,
+    prFactsSinceUnanchored(new Date(deploy.timestamp))
   );
   if (prRows.length === 0) return [];
   const rows = [...prRows, deploy];
