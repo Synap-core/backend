@@ -153,6 +153,7 @@ import {
   RENDERER_BUNDLE_INVALID,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
+  installedRendererBundlePart,
 } from "./install-renderer-bundle.js";
 import {
   readRendererPackChoices,
@@ -178,6 +179,13 @@ const M0449 = readFileSync(
   resolve(
     HERE,
     "../../../../database/migrations/0449_renderer_bundle_updates.sql"
+  ),
+  "utf8"
+);
+const M0523 = readFileSync(
+  resolve(
+    HERE,
+    "../../../../database/migrations/0523_renderer_bundles_part.sql"
   ),
   "utf8"
 );
@@ -297,6 +305,7 @@ const reasonOf = (err: unknown) =>
 beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
+  await h.client!.exec(M0523);
   await h.client!.exec(M0503);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
   // Every write keeps a version (0480).
@@ -626,6 +635,30 @@ describe("the version and racing installs", () => {
     expect(
       (await readRendererStatus({ workspaceId: null })).bundle
     ).toMatchObject({ version: "h-0123456789ab" });
+  });
+
+  it("records the part it runs (0523): public for a public part, null for a full bundle, and the read says which", async () => {
+    expect(await installedRendererBundlePart("synap-renderers")).toBeNull();
+    await installRendererBundle(
+      { ...bundle(), part: "public", partOf: "synap-renderers" },
+      { userId: "user-1", source: "synap", version: "h-00000000000a" }
+    );
+    const part = async () =>
+      (
+        await h.client!.query<{ part: string | null }>(
+          `select part from renderer_bundles where slug = 'synap-renderers'`
+        )
+      ).rows;
+    expect(await part()).toEqual([{ part: "public" }]);
+    expect(await installedRendererBundlePart("synap-renderers")).toBe("public");
+    // The pod gained a plan: the full bundle replaces it, and says so.
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "h-00000000000b",
+    });
+    expect(await part()).toEqual([{ part: null }]);
+    expect(await installedRendererBundlePart("synap-renderers")).toBe("full");
   });
 
   it("another install of the slug committing meanwhile: a retry-safe CONFLICT, nothing written", async () => {

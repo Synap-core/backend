@@ -69,6 +69,7 @@ const migration = (file: string) =>
   readFileSync(resolve(HERE, `../../../database/migrations/${file}`), "utf8");
 const M0436 = migration("0436_renderer_bundles.sql");
 const M0449 = migration("0449_renderer_bundle_updates.sql");
+const M0523 = migration("0523_renderer_bundles_part.sql");
 const M0503 = migration("0503_renderer_packs.sql");
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -100,6 +101,7 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
+  await h.client!.exec(M0523);
   await h.client!.exec(M0503);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
 }, 60_000);

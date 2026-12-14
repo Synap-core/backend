@@ -2822,6 +2822,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "definition",
     addedBy: "0449_renderer_bundle_updates.sql",
   },
+  // The part a pod runs (0523): every install writes it and the official
+  // door reads it before falling back to the public part; absence means every
+  // install would fail (42703).
+  {
+    table: "renderer_bundles",
+    column: "part",
+    addedBy: "0523_renderer_bundles_part.sql",
+  },
   {
     table: "renderer_bundle_updates",
     column: "apply_after",

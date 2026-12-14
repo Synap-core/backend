@@ -50,6 +50,10 @@ const h = vi.hoisted(() => ({
   installedVersion: vi.fn(
     async (_slug: string): Promise<string | null> => "h-000000000001"
   ),
+  /** The part this pod runs: `full` (the default: a pod on a full bundle never reads the public part), `public`, or null (none). */
+  installedPart: vi.fn(
+    async (_slug: string): Promise<"full" | "public" | null> => "full"
+  ),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -96,6 +100,7 @@ vi.mock("@synap-core/core/control-plane-url", () => ({
 vi.mock("./install-renderer-bundle.js", () => ({
   installRendererBundle: h.install,
   readInstalledRendererBundleVersion: h.installedVersion,
+  installedRendererBundlePart: h.installedPart,
 }));
 // The report's own transport is covered in renderer-bundle-outcome.test.ts.
 vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
@@ -117,7 +122,10 @@ import {
   RENDERER_BUNDLE_POD_NOT_ENROLLED,
   RENDERER_BUNDLE_VERSION_GONE,
   RENDERER_BUNDLE_POD_NOT_LIVE,
+  RENDERER_BUNDLE_PUBLIC_PART_REFUSED,
+  SYNAP_RENDERERS_SLUG,
 } from "./official-renderer-bundle.js";
+import { RENDERER_BUNDLE_PUBLIC_PARTS } from "./renderer-bundle-part.js";
 
 const POD_JWT = {
   via: "pod-jwt",
@@ -222,6 +230,9 @@ beforeEach(() => {
     ],
   ]);
   h.install.mockClear();
+  h.installedPart.mockReset();
+  h.installedPart.mockImplementation(async () => "full");
+  delete process.env.SYNAP_CATALOG_SOURCE;
   h.report.mockClear();
   h.report.mockImplementation(async () => "sent");
   h.hashPasses = 0;
@@ -643,5 +654,175 @@ describe("installOfficialRendererBundle: the outcome report (plan fcd104ef §4.E
     served();
     expect((await install()).version).toBe(VERSION);
     expect(h.report).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ─── The public part (design 543b45b7, founder 14 Dec 2026) ──────────────────
+describe("the public part: read when there is no plan or no control plane", () => {
+  const PUBLIC_SLUG = "synap-renderers-public";
+  const PUBLIC_DEF = {
+    _meta: { slug: PUBLIC_SLUG, version: "x", kind: "renderer-bundle" },
+    bundleApi: 1,
+    reactVersion: "19.2.3",
+    kitExports: ["SpatialButton"],
+    part: "public",
+    partOf: "synap-renderers",
+    license: { spdx: "Apache-2.0", text: "Apache License 2.0" },
+  };
+  const PUBLIC_HASH = officialContentHash("renderer-bundle", PUBLIC_DEF);
+  const PUBLIC_VERSION = `h-${PUBLIC_HASH.slice(0, 12)}`;
+  const PUBLISHED = "2026-12-14T10:00:00.000Z";
+  /** The catalog's public read: the whole row, its definition included. */
+  const publicServed = (definition: unknown = PUBLIC_DEF) =>
+    answer(200, {
+      package: {
+        slug: PUBLIC_SLUG,
+        version: PUBLIC_VERSION,
+        category: "renderer-bundle",
+        versionPublishedAt: PUBLISHED,
+        retired: null,
+        definition,
+      },
+    });
+  beforeEach(() => {
+    h.installedPart.mockImplementation(async () => null);
+    h.digests.set(`renderer-bundle|${PUBLIC_SLUG}`, {
+      version: PUBLIC_VERSION,
+      contentHash: PUBLIC_HASH,
+    });
+    signed(true);
+  });
+  const installNewest = () =>
+    installOfficialRendererBundle({
+      slug: "synap-renderers",
+      userId: "user-1",
+    });
+
+  it("names Synap's own pack: the one pair is (synap-renderers, synap-renderers-public)", () => {
+    expect(RENDERER_BUNDLE_PUBLIC_PARTS).toEqual({
+      [SYNAP_RENDERERS_SLUG]: PUBLIC_SLUG,
+    });
+  });
+
+  it("no control plane: the public part is read from Synap's catalog with no token, admitted against its own signed row and installed AS the pack", async () => {
+    h.base = null;
+    publicServed();
+    await install(PUBLIC_VERSION);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(
+      `https://api.synap.live/api/packages/${PUBLIC_SLUG}/${PUBLIC_VERSION}`
+    );
+    expect((init as RequestInit | undefined)?.headers).toBeUndefined();
+    expect(h.authCalls).toBe(0);
+    expect(h.install).toHaveBeenCalledTimes(1);
+    const [def, opts] = h.install.mock.calls[0]! as unknown as [
+      Record<string, unknown>,
+      { version: string; contentHash: string },
+    ];
+    expect(def._meta).toMatchObject({ slug: "synap-renderers" });
+    expect(def.part).toBe("public");
+    expect(opts).toMatchObject({
+      version: PUBLIC_VERSION,
+      contentHash: PUBLIC_HASH,
+    });
+  });
+
+  it("no plan: the control plane's refusal sends the pod to the public part on that same control plane", async () => {
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
+    publicServed();
+    await installNewest();
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      "https://cp.test/internal/renderer-bundles/synap-renderers",
+      `https://cp.test/api/packages/${PUBLIC_SLUG}?category=renderer-bundle`,
+    ]);
+    expect(h.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("not enrolled: the public part, read with no token", async () => {
+    h.auth = null;
+    publicServed();
+    await installNewest();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pod that runs the full bundle (its plan ended) keeps it: the refusal stands, nothing is read", async () => {
+    h.installedPart.mockImplementation(async () => "full");
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
+    expect(await refusal(installNewest())).toEqual({
+      code: "FORBIDDEN",
+      reason: RENDERER_BUNDLE_PLAN_REQUIRED,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.install).not.toHaveBeenCalled();
+  });
+
+  it("never for a pod that is not running, and never with the catalog switched off", async () => {
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_POD_NOT_LIVE" });
+    expect((await refusal(installNewest())).reason).toBe(
+      RENDERER_BUNDLE_POD_NOT_LIVE
+    );
+    process.env.SYNAP_CATALOG_SOURCE = "off";
+    h.base = null;
+    expect((await refusal(installNewest())).reason).toBe(
+      RENDERER_BUNDLE_NO_CONTROL_PLANE
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.install).not.toHaveBeenCalled();
+  });
+
+  it("a public part that names another pack is refused, nothing installed", async () => {
+    h.base = null;
+    const other = { ...PUBLIC_DEF, partOf: "someone-else" };
+    h.digests.set(`renderer-bundle|${PUBLIC_SLUG}`, {
+      version: PUBLIC_VERSION,
+      contentHash: officialContentHash("renderer-bundle", other),
+    });
+    publicServed(other);
+    expect(await refusal(installNewest())).toEqual({
+      code: "PRECONDITION_FAILED",
+      reason: RENDERER_BUNDLE_PUBLIC_PART_REFUSED,
+    });
+    expect(h.install).not.toHaveBeenCalled();
+  });
+
+  it("the public part's own slug never installs as a second pack, even on a plan pod the control plane serves it to", async () => {
+    answer(200, {
+      package: {
+        slug: PUBLIC_SLUG,
+        version: PUBLIC_VERSION,
+        category: "renderer-bundle",
+        definition: PUBLIC_DEF,
+      },
+    });
+    expect(
+      await refusal(
+        installOfficialRendererBundle({
+          slug: PUBLIC_SLUG,
+          version: PUBLIC_VERSION,
+          userId: "user-1",
+        })
+      )
+    ).toEqual({
+      code: "PRECONDITION_FAILED",
+      reason: RENDERER_BUNDLE_PUBLIC_PART_REFUSED,
+    });
+    expect(h.install).not.toHaveBeenCalled();
+  });
+
+  it("the metadata read falls back too: the newest public row, its digest computed from what was served", async () => {
+    h.base = null;
+    publicServed();
+    expect(
+      await fetchOfficialRendererBundleMeta({ slug: "synap-renderers" })
+    ).toEqual({
+      slug: "synap-renderers",
+      version: PUBLIC_VERSION,
+      contentHash: PUBLIC_HASH,
+      publishedAt: new Date(PUBLISHED),
+      retired: false,
+      changes: null,
+    });
   });
 });

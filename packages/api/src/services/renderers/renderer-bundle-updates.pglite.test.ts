@@ -345,6 +345,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0481_renderer_bundle_waiting_since.sql"));
   await h.client!.exec(migration("0493_renderer_bundle_latest_changes.sql"));
   await h.client!.exec(migration("0503_renderer_packs.sql"));
+  await h.client!.exec(migration("0523_renderer_bundles_part.sql"));
 }, 120_000);
 
 beforeEach(async () => {

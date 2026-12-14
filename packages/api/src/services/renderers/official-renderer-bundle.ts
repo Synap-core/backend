@@ -41,6 +41,19 @@
  *
  * The CP's honest limit holds here too: this gates DELIVERY, it is not a
  * protection of the code.
+ *
+ * THE PUBLIC PART (founder, 14 Dec 2026; design 543b45b7;
+ * `renderer-bundle-part.ts`). A pack that has one (`synap-renderers`) is
+ * read from its public part when `/internal` refuses for want of a plan or
+ * of a control plane (`renderer_bundle_plan_required`,
+ * `renderer_bundle_no_control_plane`, `renderer_bundle_pod_not_enrolled`):
+ * Synap's catalog serves it to anyone (`GET {catalog}/api/packages/<public
+ * slug>`, the source the catalog sync reads: `CONTROL_PLANE_URL`, else
+ * https://api.synap.live), with no token. It is admitted against ITS OWN
+ * signed row exactly as above, must name the pack (`part: "public"`,
+ * `partOf`), and installs AS the pack. Never on a pod that runs the pack's
+ * full bundle (its plan ended: it keeps what it has, as before), never with
+ * `SYNAP_CATALOG_SOURCE=off`, never over plain http.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -54,6 +67,10 @@ import {
 } from "@synap/database";
 import { rendererBundles, widgetDefinitions } from "@synap/database/schema";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import {
+  officialCatalogEnvOff,
+  officialCatalogUrl,
+} from "@synap/jobs/workers/cp-catalog-sync.js";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import {
   RENDERER_BUNDLE_KIND,
@@ -71,10 +88,17 @@ import {
 } from "./install-timing.js";
 import {
   installRendererBundle,
+  installedRendererBundlePart,
   readInstalledRendererBundleVersion,
   type InstalledRendererBundle,
 } from "./install-renderer-bundle.js";
 import { isSecureControlPlane } from "./control-plane-transport.js";
+import {
+  RENDERER_BUNDLE_PUBLIC_PART,
+  publicPartRefusal,
+  publicPartSlugOf,
+  rendererBundlePart,
+} from "./renderer-bundle-part.js";
 import {
   rendererBundleFailureMessage,
   rendererBundleReasonCode,
@@ -101,6 +125,21 @@ export const RENDERER_BUNDLE_POD_NOT_LIVE =
  */
 export const RENDERER_BUNDLE_VERSION_GONE =
   "renderer_bundle_version_gone" as const;
+
+/**
+ * A public part was asked to install over the pack's full bundle (a pod
+ * whose plan ended keeps its full bundle), or a public part was asked under
+ * another slug than its pack's.
+ */
+export const RENDERER_BUNDLE_PUBLIC_PART_REFUSED =
+  "renderer_bundle_public_part_refused" as const;
+
+/** The refusals after which a pack with a public part reads that part. */
+const PUBLIC_PART_AFTER: ReadonlySet<string> = new Set([
+  RENDERER_BUNDLE_PLAN_REQUIRED,
+  RENDERER_BUNDLE_NO_CONTROL_PLANE,
+  RENDERER_BUNDLE_POD_NOT_ENROLLED,
+]);
 
 /** The CP's refusal code for a live pod no Synap plan covers. */
 const CP_PLAN_REQUIRED = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
@@ -136,6 +175,13 @@ export interface FetchedRendererBundle {
   /** The CP row's `package.version`: the bundle's version. */
   version: string;
   definition: Record<string, unknown>;
+  /**
+   * Which part was served: `full` from `/internal`, `public` from the
+   * catalog's public read. Absent = full (a caller that built one by hand).
+   */
+  part?: "full" | typeof RENDERER_BUNDLE_PUBLIC_PART;
+  /** The catalog row's slug: the pack's, or its public part's. Absent = the pack's. */
+  catalogSlug?: string;
 }
 
 /**
@@ -276,7 +322,19 @@ export async function fetchOfficialRendererBundle(input: {
   version?: string | null;
   timer?: RendererInstallTimer;
 }): Promise<FetchedRendererBundle> {
-  const body = await requestOfficialRendererBundle(input);
+  let body: Record<string, unknown> | null;
+  try {
+    body = await requestOfficialRendererBundle(input);
+  } catch (err) {
+    const publicSlug = await publicPartAfter(input.slug, err);
+    const row = await requestPublicPart({ ...input, publicSlug });
+    return {
+      version: row.version,
+      definition: row.definition,
+      part: RENDERER_BUNDLE_PUBLIC_PART,
+      catalogSlug: publicSlug,
+    };
+  }
   const pkg = body?.package as
     { version?: unknown; definition?: unknown } | undefined;
   const version = pkg?.version;
@@ -293,7 +351,128 @@ export async function fetchOfficialRendererBundle(input: {
       message: `The control plane returned no version or no definition for "${input.slug}". Nothing was installed.`,
     });
   }
-  return { version, definition: definition as Record<string, unknown> };
+  return {
+    version,
+    definition: definition as Record<string, unknown>,
+    part: "full",
+    catalogSlug: input.slug,
+  };
+}
+
+/**
+ * After `/internal` refused `err`: the catalog slug of `slug`'s public part
+ * when this pod may read it instead, else `err` is thrown again. Only for a
+ * want of plan or of control plane, a pack that has a public part, a pod
+ * whose catalog is on, and a pod that does not run the pack's full bundle.
+ */
+async function publicPartAfter(slug: string, err: unknown): Promise<string> {
+  const publicSlug = publicPartSlugOf(slug);
+  if (
+    publicSlug === null ||
+    !PUBLIC_PART_AFTER.has(rendererBundleReasonCode(err) ?? "") ||
+    officialCatalogEnvOff() ||
+    (await installedRendererBundlePart(slug)) === "full"
+  ) {
+    throw err;
+  }
+  return publicSlug;
+}
+
+/** What the catalog's public read answered for a public part. */
+interface PublicPartRow {
+  version: string;
+  definition: Record<string, unknown>;
+  publishedAt: Date;
+  retired: boolean;
+}
+
+/**
+ * One anonymous GET of a public part from Synap's catalog (the source the
+ * catalog sync reads): `/api/packages/<publicSlug>?category=renderer-bundle`
+ * for the newest, `/api/packages/<publicSlug>/<version>` for one version.
+ * No token travels; the definition is admitted against the signed index.
+ */
+async function requestPublicPart(input: {
+  slug: string;
+  publicSlug: string;
+  version?: string | null;
+  timer?: RendererInstallTimer;
+}): Promise<PublicPartRow> {
+  const base = officialCatalogUrl().replace(/\/+$/, "");
+  if (!isSecureControlPlane(base)) {
+    throw refused(
+      RENDERER_BUNDLE_INSECURE_CONTROL_PLANE,
+      "This pod reads Synap's catalog over plain http, so it does not fetch the public renderers from it. Set CONTROL_PLANE_URL to an https:// address. Nothing was installed."
+    );
+  }
+  const path = input.version
+    ? `${encodeURIComponent(input.publicSlug)}/${encodeURIComponent(input.version)}`
+    : `${encodeURIComponent(input.publicSlug)}?category=renderer-bundle`;
+  let res: Response;
+  try {
+    const doFetch = () =>
+      fetch(`${base}/api/packages/${path}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    res = await (input.timer ? input.timer.time("fetch", doFetch) : doFetch());
+  } catch (err) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: `Synap's catalog did not answer (${
+        err instanceof Error ? err.message : String(err)
+      }). Retry later; nothing was installed.`,
+    });
+  }
+  if (res.status === 404 && input.version) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Version ${input.version} of the public renderers "${input.publicSlug}" is no longer in Synap's catalog: a newer version replaced it. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_VERSION_GONE },
+    });
+  }
+  if (res.status === 404) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Synap's catalog has no public renderers "${input.publicSlug}" for "${input.slug}".`,
+    });
+  }
+  if (!res.ok) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: `Synap's catalog answered ${res.status} for the public renderers "${input.publicSlug}". Retry later; nothing was installed.`,
+    });
+  }
+  const body = (await res.json().catch(() => null)) as {
+    package?: Record<string, unknown>;
+  } | null;
+  const pkg = body?.package;
+  const definition = pkg?.definition;
+  const publishedAt =
+    typeof pkg?.versionPublishedAt === "string"
+      ? new Date(pkg.versionPublishedAt)
+      : null;
+  if (
+    !pkg ||
+    typeof pkg.version !== "string" ||
+    pkg.version.length === 0 ||
+    !definition ||
+    typeof definition !== "object" ||
+    Array.isArray(definition) ||
+    !publishedAt ||
+    Number.isNaN(publishedAt.getTime())
+  ) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: `Synap's catalog returned no version, no definition or no publish date for the public renderers "${input.publicSlug}". Nothing was installed.`,
+    });
+  }
+  return {
+    version: pkg.version,
+    definition: definition as Record<string, unknown>,
+    publishedAt,
+    // The public read serves `retired` as null or `{ at, … }`.
+    retired: pkg.retired !== null && pkg.retired !== undefined,
+  };
 }
 
 /**
@@ -306,7 +485,25 @@ export async function fetchOfficialRendererBundleMeta(input: {
   slug: string;
   version?: string | null;
 }): Promise<RendererBundleMeta> {
-  const body = await requestOfficialRendererBundle({ ...input, meta: true });
+  let body: Record<string, unknown> | null;
+  try {
+    body = await requestOfficialRendererBundle({ ...input, meta: true });
+  } catch (err) {
+    // The public part has no metadata read of its own: its row is small,
+    // and its digest is computed here from what was served.
+    const publicSlug = await publicPartAfter(input.slug, err);
+    const row = await requestPublicPart({ ...input, publicSlug });
+    return {
+      slug: input.slug,
+      version: row.version,
+      contentHash: officialContentHash(RENDERER_BUNDLE_KIND, row.definition),
+      publishedAt: row.publishedAt,
+      retired: row.retired,
+      changes: Array.isArray(row.definition.changes)
+        ? readRendererBundleChanges(row.definition.changes)
+        : null,
+    };
+  }
   const pkg = (body?.package ?? null) as Record<string, unknown> | null;
   const publishedAt =
     typeof pkg?.publishedAt === "string" ? new Date(pkg.publishedAt) : null;
@@ -350,12 +547,32 @@ export async function admitOfficialRendererBundle(input: {
   fetched: FetchedRendererBundle;
 }): Promise<string> {
   const { definition, version } = input.fetched;
+  // The catalog row it came from: the pack's own, or its public part's.
+  const catalogSlug = input.fetched.catalogSlug ?? input.slug;
   const meta = definition._meta as { slug?: unknown } | undefined;
   const namedSlug = meta && typeof meta === "object" ? meta.slug : undefined;
-  if (namedSlug !== input.slug) {
+  if (namedSlug !== catalogSlug) {
     throw unverified(
-      `The renderer bundle served for "${input.slug}" names itself "${String(namedSlug)}". Nothing was installed.`
+      `The renderer bundle served for "${catalogSlug}" names itself "${String(namedSlug)}". Nothing was installed.`
     );
+  }
+  // A public part installs only AS its pack, read as that pack's public
+  // part; it never installs under its own catalog slug (a second pack
+  // beside the full bundle). Read from the signed body (`part`, `partOf`).
+  const isPublicPart =
+    rendererBundlePart(definition) === RENDERER_BUNDLE_PUBLIC_PART;
+  const servedAsPublicPart = input.fetched.part === RENDERER_BUNDLE_PUBLIC_PART;
+  if (isPublicPart || servedAsPublicPart) {
+    const why = servedAsPublicPart
+      ? publicPartRefusal(input.slug, definition)
+      : `"${input.slug}" is the public part of "${String(definition.partOf)}": install "${String(definition.partOf)}" instead.`;
+    if (why) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `${why} Nothing was installed.`,
+        cause: { reasonCode: RENDERER_BUNDLE_PUBLIC_PART_REFUSED },
+      });
+    }
   }
   if (input.version && version !== input.version) {
     throw unverified(
@@ -368,7 +585,7 @@ export async function admitOfficialRendererBundle(input: {
   const contentHash = officialContentHash(RENDERER_BUNDLE_KIND, definition);
   await assertOfficialDefinition({
     kind: RENDERER_BUNDLE_KIND,
-    slug: input.slug,
+    slug: catalogSlug,
     version,
     definition,
     contentHash,
@@ -478,7 +695,24 @@ export async function installOfficialRendererBundle(input: {
         });
       }
     }
-    installed = await installRendererBundle(fetched.definition, {
+    let definition = fetched.definition;
+    if (fetched.part === RENDERER_BUNDLE_PUBLIC_PART) {
+      // Never over the pack's full bundle: the fetch reads the public part
+      // only on a pod that does not run it, and this holds at install time
+      // too (a person's apply of a version seen earlier).
+      if ((await installedRendererBundlePart(input.slug)) === "full") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `This pod runs the full "${input.slug}" bundle, so its public part is not installed over it. Nothing was installed.`,
+          cause: { reasonCode: RENDERER_BUNDLE_PUBLIC_PART_REFUSED },
+        });
+      }
+      // Installed AS the pack: `_meta` is outside the digest, it is the
+      // identity this pod stamps.
+      const meta = (definition._meta ?? {}) as Record<string, unknown>;
+      definition = { ...definition, _meta: { ...meta, slug: input.slug } };
+    }
+    installed = await installRendererBundle(definition, {
       userId: input.userId,
       source: OFFICIAL_SOURCE_ID,
       version: fetched.version,

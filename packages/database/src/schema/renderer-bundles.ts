@@ -62,6 +62,12 @@ export const rendererBundles = pgTable("renderer_bundles", {
     .$type<RendererBundleDefaultsRow>()
     .notNull()
     .default({}),
+  /**
+   * 0523: `public` when the installed definition is a bundle's PUBLIC PART
+   * (`part: "public"`, Apache-2.0, read by any pod with no plan), null for a
+   * full bundle. Written by the install from the definition.
+   */
+  part: text("part"),
   /** The catalog source it came from (`synap`). */
   source: text("source").notNull(),
   installedBy: text("installed_by").notNull(),

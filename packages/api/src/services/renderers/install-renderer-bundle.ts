@@ -117,6 +117,10 @@ import {
   type RendererInstallTimer,
 } from "./install-timing.js";
 import {
+  RENDERER_BUNDLE_PUBLIC_PART,
+  rendererBundlePart,
+} from "./renderer-bundle-part.js";
+import {
   keepDefaultPackAfterInstall,
   RENDERER_PACKS_LOCK_KEY,
 } from "./renderer-pack-choices.js";
@@ -254,6 +258,22 @@ export async function readInstalledRendererBundleVersion(
     .where(eq(rendererBundles.slug, slug))
     .limit(1);
   return row?.version ?? null;
+}
+
+/** The part of `slug` this pod runs: `full`, `public`, or null when none is installed. */
+export async function installedRendererBundlePart(
+  slug: string
+): Promise<"full" | typeof RENDERER_BUNDLE_PUBLIC_PART | null> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ part: rendererBundles.part })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  if (!row) return null;
+  return row.part === RENDERER_BUNDLE_PUBLIC_PART
+    ? RENDERER_BUNDLE_PUBLIC_PART
+    : "full";
 }
 
 export async function installRendererBundle(
@@ -502,6 +522,8 @@ async function installTimed(
           reactVersion: def.reactVersion,
           kitExports: def.kitExports,
           defaults: def.defaults,
+          // Which part runs (0523): the public part, or the full bundle.
+          part: rendererBundlePart(def),
           source: options.source,
           installedBy: options.userId,
         };
