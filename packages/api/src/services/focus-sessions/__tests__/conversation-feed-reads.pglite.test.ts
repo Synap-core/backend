@@ -429,12 +429,6 @@ describe("the earlier settled run of a key: bounded, on the whole subject index"
       (s) => /from "events"/.test(s.sql) && /events prior/.test(s.sql)
     );
     expect(read).toHaveLength(1);
-    expect(read[0]!.sql).toMatch(
-      /prior\.subject_type = "events"\."subject_type"/
-    );
-    expect(read[0]!.sql).toMatch(
-      /prior\.timestamp > \$\d+::timestamptz - interval '7 days'/
-    );
     const r = await q<{ "QUERY PLAN": string }>(
       `EXPLAIN (COSTS OFF) ${read[0]!.sql}`,
       read[0]!.params
@@ -448,5 +442,13 @@ describe("the earlier settled run of a key: bounded, on the whole subject index"
     expect(probe, plan).toBeDefined();
     expect(probe).toMatch(/subject_type/);
     expect(probe).toMatch(/"?timestamp"? >/);
+    // And the SQL says both, checked after the plan so a plan regression
+    // is what a negative control shows first.
+    expect(read[0]!.sql).toMatch(
+      /prior\.subject_type = "events"\."subject_type"/
+    );
+    expect(read[0]!.sql).toMatch(
+      /prior\.timestamp > \$\d+::timestamptz - interval '7 days'/
+    );
   });
 });
