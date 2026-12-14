@@ -11579,27 +11579,39 @@
     },
     {
       "name": "synap_set_start_page",
-      "title": "Set space start page",
+      "title": "Set a space or project Home",
       "group": "build",
       "annotations": {
-        "title": "Set space start page",
+        "title": "Set a space or project Home",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+      "description": "Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot \"detail\". Governed: an agent always proposes — `proposed` is success.",
       "parameters": [
         {
           "name": "workspaceId",
           "type": "string",
-          "required": true,
-          "description": "Workspace UUID"
+          "required": false,
+          "description": "The space (workspace UUID). Not with projectId."
+        },
+        {
+          "name": "projectId",
+          "type": "string",
+          "required": false,
+          "description": "The project (UUID) instead of a space: its Home is a view, a document or none."
         },
         {
           "name": "viewId",
           "type": "string",
           "required": false,
           "description": "The view to open on: a bento, board or whiteboard."
+        },
+        {
+          "name": "documentId",
+          "type": "string",
+          "required": false,
+          "description": "The document to open on, full page: a markdown or HTML document you can read."
         },
         {
           "name": "cellKey",
@@ -11647,9 +11659,20 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "workspaceId": { "type": "string", "description": "Workspace UUID" },
+          "workspaceId": {
+            "description": "The space (workspace UUID). Not with projectId.",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "The project (UUID) instead of a space: its Home is a view, a document or none.",
+            "type": "string"
+          },
           "viewId": {
             "description": "The view to open on: a bento, board or whiteboard.",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "The document to open on, full page: a markdown or HTML document you can read.",
             "type": "string"
           },
           "cellKey": {
@@ -11680,8 +11703,7 @@
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
             "type": "string"
           }
-        },
-        "required": ["workspaceId"]
+        }
       }
     },
     {
