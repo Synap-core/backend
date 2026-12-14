@@ -458,6 +458,7 @@ function commitmentSql(): SQL {
  * SQL text: `classifyOwedAsk` for the slot aliased `slot` on the session
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
+ * PARKED slot (A4 check 3, `parkedAt`) is in no list; on a
  * stopped session only an ask that ends with it is Stopped
  * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
  * Review later (decision a93a7086) unless it blocks an open PR; a deliverable
@@ -483,6 +484,9 @@ export function needsYouSlotClassSql(
   return drizzleSql`(CASE
       WHEN NOT (${owedSlotPredicateIn(col(s, "expected_outputs"))}) THEN NULL
       WHEN ${plannedSessionSql(s)} THEN NULL
+      -- Parked (A4 check 3, \`isParked\`): owed, in no list.
+      WHEN coalesce(jsonb_typeof(slot->'parkedAt') = 'string'
+        AND slot->>'parkedAt' <> '', false) THEN NULL
       WHEN NOT ${realAskerSql()} THEN 'from_system'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'

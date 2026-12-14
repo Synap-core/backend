@@ -20,8 +20,11 @@ import {
   mergedMessage,
   notAskedBeforeFiling,
   notAskedMessage,
+  parkedBeforeFiling,
   type FileAskContext,
 } from "../file-ask-list.js";
+import { classifyOwedAsk } from "@synap-core/types/needs-you";
+import { newlyOwedSlots } from "../notify-needs-you.js";
 import { stampAskProvenance } from "../slot-asked-event.js";
 import { applyOutputMutations } from "../update-session.js";
 
@@ -413,5 +416,69 @@ describe("the checks before filing (A4): the same subject (1a, 4)", () => {
         openRoutine,
       ]).retiredAt
     ).toBeUndefined();
+  });
+});
+
+describe("the checks before filing (A4): parked on a machine fact (3)", () => {
+  const waiting = (moves: string, stakes?: "commitment"): ExpectedOutput =>
+    ({
+      ...BARE,
+      label: "Ship it once CI is green?",
+      ask: { mode: "confirm", ...(stakes ? { stakes } : {}) },
+      resolvesWhen: { moves },
+    }) as ExpectedOutput;
+  const parkedOf = (
+    slot: ExpectedOutput,
+    extra: Partial<FileAskContext> = {}
+  ) => checkBeforeFiling([], [slot], { now: NOW, ...extra })[0]!;
+
+  it("a routine question waiting on a PR, a thing or a proposal is filed parked", () => {
+    for (const moves of [
+      "pr:synap-core/backend#1917",
+      `entity:${ENTITY}`,
+      `proposal:${ENTITY}`,
+    ]) {
+      const out = parkedOf(waiting(moves));
+      expect(out.parkedAt, moves).toBe(NOW.toISOString());
+      expect(out.retiredAt).toBeUndefined();
+    }
+    expect(parkedBeforeFiling([], [parkedOf(waiting("pr:o/r#1"))])).toEqual([
+      "Ship it once CI is green?",
+    ]);
+  });
+
+  it("CONTROLS: a commitment, a date, an answer, no resolvesWhen are not parked", () => {
+    expect(
+      parkedOf(waiting("pr:o/r#1", "commitment")).parkedAt
+    ).toBeUndefined();
+    expect(parkedOf(waiting("date:2027-01-01")).parkedAt).toBeUndefined();
+    expect(parkedOf(waiting(`answer:${ENTITY}/x`)).parkedAt).toBeUndefined();
+    expect(parkedOf(BARE).parkedAt).toBeUndefined();
+  });
+
+  it("the vetted life the door stamps after the step parks it too", () => {
+    const out = parkedOf(BARE, {
+      resolvesWhenByLabel: new Map([["region", { moves: "pr:o/r#2" }]]),
+    });
+    expect(out.parkedAt).toBe(NOW.toISOString());
+  });
+
+  it("a parked question is in no needs-you list and never pushed", () => {
+    const parked = parkedOf(waiting("pr:o/r#1"));
+    expect(
+      classifyOwedAsk(
+        { ...parked, owedSince: NOW.toISOString(), askedBy: AGENT },
+        {
+          status: "active",
+          turnInFlight: false,
+          expectedOutputs: [parked],
+        } as never,
+        NOW
+      )
+    ).toBeNull();
+    expect(newlyOwedSlots([], [parked])).toEqual([]);
+    // CONTROL: the same question unparked is pushed.
+    const { parkedAt: _p, ...open } = parked;
+    expect(newlyOwedSlots([], [open as ExpectedOutput])).toHaveLength(1);
   });
 });

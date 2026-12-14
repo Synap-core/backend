@@ -127,6 +127,7 @@ const STORED: Required<
     sessionId: "88888888-8888-4888-8888-888888888888",
     key: "stripe-account",
   },
+  parkedAt: "2026-09-02T09:00:00.000Z",
 };
 
 /** The forgery an agent would attempt for each — every one a real attack. */
@@ -206,6 +207,8 @@ const FORGED: typeof STORED = {
     sessionId: "99999999-9999-4999-8999-999999999999",
     key: "forged-question",
   },
+  // …or filing it parked, with no card the person ever sees.
+  parkedAt: "2026-09-09T09:00:00.000Z",
 };
 
 const LABEL = "Launch brief";

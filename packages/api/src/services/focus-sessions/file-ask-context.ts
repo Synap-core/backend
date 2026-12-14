@@ -8,7 +8,10 @@
  * an ask), and only what their checks need:
  *   - the session's stored run params, when one is a param question (1b);
  *   - the `decisionStatus` of each entity a confirm's `ref` names (1c);
- *   - the properties of each entity a form's `ref` names (2).
+ *   - the properties of each entity a form's `ref` names (2);
+ *   - the owner's questions under the subject keys the write names, in
+ *     their sessions touched in the last 30 days (1a, 4);
+ *   - the lives the door vetted and stamps after the step (3).
  *
  * OWNER-FLOORED: only the owner's own entities are read (`entities.user_id`).
  * Anything else is simply absent, and a check with nothing to read files the
@@ -16,9 +19,30 @@
  * a wrong answer.
  */
 
-import { db, entities, focusSessions, and, eq, inArray } from "@synap/database";
+import {
+  db,
+  entities,
+  focusSessions,
+  and,
+  eq,
+  gte,
+  inArray,
+  or,
+  drizzleSql,
+} from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
-import type { FileAskContext } from "./file-ask-list.js";
+import { askNotAskedAgainRoomLine } from "@synap-core/types/ask";
+import { deriveSlotKeys } from "@synap-core/types/units";
+import { createLogger } from "@synap-core/core";
+import {
+  SAME_SUBJECT_WINDOW_DAYS,
+  type FileAskContext,
+  type NotAskedQuestion,
+  type SubjectQuestion,
+} from "./file-ask-list.js";
+
+/** At most this many sessions are read for the subject checks (1a, 4). */
+const SUBJECT_SESSIONS_MAX = 200;
 
 /** The session's stored run params (`metadata.params`). */
 const RUN_PARAMS_KEY = "params";
@@ -38,14 +62,80 @@ export async function readFileAskContext(input: {
   sessionId?: string | null;
   /** The slots the write may pose. */
   slots: readonly (ExpectedOutput | null | undefined)[];
+  /**
+   * The question lives the door vetted and stamps after the step
+   * (`askLife`): check 3 reads the ones still waiting (no receipt).
+   */
+  lives?: ReadonlyArray<{
+    label: string;
+    resolvesWhen: { moves: string };
+    resolvedBy?: unknown;
+  }>;
   now?: Date;
 }): Promise<FileAskContext> {
   const asks = input.slots.filter(
     (s): s is ExpectedOutput =>
       !!s && s.owner === "human" && (s.ask != null || "paramName" in s)
   );
-  const context: FileAskContext = { now: input.now ?? new Date() };
+  const waiting = (input.lives ?? []).filter((l) => !l.resolvedBy);
+  const context: FileAskContext = {
+    now: input.now ?? new Date(),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(waiting.length > 0
+      ? {
+          resolvesWhenByLabel: new Map(
+            waiting.map((l) => [
+              l.label.trim().toLowerCase(),
+              { moves: l.resolvesWhen.moves },
+            ])
+          ),
+        }
+      : {}),
+  };
   if (asks.length === 0) return context;
+
+  const keys = [
+    ...new Set(
+      asks
+        .map((s) => s.subjectKey)
+        .filter((k): k is string => typeof k === "string" && k.length > 0)
+    ),
+  ];
+  if (keys.length > 0) {
+    const since = new Date(
+      context.now!.getTime() - SAME_SUBJECT_WINDOW_DAYS * 86_400_000
+    );
+    const rows = await db
+      .select({ id: focusSessions.id, outputs: focusSessions.expectedOutputs })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.userId, input.userId),
+          gte(focusSessions.updatedAt, since),
+          or(
+            ...keys.map(
+              (k) =>
+                drizzleSql`${focusSessions.expectedOutputs} @> ${JSON.stringify([{ subjectKey: k }])}::jsonb`
+            )
+          )
+        )
+      )
+      .limit(SUBJECT_SESSIONS_MAX);
+    const wanted = new Set(keys);
+    const found: SubjectQuestion[] = [];
+    for (const row of rows) {
+      const outputs = Array.isArray(row.outputs)
+        ? (row.outputs as ExpectedOutput[])
+        : [];
+      const slotKeys = deriveSlotKeys(outputs);
+      outputs.forEach((slot, i) => {
+        if (slot?.subjectKey && wanted.has(slot.subjectKey) && slotKeys[i]) {
+          found.push({ sessionId: row.id, key: slotKeys[i]!, slot });
+        }
+      });
+    }
+    context.subjectQuestions = found;
+  }
 
   const wantsParams = asks.some(
     (s) => typeof (s as { paramName?: unknown }).paramName === "string"

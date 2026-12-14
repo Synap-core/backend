@@ -79,6 +79,8 @@ import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
   fileAskList,
+  parkedBeforeFiling,
+  parkedMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -423,6 +425,9 @@ export async function blockExpectedOutput(
           askedBy: params.agentUserId,
           askCause: params.askCause,
         },
+        // The checks that need no read (A4 check 3: parked on a machine
+        // fact); the ones that read the pod run on the list doors.
+        context: { now: new Date() },
       });
       return lockedAfter;
     },
@@ -459,30 +464,36 @@ export async function blockExpectedOutput(
     agentUserId: params.agentUserId ?? null,
   });
 
+  // Filed parked (A4 check 3): owed, but no push until its fact.
+  const parkedAdvice = parkedBeforeFiling(lockedBefore, lockedAfter).map(
+    parkedMessage
+  );
+
   // AFTER the stamp: tell the person (once per session window) that an agent
   // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
   // a slot that was already theirs is not a second hand-off.
-  await notifySessionNeedsYou({
-    sessionId: params.sessionId,
-    byAgent: !!params.agentUserId,
-    agentUserId: params.agentUserId,
-    reason: {
-      kind: "slots",
-      before: [slot],
-      after: [
-        {
-          ...slot,
-          owner: "human",
-          blockedReason: params.blockedReason,
-          ...(params.why?.trim() ? { why: params.why.trim() } : {}),
-          // The ask as stamped: the push builds its lock-screen quick answer
-          // (and the fingerprint it answers against) from it. Without it a
-          // typed ask pushed as a bare "open the app".
-          ...(params.ask ? { ask: params.ask } : {}),
-        },
-      ],
-    },
-  });
+  if (parkedAdvice.length === 0)
+    await notifySessionNeedsYou({
+      sessionId: params.sessionId,
+      byAgent: !!params.agentUserId,
+      agentUserId: params.agentUserId,
+      reason: {
+        kind: "slots",
+        before: [slot],
+        after: [
+          {
+            ...slot,
+            owner: "human",
+            blockedReason: params.blockedReason,
+            ...(params.why?.trim() ? { why: params.why.trim() } : {}),
+            // The ask as stamped: the push builds its lock-screen quick answer
+            // (and the fingerprint it answers against) from it. Without it a
+            // typed ask pushed as a bare "open the app".
+            ...(params.ask ? { ask: params.ask } : {}),
+          },
+        ],
+      },
+    });
 
   // THE QUESTION ENVELOPE (A3, `file-ask.ts`): what else a full question
   // carries, said to the agent that asked it (a system cause names its own),
@@ -520,11 +531,15 @@ export async function blockExpectedOutput(
     ...(blockGuidelines ? { blockGuidelines } : {}),
     ...(hint ? { hint } : {}),
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
-    ...(unblocksAdvice || lifeWarning || envelopeAdvice.length > 0
+    ...(unblocksAdvice ||
+    lifeWarning ||
+    envelopeAdvice.length > 0 ||
+    parkedAdvice.length > 0
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
             ...(lifeWarning ? [lifeWarning] : []),
+            ...parkedAdvice,
             ...envelopeAdvice,
           ],
         }

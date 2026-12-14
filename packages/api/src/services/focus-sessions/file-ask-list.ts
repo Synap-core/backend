@@ -89,7 +89,20 @@ export interface FileAskContext {
    * of their sessions touched in the last 30 days: checks 1a and 4.
    */
   subjectQuestions?: ReadonlyArray<SubjectQuestion>;
+  /**
+   * The `resolvesWhen` the door vetted for a question and stamps after this
+   * step (`askLife`), by normalized label: check 3 reads it when the slot
+   * does not carry one yet.
+   */
+  resolvesWhenByLabel?: ReadonlyMap<string, { moves: string }>;
 }
+
+/**
+ * The machine facts a parked question may wait on (check 3): a PR, a thing's
+ * move, a proposal's decision. Never an answer (a person) or a date (a
+ * reminder the person should see).
+ */
+const MACHINE_FACT_REFS = ["pr:", "entity:", "proposal:"] as const;
 
 /** One stored question of the owner, where it lives. */
 export interface SubjectQuestion {
@@ -183,7 +196,8 @@ function checkSameSubject(
   slot: ExpectedOutput,
   ask: Ask,
   context: FileAskContext,
-  at: string
+  at: string,
+  which: "answered" | "merged"
 ): ExpectedOutput {
   const key = slot.subjectKey;
   if (!key || !context.subjectQuestions?.length) return slot;
@@ -218,7 +232,7 @@ function checkSameSubject(
         Date.parse(String(y.slot.answer!.answeredAt)) -
         Date.parse(String(x.slot.answer!.answeredAt))
     );
-  const reuse = answered[0];
+  const reuse = which === "answered" ? answered[0] : undefined;
   if (reuse) {
     return answeredBy(
       slot,
@@ -227,6 +241,7 @@ function checkSameSubject(
       at
     );
   }
+  if (which !== "merged") return slot;
   const under = same.find(
     (q) =>
       isOpen(q.slot) &&
@@ -300,7 +315,48 @@ function checkOne(
       }
     }
   }
-  return ask ? checkSameSubject(slot, ask, context, at) : slot;
+  if (!ask) return slot;
+  const reused = checkSameSubject(slot, ask, context, at, "answered");
+  if (reused !== slot) return reused;
+  const parked = parkOnMachineFact(slot, ask, context, at);
+  if (parked !== slot) return parked;
+  return checkSameSubject(slot, ask, context, at, "merged");
+}
+
+/**
+ * Check 3 (lead decision 14 Dec): a ROUTINE question that waits on a machine
+ * fact is filed PARKED: owed, no card, no push (`parkedAt`). Its Wait closes
+ * it when the fact arrives; at its lapse it goes back to the asker. Pure.
+ */
+function parkOnMachineFact(
+  slot: ExpectedOutput,
+  ask: Ask,
+  context: FileAskContext,
+  at: string
+): ExpectedOutput {
+  if (effectiveAskStakes({ ask }) === "commitment") return slot;
+  const moves =
+    slot.resolvesWhen?.moves ??
+    context.resolvesWhenByLabel?.get(norm(slot.label))?.moves;
+  if (typeof moves !== "string") return slot;
+  if (!MACHINE_FACT_REFS.some((p) => moves.startsWith(p))) return slot;
+  return { ...slot, parkedAt: at };
+}
+
+/** The questions this write filed parked (check 3): their labels. Pure. */
+export function parkedBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): string[] {
+  const was = new Set(before.filter((o) => o?.parkedAt).map((o) => o.label));
+  return after
+    .filter((o) => !!o?.parkedAt && !o.retiredAt && !was.has(o.label))
+    .map((o) => o.label);
+}
+
+/** What the door says for {@link parkedBeforeFiling}. */
+export function parkedMessage(label: string): string {
+  return `"${label}" was filed parked: it waits on a machine fact (its resolvesWhen), so the person gets no card and no push. It closes by itself when the fact arrives, or comes back to you at its lapse.`;
 }
 
 /**
