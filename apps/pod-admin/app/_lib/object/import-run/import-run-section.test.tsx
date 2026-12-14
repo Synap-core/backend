@@ -100,9 +100,11 @@ const counts = (over: Record<string, unknown> = {}) => ({
   created: 12,
   unchanged: 2,
   needsAHome: null,
+  alreadyInPod: null,
   unaccounted: 2,
   surplus: 0,
   structureFailed: null,
+  notStructured: null,
   ...over,
 });
 
@@ -337,6 +339,15 @@ describe("ImportRunSection — a run", () => {
       items: { ...run().items, failed: entry([]) },
     });
     expect(draw()).toContain("3 files couldn’t be read");
+  });
+
+  it("says how many files were imported as plain notes", () => {
+    h.data = run({ counts: counts({ notStructured: null }) });
+    expect(draw()).not.toContain("imported as plain note");
+    h.data = run({ counts: counts({ notStructured: 2 }) });
+    expect(draw()).toContain(
+      "2 files imported as plain notes: nothing was drawn out of them"
+    );
   });
 
   it("draws what needs a home, a re-import and the folders (behind a disclosure)", () => {

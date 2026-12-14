@@ -34630,6 +34630,8 @@ export type ImportQualityReport = {
 		 */
 		degradedToNote?: number;
 		filesFailed?: number;
+		/** Files imported as their own note only: the model gave no answer. */
+		filesNotStructured?: number;
 		filesProcessed?: number;
 		linkedExisting: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
@@ -37060,12 +37062,22 @@ export interface ImportRunCounts {
 	created: number;
 	unchanged: number | null;
 	needsAHome: number | null;
+	/**
+	 * Files whose record the pod already held (matched by name or by a strong
+	 * signal): linked to it, not staged again.
+	 */
+	alreadyInPod: number | null;
 	/** The source held more than the pod accounts for: never reached the pod. */
 	unaccounted: number | null;
 	/** The pod holds more than the newest analyze recorded. */
 	surplus: number | null;
 	/** Files the newest analyze says it could not read (not per item). */
 	structureFailed: number | null;
+	/**
+	 * Files the newest analyze imported as their own note only: the model gave
+	 * no answer, so nothing was drawn out of them (not per item).
+	 */
+	notStructured: number | null;
 }
 export interface ImportRunReimport {
 	changed: number;

@@ -109,6 +109,11 @@ vi.mock("./_shared.js", async (importOriginal) => {
 
 // Imports must come AFTER vi.mock (ESM hoisting handles this).
 import { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  runWithCallingKey,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { registerCaptureRoutes } from "./capture.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -698,5 +703,51 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
 
     expect(res.status).toBe(403);
     expect(sendMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /import/corpus-job/:jobId — a scoped key follows the job it queued", () => {
+  // An agent's or a computer's key: limited permissions, every space.
+  const scoped: KeyGrant = {
+    scopes: [
+      {
+        permissions: ["entity.*.read", "entity.*.create"],
+        workspaceIds: null,
+        projectIds: null,
+        entityIds: null,
+      },
+    ],
+    clientId: null,
+  };
+  const poll = (key: string) =>
+    runWithGrant(scoped, () =>
+      runWithCallingKey(key, () =>
+        buildTestApp().request(`/import/corpus-job/${JOB_ID}`)
+      )
+    );
+  const job = (apiKeyId: string | null) =>
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      apiKeyId,
+      createdOn: null,
+      completedOn: null,
+    });
+
+  it("reads the job its own key queued (it was refused: the CLI said 'waiting for a worker' for 10 min)", async () => {
+    job("key-a");
+    const res = await poll("key-a");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      jobId: JOB_ID,
+      state: "completed",
+    });
+  });
+
+  it("never reads a job another key queued, or one a person queued", async () => {
+    job("key-b");
+    expect((await poll("key-a")).status).toBe(404);
+    job(null);
+    expect((await poll("key-a")).status).toBe(404);
   });
 });

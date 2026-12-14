@@ -58,7 +58,7 @@ export function runGroups(view: RunView): RunGroup[] {
 }
 
 export type ReconcilePart =
-  "source" | "staged" | "unchanged" | "needsAHome" | "surplus";
+  "source" | "staged" | "alreadyInPod" | "unchanged" | "needsAHome" | "surplus";
 
 /**
  * The reconcile line, part by part. A number the run did not record, and a
@@ -75,6 +75,7 @@ export function reconcileParts(
   };
   add("source", counts.source);
   add("staged", counts.staged);
+  add("alreadyInPod", counts.alreadyInPod);
   add("unchanged", counts.unchanged);
   add("needsAHome", counts.needsAHome);
   add("surplus", counts.surplus, true);

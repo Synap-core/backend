@@ -29,6 +29,8 @@ export const en = {
   "items.unchanged":
     "{n, plural, one {# unchanged since the last import} other {# unchanged since the last import}}",
   "items.needsAHome": "{n, plural, one {# needs a home} other {# need a home}}",
+  "items.alreadyInPod":
+    "{n, plural, one {# already in your pod, linked} other {# already in your pod, linked}}",
   "items.unaccounted":
     "{n, plural, one {# never reached the pod.} other {# never reached the pod.}}",
   "items.unaccountedWhat": "Run the same import again: only these are sent.",
@@ -36,6 +38,8 @@ export const en = {
     "{n, plural, one {# more than the source listed} other {# more than the source listed}}",
   "items.structureFailed":
     "{n, plural, one {# file couldn’t be read} other {# files couldn’t be read}}",
+  "items.notStructured":
+    "{n, plural, one {# file imported as a plain note: nothing was drawn out of it} other {# files imported as plain notes: nothing was drawn out of them}}",
   "items.truncated":
     "A very large run: these counts cover only the part the pod could read at once.",
   "items.failedWhat":
@@ -88,6 +92,8 @@ export const fr: Catalog<typeof en> = {
   "items.unchanged":
     "{n, plural, one {# inchangé depuis le dernier import} other {# inchangés depuis le dernier import}}",
   "items.needsAHome": "{n, plural, one {# à ranger} other {# à ranger}}",
+  "items.alreadyInPod":
+    "{n, plural, one {# déjà dans votre pod, relié} other {# déjà dans votre pod, reliés}}",
   "items.unaccounted":
     "{n, plural, one {# n’est jamais arrivé dans le pod.} other {# ne sont jamais arrivés dans le pod.}}",
   "items.unaccountedWhat":
@@ -96,6 +102,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# de plus que la source} other {# de plus que la source}}",
   "items.structureFailed":
     "{n, plural, one {# fichier n’a pas pu être lu} other {# fichiers n’ont pas pu être lus}}",
+  "items.notStructured":
+    "{n, plural, one {# fichier importé comme simple note : rien n’en a été tiré} other {# fichiers importés comme simples notes : rien n’en a été tiré}}",
   "items.truncated":
     "Un très gros import : ces chiffres ne couvrent que la part que le pod a pu lire d’un coup.",
   "items.failedWhat":

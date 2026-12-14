@@ -170,7 +170,9 @@ describe("readImportRun", () => {
     );
     const p = await proposal(run, "pending", {
       sourceDocumentIds: [a, b, c],
-      quality: { counts: { filesProcessed: 6, filesFailed: 1 } },
+      quality: {
+        counts: { filesProcessed: 6, filesFailed: 1, filesNotStructured: 2 },
+      },
       corpusMap: {
         folders: 1,
         folderNotes: 0,
@@ -191,9 +193,11 @@ describe("readImportRun", () => {
       created: 0,
       unchanged: null,
       needsAHome: null,
+      alreadyInPod: 0,
       unaccounted: 2,
       surplus: 0,
       structureFailed: 1,
+      notStructured: 2,
     });
     expect(view.items.proposed.rows.map((r) => r.id)).toEqual([a, b]);
     expect(view.items.proposed.rows[0]).toMatchObject({
@@ -231,6 +235,32 @@ describe("readImportRun", () => {
     if (!view || view.status !== "import") throw new Error("not an import");
     expect(view.counts.source).toBe(3);
     expect(view.counts.unaccounted).toBe(3);
+  });
+
+  it("a file linked to a record the pod already held reached the pod (never 'never reached')", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const ids = [
+      await item({ sessionId: run, path: "a" }),
+      await item({ sessionId: run, path: "b" }),
+    ];
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: ids } })]
+    );
+    await proposal(run, "pending", {
+      sourceDocumentIds: ids,
+      reimport: { files: 6, unchanged: 0, deletedInPod: 0 },
+      identities: { matchedByName: 3, linkedBySignal: 1 },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts).toMatchObject({
+      source: 6,
+      staged: 2,
+      alreadyInPod: 4,
+      unaccounted: 0,
+      surplus: 0,
+    });
   });
 
   it("surfaces a pod that holds more than the source recorded, never clamps it to zero", async () => {

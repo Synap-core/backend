@@ -20,6 +20,7 @@ import { getDefaultActiveService } from "../../../utils/intelligence-routing.js"
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
 import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
+import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
@@ -579,6 +580,16 @@ export function registerCaptureRoutes(app: HubHono): void {
       // the corpus. Only the submitter may read it — an unrelated caller gets
       // the same 404 as a nonexistent job (no existence oracle).
       if (!job || job.userId !== userId) {
+        return c.json({ error: "No such corpus-import job" }, 404);
+      }
+      // A scoped key reads only the job IT queued (the enqueue door stamps
+      // its key on the job): the person's other runs stay out of its reach.
+      // Without this door a scoped key (an agent's, the CLI's computer key)
+      // could not follow its own import at all (dogfood 14 Dec 2026).
+      if (
+        isFencedGrant(getRequestGrant()) &&
+        (!job.apiKeyId || job.apiKeyId !== getRequestApiKeyId())
+      ) {
         return c.json({ error: "No such corpus-import job" }, 404);
       }
 

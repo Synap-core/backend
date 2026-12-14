@@ -136,6 +136,23 @@ describe("reconcileParts", () => {
       "staged",
     ]);
   });
+
+  it("says the files the pod already held (linked) as a part of the line", () => {
+    const counts = {
+      source: 239,
+      staged: 235,
+      alreadyInPod: 4,
+      unchanged: null,
+      needsAHome: null,
+      unaccounted: 0,
+      surplus: 0,
+    } as unknown as RunCounts;
+    expect(reconcileParts(counts).map((p) => [p.key, p.n])).toEqual([
+      ["source", 239],
+      ["staged", 235],
+      ["alreadyInPod", 4],
+    ]);
+  });
 });
 
 describe("the Import playbook's stage keys", () => {
