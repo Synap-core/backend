@@ -290,6 +290,9 @@ export async function insertLinks(
         metadata: input.metadata ?? {},
         createdBy:
           input.createdBy === undefined ? actor.userId : input.createdBy,
+        // Said, not left to the column default: the door writes the state it
+        // means (and a release or a delete reads it back).
+        state: "active" as const,
       }))
     )
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
