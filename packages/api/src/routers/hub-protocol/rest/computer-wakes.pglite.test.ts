@@ -155,6 +155,7 @@ beforeAll(async () => {
       process_key text NOT NULL DEFAULT '', process_host text, process_started_at timestamptz,
       state text, state_since timestamptz, state_reported_at timestamptz, model text,
       provider text, exit_code text, verdict text, launched_by text,
+      run_epoch integer, fenced_at timestamptz, fenced_by text,
       first_seen_at timestamptz NOT NULL DEFAULT now(),
       last_seen_at timestamptz NOT NULL DEFAULT now());
     -- The runners' reopen door reads the installed agent templates.

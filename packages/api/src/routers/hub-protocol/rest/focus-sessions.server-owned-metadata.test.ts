@@ -187,6 +187,41 @@ describe("Hub PATCH — server-owned session metadata is never the caller's", ()
     expect(mergedMetadata()).toEqual({ note: "kept" });
   });
 
+  it("a forged hand time is dropped: only a roster add marks when an agent was handed (review of #1867)", async () => {
+    // A forged future time fakes a hand-back to the worker (orient's
+    // `handedToYou`) and hides a session nobody runs from the person; a
+    // broken one failed every read that cast it.
+    await patch({
+      metadata: {
+        handedAt: { [AGENT_ID]: "2099-01-01T00:00:00.000Z" },
+        note: "kept",
+      },
+    });
+    expect((h.gated[0]!.data as Record<string, unknown>).metadata).toEqual({
+      note: "kept",
+    });
+    expect(mergedMetadata()).toEqual({ note: "kept" });
+  });
+
+  it("the shared merge (MCP update, the approval replay) never writes nor removes a server-owned key", async () => {
+    const { mergeSessionMetadataSql } =
+      await import("../../../services/focus-sessions/update-session.js");
+    const { sql, params } = new PgDialect().sqlToQuery(
+      mergeSessionMetadataSql({
+        handedAt: { [AGENT_ID]: "2099-01-01T00:00:00.000Z" },
+        startedByAgentId: null,
+        titleSource: "agent",
+      })
+    );
+    const json = params.find(
+      (p): p is string => typeof p === "string" && p.startsWith("{")
+    );
+    expect(JSON.parse(json!)).toEqual({ titleSource: "agent" });
+    // `null` would REMOVE the key: a server-owned key is never removed here.
+    expect(params).not.toContain("startedByAgentId");
+    expect(sql).toContain("COALESCE");
+  });
+
   it("the merge happens in SQL, over the row's current metadata", async () => {
     await patch({ metadata: { note: "kept" }, title: "Renamed" });
     const { sql } = new PgDialect().sqlToQuery(

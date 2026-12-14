@@ -28190,6 +28190,12 @@ export interface SessionRunner {
 	agentUserId: string | null;
 	/** The computer hosting the agent (`users.id` of a `machine` agent user). */
 	machineUserId: string | null;
+	/**
+	 * Where it runs, as a person reads it: its computer's name, else the host
+	 * its process named (`computerOf`, the run fence's one reading); null =
+	 * unknown. Absent on a row not built by the loader.
+	 */
+	computer?: string | null;
 	/** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
 	processId: string;
 	/** That process's host and start time, as it named itself. */
@@ -28223,6 +28229,23 @@ export interface SessionRunner {
 	 */
 	exitCode?: string | null;
 	verdict?: string | null;
+	/**
+	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
+	 * claim order; `null` = not a worker's run. Absent on a row not built by
+	 * the loader.
+	 */
+	epoch?: number | null;
+	/**
+	 * The run was REPLACED (0510): when, by what (`fenced_by`: the newer run's
+	 * process key, `handoff` or `closed`) and the epoch of the run that took
+	 * over (`null` = not a newer run, or not among the rows read). Absent = it
+	 * was not replaced. A fenced runner reads `ended` and not live.
+	 */
+	fenced?: {
+		at: string;
+		by: string;
+		epoch: number | null;
+	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -28293,6 +28316,20 @@ export interface HolderRunner {
 	 */
 	exitCode: string | null;
 	verdict: string | null;
+	/**
+	 * This run TOOK OVER from an earlier run of the session that was replaced
+	 * by its claim (0510, the run fence): its own epoch, and where the replaced
+	 * run ran and when it was last heard from. Absent = it replaced no run.
+	 */
+	tookOver?: {
+		epoch: number | null;
+		from: {
+			/** Its computer's name, else the host it named (`computerOf`); null = unknown. */
+			computer: string | null;
+			/** When the replaced run last called the pod. */
+			lastSeenAt: string;
+		};
+	};
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
@@ -29502,6 +29539,13 @@ export interface StartHere {
 		countIsLowerBound: boolean;
 		items: Array<{
 			goal: string | null;
+			/**
+			 * When THIS agent was last put on the session's roster (ISO, pod
+			 * clock): the add that put it there (a hand-off, `addAgentId`, a
+			 * roster set that brought it), else the session's start. A roster
+			 * patch that keeps it never moves it. Absent on an older pod.
+			 */
+			handedAt?: string;
 			id: string;
 			/** With `resume`: its last activity (ISO); null when unmeasured. */
 			quietSince?: string | null;

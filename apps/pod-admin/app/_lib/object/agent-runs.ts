@@ -52,6 +52,15 @@ export interface HolderRunnerLike {
   lastSeenAt: string | null;
   exitCode?: string | null;
   verdict?: string | null;
+  /** It replaced an earlier run of the session by its claim (the run fence); absent = none. */
+  tookOver?: {
+    epoch: number | null;
+    from: {
+      /** Its computer's name, else the host it named; null = unknown. */
+      computer: string | null;
+      lastSeenAt: string;
+    };
+  };
 }
 
 export interface HolderLike {
@@ -96,6 +105,13 @@ export type SessionRunView =
       /** What the run says it is doing ("Working", "Waiting for your answer"). */
       label: string;
       since: string | null;
+      /**
+       * It took over from an earlier run that stopped answering (the run
+       * fence): its run number, the earlier run's computer (its name, else
+       * the host it named, as the pod reads it; null = unknown) and when that
+       * run was last heard from. Absent = none.
+       */
+      tookOver?: { epoch: number; computer: string | null; stoppedAt: string };
     }
   | {
       kind: "ended";
@@ -186,15 +202,26 @@ export function sessionRunView(
     return { kind: "none" };
   }
   if (runner.live) {
+    const computer = runComputer(agent);
+    const took = runner.tookOver;
     return {
       kind: "live",
       agent: runAgent(agent),
-      computer: runComputer(agent),
+      computer,
       tone: resolveWaitKindState(holder.waitKind).tone,
       label:
         resolveRunnerStateLabel(runner.state) ||
         resolveWaitKindLabel(holder.waitKind),
       since: runner.stateSince ?? holder.since,
+      ...(took && took.epoch !== null
+        ? {
+            tookOver: {
+              epoch: took.epoch,
+              computer: took.from.computer,
+              stoppedAt: took.from.lastSeenAt,
+            },
+          }
+        : {}),
     };
   }
   return {
