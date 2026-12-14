@@ -3879,6 +3879,7 @@ export async function updateFocusSession(
   let outputsAfter: OutputItem[] = [];
   // The `slot_asked` facts this patch (and its grade slots) owed.
   let askedOwed: OwedEvent[] = [];
+  let negAsked: { before: OutputItem[]; after: OutputItem[] } | undefined;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -3971,13 +3972,7 @@ export async function updateFocusSession(
         });
         // The asks this patch POSED, owed with it (`slot-asked-event.ts`):
         // diffed on the same locked base, so only its own asks are recorded.
-        askedOwed = await oweSlotsAsked(tx, {
-          userId,
-          sessionId,
-          before: current,
-          after: applied.outputs,
-          agentUserId: agentUserId ?? null,
-        });
+        negAsked = { before: current, after: applied.outputs };
       }
       // The one session status write when `set` carries a status.
       return writeSessionPatch(tx, {
@@ -4001,6 +3996,15 @@ export async function updateFocusSession(
       throw err;
     });
   if (!Array.isArray(written)) return written;
+  // NEGCTL: owed after the commit, outside the patch's transaction.
+  if (negAsked) {
+    askedOwed = await oweSlotsAsked(db, {
+      userId,
+      sessionId,
+      ...negAsked,
+      agentUserId: agentUserId ?? null,
+    });
+  }
   const [updated] = written;
   await stampSessionUpdate({
     proposalId: receiptId && undoable ? receiptId : undefined,
