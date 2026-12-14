@@ -21,6 +21,7 @@ import {
 import type { ProcessRead, ProcessStep } from "@synap-core/types/processes";
 import { actionPhrase } from "@synap-core/types/automations";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { needEntryLabel } from "../../../(admin)/processes/_lib/process-page";
 import { BESIDE_PARAM } from "../../beside/beside-model";
 
@@ -471,4 +472,129 @@ export function automationStepDetail(
       }),
     facts: automationStepFacts(type, data),
   };
+}
+
+// ── Editing a process step (the approved mockup's states 3 and 4) ──────────
+
+/** What the person may change of a step in the panel: its name, its instruction. */
+export interface StepEdit {
+  name: string;
+  goal: string;
+}
+
+/** The form a step opens on. */
+export function stepEditOf(step: Pick<ProcessStep, "name" | "goal">): StepEdit {
+  return { name: step.name, goal: step.goal ?? "" };
+}
+
+/** Whether the form holds a change worth saving (a name is required). */
+export function stepEditSavable(
+  step: Pick<ProcessStep, "name" | "goal">,
+  edit: StepEdit
+): boolean {
+  const name = edit.name.trim();
+  return (
+    name.length > 0 &&
+    (name !== step.name.trim() || edit.goal.trim() !== (step.goal ?? "").trim())
+  );
+}
+
+/**
+ * What a save stands on: the stored stages as `playbooks.get` returned them
+ * (whole and raw: `playbooks.update` `stages` REPLACES the list, so nothing
+ * of a stage may be dropped on the way) and the definition version they were
+ * read at (the door's compare-and-set, `expectedVersion`).
+ */
+export type StepEditSource =
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "ready"; stages: Row[]; version: number };
+
+export function stepEditSourceOf(read: {
+  data: unknown;
+  isError: boolean;
+}): StepEditSource {
+  if (read.isError) return { state: "failed" };
+  if (read.data === undefined) return { state: "loading" };
+  const row = read.data;
+  if (
+    !isRow(row) ||
+    !Array.isArray(row.stages) ||
+    !row.stages.every(isRow) ||
+    typeof row.version !== "number"
+  ) {
+    return { state: "failed" };
+  }
+  return { state: "ready", stages: row.stages, version: row.version };
+}
+
+/**
+ * The `playbooks.update` input of one step's edit: the WHOLE stored list with
+ * this one stage's `name` and `goal` changed (an emptied instruction removes
+ * the key), every other stage and every other field as stored, under the
+ * version it was read at. Null when the stored list no longer holds the step.
+ */
+export function stepEditInput(
+  playbookId: string,
+  source: { stages: Row[]; version: number },
+  stepKey: string,
+  edit: StepEdit
+): { id: string; expectedVersion: number; stages: Row[] } | null {
+  if (!source.stages.some((s) => s.key === stepKey)) return null;
+  const goal = edit.goal.trim();
+  return {
+    id: playbookId,
+    expectedVersion: source.version,
+    stages: source.stages.map((stage) => {
+      if (stage.key !== stepKey) return stage;
+      const { goal: _stored, ...rest } = stage;
+      return { ...rest, name: edit.name.trim(), ...(goal ? { goal } : {}) };
+    }),
+  };
+}
+
+/** How a save ended. `proposed` is a success: the change waits for approval. */
+export type StepSaveOutcome =
+  | { state: "saved" }
+  | { state: "proposed"; proposalId: string }
+  | { state: "conflict" }
+  | { state: "refused" }
+  | { state: "signed-out" }
+  | { state: "failed"; detail: string | null };
+
+/** The door's answer, read: applied, or sent for review. */
+export function stepSaveAnswer(out: unknown): StepSaveOutcome {
+  if (isRow(out) && out.status === "proposed" && text(out.proposalId)) {
+    return { state: "proposed", proposalId: text(out.proposalId)! };
+  }
+  if (isRow(out) && out.status === "updated") return { state: "saved" };
+  // An answer this page does not know is never shown as saved.
+  return { state: "failed", detail: null };
+}
+
+/** The door's refusal, read: a conflict and a refusal are said as what they are. */
+export function stepSaveFailure(err: unknown): StepSaveOutcome {
+  const code = isRow(err) && isRow(err.data) ? text(err.data.code) : null;
+  if (code === "CONFLICT") return { state: "conflict" };
+  if (code === "FORBIDDEN") return { state: "refused" };
+  if (code === "UNAUTHORIZED") return { state: "signed-out" };
+  return {
+    state: "failed",
+    detail: err instanceof Error ? text(err.message) : null,
+  };
+}
+
+/**
+ * Whether the reader may change this process, as the door decides it
+ * (`assertWorkspaceWrite`): a space's process, by a member holding a writing
+ * role there. A pod-wide process (no space) is refused by the door for
+ * everyone ("system-managed"). `role` undefined: the reader's spaces could
+ * not be read, or they hold no seat there: no Edit is drawn (the door would
+ * refuse, or nobody can tell).
+ */
+export function mayEditProcess(
+  workspaceId: string | null,
+  role: string | null | undefined
+): boolean {
+  return workspaceId !== null && isSpaceWriteRole(role);
 }

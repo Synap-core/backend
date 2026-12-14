@@ -53,6 +53,8 @@ describe("step runner words", () => {
 
 describe("step field words (the step panel's labels)", () => {
   it("names the approved labels, each field its own words", () => {
+    expect(resolveStepFieldLabel("name")).toBe("Name");
+    expect(resolveStepFieldLabel("name", { locale: "fr" })).toBe("Nom");
     expect(resolveStepFieldLabel("goal")).toBe("Instruction");
     expect(resolveStepFieldLabel("runner")).toBe("Worked by");
     expect(resolveStepFieldLabel("tools")).toBe("Uses");

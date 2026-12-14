@@ -2719,6 +2719,7 @@ export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
  * words (`trackStepGateLabel`, `@synap-core/types/units`).
  */
 export const STEP_FIELD_LABELS = {
+  name: "Name",
   goal: "Instruction",
   runner: "Worked by",
   tools: "Uses",

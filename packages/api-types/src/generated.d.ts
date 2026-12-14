@@ -63817,6 +63817,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						target: "subject_document_section";
 					} | undefined;
 				}[] | undefined;
+				expectedVersion?: number | undefined;
 				goalTemplate?: string | undefined;
 				guidance?: {
 					[x: string]: unknown;
