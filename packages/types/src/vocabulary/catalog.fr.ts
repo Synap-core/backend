@@ -669,6 +669,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "agentWake.refusal.no_computer": "Aucun ordinateur",
   "agentWake.refusal.no_waker": "Rien ne peut encore le démarrer",
   "agentWake.refusal.computer_offline": "Ordinateur hors ligne",
+  "agentWake.refusal.cli_outdated": "Synap n’est plus à jour",
   "agentWake.refusal.wakes_off": "Démarrage des agents désactivé",
   "agentWake.fix.paused":
     "Il est en pause. Reprenez-le pour qu’il accepte de nouveau du travail.",
@@ -684,6 +685,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Rien sur son ordinateur ne démarre encore d’agents. Configurez cet ordinateur pour qu’il démarre ses agents.",
   "agentWake.fix.computer_offline":
     "Son ordinateur est hors ligne. Allumez-le ou démarrez Synap dessus.",
+  "agentWake.fix.cli_outdated":
+    "Synap sur son ordinateur est trop ancien pour le démarrer. Mettez Synap à jour sur cet ordinateur.",
   "agentWake.fix.wakes_off":
     "Son ordinateur est réglé pour ne pas démarrer d’agents. Réactivez-le sur cet ordinateur.",
   // ── Device statuses: `deviceStatus.<status>` (the Devices page) ──
@@ -832,6 +835,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
+  "vocabulary.refusal.cliUpdate.installs_off":
+    "Activez «\u00a0Installe depuis le pod\u00a0» pour cet ordinateur, ou exécutez `synap update` dessus.",
+  "vocabulary.refusal.trustedFolder":
+    "Un dossier de confiance est un chemin complet\u00a0: il commence par / ou ~/, ne contient pas .., et n’est jamais le disque entier ni un dossier personnel lui-même.",
   "vocabulary.workProtocol.code": "le travail de code",
   "vocabulary.workProtocol.work-folder":
     "les exécutions de playbook sur les données du pod",
