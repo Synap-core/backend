@@ -398,8 +398,14 @@ export async function fenceImportPlacement(
 const NAME_A_WORKSPACE =
   "A key limited to spaces files its import in one of them: name a workspace, use --home-map, or give the items a workspaceId.";
 
-/** The most counted space (first seen wins a tie), or undefined. */
-function majoritySpace(count: ReadonlyMap<string, number>): string | undefined {
+/**
+ * THE majority rule of an import's homes: the most counted space, the first
+ * seen winning a tie; undefined when none is counted. Also read by
+ * `majorityWorkspaceFromHomes` (structuring.ts).
+ */
+export function majoritySpace(
+  count: Iterable<readonly [string, number]>
+): string | undefined {
   let best: string | undefined;
   let bestN = 0;
   for (const [id, n] of count) if (n > bestN) [best, bestN] = [id, n];

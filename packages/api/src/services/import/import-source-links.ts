@@ -76,6 +76,12 @@ export async function readImportSourceLinks(
       "import source root holds an unusually large number of links"
     );
   }
+  // A source FILE attached as provenance also takes `document_id`: the one
+  // rule that tells a body from it (loaded only when some row has a document).
+  const bodyIdOf = rows.some((r) => r.documentId)
+    ? (await import("../../utils/store-entity-source-blob.js"))
+        .entityBodyDocumentIdFrom
+    : null;
   return indexImportSourceLinks(
     rows.map((r) => ({
       path: r.path,
@@ -84,8 +90,10 @@ export async function readImportSourceLinks(
       title: r.title,
       contentHash: r.contentHash,
       sourcePath: r.sourcePath,
-      hasBodyDocument:
-        !!r.documentId && r.documentId !== r.sourceFileDocumentId,
+      hasBodyDocument: !!bodyIdOf?.({
+        documentId: r.documentId,
+        properties: { sourceFileDocumentId: r.sourceFileDocumentId },
+      }),
       deleted: r.deletedAt !== null,
     }))
   );

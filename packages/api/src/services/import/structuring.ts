@@ -42,6 +42,7 @@ import {
   findPriorCaptureGraphProposal,
 } from "../../utils/pending-capture-dedup.js";
 import type { OrchestratorContext } from "./types.js";
+import { majoritySpace } from "./item-homes.js";
 import {
   identitySignalsOf,
   type PodIdentityCandidate,
@@ -116,15 +117,7 @@ export function computeImportHomes(
 export function majorityWorkspaceFromHomes(
   homes: ImportHomesSummary
 ): string | null {
-  let best: string | null = null;
-  let bestN = 0;
-  for (const [id, n] of Object.entries(homes.byWorkspace)) {
-    if (n > bestN) {
-      best = id;
-      bestN = n;
-    }
-  }
-  return best;
+  return majoritySpace(Object.entries(homes.byWorkspace)) ?? null;
 }
 
 /**
