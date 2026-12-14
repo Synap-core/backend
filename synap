@@ -4575,6 +4575,66 @@ _ue_tsdb_behind() {
     done <<<"$rows"
 }
 
+# Failing TimescaleDB background jobs, per database that has the extension:
+# "<db>|<job id>|<proc>|<last success or never>|<last error>" per job whose last
+# run failed; non-zero on a failed read (never "none failing"). Read-only.
+# Found on the founder's pod (14 Dec 2026): the compression and job-history jobs
+# failed every run for three weeks ("cannot drop portal ... while it is being set
+# up": a PostgreSQL 15.20 check the database's older TimescaleDB 2.28.3 did not
+# meet) and nothing said so.
+_ue_tsdb_jobs_failing() {
+    local c rows row db r line out=""
+    c="$(_pgs_container)"
+    [ -n "$c" ] && [ "$c" != direct ] || return 1
+    rows="$(_ue_tsdb_versions)" || return 1
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        db="${row%%|*}"
+        r="$(_pgs_psql "$c" "$db" "select s.job_id || '|' || j.proc_name || '|' || coalesce(to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC', 'never') || '|' || coalesce((select replace(left(e.err_message, 160), '|', '/') from timescaledb_information.job_errors e where e.job_id = s.job_id order by e.start_time desc limit 1), 'no error recorded') from timescaledb_information.job_stats s join timescaledb_information.jobs j on j.job_id = s.job_id where s.last_run_status = 'Failed' order by s.job_id" 2>/dev/null)" || return 1
+        while IFS= read -r line; do [ -n "$line" ] && out="${out}${db}|${line}"$'\n'; done <<<"$r"
+    done <<<"$rows"
+    printf '%s' "$out"
+}
+
+# SYNAP_UPDATE_TSDB_EXTENSION=update (deploy/.env; default: notice only). After a
+# VERIFIED update, bring each database's TimescaleDB extension up to the newest
+# library of the running postgres image, as deploy/runbooks/timescaledb-update.md
+# does by hand: every other service stopped (their pooled sessions hold the old
+# library), `ALTER EXTENSION timescaledb UPDATE` as the first command of a fresh
+# `psql -X` session per database, the services started again. The pre-update
+# dump of this run is the way back. Non-zero while a database still lags (the
+# update then says so instead of reporting success). Why opt-in: after it, a
+# postgres image that lacks the new version cannot start the database, so an
+# image rollback is no longer possible (the engine already refuses such a
+# release: _ue_tsdb_check); the founder picks the default.
+_ue_tsdb_update() {
+    local mode rows c db v newest svcs failed=0
+    mode="$(_ue_env_get SYNAP_UPDATE_TSDB_EXTENSION)"
+    [ "$mode" = update ] || return 0
+    rows="$(_ue_tsdb_behind)" || { _ue_err "TimescaleDB: could not compare the extension with the postgres image; not updated"; return 1; }
+    [ -n "$rows" ] || return 0
+    c="$(_pgs_container)"
+    svcs="$(command docker compose ps --status running --services 2>/dev/null | grep -vx postgres || true)"
+    _ue_log "TimescaleDB: updating the extension to the image's newest; stopping the services that hold a database session: $(echo $svcs)"
+    # shellcheck disable=SC2086 # one service name per word
+    [ -z "$svcs" ] || docker compose stop $svcs || failed=1
+    if [ "$failed" = 0 ]; then
+        while IFS='|' read -r db v newest; do
+            [ -n "$db" ] || continue
+            if docker exec "$c" psql -X -U synap -d "$db" -v ON_ERROR_STOP=1 -c "ALTER EXTENSION timescaledb UPDATE"; then
+                _ue_ok "TimescaleDB: database '${db}' ${v} → ${newest}"
+            else
+                _ue_err "TimescaleDB: ALTER EXTENSION failed in database '${db}' (one transaction: nothing changed there)"
+                failed=1
+            fi
+        done <<<"$rows"
+    fi
+    # shellcheck disable=SC2086
+    [ -z "$svcs" ] || docker compose start $svcs || { _ue_err "TimescaleDB: services did not start again: docker compose start $(echo $svcs)"; failed=1; }
+    rows="$(_ue_tsdb_behind)" || return 1
+    [ -z "$rows" ] && [ "$failed" = 0 ]
+}
+
 _ue_pg_size_notice() { # after a verified update: say so when Postgres is sized for another machine
     local r
     r="$(_pg_oversized)" || return 0          # unreadable: synap doctor re-checks
@@ -5850,6 +5910,15 @@ synap_update_engine() {
     _ue_provide_backup_mc
     _ue_storage_keys_retire
     _ue_units_refresh
+    if ! _ue_tsdb_update; then
+        _ue_tsdb_notice
+        _ue_pg_size_notice
+        _ue_record succeeded "$UE_FROM" "$UE_TO" "timescaledb extension behind its image" false "$UE_BACKUP"
+        _ue_err "Release ${UE_TO} is live, but a database's TimescaleDB extension is still behind its image: see above and deploy/runbooks/timescaledb-update.md (synap doctor re-checks)."
+        UE_TSDB_BEHIND=1
+        set -e
+        return 0
+    fi
     _ue_tsdb_notice
     _ue_pg_size_notice
     _ue_record succeeded "$UE_FROM" "$UE_TO" "" false "$UE_BACKUP"
@@ -6321,6 +6390,10 @@ USAGE
     _generated_secrets_backfill
 
     echo -e "${BLUE}🔄 Updating Synap (${mode}${ref:+: $ref})...${NC}"
+    # UE_TSDB_BEHIND=1: the release is live but a database's TimescaleDB
+    # extension still lags its image (SYNAP_UPDATE_TSDB_EXTENSION=update): the
+    # rest of the update runs, and the command ends 3, never "Update complete".
+    UE_TSDB_BEHIND=0
     synap_update_engine "$mode" "$ref" "$force"
 
     # Keys a removed feature left in .env (env.schema `retired`) go now, through
@@ -6355,6 +6428,10 @@ USAGE
         echo "  If this is a fresh pod, run: ./synap setup admin --email <email> --password <password>"
     fi
 
+    if [ "${UE_TSDB_BEHIND:-0}" = 1 ]; then
+        echo -e "${YELLOW}⚠️  Update applied, but TimescaleDB is still behind its image (synap doctor).${NC}"
+        return 3
+    fi
     echo -e "${GREEN}✅ Update complete!${NC}"
 }
 
@@ -7166,6 +7243,18 @@ cmd_doctor() {
             done <<<"$tsdb"
         else
             _dr timescaledb warn "could not read the TimescaleDB extension versions or the postgres image's libraries"
+        fi
+        # ── timescaledb-jobs ── a background job (compression, retention…)
+        # whose last run failed: a finding, never silence.
+        local tjobs tj_db tj_id tj_proc tj_ok tj_err
+        if tjobs="$(_ue_tsdb_jobs_failing)"; then
+            [ -n "$tjobs" ] || _dr timescaledb-jobs ok "no TimescaleDB background job is failing"
+            while IFS='|' read -r tj_db tj_id tj_proc tj_ok tj_err; do
+                [ -n "$tj_db" ] || continue
+                _dr timescaledb-jobs error "database '${tj_db}': TimescaleDB job ${tj_id} (${tj_proc}) failed its last run; last success: ${tj_ok}; last error: ${tj_err}. A database behind its image's TimescaleDB is the first suspect: deploy/runbooks/timescaledb-update.md"
+            done <<<"$tjobs"
+        else
+            _dr timescaledb-jobs warn "could not read the TimescaleDB job states"
         fi
         # ── postgres size ── (the update engine's notice reads the same check)
         local pgsz
