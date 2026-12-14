@@ -541,6 +541,7 @@ const mode = process.env.FAKE_CONSOLE;
 if (mode === "crash") { console.error("boom at boot"); process.exit(1); }
 const good = ${JSON.stringify(goodHtml)};
 const incident = ${JSON.stringify(incidentHtml)};
+const config = ${JSON.stringify(goodConfig.body)};
 createServer((req, res) => {
   const base = "http://" + req.headers.host;
   const path = new URL(req.url, base).pathname;
@@ -548,6 +549,10 @@ createServer((req, res) => {
   const signedIn = (req.headers.cookie ?? "").includes(SESSION_COOKIE);
   const page = PAGES.find((p) => p.path === path && p.signedIn === signedIn);
   if (!page) { res.writeHead(404); return res.end(); }
+  if (page.expect === "config") {
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    return res.end(config);
+  }
   if (page.expect === "render") {
     const broken = mode === "incident" && page.signedIn;
     res.writeHead(broken ? 500 : 200, { "content-type": "text/html" });
