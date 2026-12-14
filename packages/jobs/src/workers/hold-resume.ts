@@ -61,6 +61,8 @@ import {
   applyStatusMove,
   asc,
   gte,
+  lt,
+  lte,
   healthSnapshots,
   claimWait,
   readPodAiAvailability,
@@ -662,8 +664,12 @@ export const HOLD_RESUME_EVALUATION_ENV = "HOLD_RESUME_EVALUATION";
 export const HOLDS_WITHOUT_WAIT_METRIC = "work.holds_without_wait";
 /** How long that count must have read 0 before the switch-off takes. */
 export const HOLD_RESUME_OFF_CLEAN_DAYS = 7;
-/** Readings that window must hold (the metric is read about daily). */
-export const HOLD_RESUME_OFF_MIN_READINGS = HOLD_RESUME_OFF_CLEAN_DAYS - 1;
+/**
+ * The longest gap allowed between two readings (and from the newest to now):
+ * the metric is read daily, every 24 h and at most one 15-minute tick late;
+ * a longer silence is a gap, and a gap is not a 0.
+ */
+export const HOLD_RESUME_OFF_MAX_GAP_HOURS = 26;
 /** How long one process keeps the switch's answer. */
 const SWITCH_CACHE_MS = 10 * 60_000;
 
@@ -678,15 +684,16 @@ export interface HoldResumeSwitch {
  *  1. it was asked (`HOLD_RESUME_EVALUATION=off`, set by whoever deploys);
  *  2. the pod's own record says no paused thing lacked a Wait for
  *     {@link HOLD_RESUME_OFF_CLEAN_DAYS} days: the health metric
- *     {@link HOLDS_WITHOUT_WAIT_METRIC} has been read since at least then,
- *     at least {@link HOLD_RESUME_OFF_MIN_READINGS} times in that window,
- *     and every one of those readings is exactly 0 (a reading that could not
- *     be measured, `null`, is not a 0).
- * So the switch cannot take before the rule is met, however early it is
- * asked; and a hold that loses its Wait afterwards turns it back on by
- * itself (its next reading is not 0). Then only the Waits resume holds;
- * hold-resume's queue, its sweep and the doors that wake it stay, idle, until
- * a later PR retires them.
+ *     {@link HOLDS_WITHOUT_WAIT_METRIC} was read before that window began,
+ *     the window has NO GAP (no two readings, nor the newest and now, more
+ *     than {@link HOLD_RESUME_OFF_MAX_GAP_HOURS} apart), and every reading in
+ *     it is exactly 0.
+ * FAIL CLOSED: no reading, a gap, a reading that could not be measured
+ * (`null`) or any reading above 0 keeps it ON. So it cannot take before the
+ * rule is met, however early it is asked, and a hold that loses its Wait
+ * afterwards turns it back on by itself (its next reading is not 0). While
+ * off, only the Waits resume holds; hold-resume's queue, sweep and wakes
+ * stay, idle, until a later PR retires them.
  */
 export async function holdResumeSwitch(
   now: Date = new Date(),
@@ -698,32 +705,46 @@ export async function holdResumeSwitch(
   const since = new Date(
     now.getTime() - HOLD_RESUME_OFF_CLEAN_DAYS * 86_400_000
   );
-  const [oldest] = await db
+  const maxGapMs = HOLD_RESUME_OFF_MAX_GAP_HOURS * 3_600_000;
+  // The last reading before the window, then every reading in it.
+  const [before] = await db
     .select({ at: healthSnapshots.at })
     .from(healthSnapshots)
-    .where(eq(healthSnapshots.metricKey, HOLDS_WITHOUT_WAIT_METRIC))
-    .orderBy(asc(healthSnapshots.at))
+    .where(
+      and(
+        eq(healthSnapshots.metricKey, HOLDS_WITHOUT_WAIT_METRIC),
+        lt(healthSnapshots.at, since)
+      )
+    )
+    .orderBy(desc(healthSnapshots.at))
     .limit(1);
-  if (!oldest || oldest.at.getTime() > since.getTime()) {
+  if (!before) {
     return {
       off: false,
       reason: `${HOLDS_WITHOUT_WAIT_METRIC} has not been read for ${HOLD_RESUME_OFF_CLEAN_DAYS} days yet`,
     };
   }
   const recent = await db
-    .select({ value: healthSnapshots.value })
+    .select({ value: healthSnapshots.value, at: healthSnapshots.at })
     .from(healthSnapshots)
     .where(
       and(
         eq(healthSnapshots.metricKey, HOLDS_WITHOUT_WAIT_METRIC),
-        gte(healthSnapshots.at, since)
+        gte(healthSnapshots.at, since),
+        lte(healthSnapshots.at, now)
       )
-    );
-  if (recent.length < HOLD_RESUME_OFF_MIN_READINGS) {
-    return {
-      off: false,
-      reason: `${HOLDS_WITHOUT_WAIT_METRIC} was read ${recent.length} times in ${HOLD_RESUME_OFF_CLEAN_DAYS} days (at least ${HOLD_RESUME_OFF_MIN_READINGS} needed)`,
-    };
+    )
+    .orderBy(asc(healthSnapshots.at));
+  const times = [before.at, ...recent.map((r) => r.at), now].map((t) =>
+    t.getTime()
+  );
+  for (let i = 1; i < times.length; i++) {
+    if (times[i]! - times[i - 1]! > maxGapMs) {
+      return {
+        off: false,
+        reason: `${HOLDS_WITHOUT_WAIT_METRIC} was not read for more than ${HOLD_RESUME_OFF_MAX_GAP_HOURS} hours in the last ${HOLD_RESUME_OFF_CLEAN_DAYS} days (a gap is not a 0)`,
+      };
+    }
   }
   const notZero = recent.filter((r) => r.value !== 0).length;
   if (notZero > 0) {

@@ -1736,14 +1736,14 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     });
   });
 
-  it("asked, but the rule is not met: stays on (too young a record, too few readings, a reading not 0, a reading not measured)", async () => {
+  it("asked, but the rule is not met: stays on (fail closed: too young a record, a gap, a reading not 0, a reading not measured)", async () => {
     const env = { [HOLD_RESUME_EVALUATION_ENV]: "off" };
     // No record at all.
     expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
-    // Read for 3 days only.
+    // Read daily for 3 days only: nothing before the window.
     for (let d = 0; d < 3; d++) await reading(d + 0.01, 0);
     expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
-    // An old record, but one reading in the week was not 0.
+    // A clean week, but one reading was not 0.
     await q(`delete from health_snapshots`);
     await cleanWeek();
     await reading(2.5, 1);
@@ -1756,14 +1756,21 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     await cleanWeek();
     await reading(2.5, null);
     expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
-    // An old record with a gap: too few readings in the week.
+    // An old record, but a day with no reading inside the week: a gap.
     await q(`delete from health_snapshots`);
-    await reading(9, 0);
-    await reading(1, 0);
+    for (let d = 0; d <= HOLD_RESUME_OFF_CLEAN_DAYS; d++) {
+      if (d !== 3) await reading(d + 0.01, 0);
+    }
     expect(await holdResumeSwitch(new Date(), env)).toMatchObject({
       off: false,
-      reason: expect.stringContaining("times in"),
+      reason: expect.stringContaining("a gap is not a 0"),
     });
+    // The tick stopped: the newest reading is 2 days old.
+    await q(`delete from health_snapshots`);
+    for (let d = 2; d <= HOLD_RESUME_OFF_CLEAN_DAYS + 1; d++) {
+      await reading(d + 0.01, 0);
+    }
+    expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
     // The rule met.
     await q(`delete from health_snapshots`);
     await cleanWeek();
