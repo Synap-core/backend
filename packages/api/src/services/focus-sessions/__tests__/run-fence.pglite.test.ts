@@ -136,6 +136,24 @@ async function row(p: {
   );
 }
 
+/**
+ * A run that ENDED on its conversation's row while its claim's row
+ * (`key:<id>`, no conversation, state unsaid) still reads open: ended is the
+ * run's, never one row's (review of #1867).
+ */
+async function endedRunWithOpenClaimRow(session: string, processKey: string) {
+  await row({ session, proc: processKey, epoch: 1, seenSecondsAgo: 600 });
+  await q(
+    `update session_runners set state = 'ended' where session_id = $1 and process_key = $2`,
+    [session, processKey]
+  );
+  await q(
+    `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, run_epoch, first_seen_at, last_seen_at)
+     values ($1, $2, $3, $4, $5, '', '', $6, 1, now() - interval '20 minutes', now() - interval '10 minutes')`,
+    [session, `key:${KEY}`, OWNER, AGENT, KEY, processKey]
+  );
+}
+
 const fenceOf = async (session: string, processKey: string) =>
   (
     await q<{ fenced_by: string | null; run_epoch: number | null }>(
@@ -425,6 +443,17 @@ describe("the claim (option B)", () => {
     expect(h.runner).toMatchObject({ live: true });
     expect(h.runner).not.toHaveProperty("tookOver");
   });
+
+  it("a run that ended on ONE of its rows is not replaced by the next claim on its other row", async () => {
+    const s = await session();
+    const done = proc("laptop");
+    await endedRunWithOpenClaimRow(s, done);
+    expect(await claim(s, proc("devbox"))).toMatchObject({
+      status: "claimed",
+      epoch: 2,
+    });
+    expect((await fenceOf(s, done))!.fenced_by).toBeNull();
+  });
 });
 
 describe("a replaced run stays replaced", () => {
@@ -672,6 +701,19 @@ describe("who else fences", () => {
     expect(
       await asRun({ proc: done, session: s }, () => readRequestRunFence())
     ).toBeNull();
+  });
+
+  it("a run that ended on ONE of its rows is not fenced by the close on its other row", async () => {
+    const s = await session();
+    const done = proc("laptop");
+    await endedRunWithOpenClaimRow(s, done);
+    await setSessionStatus(db(), {
+      sessionId: s,
+      from: "active",
+      to: "closed",
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect((await fenceOf(s, done))!.fenced_by).toBeNull();
   });
 
   it("a wholesale roster replace is ONE update of the session: the hand marks ride it", async () => {

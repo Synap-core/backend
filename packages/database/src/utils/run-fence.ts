@@ -12,9 +12,10 @@
  *
  * Only a worker's run is fenced (`run_epoch` set: it claimed the session, or
  * named it on its first call): the bridge's and an interactive conversation's
- * rows never are. Nor is a row that already said it ENDED: an ended run was
- * not replaced, it finished (no "took over" line after a normal end, no
- * refused settle after the person closes the session). The request's OWN run is never fenced by its own act (a run
+ * rows never are. Nor is a run that already said it ENDED on any of its rows
+ * ({@link runEndedSql}): an ended run was not replaced, it finished (no "took
+ * over" line after a normal end, no refused settle after the person closes
+ * the session). The request's OWN run is never fenced by its own act (a run
  * that closes its session, or a worker refusing a session it was handed): it
  * already knows, and its settle must still land.
  */
@@ -65,13 +66,30 @@ export async function fenceSessionRuns(
         inArray(sessionRunners.sessionId, [...p.sessionIds]),
         isNotNull(sessionRunners.runEpoch),
         isNull(sessionRunners.fencedAt),
-        sql`${sessionRunners.state} IS DISTINCT FROM 'ended'`,
+        sql`NOT ${runEndedSql()}`,
         p.agentUserIds
           ? inArray(sessionRunners.agentUserId, [...p.agentUserIds])
           : undefined,
         notTheCallersRun()
       )
     );
+}
+
+/**
+ * SQL boolean: the run of the `session_runners` row in scope (same session,
+ * key and process) said it ENDED on one of its rows. Ended is the run's,
+ * never one row's: its claim's row (`key:<id>`) and its conversation's row
+ * are one run. Its rows are qualified by the table's own name, so it holds
+ * inside an UPDATE or a select of it. THE rule for the fence writes here
+ * and the claim's held check and fence (`services/focus-sessions/run-fence.ts`).
+ */
+export function runEndedSql(): SQL<boolean> {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM session_runners ended_sr
+    WHERE ended_sr.session_id = session_runners.session_id
+      AND ended_sr.api_key_id IS NOT DISTINCT FROM session_runners.api_key_id
+      AND ended_sr.process_key = session_runners.process_key
+      AND ended_sr.state = 'ended')`;
 }
 
 /** The calling request's own run is left alone; a request that names none excludes nothing. */

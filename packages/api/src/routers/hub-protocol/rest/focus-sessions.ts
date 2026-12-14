@@ -53,15 +53,20 @@ import {
   getRequestRunReport,
   parseProcessIdentity,
   RUNNER_PROGRAM_HEADER,
+  users,
   workUnitActorOf,
   writeSessionPatch,
 } from "@synap/database";
 import {
   claimRun,
-  computerOfAgent,
   readRequestRunFence,
+  runnerMachineSql,
   runSupersededBody,
 } from "../../../services/focus-sessions/run-fence.js";
+import {
+  computerWakeView,
+  type ComputerWakeView,
+} from "../../../services/machine-roster.js";
 import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
 import { parseRunnerClientKey } from "../../../services/focus-sessions/session-runners.js";
 import { sessionReadableWhere } from "../../../access/session-visibility.js";
@@ -262,6 +267,30 @@ import {
   readSessionDeploys,
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
+
+/**
+ * The computer an agent runs on (its host, or itself for a `machine` agent),
+ * as the waker's poll names it: THE builder (`computerWakeView`), read from
+ * the computer's user row. What a CLI the run claim refused as outdated reads
+ * to update itself. `null` = the agent has no computer. Here, not in the run
+ * fence: the fence sits on the governance gate's path, and the roster reads
+ * machine-connect, which reads the gate (a module cycle).
+ */
+async function computerOfAgent(
+  agentUserId: string | null
+): Promise<ComputerWakeView | null> {
+  if (!agentUserId) return null;
+  const [machine] = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      agentMetadata: users.agentMetadata,
+    })
+    .from(users)
+    .where(drizzleSql`${users.id} = ${runnerMachineSql(agentUserId)}`)
+    .limit(1);
+  return machine ? computerWakeView(machine) : null;
+}
 
 // ── Wire schemas ───────────────────────────────────────────────────────────
 

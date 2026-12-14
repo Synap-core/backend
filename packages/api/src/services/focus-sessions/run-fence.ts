@@ -60,17 +60,14 @@ import {
   getRequestRunReport,
   parseProcessIdentity,
   runnerLiveSql,
+  runEndedSql,
   RUN_FENCE_CAUSES,
   type RunFenceCause,
 } from "@synap/database";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import { SynapError, createLogger } from "@synap-core/core";
 import type { RunLauncher } from "@synap-core/types/units";
-import {
-  computerWakeView,
-  machineName,
-  type ComputerWakeView,
-} from "../machine-roster.js";
+import { machineName } from "../machine-name.js";
 
 const logger = createLogger({ module: "run-fence" });
 
@@ -181,28 +178,6 @@ export function computerOf(r: {
     : r.processHost;
 }
 const machineJoin = eq(users.id, sessionRunners.machineUserId);
-
-/**
- * The computer an agent runs on (its host, or itself for a `machine` agent),
- * as the waker's poll names it: THE builder (`computerWakeView`), read from
- * the computer's user row. What a CLI refused as outdated reads to update
- * itself. `null` = the agent has no computer.
- */
-export async function computerOfAgent(
-  agentUserId: string | null
-): Promise<ComputerWakeView | null> {
-  if (!agentUserId) return null;
-  const [machine] = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      agentMetadata: users.agentMetadata,
-    })
-    .from(users)
-    .where(drizzleSql`${users.id} = ${runnerMachineSql(agentUserId)}`)
-    .limit(1);
-  return machine ? computerWakeView(machine) : null;
-}
 
 /** One run of a session: every row of one process on one key. */
 interface RunRef {
@@ -477,20 +452,6 @@ export async function claimRun(p: {
 }
 
 /**
- * SQL boolean: the run of the `session_runners` row in scope (same session,
- * key and process) said it ENDED on one of its rows. Its rows are qualified
- * by the table's own name, so it holds inside an UPDATE or a select of it.
- */
-function runEndedSql() {
-  return drizzleSql<boolean>`EXISTS (
-    SELECT 1 FROM session_runners ended_sr
-    WHERE ended_sr.session_id = session_runners.session_id
-      AND ended_sr.api_key_id IS NOT DISTINCT FROM session_runners.api_key_id
-      AND ended_sr.process_key = session_runners.process_key
-      AND ended_sr.state = 'ended')`;
-}
-
-/**
  * SQL boolean: the run of the row in scope is LIVE on ANY of its rows (THE
  * runner rule, `runnerLiveSql`). Liveness is the run's, never one row's: a
  * run whose conversation row is live is not "quiet" because its claim's row
@@ -508,8 +469,9 @@ function runLiveSql() {
 /**
  * Fence the session's other worker runs for `run`, which takes over. A
  * claim fences every one (a live one was already refused as `held`); a lazy
- * claim only the runs no longer live. A row that said it ended is not
- * replaced: it finished.
+ * claim only the runs no longer live. A run that said it ended on any of
+ * its rows is not replaced: it finished (the same per-run rule as the held
+ * check, `runEndedSql`).
  */
 async function fenceOlderRuns(
   tx: Executor,
@@ -524,7 +486,7 @@ async function fenceOlderRuns(
         eq(sessionRunners.sessionId, run.sessionId),
         isNotNull(sessionRunners.runEpoch),
         isNull(sessionRunners.fencedAt),
-        drizzleSql`${sessionRunners.state} IS DISTINCT FROM 'ended'`,
+        drizzleSql`NOT ${runEndedSql()}`,
         drizzleSql`NOT (${sessionRunners.apiKeyId} IS NOT DISTINCT FROM ${run.apiKeyId}::uuid AND ${sessionRunners.processKey} = ${run.processKey})`,
         opts.liveToo ? undefined : drizzleSql`NOT ${runLiveSql()}`
       )
