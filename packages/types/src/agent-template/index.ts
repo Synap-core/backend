@@ -55,7 +55,7 @@ export const WAKE_PARAM_TYPES = ["text", "model", "path"] as const;
 /**
  * The file formats an `mcp.config` is written in. THE list: synap-cli
  * (`template-mcp.ts`) and the catalog (`workspace-templates/schema/agent.ts`)
- * import it, never redeclare it (`mcp-one-list.test.ts`).
+ * import it, never redeclare it (`mcp-one-list.tripwire.test.ts`).
  */
 export const MCP_CONFIG_FORMATS = ["yaml", "json", "toml"] as const;
 /**
@@ -103,8 +103,8 @@ export const AGENT_HOME_VARIABLES = [
 export type AgentHomeVariable = (typeof AGENT_HOME_VARIABLES)[number];
 /**
  * The environment variables a `url-env-headers` entry names, ONE constant
- * (synap-cli imports it; `mcp-one-list.test.ts` holds it to this leaf). The
- * file carries only these names, never a secret: `key` is its
+ * (synap-cli imports it; `mcp-one-list.tripwire.test.ts` holds it to this
+ * leaf). The file carries only these names, never a secret: `key` is its
  * `bearer_token_env_var`, and `headers` its `env_http_headers` (header name →
  * the variable its value is read from). The computer sets `key` on every
  * command it runs for the agent (wake, launch, reopen), and the run's three
