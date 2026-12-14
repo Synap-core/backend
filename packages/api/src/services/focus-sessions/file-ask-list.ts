@@ -61,9 +61,22 @@ export const FILE_ASK_DOORS = [
 export type FileAskDoor = (typeof FILE_ASK_DOORS)[number];
 
 /**
+ * What a writer has already READ for its write, handed to the step: the step
+ * is pure and never queries. A4's checks before filing (the same subject key
+ * within 30 days, an open decision on the same subject) read what they need
+ * ONCE per write, the writer doing it (under its lock, or in one batched read
+ * before it), and add their fields here. Absent: nothing was read, and a
+ * check that needs it files the question as asked.
+ */
+export interface FileAskContext {
+  /** The clock of the write (the envelope's clock rules, A4's windows). */
+  now?: Date;
+}
+
+/**
  * THE STEP every slot-list writer runs on the list it is about to write
  * (`after`), against the list it locked (`before`): returns the list to
- * write. Pure.
+ * write. Pure: what it needs beyond the two lists comes in `context`.
  *
  * With `provenance` it stamps who asked each slot this write newly hands the
  * person (`stampAskProvenance`); without it, a producer that names its cause
@@ -72,7 +85,11 @@ export type FileAskDoor = (typeof FILE_ASK_DOORS)[number];
 export function fileAskList<T extends ExpectedOutput>(
   before: readonly ExpectedOutput[],
   after: readonly T[],
-  opts: { door: FileAskDoor; provenance?: AskProvenance }
+  opts: {
+    door: FileAskDoor;
+    provenance?: AskProvenance;
+    context?: FileAskContext;
+  }
 ): T[] {
   return opts.provenance
     ? (stampAskProvenance(before, after, opts.provenance) as T[])

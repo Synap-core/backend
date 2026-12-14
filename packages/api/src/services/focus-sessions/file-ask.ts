@@ -41,6 +41,7 @@ export {
   fileAskList,
   FILE_ASK_DOORS,
   type EnvelopeShortfall,
+  type FileAskContext,
   type FileAskDoor,
 } from "./file-ask-list.js";
 
