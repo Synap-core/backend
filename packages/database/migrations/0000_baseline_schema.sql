@@ -2262,6 +2262,12 @@ CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
   ON "proposals" ("created_at")
   WHERE "status" = 'pending';
 
+-- 0519: the applied rows that can land an automation or a playbook (the
+-- needs-you landed read; LANDABLE_APPLIED_PREDICATE).
+CREATE INDEX IF NOT EXISTS "idx_proposals_landable_applied"
+  ON "proposals" ("updated_at" DESC)
+  WHERE "status" IN ('approved', 'auto_approved') AND ("target_type" IN ('automation', 'playbook') OR ("data" -> 'materialized') ?| ARRAY['automationIds', 'playbookIds'] OR ("data" -> 'landed') @> '[{"kind":"automation"}]'::jsonb OR ("data" -> 'landed') @> '[{"kind":"playbook"}]'::jsonb);
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
