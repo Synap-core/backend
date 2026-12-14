@@ -59,7 +59,7 @@ describe("the side nav's sections", () => {
       "/status",
       "/safety",
       "/members",
-      "/access",
+      "/permissions",
       "/tools",
       "/intelligence",
       "/updates",
@@ -72,7 +72,7 @@ describe("the side nav's sections", () => {
   it("opens the list of the section you are in, its page current and its row not", () => {
     const html = draw("admin", "/approvals");
     expect(link(html, "/approvals")).toContain('aria-current="page"');
-    expect(link(html, "/access")).not.toContain("aria-current");
+    expect(link(html, "/permissions")).not.toContain("aria-current");
     // The arrow of Permissions says its list is open; Safety's is closed.
     expect(html).toMatch(
       /aria-expanded="true" aria-controls="nav-list-permissions"/
@@ -126,6 +126,8 @@ describe("the side nav's sections", () => {
       "/intelligence",
       "/engine",
       "/knowhow",
+      "/permissions",
+      "/permissions/roles",
       "/access",
       "/approvals",
       "/agents",

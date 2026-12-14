@@ -299,7 +299,7 @@ describe("consoleRedirects", () => {
       ["/connectors", null, "/sources", false],
       ["/trust-keys", null, "/security", false],
       ["/people", null, "/members", false],
-      ["/governance", null, "/access", false],
+      ["/governance", null, "/permissions", false],
       ["/pod", null, "/status", false],
       ["/sessions/:id", null, "/open/session/:id", false],
       ["/sessions", null, "/home", false],
@@ -457,17 +457,34 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
       .flatMap((g) => g.sections)
       .find((s) => s.section.id === id);
 
-  it("puts People, Agents and Permissions in Team; Permissions lands on the grid and lists Exceptions", () => {
+  it("puts People, Agents and Permissions in Team; Permissions lands on its roles-first home and lists Roles and Exceptions", () => {
     expect(row("people")?.href).toBe("/members");
     expect(navLabel("members")).toBe("People");
     expect(row("agents")?.href).toBe("/agents");
-    expect(row("permissions")?.href).toBe("/access");
-    expect(navSection("permissions").landing).toBe("whoCan");
-    expect(row("permissions")?.pages.map((p) => p.id)).toEqual(["approvals"]);
+    expect(row("permissions")?.href).toBe("/permissions");
+    expect(navSection("permissions").landing).toBe("permissions");
+    expect(row("permissions")?.pages.map((p) => p.id)).toEqual([
+      "permRoles",
+      "approvals",
+    ]);
+    expect(navLabel("permRoles")).toBe("Roles");
     expect(navLabel("approvals")).toBe("Exceptions");
-    // Limits and Calibration stay folded under Exceptions.
+    // Limits and Calibration stay folded under Exceptions (its tabs).
     expect(navItem("writeLimits").within).toBe("approvals");
     expect(navItem("calibration").within).toBe("approvals");
+  });
+
+  it("keeps Who can do what one click down: its own address, lit as Permissions, never a row", () => {
+    expect(navHref("whoCan")).toBe("/access");
+    expect(navItem("whoCan").within).toBe("permissions");
+    expect(NAV_SECTIONS.flatMap((s) => s.pages)).not.toContain("whoCan");
+    expect(activeNavId("/access")).toBe("permissions");
+    expect(activeSectionId("/access")).toBe("permissions");
+    // A role's page lights Roles, not the home.
+    expect(activeNavId("/permissions/roles/agent-read-propose")).toBe(
+      "permRoles"
+    );
+    expect(activeNavId("/permissions")).toBe("permissions");
   });
 
   it("moves Rules out of Rules and access into Know-how, a section with its own page", () => {

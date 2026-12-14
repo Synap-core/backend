@@ -10,7 +10,7 @@
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
  *   `stepRunner.<kind>`, `stepField.<field>`, `deviceStatus.<status>`, `need.<slug>`,
- *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`, `importStatus.<token>`. A row added to a table is a key of this
+ *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`, `agentRunsOn.<value>`, `importStatus.<token>`. A row added to a table is a key of this
  *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
  *   without it;
  * - the SENTENCES the door used to splice by hand (titles, button labels,
@@ -38,6 +38,7 @@ import type {
   AgentWakeStateLabelRows,
   AgentWakeRefusalLabelRows,
   AgentWakeRefusalFixRows,
+  AgentRunsOnLabelRows,
   ImportStatusLabelRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
@@ -75,6 +76,7 @@ type AgentWakeRefusalKey =
   | `agentWake.state.${keyof AgentWakeStateLabelRows & string}`
   | `agentWake.refusal.${keyof AgentWakeRefusalLabelRows & string}`
   | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
+type AgentRunsOnKey = `agentRunsOn.${keyof AgentRunsOnLabelRows & string}`;
 type ImportStatusKey = `importStatus.${keyof ImportStatusLabelRows & string}`;
 
 /**
@@ -260,6 +262,16 @@ export const vocabularySentencesEn = {
   "vocabulary.accessLevel.change": "Change",
   "vocabulary.accessLevel.full": "Full",
   // `resolveAndList`: names joined by "and" ("A, B and C").
+  // `resolveActionRunModeLabel`: how one action runs, on every exception
+  // (founder, 10–11 Dec 2026: Asks first · Goes ahead · Never).
+  "vocabulary.actionRunMode.auto": "Goes ahead",
+  "vocabulary.actionRunMode.ask": "Asks first",
+  "vocabulary.actionRunMode.never": "Never",
+  // `resolveMemberRoleLabel`: a person's role in a space, one word everywhere.
+  "vocabulary.memberRole.owner": "Owner",
+  "vocabulary.memberRole.admin": "Admin",
+  "vocabulary.memberRole.editor": "Editor",
+  "vocabulary.memberRole.viewer": "Viewer",
   "vocabulary.list.and": "{head} and {last}",
   "vocabulary.list.comma": ", ",
   "vocabulary.list.semicolon": "; ",
@@ -311,6 +323,7 @@ export type VocabularyEn = Readonly<
     | NeedKey
     | IntentKey
     | AgentWakeRefusalKey
+    | AgentRunsOnKey
     | ImportStatusKey,
     string
   >
@@ -337,6 +350,7 @@ export interface VocabularyTables {
   readonly agentWakeStates: Readonly<Record<string, string>>;
   readonly agentWakeRefusals: Readonly<Record<string, string>>;
   readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
+  readonly agentRunsOn: Readonly<Record<string, string>>;
   readonly importStatuses: Readonly<Record<string, string>>;
 }
 
@@ -401,6 +415,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [why, fix] of Object.entries(tables.agentWakeRefusalFixes)) {
     words[`agentWake.fix.${why}`] = fix;
+  }
+  for (const [value, label] of Object.entries(tables.agentRunsOn)) {
+    words[`agentRunsOn.${value}`] = label;
   }
   for (const [token, label] of Object.entries(tables.importStatuses)) {
     words[`importStatus.${token}`] = label;

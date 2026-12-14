@@ -542,6 +542,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.skipped": "Ignoré",
   "status.created": "Créé",
   "status.waiting_on_you": "Attend votre action",
+  "status.needs_your_ok": "Attend votre accord",
   "status.fetching": "Récupération",
   "status.mapping": "Rapprochement",
   "status.review_ready": "Prêt à examiner",
@@ -717,6 +718,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Synap sur son ordinateur est trop ancien pour le démarrer. Mettez Synap à jour sur cet ordinateur.",
   "agentWake.fix.wakes_off":
     "Son ordinateur est réglé pour ne pas démarrer d’agents. Réactivez-le sur cet ordinateur.",
+  // ── How an agent runs: `agentRunsOn.<value>` (the Agents list's groups) ──
+  "agentRunsOn.managed": "Géré par Synap",
+  "agentRunsOn.computer": "Sur un ordinateur",
+  "agentRunsOn.self": "Se connecte seul",
   // ── Import states: `importStatus.<token>` (an import, its items, a run's page) ──
   "importStatus.collecting": "Collecte",
   "importStatus.curating": "Tri",
@@ -973,6 +978,13 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.accessLevel.see": "Voir",
   "vocabulary.accessLevel.change": "Modifier",
   "vocabulary.accessLevel.full": "Total",
+  "vocabulary.actionRunMode.auto": "Agit sans demander",
+  "vocabulary.actionRunMode.ask": "Demande d’abord",
+  "vocabulary.actionRunMode.never": "Jamais",
+  "vocabulary.memberRole.owner": "Propriétaire",
+  "vocabulary.memberRole.admin": "Admin",
+  "vocabulary.memberRole.editor": "Éditeur",
+  "vocabulary.memberRole.viewer": "Lecteur",
   "vocabulary.list.and": "{head} et {last}",
   "vocabulary.list.comma": ", ",
   "vocabulary.list.semicolon": " ; ",
