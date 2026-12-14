@@ -15,6 +15,19 @@ import { requireUserId } from "../utils/user-scoped.js";
 // import { subjectTypeSchema, EventSourceSchema } from '@synap/domain';
 import { createSynapEvent } from "@synap-core/core";
 import { EVENT_ACTIONS } from "@synap-core/types/events";
+import {
+  EVENTS_WINDOW_DEFAULT_LIMIT,
+  EVENTS_WINDOW_INTENT_PHASES,
+  EVENTS_WINDOW_MAX_LIMIT,
+  decodeEventsWindowCursor,
+  encodeEventsWindowCursor,
+  happenedDefaultSince,
+  happenedWindowMaxDays,
+  happenedWiderWith,
+  TIME_READ_CAPS,
+  timeWindowProblem,
+  type EventsWindowAnswer,
+} from "@synap-core/types/cell-bridge";
 import { db, getEventRepository } from "@synap/database";
 import { resolveSubjectNames, subjectKey } from "./subscriptions.js";
 import { and, inArray } from "drizzle-orm";
@@ -198,6 +211,67 @@ function recordProfileSlug(value: unknown): string | undefined {
   const entity = asRecord(record.entity);
   const nested = entity.profileSlug ?? entity.profile_slug ?? entity.type;
   return typeof nested === "string" ? nested : undefined;
+}
+
+type VisibleEventsFilters = Omit<
+  NonNullable<
+    Parameters<ReturnType<typeof getEventRepository>["searchEvents"]>[0]
+  >,
+  "visibleWhere"
+>;
+
+/**
+ * THE floored read of the events a person may see, shared by `search` and
+ * `window` (one read path, never a second predicate): the `events`
+ * VisibilityRule in SQL (`eventVisibleWhere`: events in a space the caller
+ * sees, their own personal events, a session's events only when they may
+ * read the session), then the roster rule on the rows' sessions
+ * (`omitUnreadableSessionEvents`), then each subject's name where the caller
+ * reads it (`resolveSubjectNames`, fail-open: an unreadable one has no name).
+ * Every filter is ANDed onto the floor: it only narrows. `read` is the raw
+ * SQL page, before the roster rule, so a keyset page knows where it ended.
+ */
+async function readVisibleEvents(
+  ctx: Parameters<typeof eventVisibleWhereFor>[0] & {
+    userId?: string | null;
+  },
+  filters: VisibleEventsFilters
+) {
+  const userId = requireUserId(ctx.userId);
+  const read = await getEventRepository().searchEvents({
+    ...filters,
+    // One session asked: the floor checks that session once (finding 0e616b68).
+    visibleWhere: eventVisibleWhereFor(
+      ctx,
+      filters.sessionId ? { sessionId: filters.sessionId } : {}
+    ),
+  });
+  const events = await omitUnreadableSessionEvents(read, {
+    userId,
+    roster: rosterReadFor(ctx),
+  });
+  const subjectNameByKey = await resolveSubjectNames(events, userId);
+  const named = events.map((event) => {
+    const name =
+      event.subjectType && event.subjectId
+        ? subjectNameByKey.get(subjectKey(event.subjectType, event.subjectId))
+        : undefined;
+    return name ? { ...event, subjectName: name } : event;
+  });
+  return { read, events: named };
+}
+
+/** Newest first, then by id: the `(timestamp DESC, id DESC)` position. */
+function byPositionDesc(
+  a: { cursorAt?: string; id: string },
+  b: { cursorAt?: string; id: string }
+): number {
+  // Fixed-width UTC ISO text and lowercase uuids: string order is time order
+  // and Postgres' uuid order.
+  const x = a.cursorAt ?? "";
+  const y = b.cursorAt ?? "";
+  if (x !== y) return x > y ? -1 : 1;
+  return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
 }
 
 export const eventsRouter = router({
@@ -390,7 +464,13 @@ export const eventsRouter = router({
         // pod-wide rows that belong to every workspace. An `eq` never matches
         // NULL, so without this the feed drops them silently.
         includePodWide: true,
-        fromDate: input.since,
+        // No start given: a constant default floor (THE time caps), so the
+        // hypertable never plans every chunk for a feed.
+        fromDate:
+          input.since ??
+          (input.sessionId || input.appId
+            ? undefined
+            : happenedDefaultSince(input.until ?? new Date())),
         toDate: input.until,
         limit: input.limit,
         offset: input.offset,
@@ -461,11 +541,12 @@ export const eventsRouter = router({
       })
     )
     .query(async ({ ctx, input }) => {
-      const userId = requireUserId(ctx.userId);
-      const eventRepo = getEventRepository();
-
-      const found = await eventRepo.searchEvents({
-        visibleWhere: eventVisibleWhereFor(ctx),
+      // The floored read, named (see `readVisibleEvents`). This is the door
+      // relay's activity feed reads: before the names, a row rendered as a
+      // bare "Created" with nothing to say WHAT was created. The name
+      // resolver costs one batched, floored query per DISTINCT subject type
+      // (≤8), and this page is capped at `limit.max(100)`.
+      const { events } = await readVisibleEvents(ctx, {
         userId: input.userId,
         workspaceId: input.workspaceId,
         eventType: input.eventType,
@@ -474,43 +555,192 @@ export const eventsRouter = router({
         subjectIds: input.subjectIds,
         correlationId: input.correlationId,
         sessionId: input.sessionId,
-        fromDate: input.fromDate,
+        fromDate:
+          input.fromDate ??
+          // Narrowed by an identity: a history its callers page to the
+          // start (ThingHistory, AppActivityPage): no default.
+          (input.userId ||
+          input.subjectId ||
+          input.subjectIds?.length ||
+          input.correlationId ||
+          input.sessionId
+            ? undefined
+            : happenedDefaultSince(input.toDate ?? new Date())),
         toDate: input.toDate,
         limit: input.limit,
         offset: input.offset,
       });
-      const events = await omitUnreadableSessionEvents(found, {
-        userId,
-        roster: rosterReadFor(ctx),
-      });
+      return events;
+    }),
 
-      // ── NAME THE SUBJECT ────────────────────────────────────────────────
-      // This is the door relay's activity feed reads, and it returned only the
-      // raw `subjectType`/`subjectId`. Relay could do nothing but guess a name
-      // out of `data.name ?? data.title` — which most event payloads do not
-      // carry — so a row rendered as a bare "Created" with nothing to say WHAT
-      // was created.
-      //
-      // `resolveSubjectNames` is the SAME resolver `subscriptions.ts` already
-      // uses for its own feed (imported, never copied): one batched, visibility-
-      // floored query per DISTINCT subject type present. That makes the cost a
-      // function of the number of subject types (≤8), not of the page — and
-      // this page is hard-capped at `limit.max(100)`, a quarter of the 500-event
-      // window the resolver already serves in `subscriptions`.
-      //
-      // FAIL-OPEN by construction: an id whose row the CALLER cannot see is
-      // simply absent from the map, so `subjectName` is omitted rather than
-      // fabricated. The resolver floors on `ctx.userId` on its own.
-      const subjectNameByKey = await resolveSubjectNames(events, ctx.userId);
-      return events.map((event) => {
-        const name =
-          event.subjectType && event.subjectId
-            ? subjectNameByKey.get(
-                subjectKey(event.subjectType, event.subjectId)
-              )
-            : undefined;
-        return name ? { ...event, subjectName: name } : event;
+  /**
+   * WHAT HAPPENED IN A WINDOW (frame contract 33, `events.window`): the events
+   * the caller may see in `[from, to)`, newest first, lean (never a payload),
+   * one keyset page at a time. The same floored read as `search`
+   * (`readVisibleEvents`), always bounded in time: `from` and `to` are
+   * required and at most `TIME_READ_MAX_DAYS` apart, so the hypertable plans
+   * and scans only the chunks of the window.
+   *
+   * Scope narrows only: a space (`workspaceId`: its rows and the pod-wide
+   * ones, the lens `read` and the notification centre use), one session,
+   * some subjects. Intent phases (`*.requested`, `*.validated`) are left out
+   * unless `types` names the types to read. A wrong window or cursor is a
+   * 400; a failed read throws, never an empty page.
+   */
+  window: protectedProcedure
+    .input(
+      z.object({
+        /** Inclusive (ISO-8601). */
+        from: z.coerce.date(),
+        /** Exclusive: consecutive windows tile. */
+        to: z.coerce.date(),
+        workspaceId: z.string().uuid().optional(),
+        sessionId: z.string().uuid().optional(),
+        /** The things whose events are read (an entity, a session...). */
+        subjectIds: z.array(z.string().min(1).max(200)).max(50).optional(),
+        /** Exact event types; naming them reads their intent phases too. */
+        types: z.array(z.string().min(1).max(200)).max(20).optional(),
+        subjectTypes: z.array(z.string().min(1).max(64)).max(20).optional(),
+        /** The `nextCursor` of the previous page. */
+        cursor: z.string().min(1).max(200).optional(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(EVENTS_WINDOW_MAX_LIMIT)
+          .default(EVENTS_WINDOW_DEFAULT_LIMIT),
+      })
+    )
+    .query(async ({ ctx, input }): Promise<EventsWindowAnswer> => {
+      // Named subjects are read through the subject index, whose leading
+      // column is the subject TYPE: untyped, 50 subjects cost 300-430 ms at
+      // any width (MEASURED, founder's pod), typed ~4 ms. Refused, with why.
+      if (input.subjectIds?.length && !input.subjectTypes?.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "`subjectIds` needs `subjectTypes`: name what kind of things they are (entity, focus_session...).",
+        });
+      }
+      // The cap scales with how narrow the read is (THE time caps,
+      // `TIME_READ_CAPS.happened`): a month wide, a quarter for one session
+      // or named types, a year for named subjects of named types.
+      const maxDays = happenedWindowMaxDays({
+        subjectIds: input.subjectIds?.length,
+        subjectTypes: Boolean(input.subjectTypes?.length),
+        sessionId: Boolean(input.sessionId),
+        types: Boolean(input.types?.length),
       });
+      const problem = timeWindowProblem(
+        input.from,
+        input.to,
+        maxDays,
+        happenedWiderWith(maxDays, {
+          narrowed: "a sessionId or event types",
+          named: `at most ${TIME_READ_CAPS.happened.namedMax} subjectIds with their subjectTypes`,
+        })
+      );
+      if (problem)
+        throw new TRPCError({ code: "BAD_REQUEST", message: problem });
+      const before = input.cursor
+        ? decodeEventsWindowCursor(input.cursor)
+        : undefined;
+      if (before === null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "`cursor` is not a page's nextCursor.",
+        });
+      }
+      const filters: VisibleEventsFilters = {
+        fromDate: input.from,
+        toDateExclusive: input.to,
+        workspaceId: input.workspaceId,
+        includePodWide: true,
+        sessionId: input.sessionId,
+        subjectIds: input.subjectIds,
+        types: input.types,
+        subjectTypes: input.subjectTypes,
+        excludePhases: input.types?.length
+          ? undefined
+          : [...EVENTS_WINDOW_INTENT_PHASES],
+        ...(before ? { before } : {}),
+        lean: true,
+        // By timestamp alone: the index walks backward and stops at the
+        // limit. With `id` too the hot chunk is sorted whole first (617-648
+        // ms a pod-wide page, MEASURED); the tie at the page's edge is
+        // settled below.
+        orderByTimestampOnly: true,
+      };
+      // One row past the page says whether another page exists.
+      const first = await readVisibleEvents(ctx, {
+        ...filters,
+        limit: input.limit + 1,
+      });
+      const rows = [...first.read].sort(byPositionDesc);
+      let page = rows.slice(0, input.limit);
+      const named = new Map(first.events.map((e) => [e.id, e]));
+      const edge = page[page.length - 1]?.cursorAt;
+      if (
+        rows.length > input.limit &&
+        edge &&
+        rows[input.limit]!.cursorAt === edge
+      ) {
+        // A tie crosses the page's edge: SQL returned only some of the rows
+        // of that instant, in no set order. Read that instant's rows in the
+        // full position order (an index probe on the timestamp, then a sort
+        // of that one instant), so the cursor never skips or repeats one.
+        const tie = await readVisibleEvents(ctx, {
+          ...filters,
+          atTimestamp: edge,
+          orderByTimestampOnly: false,
+          limit: input.limit,
+        });
+        for (const e of tie.events) named.set(e.id, e);
+        page = [
+          ...page.filter((r) => r.cursorAt !== edge),
+          ...[...tie.read].sort(byPositionDesc),
+        ].slice(0, input.limit);
+      }
+      const last = page[page.length - 1];
+      return {
+        from: input.from.toISOString(),
+        to: input.to.toISOString(),
+        // The page's rows in position order; a row the roster rule withheld
+        // (`readVisibleEvents`) is left out, never named.
+        items: page
+          .flatMap((r) => {
+            const e = named.get(r.id);
+            return e ? [e] : [];
+          })
+          .map((e) => ({
+            id: e.id,
+            at: e.cursorAt ?? e.timestamp.toISOString(),
+            type: e.eventType,
+            subject:
+              e.subjectType && e.subjectId
+                ? {
+                    type: e.subjectType,
+                    id: e.subjectId,
+                    ...("subjectName" in e && e.subjectName
+                      ? { name: e.subjectName }
+                      : {}),
+                  }
+                : null,
+            workspaceId: e.workspaceId ?? null,
+            sessionId: e.sessionId ?? null,
+            actor: e.isAgent
+              ? e.agentUserId
+                ? { kind: "agent" as const, id: e.agentUserId }
+                : null
+              : e.userId
+                ? { kind: "person" as const, id: e.userId }
+                : null,
+          })),
+        nextCursor:
+          rows.length > input.limit && last?.cursorAt
+            ? encodeEventsWindowCursor(last.cursorAt, last.id)
+            : null,
+      };
     }),
 
   /**
@@ -706,7 +936,11 @@ export const eventsRouter = router({
         workspaceId: input.workspaceId,
         eventType: input.eventType,
         subjectType: input.subjectType,
-        fromDate: input.fromDate,
+        // The same default floor as `search`, so a count pages what it counts.
+        fromDate:
+          (input.fromDate ?? input.userId)
+            ? undefined
+            : happenedDefaultSince(input.toDate ?? new Date()),
         toDate: input.toDate,
       });
 

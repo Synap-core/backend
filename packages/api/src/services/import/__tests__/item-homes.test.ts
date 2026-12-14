@@ -186,6 +186,21 @@ describe("refuseCorpusPlacementAtEnqueue", () => {
     });
   });
 
+  it("refuses a named workspace outside the key's grant before the job is queued", async () => {
+    reads = 0;
+    await expect(
+      check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: FINANCE })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining(FINANCE),
+    });
+    // DB-free: the grant names its spaces. CONTROL: its own space passes.
+    expect(reads).toBe(0);
+    expect(
+      await check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: SALES })
+    ).toBe(SALES);
+  });
+
   it("reads nothing when there is nothing to check", async () => {
     reads = 0;
     await check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: SALES });
@@ -226,6 +241,37 @@ describe("itemHomesByRef", () => {
       ["t2", FINANCE],
     ]);
     expect(labelByRef.get("t3")).toBe("Inbox/c.md");
+  });
+
+  it("a CSV's rows land where the door placed their file, never refused after it passed", async () => {
+    // The door sees the input path only.
+    const runSpace = await runWithGrant(SALES_NOTES, () =>
+      refuseCorpusPlacementAtEnqueue(membershipsDb, {
+        userId: "user-1",
+        workspaceId: null,
+        items: [{ path: "Sales/contacts.csv" }],
+      })
+    );
+    expect(runSpace).toBe(SALES);
+    // The worker sees the adapted rows: no path of their own, their file.
+    const row = (title: string): ImportItem => ({
+      title,
+      path: [],
+      metadata: {},
+      body: "",
+      links: [],
+      labels: [],
+      sourceFile: "Sales/contacts.csv",
+    });
+    const { homeByRef } = itemHomesByRef({
+      items: [row("Ada"), row("Grace")],
+      refs: ["r1", "r2"],
+      reachable,
+    });
+    expect([...homeByRef]).toEqual([
+      ["r1", SALES],
+      ["r2", SALES],
+    ]);
   });
 
   it("a run that names a workspace never homes an item by its folder", () => {

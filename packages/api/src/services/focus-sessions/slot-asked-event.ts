@@ -47,6 +47,9 @@ export function newlyAskedSlots(
   }
   return after.filter((o) => {
     if (!o || o.owner !== "human" || !o.ask) return false;
+    // Born retired (a question whose fact already happened, `stampAskLife`):
+    // never posed to the person.
+    if (o.retiredAt) return false;
     const was = prior.get(normalizeExpectedLabel(o.label) ?? "");
     if (!was || was.owner !== "human" || !was.ask) return true;
     return askFingerprint(was.ask) !== askFingerprint(o.ask);

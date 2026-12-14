@@ -10,7 +10,8 @@
  * to end (155 proposal writers and 18 run writers before the door).
  *
  * DERIVED, not listed:
- *   - the effects ← every `: ReactionEffect = {` declaration in
+ *   - the effects ← every `: ReactionEffect = {` declaration, and every
+ *     explicit-target one (`: TargetedEffect<"…"> = {`, R3), in
  *     packages/jobs/src and packages/api/src (non-test), with its `key`;
  *   - the built-ins ← `BUILT_IN_REACTIONS` itself;
  *   - every effect a DECLARED rule can name (a relation's roll-up)
@@ -68,6 +69,20 @@ const DOORS = [
   // gate's own release (`setSessionStatus`, `evaluations/evaluate.ts`).
   "advanceSessionStage",
   "resumeCheckGateIfMet",
+  // R3 `resume`: the held thing's own door, the one a hold's Wait and
+  // hold-resume use (`resumeHeldThing`: `applyStatusMove`,
+  // `transitionStatus`, `setSessionStatus`, `setRunStatus` by subject).
+  "resumeHeldThing",
+  // R3 `close_ask`: THE close of a question (`close-ask.ts`), the one a
+  // question's Wait uses: the slot door under the session's lock.
+  "closeAsk",
+  // R3's ACTS move no status: each goes through its own one door instead.
+  // A notice: THE notification door.
+  "NotificationService.create",
+  // A run of an automation's steps: the matcher's run-creation door.
+  "fireAutomationRun",
+  // A playbook started on a thing: the one run door.
+  "runPlaybook",
 ];
 
 const RAW_WRITE = [
@@ -97,7 +112,8 @@ const declarations = (() => {
     }
     for (const file of walk(root)) {
       const src = stripComments(readFileSync(file, "utf8"), "ts");
-      const re = /:\s*ReactionEffect\s*=\s*\{/g;
+      const re =
+        /:\s*(?:ReactionEffect|TargetedEffect<\s*"[a-z_]+"\s*>)\s*=\s*\{/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
         const body = src.slice(m.index, src.indexOf("\n};", m.index) + 3);
@@ -139,7 +155,13 @@ describe("every built-in reaction applies through a door", () => {
     }
   });
 
-  it("every effect moves through a status door, and holds no raw write", () => {
+  it("sees the explicit-target effects too (a scan blind to one form is a blind guard)", () => {
+    expect(
+      declarations.filter((d) => d.key === "resume").map((d) => d.body)
+    ).toEqual([expect.stringContaining("resumeHeldThing(")]);
+  });
+
+  it("every effect moves through a status door (an act: its own door), and holds no raw write", () => {
     for (const d of declarations) {
       const where = `${d.key} (${relative(BACKEND_ROOT, d.file)})`;
       expect(

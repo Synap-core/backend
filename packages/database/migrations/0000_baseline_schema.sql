@@ -527,6 +527,18 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
 CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
   ON "events" ("type", "timestamp");
 
+-- The dev facts by the keys the PR-state read matches (migration 0522): a
+-- PR's facts, its CI runs (by PR, by head sha) and its merge's deploys.
+CREATE INDEX IF NOT EXISTS "idx_events_dev_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'number')), "timestamp")
+  WHERE ("data"->>'number') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_run_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'pr')), "timestamp")
+  WHERE ("data"->>'pr') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_sha7"
+  ON "events" ((lower(left("data"->>'sha', 7))), "timestamp")
+  WHERE ("data"->>'sha') IS NOT NULL;
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (
@@ -2262,6 +2274,12 @@ CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
   ON "proposals" ("created_at")
   WHERE "status" = 'pending';
 
+-- 0519: the applied rows that can land an automation or a playbook (the
+-- needs-you landed read; LANDABLE_APPLIED_PREDICATE).
+CREATE INDEX IF NOT EXISTS "idx_proposals_landable_applied"
+  ON "proposals" ("updated_at" DESC)
+  WHERE "status" IN ('approved', 'auto_approved') AND ("target_type" IN ('automation', 'playbook') OR ("data" -> 'materialized') ?| ARRAY['automationIds', 'playbookIds'] OR ("data" -> 'landed') @> '[{"kind":"automation"}]'::jsonb OR ("data" -> 'landed') @> '[{"kind":"playbook"}]'::jsonb);
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
@@ -2553,7 +2571,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
--- `tried_at`: 0496.
+-- `tried_at`: 0496. `home`: 0512.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2576,6 +2594,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "launch"       jsonb,
   "reopen"       jsonb,
   "doors"        jsonb,
+  "home"         jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
@@ -5687,7 +5706,7 @@ CREATE TABLE IF NOT EXISTS "backup_runs" (
   "drill_fingerprint" text,
   "detail"            text,
   "created_at"        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill')),
+  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill', 'integrity')),
   CONSTRAINT "backup_runs_status_check" CHECK ("status" IN ('ok', 'failed', 'suspect'))
 );
 CREATE INDEX IF NOT EXISTS "idx_backup_runs_kind_finished_at"
@@ -6200,7 +6219,8 @@ END $$;
 -- session × client conversation holding its change-feed wait). Telemetry,
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
--- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher).
+-- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
+-- + 0510 (run fence: epoch, fenced at / by).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6222,6 +6242,9 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "exit_code"          text,
   "verdict"            text,
   "launched_by"        text,
+  "run_epoch"          integer,
+  "fenced_at"          timestamptz,
+  "fenced_by"          text,
   "first_seen_at"   timestamptz NOT NULL DEFAULT now(),
   "last_seen_at"    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("session_id", "client_key", "process_key")
@@ -6231,6 +6254,8 @@ CREATE INDEX IF NOT EXISTS "idx_session_runners_session_seen"
   ON "session_runners" ("session_id", "last_seen_at");
 CREATE INDEX IF NOT EXISTS "idx_session_runners_client"
   ON "session_runners" ("client_key", "process_key");
+CREATE INDEX IF NOT EXISTS "idx_session_runners_process"
+  ON "session_runners" ("process_key");
 
 -- 0352: proposal apply runs — one row per background attempt at applying a
 -- LARGE approved proposal (progress, counts, outcome). Read through its
@@ -6928,6 +6953,17 @@ ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
   ON "host_jobs" (("spec" ->> 'agentUserId'))
   WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
+-- 0511: the Synap CLI updated from pod admin (`cli_update`) is a host job
+-- with no installation; one open update per computer.
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add', 'cli_update'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" IN ('agent_add', 'cli_update'));
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
+  ON "host_jobs" ("machine_user_id")
+  WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"

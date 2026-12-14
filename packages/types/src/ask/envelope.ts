@@ -26,7 +26,6 @@ import {
   ASK_ANSWER_BY_PAST_MESSAGE,
   ASK_LIMITS,
   AskSchema,
-  effectiveAskStakes,
   isAskAnswerByPast,
   type Ask,
 } from "./index.js";
@@ -42,6 +41,7 @@ import {
 } from "./slot-fields.js";
 import { UNTIL_DATE_PREFIX, parseUntilDate } from "../lifecycle/hold.js";
 import { parseWaitUntil, waitDayStart } from "../waits/until.js";
+import { isUuid } from "../property-render/structured-value.js";
 
 // ─── The numbers ────────────────────────────────────────────────────────────
 
@@ -127,7 +127,7 @@ export const FILE_ASK_REFUSAL_FIX: Readonly<
   unblocks_required:
     "Add `unblocks`: the next step, session or PR that moves when the person answers. A template line does not count.",
   recommended_required:
-    "Recommend ONE answer (confirm: `yes` or `no` with recommended: true; choose: one option with recommended: true), or set onLapse 'drop'.",
+    "Recommend ONE answer (confirm: `yes` or `no` with recommended: true; choose: one option with recommended: true). It is shown as your recommendation only: a question nobody answers comes back to you unanswered, it never takes that answer.",
   looked_at_required:
     "Add `ask.lookedAt`: up to 8 {kind, id} you read before asking.",
   stakes_required:
@@ -171,17 +171,18 @@ export function askHasRecommendation(ask: Ask): boolean {
 }
 
 /**
- * What a question does when it lapses (P12): its own `onLapse`, else take the
- * recommended answer when it has one and commits nobody, else drop it. A
- * commitment never lapses into an answer: it waits for the person's tap.
+ * What a question does when it lapses: ALWAYS `drop`, whatever it states. A
+ * lapsed question goes back to the asker, unanswered (its Wait's `onLapse`,
+ * `close_ask` `lapsed`, `@synap/database` `ask-waits.ts`, plan A6); it never
+ * takes the recommended answer, routine or commitment. `onLapse:
+ * 'recommended'` still PARSES (a stored slot keeps parsing) and is refused
+ * at filing ({@link AskEnvelopeSchema}); nothing honours it (#1889 review i).
  */
 export function effectiveOnLapse(
-  ask: Ask,
-  onLapse?: AskOnLapse | null
-): AskOnLapse {
-  if (effectiveAskStakes({ ask }) === "commitment") return "drop";
-  if (onLapse) return onLapse;
-  return askHasRecommendation(ask) ? "recommended" : "drop";
+  _ask: Ask,
+  _onLapse?: AskOnLapse | null
+): "drop" {
+  return "drop";
 }
 
 // ─── The envelope ───────────────────────────────────────────────────────────
@@ -195,7 +196,8 @@ export function effectiveOnLapse(
  *   - `unblocks` is given and is not a template line;
  *   - the ask cites what the agent looked at, and states its stakes;
  *   - a confirm or a choose recommends one answer;
- *   - `onLapse: 'recommended'` needs a recommended answer and a routine ask.
+ *   - `onLapse: 'recommended'` is refused: a lapsed question goes back to the
+ *     asker, unanswered, never takes an answer (`effectiveOnLapse`).
  * LIMIT: zod runs the refinement only when the structure parsed. A structural
  * issue (an unknown `ask.mode`, a wrong type, an unknown key) ABORTS the parse
  * first, so the rules above (a missing `why` included) are said only once the
@@ -251,20 +253,15 @@ export const AskEnvelopeSchema = AskSlotWireFieldsSchema.pick({
         ["ask"],
         `a ${ask.mode} ask recommends one answer.`
       );
-    if (env.onLapse === "recommended") {
-      if (!recommends)
-        refuse(
-          "recommended_required",
-          ["onLapse"],
-          "onLapse 'recommended' needs a recommended answer."
-        );
-      else if (effectiveAskStakes({ ask }) === "commitment")
-        refuse(
-          "envelope_invalid",
-          ["onLapse"],
-          "a commitment never lapses into an answer: use onLapse 'drop'."
-        );
-    }
+    // A lapsed question goes back to the asker, unanswered: it never takes
+    // an answer (`effectiveOnLapse`). Refused rather than kept as a promise
+    // nothing honours (#1889 review i).
+    if (env.onLapse === "recommended")
+      refuse(
+        "envelope_invalid",
+        ["onLapse"],
+        "onLapse 'recommended' is not honoured: a question nobody answers comes back to you unanswered, it never takes an answer. Omit onLapse."
+      );
   });
 
 /** A parsed envelope: the refinement guarantees `why` and `unblocks`. */
@@ -320,6 +317,91 @@ function isCompleteEnvelope(
 }
 
 /**
+ * The clock rule of a `resolvesWhen` at the moment it is filed: a `date:`
+ * already past would close the question before anyone read it. A calendar day
+ * is due at its START in the owner's zone (plan W5: UTC when none is known),
+ * an instant at itself: never UTC midnight by habit. Null when it holds (any
+ * other ref has no clock). Pure: the door passes `now`. The ONE rule, shared
+ * by {@link askEnvelopeProblems} and every door that accepts a `resolvesWhen`.
+ */
+export function resolvesWhenClockRefusal(
+  resolvesWhen: { moves: string; to?: string } | null | undefined,
+  opts: { now: number; timeZone?: string | null }
+): string | null {
+  const target = parseWaitUntil(resolvesWhen);
+  if (target?.kind !== "date") return null;
+  const date = parseUntilDate(target.at);
+  const dueAt =
+    date?.kind === "day"
+      ? waitDayStart(date.day, opts.timeZone).getTime()
+      : Date.parse(target.at);
+  return dueAt <= opts.now ? "resolvesWhen's date is already past." : null;
+}
+
+// ─── A resolvesWhen the question implies ────────────────────────────────────
+
+/** A pod link to one object: `…/open/<id>` (`openLink`); the id is checked by `isUuid`. */
+const OPEN_LINK_RE = /\/open\/([^/?#\s]+)(?:[/?#].*)?$/i;
+
+/** What a question's `ref` names that could be the ONE proposal it waits on. */
+export interface ResolvesWhenCandidates {
+  /** The ids its `ref` names (the door checks which are the person's proposals). */
+  ids: string[];
+}
+
+/**
+ * What a ROUTINE APPROVE/CONFIRM question that names no `resolvesWhen` points
+ * at: the ids its `ref` names (an `{kind, id}` or a pod `…/open/<id>` link),
+ * which the door then checks against the person's proposals. Null otherwise:
+ *  - any other ask: only a yes/no about ONE thing is answered by that thing
+ *    settling ("approve this request?" is moot once it is decided; "which
+ *    plan?" is not);
+ *  - stakes `commitment`: a commitment is the person's to make, never closed
+ *    by a guess (#1888 review c);
+ *  - `lookedAt`: what the asker READ is context, not what the question is
+ *    ABOUT (#1888 review a);
+ *  - a pull request: never derived. "Deploy PR #1885 to prod?" names a PR
+ *    that its merge does not answer (#1888 review b): an asker who means
+ *    "until it merges" says `resolvesWhen: {moves: "pr:…"}`.
+ * Pure.
+ */
+export function resolvesWhenCandidates(slot: {
+  ask?: {
+    mode?: string | null;
+    stakes?: string | null;
+  } | null;
+  ref?: { kind?: string; id?: string; url?: string } | null;
+}): ResolvesWhenCandidates | null {
+  if (slot.ask?.mode !== "confirm") return null;
+  if (slot.ask.stakes === "commitment") return null;
+  const ids = new Set<string>();
+  const ref = slot.ref;
+  if (ref?.url) {
+    const openId = OPEN_LINK_RE.exec(ref.url.trim())?.[1];
+    if (isUuid(openId)) ids.add(openId.toLowerCase());
+  }
+  const refId = ref?.id;
+  if (isUuid(refId)) ids.add(refId.toLowerCase());
+  return { ids: [...ids] };
+}
+
+/**
+ * The `resolvesWhen` the question implies: `proposal:<id>` when its `ref`
+ * names EXACTLY ONE thing and that thing is one of the person's proposals
+ * (`proposalIds`, found by the door), else null (none, or two: a guess
+ * between two things is no default). Only ever `proposal:` (#1888 review b).
+ * Pure.
+ */
+export function derivedResolvesWhen(
+  candidates: ResolvesWhenCandidates | null,
+  proposalIds: ReadonlySet<string>
+): { moves: string } | null {
+  if (candidates?.ids.length !== 1) return null;
+  const id = candidates.ids[0]!.toLowerCase();
+  return proposalIds.has(id) ? { moves: `proposal:${id}` } : null;
+}
+
+/**
  * The whole check of an envelope at the moment it is filed: the schema, then
  * the clock. Every problem at once (an asker fixes them in one try), each with
  * its code and its fix. Pure: the door passes `now`. Does NOT decide
@@ -367,18 +449,11 @@ export function askEnvelopeProblems(
         `lapsesAt is more than ${ASK_LAPSE_DAYS} days ahead.`
       );
   }
-  const target = parseWaitUntil(env.resolvesWhen);
-  if (target?.kind === "date") {
-    // A calendar day is due at its START in the owner's zone (plan W5: UTC
-    // when none is known), an instant at itself: never UTC midnight by habit.
-    const date = parseUntilDate(target.at);
-    const dueAt =
-      date?.kind === "day"
-        ? waitDayStart(date.day, opts.timeZone).getTime()
-        : Date.parse(target.at);
-    if (dueAt <= now)
-      add("resolves_when_invalid", "resolvesWhen's date is already past.");
-  }
+  const clock = resolvesWhenClockRefusal(env.resolvesWhen, {
+    now,
+    timeZone: opts.timeZone,
+  });
+  if (clock) add("resolves_when_invalid", clock);
   if (isAskAnswerByPast(env.ask.answerBy, now))
     add("envelope_invalid", ASK_ANSWER_BY_PAST_MESSAGE);
   return refusals.length

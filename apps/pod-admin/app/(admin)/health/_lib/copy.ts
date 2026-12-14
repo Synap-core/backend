@@ -87,7 +87,7 @@ export const en = {
   "detail.eventLoop": "Slowest 1% of the server’s turns",
   "detail.backup.ok": "Backed up {when}",
   "detail.backup.stale": "Last backup {when}, older than a day",
-  "detail.backup.failed": "The last backup failed",
+  "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
   "detail.search.ready": "Answering",
   "detail.search.notReady":
@@ -257,7 +257,8 @@ export const fr: Catalog<typeof en> = {
   "detail.eventLoop": "Le 1\u00a0% des tours les plus lents du serveur",
   "detail.backup.ok": "Sauvegardé {when}",
   "detail.backup.stale": "Dernière sauvegarde {when}, il y a plus d’un jour",
-  "detail.backup.failed": "La dernière sauvegarde a échoué",
+  "detail.backup.failed":
+    "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
   "detail.search.ready": "Répond",
   "detail.search.notReady":

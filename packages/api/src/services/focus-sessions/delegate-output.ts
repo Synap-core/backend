@@ -70,6 +70,7 @@ import {
   type WorkUnitActor,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
@@ -347,9 +348,19 @@ export async function updateExpectedOutputsLocked(
       current: unknown,
       slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
     ) => Record<string, unknown> | undefined;
+    /** The move that caused this write (a Wait's fire), on its slot transitions. */
+    cause?: TransitionCause | null;
+    /**
+     * An open transaction to write in (a Wait's fire, whose end must commit
+     * with this write): the lock and the write run in it, as a savepoint.
+     * Absent: this door opens its own.
+     */
+    executor?: unknown;
   } = {}
 ): Promise<boolean> {
-  return await db.transaction(async (tx) => {
+  // A caller's transaction nests (a savepoint); the pod's database opens one.
+  const runner = (mover.executor ?? db) as typeof db;
+  return await runner.transaction(async (tx) => {
     const [locked] = await tx
       .select({
         expectedOutputs: focusSessions.expectedOutputs,
@@ -393,6 +404,7 @@ export async function updateExpectedOutputsLocked(
       after: next,
       actor: mover.actor ?? { kind: "system" },
       reason: mover.reason,
+      cause: mover.cause ?? null,
     });
     return true;
   });

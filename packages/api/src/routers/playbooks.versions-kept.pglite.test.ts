@@ -233,3 +233,57 @@ describe("playbooks.create / update keep every version", () => {
     ).rejects.toThrow(/does not keep. Pin one of: 1, 5/);
   });
 });
+
+describe("playbooks.update compare-and-set (`expectedVersion`)", () => {
+  const stagesOf = async (id: string) => {
+    const { rows } = await q(
+      `select version, stages from playbooks where id = $1`,
+      [id]
+    );
+    return rows[0] as { version: number; stages: Array<{ name: string }> };
+  };
+
+  it("writes when the version read is the stored one, and bumps it", async () => {
+    const id = await create("Edit a step in time", [stage("draft")]);
+    await caller().update({
+      id,
+      expectedVersion: 1,
+      stages: [stage("draft", { name: "Write the draft" })],
+    } as never);
+    expect(await stagesOf(id)).toMatchObject({
+      version: 2,
+      stages: [{ name: "Write the draft" }],
+    });
+  });
+
+  it("refuses a whole-list write read before somebody else changed the stages: their change stays", async () => {
+    const id = await create("Edit a step too late", [stage("draft")]);
+    // Somebody else adds a stage: version 2.
+    await caller().update({
+      id,
+      stages: [stage("draft"), stage("review")],
+    } as never);
+    // A form opened on version 1 saves its one-stage list.
+    await expect(
+      caller().update({
+        id,
+        expectedVersion: 1,
+        stages: [stage("draft", { name: "My words" })],
+      } as never)
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/at version 2, you read version 1/),
+    });
+    const after = await stagesOf(id);
+    expect(after.version).toBe(2);
+    expect(after.stages.map((s) => s.name)).toEqual(["draft", "review"]);
+    expect((await kept(id)).map((r) => r.version)).toEqual([1, 2]);
+  });
+
+  it("a write that names no version is not checked (the door as it was)", async () => {
+    const id = await create("Edit a step unchecked", [stage("draft")]);
+    await caller().update({ id, stages: [stage("a"), stage("b")] } as never);
+    await caller().update({ id, stages: [stage("a")] } as never);
+    expect((await stagesOf(id)).version).toBe(3);
+  });
+});

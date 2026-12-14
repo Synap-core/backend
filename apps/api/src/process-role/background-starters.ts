@@ -483,6 +483,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // a hold resume, a reaction): the undecided proposals the move made moot
       // are retired with their reason (`retire-satisfied-reactor.ts`).
       api.registerRetireSatisfiedProposalsReactor();
+      // A proposal's move that leaves an import run with every proposal
+      // declined closes that run at once (`import-run-declined-reactor.ts`).
+      api.registerImportRunDeclinedReactor();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -575,8 +578,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // IoC: fill the import-corpus handler slot owned by @synap/jobs with
       // the orchestrator binding. jobs owns the queue + worker; api (which
       // alone may import the orchestrator) fills the slot here at boot —
-      // respecting the one-way api → jobs dependency. analyzeLarge produces
-      // a governed import.graph PROPOSAL (never a direct write); the job
+      // respecting the one-way api → jobs dependency. The corpus analyze
+      // files a governed import graph PROPOSAL (`capture.graph`, never a
+      // direct write); the job
       // says in the run session when it starts, finishes or fails
       // (services/import/import-corpus-job.ts).
       {
@@ -824,6 +828,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
+        const { registerAskCloser } =
+          await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
         const { registerReactionSource, registerReactionStateSource } =
@@ -887,6 +893,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // A question's Wait (A7) closes it through THE slot door, in the
+        // Wait's own transaction: its `resolvesWhen` happened (retired
+        // `resolved`, never an answer written), or it lapsed back to the
+        // agent. Unfilled, the Wait stays waiting (`effect_unavailable`).
+        registerAskCloser((executor, input) =>
+          api.closeAskOnWait(executor, input)
+        );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
           await import("@synap/jobs/workers/cp-entitlement-sync.js");
@@ -907,6 +920,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.
         registerReactionEffect(api.rollUpReactionEffect);
+        // The explicit-target effects (R3): a rule acts on the thing that
+        // moved through that thing's own door: tell its owner (the
+        // notification door), resume its pause, close it as a question
+        // (the close a question's Wait uses), run an automation's steps on
+        // it (the matcher's run door), start a playbook on it (the run
+        // door).
+        registerReactionEffect(api.notifyReactionEffect);
+        registerReactionEffect(api.resumeReactionEffect);
+        registerReactionEffect(api.closeAskReactionEffect);
+        registerReactionEffect(api.runFlowReactionEffect);
+        registerReactionEffect(api.startPlaybookReactionEffect);
         registerReactionSource(api.relationReactionSource);
         registerReactionStateSource(() => api.reactionEnabledStates());
         // The status watcher (W6): late, approaching, stuck and

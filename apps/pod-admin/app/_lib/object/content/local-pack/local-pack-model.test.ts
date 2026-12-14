@@ -23,6 +23,7 @@ import {
   type LocalPackRead,
 } from "./local-pack-model";
 import { roomTargetFor } from "../use-frame-room";
+import { contentTypeKey, en } from "./copy";
 
 function read(over: Partial<LocalPackRead> = {}): LocalPackRead {
   return {
@@ -447,5 +448,26 @@ describe("the types are chosen in the groups of Who draws what", () => {
     expect(
       toggleGroup(["views.table", "document", "run"], views, false, types)
     ).toEqual(["document", "run"]);
+  });
+});
+
+// Catches: a raw machine token ("table views", "views.table") as the label a
+// person reads on the Local pack and Packs cards.
+describe("content type words: a view type is named through the vocabulary", () => {
+  const say = (type: string) => {
+    const k = contentTypeKey(type);
+    return k.key === "localPack.type.view"
+      ? en[k.key].replace("{name}", k.name)
+      : en[k.key];
+  };
+  it("names view types as words", () => {
+    expect(say("views.table")).toBe("Table views");
+    expect(say("views.kanban")).toBe("Kanban views");
+    expect(say("views.list")).toBe("List views");
+    expect(say("command-bar")).toBe("Command bar");
+  });
+  it("a type it does not know is humanized, never shown raw", () => {
+    expect(say("some_new-type")).not.toContain("_");
+    expect(say("some_new-type")).toBe("Some new type views");
   });
 });

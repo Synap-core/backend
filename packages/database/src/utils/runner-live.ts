@@ -1,7 +1,8 @@
 /**
- * THE runner liveness rule (0342, 0384, 0497): a `session_runners` row is LIVE
- * while it was seen within `RUNNER_LIVE_WINDOW_SECONDS` (the one window,
- * `@synap-core/types/units`) and did not say `ended`. One rule for "a run works this session now", read by every door
+ * THE runner liveness rule (0342, 0384, 0497, 0510): a `session_runners` row is
+ * LIVE while it was seen within `RUNNER_LIVE_WINDOW_SECONDS` (the one window,
+ * `@synap-core/types/units`), did not say `ended` and was not replaced (a
+ * fenced run, 0510, is never live however recently it called). One rule for "a run works this session now", read by every door
  * that asks it: the runner loader and the state report
  * (`focus-sessions/session-runners.ts`), a conversation's sessions
  * (`conversation-changes.ts`), the terminal waits in needs-you
@@ -32,5 +33,5 @@ export function runnerLiveSql(
   const at = opts.now
     ? drizzleSql`${opts.now.toISOString()}::timestamptz`
     : drizzleSql`now()`;
-  return drizzleSql<boolean>`(${r}.state IS DISTINCT FROM 'ended' AND ${r}.last_seen_at > ${at} - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS}))`;
+  return drizzleSql<boolean>`(${r}.state IS DISTINCT FROM 'ended' AND ${r}.fenced_at IS NULL AND ${r}.last_seen_at > ${at} - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS}))`;
 }

@@ -3,6 +3,7 @@
  * executor path on the SAME run row — once. The reactor matches only that
  * slot's answer.
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -176,6 +177,8 @@ describe("re-dispatch after 'Choose an agent'", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type, created_by_user_id) values ($1, 'o@x', 'O', 'UTC', 'human', null, null), ($2, 'a@x', 'Cloud', 'UTC', 'agent', 'cloud', $1)`,
       [OWNER, AGENT]

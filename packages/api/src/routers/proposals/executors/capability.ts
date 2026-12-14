@@ -637,6 +637,10 @@ export function registerCapabilityExecutors(): void {
         params: (data.params ?? {}) as Record<string, unknown>,
         userId,
         workspaceId: proposal.workspaceId ?? null,
+        // The person approved an agent's install: their approval is the
+        // presence for its READS only (founder 13 Dec 2026, card
+        // tools-on-by-default on session 97983dfa); writes stay off.
+        enableOnInstall: "reads",
         // Approver is human authority — projectName mint is allowed here.
         projectId:
           typeof data.projectId === "string" ? data.projectId : undefined,

@@ -32,6 +32,11 @@ export const en = {
     "{n, plural, one {Show the # page} other {Show all # pages}}",
   "home.pick.page.html": "Page",
   "home.pick.page.document": "Document",
+  // A project's views, under the name of the space they are in.
+  "home.pick.group.viewsIn": "In {space}",
+  // The tag on the row that is the Home now.
+  "home.pick.currentTag": "Current",
+
   "home.pick.current.map": "the map",
   "home.pick.current.cell": "a custom screen",
   "home.pick.current.undrawable": "a screen this pod can’t show",
@@ -53,6 +58,10 @@ export const en = {
   "home.pick.cancel": "Cancel",
   "home.pick.set": "Set as Home",
   "home.pick.why.set": "Anyone who opens {name} sees this first.",
+  // What a new choice replaces; a view stays where views are kept.
+  "home.pick.why.replace":
+    "{kept, select, display {Replaces {current} for everyone who opens {name}; {current} stays in Display.} other {Replaces {current} for everyone who opens {name}.}}",
+  "home.pick.why.isCurrent": "{name} already opens on this.",
   "home.pick.why.ai": "Nothing changes until you approve what the AI makes.",
   "home.pick.whiteboard.name": "New whiteboard",
   "home.pick.whiteboard.meta": "A blank canvas made for {name}",
@@ -131,6 +140,9 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Voir la # page} other {Voir les # pages}}",
   "home.pick.page.html": "Page",
   "home.pick.page.document": "Document",
+  "home.pick.group.viewsIn": "Dans {space}",
+  "home.pick.currentTag": "Actuel",
+
   "home.pick.current.map": "la carte",
   "home.pick.current.cell": "un écran personnalisé",
   "home.pick.current.undrawable": "un écran que ce pod ne peut pas afficher",
@@ -152,6 +164,9 @@ export const fr: Catalog<typeof en> = {
   "home.pick.cancel": "Annuler",
   "home.pick.set": "Définir comme accueil",
   "home.pick.why.set": "Toute personne qui ouvre {name} le voit en premier.",
+  "home.pick.why.replace":
+    "{kept, select, display {Remplace {current} pour toute personne qui ouvre {name} ; {current} reste dans Affichage.} other {Remplace {current} pour toute personne qui ouvre {name}.}}",
+  "home.pick.why.isCurrent": "{name} s’ouvre déjà sur ce choix.",
   "home.pick.why.ai":
     "Rien ne change tant que vous n’avez pas approuvé ce que l’IA crée.",
   "home.pick.whiteboard.name": "Nouveau tableau blanc",

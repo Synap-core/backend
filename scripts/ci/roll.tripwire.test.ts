@@ -296,6 +296,9 @@ describe("a sibling with no mirror (app-bases)", () => {
         repos: [
           { dir: DIR, repo: "Synap-core/control-plane-api", ref: cp },
           { dir: APP, repo: "Synap-core/app-bases", ref: app },
+          // Every registered sibling is pinned (registryProblems): the CLI's
+          // pin stays where it is here.
+          { dir: "synap-cli", repo: "Synap-core/synap-cli", ref: OLD },
         ],
       },
       null,
@@ -346,6 +349,7 @@ describe("a sibling with no mirror (app-bases)", () => {
     const bare = [
       CP_ONLY[0],
       { dir: APP, repo: "Synap-core/app-bases", noMirror: "why" },
+      { dir: "synap-cli", repo: "Synap-core/synap-cli", noMirror: "why" },
     ];
     const { io, writes } = appIo(undefined);
     const [p] = await plan(io, { sibling: APP }, bare);

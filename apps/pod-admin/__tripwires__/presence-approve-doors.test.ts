@@ -327,6 +327,10 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action machines.setWakesAgents",
         // What work a computer takes (decision a47cab7b, the Takes card).
         "action machines.setTakes",
+        // Plan d8d386c6: trusted folders, "Update now", "Update automatically".
+        "action machines.setTrustedFolders",
+        "action machines.updateCli",
+        "action machines.setAutoUpdate",
         "action machines.setBelongsTo",
         // An agent added to a computer from its page (lane U2, backend#1764's door).
         "action machines.addAgent",

@@ -48,6 +48,11 @@ import {
   type BlockExpectedOutputParams,
   type BlockExpectedOutputResult,
 } from "./block-output.js";
+import type { AskResolvesWhen } from "@synap-core/types/ask";
+import {
+  vetAskResolvesWhen,
+  type VettedResolvesWhen,
+} from "./ask-resolves-when.js";
 
 /** The slot doors' `why` ceiling (`expectedOutputWireSchema.why`). */
 const WHY_MAX = 500;
@@ -62,6 +67,12 @@ export async function fileRoomQuestionOnSlot(p: {
   question: string;
   /** The typed ask, already parsed (`AskSchema`); absent ⇒ free text. */
   ask?: SlotAsk;
+  /**
+   * What answers the question without the person (A7), already vetted by the
+   * post door (`vetRoomQuestionResolvesWhen`); the block door checks it again
+   * under its own rule. Absent: the block door may imply one.
+   */
+  resolvesWhen?: AskResolvesWhen;
   /**
    * What the answer unblocks, when the caller says it here; absent keeps the
    * slot's declared line. One of the two is required (decision E): the post
@@ -111,6 +122,7 @@ export async function fileRoomQuestionOnSlot(p: {
     userId: session.userId,
     expectedLabel: p.slotLabel,
     ...questionHandOver(existing, p),
+    ...(p.resolvesWhen ? { resolvesWhen: p.resolvesWhen } : {}),
     agentUserId: p.agentUserId,
   });
   if (filed.status === "blocked" && filed.deduped && p.messageId) {
@@ -197,4 +209,49 @@ export async function checkRoomQuestionSlot(p: {
     status: "unknown_label",
     declared: slots.map((s, i) => ({ key: keys[i] ?? "", label: s.label })),
   };
+}
+
+/**
+ * A room question's `resolvesWhen` (A7), checked BEFORE the question is
+ * posted, on the slot as the post would file it (its stored ask and ref
+ * unless the post passes an ask): given, or implied by the ONE proposal / PR
+ * an approve/confirm names. `already` = NOT ASKED: the post door posts
+ * nothing and says so. `none` for a room that is no session's, a session not
+ * the poster's, or a slot it does not declare (the post refuses those
+ * itself, `checkRoomQuestionSlot`).
+ */
+export async function vetRoomQuestionResolvesWhen(p: {
+  channelId: string;
+  slotLabel: string;
+  userId: string;
+  ask?: SlotAsk;
+  resolvesWhen?: unknown;
+}): Promise<VettedResolvesWhen> {
+  const session = await resolveRoomSession(p.channelId);
+  if (!session || session.userId !== p.userId) return { status: "none" };
+  const [row] = await db
+    .select({ expectedOutputs: focusSessions.expectedOutputs })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, session.id),
+        eq(focusSessions.userId, session.userId)
+      )
+    )
+    .limit(1);
+  const slots = Array.isArray(row?.expectedOutputs)
+    ? (row.expectedOutputs as ExpectedOutput[])
+    : [];
+  const slot = slots[findSlotIndex(slots, p.slotLabel)];
+  if (!slot) return { status: "none" };
+  // A question already carrying one keeps it unless the post names another.
+  if (p.resolvesWhen === undefined && slot.resolvesWhen) {
+    return { status: "none" };
+  }
+  return vetAskResolvesWhen({
+    ownerId: session.userId,
+    slot: { label: slot.label, ask: p.ask ?? slot.ask, ref: slot.ref },
+    resolvesWhen: p.resolvesWhen,
+    derive: p.resolvesWhen === undefined,
+  });
 }

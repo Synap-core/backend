@@ -27,6 +27,7 @@
  * owner (`createHubProtocolCallerContext`), so every floor is the tRPC door's.
  */
 
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { z } from "@hono/zod-openapi";
 import {
   NEEDS_YOU_INCLUDE,
@@ -69,7 +70,12 @@ const declaredQuery = z.object({
 
 const boardQuery = z.object({
   ...lensQuery,
-  windowDays: z.coerce.number().int().min(1).max(366).optional(),
+  windowDays: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(TIME_READ_CAPS.dated.narrowedDays)
+    .optional(),
   firstN: z.coerce.number().int().min(0).max(50).optional(),
   column: z.string().min(1).optional(),
   cursor: z.string().optional(),
@@ -80,7 +86,12 @@ const boardQuery = z.object({
 
 const flowQuery = z.object({
   ...lensQuery,
-  windowDays: z.coerce.number().int().min(1).max(366).optional(),
+  windowDays: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(TIME_READ_CAPS.dated.narrowedDays)
+    .optional(),
   firstN: z.coerce.number().int().min(0).max(50).optional(),
   /** `true` carries each card's properties. */
   properties: z.enum(["true", "false"]).optional(),

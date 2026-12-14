@@ -237,6 +237,53 @@ describe("the shared rules, as hold-resume reads them", () => {
     );
   });
 
+  it("answerWaitMet: a slot retired without an answer ends the wait (closed on its own, lapsed, or withdrawn by its asker)", () => {
+    for (const retiredReason of ["resolved", "lapsed", "withdrawn"]) {
+      expect(
+        answerWaitMet(
+          "plan",
+          OWNER,
+          session({
+            expectedOutputs: [
+              {
+                key: "plan",
+                label: "Which plan",
+                retiredAt: at(1),
+                retiredReason,
+              },
+            ],
+          })
+        ),
+        retiredReason
+      ).toBe("ended");
+    }
+    // An answer given before it retired is still the answer.
+    expect(
+      answerWaitMet("plan", OWNER, {
+        ...session(),
+        expectedOutputs: [
+          {
+            ...answered.expectedOutputs[0],
+            retiredAt: at(1),
+          },
+        ],
+      })
+    ).toBe("answered");
+    // Another slot retired: this one still waits.
+    expect(
+      answerWaitMet(
+        "plan",
+        OWNER,
+        session({
+          expectedOutputs: [
+            { key: "plan", label: "Which plan" },
+            { key: "other", label: "Other", retiredAt: at(1) },
+          ],
+        })
+      )
+    ).toBeNull();
+  });
+
   it("proposalWaitMet: no longer pending, under the owner's session", () => {
     expect(proposalWaitMet(OWNER, { status: "expired", ownerId: OWNER })).toBe(
       true

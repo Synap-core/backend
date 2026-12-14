@@ -620,8 +620,10 @@ declare const ASK_ON_LAPSE: readonly [
 export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];
 declare const AskResolvedBySchema: z.ZodObject<{
 	at: z.ZodString;
-	eventId: z.ZodString;
+	eventId: z.ZodNullable<z.ZodString>;
 	ref: z.ZodString;
+	to: z.ZodOptional<z.ZodString>;
+	waitId: z.ZodOptional<z.ZodString>;
 }, z.core.$strict>;
 export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
 declare const AskMergedIntoSchema: z.ZodObject<{
@@ -2828,6 +2830,7 @@ declare const agentWakeSchema: z.ZodObject<{
 }, z.core.$strict>;
 export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
 declare const agentRunSchema: z.ZodObject<{
+	isolateArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
 	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
 	output: z.ZodEnum<{
 		"stream-json": "stream-json";
@@ -2973,6 +2976,7 @@ declare const AGENT_WAKE_REFUSALS: readonly [
 	"no_computer",
 	"no_waker",
 	"computer_offline",
+	"cli_outdated",
 	"wakes_off"
 ];
 export type AgentWakeRefusal = (typeof AGENT_WAKE_REFUSALS)[number];
@@ -3164,6 +3168,12 @@ declare const WORK_PROTOCOLS: readonly [
 	"work-folder"
 ];
 export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
+declare const CLI_UPDATE_STATES: readonly [
+	"needed",
+	"updating",
+	"did_not_take"
+];
+export type CliUpdateState = (typeof CLI_UPDATE_STATES)[number];
 export type AgentDirection = "external" | "house";
 /**
  * How one agent's writes land (founder, 2026-09-28: "reversible writes act"):
@@ -3341,6 +3351,21 @@ export interface AgentMetadata {
 	 * here or not in the agent's template `accepts` (`computerTakesOf`).
 	 */
 	takes?: WorkProtocol[];
+	/**
+	 * COMPUTER principals only: the person turned on "Update automatically"
+	 * (plan d8d386c6 §2; `machines.setAutoUpdate`): when the pod says its CLI
+	 * is below the minimum, the computer updates it itself. Absent = off; a
+	 * computer connected from 0511 on starts with it on (`ensureMachineAgent`).
+	 */
+	autoUpdate?: boolean;
+	/**
+	 * COMPUTER principals only: the folders its person added to what it trusts
+	 * (plan d8d386c6 §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`).
+	 * A run started inside a trusted folder loads that folder's project
+	 * settings; anywhere else it runs isolated from them. Its worker always
+	 * trusts the folder it starts in and its work root. Absent = none added.
+	 */
+	trustedFolders?: string[];
 	/**
 	 * How many pushes a day this agent's work may send its person (founder
 	 * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
@@ -7959,6 +7984,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"profileSlug",
 		"limit"
 	];
+	readonly "entities.window": readonly [
+		"from",
+		"to",
+		"statusCategories",
+		"timeZone",
+		"limit"
+	];
+	readonly "events.window": readonly [
+		"from",
+		"to",
+		"subjectIds",
+		"sessionId",
+		"types",
+		"subjectTypes",
+		"cursor",
+		"limit"
+	];
 	readonly "find.things": readonly [
 		"query",
 		"catalogs",
@@ -8045,6 +8087,12 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "propertyDefs.list": readonly [
 		"profileId"
+	];
+	readonly "relations.from": readonly [
+		"sourceIds",
+		"type",
+		"limit",
+		"offset"
 	];
 	readonly "search.records": readonly [
 		"query",
@@ -8212,6 +8260,36 @@ export interface CellBridgeDeclaredWrite {
 }
 export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
 declare const FRAME_READ_UNDECLARED: "FRAME_READ_UNDECLARED";
+/** Who did it: a person, or an agent acting for one. */
+export interface EventsWindowActor {
+	kind: "agent" | "person";
+	id: string;
+}
+/** One thing that happened, lean: never its payload. */
+export interface EventsWindowItem {
+	id: string;
+	/** When it happened, ISO-8601 at microsecond precision. */
+	at: string;
+	/** The event's type (`entity.update.completed`, `dev.pr_merged`...). */
+	type: string;
+	/** What it happened to; `name` when the viewer may read it. */
+	subject: {
+		id: string;
+		name?: string;
+		type: string;
+	} | null;
+	workspaceId: string | null;
+	sessionId: string | null;
+	actor: EventsWindowActor | null;
+}
+/** One page of `events.window`, newest first. */
+export interface EventsWindowAnswer {
+	from: string;
+	to: string;
+	items: EventsWindowItem[];
+	/** Pass back as `cursor` for the next (older) page; null on the last. */
+	nextCursor: string | null;
+}
 /**
  * What a frame is ABOUT, and the brand it draws in (frame contract v3).
  *
@@ -14224,6 +14302,19 @@ export interface CompositeUpdateEntityOp {
 	entityId: string;
 	/** `properties` keys are merged by the entity door (absent keys untouched). */
 	patch: {
+		/**
+		 * A new text for the entity's BODY document, written as a new version of
+		 * that same document through the document door (one `replace_all`),
+		 * compare-and-set on `baseRevision` (the revision read when the change
+		 * was planned): a body edited since is refused, never overwritten. The
+		 * write is recorded so the proposal's undo puts the previous text back
+		 * while the body still holds this one. A re-import of a changed file
+		 * uses it (`import-stable-identity`).
+		 */
+		body?: {
+			baseRevision: number;
+			content: string;
+		};
 		description?: string;
 		properties?: Record<string, unknown>;
 		title?: string;
@@ -15766,6 +15857,32 @@ export interface PackageUpdateField {
 	/** `both` text fields only: the two edits touch the same lines. */
 	overlap?: boolean;
 }
+/**
+ * Something on the pod that calls a capability action an update removes or
+ * whose arguments it changes: an automation (a capability node naming it) or
+ * a playbook (its tools, or a stage's).
+ */
+export interface CapabilityActionBreak {
+	/** The action (the verb's name). */
+	action: string;
+	change: "arguments" | "removed";
+	usedBy: Array<{
+		id: string;
+		kind: "automation" | "playbook";
+		name: string;
+	}>;
+}
+/**
+ * A capability update said as actions (`comparedBy: "package"` has no field
+ * rows): the catalog's actions against the pod's live ones. `breaking` lists
+ * only the removed or re-argued actions something on the pod uses.
+ */
+export interface CapabilityActionChanges {
+	added: string[];
+	changed: string[];
+	removed: string[];
+	breaking: CapabilityActionBreak[];
+}
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
 	slug: string;
@@ -15777,6 +15894,17 @@ export interface PackageUpdatePlan {
 	latestVersion: string | null;
 	/** The catalog's change notes since the installed version, when it has any. */
 	notes?: string[];
+	/**
+	 * Capability only: its actions added, changed and removed, and what on the
+	 * pod uses one that may break; `{unread}` when they could not be compared
+	 * (never read as "nothing changes"). Absent for every other kind.
+	 */
+	actions?: ({
+		state: "read";
+	} & CapabilityActionChanges) | {
+		reason: string;
+		state: "unread";
+	};
 	rows: Array<{
 		fields: PackageUpdateField[];
 		name: string;
@@ -16200,6 +16328,7 @@ export interface EventRecord {
 	sessionId?: string;
 	appId?: string;
 	ceilingExempt?: boolean;
+	cursorAt?: string;
 }
 /**
  * One bucket of agent-run spend — a UTC day, or the whole window (`total`).
@@ -18862,6 +18991,52 @@ export interface IdentityReceipt {
 	filled?: string[];
 	conflicts?: IdentityConflict[];
 }
+/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
+export type SectionOwner = "ai" | "human";
+/** One affected region, before and after — what the reviewer is shown. */
+export interface SectionPreview {
+	/** The section's id, or null for text outside any section. */
+	sectionId: string | null;
+	/** The section's heading (after the patch, else before), or null. */
+	title: string | null;
+	before: string;
+	after: string;
+}
+/** A rename a patch carries: the document's name before and after. */
+export interface PatchRename {
+	before: string;
+	after: string;
+}
+/** What one applied document patch changed — `data.materialized.documentEdit`. */
+export interface DocumentEditRecord {
+	documentId: string;
+	granularity: "body" | "sections";
+	/**
+	 * `sections`: one entry per changed section block (`before` "" = added).
+	 * `body`: one entry, `sectionId` null, the whole content before and after.
+	 * Empty when the patch changed no content (a rename only).
+	 */
+	changes: SectionPreview[];
+	/** The rename the patch made, when it made one. */
+	rename?: PatchRename;
+}
+/** What an undo names when it leaves a part of the document alone. */
+export type DocumentEditTarget = {
+	documentId: string;
+	kind: "document_section";
+	/** null = the whole body (`granularity: "body"`). */
+	sectionId: string | null;
+	title: string | null;
+} | {
+	documentId: string;
+	kind: "document_title";
+};
+/** The same shape as the undo engine's `RevertSkip`, for a document part. */
+export interface DocumentEditSkip {
+	target: DocumentEditTarget;
+	reason: RevertSkipReason;
+	detail: string;
+}
 /**
  * A record an approval left out on purpose: the reviewer chose "use existing
  * records" for every twin, and the same-name gate found SEVERAL existing
@@ -19085,6 +19260,8 @@ export interface MaterializeUpdateResult {
 	targetId: string;
 	before: Record<string, unknown>;
 	after: Record<string, unknown>;
+	/** An `update_entity` that rewrote the body (`patch.body`): its undo record. */
+	documentEdit?: DocumentEditRecord;
 }
 /** Per-op result for a `create_project` op (connected plan). */
 export interface MaterializeProjectResult {
@@ -19560,52 +19737,6 @@ declare const FAILURE_ERROR_CLASSES: readonly [
 	"unknown"
 ];
 export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
-/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
-export type SectionOwner = "ai" | "human";
-/** One affected region, before and after — what the reviewer is shown. */
-export interface SectionPreview {
-	/** The section's id, or null for text outside any section. */
-	sectionId: string | null;
-	/** The section's heading (after the patch, else before), or null. */
-	title: string | null;
-	before: string;
-	after: string;
-}
-/** A rename a patch carries: the document's name before and after. */
-export interface PatchRename {
-	before: string;
-	after: string;
-}
-/** What one applied document patch changed — `data.materialized.documentEdit`. */
-export interface DocumentEditRecord {
-	documentId: string;
-	granularity: "body" | "sections";
-	/**
-	 * `sections`: one entry per changed section block (`before` "" = added).
-	 * `body`: one entry, `sectionId` null, the whole content before and after.
-	 * Empty when the patch changed no content (a rename only).
-	 */
-	changes: SectionPreview[];
-	/** The rename the patch made, when it made one. */
-	rename?: PatchRename;
-}
-/** What an undo names when it leaves a part of the document alone. */
-export type DocumentEditTarget = {
-	documentId: string;
-	kind: "document_section";
-	/** null = the whole body (`granularity: "body"`). */
-	sectionId: string | null;
-	title: string | null;
-} | {
-	documentId: string;
-	kind: "document_title";
-};
-/** The same shape as the undo engine's `RevertSkip`, for a document part. */
-export interface DocumentEditSkip {
-	target: DocumentEditTarget;
-	reason: RevertSkipReason;
-	detail: string;
-}
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -19645,6 +19776,12 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	 * Undo puts each `before` back only while the document still holds `after`.
 	 */
 	documentEdit?: DocumentEditRecord;
+	/**
+	 * Entity BODIES a composite's `update_entity` rewrote (`patch.body`, a
+	 * re-import of a changed file): each body's text before and after, put
+	 * back the same way (`undoDocumentEdit`). Present only when some.
+	 */
+	documentEdits?: DocumentEditRecord[];
 	/** ISO time the record was last stamped. */
 	stampedAt?: string;
 	/**
@@ -19766,6 +19903,8 @@ export interface MaterializedOpRecord {
 	 * record's `propertyDiffs`; a config update carries it here.
 	 */
 	update?: RowPatchRecord;
+	/** `update_entity` with a body rewrite: what it changed in the body. */
+	documentEdit?: DocumentEditRecord;
 	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
 	revertedAt?: string;
 	revertedBy?: string;
@@ -21147,6 +21286,11 @@ declare const osPostInstallSchema: z.ZodObject<{
 	url: z.ZodOptional<z.ZodString>;
 }, z.core.$strict>;
 export type PostInstall = z.infer<typeof osPostInstallSchema>;
+declare const TOOL_AUTH_METHOD_ACTS: readonly [
+	"bot",
+	"person"
+];
+export type ToolAuthMethodActs = (typeof TOOL_AUTH_METHOD_ACTS)[number];
 export type CapabilityCardStatus = "available" | "connected" | "draft" | "needs_connection" | "partial" | "ready" | "unavailable";
 export interface CapabilityCardConnection {
 	required: boolean;
@@ -28088,6 +28232,12 @@ export interface SessionRunner {
 	agentUserId: string | null;
 	/** The computer hosting the agent (`users.id` of a `machine` agent user). */
 	machineUserId: string | null;
+	/**
+	 * Where it runs, as a person reads it: its computer's name, else the host
+	 * its process named (`computerOf`, the run fence's one reading); null =
+	 * unknown. Absent on a row not built by the loader.
+	 */
+	computer?: string | null;
 	/** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
 	processId: string;
 	/** That process's host and start time, as it named itself. */
@@ -28121,6 +28271,23 @@ export interface SessionRunner {
 	 */
 	exitCode?: string | null;
 	verdict?: string | null;
+	/**
+	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
+	 * claim order; `null` = not a worker's run. Absent on a row not built by
+	 * the loader.
+	 */
+	epoch?: number | null;
+	/**
+	 * The run was REPLACED (0510): when, by what (`fenced_by`: the newer run's
+	 * process key, `handoff` or `closed`) and the epoch of the run that took
+	 * over (`null` = not a newer run, or not among the rows read). Absent = it
+	 * was not replaced. A fenced runner reads `ended` and not live.
+	 */
+	fenced?: {
+		at: string;
+		by: string;
+		epoch: number | null;
+	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -28191,6 +28358,20 @@ export interface HolderRunner {
 	 */
 	exitCode: string | null;
 	verdict: string | null;
+	/**
+	 * This run TOOK OVER from an earlier run of the session that was replaced
+	 * by its claim (0510, the run fence): its own epoch, and where the replaced
+	 * run ran and when it was last heard from. Absent = it replaced no run.
+	 */
+	tookOver?: {
+		epoch: number | null;
+		from: {
+			/** Its computer's name, else the host it named (`computerOf`); null = unknown. */
+			computer: string | null;
+			/** When the replaced run last called the pod. */
+			lastSeenAt: string;
+		};
+	};
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
@@ -29400,6 +29581,13 @@ export interface StartHere {
 		countIsLowerBound: boolean;
 		items: Array<{
 			goal: string | null;
+			/**
+			 * When THIS agent was last put on the session's roster (ISO, pod
+			 * clock): the add that put it there (a hand-off, `addAgentId`, a
+			 * roster set that brought it), else the session's start. A roster
+			 * patch that keeps it never moves it. Absent on an older pod.
+			 */
+			handedAt?: string;
 			id: string;
 			/** With `resume`: its last activity (ISO); null when unmeasured. */
 			quietSince?: string | null;
@@ -29750,12 +29938,17 @@ export interface AskResult {
 	queue?: AskQueueBlock;
 }
 /**
- * What can start agents on a computer: its runner, online or not, and the
- * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
+ * What can start agents on a computer: its runner, online or not, the CLI
+ * version it said and the computer's "Wakes agents" switch. `null` = nothing
+ * on it can start agents.
  */
 export interface ComputerWaker {
 	online: boolean;
 	wakesAgents: boolean;
+	/** The CLI version its last poll said; `null` = it said none. */
+	version: string | null;
+	/** That version is below the pod's minimum; an unknown one is not (`cliVersionBelow`). */
+	outdated: boolean;
 }
 /** Where a principal's newest key stands — ONE derivation, server-side. */
 export type MachineKeyState = "active" | "expired" | "expiring" | "none" | "revoked";
@@ -29819,9 +30012,37 @@ export interface MachineView {
 	takes: WorkProtocol[] | null;
 	/**
 	 * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
-	 * waker ever ran on it; `online` = it polled within the wake lease.
+	 * waker ever ran on it; `online` = it polled within the wake lease;
+	 * `outdated` = the CLI version it said is below the pod's minimum.
 	 */
 	waker: ComputerWaker | null;
+	/**
+	 * Where an update of its CLI stands (`cliUpdateStateOf`, plan d8d386c6 §2):
+	 * `null` = nothing to update (no waker ever ran on it, or it runs the
+	 * minimum or newer). `lastJob` = its newest "Update now" (`cli_update`).
+	 */
+	cliUpdate: {
+		/** The version its waker last said; null = it said none. */
+		current: string | null;
+		lastJob: {
+			error: string | null;
+			finishedAt: Date | null;
+			/** When its runner took it; null = nobody has yet. */
+			leasedAt: Date | null;
+			queuedAt: Date;
+			status: HostJobStatus;
+		} | null;
+		minimum: string;
+		state: CliUpdateState;
+	} | null;
+	/** "Update automatically" is on (`agentMetadata.autoUpdate`). */
+	autoUpdate: boolean;
+	/**
+	 * The folders its person added to what it trusts
+	 * (`computerTrustedFoldersOf`); its worker always trusts the folder it
+	 * starts in and its work root. `[]` = none added.
+	 */
+	trustedFolders: string[];
 	/** "Installs from the pod" is on: the computer installs software on itself. */
 	hostsServices: boolean;
 	/**
@@ -30969,8 +31190,17 @@ export interface ReactionWhen {
  * The relation arm carries the roll-ups a link declares.
  */
 export type ReactionVia = 
-/** An approved proposal → every outcome (slot) whose own `ref` names its target. */
+/**
+ * The thing that moved IS the target: the effect acts on it (resumes it,
+ * notifies its owner, starts a run about it). The explicit-target effects
+ * (R3: `notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`)
+ * resolve their target this way; a Wait names its own (`then.target`).
+ */
 {
+	link: "subject";
+}
+/** An approved proposal → every outcome (slot) whose own `ref` names its target. */
+ | {
 	link: "outcome_ref";
 }
 /** A run → the session it drives. */
@@ -31021,6 +31251,45 @@ export type ReactionDo =
  | {
 	effect: "roll_up";
 	to?: string;
+}
+/**
+ * Tell the target's owner (the one notification door,
+ * `NotificationService.create`). `notification` names a registry type
+ * whose notice the api builds from the target's rows (`registerReactionNotice`),
+ * never from the move's payload. It moves nothing.
+ */
+ | {
+	effect: "notify";
+	notification: string;
+}
+/** Resume the target's pause through its own door (`resumeHeldThing`). */
+ | {
+	effect: "resume";
+}
+/**
+ * Close the target question (a slot): retired `resolved`, with the move as
+ * its receipt, through the one slot door (`close-ask.ts`). No answer is
+ * written.
+ */
+ | {
+	effect: "close_ask";
+}
+/**
+ * Run this automation's steps about the target, through the one starter
+ * (`fireAutomationRun`): the matcher's claim, daily cap and caused-runs
+ * guard apply. It moves nothing itself.
+ */
+ | {
+	automationId: string;
+	effect: "run_flow";
+}
+/**
+ * Start this playbook on the target thing through the one run door
+ * (`runPlaybook`), at most one live run per thing. It moves nothing itself.
+ */
+ | {
+	effect: "start_playbook";
+	playbookId: string;
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -34166,6 +34435,11 @@ export interface RendererPackStatus {
 	defaults: RendererBundleDefaultsRow;
 	/** The type keys of its cells the caller may read (a subset of `installed`). */
 	cells: string[];
+	/**
+	 * When its current version was installed (ISO): what a person reads instead
+	 * of the version's hash ("Installed 11 Dec").
+	 */
+	versionInstalledAt: string;
 }
 export interface RendererStatus {
 	/** The DEFAULT pack (the chosen default, else the only pack); null with none. */
@@ -34308,6 +34582,20 @@ export type ImportHomesSummary = {
 	/** create_entity ops with no targetWorkspaceId (pod-wide) */
 	podWide: number;
 };
+export interface RecordImportIntakeResult {
+	sourceDocumentIds: string[];
+	/**
+	 * Item path → the source document staged for it, so each entity can name the
+	 * document it was read from (`stampImportSourceDocuments`). Items that were
+	 * empty or failed to stage are absent.
+	 */
+	sourceDocumentIdByPath: Record<string, string>;
+	sourcesFailed: number;
+	/** Items with no content to store (nothing to fail, nothing stored). */
+	sourcesEmpty: number;
+	manifest: "failed" | "no_session" | "not_found" | "recorded";
+	errors?: string[];
+}
 export type QualitySeverity = "blocker" | "info" | "warn";
 export type QualityFinding = {
 	id: string;
@@ -34357,13 +34645,51 @@ export type ImportQualityReport = {
 	score: number;
 	summary: string;
 };
-export interface RecordImportIntakeResult {
-	sourceDocumentIds: string[];
-	sourcesFailed: number;
-	/** Items with no content to store (nothing to fail, nothing stored). */
-	sourcesEmpty: number;
-	manifest: "failed" | "no_session" | "not_found" | "recorded";
-	errors?: string[];
+export interface ReimportRow {
+	path: string;
+	entityId: string;
+	title: string | null;
+}
+export interface ReimportFieldChange {
+	field: string;
+	/** The pod's value now (excerpt). */
+	before: string | null;
+	/** The file's value now (excerpt). */
+	after: string | null;
+	status: "body_pending" | "conflict" | "update";
+}
+export interface ReimportChangedRow extends ReimportRow {
+	/** True when this proposal carries an update of this entity. */
+	applied: boolean;
+	fields: ReimportFieldChange[];
+	/** Why some or all of it is not written. */
+	reason?: string;
+}
+/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
+export interface ReimportSummary {
+	provider: string;
+	/** Keyed files in this run. */
+	files: number;
+	new: number;
+	unchanged: number;
+	/** Changed files, applied or not. */
+	changed: number;
+	/** Changed files this proposal updates. */
+	updated: number;
+	/** Fields left alone because the person changed them too. */
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	/** Imported before under this root, absent from this run: never deleted. */
+	missing: number;
+	rows: {
+		changed: ReimportChangedRow[];
+		deletedInPod: ReimportRow[];
+		missing: ReimportRow[];
+		moved: Array<ReimportRow & {
+			from: string;
+		}>;
+	};
 }
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
 /** Entities per profile slug — what a run FOUND, not what it read. */
@@ -39087,6 +39413,43 @@ export interface MarketInstallSummary {
 	notices: string[];
 	params: MarketInstallParam[];
 }
+/** One way to connect the tool, as the Connect step shows it. */
+export interface MarketConnectWay {
+	key: string;
+	/** The author's name for it ("Synap's GitHub App"); null for a plain tool. */
+	label: string | null;
+	/** provider: an account signed in through the pod's broker; vault: a key. */
+	kind: "provider" | "vault";
+	/** kind provider: the broker's provider key (`github`). */
+	provider: string | null;
+	/** Who acts once connected: the service's bot (an App) or the person. */
+	acts: ToolAuthMethodActs | null;
+	/** What it adds beyond the actions (e.g. `events`). */
+	gives: string[];
+	/** Only a pod admin connects it (one connection for the whole pod). */
+	podWide: boolean;
+	/** The actions it unlocks; empty for a plain tool (every action). */
+	verbs: string[];
+}
+export interface MarketConnect {
+	/** Most preferred first: `ways[0]` is the recommended way. */
+	ways: MarketConnectWay[];
+	recommended: string;
+	/**
+	 * true: one of the ways is already connected (`connectedWay`); false: none
+	 * is; null: the person's connections could not be read ("could not tell"
+	 * is not "not connected").
+	 */
+	connected: boolean | null;
+	connectedWay: string | null;
+}
+/** Something only a pod admin can set up before the recommended way can connect. */
+export interface MarketSetupNeed {
+	/** no_broker: the pod has no connection service; not_offered: its service does not offer this provider. */
+	need: "no_broker" | "not_offered";
+	provider: string;
+	who: "admin";
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -39140,6 +39503,14 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 		connectors: boolean;
 		network: boolean;
 	};
+	/**
+	 * A capability that needs an account: its ways to connect (the recommended
+	 * first) and whether one is connected, so the page connects BEFORE it
+	 * installs. Null for a package that needs none.
+	 */
+	connect: MarketConnect | null;
+	/** What only a pod admin can set up before the recommended way connects. */
+	setup: MarketSetupNeed[];
 }
 export type StandaloneKind = "agent" | "automation" | "skill" | "view";
 export interface DetachResult {
@@ -50779,6 +51150,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ceilingExempt?: boolean;
 				correlationId?: string;
 				costUsd?: number | null;
+				cursorAt?: string;
 				data: Record<string, unknown>;
 				eventType: string;
 				finishReason?: string;
@@ -50804,6 +51176,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				version: number;
 				workspaceId?: string;
 			})[];
+		}>;
+		window: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: string | undefined;
+				from: unknown;
+				limit?: number | undefined;
+				sessionId?: string | undefined;
+				subjectIds?: string[] | undefined;
+				subjectTypes?: string[] | undefined;
+				to: unknown;
+				types?: string[] | undefined;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: EventsWindowAnswer;
 		}>;
 	}>>;
 	feeds: import("@trpc/server").TRPCBuiltRouter<{
@@ -51729,6 +52116,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					url: string;
 				} | null | undefined;
+				resolvesWhen?: {
+					moves: string;
+					to?: string | undefined;
+				} | null | undefined;
 				sessionId: string;
 				unblocks?: string | undefined;
 				why?: string | undefined;
@@ -52497,8 +52888,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					relationToSubject?: string | undefined;
 					resolvedBy?: {
 						at: string;
-						eventId: string;
+						eventId: string | null;
 						ref: string;
+						to?: string | undefined;
+						waitId?: string | undefined;
 					} | undefined;
 					resolvesWhen?: {
 						moves: string;
@@ -53960,8 +54353,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					relationToSubject?: string | undefined;
 					resolvedBy?: {
 						at: string;
-						eventId: string;
+						eventId: string | null;
 						ref: string;
+						to?: string | undefined;
+						waitId?: string | undefined;
 					} | undefined;
 					resolvesWhen?: {
 						moves: string;
@@ -56362,6 +56757,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				relationType?: string | undefined;
 				sessionId?: string | undefined;
 				source: "bookmark" | "csv" | "markdown" | "obsidian";
+				sourceRootId?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -56377,11 +56773,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				droppedReferences: number;
 				homes: ImportHomesSummary;
 				identities?: ImportIdentitiesSummary | undefined;
-				intake?: RecordImportIntakeResult | undefined;
+				intake?: Omit<RecordImportIntakeResult, "sourceDocumentIdByPath"> | undefined;
 				mode: "deep" | "shallow";
 				operations: CompositeProposalOperation[];
 				proposalId: string | null;
 				quality: ImportQualityReport;
+				reimport?: ReimportSummary | undefined;
 				requestedSessionIgnored?: boolean | undefined;
 				sessionError?: string | undefined;
 				sessionId: string | null;
@@ -58850,6 +59247,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "revoked";
 			};
 		}>;
+		setAutoUpdate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				autoUpdate?: undefined;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				autoUpdate: boolean;
+				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
 		setBelongsTo: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				belongsTo: "agent" | "person" | "shared";
@@ -59076,6 +59519,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				takes: ("code" | "work-folder")[] | null;
 			};
 		}>;
+		setTrustedFolders: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				folders: string[];
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				proposalId: string;
+				status: "proposed";
+				trustedFolders?: undefined;
+			} | {
+				proposalId?: undefined;
+				status: "updated";
+				trustedFolders: string[];
+			};
+		}>;
 		setWakesAgents: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				enabled: boolean;
@@ -59120,6 +59609,51 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId?: undefined;
 				status: "updated";
 				wakesAgents: boolean;
+			};
+		}>;
+		updateCli: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				jobId?: undefined;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				jobId: string;
+				proposalId?: undefined;
+				status: "already_queued" | "queued";
 			};
 		}>;
 	}>>;
@@ -63331,6 +63865,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						target: "subject_document_section";
 					} | undefined;
 				}[] | undefined;
+				expectedVersion?: number | undefined;
 				goalTemplate?: string | undefined;
 				guidance?: {
 					[x: string]: unknown;
@@ -64439,7 +64974,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -67697,6 +68232,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					byOp?: Record<string, MaterializedOpRecord>;
 					cellIds?: string[];
 					documentEdit?: DocumentEditRecord;
+					documentEdits?: DocumentEditRecord[];
 					documentIds: never[];
 					entityDocumentIds?: string[];
 					entityIds?: string[];

@@ -61,8 +61,10 @@ import { showsSearch } from "../picker/model";
 import { SCOPE_HOME_CATALOGS } from "./copy";
 import {
   AI_KEY,
+  currentHomeKey,
   HOME_SEARCH_MIN,
   HOME_VIEW_CAP,
+  homeSpaceName,
   homeState,
   homeSubject,
   HOME_PAGES_LIMIT,
@@ -720,18 +722,23 @@ function HomePickerBody({
   // the pod's `total` with a door to every view (one control at a time).
   const viewsTotal = views.data?.total ?? choices.length;
   const unbound = home.state === "unbound";
-  const suggested = preselectedCandidate({
+  // The row the Home is now: the pick starts there, and it cannot be set again.
+  const currentKey = currentHomeKey(home, mapCellKey);
+  const startKey = preselectedCandidate({
     of: scope.of,
     unbound,
     declared: scope.of === "workspace" ? (declaredHome ?? null) : null,
     viewIds: choices.map((c) => c.id),
     mapCellKey,
+    current: currentKey,
   });
+  // Only a scope with no Home is SUGGESTED a row; one with a Home starts on it.
+  const suggested = unbound ? startKey : null;
   // `undefined` = untouched: the suggestion stands. A press sets it.
   const [pickedKey, setPickedKey] = useState<string | null | undefined>(
     initialKey
   );
-  const selected = pickedKey === undefined ? suggested : pickedKey;
+  const selected = pickedKey === undefined ? startKey : pickedKey;
   // On a phone the list and the preview take turns, focus following the move.
   const steps = usePickerSteps(selected);
   const [expanded, setExpanded] = useState(false);
@@ -783,6 +790,22 @@ function HomePickerBody({
             ? home.title
             : t("home.pick.current.undrawable")
           : null;
+  // A project's views are listed under its space's name, when the reader has it.
+  const spaceName =
+    scope.of === "project"
+      ? homeSpaceName(scope.workspaceId, write.mySpaces.data)
+      : null;
+  // What setting another choice does: replace the Home there is now.
+  const setWhy = currentName
+    ? t("home.pick.why.replace", {
+        kept:
+          home.state === "surface" && home.surface.type === "view"
+            ? "display"
+            : "other",
+        current: currentName,
+        name: scope.name,
+      })
+    : t("home.pick.why.set", { name: scope.name });
 
   const row = (
     key: string,
@@ -799,7 +822,7 @@ function HomePickerBody({
       icon={icon}
       name={name}
       meta={meta}
-      tag={tag}
+      tag={key === currentKey ? t("home.pick.currentTag") : tag}
     />
   );
 
@@ -823,11 +846,15 @@ function HomePickerBody({
         ? { kind: "cell", cellKey: mapCellKey }
         : null;
   if (homeChoice) {
-    why = t("home.pick.why.set", { name: scope.name });
+    // The Home it already is: said, and nothing to set.
+    const isCurrent = selected !== null && selected === currentKey;
+    why = isCurrent
+      ? t("home.pick.why.isCurrent", { name: scope.name })
+      : setWhy;
     act = (
       <Button
         color="primary"
-        isDisabled={write.pending}
+        isDisabled={write.pending || isCurrent}
         isLoading={write.pending}
         onPress={() => void write.choose(homeChoice)}
       >
@@ -835,7 +862,7 @@ function HomePickerBody({
       </Button>
     );
   } else if (selected === WHITEBOARD_KEY) {
-    why = t("home.pick.why.set", { name: scope.name });
+    why = setWhy;
     act = (
       <Button
         color="primary"
@@ -983,7 +1010,9 @@ function HomePickerBody({
             ) : (
               <>
                 <PickerGroupTitle>
-                  {t("home.pick.group.views", { kind: scope.of })}
+                  {spaceName
+                    ? t("home.pick.group.viewsIn", { space: spaceName })
+                    : t("home.pick.group.views", { kind: scope.of })}
                 </PickerGroupTitle>
                 {rows.map((c) =>
                   row(

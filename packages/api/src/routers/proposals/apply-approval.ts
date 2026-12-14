@@ -843,10 +843,10 @@ export async function completeProposalApproval(
     }
   }
 
-  // AN IMPORT RUN REACHES ITS LAST STAGE when its graph applies (the Import
-  // playbook's `commit`), and its `items-accounted` criterion is graded from
-  // the run's own counts. Only a run the import door minted moves
-  // (`run-stage.ts` checks the session); never throws.
+  // AN IMPORT RUN REACHES ITS LAST STAGE when its last graph is decided and
+  // one applied (the Import playbook's `commit`), and its `items-accounted`
+  // criterion is graded across the run's graphs. Only a run the import door
+  // minted moves (`run-stage.ts` checks the session); never throws.
   if (
     result.success &&
     !result.queued &&
@@ -857,8 +857,10 @@ export async function completeProposalApproval(
       await import("../../services/import/run-commit.js");
     await commitImportRun({
       sessionId: args.proposal.sessionId,
-      proposalId: args.proposal.id,
-      dispositions: args.input.dispositions ?? null,
+      approved: {
+        proposalId: args.proposal.id,
+        dispositions: args.input.dispositions ?? null,
+      },
     });
   }
 

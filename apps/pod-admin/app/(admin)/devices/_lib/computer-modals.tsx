@@ -1,20 +1,30 @@
 "use client";
 
 /**
- * The two dialogs a computer's page opens: Rename, and Change key lifetime.
- * Both write through `machines.*`, which let the computer's owner or a pod
- * admin act (`loadManageableMachine`) — the same doors from `/devices` and
- * `/my-devices`, so one dialog serves both.
+ * The three dialogs a computer's page opens: Rename, Change key lifetime,
+ * and its trusted folders (plan d8d386c6 §3). Each writes through
+ * `machines.*`, the same doors from `/devices` and `/my-devices`, so one
+ * dialog serves both: Rename and the key lifetime let the computer's owner
+ * or a pod admin act (`loadManageableMachine`); the trusted folders are the
+ * owner's only, a pod admin included (the page opens that dialog only on
+ * the person's own computer).
  */
 
-import { Input, Radio, RadioGroup, addToast } from "@heroui/react";
+import { Input, Radio, RadioGroup, Textarea, addToast } from "@heroui/react";
+import { TRUSTED_FOLDERS_MAX } from "@synap-core/types/agents";
 import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { FormModal } from "../../components/form-modal";
 import { useSetMachineKeyTtl } from "../../../_lib/presence/use-sensitive-actions";
-import { days, validKeyTtl, type ComputerLike } from "./computer-model";
+import {
+  days,
+  parseTrustedFolders,
+  validKeyTtl,
+  type ComputerLike,
+} from "./computer-model";
+import { computersT } from "./copy";
 
 /** The failure in words a person can act on, else a plain fallback. */
 function failureText(err: { message: string }, fallback: string): string {
@@ -182,6 +192,71 @@ export function ComputerKeyLifetimeModal({
           description={`${computer.minKeyTtlDays}–${computer.maxKeyTtlDays} days`}
         />
       )}
+    </FormModal>
+  );
+}
+
+/**
+ * The folders a person adds to what this computer trusts
+ * (`machines.setTrustedFolders`), one full path per line; none = none added
+ * (its worker always trusts the folder it starts in and its work root). The
+ * page owns the write (a sensitive action): this dialog collects and checks
+ * the list.
+ */
+export function TrustedFoldersModal({
+  computer,
+  isPending,
+  error,
+  onSave,
+  onClose,
+}: {
+  computer: Pick<ComputerLike, "name" | "trustedFolders">;
+  isPending: boolean;
+  /** The pod's refusal of the last save, in words. */
+  error: string | null;
+  onSave: (folders: string[]) => void;
+  onClose: () => void;
+}) {
+  const tc = computersT();
+  const current = computer.trustedFolders ?? [];
+  const [text, setText] = useState(current.join("\n"));
+  const parsed = parseTrustedFolders(text);
+  const problem =
+    parsed.invalid.length > 0
+      ? tc("trusted.modal.invalid", {
+          n: parsed.invalid.length,
+          lines: parsed.invalid.join(", "),
+        })
+      : parsed.tooMany
+        ? tc("trusted.modal.tooMany", { max: TRUSTED_FOLDERS_MAX })
+        : null;
+  const changed =
+    JSON.stringify(parsed.folders) !== JSON.stringify([...current]);
+  return (
+    <FormModal
+      title={tc("trusted.modal.title", { computer: computer.name })}
+      submitLabel={tc("trusted.modal.save")}
+      isPending={isPending}
+      canSubmit={!problem && changed}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => onSave(parsed.folders)}
+    >
+      <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        {tc("trusted.modal.intro")}
+      </p>
+      <Textarea
+        autoFocus
+        size="sm"
+        label={tc("trusted.modal.label")}
+        description={tc("trusted.modal.hint")}
+        minRows={3}
+        value={text}
+        onValueChange={setText}
+        isInvalid={!!problem}
+        errorMessage={problem ?? undefined}
+        classNames={{ input: "font-mono text-[12px]" }}
+      />
     </FormModal>
   );
 }

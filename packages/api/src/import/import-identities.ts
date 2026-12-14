@@ -31,7 +31,9 @@
  *      body (the fold keeps the first row's `content`). A strong-signal match
  *      (rule 1) still folds. Rows of a table or export (CSV, bookmarks,
  *      connector records) have no file of their own and fold by name as
- *      before. Pod candidates are unchanged: a pod entity has no file here.
+ *      before. A pod candidate an earlier keyed import read from a DIFFERENT
+ *      file (its `sourcePath`, import-stable-identity) is not a name match
+ *      either; a pod entity with no `sourcePath` is unchanged.
  * A pod link also fills what the row knows and the existing entity lacks (an
  * empty property only — never overwrites) through a visible `update_entity` op.
  *
@@ -47,6 +49,7 @@ import {
 } from "@synap/database";
 import { normalizeLinkTargetName } from "./import-items.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { IMPORT_PROVENANCE_PROPERTIES } from "./import-stable-identity.js";
 
 /** A same-kind, same-name entity already in the pod. */
 export interface PodIdentityCandidate {
@@ -110,6 +113,14 @@ function compare(
 const key = (kind: string, title: string) =>
   `${kind}|${normalizeLinkTargetName(title)}`;
 
+/** The file a pod entity was imported from (`sourcePath`), when it has one. */
+function podSourcePath(
+  properties: Record<string, unknown>
+): string | undefined {
+  const path = properties.sourcePath;
+  return typeof path === "string" && path.length > 0 ? path : undefined;
+}
+
 /** The row's properties the existing entity lacks (never an overwrite). */
 function missingProperties(
   row: Record<string, unknown> | undefined,
@@ -119,10 +130,46 @@ function missingProperties(
   for (const [k, v] of Object.entries(row ?? {})) {
     // The row's "Header: value" dump is provenance, not a fact to merge.
     if (k === "content") continue;
+    // What an import keeps about itself (its key's path, hashes, source
+    // document) is recorded only when the import writes the entity: filled
+    // onto one linked by NAME it would claim a content the pod does not hold.
+    if (IMPORT_PROVENANCE_PROPERTIES.has(k)) continue;
     if (isEmptyPropertyValue(v)) continue;
     if (isEmptyPropertyValue(existing[k])) patch[k] = v;
   }
   return patch;
+}
+
+/**
+ * The baseline a keyed row records on a pod entity it links that has NONE
+ * (no `sourcePath`, no `importFieldHashes`: a note an import made before
+ * stable keys, linked by name): the file's path and each field's hash, so a
+ * later run reads the file's own edits against it (an update where the pod
+ * still holds what the file said, a conflict where the person changed it).
+ * Without it such a note read "changed" with every field a conflict, forever.
+ * NOT `contentHash`: that would claim the pod holds the file's text (a later
+ * unchanged file would then skip the comparison). `{}` when the row is not
+ * keyed or the entity already has a baseline.
+ */
+function baselineForLinked(
+  row: Record<string, unknown> | undefined,
+  existing: Record<string, unknown>
+): Record<string, unknown> {
+  if (
+    !row ||
+    typeof row.sourcePath !== "string" ||
+    !row.importFieldHashes ||
+    typeof row.importFieldHashes !== "object"
+  ) {
+    return {};
+  }
+  if (existing.sourcePath != null || existing.importFieldHashes != null) {
+    return {};
+  }
+  return {
+    sourcePath: row.sourcePath,
+    importFieldHashes: row.importFieldHashes,
+  };
 }
 
 export function planImportIdentities(args: {
@@ -189,7 +236,10 @@ export function planImportIdentities(args: {
     ) => {
       operations[index] = { ...op, existingEntityId: pod.id };
       record(matchedBy, pod.id);
-      const patch = missingProperties(op.properties, pod.properties);
+      const patch = {
+        ...missingProperties(op.properties, pod.properties),
+        ...baselineForLinked(op.properties, pod.properties),
+      };
       if (Object.keys(patch).length > 0) {
         fills.push({
           op: "update_entity",
@@ -227,12 +277,13 @@ export function planImportIdentities(args: {
       ...(earlier.get(k) ?? []),
     ].map((e) => {
       const verdict = compare(signals, e.signals);
-      // Rule 4: a row from another source file is not a name match.
+      // Rule 4: a row from another source file is not a name match — nor is a
+      // pod entity an earlier run imported from another file (its
+      // `sourcePath`, set by the stable import key).
+      const theirs =
+        "rowIndex" in e ? e.source : podSourcePath(e.pod.properties);
       const otherSource =
-        "rowIndex" in e &&
-        source !== undefined &&
-        e.source !== undefined &&
-        e.source !== source;
+        source !== undefined && theirs !== undefined && theirs !== source;
       return {
         e,
         verdict:

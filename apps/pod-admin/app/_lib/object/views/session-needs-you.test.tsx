@@ -13,6 +13,12 @@
  *     door to its review.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPodAddress } from "../../../../lib/pod-address";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`); in the
+// browser from the store, in a node test from the environment.
+setPodAddress("https://pod.example.test");
+process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ASK_COPY, askFingerprint, type Ask } from "@synap-core/types/ask";
@@ -235,7 +241,6 @@ vi.mock("../../../../lib/trpc", () => {
     }),
   });
   return {
-    POD_URL: "https://pod.example.test",
     trpc: {
       useUtils: () => ({}),
       signals: {

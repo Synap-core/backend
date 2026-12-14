@@ -65,3 +65,30 @@ export function phoneStepOf(
   if (selected === null) return "list";
   return step ?? "preview";
 }
+
+/**
+ * Where a key moves in the picker's radio group (`PickerList`): Down and
+ * Right to the next row, Up and Left to the one before (each wrapping), Home
+ * and End to the first and the last. Any other key: null (not ours).
+ */
+export function nextRadioIndex(
+  key: string,
+  from: number,
+  count: number
+): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowDown":
+    case "ArrowRight":
+      return (from + 1) % count;
+    case "ArrowUp":
+    case "ArrowLeft":
+      return (from - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}

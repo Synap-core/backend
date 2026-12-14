@@ -428,6 +428,7 @@ describe("several packs (decision d69849d3): the pack chosen for the type, then 
       {
         slug: "synap-renderers",
         version: "1.0.0",
+        versionInstalledAt: "2026-12-11T09:30:00.000Z",
         setSha256: "abc",
         source: "synap",
         defaults: {
@@ -461,6 +462,14 @@ describe("several packs (decision d69849d3): the pack chosen for the type, then 
       default: "synap-renderers",
       types: { "views.table": "acme-pack" },
     });
+  });
+
+  it("reads when each pack's version was installed; a pack that does not say reads null", () => {
+    const status = readRenderersStatus(PACKS_WIRE)!;
+    expect(status.packs.map((p) => p.versionInstalledAt)).toEqual([
+      "2026-12-11T09:30:00.000Z",
+      null,
+    ]);
   });
 
   it("a pod that predates packs reads its bundle as the only pack", () => {

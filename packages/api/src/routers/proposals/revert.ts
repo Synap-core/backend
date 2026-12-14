@@ -73,6 +73,11 @@ export type ProposalRevertPlan =
       projectIds?: string[];
       linkIds?: string[];
       projectSubjectIds?: Record<string, string>;
+      /**
+       * Entity bodies an `update_entity` rewrote: each put back only while
+       * the body still holds what the write left (`undoDocumentEdit`).
+       */
+      documentEdits?: DocumentEditRecord[];
     }
   | { kind: "restore-delete"; entityId: string }
   /**
@@ -354,7 +359,8 @@ export function planProposalRevert(
       (plan.rendererBindingIds?.length ?? 0) === 0 &&
       (plan.sessionIds?.length ?? 0) === 0 &&
       (plan.projectIds?.length ?? 0) === 0 &&
-      (plan.linkIds?.length ?? 0) === 0;
+      (plan.linkIds?.length ?? 0) === 0 &&
+      (plan.documentEdits?.length ?? 0) === 0;
 
     // Fallback for LEGACY branches whose created id IS the proposal target and
     // which never stamped `materialized` at all (generic `.validated` entity
@@ -629,6 +635,24 @@ export function revertableForRow(row: RevertPlannerInput): boolean {
 }
 
 /**
+ * The body rewrites still standing: an edit whose op was already undone on its
+ * own (`byOp[...].revertedAt`) is not put back a second time (it would read as
+ * "changed since" and be named as a skip for nothing).
+ */
+function liveDocumentEdits(
+  record: CompleteMaterializedRecord
+): DocumentEditRecord[] {
+  const undone = new Set(
+    Object.values(record.byOp ?? {})
+      .filter((entry) => entry.revertedAt && entry.documentEdit)
+      .map((entry) => JSON.stringify(entry.documentEdit))
+  );
+  return (record.documentEdits ?? []).filter(
+    (edit) => !undone.has(JSON.stringify(edit))
+  );
+}
+
+/**
  * The `delete-creations` plan for a materialized record — shared by
  * `planProposalRevert` (undo an approved proposal) and a connected plan's
  * COMPENSATION (undo what a failed plan had applied), so both undo from the
@@ -656,6 +680,9 @@ export function creationsPlanFromRecord(
     projectIds: [...(record.projectIds ?? [])],
     linkIds: [...(record.linkIds ?? [])],
     projectSubjectIds: { ...(record.projectSubjectIds ?? {}) },
+    ...(liveDocumentEdits(record).length
+      ? { documentEdits: liveDocumentEdits(record) }
+      : {}),
   };
 }
 
@@ -765,6 +792,7 @@ export function planProposalOpRevert(
         (d) => d.entityId === entry.entityId
       )
     );
+    if (entry.documentEdit) plan.documentEdits = [entry.documentEdit];
   } else if (entry.update) {
     // A config row a rebuild CHANGED: restore its own before, and only that.
     plan.rowPatches = (record.rowPatches ?? []).filter(
@@ -824,6 +852,7 @@ export function planProposalOpRevert(
       (plan.cellIds?.length ?? 0) +
       (plan.rendererBindingIds?.length ?? 0) +
       (plan.rowPatches?.length ?? 0) +
+      (plan.documentEdits?.length ?? 0) +
       plan.propertyDiffs.length ===
     0;
   if (empty) {

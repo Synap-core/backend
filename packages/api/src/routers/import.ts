@@ -12,6 +12,7 @@ import { createLogger } from "@synap-core/core";
 import { ImportOrchestrator } from "../services/import-orchestrator.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { importCurateProcedures } from "./import-curate.js";
+import { SOURCE_ROOT_ID_PATTERN } from "../import/import-stable-identity.js";
 
 const logger = createLogger({ module: "import-router" });
 
@@ -61,6 +62,12 @@ const AnalyzeImportSchema = z.object({
    * Prevents inbox spam from preview/analyze loops.
    */
   previewOnly: z.boolean().optional(),
+  /**
+   * The source root, the same on every run of it (the CLI's id for a folder or
+   * vault). A re-run then skips unchanged files, updates changed ones and
+   * reports the missing ones. Send it only with the whole root.
+   */
+  sourceRootId: z.string().regex(SOURCE_ROOT_ID_PATTERN).optional(),
 });
 
 const applyImportOpsOrProposal = (
@@ -168,6 +175,7 @@ export const importRouter = router({
         playbookId: input.playbookId ?? null,
         playbookParams: input.playbookParams,
         previewOnly: input.previewOnly,
+        ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
       });
     }),
 

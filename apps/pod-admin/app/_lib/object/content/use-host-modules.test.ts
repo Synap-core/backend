@@ -7,6 +7,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setPodAddress } from "../../../../lib/pod-address";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`); in the
+// browser from the store, in a node test from the environment.
+setPodAddress("https://pod.example.test");
+process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import { RENDERER_BUNDLE_MAX_KIT_LAYERS } from "@synap-core/types/renderables";
 
 /** What the pod's manifest names (module → sha256) and the page's mocked read of it. */
@@ -14,7 +20,6 @@ const pod = vi.hoisted(() => ({
   manifest: { data: undefined as unknown },
 }));
 vi.mock("../../../../lib/trpc", () => ({
-  POD_URL: "http://pod",
   trpc: {
     renderers: {
       hostModuleManifest: {

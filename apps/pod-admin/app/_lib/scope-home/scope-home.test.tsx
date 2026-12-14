@@ -197,10 +197,15 @@ vi.mock("@heroui/react", async (importOriginal) => {
     children?: ReactNode;
     onPress?: () => unknown;
     color?: string;
+    isDisabled?: boolean;
   }) => {
     if (props.onPress) h.presses.set(text(props.children), props.onPress);
     return (
-      <button type="button" data-color={props.color ?? "default"}>
+      <button
+        type="button"
+        data-color={props.color ?? "default"}
+        disabled={props.isDisabled || undefined}
+      >
         {props.children}
       </button>
     );
@@ -246,6 +251,8 @@ import {
 import { SCOPE_HOME_CATALOGS, en } from "./copy";
 import {
   AI_KEY,
+  currentHomeKey,
+  homeSpaceName,
   homeState,
   homePageChoices,
   homeViewChoices,
@@ -474,7 +481,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).toContain(en["home.pick.ai.name"]);
     // A space offers a new whiteboard too (the detail slot replaces).
     expect(out).toContain(en["home.pick.whiteboard.name"]);
-    expect(out).not.toContain('aria-pressed="true"');
+    expect(out).not.toContain('aria-checked="true"');
     // Close, 2 views, the whiteboard, the map, the AI row, Cancel (+ the
     // invitation's act under the dialog).
     const dialog = out.slice(out.indexOf('role="dialog"'));
@@ -488,7 +495,7 @@ describe("the picker (lane H3 prototype)", () => {
       <Page scope={space} open declared={DECLARED(HOME_VIEW)} />
     );
     const dialog = out.slice(out.indexOf('role="dialog"'));
-    expect(dialog).toContain('aria-pressed="true"');
+    expect(dialog).toContain('aria-checked="true"');
     expect(dialog).toContain(en["home.pick.suggested"]);
     expect(dialog).toContain(`>${en["home.pick.set"]}</button>`);
     // Close, 5 rows, "← All choices" (phone only), Cancel, Set as Home = 9,
@@ -496,6 +503,51 @@ describe("the picker (lane H3 prototype)", () => {
     expect(controls(dialog)).toBeGreaterThanOrEqual(9);
     expect(controls(dialog)).toBeLessThanOrEqual(15);
     expect(filled(dialog)).toBe(1);
+  });
+
+  it("Change Home starts on the CURRENT Home, tagged Current, its Set as Home disabled", () => {
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    const out = html(<Page scope={space} open />);
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    // The one checked row is the Home now, and says so.
+    expect(count(dialog, /aria-checked="true"/g)).toBe(1);
+    expect(dialog).toMatch(
+      new RegExp(
+        `aria-checked="true"(?:(?!</button>).)*Cockpit(?:(?!</button>).)*>${en["home.pick.currentTag"]}<`
+      )
+    );
+    expect(dialog).not.toContain(en["home.pick.suggested"]);
+    // Setting what is already set does nothing: the act is there, disabled.
+    expect(dialog).toMatch(
+      new RegExp(`<button[^>]*disabled=""[^>]*>${en["home.pick.set"]}</button>`)
+    );
+    expect(dialog).toContain("Brand already opens on this.");
+  });
+
+  it("another choice says what it replaces, and that a view stays in Display", () => {
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    const out = html(
+      <Page scope={space} open initialKey={viewKey("v-table")} />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain(
+      "Replaces Cockpit for everyone who opens Brand; Cockpit stays in Display."
+    );
+    expect(dialog).toMatch(
+      new RegExp(
+        `<button(?![^>]*disabled)[^>]*>${en["home.pick.set"]}</button>`
+      )
+    );
+    // The current row keeps its tag while another is selected.
+    expect(dialog).toContain(`>${en["home.pick.currentTag"]}<`);
   });
 
   it("a declared view that is not listed pre-selects nothing", () => {
@@ -567,7 +619,7 @@ describe("the picker (lane H3 prototype)", () => {
     });
   });
 
-  it("the candidate list is a plain list of buttons: no listbox, headings for groups, the pressed row is the selection", () => {
+  it("the candidate list is ONE radio group: no listbox, headings for groups, the checked row is the selection", () => {
     const out = html(
       <Page scope={space} open initialKey={viewKey(HOME_VIEW)} />
     );
@@ -576,7 +628,8 @@ describe("the picker (lane H3 prototype)", () => {
     expect(dialog).not.toContain('role="option"');
     expect(dialog).not.toContain("aria-selected");
     expect(count(dialog, /<h3/g)).toBe(2);
-    expect(count(dialog, /aria-pressed="true"/g)).toBe(1);
+    expect(dialog).toContain('role="radiogroup"');
+    expect(count(dialog, /aria-checked="true"/g)).toBe(1);
   });
 
   it("open, a space with more views than the read holds says so, with a door to all of them", () => {
@@ -601,11 +654,19 @@ describe("the picker (lane H3 prototype)", () => {
     expect(html(<Page scope={space} open />)).not.toContain("Showing");
   });
 
-  it("a project lists its space's views under 'In this project’s space', and no search", () => {
+  it("a project lists its space's views under its space's NAME, and no search", () => {
     const out = html(<Page scope={project} open />);
-    expect(out).toContain("In this project’s space");
+    expect(out).toContain(">In Brand</h3>");
+    expect(out).not.toContain("In this project’s space");
     expect(out).not.toContain("Made for this project");
     expect(out).not.toContain('type="search"');
+  });
+
+  it("a project whose space the reader's list does not name says 'this project’s space'", () => {
+    // A seat that can write (so the picker lists), with no name to say.
+    h.spaces = ok([{ id: SPACE, name: "", role: "editor" }]);
+    const out = html(<Page scope={project} open />);
+    expect(out).toContain("In this project’s space");
   });
 
   it("a failed view list says so with Try again, never 'no views'", () => {
@@ -627,7 +688,7 @@ describe("the picker (lane H3 prototype)", () => {
     const out = html(<Page scope={project} open />);
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(dialog).toContain("Someone who can edit this project’s space");
-    expect(dialog).not.toContain("aria-pressed");
+    expect(dialog).not.toContain("aria-checked");
     expect(filled(dialog)).toBe(0);
   });
 
@@ -641,7 +702,7 @@ describe("the picker (lane H3 prototype)", () => {
     const out = html(<Page scope={space} open />);
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(dialog).toContain("Someone who can edit this space");
-    expect(dialog).not.toContain("aria-pressed");
+    expect(dialog).not.toContain("aria-checked");
     expect(filled(dialog)).toBe(0);
   });
 
@@ -654,7 +715,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(invite).not.toContain("<button");
     const out = html(<Page scope={space} open />);
     const dialog = out.slice(out.indexOf('role="dialog"'));
-    expect(dialog).not.toContain("aria-pressed");
+    expect(dialog).not.toContain("aria-checked");
     expect(dialog).not.toContain(en["home.pick.set"]);
     expect(filled(dialog)).toBe(0);
   });
@@ -967,6 +1028,63 @@ describe("pre-selection is only a DECLARED default (pure)", () => {
         declared: { kind: "view", viewId: "a" },
       })
     ).toBeNull();
+  });
+  it("a scope with a Home starts on it when it is a listed row (the map included); else nothing", () => {
+    const bound = { ...base, unbound: false };
+    expect(preselectedCandidate({ ...bound, current: viewKey("b") })).toBe(
+      viewKey("b")
+    );
+    expect(preselectedCandidate({ ...bound, current: MAP_KEY })).toBe(MAP_KEY);
+    expect(
+      preselectedCandidate({ ...bound, current: viewKey("zzz") })
+    ).toBeNull();
+    expect(
+      preselectedCandidate({ ...bound, mapCellKey: null, current: MAP_KEY })
+    ).toBeNull();
+    // A project with a Home starts on it too, never on a new whiteboard.
+    expect(
+      preselectedCandidate({ ...bound, of: "project", current: viewKey("a") })
+    ).toBe(viewKey("a"));
+  });
+  it("the current Home's row: a view it opens on, or the map; anything else none", () => {
+    expect(
+      currentHomeKey(
+        {
+          state: "surface",
+          surface: { type: "view", id: "b" },
+          body: "bento",
+          title: null,
+        },
+        MAP
+      )
+    ).toBe(viewKey("b"));
+    expect(currentHomeKey({ state: "cell", cellKey: MAP }, MAP)).toBe(MAP_KEY);
+    expect(
+      currentHomeKey({ state: "cell", cellKey: "cell:x" }, MAP)
+    ).toBeNull();
+    expect(
+      currentHomeKey(
+        {
+          state: "surface",
+          surface: { type: "document", id: "d" },
+          body: "page",
+          title: null,
+        },
+        MAP
+      )
+    ).toBeNull();
+    expect(currentHomeKey({ state: "unbound" }, MAP)).toBeNull();
+  });
+  it("the space a project's views are in, by name, from the reader's own spaces", () => {
+    const spaces = [
+      { id: "s1", name: " Brand " },
+      { id: "s2", name: "" },
+    ];
+    expect(homeSpaceName("s1", spaces)).toBe("Brand");
+    expect(homeSpaceName("s2", spaces)).toBeNull();
+    expect(homeSpaceName("s3", spaces)).toBeNull();
+    expect(homeSpaceName(null, spaces)).toBeNull();
+    expect(homeSpaceName("s1", undefined)).toBeNull();
   });
   it("caps the view rows at four, expands, and filters by name", () => {
     const rows = Array.from({ length: 6 }, (_, i) => ({

@@ -124,6 +124,18 @@ export interface ImportRunSessionFacts {
   } | null;
   /** `metadata.run.sourceDocumentIds` (the run manifest). */
   manifestIds: string[];
+  /**
+   * `metadata.run.result`, the corpus job's own result on its run (its
+   * `proposalId`, `filesProcessed` / `filesFailed`, `reimport`): what a run
+   * that FILED NOTHING (a re-run with nothing changed) says it did. Absent on
+   * a run no job finished. Optional: a caller with no job reads none.
+   */
+  runResult?: {
+    proposalId: string | null;
+    filesProcessed: unknown;
+    filesFailed: unknown;
+    reimport: unknown;
+  } | null;
 }
 
 export interface ImportRunItem {
@@ -288,6 +300,41 @@ export function importRunItemStatus(
   }
   if (proposal) return fromProposal(proposal.status);
   return { status: "waiting", reason: null, byProposal: false };
+}
+
+/**
+ * The run's own result, read as an analyze, when the job filed no proposal
+ * and recorded what it read (`reimport`). Null otherwise: a run that filed a
+ * proposal is read from it. Pure.
+ */
+function runResultAnalyze(
+  result: ImportRunSessionFacts["runResult"] | null
+): { row: ImportRunProposalRow; detail: ImportRunProposalDetail } | null {
+  if (!result || result.proposalId) return null;
+  const r = obj(result.reimport);
+  if (!r) return null;
+  return {
+    row: {
+      id: "run-result",
+      status: "none",
+      createdAt: new Date(0),
+      sourceDocumentIds: [],
+      buildGroupKey: null,
+      filesProcessed: result.filesProcessed,
+      filesFailed: result.filesFailed,
+      reimportFiles: r.files,
+      reimportUnchanged: r.unchanged,
+      reimportDeletedInPod: r.deletedInPod,
+      needsAHomeCount: null,
+      hasNeedsAHome: false,
+    },
+    detail: {
+      id: "run-result",
+      reimport: r,
+      corpusMap: null,
+      needsAHome: null,
+    },
+  };
 }
 
 /** The newest proposal that recorded what its source held. */
@@ -513,10 +560,14 @@ export function deriveImportRun(args: {
     })
   ) as ImportRunView["items"];
 
-  const analyze = newestAnalyze(proposals);
+  // A run whose job filed nothing (its result names no proposal) recorded
+  // what it read on the run itself: that result IS the newest analyze. Before,
+  // only proposals were read, so such a re-run said "Nothing brought in yet".
+  const fromRun = runResultAnalyze(facts.runResult ?? null);
+  const analyze = fromRun?.row ?? newestAnalyze(proposals);
   const reimport = readReimport(
     analyze,
-    analyze ? detailOf.get(analyze.id) : undefined
+    fromRun ? fromRun.detail : analyze ? detailOf.get(analyze.id) : undefined
   );
   const needsAHome = readNeedsAHome(proposals, detailOf);
   const staged = all.length;
