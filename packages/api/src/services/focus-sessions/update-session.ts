@@ -187,6 +187,8 @@ import {
   fileAskList,
   mergedBeforeFiling,
   mergedMessage,
+  parkedBeforeFiling,
+  parkedMessage,
   notAskedBeforeFiling,
   notAskedMessage,
   type EnvelopeShortfall,
@@ -1055,6 +1057,9 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // "merged" with no event and no question behind it.
   "resolvedBy",
   "mergedInto",
+  // Filed parked (A4 check 3): an agent that could author it would file a
+  // question with no card the person ever sees, or bring a parked one back.
+  "parkedAt",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -3183,6 +3188,8 @@ export async function updateFocusSession(
       ? await readFileAskContext({
           userId,
           sessionId,
+          // The lives this door vetted and stamps after the step (check 3).
+          lives: params.askLife,
           slots: [
             ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
             ...(params.addOutput
@@ -4294,6 +4301,7 @@ export async function updateFocusSession(
         ...(unblocksAdvice ? [unblocksAdvice] : []),
         ...notAsked.map(notAskedMessage),
         ...merged.map(mergedMessage),
+        ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>

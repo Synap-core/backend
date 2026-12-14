@@ -122,6 +122,7 @@ const FORGED: Record<string, unknown> = {
     sessionId: "99999999-9999-4999-8999-999999999999",
     key: "forged-question",
   },
+  parkedAt: "2026-09-02T09:00:00.000Z",
 };
 
 describe("a declared slot carries no receipt it did not earn", () => {
