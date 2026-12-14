@@ -4692,7 +4692,7 @@ CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
 -- FULL here, on purpose: on a fresh pod 0244, 0301 and 0439 run after the
 -- baseline with a bare `ON CONFLICT (cols)`, which a partial index would
--- refuse. 0520 makes it partial on active links once they have run; see
+-- refuse. 0521 makes it partial on active links once they have run; see
 -- `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");

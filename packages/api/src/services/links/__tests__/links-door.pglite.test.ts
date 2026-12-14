@@ -89,7 +89,7 @@ beforeAll(async () => {
   await h.init();
   for (const t of [links, eventOutbox])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
-  // The partial unique edge (0520): the DDL helper emits no index.
+  // The partial unique edge (0521): the DDL helper emits no index.
   await h.client!.exec(
     `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );

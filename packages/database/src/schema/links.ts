@@ -322,7 +322,7 @@ export type LinkType =
  * state). Only these three are stored (plan D1):
  *
  *   - `active`   — the relationship holds. The unique edge index covers
- *                  only this state (0520), so a released pair is linked
+ *                  only this state (0521), so a released pair is linked
  *                  again as a NEW row.
  *   - `released` — it held, and was let go (a dependency dropped, an
  *                  assignment ended). A fact about the LINK, so it is stored,
@@ -408,7 +408,7 @@ export const links = pgTable(
     toIdx: index("idx_links_to").on(table.toType, table.toId),
     typeIdx: index("idx_links_type").on(table.linkType),
     /**
-     * One ACTIVE edge per (from, to, type) (0520): a released or voided row
+     * One ACTIVE edge per (from, to, type) (0521): a released or voided row
      * stays as history and the pair can be linked again. See
      * `LINK_UNIQUE_EDGE_CONFLICT`.
      */
@@ -438,7 +438,7 @@ export const links = pgTable(
  * `ON CONFLICT (from_type, from_id, to_type, to_id, link_type) WHERE state = 'active'`.
  *
  * Why the predicate: `idx_links_unique_edge` is partial on
- * `state = 'active'` (0520, plan D4, lane L2), so that a released pair can be linked
+ * `state = 'active'` (0521, plan D4, lane L2), so that a released pair can be linked
  * again as a new row while the old row stays as history. Postgres infers a
  * PARTIAL unique index as the arbiter only when the conflict clause carries a
  * predicate that implies the index's own; a bare column list then fails with

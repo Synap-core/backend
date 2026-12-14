@@ -1,10 +1,10 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0520: the unique edge index covers
+ * REAL-POSTGRES (PGlite) test for migration 0521: the unique edge index covers
  * ACTIVE links only (plan "Links keep their history" W2 L2, decision
  * 0180ee35).
  *
  * Each case rules a wrong migration out:
- *   - after 0495 then 0520 (twice), both unique indexes carry the active
+ *   - after 0495 then 0521 (twice), both unique indexes carry the active
  *     predicate, under their own names (a migration that drops and forgets to
  *     rename leaves the boot index check red on every pod);
  *   - a released pair is linked again as a NEW row and the old one stays,
@@ -16,7 +16,7 @@
  *   - a released assignment does not stop the owner's next agent, and two
  *     active ones on one target are still refused;
  *   - on a fresh pod the baseline (FULL index, for 0244/0301/0439's bare
- *     clause), 0495 then 0520 end partial too.
+ *     clause), 0495 then 0521 end partial too.
  *
  * What this CANNOT see: the lock under real contention, and a writer that
  * conflicts on the index without the predicate (that is the tripwire
@@ -33,7 +33,7 @@ import { links, LINK_UNIQUE_EDGE_CONFLICT } from "./schema/links.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const M0520 = read("0520_links_unique_edge_active.sql");
+const M0521 = read("0521_links_unique_edge_active.sql");
 const M0495 = read("0495_links_state_and_history.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 const M0126 = read("0126_playbooks_capability_substrate.sql");
@@ -88,14 +88,14 @@ beforeAll(async () => {
   await pg.exec(PRE_0495_LINKS);
   await pg.exec(ASSIGNMENT_INDEX);
   await pg.exec(M0495);
-  await pg.exec(M0520);
-  await pg.exec(M0520);
+  await pg.exec(M0521);
+  await pg.exec(M0521);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
 });
 
-describe("migration 0520 — the unique edge covers active links", () => {
+describe("migration 0521 — the unique edge covers active links", () => {
   it("both unique indexes carry the active predicate, under their own names (twice is a no-op)", async () => {
     const defs = await indexDefs(pg);
     expect(Object.keys(defs).sort()).toEqual(INDEXES);
@@ -163,7 +163,7 @@ describe("migration 0520 — the unique edge covers active links", () => {
     expect(live.rows).toEqual([{ from_id: "agent-2" }]);
   });
 
-  it("fresh pod: the baseline (full, for the bare clauses), 0495 then 0520 end partial", async () => {
+  it("fresh pod: the baseline (full, for the bare clauses), 0495 then 0521 end partial", async () => {
     const fresh = new PGlite();
     try {
       await fresh.exec(BASELINE_LINKS);
@@ -172,7 +172,7 @@ describe("migration 0520 — the unique edge covers active links", () => {
       // What 0244 / 0301 / 0439 do after the baseline on a fresh pod.
       expect(await edge(fresh, "f-a", "f-b", BARE_CONFLICT)).toBe(0);
       await fresh.exec(M0495);
-      await fresh.exec(M0520);
+      await fresh.exec(M0521);
       const defs = await indexDefs(fresh);
       expect(Object.keys(defs).sort()).toEqual(INDEXES);
       for (const name of INDEXES) {

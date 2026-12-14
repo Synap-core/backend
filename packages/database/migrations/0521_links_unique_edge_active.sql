@@ -1,4 +1,4 @@
--- 0520 — the unique edge index covers ACTIVE links only (plan "Links keep
+-- 0521 — the unique edge index covers ACTIVE links only (plan "Links keep
 -- their history" W2 L2; decision 0180ee35: a link is never deleted to express
 -- a change of state). A released or voided link stays as history, so the same
 -- pair can be linked again as a NEW row.

@@ -3725,7 +3725,7 @@ const REQUIRED_INDEX_TABLES = [
   focusSessions,
   // Links (0495): `idx_links_unique_edge` IS "one ACTIVE edge per pair";
   // every idempotent link insert conflicts on it. Partial on active links
-  // from 0520; see `LINK_UNIQUE_EDGE_CONFLICT`.
+  // from 0521; see `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
   // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
   // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
