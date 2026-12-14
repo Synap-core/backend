@@ -283,6 +283,56 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     expect(readProgressMock).toHaveBeenCalledWith(RUN_SESSION_ID, USER_ID);
   });
 
+  it("a failed job's pg-boss output (its error and stack) never reaches the poller", async () => {
+    readJobMock.mockResolvedValue({
+      state: "failed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: {
+        message: 'relation "x" does not exist',
+        stack: "Error: relation\n    at /app/node_modules/pg/lib/client.js:1",
+      },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.output).toBeNull();
+    expect(JSON.stringify(body)).not.toContain("node_modules");
+  });
+
+  it("a completed job's output is projected to its declared keys", async () => {
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: { proposalId: "prop-1", internal: { secret: true } },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(((await res.json()) as { output: unknown }).output).toEqual({
+      proposalId: "prop-1",
+    });
+  });
+
+  it("a failed progress read degrades that field, never the answer", async () => {
+    readJobMock.mockResolvedValue({
+      state: "active",
+      userId: USER_ID,
+      sessionId: RUN_SESSION_ID,
+      createdOn: null,
+      completedOn: null,
+    });
+    readProgressMock.mockRejectedValueOnce(new Error("db down"));
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      state: "active",
+      progress: null,
+      progressUnreadable: true,
+    });
+  });
+
   it("a job with no session reads no progress", async () => {
     readProgressMock.mockClear();
     readJobMock.mockResolvedValue({
