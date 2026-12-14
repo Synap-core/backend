@@ -376,7 +376,10 @@ export async function updateExpectedOutputsLocked(
 ): Promise<boolean> {
   // A caller's transaction nests (a savepoint); the pod's database opens one.
   const runner = (mover.executor ?? db) as typeof db;
-  return await runner.transaction(async (tx) => {
+  let negOwe:
+    | { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    | undefined;
+  const wrote = await runner.transaction(async (tx) => {
     const [locked] = await tx
       .select({
         expectedOutputs: focusSessions.expectedOutputs,
@@ -422,9 +425,12 @@ export async function updateExpectedOutputsLocked(
       reason: mover.reason,
       cause: mover.cause ?? null,
     });
-    if (mover.owe) await mover.owe(tx, { before: current, after: next });
+    if (mover.owe) negOwe = { before: current, after: next };
     return true;
   });
+  // NEGCTL: owed after the commit, outside the write's transaction.
+  if (wrote && negOwe && mover.owe) await mover.owe(db as never, negOwe);
+  return wrote;
 }
 
 /**

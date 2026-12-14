@@ -2671,7 +2671,7 @@ async function withdrawRelayedQuestion(p: {
   };
   const label = owed && p.slot ? p.slot.label : null;
   const expectedLabel = p.slot?.label ?? null;
-  const done = await db.transaction(async (tx) => {
+  const done0 = await db.transaction(async (tx) => {
     let questionId: string | null = null;
     if (p.question) {
       if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
@@ -2696,6 +2696,12 @@ async function withdrawRelayedQuestion(p: {
         { executor: tx }
       ));
     if (!questionId && !handedBack) return null;
+    return { questionId, handedBack };
+  });
+  if (!done0) return { status: "not_open" };
+  // NEGCTL: owed after the commit.
+  const done = await (async (tx: typeof db) => {
+    const { questionId, handedBack } = done0;
     const event = await oweEvent(tx, {
       subjectType: FOCUS_SESSION_SUBJECT_TYPE,
       action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
@@ -2716,8 +2722,7 @@ async function withdrawRelayedQuestion(p: {
       delivery: "full",
     });
     return { questionId, handedBack, event };
-  });
-  if (!done) return { status: "not_open" };
+  })(db);
   const { questionId, handedBack } = done;
   await dispatchOwed(done.event);
   return {
@@ -2876,11 +2881,20 @@ export async function correctRelayedAnswer(p: {
   // correction's own transaction: it commits iff the correction does, and
   // is delivered at the end (its history row, then every reactor).
   let correctionOwed: OwedEvent | undefined;
+  let negCorrected:
+    | Extract<CorrectRelayedAnswerResult, { status: "corrected" }>
+    | undefined;
   const oweCorrection = async (
-    tx: Parameters<typeof oweEvent>[0],
+    _tx: Parameters<typeof oweEvent>[0],
     corrected: Extract<CorrectRelayedAnswerResult, { status: "corrected" }>
   ) => {
-    correctionOwed = await oweEvent(tx, {
+    negCorrected = corrected;
+  };
+  // NEGCTL: owed after the commit.
+  const oweCorrectionAfter = async (
+    corrected: Extract<CorrectRelayedAnswerResult, { status: "corrected" }>
+  ) => {
+    correctionOwed = await oweEvent(db, {
       subjectType: FOCUS_SESSION_SUBJECT_TYPE,
       action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
       subjectId: session.id,
@@ -2990,6 +3004,7 @@ export async function correctRelayedAnswer(p: {
       return { done, decisionId: hit.decisionId ?? null };
     });
     if (!corrected) return { status: "no_relayed_answer" };
+    if (negCorrected) await oweCorrectionAfter(negCorrected);
     reopenDecisionId = corrected.decisionId;
     result = corrected.done;
   } else if (p.questionId && session.channelId) {
@@ -3024,6 +3039,7 @@ export async function correctRelayedAnswer(p: {
       return done;
     });
     if (!corrected) return { status: "no_relayed_answer" };
+    if (negCorrected) await oweCorrectionAfter(negCorrected);
     result = corrected;
   }
   if (result.status !== "corrected") return result;
