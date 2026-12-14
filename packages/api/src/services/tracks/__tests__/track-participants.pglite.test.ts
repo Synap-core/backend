@@ -140,6 +140,8 @@ vi.mock("../../links/links-service.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
+  // The goal's facts are OWED and delivered (durable-events E2, FULL).
+  oweAndDispatch: async () => null,
   emitSideEffects: async () => {},
 }));
 

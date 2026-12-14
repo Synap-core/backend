@@ -38,32 +38,55 @@ type OweEvent = (
   fact: Record<string, unknown>
 ) => Promise<{ id: string; type: string }>;
 
-/** The real `oweEvent`, each fact also handed to `onFact`. */
+type OweAndDispatch = (
+  fact: Record<string, unknown>
+) => Promise<{ id: string; type: string } | null>;
+
+/** The fact as its fan-out gives it, plus its id and type. */
+function captured(
+  f: Record<string, unknown>,
+  owed: { id: string; type: string }
+): OwedFactCapture {
+  return {
+    type: owed.type,
+    subjectType: f.subjectType as string,
+    action: f.action as string,
+    subjectId: f.subjectId as string,
+    userId: f.userId as string,
+    workspaceId: (f.workspaceId as string | null | undefined) ?? null,
+    sessionId: (f.sessionId as string | null | undefined) ?? null,
+    data: (f.data as Record<string, unknown>) ?? {},
+    eventId: owed.id,
+    durable: true,
+  };
+}
+
+/**
+ * The real `oweEvent` and `oweAndDispatch` (a door whose write already
+ * committed), each fact also handed to `onFact`.
+ */
 export function captureOwedFacts(
   actual: Record<string, unknown>,
   onFact: (fact: OwedFactCapture) => void
-): { oweEvent: OweEvent } {
-  // `@synap/events` exports the one-fact door (`oweEvent`); every session
-  // door owes through it.
+): { oweEvent: OweEvent; oweAndDispatch: OweAndDispatch } {
+  // `@synap/events` exports the one-fact doors; every session door owes
+  // through one of them.
   const owe = actual.oweEvent as OweEvent;
-  if (typeof owe !== "function") {
-    throw new Error("captureOwedFacts: @synap/events exports no oweEvent");
+  const oweAfter = actual.oweAndDispatch as OweAndDispatch;
+  if (typeof owe !== "function" || typeof oweAfter !== "function") {
+    throw new Error(
+      "captureOwedFacts: @synap/events exports no oweEvent / oweAndDispatch"
+    );
   }
   return {
     oweEvent: async (tx, f) => {
       const owed = await owe(tx, f);
-      onFact({
-        type: owed.type,
-        subjectType: f.subjectType as string,
-        action: f.action as string,
-        subjectId: f.subjectId as string,
-        userId: f.userId as string,
-        workspaceId: (f.workspaceId as string | null | undefined) ?? null,
-        sessionId: (f.sessionId as string | null | undefined) ?? null,
-        data: (f.data as Record<string, unknown>) ?? {},
-        eventId: owed.id,
-        durable: true,
-      });
+      onFact(captured(f, owed));
+      return owed;
+    },
+    oweAndDispatch: async (f) => {
+      const owed = await oweAfter(f);
+      if (owed) onFact(captured(f, owed));
       return owed;
     },
   };
