@@ -182,5 +182,14 @@
  *      param answered as one page of edges, `type`, `limit`, `offset`; lean
  *      through `relationsFromAnswer`), what a graph view's frame reads to
  *      draw the relations among its rows
+ *  33  time (`time-reads.ts`): `events.window` (`from`, `to` required,
+ *      `[from, to)` at most 93 days; `subjectIds`, `types`, `subjectTypes`
+ *      list params; `sessionId`, `cursor`, `limit`), what happened, newest
+ *      first, through the events door's floor, lean (`eventsWindowAnswer`)
+ *      and keyset-paged, refused on a project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
+ *      and `entities.window` (`from`, `to`, `statusCategories`, `timeZone`,
+ *      `limit`), what is dated in the window across kinds, lean
+ *      (`entitiesWindowAnswer`), on a project read once
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 32;
+export const CELL_BRIDGE_CONTRACT_VERSION = 33;

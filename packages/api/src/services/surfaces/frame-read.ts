@@ -153,6 +153,7 @@ import {
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
+  CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
   isCellBridgeReadOp,
@@ -181,6 +182,7 @@ import {
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectEntitiesCount,
+  readProjectEntitiesWindow,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -889,6 +891,19 @@ export async function frameRead(
       );
     }
   }
+  // An op whose records carry no project (frame contract 33): on a project,
+  // lens or filter, the pod cannot narrow it, and the whole floor under a
+  // project's heading would be wrong. Refused, never answered unnarrowed.
+  if (
+    (input.projectId || projectFilter) &&
+    CELL_BRIDGE_PROJECT_REFUSED_OPS.has(op)
+  ) {
+    throw new FrameReadError(
+      400,
+      FRAME_PROJECT_FILTER_UNSUPPORTED,
+      `"${op}" reads records that carry no project, so it cannot be read on a project.`
+    );
+  }
 
   let surface: LoadedSurface | null;
   let notYours = false;
@@ -1101,6 +1116,9 @@ export async function frameRead(
     }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params);
+    }
+    if (op === "entities.window") {
+      return readProjectEntitiesWindow(ctx, input.projectId, params);
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)

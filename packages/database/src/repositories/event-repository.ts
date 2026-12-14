@@ -115,6 +115,12 @@ export interface EventRecord {
   // the writer through `isOwnSessionBookkeeping`); the daily write count skips
   // it. Undefined (stored NULL) on every other event: counted.
   ceilingExempt?: boolean;
+
+  // ── Keyset position (a `searchEvents({ lean: true })` read only) ────────────
+  // The row's timestamp at MICROSECOND precision, as UTC ISO text: what a
+  // keyset cursor carries, since `timestamp` (a JS Date) keeps milliseconds
+  // and two rows of one millisecond would otherwise be skipped or repeated.
+  cursorAt?: string;
 }
 
 export interface EventStreamOptions {
@@ -146,6 +152,16 @@ export const UNGOVERNED_INSTRUMENTATION_EPOCH = new Date(
 );
 
 const visibilityDialect = new PgDialect();
+
+/**
+ * The columns of a LEAN `searchEvents` read: never `data` or `metadata` (a
+ * payload can be kilobytes; a list never ships it), plus `cursor_at`, the
+ * row's timestamp at microsecond precision for a keyset cursor.
+ */
+const LEAN_EVENT_COLUMNS =
+  "id, timestamp, type, subject_type, subject_id, user_id, source, " +
+  "is_agent, agent_user_id, workspace_id, session_id, " +
+  `to_char(timestamp AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at`;
 
 /**
  * The keys `searchEvents({ dataEquals })` may read from `data`: a plain
@@ -740,6 +756,32 @@ export class EventRepository {
       workspaceId?: string;
       fromDate?: Date;
       toDate?: Date;
+      /**
+       * EXCLUSIVE upper bound (`timestamp < toDateExclusive`), for a window
+       * `[from, to)`: consecutive windows tile, no row is read twice.
+       * `toDate` stays the inclusive bound its readers already use.
+       */
+      toDateExclusive?: Date;
+      /** Only these exact types (`type IN (...)`). */
+      types?: string[];
+      /**
+       * Drop these PHASES: the third segment of a type
+       * (`entity.create.requested` → `requested`). Governance traffic
+       * (`requested`, `validated`) is not something that happened.
+       */
+      excludePhases?: string[];
+      /**
+       * Keyset paging over the read's order `(timestamp DESC, id DESC)`: only
+       * rows strictly before this position (`at` = a row's `cursorAt`, its
+       * timestamp at microsecond precision). Exact where `offset` is not: a
+       * row written while a reader pages shifts nothing.
+       */
+      before?: { at: string; id: string };
+      /**
+       * Project only the lean columns ({@link LEAN_EVENT_COLUMNS}: no `data`,
+       * no `metadata`) and fill `cursorAt`.
+       */
+      lean?: boolean;
       limit?: number;
       offset?: number;
       /** Filter by the action verb (middle segment of type, e.g. "create", "update"). */
@@ -850,8 +892,15 @@ export class EventRepository {
       dataEquals?: { key: string; value: string };
     } = {}
   ): Promise<EventRecord[]> {
+    // A lean read is a window read (`events.window`): it is never sent
+    // without its lower time bound, which is appended below at run time.
+    if (filters.lean && !filters.fromDate) {
+      throw new Error("searchEvents: a lean read needs fromDate (a window)");
+    }
+    // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
+    const leanSelect = `SELECT ${LEAN_EVENT_COLUMNS} FROM events`;
     const opened = openEventsWhere(
-      "SELECT * FROM events",
+      filters.lean ? leanSelect : "SELECT * FROM events",
       filters.visibleWhere
     );
     let query = opened.query;
@@ -1024,6 +1073,36 @@ export class EventRepository {
       query += ` AND timestamp <= $${paramIndex}`;
       params.push(filters.toDate.toISOString());
       paramIndex++;
+    }
+
+    if (filters.toDateExclusive) {
+      query += ` AND timestamp < $${paramIndex}`;
+      params.push(filters.toDateExclusive.toISOString());
+      paramIndex++;
+    }
+
+    if (filters.types && filters.types.length > 0) {
+      const placeholders = filters.types
+        .map(() => `$${paramIndex++}`)
+        .join(", ");
+      query += ` AND type IN (${placeholders})`;
+      params.push(...filters.types);
+    }
+
+    if (filters.excludePhases && filters.excludePhases.length > 0) {
+      const placeholders = filters.excludePhases
+        .map(() => `$${paramIndex++}`)
+        .join(", ");
+      query += ` AND split_part(type, '.', 3) NOT IN (${placeholders})`;
+      params.push(...filters.excludePhases);
+    }
+
+    if (filters.before) {
+      // The row value walks the same `(timestamp DESC, id DESC)` order the
+      // read sorts by.
+      query += ` AND (timestamp, id) < ($${paramIndex}::timestamptz, $${paramIndex + 1}::uuid)`;
+      params.push(filters.before.at, filters.before.id);
+      paramIndex += 2;
     }
 
     // `id` breaks timestamp ties: ms-precision timestamps collide on batch writes,
@@ -1453,6 +1532,7 @@ export class EventRepository {
       appId: (row.app_id as string | null) ?? undefined,
       // Daily-ceiling bookkeeping exemption (0365). Absent unless TRUE.
       ceilingExempt: row.ceiling_exempt === true ? true : undefined,
+      cursorAt: (row.cursor_at as string | null) ?? undefined,
     };
   }
 }

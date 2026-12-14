@@ -348,3 +348,86 @@ describe("audit.listForWorkspace — the admin gate sits ON the floor", () => {
     expect(r.total).toBe(2);
   });
 });
+
+describe("events.window — the same floor, always bounded, lean, keyset-paged (frame contract 33)", () => {
+  const HOUR = 60 * 60 * 1000;
+  const around = () => ({
+    from: new Date(Date.now() - HOUR),
+    to: new Date(Date.now() + HOUR),
+  });
+  const win = async (ctx: never, input: Record<string, unknown> = {}) =>
+    eventsRouter.createCaller(ctx).window({ ...around(), ...input } as never);
+
+  it("answers what search answers for the same person: the events floor, not the raw table", async () => {
+    expect(names((await win(human(ALICE))).items)).toEqual(ALICE_HUMAN);
+    expect(names((await win(agentKey(ALICE))).items)).toEqual(ALICE_AGENT);
+  });
+
+  it("reads only inside [from, to): a window that ends before the events holds none", async () => {
+    const r = await win(human(BOB), {
+      from: new Date(Date.now() - 3 * HOUR),
+      to: new Date(Date.now() - 2 * HOUR),
+    });
+    expect(r.items).toEqual([]);
+    expect(r.nextCursor).toBeNull();
+  });
+
+  it("a space reads its rows and the pod-wide ones, never another space's", async () => {
+    expect(names((await win(human(ALICE), { workspaceId: WS })).items)).toEqual(
+      ["ALICE_PERSONAL", "BOB_ROSTER", "BOB_WS"]
+    );
+    expect(names((await win(human(ALICE), { workspaceId: WB })).items)).toEqual(
+      ["ALICE_PERSONAL"]
+    );
+  });
+
+  it("is lean: no payload, the subject and the actor only", async () => {
+    const r = await win(human(ALICE), { limit: 50 });
+    for (const item of r.items) {
+      expect(Object.keys(item).sort()).toEqual([
+        "actor",
+        "at",
+        "id",
+        "sessionId",
+        "subject",
+        "type",
+        "workspaceId",
+      ]);
+      expect(item.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+    }
+  });
+
+  it("pages by keyset: one row a page, every row once, newest first", async () => {
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const r = await win(human(ALICE), {
+        limit: 1,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...r.items.map((i) => i.id));
+      if (!r.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    expect(names(seen.map((id) => ({ id })))).toEqual(ALICE_HUMAN);
+    expect(new Set(seen).size).toBe(seen.length);
+    const all = (await win(human(ALICE))).items.map((i) => i.id);
+    expect(seen).toEqual(all);
+  });
+
+  it("a window wider than 93 days, inverted, or a cursor that is not one is the caller's error", async () => {
+    const now = Date.now();
+    await expect(
+      win(human(ALICE), {
+        from: new Date(now - 94 * 24 * HOUR),
+        to: new Date(now),
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      win(human(ALICE), { from: new Date(now), to: new Date(now - HOUR) })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      win(human(ALICE), { cursor: "not-a-cursor" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});

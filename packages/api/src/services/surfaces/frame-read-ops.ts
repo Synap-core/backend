@@ -36,6 +36,10 @@ import {
   GRAPH_SKELETON_VERSION_MAX,
   RELATIONS_FROM_PAGE_MAX,
   relationsFromAnswer,
+  ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+  EVENTS_WINDOW_MAX_LIMIT,
+  entitiesWindowAnswer,
+  eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -177,6 +181,50 @@ export async function readProjectEntitiesCount(
   return entitiesRouter
     .createCaller({ ...viewerCtx, workspaceId: null } as Context)
     .count(defined({ ...entitiesCountParams("entities.count", p), projectId }));
+}
+
+/**
+ * A time read's window (frame contract 33): `from` and `to` are required ISO
+ * instants. Their span is the procedure's to judge (`timeWindowProblem`).
+ */
+function windowParams(op: string, p: Params): { from: Date; to: Date } {
+  const from = isoInstant(op, "from", p.from);
+  const to = isoInstant(op, "to", p.to);
+  if (!from || !to) throw badRequest(`"${op}" needs from and to.`);
+  return { from, to };
+}
+
+/** `entities.window`'s input from a frame's params, without its lens. */
+function entitiesWindowParams(op: string, p: Params) {
+  return {
+    ...windowParams(op, p),
+    statusCategory: listOfKnown(p.statusCategories) as never,
+    timeZone: str(p.timeZone),
+    limit:
+      int(p.limit, 1, ENTITIES_WINDOW_FRAME_MAX_LIMIT) ??
+      ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+    // A frame gets identity, status and the dates, never the properties.
+    detail: "lean" as const,
+  };
+}
+
+/**
+ * `entities.window` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * what is dated in the project, over the caller's whole floor, read ONCE.
+ */
+export async function readProjectEntitiesWindow(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { entitiesRouter } = await import("../../routers/entities.js");
+  return entitiesWindowAnswer(
+    await entitiesRouter
+      .createCaller({ ...viewerCtx, workspaceId: null } as Context)
+      .window(
+        defined({ ...entitiesWindowParams("entities.window", p), projectId })
+      )
+  );
 }
 
 /** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
@@ -728,6 +776,53 @@ export async function runFrameReadOp(
           })
         ),
         limit
+      );
+    }
+    case "events.window": {
+      // What happened in a window (frame contract 33): THE events door
+      // (`events.window`, the floored read `events.search` makes), lean and
+      // keyset-paged, in the door's space. Events carry no project: refused
+      // under one before this runs (`CELL_BRIDGE_PROJECT_REFUSED_OPS`).
+      const list = (name: string) => {
+        const raw = str(p[name]);
+        if (raw === undefined) return undefined;
+        const keys = cellBridgeListKeys(raw);
+        if (!keys) {
+          throw badRequest(
+            `"${op}" ${name} holds 1 to ${CELL_BRIDGE_BATCH_MAX} keys.`
+          );
+        }
+        return keys;
+      };
+      const { eventsRouter } = await import("../../routers/events.js");
+      return eventsWindowAnswer(
+        await eventsRouter.createCaller(ctx).window(
+          defined({
+            ...windowParams(op, p),
+            workspaceId: ws,
+            sessionId: str(p.sessionId),
+            subjectIds: list("subjectIds"),
+            types: list("types"),
+            subjectTypes: list("subjectTypes"),
+            cursor: str(p.cursor),
+            limit: int(p.limit, 1, EVENTS_WINDOW_MAX_LIMIT),
+          })
+        )
+      );
+    }
+    case "entities.window": {
+      // What is dated in a window, across kinds (frame contract 33): THE
+      // cross-kind window (`entities.window`, `readTimeWindow`), lean. In the
+      // door's space; a project filter narrows to the project inside it.
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesWindowAnswer(
+        await entitiesRouter.createCaller(ctx).window(
+          defined({
+            ...entitiesWindowParams(op, p),
+            workspaceId: ws,
+            ...(narrowTo ? { projectId: narrowTo } : {}),
+          })
+        )
       );
     }
     // ── What a space runs (the machinery reads, decision d2389fad). Each answer
