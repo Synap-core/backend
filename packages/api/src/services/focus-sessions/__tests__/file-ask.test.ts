@@ -16,13 +16,17 @@ import {
   envelopeShortfalls,
   fileAskList,
   FILE_ASK_DOORS,
-  mergedBeforeFiling,
-  mergedMessage,
   notAskedBeforeFiling,
   notAskedMessage,
   parkedBeforeFiling,
+  fieldsOnFileMessage,
+  formFieldsOnFile,
   type FileAskContext,
 } from "../file-ask-list.js";
+import {
+  ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_SUBJECT_KEY_PATTERN,
+} from "@synap-core/types/ask";
 import { classifyOwedAsk } from "@synap-core/types/needs-you";
 import { newlyOwedSlots } from "../notify-needs-you.js";
 import { stampAskProvenance } from "../slot-asked-event.js";
@@ -292,7 +296,7 @@ describe("the checks before filing (A4): the pod already knew", () => {
   });
 });
 
-describe("the checks before filing (A4): the same subject (1a, 4)", () => {
+describe("the checks before filing (A4): the same subject (1a)", () => {
   const K = "deploy-target:eu";
   const OTHER = "00000000-0000-4000-8000-0000000000f1";
   const HERE = "00000000-0000-4000-8000-0000000000f2";
@@ -318,7 +322,6 @@ describe("the checks before filing (A4): the same subject (1a, 4)", () => {
     sessionId: OTHER,
     key: "where",
     slot: asked(ask, {
-      label: "Where do we deploy?",
       answer: {
         text: "EU",
         messageId: null,
@@ -379,43 +382,51 @@ describe("the checks before filing (A4): the same subject (1a, 4)", () => {
     ).toBeUndefined();
   });
 
-  it("4: a routine question folds under an open commitment on the same subject", () => {
-    const open = {
+  it("1a never answers another question on the same subject: staging is not prod", () => {
+    const staging = {
       sessionId: OTHER,
-      key: "deploy",
+      key: "staging",
       slot: asked(
-        { mode: "confirm", prompt: "Deploy to EU?", stakes: "commitment" },
-        { label: "Deploy to EU?" }
+        { mode: "confirm", prompt: "Deploy to EU staging?" },
+        {
+          label: "Deploy to EU staging?",
+          answer: {
+            text: "Yes",
+            messageId: null,
+            answeredBy: "owner",
+            answeredAt: daysAgo(1),
+          },
+        }
       ),
     };
-    const out = run(asked(choose(["EU", "US"])), [open]);
-    expect(out.retiredReason).toBe("merged");
-    expect(out.mergedInto).toEqual({ sessionId: OTHER, key: "deploy" });
-    expect(mergedBeforeFiling([], [out])).toEqual([
-      { label: "Which region?", into: { sessionId: OTHER, key: "deploy" } },
-    ]);
-    expect(mergedMessage(mergedBeforeFiling([], [out])[0]!)).toMatch(
-      /was not asked: the person already has an open question/
+    const prod = asked(
+      { mode: "confirm", prompt: "Deploy to EU prod?" },
+      { label: "Deploy to EU prod?", key: "prod" }
     );
-  });
-
-  it("4 CONTROL: never the reverse — a commitment is asked even beside an open routine one", () => {
-    const openRoutine = {
-      sessionId: OTHER,
-      key: "where",
-      slot: asked(choose(["EU", "US"]), { label: "Where?", kind: "output" }),
-    };
+    expect(run(prod, [staging]).retiredAt).toBeUndefined();
+    // …the same question about the same object (one ref) is the same question.
+    const R = "00000000-0000-4000-8000-0000000000a9";
+    const onRef = (label: string, extra: object = {}) =>
+      asked(
+        { mode: "confirm" },
+        { label, ref: { kind: "entity", id: R }, ...extra }
+      );
     expect(
-      run(asked({ mode: "confirm", prompt: "Deploy?", stakes: "commitment" }), [
-        openRoutine,
-      ]).retiredAt
-    ).toBeUndefined();
-    // …and a routine one beside an open ROUTINE question is asked too.
-    expect(
-      run(asked(choose(["EU", "US"]), { label: "Region?", key: "r2" }), [
-        openRoutine,
-      ]).retiredAt
-    ).toBeUndefined();
+      run(onRef("Ship it?"), [
+        {
+          sessionId: OTHER,
+          key: "ship",
+          slot: onRef("Ready to ship this?", {
+            answer: {
+              text: "Yes",
+              messageId: null,
+              answeredBy: "owner",
+              answeredAt: daysAgo(1),
+            },
+          }),
+        },
+      ]).retiredReason
+    ).toBe("answered_elsewhere");
   });
 });
 
@@ -480,5 +491,82 @@ describe("the checks before filing (A4): parked on a machine fact (3)", () => {
     // CONTROL: the same question unparked is pushed.
     const { parkedAt: _p, ...open } = parked;
     expect(newlyOwedSlots([], [open as ExpectedOutput])).toHaveLength(1);
+  });
+});
+
+describe("review of #1941: never answering for the person", () => {
+  const D = "00000000-0000-4000-8000-0000000000d2";
+  const E = "00000000-0000-4000-8000-0000000000e3";
+
+  it("1c never answers a commitment from a decided decision", () => {
+    const deploy = {
+      ...BARE,
+      label: "Deploy the plan?",
+      ref: { kind: "entity", id: D },
+      ask: { mode: "confirm", stakes: "commitment" },
+    } as ExpectedOutput;
+    expect(
+      checkBeforeFiling([], [deploy], {
+        now: NOW,
+        decisionStatuses: new Map([[D, "accepted"]]),
+      })
+    ).toEqual([deploy]);
+  });
+
+  it("check 2 reports the fields on file, their values, and when an agent wrote them", () => {
+    const form = {
+      kind: "decision",
+      label: "Contact details",
+      owner: "human",
+      blockedReason: "decision",
+      ref: { kind: "entity", id: E },
+      ask: {
+        mode: "form",
+        form: {
+          fields: [
+            { key: "email", label: "Email", type: "text" },
+            { key: "phone", label: "Phone", type: "text" },
+          ],
+        },
+      },
+    } as unknown as ExpectedOutput;
+    const context: FileAskContext = {
+      now: NOW,
+      entityProperties: new Map([[E, { email: "a@b.c" }]]),
+      entityWrittenByAgent: new Set([E]),
+    };
+    const fields = formFieldsOnFile(form, context);
+    expect(fields).toEqual([
+      { key: "email", label: "Email", value: "a@b.c", writtenBy: "agent" },
+    ]);
+    expect(fieldsOnFileMessage("Contact details", fields, false)).toMatch(
+      /Email = "a@b.c" \(written by an agent, not the person\)/
+    );
+    expect(
+      formFieldsOnFile(form, { ...context, entityWrittenByAgent: new Set() })[0]
+        ?.writtenBy
+    ).toBe("person");
+  });
+
+  it("the MCP subjectKey schema is the wire's: 200 chars, '<namespace>:<what>'", async () => {
+    const { tools } = await import("../../../routers/mcp/tools/index.js");
+    const list = await tools.list();
+    const outcomes = list.find((t) => t.name === "synap_update_session")!
+      .inputSchema as {
+      properties: {
+        outcomes: { items: { properties: Record<string, unknown> } };
+      };
+    };
+    const key = outcomes.properties.outcomes.items.properties.subjectKey as {
+      maxLength?: number;
+      pattern?: string;
+    };
+    expect(key.maxLength).toBe(ASK_SUBJECT_KEY_MAX_CHARS);
+    expect(key.pattern).toBe(ASK_SUBJECT_KEY_PATTERN);
+    const asker = list.find((t) => t.name === "synap_ask_person")!
+      .inputSchema as { properties: Record<string, { maxLength?: number }> };
+    expect(asker.properties.subjectKey?.maxLength).toBe(
+      ASK_SUBJECT_KEY_MAX_CHARS
+    );
   });
 });

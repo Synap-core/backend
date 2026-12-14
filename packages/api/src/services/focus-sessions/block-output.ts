@@ -233,6 +233,11 @@ export type BlockExpectedOutputResult =
        */
       resolvesWhen?: AskResolvesWhen;
       derived?: string;
+      /**
+       * Block only: filed PARKED (A4 check 3): owed, with no card and no
+       * push until its fact, or its lapse. The person was NOT told.
+       */
+      parked?: true;
     };
 
 /**
@@ -531,6 +536,7 @@ export async function blockExpectedOutput(
     ...(blockGuidelines ? { blockGuidelines } : {}),
     ...(hint ? { hint } : {}),
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
+    ...(parkedAdvice.length > 0 ? { parked: true as const } : {}),
     ...(unblocksAdvice ||
     lifeWarning ||
     envelopeAdvice.length > 0 ||
