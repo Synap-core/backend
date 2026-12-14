@@ -262,8 +262,14 @@ export type LinkInsert = LinkInput & { createdBy?: string | null };
 
 /**
  * Insert links, idempotent on the ACTIVE edge (`LINK_UNIQUE_EDGE_CONFLICT`):
- * an edge already active is skipped, a released one is linked again as a new
- * row. Owes `link.create.completed` per row actually inserted.
+ * an edge already active is skipped. Owes `link.create.completed` per row
+ * actually inserted.
+ *
+ * A RELEASED pair is linked again as a new row only once
+ * `idx_links_unique_edge` is partial on `state = 'active'` (the contract step
+ * of 0495, held until 0495 ships in a release tag). Until then the full index
+ * skips that insert, and nothing is owed. No caller releases a link before
+ * then: L5 (the first) depends on it.
  */
 export async function insertLinks(
   tx: LinkExecutor,
