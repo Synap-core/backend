@@ -64,6 +64,7 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
 import AgentPage from "../[id]/page";
 import { AgentMoveTaken } from "../../../_lib/object/views/agent-move";
 import { OFFICIAL_AGENT_DUTIES } from "@synap-core/types/agents";
+import { ACCESS_AREAS } from "@synap-core/types/grants";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
 const COMPUTER = "33333333-3333-4333-8333-333333333333";
@@ -311,9 +312,25 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     ...over,
   });
 
-  it("lists its own approvals, each a door to its tool and to Approvals", () => {
+  // UX review r2 (14 Dec 2026): read here, their home is Permissions ›
+  // Exceptions. Where (or what) and the shared verdict; no row repeats the
+  // agent, its origin or a Take back; one door, filtered to this agent.
+  it("reads its exceptions: its posture where it differs, then its own approvals, one door", () => {
     answer();
     h.failed.clear();
+    h.answers.set("agentUsers.governance", {
+      writeMode: "ask-first",
+      line: "Every change asks you first.",
+      effective: null,
+      askFirst: true,
+      postures: {
+        pod: "ask-first",
+        spaces: [
+          { workspaceId: "w-brand", name: "Brand", posture: "ask-first" },
+        ],
+      },
+      podDefaultEnabled: true,
+    });
     h.answers.set("governanceRules.listAll", {
       rules: [
         approval({}),
@@ -340,17 +357,44 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     h.answers.set("capabilities.compositions", []);
     h.tab = "may";
     const html = renderToStaticMarkup(<AgentPage />);
-    // Its exceptions, under their one name (UX review r3).
-    expect(text(html)).toContain("Exceptions");
+    h.answers.delete("agentUsers.governance");
+    const page = text(html.slice(html.indexOf("</header>")));
+    expect(page).toContain("Exceptions");
     expect(html).toContain("data-agent-approvals");
+    // Its posture: Everywhere, then the space of its own, each Asks first.
+    expect(html).toContain('data-row-id="pod"');
+    expect(html).toContain('data-row-id="space:w-brand"');
+    expect(page).toMatch(/Everywhere Its writes Asks first/);
+    expect(page).toMatch(/Brand Its writes Asks first/);
+    // Its own approval: the action and its verdict, opening its line there.
     expect(html).toContain('data-row-id="rule-1"');
+    expect(html).toContain(
+      `data-row-href="/approvals?agent=${h.id}&amp;focus=rule-1"`
+    );
+    expect(page).toContain("(Apify)");
+    expect(page).toContain("Goes ahead");
+    expect(page).not.toContain("apify_run_actor");
     expect(html).not.toContain('data-row-id="rule-other"');
-    // Its posture's rows are the posture control, never listed twice.
+    // The posture's mirror rows are its posture rows above, never twice.
     expect(html).not.toContain('data-row-id="rule-posture"');
-    expect(html).toContain(`href="/open/capability/${TOOL}"`);
-    expect(html).toContain(`href="/approvals?agent=${h.id}&amp;focus=rule-1"`);
-    expect(text(html)).toContain("(Apify)");
-    expect(text(html)).not.toContain("apify_run_actor");
+    // Read-only: no Take back, no tool door, no "who ·" or "From:" on a row.
+    expect(page).not.toMatch(/Take back|Its tool|Build worker ·|From:/);
+    expect(page).not.toContain("Pod-wide");
+    expect(page).not.toContain("Normal");
+    expect(page).not.toContain("pod default in Settings");
+    // ONE door: Permissions › Exceptions, filtered to this agent.
+    expect(
+      // A door's href (never a row's data-row-href).
+      html.match(new RegExp(` href="/approvals\\?agent=${h.id}"`, "g"))?.length
+    ).toBe(1);
+    expect(page).toContain("Permissions › Exceptions");
+    // Its posture's home is this page (lead, 14 Dec 2026): ONE quiet Change,
+    // on the Everywhere row; an approval's way back is in its ⋯ menu.
+    expect(html.match(/data-agent-writes-change/g)?.length).toBe(1);
+    expect(html).toMatch(
+      /data-row-id="pod"[^]*?data-agent-writes-change[^]*?data-row-id="space:w-brand"/
+    );
+    expect(html).toMatch(/data-row-id="rule-1"[^]*?aria-label="More for /);
   });
 
   it("a failed read says so with a retry, never 'no approval'", () => {
@@ -360,8 +404,8 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     h.tab = "may";
     const html = renderToStaticMarkup(<AgentPage />);
     expect(html).toContain("data-approvals-failed");
-    expect(text(html)).toContain("Its approvals couldn’t be read.");
-    expect(text(html)).not.toContain("No approval of its own");
+    expect(text(html)).toContain("Couldn’t load its exceptions.");
+    expect(text(html)).not.toContain("No exception");
     h.failed.clear();
   });
 });
@@ -476,13 +520,14 @@ describe("/agents/[id] — May do: the role said once", () => {
       holder: { kind: "agent", id: h.id, name: "Build worker" },
       state: "full",
       sentence: "Everything.",
+      // Arrives out of order: the rows still follow ACCESS_AREAS.
       areas: [
         "records",
         "content",
-        "work",
         "activity",
-        "schema",
+        "work",
         "agents",
+        "schema",
         "secrets",
       ].map(full),
       where: { anywhere: true, spaces: [], projectIds: [] },
@@ -504,6 +549,9 @@ describe("/agents/[id] — May do: the role said once", () => {
       expect(html).toContain('href="/permissions/roles/full-access"');
       // Full everywhere: nothing it may never do.
       expect(html).not.toContain("data-never");
+      // The ONE area order, the one Permissions draws (review r3, 14 Dec).
+      const rows = [...html.matchAll(/data-area="(\w+)"/g)];
+      expect(rows.map((m) => m[1])).toEqual(ACCESS_AREAS.map((a) => a.id));
     } finally {
       h.answers.delete("access.forHolder");
       h.answers.delete("grantRoles.list");

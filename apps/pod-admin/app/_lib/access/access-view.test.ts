@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
-import type { AccessAreaId, AccessSource } from "@synap-core/types/grants";
+import {
+  ACCESS_AREAS,
+  type AccessAreaId,
+  type AccessSource,
+} from "@synap-core/types/grants";
 import { ACCESS_CATALOGS, en, fr } from "./copy";
 import {
   andList,
@@ -158,6 +162,41 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
     expect(view.rows.find((r) => r.area === "secrets")?.levelWord).toBe("None");
     expect(view.cantTouch).toBeNull();
     expect(view.sharedWhere).toBe("Everywhere");
+  });
+
+  // Review r3 (14 Dec 2026): May do drew Activity before Work and Agents
+  // before Schema, in the order the reading came in. The ONE order is
+  // `ACCESS_AREAS`, the order Permissions and the role page draw.
+  it("rows follow ACCESS_AREAS, whatever order the reading arrives in", () => {
+    const arrived: AccessAreaId[] = [
+      "secrets",
+      "agents",
+      "activity",
+      "records",
+      "schema",
+      "work",
+      "content",
+    ];
+    const order = ACCESS_AREAS.map((a) => a.id);
+    const every = panelView(
+      t,
+      reading({ areas: arrived.map((id) => area(id, "see")) }),
+      undefined,
+      { everyArea: true }
+    );
+    expect(every.rows.map((r) => r.area)).toEqual(order);
+    const folded = panelView(
+      t,
+      reading({
+        areas: arrived.map((id) =>
+          id === "work" || id === "records" ? area(id, "see") : area(id, "none")
+        ),
+      })
+    );
+    expect(folded.rows.map((r) => r.area)).toEqual(["records", "work"]);
+    expect(folded.cantTouch).toBe(
+      "Can’t touch: Content, Activity, Schema, Agents and tools and Secrets"
+    );
   });
 
   it("a source other than its own key is named, as a door", () => {

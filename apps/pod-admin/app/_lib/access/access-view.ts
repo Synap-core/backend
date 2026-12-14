@@ -228,9 +228,14 @@ export function panelView(
   const names = Object.fromEntries(
     reading.where.spaces.map((s) => [s.id, s.name])
   );
+  // The ONE order is the shared model's (`ACCESS_AREAS`), whatever order
+  // the reading arrives in: the role page and Permissions draw it the same.
+  const ordered = ACCESS_AREAS.flatMap((def) =>
+    reading.areas.filter((a) => a.area === def.id)
+  );
   const shown = opts.everyArea
-    ? reading.areas
-    : reading.areas.filter((a) => a.level !== "none" || a.clippedBy !== null);
+    ? ordered
+    : ordered.filter((a) => a.level !== "none" || a.clippedBy !== null);
   const wheres = shown
     .filter((a) => a.level !== "none")
     .map((a) => whereText(t, a.places, names));
@@ -267,7 +272,7 @@ export function panelView(
   }));
   const none = opts.everyArea
     ? []
-    : reading.areas
+    : ordered
         .filter((a) => a.level === "none" && a.clippedBy === null)
         .map((a) => areaWord(t, a.area));
   return {
