@@ -156,6 +156,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // The link door's owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
