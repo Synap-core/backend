@@ -650,6 +650,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "stepRunner.ai": "Un agent",
   "stepRunner.automatic": "S’exécute tout seul",
   // ── Step fields: `stepField.<field>` (the step panel's labels) ──
+  "stepField.name": "Nom",
   "stepField.goal": "Consigne",
   "stepField.runner": "Réalisé par",
   "stepField.tools": "Utilise",

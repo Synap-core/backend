@@ -14,7 +14,14 @@ import {
   HIDDEN_MARK,
   automationStepDetail,
   automationStepFacts,
+  mayEditProcess,
   processStepDetail,
+  stepEditInput,
+  stepEditOf,
+  stepEditSavable,
+  stepEditSourceOf,
+  stepSaveAnswer,
+  stepSaveFailure,
   stepClosesBeside,
   stepMakesOf,
 } from "./step-panel-model";
@@ -571,5 +578,142 @@ describe("what an automation step does (founder, 14 Dec 2026: the panel drew no 
         }
       );
     });
+  });
+});
+
+describe("editing a process step (the mockup's states 3 and 4)", () => {
+  const STORED = [
+    {
+      key: "read-marks",
+      name: "Read the marks",
+      category: "started",
+      goal: "Load the skill.",
+      tools: ["load_skill"],
+    },
+    {
+      key: "file-pack",
+      name: "File one pack",
+      category: "started",
+      goal: "One call with every justified item.",
+      tier: "standard",
+      tools: ["pod_hygiene.propose_pack"],
+      expectedOutputs: [
+        { kind: "proposal", label: "Cleanup pack", optional: true },
+      ],
+      somethingThisPageDoesNotKnow: { kept: true },
+    },
+    { key: "report", name: "Report", category: "started" },
+  ];
+  const SOURCE = { stages: STORED, version: 7 };
+
+  it("sends the WHOLE stored list with this one stage's name and instruction changed", () => {
+    const input = stepEditInput("pb-1", SOURCE, "file-pack", {
+      name: "  File the pack ",
+      goal: " One call. Never twice.\n",
+    })!;
+    expect(input.id).toBe("pb-1");
+    expect(input.expectedVersion).toBe(7);
+    expect(input.stages).toHaveLength(3);
+    // Every other stage is the stored object, untouched.
+    expect(input.stages[0]).toBe(STORED[0]);
+    expect(input.stages[2]).toBe(STORED[2]);
+    // The edited one keeps every field it had, the unknown one too.
+    expect(input.stages[1]).toEqual({
+      ...STORED[1],
+      name: "File the pack",
+      goal: "One call. Never twice.",
+    });
+    // The stored list itself is not written to.
+    expect(STORED[1]!.name).toBe("File one pack");
+  });
+
+  it("an emptied instruction removes the key; a step the list no longer holds is no input", () => {
+    const input = stepEditInput("pb-1", SOURCE, "file-pack", {
+      name: "File one pack",
+      goal: "   ",
+    })!;
+    expect("goal" in input.stages[1]!).toBe(false);
+    expect(input.stages[1]!.tools).toEqual(["pod_hygiene.propose_pack"]);
+    expect(
+      stepEditInput("pb-1", SOURCE, "gone", { name: "x", goal: "" })
+    ).toBeNull();
+  });
+
+  it("a save stands on a whole read: stages and the version, or it is not ready", () => {
+    expect(
+      stepEditSourceOf({ data: { stages: STORED, version: 7 }, isError: false })
+    ).toEqual({ state: "ready", stages: STORED, version: 7 });
+    expect(stepEditSourceOf({ data: undefined, isError: false })).toEqual({
+      state: "loading",
+    });
+    expect(stepEditSourceOf({ data: undefined, isError: true })).toEqual({
+      state: "failed",
+    });
+    // A read with no version, or stages that are not a list of stages, is
+    // never a base to write a whole list from.
+    for (const data of [
+      { stages: STORED },
+      { stages: "nope", version: 7 },
+      { stages: [..."ab"], version: 7 },
+      null,
+    ]) {
+      expect(stepEditSourceOf({ data, isError: false }).state).toBe("failed");
+    }
+  });
+
+  it("only a change with a name is worth saving", () => {
+    const s = { name: "File one pack", goal: "One call." };
+    expect(stepEditOf(s)).toEqual({ name: "File one pack", goal: "One call." });
+    expect(stepEditOf({ name: "Report", goal: null }).goal).toBe("");
+    expect(stepEditSavable(s, stepEditOf(s))).toBe(false);
+    expect(
+      stepEditSavable(s, { name: "File one pack ", goal: " One call." })
+    ).toBe(false);
+    expect(stepEditSavable(s, { name: "", goal: "Other" })).toBe(false);
+    expect(stepEditSavable(s, { name: "File it", goal: "One call." })).toBe(
+      true
+    );
+    expect(stepEditSavable(s, { name: "File one pack", goal: "" })).toBe(true);
+  });
+
+  it("reads the door's answer: applied, or sent for review (a success), never an unknown as saved", () => {
+    expect(stepSaveAnswer({ status: "updated", playbook: {} })).toEqual({
+      state: "saved",
+    });
+    expect(
+      stepSaveAnswer({
+        status: "proposed",
+        proposalId: "prop-1",
+        playbook: null,
+      })
+    ).toEqual({ state: "proposed", proposalId: "prop-1" });
+    expect(stepSaveAnswer({ status: "proposed" }).state).toBe("failed");
+    expect(stepSaveAnswer(undefined).state).toBe("failed");
+  });
+
+  it("reads the door's refusal as what it is", () => {
+    const refusal = (code: string, message = "m") =>
+      Object.assign(new Error(message), { data: { code } });
+    expect(stepSaveFailure(refusal("CONFLICT"))).toEqual({ state: "conflict" });
+    expect(stepSaveFailure(refusal("FORBIDDEN"))).toEqual({ state: "refused" });
+    expect(stepSaveFailure(refusal("UNAUTHORIZED"))).toEqual({
+      state: "signed-out",
+    });
+    expect(stepSaveFailure(refusal("BAD_REQUEST", "stage 2: name"))).toEqual({
+      state: "failed",
+      detail: "stage 2: name",
+    });
+    expect(stepSaveFailure("boom")).toEqual({ state: "failed", detail: null });
+  });
+
+  it("who may edit is who the door lets write: a writing role in the process's space", () => {
+    for (const role of ["owner", "admin", "editor"]) {
+      expect(mayEditProcess("ws-1", role), role).toBe(true);
+    }
+    for (const role of ["viewer", "guest", "", null, undefined]) {
+      expect(mayEditProcess("ws-1", role), String(role)).toBe(false);
+    }
+    // A pod-wide process is refused by the door for everyone.
+    expect(mayEditProcess(null, "owner")).toBe(false);
   });
 });
