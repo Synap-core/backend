@@ -222,7 +222,8 @@ const FACT_SELECT = {
 
 /** The PR facts (`dev.pr_*`, `dev.merge_queued`) of these PRs, under `visible`. */
 async function readPullRequestFactRows(
-  refs: readonly PullRequestRef[],
+  /** The asked PRs' keys (`pullRequestKey`): the index key, verbatim. */
+  keys: readonly string[],
   visible: SQL,
   database: typeof db,
   since: Date
@@ -240,10 +241,7 @@ async function readPullRequestFactRows(
         // (a repo name cannot hold `#`). The key is `idx_events_dev_pr_key`'s
         // expression (0522): the read probes the asked PRs' rows, never every
         // fact of these types (finding 274f6225).
-        inArray(
-          devPrKeyOf(events.data),
-          refs.map((r) => pullRequestKey(r))
-        ),
+        inArray(devPrKeyOf(events.data), [...keys]),
         visible
       )
     );
@@ -338,7 +336,7 @@ async function readStates(
   const visible = eventVisibleWhere(reader);
 
   const prRows = await readPullRequestFactRows(
-    [...unique.values()],
+    [...unique.keys()],
     visible,
     database,
     since
@@ -556,7 +554,7 @@ export async function pullRequestsInDeploy(
   // A deploy carries merges made before it: the PRs' facts are read over the
   // unanchored lookback before the deploy (no session start anchors them).
   const prRows = await readPullRequestFactRows(
-    [...unique.values()],
+    [...unique.keys()],
     eventVisibleWhere(reader),
     database,
     prFactsSinceUnanchored(new Date(deploy.timestamp))
