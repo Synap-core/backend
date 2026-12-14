@@ -258,6 +258,8 @@ function partText(t: T, key: ReconcilePart, n: number): string {
       return t("items.source", { n });
     case "staged":
       return t("items.staged", { n });
+    case "alreadyInPod":
+      return t("items.alreadyInPod", { n });
     case "unchanged":
       return t("items.unchanged", { n });
     case "needsAHome":

@@ -104,6 +104,13 @@ export interface ImportRunProposalRow {
   /** `data.needsAHomeCount`, and whether `data.needsAHome` is a list. */
   needsAHomeCount: unknown;
   hasNeedsAHome: boolean;
+  /**
+   * `data.identities` `matchedByName` / `linkedBySignal`: files whose record
+   * the pod already held, linked instead of staged again (absent on older
+   * proposals).
+   */
+  linkedByName?: unknown;
+  linkedBySignal?: unknown;
 }
 
 /** The heavier keys, read only for the newest proposals (by id). */
@@ -168,6 +175,11 @@ export interface ImportRunCounts {
   created: number;
   unchanged: number | null;
   needsAHome: number | null;
+  /**
+   * Files whose record the pod already held (matched by name or by a strong
+   * signal): linked to it, not staged again.
+   */
+  alreadyInPod: number | null;
   /** The source held more than the pod accounts for: never reached the pod. */
   unaccounted: number | null;
   /** The pod holds more than the newest analyze recorded. */
@@ -584,11 +596,18 @@ export function deriveImportRun(args: {
   // A curate import's items ARE its source: the person staged each one.
   if (source === null && facts.curation) source = staged;
   const unchanged = reimport ? reimport.unchanged : null;
+  // A file linked to the record the pod already holds is accounted for: it
+  // reached the pod (dogfood 14 Dec: 4 such files read "never reached the
+  // pod. Run the same import again").
+  const alreadyInPod = analyze
+    ? (num(analyze.linkedByName) ?? 0) + (num(analyze.linkedBySignal) ?? 0)
+    : null;
   const gap =
     source === null
       ? null
       : source -
         staged -
+        (alreadyInPod ?? 0) -
         (unchanged ?? 0) -
         (reimport?.deletedInPod ?? 0) -
         (needsAHome?.count ?? 0);
@@ -607,6 +626,7 @@ export function deriveImportRun(args: {
       created: byStatus.get("created")!.length,
       unchanged,
       needsAHome: needsAHome?.count ?? null,
+      alreadyInPod,
       unaccounted: gap === null ? null : Math.max(gap, 0),
       surplus: gap === null ? null : Math.max(-gap, 0),
       structureFailed: analyze ? num(analyze.filesFailed) : null,

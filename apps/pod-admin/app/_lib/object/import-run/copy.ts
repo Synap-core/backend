@@ -29,6 +29,8 @@ export const en = {
   "items.unchanged":
     "{n, plural, one {# unchanged since the last import} other {# unchanged since the last import}}",
   "items.needsAHome": "{n, plural, one {# needs a home} other {# need a home}}",
+  "items.alreadyInPod":
+    "{n, plural, one {# already in your pod, linked} other {# already in your pod, linked}}",
   "items.unaccounted":
     "{n, plural, one {# never reached the pod.} other {# never reached the pod.}}",
   "items.unaccountedWhat": "Run the same import again: only these are sent.",
@@ -90,6 +92,8 @@ export const fr: Catalog<typeof en> = {
   "items.unchanged":
     "{n, plural, one {# inchangé depuis le dernier import} other {# inchangés depuis le dernier import}}",
   "items.needsAHome": "{n, plural, one {# à ranger} other {# à ranger}}",
+  "items.alreadyInPod":
+    "{n, plural, one {# déjà dans votre pod, relié} other {# déjà dans votre pod, reliés}}",
   "items.unaccounted":
     "{n, plural, one {# n’est jamais arrivé dans le pod.} other {# ne sont jamais arrivés dans le pod.}}",
   "items.unaccountedWhat":

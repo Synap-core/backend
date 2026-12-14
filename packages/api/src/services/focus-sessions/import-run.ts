@@ -211,6 +211,8 @@ export async function readImportRun(args: {
         reimportDeletedInPod: drizzleSql<unknown>`${proposals.data} #> '{reimport,deletedInPod}'`,
         needsAHomeCount: drizzleSql<unknown>`${proposals.data} -> 'needsAHomeCount'`,
         hasNeedsAHome: drizzleSql<boolean>`jsonb_typeof(${proposals.data} -> 'needsAHome') = 'array'`,
+        linkedByName: drizzleSql<unknown>`${proposals.data} #> '{identities,matchedByName}'`,
+        linkedBySignal: drizzleSql<unknown>`${proposals.data} #> '{identities,linkedBySignal}'`,
       })
       .from(proposals)
       .where(eq(proposals.sessionId, session.id))

@@ -100,6 +100,7 @@ const counts = (over: Record<string, unknown> = {}) => ({
   created: 12,
   unchanged: 2,
   needsAHome: null,
+  alreadyInPod: null,
   unaccounted: 2,
   surplus: 0,
   structureFailed: null,

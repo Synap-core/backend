@@ -37050,6 +37050,11 @@ export interface ImportRunCounts {
 	created: number;
 	unchanged: number | null;
 	needsAHome: number | null;
+	/**
+	 * Files whose record the pod already held (matched by name or by a strong
+	 * signal): linked to it, not staged again.
+	 */
+	alreadyInPod: number | null;
 	/** The source held more than the pod accounts for: never reached the pod. */
 	unaccounted: number | null;
 	/** The pod holds more than the newest analyze recorded. */
