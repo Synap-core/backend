@@ -503,9 +503,12 @@ describe("events.window — scope-scaled caps and a cheap, exact page order", ()
         subjectTypes: ["focus_session"],
       })
     ).resolves.toBeDefined();
-    // Named subjects without their types: a quarter, not a year.
+    // Named subjects without their types are refused at any width, with why.
     await expect(
-      win(human(ALICE), { from: back(366), to, subjectIds: [S_PRIVATE] })
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      win(human(ALICE), { from: back(7), to, subjectIds: [S_PRIVATE] })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/needs `subjectTypes`/),
+    });
   });
 });

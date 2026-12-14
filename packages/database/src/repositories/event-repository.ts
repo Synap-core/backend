@@ -154,6 +154,35 @@ export const UNGOVERNED_INSTRUMENTATION_EPOCH = new Date(
 const visibilityDialect = new PgDialect();
 
 /**
+ * Whether an identity narrows a `searchEvents` read: then its rows are found
+ * through that identity's index, and the page keeps its full
+ * `(timestamp, id)` order (see `orderByTimestampOnly`).
+ */
+export function narrowedRead(filters: {
+  subjectId?: string;
+  subjectIds?: readonly string[];
+  sessionId?: string;
+  userId?: string;
+  correlationId?: string;
+  appId?: string;
+  agentUserId?: string;
+  dataEquals?: unknown;
+  ungoverned?: boolean;
+}): boolean {
+  return Boolean(
+    filters.subjectId ||
+    filters.subjectIds?.length ||
+    filters.sessionId ||
+    filters.userId ||
+    filters.correlationId ||
+    filters.appId ||
+    filters.agentUserId ||
+    filters.dataEquals ||
+    filters.ungoverned
+  );
+}
+
+/**
  * The columns of a LEAN `searchEvents` read: never `data` or `metadata` (a
  * payload can be kilobytes; a list never ships it), plus `cursor_at`, the
  * row's timestamp at microsecond precision for a keyset cursor.
@@ -779,13 +808,21 @@ export class EventRepository {
        */
       before?: { at: string; id: string };
       /**
-       * Order by `timestamp DESC` alone, not `timestamp DESC, id DESC`: the
-       * hypertable then walks its timestamp index backward and stops at the
-       * limit. With the `id` tiebreaker it sorts the whole window first
-       * (MEASURED, founder's pod, a pod-wide 31-day page of 101: 617-648 ms
-       * against 0.3-0.9 ms). Rows of one timestamp come in no set order: a
-       * caller that pages settles a tie at the page's edge itself
-       * (`atTimestamp`).
+       * For a BROAD read, order by `timestamp DESC` alone, not `timestamp
+       * DESC, id DESC`: the hypertable then walks its timestamp index
+       * backward and stops at the limit. With the `id` tiebreaker it sorts
+       * the whole window first (MEASURED, founder's pod, a pod-wide 31-day
+       * page of 101: 617-648 ms against 72-86 ms). Rows of one timestamp come
+       * in no set order: a caller that pages settles a tie at the page's edge
+       * itself (`atTimestamp`).
+       *
+       * IGNORED when an identity narrows the read ({@link narrowedRead}:
+       * subjects, a session, an actor, a correlation, an app, a data key):
+       * there the timestamp walk hunts rare rows across the window and the
+       * full order is the cheap plan (MEASURED, 31 days: a session with 20
+       * events 26-30 ms by timestamp vs 1.1-1.2 ms by (timestamp, id); an
+       * untyped subject 82-97 vs 8-10 ms; a busy session 137-160 vs
+       * 109-120 ms).
        */
       orderByTimestampOnly?: boolean;
       /** Only rows at exactly this instant (a `cursorAt`): a tie's rows. */
@@ -1128,9 +1165,10 @@ export class EventRepository {
 
     // `id` breaks timestamp ties: ms-precision timestamps collide on batch writes,
     // and without a total order LIMIT/OFFSET pages can repeat or skip a row.
-    query += filters.orderByTimestampOnly
-      ? " ORDER BY timestamp DESC"
-      : " ORDER BY timestamp DESC, id DESC";
+    query +=
+      filters.orderByTimestampOnly && !narrowedRead(filters)
+        ? " ORDER BY timestamp DESC"
+        : " ORDER BY timestamp DESC, id DESC";
 
     if (filters.limit) {
       query += ` LIMIT $${paramIndex}`;

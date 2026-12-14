@@ -589,6 +589,16 @@ export const eventsRouter = router({
       })
     )
     .query(async ({ ctx, input }): Promise<EventsWindowAnswer> => {
+      // Named subjects are read through the subject index, whose leading
+      // column is the subject TYPE: untyped, 50 subjects cost 300-430 ms at
+      // any width (MEASURED, founder's pod), typed ~4 ms. Refused, with why.
+      if (input.subjectIds?.length && !input.subjectTypes?.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "`subjectIds` needs `subjectTypes`: name what kind of things they are (entity, focus_session...).",
+        });
+      }
       // The cap scales with how narrow the read is (THE time caps,
       // `TIME_READ_CAPS.happened`): a month wide, a quarter for one session
       // or named types, a year for named subjects of named types.

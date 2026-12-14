@@ -181,3 +181,82 @@ describe("searchEvents — the page order a window read uses", () => {
     expect(names(rows)).toEqual(["sameMsA"]);
   });
 });
+
+/**
+ * The narrowed-read gate (`narrowedRead`): a broad read pages by the
+ * timestamp index alone; a read narrowed by an identity keeps its full
+ * `(timestamp, id)` order and is found through that identity's index. On the
+ * founder's pod (31 days, a page of 101) the timestamp walk hunts a narrowed
+ * read's rare rows: a session with 20 events 26-30 ms by timestamp vs 1.1-1.2
+ * ms by (timestamp, id), an untyped subject 82-97 vs 8-10 ms.
+ */
+describe("searchEvents — broad reads walk the timestamp index, narrowed reads keep their identity index", () => {
+  const SESSION = "00000000-0000-4000-8000-0000000000aa";
+  const plan = async () => {
+    const r = await pg.query<{ "QUERY PLAN": string }>(
+      `EXPLAIN (COSTS OFF) ${seen[0]}`,
+      lastParams
+    );
+    return r.rows.map((row) => row["QUERY PLAN"]).join("\n");
+  };
+  let lastParams: unknown[] = [];
+  const planned = new EventRepository({
+    unsafe: async (sql: string, params: unknown[]) => {
+      seen.push(sql);
+      lastParams = params;
+      return (await pg.query(sql, params)).rows;
+    },
+  } as never);
+  const BROAD = {
+    fromDate: new Date("2026-10-01T00:00:00Z"),
+    toDateExclusive: new Date("2026-11-01T00:00:00Z"),
+    lean: true,
+    orderByTimestampOnly: true,
+    limit: 101,
+  } as const;
+
+  beforeAll(async () => {
+    await pg.exec(`
+      CREATE INDEX idx_events_timestamp ON events (timestamp);
+      CREATE INDEX idx_events_session_id ON events (session_id, timestamp) WHERE session_id IS NOT NULL;
+      CREATE INDEX idx_events_subject ON events (subject_type, subject_id, timestamp);
+      INSERT INTO events (id, type, subject_type, subject_id, user_id, session_id, timestamp)
+        SELECT gen_random_uuid(), 'entity.update.completed', 'entity', 'noise-' || (g % 5000), 'u1',
+               CASE WHEN g % 1000 = 0 THEN '${SESSION}'::uuid END,
+               timestamptz '2026-10-31T23:59:00Z' - make_interval(secs => g * 120)
+          FROM generate_series(1, 20000) g;
+      ANALYZE events;
+    `);
+  });
+
+  it("a broad read orders by timestamp alone and walks the timestamp index backward", async () => {
+    seen.length = 0;
+    await planned.searchEvents(BROAD);
+    expect(seen[0]).toMatch(/ORDER BY timestamp DESC LIMIT/);
+    expect(await plan()).toMatch(
+      /Index Scan Backward using idx_events_timestamp/
+    );
+  });
+
+  it("a session-narrowed read keeps (timestamp, id) and probes the session index", async () => {
+    seen.length = 0;
+    await planned.searchEvents({ ...BROAD, sessionId: SESSION });
+    expect(seen[0]).toMatch(/ORDER BY timestamp DESC, id DESC LIMIT/);
+    const p = await plan();
+    expect(p).toMatch(/idx_events_session_id/);
+    expect(p).not.toMatch(/Index Scan Backward using idx_events_timestamp/);
+  });
+
+  it("a subject-narrowed read keeps (timestamp, id) and probes the subject index", async () => {
+    seen.length = 0;
+    await planned.searchEvents({
+      ...BROAD,
+      subjectTypes: ["entity"],
+      subjectIds: ["noise-7", "noise-8"],
+    });
+    expect(seen[0]).toMatch(/ORDER BY timestamp DESC, id DESC LIMIT/);
+    const p = await plan();
+    expect(p).toMatch(/idx_events_subject/);
+    expect(p).not.toMatch(/Index Scan Backward using idx_events_timestamp/);
+  });
+});
