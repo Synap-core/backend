@@ -101,6 +101,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   30: "642bd0a1bd45e97d9dd1c36f9ec00867bfb9b1062a9411e9b94ae139784758d9",
   31: "2c0bb570a5f9af28d7b6fad43ad348bd85343c38371fb1f9d831ad09f2963741",
   32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
+  33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
 };
 
 describe("the frame contract's version", () => {
@@ -214,10 +215,14 @@ describe("the frame contract's version", () => {
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     // `entities.count` (frame contract 29) is the list's own WHERE, counted.
+    // `entities.window` (frame contract 33): space x project is their
+    // intersection (entities/window.pglite.test.ts, "a space scope is that
+    // space; space × project is their intersection").
     expect(narrowed.sort()).toEqual([
       "entities.count",
       "entities.list",
       "entities.recent",
+      "entities.window",
       "graph.skeleton",
       "lifecycle.board",
     ]);
