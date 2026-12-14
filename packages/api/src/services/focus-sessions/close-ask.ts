@@ -33,7 +33,11 @@ import { isUuid } from "@synap-core/types/property-render";
 import { isOwedByYouIn } from "@synap-core/types/units";
 import { isLocale, type Locale } from "@synap-core/types/i18n";
 import { ASK_LAPSE_DAYS } from "@synap-core/types/ask/envelope";
-import { askClosedRoomLine, askLapsedRoomLine } from "@synap-core/types/ask";
+import {
+  askClosedRoomLine,
+  askLapsedRoomLine,
+  type AskResolvedBy,
+} from "@synap-core/types/ask";
 import { parseWaitUntil } from "@synap-core/types/waits";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type {
@@ -78,7 +82,10 @@ export async function closeAskOnWait(
  * acts for (its facts are read under them); `lineKey` makes its room line
  * once (the Wait's id, or the rule's move).
  */
-export type CloseAskInput = Omit<AskCloseInput, "wait"> & {
+export type CloseAskInput = Omit<AskCloseInput, "wait" | "close"> & {
+  /** As a Wait's, but the receipt names a Wait only when one closed it. */
+  close:
+    { reason: "resolved"; resolvedBy: AskResolvedBy } | { reason: "lapsed" };
   ownerUserId: string;
   lineKey: string;
 };
