@@ -43,19 +43,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/dev-loop/pr-state.ts": {
-        "count": 1,
-        "reason": "COSTLY, filed as finding bd8582d0 with its fix; readPullRequestFactRows; only the since-unset path counted; the bounded since-set variant costs a further 7,814 s at 56 ms mean, so the bound mainly saves untracked planning (~37 ms warm/call measured). FIX NOW: always pass a constant since",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 112578,
-          "meanMs": 31.5,
-          "totalS": 3545.7,
-          "sharePct": 1.197
-        },
-        "reviewBy": "2027-01-15"
-      },
       "packages/api/src/services/diagnose/index.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); diagnoseObject",
@@ -85,7 +72,7 @@
       },
       "packages/api/src/services/focus-sessions/session-changes.ts": {
         "count": 1,
-        "reason": "COSTLY, filed as finding aebc5c6b with its fix; firstSettledRunWhere; whole-statement cost of the dev-fact read (outer bounded by floor); the unbounded inner `prior` subquery share is not separable; caller runs ~1.5/s. FIX NOW: bound prior by a constant; earlier: correlated 'prior event' subquery bounded only by the outer row (no constant bound)",
+        "reason": "bounded on its cursor path since backend#1905 (14 Dec 2026, lane-time: prior.timestamp > cursor - 7 days, plus subject_type); a first read (no cursor) keeps the unbounded shape, which is the site counted here. The measured cost below is from before #1905: measure again after the release (finding aebc5c6b)",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": true,
@@ -256,8 +243,8 @@
         "reviewBy": "2027-03-13"
       },
       "packages/database/src/repositories/event-repository.ts": {
-        "count": 10,
-        "reason": "COSTLY, filed as finding cb8a0090 with its fix; findById, getAggregateStream, getAggregateVersion, getCorrelatedEvents, getCorrelatedEventsBatch, getEventsByType, searchEvents, listAgentRuns, countEvents, activityStats; only getCorrelatedEventsBatch seen (447 ms mean, caller routers/proposals/display.ts:901; bound by the proposals created_at); 9 other readers not seen; earlier: the event repository: its readers pass bounds as conditions built at run time, which a static scan cannot see; review each reader",
+        "count": 9,
+        "reason": "getCorrelatedEventsBatch is bounded since backend#1896 (14 Dec 2026, lane-time; finding cb8a0090): its measured cost below is from before that fix, measure again after the release; findById, getAggregateStream, getAggregateVersion, getCorrelatedEvents, getCorrelatedEventsBatch, getEventsByType, searchEvents, listAgentRuns, countEvents, activityStats; only getCorrelatedEventsBatch seen (447 ms mean, caller routers/proposals/display.ts:901; bound by the proposals created_at); 9 other readers not seen; earlier: the event repository: its readers pass bounds as conditions built at run time, which a static scan cannot see; review each reader",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": true,
@@ -298,15 +285,6 @@
           "sharePct": 5.916
         },
         "reviewBy": "2027-01-15"
-      },
-      "packages/database/src/utils/own-fresh-work.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); isOwnFreshWork",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
       },
       "packages/jobs/src/workers/hold-resume.ts": {
         "count": 1,
