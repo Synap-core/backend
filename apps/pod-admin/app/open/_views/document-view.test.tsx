@@ -13,8 +13,11 @@ const loading = () => ({
 });
 /** The changes waiting on the document (`proposals.list`, pending). */
 let waiting: unknown[] = [];
-vi.mock("../../../lib/trpc", () => ({
+vi.mock("../../../lib/trpc", async () => ({
   trpc: {
+    shares: (
+      await import("../../_lib/object/share/__tests__/shares-trpc-double")
+    ).sharesTrpcDouble(),
     proposals: {
       list: {
         useQuery: () => ({

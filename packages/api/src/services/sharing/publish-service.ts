@@ -201,6 +201,27 @@ async function loadRecord(
 }
 
 /**
+ * The cause of {@link planPublish}'s policy refusal: the record resolved (a
+ * document to its owner, an HTML page to itself) and the person may write it,
+ * but the space's exposure policy denies publishing this kind. Carries the
+ * resolved record, so a surface can still read the record's publication and
+ * name the space whose policy decides. Never sent to a client (tRPC does not
+ * serialize a cause).
+ */
+export class PublishPolicyDenied extends Error {
+  constructor(
+    readonly record: {
+      resourceType: "entity" | "document";
+      resourceId: string;
+      workspaceId: string;
+    }
+  ) {
+    super("The space's exposure policy denies publishing this kind.");
+    this.name = "PublishPolicyDenied";
+  }
+}
+
+/**
  * Validate + authorize a publish for `userId` (the human it is for). Reads
  * LOADED rows only. Re-run verbatim by the approval executor on the proposal's
  * subject, so a policy tightened while a proposal waited still refuses.
@@ -231,6 +252,13 @@ export async function planPublish(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `This workspace's exposure policy does not allow publishing a ${kind}.`,
+      // The ONE refusal a surface tells apart (`public-copy.ts`): the record
+      // resolved and the person may write it; only the space's policy says no.
+      cause: new PublishPolicyDenied({
+        resourceType: record.kind,
+        resourceId: record.id,
+        workspaceId: record.workspaceId,
+      }),
     });
   }
   return {

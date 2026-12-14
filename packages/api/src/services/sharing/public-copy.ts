@@ -1,0 +1,161 @@
+/**
+ * A record's PUBLIC COPY, as the Share popover's Public section reads it
+ * (`shares.publicCopy`): may this person publish a copy, is one live now,
+ * and since when. Everything is derived from the share doors' own rules,
+ * never a second one:
+ *
+ *   - may publish: {@link planPublish} itself (a refusal of its gate is
+ *     `refused`; its policy refusal, told apart by its cause
+ *     {@link PublishPolicyDenied}, is `policy_denies`);
+ *   - live: {@link isPublicationLive} on the record's STANDALONE public row
+ *     (the row `applyPublish` writes and `revokePublication` kills; a site
+ *     member row is the site's business);
+ *   - may allow public copies in the space: the space's owner, signed in
+ *     ({@link ownsWorkspace} + {@link isHumanSession}: what `shares.setPolicy`
+ *     itself requires), so a surface never offers a button the pod refuses;
+ *   - public pages on: {@link publicDoorsOpenFor}, what the public read
+ *     itself checks before it serves a live copy.
+ *
+ * A document resolves like a publish does (to its owning entity; an HTML page
+ * to itself), so an HTML page's own publication is found too. A copy published
+ * before the policy was tightened stays live (tightening never retracts), so
+ * `policy_denies` still reports it. A refusal reports no publication: the same
+ * write floor as `listShares`. A failed read throws, never a calm answer.
+ *
+ * Never a token, its hash, a snapshot value or the share's id.
+ */
+
+import { getDb, and, eq, isNull, desc } from "@synap/database";
+import { TRPCError } from "@trpc/server";
+import { resourceShares } from "@synap/database/schema";
+import {
+  planPublish,
+  PublishPolicyDenied,
+  type PublishRequest,
+} from "./publish-service.js";
+import {
+  isHumanSession,
+  isShareRefusal,
+  ownsWorkspace,
+  type ShareActor,
+} from "./share-service.js";
+import { isPublicationLive } from "./publication-live.js";
+import { publicDoorsOpenFor } from "./public-doors-switch.js";
+
+export const PUBLIC_COPY_AVAILABILITY = [
+  "allowed",
+  "policy_denies",
+  "refused",
+] as const;
+export type PublicCopyAvailability = (typeof PUBLIC_COPY_AVAILABILITY)[number];
+
+export interface PublicCopyStatus {
+  /** May this person publish (or update) a copy of the record now? */
+  availability: PublicCopyAvailability;
+  /** The space whose policy decides; null when refused. */
+  workspaceId: string | null;
+  /**
+   * `policy_denies` only: may this person allow public copies in that space
+   * (its owner, signed in)? False for every other availability.
+   */
+  canAllowInSpace: boolean;
+  /**
+   * Do this space's public pages answer at all? A live copy in a space whose
+   * public pages are off reads as "unavailable" to everyone. Null when
+   * refused.
+   */
+  publicPagesOn: boolean | null;
+  /** The record's standalone publication, or null (none, or refused). */
+  publication: {
+    /** Served on the public web right now (the one derivation). */
+    live: boolean;
+    /** When the copy now served was taken. */
+    publishedAt: Date | null;
+    /** False after an agent's approved publish, until the owner mints the link. */
+    hasToken: boolean;
+  } | null;
+}
+
+const REFUSED: PublicCopyStatus = {
+  availability: "refused",
+  workspaceId: null,
+  canAllowInSpace: false,
+  publicPagesOn: null,
+  publication: null,
+};
+
+export async function publicCopyStatus(
+  actor: ShareActor,
+  req: PublishRequest
+): Promise<PublicCopyStatus> {
+  const database = await getDb();
+  let availability: PublicCopyAvailability;
+  let record: PublishPolicyDenied["record"];
+  try {
+    const plan = await planPublish(database, actor.userId, req);
+    availability = "allowed";
+    record = {
+      resourceType: plan.resourceType,
+      resourceId: plan.resourceId,
+      workspaceId: plan.workspaceId,
+    };
+  } catch (err) {
+    if (!isShareRefusal(err)) throw err;
+    const denied =
+      err instanceof TRPCError && err.cause instanceof PublishPolicyDenied
+        ? err.cause
+        : null;
+    if (!denied) return REFUSED;
+    availability = "policy_denies";
+    record = denied.record;
+  }
+
+  const [rows, publicPagesOn, owns] = await Promise.all([
+    database
+      .select({
+        audience: resourceShares.audience,
+        resourceType: resourceShares.resourceType,
+        state: resourceShares.state,
+        revokedAt: resourceShares.revokedAt,
+        expiresAt: resourceShares.expiresAt,
+        publishedAt: resourceShares.publishedAt,
+        tokenHash: resourceShares.tokenHash,
+        siteShareId: resourceShares.siteShareId,
+      })
+      .from(resourceShares)
+      .where(
+        and(
+          eq(resourceShares.resourceType, record.resourceType),
+          eq(resourceShares.resourceId, record.resourceId),
+          eq(resourceShares.audience, "public"),
+          isNull(resourceShares.revokedAt),
+          // The STANDALONE publication only (what `applyPublish` reuses).
+          isNull(resourceShares.siteShareId)
+        )
+      )
+      .orderBy(desc(resourceShares.createdAt))
+      .limit(1),
+    publicDoorsOpenFor(record.workspaceId),
+    availability === "policy_denies" && isHumanSession(actor)
+      ? ownsWorkspace(database, actor.userId, record.workspaceId)
+      : Promise.resolve(false),
+  ]);
+
+  const row = rows[0];
+  return {
+    availability,
+    workspaceId: record.workspaceId,
+    canAllowInSpace: owns,
+    publicPagesOn,
+    publication: row
+      ? {
+          live: isPublicationLive({
+            ...row,
+            hasToken: !!row.tokenHash,
+          }),
+          publishedAt: row.publishedAt,
+          hasToken: !!row.tokenHash,
+        }
+      : null,
+  };
+}

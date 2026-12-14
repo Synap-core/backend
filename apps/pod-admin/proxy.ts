@@ -24,7 +24,8 @@
  * not one (`lib/kratos.ts` `SessionCheck`).
  *
  * Public exemptions: `/login`, `/forbidden`, `/api/*`, `/_next/*`,
- * static files.
+ * static files, and the published copy page `/d/<token>` (matched, then let
+ * through: `lib/public-copy.ts`).
  *
  * Runtime: explicitly Node.js so we can do server-to-server fetches
  * against the pod's private Kratos host without Edge runtime quirks.
@@ -33,6 +34,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FRAME_CSP_ENV, frameCspHeader, frameCspMode } from "./lib/frame-csp";
 import { gateAnswers } from "./lib/gate-cache";
+import {
+  IDENTITY_HEADERS,
+  PUBLIC_COPY_RESPONSE_HEADERS,
+  PUBLIC_PAGE_COPY,
+  PUBLIC_PAGE_HEADER,
+  isPublicCopyPath,
+} from "./lib/public-copy";
 import {
   CONSOLE_ROLE_HEADER,
   isMatcherExcluded,
@@ -70,7 +78,29 @@ export async function proxy(req: NextRequest) {
   if (isMatcherExcluded(req.nextUrl.pathname)) {
     return withFrameCsp(NextResponse.next());
   }
+  // A published copy (`/d/<token>`): never gated, never indexed, and its
+  // layout told to mount nothing that reads the pod (`lib/public-copy.ts`).
+  if (isPublicCopyPath(req.nextUrl.pathname)) {
+    return withFrameCsp(publicCopyPage(req));
+  }
   return withFrameCsp(await gate(req));
+}
+
+/**
+ * The public copy page passes ungated. Its request carries the public-page
+ * mark (set here, whatever a client sent) and none of the identity headers a
+ * client could forge; its response carries noindex, no-referrer, no-store.
+ */
+function publicCopyPage(req: NextRequest): NextResponse {
+  const requestHeaders = new Headers(req.headers);
+  for (const name of IDENTITY_HEADERS) requestHeaders.delete(name);
+  requestHeaders.delete(CONSOLE_ROLE_HEADER);
+  requestHeaders.set(PUBLIC_PAGE_HEADER, PUBLIC_PAGE_COPY);
+  const res = NextResponse.next({ request: { headers: requestHeaders } });
+  for (const [name, value] of Object.entries(PUBLIC_COPY_RESPONSE_HEADERS)) {
+    res.headers.set(name, value);
+  }
+  return res;
 }
 
 /**
@@ -158,6 +188,8 @@ async function gate(req: NextRequest): Promise<NextResponse> {
   // proxy asked the pod.
   requestHeaders.delete(CONSOLE_ROLE_HEADER);
   if (role) requestHeaders.set(CONSOLE_ROLE_HEADER, role);
+  // Only the proxy marks a public copy page; a gated page never carries it.
+  requestHeaders.delete(PUBLIC_PAGE_HEADER);
 
   return NextResponse.next({ request: { headers: requestHeaders } });
 }

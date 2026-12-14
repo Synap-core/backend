@@ -11,7 +11,13 @@
  * rare call that acts in one space names it per call (see the split link).
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  DEFAULT_LOCALE,
+  resolveLocale,
+  setAmbientCatalogLocale,
+  type Locale,
+} from "@synap-core/types/i18n";
 import { HeroUIProvider, ToastProvider } from "@heroui/react";
 import { ThemeProvider as NextThemesProvider } from "next-themes";
 import {
@@ -66,10 +72,18 @@ type ProvidersProps = {
  */
 export function Providers({
   podUrl: seed,
+  publicPage = false,
   ...rest
 }: ProvidersProps & {
   /** The address the server read from POD_PUBLIC_URL for this request ("" when unusable). */
   podUrl: string;
+  /**
+   * A published copy page (`/d/<token>`, marked by the proxy): only the
+   * theme, HeroUI and the reader's language. No tRPC client, no session or
+   * presence read, no command bar: nothing on it asks the pod but the copy's
+   * own public read (`app/_lib/public-copy`).
+   */
+  publicPage?: boolean;
 }) {
   const [state, setState] = useState<"ready" | "loading" | "missing">(() =>
     setPodAddress(seed) ? "ready" : "loading"
@@ -86,7 +100,42 @@ export function Providers({
   }, [state]);
   if (state === "missing") return <PodUrlMissing />;
   if (state === "loading") return null;
+  if (publicPage)
+    return <PublicProvidersReady>{rest.children}</PublicProvidersReady>;
   return <ProvidersReady {...rest} />;
+}
+
+/**
+ * The public copy page's providers. Its language is the reader's browser's
+ * (`resolveLocale`, the one catalog resolver; a stranger has no account), set
+ * once mounted, as the console's own provider sets the person's.
+ */
+function PublicProvidersReady({ children }: { children: ReactNode }) {
+  const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
+  useEffect(() => {
+    setLocale(
+      resolveLocale(
+        navigator.languages?.length ? navigator.languages : [navigator.language]
+      )
+    );
+  }, []);
+  // Before the page renders: it reads the ambient locale as it draws.
+  setAmbientCatalogLocale(locale);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+  return (
+    <NextThemesProvider
+      attribute="class"
+      defaultTheme="dark"
+      enableSystem
+      disableTransitionOnChange
+    >
+      <HeroUIProvider reducedMotion="user">
+        <Fragment key={locale}>{children}</Fragment>
+      </HeroUIProvider>
+    </NextThemesProvider>
+  );
 }
 
 function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {

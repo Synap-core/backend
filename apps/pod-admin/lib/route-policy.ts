@@ -16,6 +16,8 @@
  * admin page sits under a prefix that would silently strip its gate.
  */
 
+import { isPublicCopyPath } from "./public-copy";
+
 /**
  * Path prefixes the proxy matcher skips, WITHOUT a trailing slash: the matcher
  * is a negative lookahead on the first characters after `/`, so `login` also
@@ -244,7 +246,7 @@ export function opensHome(
 export type RouteAccess = "public" | "signed-in" | "admin";
 
 export function routeAccess(path: string): RouteAccess {
-  if (isMatcherExcluded(path)) return "public";
+  if (isMatcherExcluded(path) || isPublicCopyPath(path)) return "public";
   if (isSelfService(path) || isMemberConsolePath(path)) return "signed-in";
   return "admin";
 }
@@ -260,6 +262,8 @@ const BANNED_ADMIN_PREFIXES = [
   ...MATCHER_EXCLUDED_PREFIXES.map((p) => `${p}*`),
   "apps/",
   "approve-agent*",
+  // The published copy page (`/d/<token>`, `lib/public-copy.ts`).
+  "d/",
   "open/",
   "proposal/",
   "connect",

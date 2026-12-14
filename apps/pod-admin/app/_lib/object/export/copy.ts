@@ -33,6 +33,51 @@ export const en = {
   "share.link.copied": "Link copied",
   "share.link.copyFailed":
     "Couldn’t copy the link. Copy it from your browser’s address bar.",
+  "share.public.title": "Public copy",
+  "share.public.explain":
+    "A copy anyone with the link can read; updated when you publish again.",
+  "share.public.checking": "Checking whether this can be shared publicly…",
+  "share.public.unread": "Couldn’t check whether this can be shared publicly.",
+  "share.public.retry": "Try again",
+  "share.public.notAllowed":
+    "Only people who can edit this document can share a public copy of it.",
+  "share.public.notText":
+    "Only a text document can be shared as a public copy for now.",
+  "share.public.refused": "This document can’t be shared publicly.",
+  "share.public.policyOff": "Public copies are off in this space.",
+  "share.public.policyOff.member":
+    "Public copies are off in this space. Its owner can allow them.",
+  "share.public.allow": "Allow public copies in this space",
+  "share.public.allow.desc":
+    "Anyone who can edit a document in this space will be able to publish a copy of it, with its title, that anyone with the link can read.",
+  "share.public.publish": "Publish a copy",
+  "share.public.published": "Published {date}",
+  "share.public.link.copy": "Copy public link",
+  "share.public.link.copied": "Public link copied",
+  "share.public.link.notHeld":
+    "The link was shown when you published. To get a new one, stop sharing and publish again.",
+  "share.public.link.noAddress":
+    "This pod has no public address, so the copy has no link to give.",
+  "share.public.update": "Update the copy",
+  "share.public.update.off":
+    "Public copies are now off in this space: this copy stays readable until you stop sharing it, but it can’t be updated.",
+  "share.public.pagesOff":
+    "Public pages are switched off in this space, so the link shows nothing until its owner turns them on.",
+  "share.public.stop": "Stop sharing",
+  "share.public.stop.question": "Stop sharing the public copy?",
+  "share.public.stop.consequence":
+    "The link stops working for everyone. Publishing again makes a new link.",
+  "share.public.stop.confirm": "Stop sharing",
+  "share.public.stop.cancel": "Keep sharing",
+  "share.public.done.published": "Copy published",
+  "share.public.done.updated": "Copy updated",
+  "share.public.done.stopped": "Stopped sharing the copy",
+  "share.public.done.allowed": "Public copies allowed in this space",
+  "share.public.done.proposed": "Sent for review",
+  "share.public.failed.publish": "The copy couldn’t be published.",
+  "share.public.failed.stop": "The copy couldn’t be stopped.",
+  "share.public.failed.allow":
+    "Public copies couldn’t be allowed in this space.",
   "share.download.title": "Download a copy",
   "download.pdf": "PDF",
   "download.pdf.pod":
@@ -100,6 +145,54 @@ export const fr: Catalog<typeof en> = {
   "share.link.copied": "Lien copié",
   "share.link.copyFailed":
     "Impossible de copier le lien. Copiez-le depuis la barre d’adresse de votre navigateur.",
+  "share.public.title": "Copie publique",
+  "share.public.explain":
+    "Une copie que toute personne ayant le lien peut lire ; mise à jour quand vous la publiez à nouveau.",
+  "share.public.checking":
+    "Vérification : ce document peut-il être partagé publiquement ?",
+  "share.public.unread":
+    "Impossible de vérifier si ce document peut être partagé publiquement.",
+  "share.public.retry": "Réessayer",
+  "share.public.notAllowed":
+    "Seules les personnes qui peuvent modifier ce document peuvent en partager une copie publique.",
+  "share.public.notText":
+    "Pour l’instant, seul un document texte peut être partagé en copie publique.",
+  "share.public.refused": "Ce document ne peut pas être partagé publiquement.",
+  "share.public.policyOff":
+    "Les copies publiques sont désactivées dans cet espace.",
+  "share.public.policyOff.member":
+    "Les copies publiques sont désactivées dans cet espace. Son propriétaire peut les autoriser.",
+  "share.public.allow": "Autoriser les copies publiques dans cet espace",
+  "share.public.allow.desc":
+    "Toute personne qui peut modifier un document de cet espace pourra en publier une copie, avec son titre, que toute personne ayant le lien peut lire.",
+  "share.public.publish": "Publier une copie",
+  "share.public.published": "Publiée le {date}",
+  "share.public.link.copy": "Copier le lien public",
+  "share.public.link.copied": "Lien public copié",
+  "share.public.link.notHeld":
+    "Le lien a été affiché lors de la publication. Pour en obtenir un nouveau, arrêtez le partage puis publiez à nouveau.",
+  "share.public.link.noAddress":
+    "Ce pod n’a pas d’adresse publique : la copie n’a pas de lien à donner.",
+  "share.public.update": "Mettre à jour la copie",
+  "share.public.update.off":
+    "Les copies publiques sont désormais désactivées dans cet espace : cette copie reste lisible jusqu’à ce que vous arrêtiez de la partager, mais elle ne peut plus être mise à jour.",
+  "share.public.pagesOff":
+    "Les pages publiques sont désactivées dans cet espace : le lien n’affiche rien tant que son propriétaire ne les active pas.",
+  "share.public.stop": "Arrêter le partage",
+  "share.public.stop.question": "Arrêter de partager la copie publique ?",
+  "share.public.stop.consequence":
+    "Le lien cesse de fonctionner pour tout le monde. Publier à nouveau crée un nouveau lien.",
+  "share.public.stop.confirm": "Arrêter le partage",
+  "share.public.stop.cancel": "Continuer le partage",
+  "share.public.done.published": "Copie publiée",
+  "share.public.done.updated": "Copie mise à jour",
+  "share.public.done.stopped": "Partage de la copie arrêté",
+  "share.public.done.allowed": "Copies publiques autorisées dans cet espace",
+  "share.public.done.proposed": "Envoyé pour validation",
+  "share.public.failed.publish": "La copie n’a pas pu être publiée.",
+  "share.public.failed.stop": "Le partage de la copie n’a pas pu être arrêté.",
+  "share.public.failed.allow":
+    "Les copies publiques n’ont pas pu être autorisées dans cet espace.",
   "share.download.title": "Télécharger une copie",
   "download.pdf": "PDF",
   "download.pdf.pod":

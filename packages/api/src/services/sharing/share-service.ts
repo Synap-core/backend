@@ -156,6 +156,16 @@ export function mayReceiveShareSecret(
   return agentUserId === null && !actor.keyType;
 }
 
+/** Is the caller a signed-in person ({@link assertHumanSession}'s one test)? */
+export function isHumanSession(actor: ShareActor): boolean {
+  return !(
+    agentOf(actor) ||
+    actor.keyType ||
+    actor.source === "ai" ||
+    actor.source === "intelligence"
+  );
+}
+
 /**
  * The doors only a SIGNED-IN HUMAN may use: set the policy, mint a secret,
  * redeem one. An agent (attributed or ambient), an AI-sourced call and any
@@ -164,12 +174,7 @@ export function mayReceiveShareSecret(
  * and rotating a site token mint the site's public secret).
  */
 export function assertHumanSession(actor: ShareActor, what: string): void {
-  if (
-    agentOf(actor) ||
-    actor.keyType ||
-    actor.source === "ai" ||
-    actor.source === "intelligence"
-  ) {
+  if (!isHumanSession(actor)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `${what} is a signed-in person's action; agents and API keys cannot do it.`,
@@ -1468,22 +1473,35 @@ export async function listShares(
 
 // ── Policy (owner only, human only) ──────────────────────────────────────────
 
-async function assertWorkspaceOwner(
+/**
+ * Does `userId` own this workspace (an agent principal stands for its person,
+ * who owns the space)? The one test of {@link assertWorkspaceOwner}, the gate
+ * of the policy and public-doors doors. No workspace = NOT_FOUND; a failed
+ * read throws.
+ */
+export async function ownsWorkspace(
   database: Db,
   userId: string,
   workspaceId: string
-): Promise<void> {
+): Promise<boolean> {
   const [ws] = await database
     .select({ ownerId: workspaces.ownerId })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!ws) throw notFound("Workspace");
-  // An agent principal stands for its person, who owns the space.
-  if (
-    ws.ownerId !== userId &&
-    (await personOfOwner(database, userId)) !== ws.ownerId
-  ) {
+  return (
+    ws.ownerId === userId ||
+    (await personOfOwner(database, userId)) === ws.ownerId
+  );
+}
+
+async function assertWorkspaceOwner(
+  database: Db,
+  userId: string,
+  workspaceId: string
+): Promise<void> {
+  if (!(await ownsWorkspace(database, userId, workspaceId))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only the workspace owner can see or change what it shares.",

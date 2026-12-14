@@ -27,8 +27,9 @@ const h = vi.hoisted(() => ({
   running: false,
 }));
 
-vi.mock("../../../../lib/trpc", () => ({
+vi.mock("../../../../lib/trpc", async () => ({
   trpc: {
+    shares: (await import("./__tests__/shares-trpc-double")).sharesTrpcDouble(),
     useUtils: () => ({ documents: { get: { fetch: async () => ({}) } } }),
     documents: {
       get: {
