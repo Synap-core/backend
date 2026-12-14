@@ -24,6 +24,7 @@
  * transport; captured), governance (granted), side-effect emitters.
  */
 
+import { pgliteWaitsDdl } from "../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -224,6 +225,8 @@ describe("W8 — a push is earned", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await h.client!.exec(
       `alter table notifications alter column status set default 'unread'`
     );

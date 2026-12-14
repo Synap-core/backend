@@ -20,6 +20,7 @@
  * `stage-end-ask.pglite.test.ts`, and for the same reasons.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -349,6 +350,8 @@ describe("a completed turn never completes a staged run with stages left", () =>
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),

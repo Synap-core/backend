@@ -5,6 +5,7 @@
  * (`slot_asked`). Stubbed: the event append + reactor hop (CAPTURED — they are
  * what is asserted), the needs-you push and block guidance (own suites).
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -133,6 +134,8 @@ describe("the ask is kept when answered (W1)", () => {
     );
     // The answer owes its event (durable events E2).
     await h.client!.exec(ddlFor(eventOutbox as unknown as PgTable));
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {
