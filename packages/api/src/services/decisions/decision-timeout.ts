@@ -381,6 +381,10 @@ export async function bindDecisionTimeoutWait(
     return;
   }
   try {
+    // Already bound for this date: nothing to write (the hourly sweep sees
+    // the same decision every hour until its date). The door's unique index
+    // makes a racing second bind a no-op as well.
+    if (await timeoutWaitIdOf(row)) return;
     const r = await createWait(db, {
       userId: row.userId,
       workspaceId:
