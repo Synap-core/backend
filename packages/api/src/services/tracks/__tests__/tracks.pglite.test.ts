@@ -150,6 +150,12 @@ vi.mock("../../links/links-service.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
