@@ -106,7 +106,6 @@ import {
   type IssuerTrust,
 } from "../../utils/permission-check.js";
 import {
-  LINK_EVENT_SUBJECT,
   commitLinkWrite,
   deleteLinks,
   insertLinks,
@@ -119,9 +118,6 @@ import {
   closedNotDoneRecordedSql,
   notTakenRecordedSql,
 } from "../focus-sessions/session-closed-as.js";
-
-/** The event subject for a `links` row: the door's (`links-service.ts`). */
-export { LINK_EVENT_SUBJECT };
 
 /** Who/what the write is attributed to, for the event spine (the door's actor, less the person). */
 export type LinkAttribution = Omit<LinkActor, "userId">;
