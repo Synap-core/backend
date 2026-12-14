@@ -75,6 +75,7 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   backfillHoldWaits,
+  backfillStageChildWaits,
   currentHoldOf,
   db,
   drizzleSql,
@@ -1421,7 +1422,11 @@ export async function handleWaits(
     return { sent: ids.length };
   }
   if ("backfill" in data && data.backfill) {
-    return backfillHoldWaits(db, now);
+    return {
+      holds: await backfillHoldWaits(db, now),
+      // A step's live child runs (W5a): their settle is a Wait.
+      stageChildren: await backfillStageChildWaits(db, now),
+    };
   }
   return tick(now);
 }

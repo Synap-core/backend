@@ -440,10 +440,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
       api.registerSessionUnblockReactor();
-      // Same close event: a child run working a step of another run (a stage
-      // that `uses` a playbook) hands its outputs to that step and moves the
-      // run on (`stage-child.ts`).
-      api.registerStageChildReactor();
+      // (A child run working a step of another run settles that step on its
+      // own Wait now, `settle_stage_child`, registered with the Waits'
+      // effects below: W5a.)
       // Same close event: a lane closed done hands its delivered outputs to
       // its parent's slots of the same key, as refs; the parent never closes
       // by it (`lane-rollup.ts`).
@@ -897,6 +896,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // settles it through the same door the hourly sweep uses (only the
         // person's default decides; anything else reminds).
         registerWaitEffect("settle_arms", api.decisionTimeoutWaitEffect);
+        // A child run that works a step of another run settles that step when
+        // it ends (W5a: its Wait, bound when it starts; it replaced the close
+        // reactor): outputs handed back, the run moved on, or `onFail` taken.
+        registerWaitEffect(
+          "settle_stage_child",
+          api.settleStageChildWaitEffect
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

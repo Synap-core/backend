@@ -502,6 +502,9 @@ async function startBatch(
       error: `nothing was started (${"skipped" in started ? String(started.skipped) : "no session"}).`,
     };
   }
+  // Its end settles the batch through its Wait (W5a).
+  const { bindStageChildSettle } = await import("./stage-child.js");
+  await bindStageChildSettle(stageOf, child.id, session);
   return { sessionId: child.id };
 }
 

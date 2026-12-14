@@ -16,8 +16,10 @@
  *     the parent PAUSES on the child (`hold.until.moves focus_session:<child>
  *     to closed`, resumed by the existing hold-resume worker).
  *
- * {@link settleStageChild} runs when the child CLOSES (the reactor on
- * `focus_session.closed`, {@link registerStageChildReactor}):
+ * {@link settleStageChild} runs when the child ENDS, through the Wait its
+ * start binds ({@link bindStageChildSettle}; `settle_stage_child`,
+ * {@link settleStageChildWaitEffect}, Waits plan W5a; it replaced the close
+ * reactor):
  *   - delivered (`closed`): the parent step's slots get the child's outputs by
  *     label (or `uses.outputs`) through the one slot door
  *     (`satisfyStageSlotsFromChild`), the step row is done; then, when the
@@ -34,7 +36,9 @@
  */
 
 import {
+  STAGE_CHILD_WAIT_ORIGIN,
   and,
+  bindStageChildWait,
   db,
   desc,
   eq,
@@ -44,6 +48,7 @@ import {
   setSessionStatus,
   entities,
 } from "@synap/database";
+import type { WaitEffectOutside } from "@synap/jobs/workers/waits.js";
 import { sessionStageRuns } from "@synap/database/schema";
 import { runWorkerOf, type RunWorker } from "../runs/run-holder.js";
 import { sessionClosedAs } from "@synap-core/types/focus-sessions";
@@ -54,16 +59,7 @@ import {
   type ExpectedOutput,
   type PlaybookStageUses,
 } from "@synap/playbooks";
-import {
-  registerReactor,
-  type Reactor,
-  type SideEffectPayload,
-} from "@synap/events";
 import { createLogger } from "@synap-core/core";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "../focus-sessions/close-event.js";
 import {
   CLOSED_WITH_WORK_OPEN,
   readStageOf,
@@ -240,7 +236,36 @@ export async function spawnStageChildRun(p: {
       error: `nothing was started (${"skipped" in started ? String(started.skipped) : "no session"}).`,
     };
   }
+  await bindStageChildSettle(stageOf, child.id, p.session);
   return { child };
+}
+
+/**
+ * Bind the Wait that settles the step when this child run ENDS (W5a: the
+ * one path; it replaced the close reactor). Both spawners call it: a step
+ * that `uses` a playbook ({@link spawnStageChildRun}) and each batch of a
+ * `forEach` step (`stage-for-each.ts`). A refused bind is logged by the door
+ * and leaves the start as it is. Never throws.
+ */
+export async function bindStageChildSettle(
+  stageOf: Pick<StageOf, "sessionId" | "stageRunId">,
+  childSessionId: string,
+  parent: { userId: string; workspaceId: string | null }
+): Promise<void> {
+  try {
+    await bindStageChildWait(db, {
+      parentSessionId: stageOf.sessionId,
+      stageRunId: stageOf.stageRunId,
+      childSessionId,
+      userId: parent.userId,
+      workspaceId: parent.workspaceId,
+    });
+  } catch (err) {
+    logger.error(
+      { err, childSessionId, parentSessionId: stageOf.sessionId },
+      "stage child: binding its settle Wait failed — the step will not settle by itself"
+    );
+  }
 }
 
 /**
@@ -737,26 +762,35 @@ async function settleStageChildUnsafe(
   return { status: "told", satisfied };
 }
 
-/** The reactor: every session close, settled when it is a step's child run. */
-export const stageChildReactor: Reactor = {
-  id: "stage-child-settle",
-  match: (payload: SideEffectPayload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    payload.action === FOCUS_SESSION_CLOSE_ACTION,
-  async handler(payload: SideEffectPayload) {
-    const closedId =
-      (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-    if (!closedId) return;
-    await settleStageChild(closedId);
+/**
+ * THE SETTLE AS A WAIT'S EFFECT (`settle_stage_child`, W5a): the Wait a
+ * child's start binds (`bindStageChildWait`) fires when the child ENDS, and
+ * the Waits evaluator runs this outside a transaction, under its claim (the
+ * settle posts lines and may start an agent turn). Registered at boot by
+ * apps/api (`registerWaitEffect`). A step already settled, or a child that
+ * is no longer one, ends the Wait `superseded`; a settle that broke is tried
+ * again in {@link STAGE_CHILD_SETTLE_RETRY_S}.
+ */
+export const STAGE_CHILD_SETTLE_RETRY_S = 300;
+
+export const settleStageChildWaitEffect: WaitEffectOutside = {
+  origins: [STAGE_CHILD_WAIT_ORIGIN],
+  leaseSeconds: STAGE_CHILD_SETTLE_RETRY_S,
+  async run({ effect }) {
+    const childSessionId = effect.params?.childSessionId;
+    if (typeof childSessionId !== "string") {
+      return { status: "lost", outcomeCode: "not_a_step" };
+    }
+    const out = await settleStageChild(childSessionId);
+    switch (out.status) {
+      case "not_a_step":
+        return { status: "lost", outcomeCode: "not_a_step" };
+      case "settled_already":
+        return { status: "lost", outcomeCode: "settled_already" };
+      case "settle_failed":
+        return { status: "again", afterSeconds: STAGE_CHILD_SETTLE_RETRY_S };
+      default:
+        return { status: "applied" };
+    }
   },
 };
-
-let registered = false;
-
-/** Register the reactor. Called once at boot (`apps/api` side-effect reactors). */
-export function registerStageChildReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(stageChildReactor);
-  logger.info("Registered stage child reactor");
-}
