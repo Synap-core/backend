@@ -225,6 +225,19 @@ export const en = {
     "The document couldn’t be read, so only the parts this request changes are shown.",
   "doc.driftedRegion":
     "This part no longer reads as it did when it was asked, so it is shown on its own.",
+  // A document edit decided change by change (`document-hunks-model.ts`).
+  "hunk.label": "Change {i} of {n}",
+  "hunk.willApply": "Will apply",
+  "hunks.approveAll": "Approve all",
+  "hunks.rejectAll": "Reject all",
+  "hunks.approveSelected":
+    "{n, plural, one {Approve this change} other {Approve # selected}}",
+  "hunks.counts":
+    "{accepted} to apply · {rejected} left out · {undecided} to decide",
+  "hunks.decideRest":
+    "{n, plural, one {Decide the other change first, or approve all.} other {Decide the # other changes first, or approve all.}}",
+  "hunks.unexpressible":
+    "One of these changes can only be approved with the rest: approve all, or reject all.",
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
@@ -496,6 +509,18 @@ export const fr: Catalog<typeof en> = {
     "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
   "doc.driftedRegion":
     "Cette partie a changé depuis la demande : elle est affichée à part.",
+  "hunk.label": "Modification {i} sur {n}",
+  "hunk.willApply": "Sera appliquée",
+  "hunks.approveAll": "Tout approuver",
+  "hunks.rejectAll": "Tout rejeter",
+  "hunks.approveSelected":
+    "{n, plural, one {Approuver cette modification} other {Approuver les # sélectionnées}}",
+  "hunks.counts":
+    "{accepted} à appliquer · {rejected, plural, one {# laissée de côté} other {# laissées de côté}} · {undecided} à décider",
+  "hunks.decideRest":
+    "{n, plural, one {Décidez d’abord l’autre modification, ou approuvez tout.} other {Décidez d’abord les # autres modifications, ou approuvez tout.}}",
+  "hunks.unexpressible":
+    "L’une de ces modifications ne peut être approuvée qu’avec les autres\u00a0: approuvez tout, ou rejetez tout.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",

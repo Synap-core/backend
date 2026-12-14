@@ -36,7 +36,11 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     renderers: undefined as unknown,
   },
   presses: new Map<string, () => void>(),
-  calls: { approve: [] as unknown[], refetched: [] as string[] },
+  calls: {
+    approve: [] as unknown[],
+    revise: [] as unknown[],
+    refetched: [] as string[],
+  },
   ids: {
     CHANGE: "11111111-1111-4111-8111-111111111111",
     DOC: "66666666-6666-4666-8666-666666666666",
@@ -102,7 +106,26 @@ vi.mock("../../../lib/trpc", async () => ({
       signals: { invalidate() {} },
     }),
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
-    useQueries: () => [],
+    // Only the document read answers (the per-change review's); every other
+    // batch of reads answers nothing, as before.
+    useQueries: (build: (t: unknown) => unknown[]) =>
+      build(
+        new Proxy(
+          {},
+          {
+            get: (_t, router) =>
+              new Proxy(
+                {},
+                {
+                  get: (_r, proc) => () =>
+                    router === "documents" && proc === "get"
+                      ? loaded(state.document)
+                      : undefined,
+                }
+              ),
+          }
+        )
+      ).filter(Boolean),
     proposals: {
       list: {
         useQuery: () =>
@@ -146,7 +169,16 @@ vi.mock("../../../lib/trpc", async () => ({
           isPending: false,
         }),
       },
-      revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      revise: {
+        useMutation: () => ({
+          // Recorded, and answered: the approve that follows it is sent.
+          mutate: (input: unknown, opts?: { onSuccess?: () => void }) => {
+            calls.revise.push(input);
+            opts?.onSuccess?.();
+          },
+          isPending: false,
+        }),
+      },
       offers: { useQuery: () => loaded(undefined) },
       approvalProgress: { useQuery: () => loaded(null) },
       repairOptions: {
@@ -200,6 +232,15 @@ vi.mock("../../../lib/trpc", async () => ({
 
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { DocumentView } from "./document-view";
+import { DecisionBar } from "../../_lib/request/decision-bar";
+import type { ProposalReviewData } from "../../proposal/[id]/ProposalReviewCard";
+import { documentChanges } from "../../_lib/object/content/document-changes-model";
+import {
+  hunkCounts,
+  hunkReviewOf,
+  planHunkDecisions,
+  type HunkDecision,
+} from "../../proposal/[id]/document-hunks-model";
 
 const APPROVE = resolveActionLabel("approve");
 const NOTE = "AGENT-NOTE-ABOUT-THE-GUIDE";
@@ -333,6 +374,7 @@ beforeEach(() => {
   setAmbientCatalogLocale("en");
   presses.clear();
   calls.approve.length = 0;
+  calls.revise.length = 0;
   calls.refetched.length = 0;
   state.proposals = {};
   state.fetching = false;
@@ -418,5 +460,174 @@ describe("a Markdown document's update, decided, on the document's own page", ()
     expect(main).not.toContain("data-change-in-view");
     expect(main).not.toContain(BAR);
     expect(presses.has(APPROVE)).toBe(false);
+  });
+});
+
+/* ── Decided change by change ─────────────────────────────────────────── */
+
+const TWO = {
+  before: ["# Onboarding guide", "A one.", "B two.", "C three."].join("\n\n"),
+  after: ["# Onboarding guide", "A uno.", "B two.", "C tres."].join("\n\n"),
+};
+
+/** An agent's edit of two paragraphs, drafted on revision 3 of the document. */
+function twoChangeEdit() {
+  const payload = {
+    documentId: ids.DOC,
+    ops: [
+      { op: "replace_text", old: "A one.", new: "A uno." },
+      { op: "replace_text", old: "C three.", new: "C tres." },
+    ],
+    preview: [
+      {
+        sectionId: null,
+        title: null,
+        before: "A one.\n\nB two.\n\nC three.",
+        after: "A uno.\n\nB two.\n\nC tres.",
+      },
+    ],
+    baseRevision: 3,
+  };
+  const p = guideEdit() as Record<string, unknown>;
+  return {
+    ...p,
+    revisionHistory: [],
+    data: { data: payload, changeType: "update", targetType: "document" },
+    request: { ...(p.request as object), data: payload },
+  };
+}
+
+const atRevision = (content: string, contentRevision: number) => {
+  const read = liveDocument(content);
+  return { ...read, document: { ...read.document, contentRevision } };
+};
+
+describe("a document edit of two changes, decided change by change on the document", () => {
+  beforeEach(() => {
+    const p = twoChangeEdit();
+    state.proposals[ids.CHANGE] = p;
+    state.waiting = [p];
+    state.document = atRevision(TWO.before, 3);
+  });
+
+  it("each change carries its own Approve / Reject, after it, in order", () => {
+    const main = body(render());
+    const first = main.indexOf('data-hunk="0"');
+    const second = main.indexOf('data-hunk="1"');
+    expect(first).toBeGreaterThan(main.indexOf("uno"));
+    expect(second).toBeGreaterThan(first);
+    expect(second).toBeGreaterThan(main.indexOf("tres"));
+    expect(main).toContain('aria-label="Change 1 of 2"');
+    // Toggles, said in words, never by colour alone: undecided, nothing said.
+    expect(main.match(/aria-pressed="false"/g)?.length).toBeGreaterThanOrEqual(
+      4
+    );
+    expect(main).not.toContain("data-hunk-state");
+    expect(presses.has("hunk-approve:0")).toBe(true);
+    expect(presses.has("hunk-reject:1")).toBe(true);
+  });
+
+  it("the bar offers Approve all and Reject all, with the live counts", () => {
+    const main = body(render());
+    const bar = main.slice(main.indexOf(BAR));
+    expect(text(bar)).toContain("Approve all");
+    expect(text(bar)).toContain("Reject all…");
+    expect(text(bar)).toContain("0 to apply · 0 left out · 2 to decide");
+    // Nothing approved yet: no "Approve N selected".
+    expect(bar).not.toContain('data-verb="approve-selected"');
+  });
+
+  it("Approve all approves the request as asked: no revision", async () => {
+    render();
+    presses.get("Approve all")!();
+    await vi.waitFor(() => expect(calls.approve).toHaveLength(1));
+    expect(calls.revise).toHaveLength(0);
+    expect(calls.approve[0]).toMatchObject({
+      proposalId: ids.CHANGE,
+      expectedRevision: 0,
+    });
+  });
+
+  it("a document changed since it was asked is decided whole, as before", () => {
+    state.document = atRevision(TWO.before, 4);
+    const main = body(render());
+    expect(main).not.toContain("data-hunk=");
+    expect(main).not.toContain("data-hunk-counts");
+    expect(presses.has(APPROVE)).toBe(true);
+  });
+});
+
+describe("the bar sends the changes decided on the document", () => {
+  const p = twoChangeEdit();
+  const payload = (p.request as { data: unknown }).data;
+  const review = (decisions: Record<string, HunkDecision>) => {
+    const r = hunkReviewOf({
+      payload,
+      status: "pending",
+      live: { content: TWO.before, revision: 3 },
+      regions: documentChanges(payload)!,
+    });
+    if (r.kind !== "hunks") throw new Error(r.why);
+    return {
+      hunks: r.hunks,
+      decisions,
+      decide() {},
+      counts: hunkCounts(r.hunks, decisions),
+      plan: planHunkDecisions(TWO.before, r.hunks, decisions),
+    };
+  };
+  const bar = (decisions: Record<string, HunkDecision>) =>
+    renderToStaticMarkup(
+      <DecisionBar
+        proposal={p as unknown as ProposalReviewData}
+        mode={{ kind: "plain" }}
+        undo={null}
+        onDecided={() => {}}
+        hunks={review(decisions)}
+      />
+    );
+
+  it("one approved, one rejected: the request cut down to it, then approved at that revision", async () => {
+    const html = bar({ "hunk-0": "accept", "hunk-1": "reject" });
+    expect(text(html)).toContain("Approve this change");
+    expect(text(html)).toContain("1 to apply · 1 left out · 0 to decide");
+    presses.get("approve-selected")!();
+    expect(calls.revise).toEqual([
+      {
+        proposalId: ids.CHANGE,
+        expectedRevision: 0,
+        data: {
+          data: {
+            ...(payload as object),
+            ops: [{ op: "replace_text", old: "A one.", new: "A uno." }],
+            preview: [
+              {
+                sectionId: null,
+                title: null,
+                before: "A one.",
+                after: "A uno.",
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    await vi.waitFor(() => expect(calls.approve).toHaveLength(1));
+    expect(calls.approve[0]).toMatchObject({
+      proposalId: ids.CHANGE,
+      expectedRevision: 1,
+    });
+  });
+
+  it("a change still undecided holds the partial approve: nothing is dropped", () => {
+    const html = bar({ "hunk-0": "accept" });
+    const selected = html.match(
+      /<button[^>]*data-verb="approve-selected"[^>]*>/
+    )?.[0];
+    expect(selected).toContain("disabled");
+    expect(text(html)).toContain(
+      "Decide the other change first, or approve all."
+    );
+    expect(calls.revise).toHaveLength(0);
   });
 });

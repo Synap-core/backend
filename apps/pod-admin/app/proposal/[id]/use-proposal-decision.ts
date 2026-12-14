@@ -152,24 +152,35 @@ export function useProposalDecision(
     onError: (e) =>
       showDecisionReceipt(decisionReceipt(decisionFailure("approve", e))),
   });
-  const approveWithChanges = (
-    parameterEdits: Record<string, string>,
+  // The same two calls carry any revision the page made: a tool run's
+  // edited text (`parameterEdits`), or a document edit cut down to the
+  // changes the reader accepted (`document-hunks-model.ts`). An approve that
+  // fails after the revision landed reads the request again: the page then
+  // draws the revision it now is, and its next press names that revision.
+  const approveRevised = (
+    data: Record<string, unknown>,
     choice: ApproveChoice = {}
   ) => {
     if (expectedRevision === undefined) return;
     reviseMutation.mutate(
-      { proposalId, data: { parameterEdits }, expectedRevision },
+      { proposalId, data, expectedRevision },
       {
         onSuccess: () =>
-          approveMutation.mutate(
-            approveInput(proposalId, choice, expectedRevision + 1)
-          ),
+          void approveMutation
+            .mutateAsync(approveInput(proposalId, choice, expectedRevision + 1))
+            // The receipt said the failure (the hook's `onError`).
+            .catch(() => void utils.proposals.get.invalidate({ proposalId })),
       }
     );
   };
+  const approveWithChanges = (
+    parameterEdits: Record<string, string>,
+    choice: ApproveChoice = {}
+  ) => approveRevised({ parameterEdits }, choice);
 
   return {
     approveWithChanges,
+    approveRevised,
     approve: (choice?: ApproveChoice) =>
       approveMutation.mutate(
         approveInput(proposalId, choice, expectedRevision)

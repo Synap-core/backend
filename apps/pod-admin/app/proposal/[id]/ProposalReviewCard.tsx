@@ -75,7 +75,10 @@ import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
-import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
+import {
+  DocumentUpdateChanges,
+  useDocumentHunks,
+} from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
@@ -829,6 +832,23 @@ export function ProposalReviewBody({
   // The text changes made on a tool run's card, not yet sent.
   const [toolDrafts, setToolDrafts] = useState<Record<string, string>>({});
   const toolEdits = toolRun ? changedDrafts(toolRun, toolDrafts) : null;
+  /* A text edit of a document, drawn inside the document on its own page
+     while it waits (`changeInViewOf` "document"): each change decided on
+     its own when its hunks are exact (`document-hunks-model.ts`), the
+     reader's decisions kept here, sent by the bar. */
+  const hunks = useDocumentHunks({
+    payload,
+    documentId: p.targetType === "document" ? p.targetId : null,
+    status,
+    enabled:
+      place === "object" &&
+      status === "pending" &&
+      !!docChanges &&
+      p.targetType === "document" &&
+      htmlReplaceCandidate(payload) === null &&
+      // A partial approval revises the revision this page drew.
+      renderedRevision(p) !== undefined,
+  });
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
@@ -1413,6 +1433,8 @@ export function ProposalReviewBody({
             // ...with no Before / After / Lines tabs: comparing versions is
             // the document's History (D1 v2).
             pageOnly={place === "object" && !decided}
+            // Each change decided on its own, where this reader decides it.
+            hunks={decidesHere ? hunks : null}
           />
         )
       ) : move && entityFramed ? (
@@ -1648,6 +1670,7 @@ export function ProposalReviewBody({
                 stopTwins={stoppedOnTwins(run) ? run.twins : null}
                 setupBlock={status === "pending" ? setupBlock : null}
                 toolEdits={status === "pending" ? toolEdits : null}
+                hunks={status === "pending" ? hunks : null}
                 // On the object the page draws its own line ("Approved by
                 // you · Undo") where the bar was: no toast saying it twice.
                 quietReceipt={place === "object"}

@@ -16,6 +16,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Button, Tab, Tabs } from "@heroui/react";
 import { ContentBody } from "./content-block";
 import {
+  changeRuns,
   foldUnchanged,
   lineCounts,
   lineDiff,
@@ -223,22 +224,52 @@ function unfold<T>(
   );
 }
 
+/**
+ * What a host draws after each change (a run of changed blocks,
+ * `changeRuns`), by the change's position: the per-change decision of a
+ * document edit. The rendered readings only; Lines reads the source.
+ */
+export type ChangeAside = (change: number) => ReactNode;
+
 function ChangesReading({
   lines,
   side,
+  aside,
 }: {
   lines: readonly ChangeLine[];
   side: boolean;
+  aside?: ChangeAside;
 }) {
   const { isOpen, openFold } = useOpenFolds();
   const items = unfold(
     foldUnchanged(lines, (l) => l.op === "same", BLOCK_CONTEXT),
     isOpen
   );
+  // A changed row is never folded, so each change's last row is drawn.
+  const lastOf = useMemo(
+    () =>
+      aside
+        ? new Map(changeRuns(lines).map((run, k) => [run.end - 1, k]))
+        : null,
+    [lines, aside]
+  );
+  const after = (index: number, key: string, wide = false) => {
+    const k = lastOf?.get(index);
+    if (k === undefined || !aside) return null;
+    return (
+      <div
+        key={`${key}aside`}
+        data-change-aside={k}
+        className={wide ? "col-span-2 min-w-0" : "min-w-0"}
+      >
+        {aside(k)}
+      </div>
+    );
+  };
   if (!side) {
     return (
       <div className="flex flex-col gap-1.5">
-        {items.map((item) => {
+        {items.flatMap((item) => {
           if (item.kind === "fold") {
             return (
               <FoldButton
@@ -251,16 +282,15 @@ function ChangesReading({
           }
           const line = item.row;
           const key = `r${item.index}`;
-          switch (line.op) {
-            case "same":
-              return <Same key={key} text={line.text} />;
-            case "add":
-              return <Block key={key} tone="add" text={line.text} />;
-            case "del":
-              return <Block key={key} tone="del" text={line.text} />;
-            case "change":
-              return <ChangeInline key={key} line={line} />;
-          }
+          const row =
+            line.op === "same" ? (
+              <Same key={key} text={line.text} />
+            ) : line.op === "change" ? (
+              <ChangeInline key={key} line={line} />
+            ) : (
+              <Block key={key} tone={line.op} text={line.text} />
+            );
+          return [row, after(item.index, key)];
         })}
       </div>
     );
@@ -287,52 +317,57 @@ function ChangesReading({
         }
         const line = item.row;
         const key = `r${item.index}`;
-        switch (line.op) {
-          case "same":
-            return [
-              <Same key={`${key}a`} text={line.text} />,
-              <Same key={`${key}b`} text={line.text} />,
-            ];
-          case "add":
-            return [
-              <div key={`${key}a`} className="min-w-0" />,
-              <Block key={`${key}b`} tone="add" text={line.text} />,
-            ];
-          case "del":
-            return [
-              <Block key={`${key}a`} tone="del" text={line.text} />,
-              <div key={`${key}b`} className="min-w-0" />,
-            ];
-          case "change":
-            if (line.words) {
-              const words = line.words;
-              return [
-                <div
-                  key={`${key}a`}
-                  className={`min-w-0 rounded-r-md py-1.5 pl-3 pr-2 ${DEL_TONE}`}
-                >
-                  <Prose>
-                    <Words words={words.filter((w) => w.op !== "add")} />
-                  </Prose>
-                </div>,
-                <div
-                  key={`${key}b`}
-                  className={`min-w-0 rounded-r-md py-1.5 pl-3 pr-2 ${ADD_TONE}`}
-                >
-                  <Prose>
-                    <Words words={words.filter((w) => w.op !== "del")} />
-                  </Prose>
-                </div>,
-              ];
-            }
-            return [
-              <Block key={`${key}a`} tone="del" text={line.before} />,
-              <Block key={`${key}b`} tone="add" text={line.after} />,
-            ];
-        }
+        return [...sideRow(line, key), after(item.index, key, true)];
       })}
     </div>
   );
+}
+
+/** One block in the Side by side reading: its before cell and its after cell. */
+function sideRow(line: ChangeLine, key: string): ReactNode[] {
+  switch (line.op) {
+    case "same":
+      return [
+        <Same key={`${key}a`} text={line.text} />,
+        <Same key={`${key}b`} text={line.text} />,
+      ];
+    case "add":
+      return [
+        <div key={`${key}a`} className="min-w-0" />,
+        <Block key={`${key}b`} tone="add" text={line.text} />,
+      ];
+    case "del":
+      return [
+        <Block key={`${key}a`} tone="del" text={line.text} />,
+        <div key={`${key}b`} className="min-w-0" />,
+      ];
+    case "change":
+      if (line.words) {
+        const words = line.words;
+        return [
+          <div
+            key={`${key}a`}
+            className={`min-w-0 rounded-r-md py-1.5 pl-3 pr-2 ${DEL_TONE}`}
+          >
+            <Prose>
+              <Words words={words.filter((w) => w.op !== "add")} />
+            </Prose>
+          </div>,
+          <div
+            key={`${key}b`}
+            className={`min-w-0 rounded-r-md py-1.5 pl-3 pr-2 ${ADD_TONE}`}
+          >
+            <Prose>
+              <Words words={words.filter((w) => w.op !== "del")} />
+            </Prose>
+          </div>,
+        ];
+      }
+      return [
+        <Block key={`${key}a`} tone="del" text={line.before} />,
+        <Block key={`${key}b`} tone="add" text={line.after} />,
+      ];
+  }
 }
 
 function LineText({ row }: { row: LineRow }) {
@@ -442,12 +477,15 @@ export function TextDiff({
   title,
   code = false,
   defaultReading = "changes",
+  aside,
 }: {
   change: TextChange;
   title?: string | null;
   code?: boolean;
   /** The reading it opens in (a template update's "Side by side" tab). */
   defaultReading?: Reading;
+  /** Drawn after each change in the rendered readings (`ChangeAside`). */
+  aside?: ChangeAside;
 }) {
   const [reading, setReading] = useState<Reading>(
     code ? "lines" : defaultReading
@@ -487,7 +525,11 @@ export function TextDiff({
       {reading === "lines" ? (
         <LinesReading rows={rows} code={code} />
       ) : (
-        <ChangesReading lines={change.lines} side={reading === "side"} />
+        <ChangesReading
+          lines={change.lines}
+          side={reading === "side"}
+          aside={aside}
+        />
       )}
     </section>
   );
