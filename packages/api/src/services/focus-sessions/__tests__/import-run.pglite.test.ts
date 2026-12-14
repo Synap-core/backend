@@ -443,6 +443,33 @@ describe("readImportRun", () => {
     expect(page.items.failed.rows).toEqual([]);
   });
 
+  it("a re-run that filed nothing shows its job's result, never an empty run", async () => {
+    const run = await session({
+      intake: { door: "import" },
+      run: {
+        result: {
+          proposalId: null,
+          filesProcessed: 3,
+          reimport: {
+            files: 3,
+            unchanged: 3,
+            deletedInPod: 0,
+            changed: 0,
+            updated: 0,
+            conflicts: 0,
+            moved: 0,
+            missing: 0,
+          },
+        },
+      },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.reimport).toMatchObject({ unchanged: 3, changed: 0 });
+    expect(view.counts).toMatchObject({ source: 3, unchanged: 3, staged: 0 });
+    expect(view.counts.unaccounted).toBe(0);
+  });
+
   it("answers not_import for another session, null for a session the caller cannot read", async () => {
     const plain = await session({ intake: { door: "capture" } });
     expect(await read(plain)).toEqual({
