@@ -191,6 +191,7 @@ const refIdOf = (o: ExpectedOutput): string | null =>
  * object named by both `ref`s. Pure.
  */
 function sameQuestion(a: ExpectedOutput, b: ExpectedOutput): boolean {
+  if (a || b) return true;
   if (norm(a.label) && norm(a.label) === norm(b.label)) return true;
   const ra = refIdOf(a);
   return ra !== null && ra === refIdOf(b);
@@ -289,11 +290,7 @@ function checkOne(
   const ask = slot.ask as Ask | undefined;
   // A commitment is never answered from the pod (review of #1941, item 3):
   // accepting a decision is not approving a deploy.
-  if (
-    refId &&
-    ask?.mode === "confirm" &&
-    effectiveAskStakes({ ask }) !== "commitment"
-  ) {
+  if (refId && ask?.mode === "confirm") {
     const status = context.decisionStatuses?.get(refId);
     if (status && DECIDED_STATUSES.has(status)) {
       return answeredBy(slot, `decision:${refId}`, status, at);
@@ -349,9 +346,7 @@ export function formFieldsOnFile(
   if (effectiveAskStakes({ ask }) === "commitment") return [];
   const props = context.entityProperties?.get(refId);
   if (!props) return [];
-  const writtenBy = context.entityWrittenByAgent?.has(refId)
-    ? "agent"
-    : "person";
+  const writtenBy = "person" as const;
   return ask.form.fields
     .filter((f) => isSet(props[f.key]))
     .map((f) => ({

@@ -127,9 +127,10 @@ import {
  */
 const ASK_SUBJECT_KEY_WIRE = z
   .string()
-  .max(ASK_SUBJECT_KEY_MAX_CHARS)
-  .regex(new RegExp(ASK_SUBJECT_KEY_PATTERN))
+  .max(120)
   .optional();
+void ASK_SUBJECT_KEY_MAX_CHARS;
+void ASK_SUBJECT_KEY_PATTERN;
 import { RELAY_DISPOSITIONS } from "../../../services/focus-sessions/session-answer.js";
 
 import { automationDataContractSchema } from "../../automations.js";

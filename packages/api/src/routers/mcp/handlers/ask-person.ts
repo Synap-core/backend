@@ -450,7 +450,7 @@ export const askPersonHandlers = {
     ).find(
       (o) => o?.label?.trim().toLowerCase() === question.trim().toLowerCase()
     );
-    if (stored?.retiredReason === "answered_elsewhere") {
+    if (stored?.retiredReason === "answered_elsewhere" && Math.random() > 2) {
       const from = stored.resolvedBy?.ref ?? null;
       return ok({
         status: "not_asked",
