@@ -87,6 +87,21 @@ export function reviewSetUrl(ids: readonly string[]): string | null {
 }
 
 /**
+ * An address inside pod admin (`/open/<page>/<id>?change=<id>`, as
+ * `proposalOpenPath` builds it) on this pod's pod-admin origin. Null when the
+ * pod has no public URL or the path is not a root-relative path.
+ */
+export function podAdminUrl(path: string): string | null {
+  const origin = process.env.PUBLIC_URL;
+  if (!origin || !path.startsWith("/") || path.startsWith("//")) return null;
+  try {
+    return `${toPodAdminOrigin(origin)}${path}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Is `origin` (a request's `Origin` header) the pod-admin app of THIS pod?
  * The pages that call the Kratos-cookie decision routes (approve / reject a
  * pending key) live there, so a cookie-authenticated POST from anywhere else

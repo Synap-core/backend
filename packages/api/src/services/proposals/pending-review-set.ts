@@ -17,6 +17,7 @@ import {
   desc,
   drizzleSql,
 } from "@synap/database";
+import type { ProposalOpenFacts } from "@synap-core/types/proposals";
 import { isUuid } from "@synap-core/types/property-render";
 
 export interface PendingReviewSet {
@@ -24,6 +25,8 @@ export interface PendingReviewSet {
   ids: string[];
   /** How many are pending in all (may exceed `ids.length`). */
   pending: number;
+  /** What the open-target rule reads of each id, with when it was filed. */
+  facts: Array<ProposalOpenFacts & { createdAt: Date }>;
 }
 
 export async function pendingReviewSet(input: {
@@ -37,11 +40,17 @@ export async function pendingReviewSet(input: {
   const sessionIds = [...new Set(input.sessionIds)].filter(isUuid);
   const leadIds = [...new Set(input.leadIds)].filter(isUuid);
   if (!input.agentUserId || sessionIds.length === 0 || input.limit < 1) {
-    return { ids: [], pending: 0 };
+    return { ids: [], pending: 0, facts: [] };
   }
   const rows = await db
     .select({
       id: proposals.id,
+      status: proposals.status,
+      proposalType: proposals.proposalType,
+      targetType: proposals.targetType,
+      targetId: proposals.targetId,
+      data: proposals.data,
+      createdAt: proposals.createdAt,
       pending: drizzleSql<number>`count(*) over ()`.mapWith(Number),
     })
     .from(proposals)
@@ -60,5 +69,9 @@ export async function pendingReviewSet(input: {
       desc(proposals.id)
     )
     .limit(input.limit);
-  return { ids: rows.map((r) => r.id), pending: rows[0]?.pending ?? 0 };
+  return {
+    ids: rows.map((r) => r.id),
+    pending: rows[0]?.pending ?? 0,
+    facts: rows.map(({ pending: _pending, ...facts }) => facts),
+  };
 }
