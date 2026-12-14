@@ -257,8 +257,8 @@ export const CELL_BRIDGE_READ_OPS = {
   // answer's `hasMore` says when a page was full. The host's space lens.
   "relations.from": ["sourceIds", "type", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
-  // required, at most `TIME_READ_MAX_DAYS` wide, so a read of time is always
-  // bounded. `events.window`: what happened, newest first, through the events
+  // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
+  // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
   // door's floor (`events.window`, the `events.search` floor: the events
   // visibility rule, a session's events only to who reads the session, the
   // subject named when the viewer reads it), lean (`eventsWindowAnswer`:

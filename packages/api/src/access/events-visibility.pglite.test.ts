@@ -486,6 +486,10 @@ describe("events.window — scope-scaled caps and a cheap, exact page order", ()
     await expect(
       win(human(ALICE), { from: back(32), to })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // The refusal says the cap and the narrower scopes, in this door's names.
+    await expect(win(human(ALICE), { from: back(32), to })).rejects.toThrow(
+      /at most 31 days .*name a sessionId or event types \(up to 93 days\) or at most 50 subjectIds with their subjectTypes \(up to 366 days\)/
+    );
     await expect(
       win(human(ALICE), { from: back(31), to })
     ).resolves.toBeDefined();

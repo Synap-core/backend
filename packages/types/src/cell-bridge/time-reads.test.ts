@@ -20,12 +20,14 @@ import {
   CELL_BRIDGE_READ_OPS,
   TIME_READ_CAPS,
   TIME_READ_MAX_DAYS,
+  happenedWiderWith,
   happenedWindowMaxDays,
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
   entitiesWindowAnswer,
   eventsWindowAnswer,
   pickBridgeParams,
+  timeCapRefusal,
   timeWindowProblem,
 } from "./index.js";
 
@@ -275,5 +277,37 @@ describe("THE time caps: the window widens as the scope narrows", () => {
     expect(timeWindowProblem(from, at(32), 31)).toMatch(/at most 31 days/);
     expect(timeWindowProblem(from, at(366), 366)).toBeNull();
     expect(timeWindowProblem(from, at(367), 366)).toMatch(/366 days/);
+  });
+});
+
+describe("THE refusal past a cap: the cap, and how to read more", () => {
+  const names = { narrowed: "a sessionId", named: "one subject" };
+
+  it("says the cap and consecutive windows, plus the narrower scope when there is one", () => {
+    expect(timeCapRefusal(93)).toBe(
+      "This read spans at most 93 days for its scope: ask for consecutive windows (the end of one is the start of the next)."
+    );
+    expect(timeCapRefusal(31, "name a sessionId")).toMatch(
+      /at most 31 days .*consecutive windows.*, or name a sessionId\.$/
+    );
+  });
+
+  it("happenedWiderWith names the next rungs of the ladder, from the cap hit", () => {
+    expect(happenedWiderWith(31, names)).toBe(
+      "name a sessionId (up to 93 days) or one subject (up to 366 days)"
+    );
+    expect(happenedWiderWith(93, names)).toBe(
+      "name one subject (up to 366 days)"
+    );
+    expect(happenedWiderWith(366, names)).toBeUndefined();
+  });
+
+  it("timeWindowProblem carries the door's hint past the cap, and only there", () => {
+    const from = new Date(Date.UTC(2026, 0, 1));
+    const at = (days: number) => new Date(from.getTime() + days * DAY);
+    expect(timeWindowProblem(from, at(32), 31, "name a sessionId")).toBe(
+      timeCapRefusal(31, "name a sessionId")
+    );
+    expect(timeWindowProblem(from, at(31), 31, "name a sessionId")).toBeNull();
   });
 });

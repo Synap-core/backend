@@ -38,6 +38,7 @@ import {
   relationsFromAnswer,
   ENTITIES_WINDOW_FRAME_MAX_LIMIT,
   EVENTS_WINDOW_MAX_LIMIT,
+  TIME_READ_CAPS,
   entitiesWindowAnswer,
   eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
@@ -476,7 +477,7 @@ export async function runFrameReadOp(
     }
     case "lifecycle.board": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
-      const days = int(p.windowDays, 1, 366);
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
       const boardSlug = required(op, "a profileSlug", str(p.profileSlug));
       if (narrowTo) {
         // A KIND's board reads the intersection of the explicit space and the
@@ -508,7 +509,7 @@ export async function runFrameReadOp(
     case "flow.of": {
       const { flowRouter } = await import("../../routers/flow.js");
       const caller = flowRouter.createCaller(ctx);
-      const days = int(p.windowDays, 1, 366);
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
       const one = (profileSlug: string) =>
         caller.of(
           defined({
