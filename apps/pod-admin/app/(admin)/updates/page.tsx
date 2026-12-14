@@ -284,7 +284,7 @@ const SUBLINE_KEYS = {
 function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
   const t = useT(CATALOGS);
   const queryClient = useQueryClient();
-  const { settings, canEdit } = view;
+  const { canEdit } = view;
 
   const save = useMutation({
     mutationFn: async (patch: Partial<UpdateSettings>) => {

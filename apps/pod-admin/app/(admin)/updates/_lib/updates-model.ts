@@ -338,7 +338,7 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
     return line("unreadable", "unreadable", { door: "update-now" });
   }
 
-  const { timer, effective, source, pod } = host;
+  const { timer, effective, pod } = host;
   const channel = hostChannel(host);
   const effectiveParams = {
     // The channel's own label ("Stable"), never the raw token.
