@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
 import {
   db,
   focusSessions,
@@ -176,7 +177,7 @@ import {
 } from "./agent-hand-off.js";
 import { archivedAnswerHistory } from "./answer-history.js";
 import {
-  logSlotsAsked,
+  oweSlotsAsked,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
@@ -3825,6 +3826,8 @@ export async function updateFocusSession(
   // The same locked base + result, for the needs-you notification below.
   let outputsBefore: OutputItem[] = [];
   let outputsAfter: OutputItem[] = [];
+  // The `slot_asked` facts this patch (and its grade slots) owed.
+  let askedOwed: OwedEvent[] = [];
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -3910,6 +3913,15 @@ export async function updateFocusSession(
           after: applied.outputs,
           actor: workUnitActorOf(userId, agentUserId),
         });
+        // The asks this patch POSED, owed with it (`slot-asked-event.ts`):
+        // diffed on the same locked base, so only its own asks are recorded.
+        askedOwed = await oweSlotsAsked(tx, {
+          userId,
+          sessionId,
+          before: current,
+          after: applied.outputs,
+          agentUserId: agentUserId ?? null,
+        });
       }
       // The one session status write when `set` carries a status.
       return writeSessionPatch(tx, {
@@ -3951,7 +3963,10 @@ export async function updateFocusSession(
     params.expectedOutputs !== undefined
   ) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    const grades = await fileDeclaredGradeSlots(sessionId);
+    const grades = await fileDeclaredGradeSlots(sessionId, {
+      asked: { userId, agentUserId: agentUserId ?? null },
+    });
+    askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
         outputsBefore = Array.isArray(existing.expectedOutputs)
@@ -4251,15 +4266,9 @@ export async function updateFocusSession(
       ]
     : [];
 
-  // The ask AS POSED, durably (`slot-asked-event.ts`) — diffed on the same
-  // locked base, so only asks this patch posed are recorded.
-  await logSlotsAsked({
-    userId,
-    sessionId,
-    before: outputsBefore,
-    after: outputsAfter,
-    agentUserId: agentUserId ?? null,
-  });
+  // The asks AS POSED, owed with their writes above: delivered now (never
+  // throws; the sweeper retries what fails).
+  await dispatchOwed(askedOwed);
 
   // An AGENT that handed the person a slot tells them — once per session
   // window. A no-op for the person's own write and for an unchanged array.
