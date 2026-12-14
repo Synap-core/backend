@@ -43,11 +43,11 @@ import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import { resolveRoomSession } from "../messaging/room-session.js";
 import { deriveSlotKeys, findSlotIndex } from "./slot-keys.js";
 import type { RoomQuestionSlotCheck } from "./room-question-slot-refusal.js";
-import {
-  blockExpectedOutput,
-  type BlockExpectedOutputParams,
-  type BlockExpectedOutputResult,
+import type {
+  BlockExpectedOutputParams,
+  BlockExpectedOutputResult,
 } from "./block-output.js";
+import { fileAsk } from "./file-ask.js";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
 import {
   vetAskResolvesWhen,
@@ -117,7 +117,7 @@ export async function fileRoomQuestionOnSlot(p: {
     : [];
   const existing = slots[findSlotIndex(slots, p.slotLabel)];
 
-  const filed = await blockExpectedOutput({
+  const filed = await fileAsk({
     sessionId: session.id,
     userId: session.userId,
     expectedLabel: p.slotLabel,

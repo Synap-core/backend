@@ -96,6 +96,7 @@ import {
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
 } from "../focus-sessions/param-slots.js";
+import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -836,10 +837,11 @@ export async function instantiateSessionRow(
       trackId: input.trackId ?? null,
       trackStage: input.trackStage ?? null,
       subjectEntityId: input.subjectId ?? null,
-      expectedOutputs: [
-        ...withBirthStageSlots(playbook, declaredOutputs),
-        ...paramSlots,
-      ],
+      expectedOutputs: fileAskList(
+        [],
+        [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
+        { door: "playbook_run" }
+      ),
       // Written in this body, so the approved-proposal path grades against
       // the same list as a direct instantiate (checked above).
       criteria: sessionCriteria,

@@ -145,7 +145,7 @@ function keepCommitment(
  * `before` into it?" — newly owed, or still owed with a changed ask. THE rule
  * `stampAskProvenance` stamps by and `slotsMissingUnblocks` checks by.
  */
-function posedBy(
+export function posedBy(
   before: readonly ExpectedOutput[],
   after: readonly ExpectedOutput[]
 ): (o: ExpectedOutput | null | undefined) => o is ExpectedOutput {
