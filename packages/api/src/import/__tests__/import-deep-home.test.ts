@@ -452,9 +452,9 @@ describe("a note longer than the structure door reads", () => {
     };
     const body = [
       "## One",
-      "a ".repeat(4000),
+      "a ".repeat(3000),
       "## Two",
-      "b ".repeat(4000),
+      "b ".repeat(3000),
     ].join("\n");
     const result = await deepStructureImportItems(
       [item({ title: "Long", body, sourceFile: "Long.md" })],
