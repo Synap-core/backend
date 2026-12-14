@@ -257,14 +257,17 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
-  // TODO(E-wave W-a, sessions and goals): read its doors, replace UnreadPayload.
+  // Logged by `auditLog` (`session-edited-event.ts`,
+  // `utils/session-bookkeeping-receipt.ts`), not owed: the receipt is written
+  // at the gate, before the write, and keeps `isAgent` + `ceiling_exempt`,
+  // which an owed delivery does not carry. Owing it is a follow-up of W-a.
   FOCUS_SESSION_UPDATED: {
     type: "focus_session.update.completed",
     label: "Session updated",
     domain: "Focus sessions",
     description: "A session's fields changed (title, goal, outputs…).",
     subject: { type: "focus_session", id: "the session" },
-    payload: P.UnreadPayload,
+    payload: P.SessionUpdatedPayload,
     source: "pod",
     class: "fact",
     reach: "log",

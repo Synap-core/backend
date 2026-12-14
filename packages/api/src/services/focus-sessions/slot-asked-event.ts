@@ -3,17 +3,15 @@
  *
  * Every door that can hand a slot to the person with a typed `ask`
  * (`blockExpectedOutput`, the wholesale `updateFocusSession` patch, the
- * decision-ask reactor) diffs the slot array it wrote against the one it read
- * and logs one row per NEWLY posed ask. "Newly" is the ask's fingerprint
- * changing on a human-owned slot: re-sending the same ask is not a second
- * question.
- *
- * NOT SILENT ON FAILURE: the write it records has already landed, so a failed
- * append must not fail the caller — but it is logged at error level, never
- * swallowed (the "empty vs failed" rule).
+ * declared grade slots, the decision-ask reactor) diffs the slot array it
+ * writes against the one it locked and OWES one fact per NEWLY posed ask, in
+ * the write's own transaction (durable events E2, FULL: `oweSlotsAsked`), so
+ * the ask and its record commit together or not at all; the door delivers
+ * them after commit (`dispatchOwed`: the history row, then every reactor).
+ * "Newly" is the ask's fingerprint changing on a human-owned slot:
+ * re-sending the same ask is not a second question.
  */
 
-import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput, SlotAskCause } from "@synap/playbooks";
 import {
   askFingerprint,
@@ -24,8 +22,8 @@ import {
   type Ask,
   type AskCardSlot,
 } from "@synap-core/types/ask";
-import { db, eq, focusSessions } from "@synap/database";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { eq, focusSessions } from "@synap/database";
+import { oweEvent, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { storedTwins } from "./slot-keys.js";
@@ -33,8 +31,6 @@ import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ASK_ACTION,
 } from "./lifecycle-events.js";
-
-const logger = createLogger({ module: "slot-asked-event" });
 
 /** Human-owned slots in `after` whose ask is new or changed vs `before`. Pure. */
 export function newlyAskedSlots(
@@ -226,61 +222,49 @@ export function slotAskedEventData(
   };
 }
 
+/** A transaction a fact can be owed in (`oweEvent`). */
+type OweExecutor = Parameters<typeof oweEvent>[0];
+
 /**
- * One `focus_session.slot_asked` fact per newly posed ask, OWED and delivered
- * (durable-events E2, FULL): its history row, then every reactor. Called
- * after the slot write committed, so each fact is owed in its own
- * transaction right after it (the write's door spans several), never fired
- * and forgotten. Never throws.
+ * One `focus_session.slot_asked` fact per newly posed ask, OWED in `tx`: the
+ * slot write's own transaction (`updateExpectedOutputsLocked`'s `owe`, or the
+ * patch's). The caller delivers the result after commit (`dispatchOwed`).
+ * Throws what the owe throws, which rolls the write back: an ask is never
+ * posed without its record.
  */
-export async function logSlotsAsked(p: {
-  userId: string;
-  sessionId: string;
-  before: readonly ExpectedOutput[];
-  after: readonly ExpectedOutput[];
-  agentUserId?: string | null;
-}): Promise<number> {
-  const asked = newlyAskedSlots(p.before, p.after);
-  if (asked.length === 0) return 0;
-  let workspaceId: string | null = null;
-  try {
-    const [row] = await db
-      .select({ workspaceId: focusSessions.workspaceId })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, p.sessionId))
-      .limit(1);
-    workspaceId = row?.workspaceId ?? null;
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: p.sessionId },
-      "slot_asked: the session's space could not be read — owed without it"
-    );
+export async function oweSlotsAsked(
+  tx: OweExecutor,
+  p: {
+    userId: string;
+    sessionId: string;
+    before: readonly ExpectedOutput[];
+    after: readonly ExpectedOutput[];
+    agentUserId?: string | null;
   }
+): Promise<OwedEvent[]> {
+  const asked = newlyAskedSlots(p.before, p.after);
+  if (asked.length === 0) return [];
+  const [row] = await tx
+    .select({ workspaceId: focusSessions.workspaceId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, p.sessionId))
+    .limit(1);
   const owed: OwedEvent[] = [];
   for (const slot of asked) {
-    try {
-      owed.push(
-        await oweEvent(db, {
-          subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-          action: FOCUS_SESSION_SLOT_ASK_ACTION,
-          subjectId: p.sessionId,
-          userId: p.userId,
-          workspaceId,
-          sessionId: p.sessionId,
-          agentUserId: p.agentUserId ?? null,
-          source: p.agentUserId ? "intelligence" : "api",
-          data: slotAskedEventData(p.sessionId, slot, p.agentUserId ?? null),
-          delivery: "full",
-        })
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: p.sessionId, label: slot.label },
-        "slot_asked FAILED to be owed — the ask is on the slot, but its posed form is not recorded"
-      );
-    }
+    owed.push(
+      await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_SLOT_ASK_ACTION,
+        subjectId: p.sessionId,
+        userId: p.userId,
+        workspaceId: row?.workspaceId ?? null,
+        sessionId: p.sessionId,
+        agentUserId: p.agentUserId ?? null,
+        source: p.agentUserId ? "intelligence" : "api",
+        data: slotAskedEventData(p.sessionId, slot, p.agentUserId ?? null),
+        delivery: "full",
+      })
+    );
   }
-  // Delivered in owe order; never throws (the sweeper retries what fails).
-  if (owed.length > 0) await dispatchOwed(owed);
-  return asked.length;
+  return owed;
 }

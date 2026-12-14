@@ -173,7 +173,7 @@ import {
   type BlockExpectedOutputResult,
 } from "./block-output.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
-import { oweAndDispatch } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_RELAY_CORRECT_ACTION,
@@ -329,9 +329,11 @@ export async function claimQuestionAnswered(
 async function stampOpenQuestion(
   questionId: string,
   key: "pendingRelay" | "closed",
-  value: SlotPendingRelay | QuestionClosed
+  value: SlotPendingRelay | QuestionClosed,
+  /** The transaction to stamp in (a door that owes its fact with it). */
+  executor: Pick<typeof db, "update"> = db
 ): Promise<boolean> {
-  const stamped = await db
+  const stamped = await executor
     .update(messages)
     .set({
       metadata: drizzleSql`jsonb_set(${messages.metadata}, ${roomPostPath(key)}::text[], ${JSON.stringify(value)}::jsonb, true)`,
@@ -355,10 +357,12 @@ async function stampOpenQuestion(
  */
 async function dropRelayedQuestionStamp(
   questionId: string,
-  key: "pendingRelay" | "answer"
+  key: "pendingRelay" | "answer",
+  /** The transaction to write in (a door that owes its fact with it). */
+  executor: Pick<typeof db, "update"> = db
 ): Promise<boolean> {
   const answerPath = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
-  const dropped = await db
+  const dropped = await executor
     .update(messages)
     .set({
       metadata: drizzleSql`${messages.metadata} #- ${roomPostPath(key)}::text[]`,
@@ -1765,17 +1769,47 @@ export async function notMineSessionSlot(p: {
     ),
     columns: { id: true, channelId: true, workspaceId: true },
   });
-  const result = await unblockExpectedOutput(p);
+  const at = new Date().toISOString();
+  // The hand-back's event (durable-events E2, FULL), OWED in the hand-back's
+  // own transaction when the slot really was the person's: it commits iff
+  // the stamp does, and is delivered below (its history row, then every
+  // reactor). The room line is posted after commit, so the fact does not
+  // name its message.
+  let handBackOwed: OwedEvent | undefined;
+  const result = await unblockExpectedOutput(p, {
+    owe: async (tx, held) => {
+      if (!session || held?.owner !== "human") return;
+      handBackOwed = await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
+        subjectId: session.id,
+        userId: p.userId,
+        workspaceId: session.workspaceId ?? null,
+        sessionId: session.id,
+        source: "api",
+        data: {
+          sessionId: session.id,
+          expectedLabel: held.label,
+          kind: held.kind,
+          blockedReason: held.blockedReason ?? null,
+          askMode: held.ask?.mode ?? null,
+          askedBy: held.askedBy ?? null,
+          handedBackBy: p.userId,
+          handedBackAt: at,
+        },
+        delivery: "full",
+      });
+    },
+  });
+  if (handBackOwed) await dispatchOwed(handBackOwed);
   if (result.status !== "unblocked" || !session) return result;
   // Who held it, read under the unblock's own lock (never a read before it).
   const slot = result.before;
   if (slot?.owner !== "human") return result;
 
-  const at = new Date().toISOString();
-  let messageId: string | null = null;
   if (session.channelId) {
     try {
-      const posted = await postChannelMessage({
+      await postChannelMessage({
         channelId: session.channelId,
         content: ASK_COPY.notMineReceipt(result.expectedLabel),
         role: "user",
@@ -1785,7 +1819,6 @@ export async function notMineSessionSlot(p: {
         // would swallow a later, real hand-back of the same slot. The post
         // door's short content window guards a fast retry.
       });
-      messageId = posted.messageId;
     } catch (err) {
       logger.warn(
         { err, sessionId: session.id },
@@ -1793,30 +1826,6 @@ export async function notMineSessionSlot(p: {
       );
     }
   }
-  // The hand-back's event (durable-events E2, FULL), owed once the stamp
-  // and the room line are in: its history row, then every reactor. Never
-  // throws; a committed hand-back never comes back as a 500.
-  await oweAndDispatch({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
-    subjectId: session.id,
-    userId: p.userId,
-    workspaceId: session.workspaceId ?? null,
-    sessionId: session.id,
-    source: "api",
-    data: {
-      sessionId: session.id,
-      expectedLabel: result.expectedLabel,
-      kind: result.kind,
-      blockedReason: slot.blockedReason ?? null,
-      askMode: slot.ask?.mode ?? null,
-      askedBy: slot.askedBy ?? null,
-      handedBackBy: p.userId,
-      handedBackAt: at,
-      messageId,
-    },
-    delivery: "full",
-  });
   return result;
 }
 
@@ -2651,57 +2660,66 @@ async function withdrawRelayedQuestion(p: {
     return { status: "persons_step" };
   }
 
-  let questionId: string | null = null;
-  if (p.question) {
-    const closed: QuestionClosed = {
-      reason: "withdrawn",
-      at: p.now.toISOString(),
-      by: p.agentUserId,
-      note,
-    };
-    if (!(await stampOpenQuestion(p.question.id, "closed", closed))) {
-      return { status: "not_open" };
-    }
-    questionId = p.question.id;
-  }
-  // The agent's need is gone, so the person's turn on the slot is too: the
-  // ONE hand-back (`stampUnblocked`) — never `retiredAt`, the deliverable is
-  // still owed, now by the agent.
-  let handedBack = false;
-  if (owed && p.slot) {
-    const label = p.slot.label;
-    handedBack = await updateExpectedOutputsLocked(p.sessionId, (current) => {
-      const again = selectSlotToAnswer(current, label);
-      if ("refused" in again || current[again.index]!.owner !== "human") {
+  // ONE transaction: the question's close, the slot's hand-back and the
+  // withdraw's event (durable-events E2, FULL), owed with them, so the
+  // record commits iff the withdraw does. Delivered after commit.
+  const closed: QuestionClosed = {
+    reason: "withdrawn",
+    at: p.now.toISOString(),
+    by: p.agentUserId,
+    note,
+  };
+  const label = owed && p.slot ? p.slot.label : null;
+  const expectedLabel = p.slot?.label ?? null;
+  const done = await db.transaction(async (tx) => {
+    let questionId: string | null = null;
+    if (p.question) {
+      if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
         return null;
       }
-      return stampUnblocked(current, current[again.index]!.label);
-    });
-  }
-  if (!questionId && !handedBack) return { status: "not_open" };
-
-  const expectedLabel = p.slot?.label ?? null;
-  // The withdraw's event (durable-events E2, FULL), owed once its writes
-  // are in. Never throws: the withdraw stands.
-  await oweAndDispatch({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
-    subjectId: p.sessionId,
-    userId: p.userId,
-    sessionId: p.sessionId,
-    agentUserId: p.agentUserId,
-    source: "api",
-    data: {
+      questionId = p.question.id;
+    }
+    // The agent's need is gone, so the person's turn on the slot is too: the
+    // ONE hand-back (`stampUnblocked`) — never `retiredAt`, the deliverable
+    // is still owed, now by the agent.
+    const handedBack =
+      label !== null &&
+      (await updateExpectedOutputsLocked(
+        p.sessionId,
+        (current) => {
+          const again = selectSlotToAnswer(current, label);
+          if ("refused" in again || current[again.index]!.owner !== "human") {
+            return null;
+          }
+          return stampUnblocked(current, current[again.index]!.label);
+        },
+        { executor: tx }
+      ));
+    if (!questionId && !handedBack) return null;
+    const event = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
+      subjectId: p.sessionId,
+      userId: p.userId,
       sessionId: p.sessionId,
-      expectedLabel,
-      questionId,
-      withdrawnBy: p.agentUserId,
-      note,
-      handedBack,
-      withdrawnAt: p.now.toISOString(),
-    },
-    delivery: "full",
+      agentUserId: p.agentUserId,
+      source: "api",
+      data: {
+        sessionId: p.sessionId,
+        expectedLabel,
+        questionId,
+        withdrawnBy: p.agentUserId,
+        note,
+        handedBack,
+        withdrawnAt: p.now.toISOString(),
+      },
+      delivery: "full",
+    });
+    return { questionId, handedBack, event };
   });
+  if (!done) return { status: "not_open" };
+  const { questionId, handedBack } = done;
+  await dispatchOwed(done.event);
   return {
     status: "withdrawn",
     questionId,
@@ -2745,9 +2763,11 @@ export type CorrectRelayedAnswerResult =
  */
 export async function dropPendingRelayStamps(
   channelId: string,
-  label: string
+  label: string,
+  /** The transaction to read and write in (a door that owes its fact with it). */
+  executor: Pick<typeof db, "select" | "update"> = db
 ): Promise<string[]> {
-  const rows = await db
+  const rows = await executor
     .select({ id: messages.id, metadata: messages.metadata })
     .from(messages)
     .where(
@@ -2767,7 +2787,9 @@ export async function dropPendingRelayStamps(
     .map((r) => r.id);
   const dropped: string[] = [];
   for (const id of ids) {
-    if (await dropRelayedQuestionStamp(id, "pendingRelay")) dropped.push(id);
+    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor)) {
+      dropped.push(id);
+    }
   }
   return dropped;
 }
@@ -2850,6 +2872,33 @@ export async function correctRelayedAnswer(p: {
     return { status: "session_ended" };
   }
   const now = p.now ?? new Date();
+  // The correction's event (durable-events E2, FULL), OWED in the
+  // correction's own transaction: it commits iff the correction does, and
+  // is delivered at the end (its history row, then every reactor).
+  let correctionOwed: OwedEvent | undefined;
+  const oweCorrection = async (
+    tx: Parameters<typeof oweEvent>[0],
+    corrected: Extract<CorrectRelayedAnswerResult, { status: "corrected" }>
+  ) => {
+    correctionOwed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
+      subjectId: session.id,
+      userId: p.userId,
+      workspaceId: session.workspaceId ?? null,
+      sessionId: session.id,
+      source: "api",
+      data: {
+        sessionId: session.id,
+        expectedLabel: corrected.expectedLabel,
+        questionId: corrected.questionId,
+        dropped: corrected.dropped,
+        relayedBy: corrected.relayedBy,
+        correctedAt: now.toISOString(),
+      },
+      delivery: "full",
+    });
+  };
 
   let result: CorrectRelayedAnswerResult = { status: "no_relayed_answer" };
   let reopenDecisionId: string | null = null;
@@ -2868,69 +2917,81 @@ export async function correctRelayedAnswer(p: {
         decisionId?: string;
       };
     } = {};
-    await updateExpectedOutputsLocked(session.id, (current) => {
-      const again = selectSlotToAnswer(current, label);
-      if ("refused" in again) return null;
-      const live = current[again.index]!;
-      if (live.pendingRelay) {
-        lock.dropped = {
-          kind: "pending",
-          relayedBy: live.pendingRelay.relayedBy,
-          questionId: null,
-        };
-        const { pendingRelay: _dropped, ...rest } = live;
-        return current.map((o, i) => (i === again.index ? rest : o));
+    // ONE transaction: the slot's half, the room's half and the event.
+    const corrected = await db.transaction(async (tx) => {
+      await updateExpectedOutputsLocked(
+        session.id,
+        (current) => {
+          const again = selectSlotToAnswer(current, label);
+          if ("refused" in again) return null;
+          const live = current[again.index]!;
+          if (live.pendingRelay) {
+            lock.dropped = {
+              kind: "pending",
+              relayedBy: live.pendingRelay.relayedBy,
+              questionId: null,
+            };
+            const { pendingRelay: _dropped, ...rest } = live;
+            return current.map((o, i) => (i === again.index ? rest : o));
+          }
+          const answer = live.answer;
+          if (
+            answer?.via === "relayed" &&
+            answer.relayedBy &&
+            !answer.confirmedAt
+          ) {
+            lock.dropped = {
+              kind: "answer",
+              relayedBy: answer.relayedBy,
+              questionId: answer.messageId,
+              ...(live.decisionId ? { decisionId: live.decisionId } : {}),
+            };
+            // The one re-ask: archives the answer, hands the slot to the person.
+            // No push: they are the one who just said "Not what I said".
+            return stampBlocked(
+              current,
+              live.label,
+              live.blockedReason ?? "decision",
+              answer.question ?? live.why ?? null,
+              now,
+              undefined,
+              live.ask ?? askFromSnapshot(answer.askSnapshot)
+            );
+          }
+          return null;
+        },
+        { executor: tx }
+      );
+      const hit = lock.dropped;
+      if (!hit) return null;
+      // The room half of the same stamp.
+      let questionId: string | null = null;
+      if (session.channelId) {
+        if (hit.kind === "pending") {
+          questionId =
+            (await dropPendingRelayStamps(session.channelId, label, tx))[0] ??
+            null;
+        } else if (
+          hit.questionId &&
+          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx))
+        ) {
+          questionId = hit.questionId;
+        }
       }
-      const answer = live.answer;
-      if (
-        answer?.via === "relayed" &&
-        answer.relayedBy &&
-        !answer.confirmedAt
-      ) {
-        lock.dropped = {
-          kind: "answer",
-          relayedBy: answer.relayedBy,
-          questionId: answer.messageId,
-          ...(live.decisionId ? { decisionId: live.decisionId } : {}),
-        };
-        // The one re-ask: archives the answer, hands the slot to the person.
-        // No push: they are the one who just said "Not what I said".
-        return stampBlocked(
-          current,
-          live.label,
-          live.blockedReason ?? "decision",
-          answer.question ?? live.why ?? null,
-          now,
-          undefined,
-          live.ask ?? askFromSnapshot(answer.askSnapshot)
-        );
-      }
-      return null;
+      const done = {
+        status: "corrected" as const,
+        dropped: hit.kind,
+        expectedLabel: label,
+        questionId,
+        relayedBy: hit.relayedBy,
+        reopened: true as const,
+      };
+      await oweCorrection(tx, done);
+      return { done, decisionId: hit.decisionId ?? null };
     });
-    const hit = lock.dropped;
-    if (!hit) return { status: "no_relayed_answer" };
-    // The room half of the same stamp.
-    let questionId: string | null = null;
-    if (session.channelId) {
-      if (hit.kind === "pending") {
-        questionId =
-          (await dropPendingRelayStamps(session.channelId, label))[0] ?? null;
-      } else if (
-        hit.questionId &&
-        (await dropRelayedQuestionStamp(hit.questionId, "answer"))
-      ) {
-        questionId = hit.questionId;
-      }
-    }
-    reopenDecisionId = hit.decisionId ?? null;
-    result = {
-      status: "corrected",
-      dropped: hit.kind,
-      expectedLabel: label,
-      questionId,
-      relayedBy: hit.relayedBy,
-      reopened: true,
-    };
+    if (!corrected) return { status: "no_relayed_answer" };
+    reopenDecisionId = corrected.decisionId;
+    result = corrected.done;
   } else if (p.questionId && session.channelId) {
     const found = await findRoomQuestion(session.channelId, p.questionId);
     const answer = found?.meta.answer;
@@ -2946,17 +3007,24 @@ export async function correctRelayedAnswer(p: {
         ? correctRelayedAnswer({ ...p, expectedLabel: found.slotLabel })
         : { status: "no_relayed_answer" };
     }
-    if (!(await dropRelayedQuestionStamp(found.id, "answer"))) {
-      return { status: "no_relayed_answer" };
-    }
-    result = {
-      status: "corrected",
-      dropped: "answer",
-      expectedLabel: null,
-      questionId: found.id,
-      relayedBy: answer.relayedBy,
-      reopened: true,
-    };
+    const relayedBy = answer.relayedBy;
+    const corrected = await db.transaction(async (tx) => {
+      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx))) {
+        return null;
+      }
+      const done = {
+        status: "corrected" as const,
+        dropped: "answer" as const,
+        expectedLabel: null,
+        questionId: found.id,
+        relayedBy,
+        reopened: true as const,
+      };
+      await oweCorrection(tx, done);
+      return done;
+    });
+    if (!corrected) return { status: "no_relayed_answer" };
+    result = corrected;
   }
   if (result.status !== "corrected") return result;
 
@@ -2996,28 +3064,7 @@ export async function correctRelayedAnswer(p: {
     }
   }
 
-  const data = {
-    sessionId: session.id,
-    expectedLabel: result.expectedLabel,
-    questionId: result.questionId,
-    dropped: result.dropped,
-    relayedBy: result.relayedBy,
-    correctedAt: now.toISOString(),
-  };
-  // The correction's event (durable-events E2, FULL), owed once its writes
-  // are in: its history row, then every reactor. Never throws: the
-  // correction stands.
-  await oweAndDispatch({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
-    subjectId: session.id,
-    userId: p.userId,
-    workspaceId: session.workspaceId ?? null,
-    sessionId: session.id,
-    source: "api",
-    data,
-    delivery: "full",
-  });
+  if (correctionOwed) await dispatchOwed(correctionOwed);
   return result;
 }
 
