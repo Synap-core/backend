@@ -33,7 +33,7 @@ export const en = {
     "The always and never guidelines pushed into every piece of work.",
   "page.whoCan": "Every person and agent against every area: who can do what.",
   "page.approvals": "What runs on its own, what asks first, what never runs.",
-  "page.health": "Memory, disks and database connections against their limits.",
+  "page.health": "What needs a look: its work, its reactions and its machine.",
   "page.security": "Trusted issuers, secrets and how people sign in.",
   "page.keys": "Every key that opens your pod, for a security sweep.",
   "page.storage": "Where the disk is heading, and what frees room on it.",
@@ -108,7 +108,7 @@ export const fr: Catalog<typeof en> = {
   "page.approvals":
     "Ce qui s’exécute seul, ce qui demande d’abord, ce qui ne s’exécute jamais.",
   "page.health":
-    "Mémoire, disques et connexions à la base face à leurs limites.",
+    "Ce qui demande un coup d’œil : son travail, ses réactions et sa machine.",
   "page.security": "Émetteurs de confiance, secrets et façons de se connecter.",
   "page.keys": "Chaque clé qui ouvre votre pod, pour un contrôle de sécurité.",
   "page.storage": "Où va le disque, et ce qui y libère de la place.",

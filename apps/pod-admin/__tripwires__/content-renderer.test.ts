@@ -340,6 +340,9 @@ describe("content is drawn, never injected", () => {
         // The icon picker on a space's or project's header mark: the
         // bundle's `icon-picker` cell, placed directly.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
+        // Pod health's Work and Reactions: the bundle's `health-section`
+        // cell, placed by the page with no anchor (pod health W3).
+        join("app", "(admin)", "health", "_lib", "health-sections.tsx"),
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
         join("app", "_lib", "graph-cell", "graph-cell.tsx"),
@@ -475,6 +478,9 @@ describe("content is drawn, never injected", () => {
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // Pod health's Work and Reactions: the bundle's `health-section`
+        // cell, one frame per page (`health-sections.test.tsx`).
+        join("app", "(admin)", "health", "_lib", "health-sections.tsx"),
         // The pod's maps: the bundle's `data-map`, `engine-map`,
         // `kinds-map` and `entity-graph` cells, one frame per page (/data,
         // /engine, /kinds in its map view, /entities): `graph-cell.test.tsx`.
@@ -571,6 +577,9 @@ describe("content is drawn, never injected", () => {
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "disk", "page.tsx"),
+        // Pod health's page mounts its sections (`HealthSections`): one
+        // frame per page.
+        join("app", "(admin)", "health", "page.tsx"),
         join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
         join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
         join("app", "open", "_views", "attached-surface-view.tsx"),
