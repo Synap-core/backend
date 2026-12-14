@@ -139,6 +139,11 @@ export async function claimOwedEvent(
 /**
  * Record a dispatch's outcome. Incomplete: backs off, keeping progress; the
  * 12th failed try parks the row (`parked: true`).
+ *
+ * Only while the caller still holds its claim (`claim`: the row its
+ * `claimOwedEvent` returned): a dispatcher whose lease lapsed and was taken
+ * by a later claim writes nothing (`settled: false`), so it can never null
+ * the later `emitted_at` or drop what the later attempt `delivered`.
  */
 export async function settleOwedEvent(
   db: Db,
@@ -148,13 +153,20 @@ export async function settleOwedEvent(
     delivered: string[];
     complete: boolean;
     error?: string | null;
-  }
-): Promise<{ parked: boolean }> {
-  return settleOutboxRow(EVENT_OUTBOX, db, id, {
-    complete: outcome.complete,
-    error: outcome.complete ? null : outcome.error,
-    progress: { eventId: outcome.eventId, delivered: outcome.delivered },
-  });
+  },
+  claim: Pick<EventOutboxRow, "attempts">
+): Promise<{ parked: boolean; settled: boolean }> {
+  return settleOutboxRow(
+    EVENT_OUTBOX,
+    db,
+    id,
+    {
+      complete: outcome.complete,
+      error: outcome.complete ? null : outcome.error,
+      progress: { eventId: outcome.eventId, delivered: outcome.delivered },
+    },
+    { attempts: claim.attempts }
+  );
 }
 
 /** Owed rows whose backoff lapsed and whose turn has come, least-tried first. */

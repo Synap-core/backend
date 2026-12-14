@@ -9,7 +9,11 @@
  *  - `owedEventLogged` sees the row by its id and its own timestamp, and only
  *    at that timestamp;
  *  - the three session facts the door owes in shadow parse through the
- *    repository's schema (`SynapEventSchema`) with their real shapes.
+ *    repository's schema (`SynapEventSchema`) with their real shapes;
+ *  - and as the outbox dispatcher appends them under FULL delivery
+ *    (`emitOwedEvent`, @synap/events): an agent's fact (`isAgent`,
+ *    `agentUserId`), a pod-wide one (no workspace), every optional key the
+ *    doors' data builders can add; nothing is stripped from `data`.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -136,6 +140,103 @@ describe("the owed fact's one events row", () => {
         [e.id]
       );
       expect(r.rows).toEqual([{ type }]);
+    }
+  });
+
+  it("as the dispatcher appends them (FULL): an agent's, a pod-wide one, every optional key, nothing stripped", async () => {
+    const agent = randomUUID();
+    const facts: Array<[string, Record<string, unknown>]> = [
+      [
+        "focus_session.closed.completed",
+        {
+          sessionId: SESSION,
+          workspaceId: null,
+          projectId: randomUUID(),
+          userId: "person-1",
+          subjectId: randomUUID(),
+          playbookId: randomUUID(),
+          origin: "agent",
+          goal: "g",
+          status: "failed",
+          summary: "s",
+          verdict: { requiredUnmet: 2, required: 3 },
+          closedNotDone: { reason: "r", at: "2026-12-10T10:00:00.000Z" },
+          closedAs: "not_done",
+          attached: true,
+        },
+      ],
+      [
+        "focus_session.slot_answered.completed",
+        {
+          sessionId: SESSION,
+          expectedLabel: "Pick",
+          kind: "decision",
+          handedBack: true,
+          messageId: randomUUID(),
+          answeredBy: "person-1",
+          answeredAt: "2026-12-10T10:00:00.000Z",
+          value: { type: "choice", value: "ship" },
+          askSnapshot: { mode: "choose", options: [{ label: "Ship" }] },
+          via: "relay",
+          relayedBy: agent,
+          confirmedAt: "2026-12-10T10:00:01.000Z",
+          decisionId: randomUUID(),
+          unblocksTarget: { criterion: "tests-pass" },
+        },
+      ],
+      [
+        "focus_session.stage_changed.completed",
+        {
+          sessionId: SESSION,
+          subjectId: null,
+          playbookId: null,
+          fromStage: null,
+          toStage: "post",
+          workspaceId: null,
+          userId: agent,
+        },
+      ],
+    ];
+    for (const [type, data] of facts) {
+      // The fields `emitOwedEvent` sets, an agent's fact, no workspace.
+      const e = {
+        id: randomUUID(),
+        version: "v1",
+        type,
+        subjectId: SESSION,
+        subjectType: "focus_session",
+        data,
+        metadata: {},
+        userId: agent,
+        workspaceId: undefined,
+        isAgent: true,
+        agentUserId: agent,
+        sessionId: SESSION,
+        source: "api",
+        timestamp: new Date("2026-12-10T10:00:00.000Z"),
+      } as SynapEvent;
+      await repo.append(e);
+      const r = await pg.query<{
+        type: string;
+        data: Record<string, unknown>;
+        is_agent: boolean;
+        agent_user_id: string;
+        workspace_id: string | null;
+        session_id: string;
+      }>(
+        "SELECT type, data, is_agent, agent_user_id, workspace_id, session_id FROM events WHERE id = $1",
+        [e.id]
+      );
+      expect(r.rows).toEqual([
+        {
+          type,
+          data,
+          is_agent: true,
+          agent_user_id: agent,
+          workspace_id: null,
+          session_id: SESSION,
+        },
+      ]);
     }
   });
 });

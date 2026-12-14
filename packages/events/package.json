@@ -18,6 +18,10 @@
     "./event-types": {
       "types": "./dist/event-types.d.ts",
       "import": "./dist/event-types.js"
+    },
+    "./deterministic-uuid": {
+      "types": "./dist/deterministic-uuid.d.ts",
+      "import": "./dist/deterministic-uuid.js"
     }
   },
   "scripts": {
