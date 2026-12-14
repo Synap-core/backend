@@ -226,20 +226,28 @@ export function SecretProvide({
 }
 
 /**
+ * Does `SecretFacts` draw anything: did the agent declare a purpose? The ONE
+ * test, read by the fold's own (`askHasDepth`).
+ */
+export function secretHasFacts(
+  sheet: SecretSheet | null
+): sheet is SecretSheet & { purpose: NonNullable<SecretSheet["purpose"]> } {
+  return !!sheet?.purpose;
+}
+
+/**
  * What the agent declared (For · Used by · On): the depth of a secret ask,
  * behind "More about this request". Nothing when it declared no purpose.
  */
 export function SecretFacts({ sheet }: { sheet: SecretSheet }) {
   const t = useT(REQUEST_CATALOGS);
+  if (!secretHasFacts(sheet)) return null;
   const p = sheet.purpose;
-  const facts: Array<[string, string]> = p
-    ? [
-        [t("secret.for"), p.for],
-        [t("secret.usedBy"), p.action ? `${p.tool} (${p.action})` : p.tool],
-        ...(p.on ? ([[t("secret.on"), p.on]] as Array<[string, string]>) : []),
-      ]
-    : [];
-  if (facts.length === 0) return null;
+  const facts: Array<[string, string]> = [
+    [t("secret.for"), p.for],
+    [t("secret.usedBy"), p.action ? `${p.tool} (${p.action})` : p.tool],
+    ...(p.on ? ([[t("secret.on"), p.on]] as Array<[string, string]>) : []),
+  ];
   return (
     <div data-secret-facts="" className="flex flex-col gap-3">
       <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
