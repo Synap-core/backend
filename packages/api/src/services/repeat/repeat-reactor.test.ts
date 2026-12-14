@@ -4,24 +4,18 @@
  * `@synap/database` `create-next-occurrence.pglite.test.ts`.
  */
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const holder = vi.hoisted(() => ({ rows: [] as Array<{ id: string }> }));
 
-vi.mock("@synap/database", () => {
+vi.mock("@synap/database", (importOriginal) => {
   const chain = {
     select: () => chain,
     from: () => chain,
     where: () => chain,
     limit: async () => holder.rows,
   };
-  return {
-    db: chain,
-    entities: { id: "id", deletedAt: "deleted_at", properties: "properties" },
-    and: (...a: unknown[]) => a,
-    eq: (...a: unknown[]) => a,
-    isNull: (...a: unknown[]) => a,
-    drizzleSql: () => "sql",
-  };
+  return databaseMock(importOriginal, { db: chain });
 });
 vi.mock("@synap/jobs/workers/repeat-next.js", () => ({
   REPEAT_NEXT_QUEUE: "repeat.next",
