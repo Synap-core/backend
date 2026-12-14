@@ -2556,6 +2556,13 @@ export function toolDefinitions() {
                 .describe(
                   "Create the field as a workspace-scoped overlay (invisible to other workspaces) instead of a base field on the kind."
                 ),
+              temporalRole: z
+                .enum(["at", "start", "end", "due"])
+                .nullable()
+                .optional()
+                .describe(
+                  "For an EXISTING date field: say it is when this kind's records happen, so the time window (synap_get_entities window) counts them: `at` one moment, `start`/`end` a span, `due` a deadline; null clears it. Re-declare the field with just its slug, valueType and this. Governed (an agent gets a proposal). One field per role per kind; a history date (when something was recorded) gets none."
+                ),
             })
           )
           .optional()

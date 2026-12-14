@@ -31,6 +31,7 @@ import {
   QUERY_CACHE_BUSTER,
 } from "../lib/query-persist";
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
+import { DeviceTimeZoneSync } from "../lib/time-zone/device-zone-sync";
 import { markFrameReadsStale } from "./_lib/object/content/frame-read-cache";
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
@@ -171,6 +172,9 @@ export function Providers({
                   radius: "md",
                 }}
               />
+              {/* The person's zone filled in from the device, once, while it
+                  is still the default (lib/time-zone). */}
+              <DeviceTimeZoneSync />
               {/* The person's language, once (rule i18n §4). */}
               <ConsoleLocaleProvider>
                 {/* The ONE command bar (⌘K) for every signed-in page, the

@@ -52,10 +52,12 @@ import {
   inArray,
   isNull,
   listableEntityWhere,
+  personTimeZone,
   type LifecycleCategory,
   type TemporalRole,
 } from "@synap/database";
 import { entities } from "@synap/database/schema";
+import { isTimeZone } from "@synap-core/types/time";
 import type { SQL } from "drizzle-orm";
 import {
   entityLensWhere,
@@ -81,7 +83,8 @@ export interface TimeWindowInput {
   /**
    * The IANA zone an all-day date is read in (a date with no time part names
    * a day, not an instant): "2026-12-12" is in the window when that day, in
-   * this zone, overlaps it. Default UTC.
+   * this zone, overlaps it. Default: the person's own zone
+   * (`users.timezone`, `personTimeZone`).
    */
   timeZone?: string;
   /** Only records (or, for a role's date, facets) in these categories. */
@@ -141,16 +144,6 @@ export interface TimeWindowResult {
   truncated: boolean;
   /** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
   temporalFields: number;
-}
-
-function isTimeZone(zone: string): boolean {
-  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/.test(zone)) return false;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** A caller mistake the door answers as 400, never an empty window. */
@@ -579,7 +572,10 @@ async function prepareTimeWindow(
     TIME_WINDOW_MAX_LIMIT
   );
   const full = input.detail === "full";
-  const { links, podScopeKindIds } = await loadTemporalLinks(db);
+  const [{ links, podScopeKindIds }, timeZone] = await Promise.all([
+    loadTemporalLinks(db),
+    input.timeZone ?? personTimeZone(db, input.userId),
+  ]);
   if (links.length === 0) {
     return {
       links,
@@ -598,7 +594,7 @@ async function prepareTimeWindow(
     scope: entityScopeWhere(input, podScopeKindIds),
     from: input.from,
     to: input.to,
-    timeZone: input.timeZone ?? "UTC",
+    timeZone,
     statusCategories: input.statusCategories,
     limit,
     full,

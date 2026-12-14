@@ -7,7 +7,7 @@
 import { TRPCError } from "@trpc/server";
 import { SUPPORTED_LOCALES } from "@synap-core/types/i18n";
 import { router, protectedProcedure } from "../trpc.js";
-import { db, eq } from "@synap/database";
+import { db, eq, setPersonTimeZone } from "@synap/database";
 import { users, userPreferences } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { z } from "zod";
@@ -65,6 +65,7 @@ export const usersRouter = router({
         name: true,
         avatarUrl: true,
         timezone: true,
+        timezoneChosenAt: true,
         locale: true,
       },
     });
@@ -75,9 +76,46 @@ export const usersRouter = router({
       name: dbUser?.name ?? ctx.user?.name ?? null,
       avatarUrl: dbUser?.avatarUrl ?? null,
       timezone: dbUser?.timezone ?? "UTC",
+      /** True once the person chose their zone; a device then never changes it. */
+      timezoneChosen: dbUser?.timezoneChosenAt != null,
       locale: dbUser?.locale ?? "en",
     };
   }),
+
+  /**
+   * Set the caller's time zone: the zone their "today", "this week" and
+   * all-day dates are cut in (`users.me.timezone`, `personTimeZone`). The
+   * caller's own row only. `source`:
+   *   - `person` (default): they chose it; stored and marked chosen.
+   *   - `device`: pod admin's sign-in fill with the browser's zone; stored
+   *     only while the zone is still the default UTC and never chosen, so it
+   *     never overwrites a zone the person set. Answers `kept` otherwise.
+   * An IANA zone name only (`isTimeZone`, `@synap-core/types/time`).
+   */
+  setTimeZone: protectedProcedure
+    .input(
+      z.object({
+        timeZone: z.string().min(1).max(64),
+        source: z.enum(["person", "device"]).default("person"),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const result = await setPersonTimeZone(ctx.db, {
+        userId: ctx.userId,
+        timeZone: input.timeZone,
+        source: input.source,
+      });
+      if (result.status === "refused") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
+      }
+      if (result.status === "no_user") {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "There is no user record to store a time zone on.",
+        });
+      }
+      return result;
+    }),
 
   /**
    * Set the caller's language: the locale Synap's chrome is shown in, on every

@@ -31,6 +31,12 @@ import {
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import type { EventType } from "@synap/events";
 import { randomUUID } from "crypto";
+import { personTimeZone } from "@synap/database";
+import {
+  isTimeZone,
+  periodStartIn,
+  shiftPeriodIn,
+} from "@synap-core/types/time";
 
 /**
  * The lifecycle families a lens page's Happened reads as data lines — the
@@ -152,36 +158,17 @@ const TimeSeriesPeriodSchema = z.enum(["day", "week", "month"]);
 
 type TimeSeriesPeriod = z.infer<typeof TimeSeriesPeriodSchema>;
 
-function getBucketStart(date: Date, period: TimeSeriesPeriod): Date {
-  const next = new Date(date);
-  if (period === "day") {
-    next.setHours(0, 0, 0, 0);
-    return next;
-  }
-  if (period === "month") {
-    next.setDate(1);
-    next.setHours(0, 0, 0, 0);
-    return next;
-  }
-  const day = next.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  next.setDate(next.getDate() + diff);
-  next.setHours(0, 0, 0, 0);
-  return next;
-}
-
-function addPeriod(date: Date, period: TimeSeriesPeriod, amount: number): Date {
-  const next = new Date(date);
-  if (period === "day") next.setDate(next.getDate() + amount);
-  else if (period === "week") next.setDate(next.getDate() + amount * 7);
-  else next.setMonth(next.getMonth() + amount);
-  return getBucketStart(next, period);
-}
-
-function defaultRange(period: TimeSeriesPeriod): { from: Date; to: Date } {
+/**
+ * The window a chart shows when it names none: the last 14 days, or 12 weeks
+ * or months, ending with the current one, cut in the reader's zone `tz`.
+ */
+function defaultRange(
+  period: TimeSeriesPeriod,
+  tz: string
+): { from: Date; to: Date } {
   const bucketCount = period === "day" ? 14 : 12;
-  const end = addPeriod(getBucketStart(new Date(), period), period, 1);
-  const from = addPeriod(end, period, -bucketCount);
+  const end = shiftPeriodIn(new Date(), period, 1, tz);
+  const from = shiftPeriodIn(end, period, -bucketCount, tz);
   return { from, to: end };
 }
 
@@ -597,6 +584,14 @@ export const eventsRouter = router({
         profileSlug: z.string().optional(),
         eventTypes: z.array(z.string().min(1)).optional(),
         period: TimeSeriesPeriodSchema.default("week"),
+        /**
+         * The IANA zone days, weeks and months are cut in. Default: the
+         * person's own zone (`users.timezone`).
+         */
+        timeZone: z
+          .string()
+          .refine(isTimeZone, "an IANA time zone name, e.g. Europe/Paris")
+          .optional(),
         range: z
           .object({
             from: z.coerce.date(),
@@ -625,14 +620,15 @@ export const eventsRouter = router({
         }
       }
 
-      const fallbackRange = defaultRange(input.period);
+      const tz = input.timeZone ?? (await personTimeZone(db, userId));
+      const fallbackRange = defaultRange(input.period, tz);
       const fromDate = input.range?.from ?? fallbackRange.from;
       const toDate = input.range?.to ?? fallbackRange.to;
       const bucketStarts: Date[] = [];
       for (
-        let cursor = getBucketStart(fromDate, input.period);
+        let cursor = periodStartIn(fromDate, input.period, tz);
         cursor.getTime() < toDate.getTime();
-        cursor = addPeriod(cursor, input.period, 1)
+        cursor = shiftPeriodIn(cursor, input.period, 1, tz)
       ) {
         bucketStarts.push(cursor);
       }
@@ -667,9 +663,10 @@ export const eventsRouter = router({
         }
         const timestamp = new Date(event.timestamp).getTime();
         if (Number.isNaN(timestamp)) continue;
-        const bucketKey = getBucketStart(
+        const bucketKey = periodStartIn(
           new Date(timestamp),
-          input.period
+          input.period,
+          tz
         ).toISOString();
         if (!buckets.has(bucketKey)) continue;
         buckets.set(bucketKey, (buckets.get(bucketKey) ?? 0) + 1);

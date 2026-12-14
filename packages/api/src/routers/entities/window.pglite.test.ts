@@ -64,6 +64,7 @@ import {
 import "../../access/grant-read.js";
 import { router } from "../../trpc.js";
 import { windowProcs } from "./window.js";
+import { propertyDefsRouter } from "../property-defs.js";
 import { timeWindowKindSql } from "../../services/time-window/read-time-window.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -609,5 +610,124 @@ describe("entities.window — every record dated in a window, across kinds", () 
     } finally {
       await h.client!.exec(`set enable_seqscan = on`);
     }
+  });
+});
+
+describe("the reader's own zone and the temporal-role door (lane timezone)", () => {
+  it("with no timeZone, an all-day date is cut in the reader's stored zone", async () => {
+    // A lives in New York (users.timezone). T1 is due "2026-12-12", all day:
+    // in New York that day is [12-12T05:00Z, 12-13T05:00Z). Read in UTC it
+    // would be [12-12T00:00Z, 12-13T00:00Z) and overlap Dec 11 New York.
+    await q(`update users set timezone = 'America/New_York' where id = $1`, [
+      A,
+    ]);
+    try {
+      const dec11 = await window({
+        workspaceId: WS,
+        from: "2026-12-11T05:00:00.000Z",
+        to: "2026-12-12T05:00:00.000Z",
+      });
+      expect(ids(dec11)).not.toContain(T1);
+      const dec12 = await window({
+        workspaceId: WS,
+        from: "2026-12-12T05:00:00.000Z",
+        to: "2026-12-13T05:00:00.000Z",
+      });
+      expect(ids(dec12)).toContain(T1);
+      // A zone the caller names still wins over the stored one.
+      const dec11Utc = await window({
+        workspaceId: WS,
+        from: "2026-12-11T05:00:00.000Z",
+        to: "2026-12-12T05:00:00.000Z",
+        timeZone: "UTC",
+      });
+      expect(ids(dec11Utc)).toContain(T1);
+    } finally {
+      await q(`update users set timezone = 'UTC' where id = $1`, [A]);
+    }
+  });
+
+  it("declaring a role on an EXISTING date field (propertyDefs.update) indexes its records at once", async () => {
+    // A kind of space WS (A owns WS, so A owns its schema) with a date field
+    // that already holds a value, and no role: the window cannot see it.
+    const MEETING = randomUUID();
+    const D_HELD = randomUUID();
+    const M1 = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id)
+       values ($1,'meeting','Meeting','kind','workspace','workspace',$2)`,
+      [MEETING, WS]
+    );
+    await q(
+      `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'heldAt','date',$2,null)`,
+      [D_HELD, MEETING]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle) values ($1,$2,false,0,false)`,
+      [MEETING, D_HELD]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, version)
+       values ($1,$2,$3,$4,'meeting','m',$5::jsonb,1)`,
+      [M1, A, WS, MEETING, JSON.stringify({ heldAt: "2026-12-18T15:00:00Z" })]
+    );
+    expect(ids(await window({ workspaceId: WS }))).not.toContain(M1);
+
+    const defs = propertyDefsRouter.createCaller({
+      authenticated: true,
+      userId: A,
+      workspaceId: WS,
+      db: h.db,
+    } as never);
+    const res = await defs.update({
+      id: D_HELD,
+      temporalRole: { profileId: MEETING, role: "at" },
+    });
+    expect(res.temporalRole).toMatchObject({
+      status: "declared",
+      indexRows: 1,
+    });
+
+    const w = await window({ workspaceId: WS });
+    expect(ids(w)).toContain(M1);
+    expect(w.items.find((i) => i.id === M1)?.matched[0]).toMatchObject({
+      at: "2026-12-18T15:00:00.000Z",
+      field: "heldAt",
+      role: "at",
+      via: "kind",
+    });
+
+    // A field that is not a date is refused, and nothing moves.
+    const D_ROOM = randomUUID();
+    await q(
+      `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'room','string',$2,null)`,
+      [D_ROOM, MEETING]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle) values ($1,$2,false,1,false)`,
+      [MEETING, D_ROOM]
+    );
+    await expect(
+      defs.update({
+        id: D_ROOM,
+        temporalRole: { profileId: MEETING, role: "due" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // B owns nothing in WS: the kind's schema is not B's to change.
+    await expect(
+      propertyDefsRouter
+        .createCaller({
+          authenticated: true,
+          userId: B,
+          workspaceId: WS,
+          db: h.db,
+        } as never)
+        .update({
+          id: D_HELD,
+          temporalRole: { profileId: MEETING, role: null },
+        })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(ids(await window({ workspaceId: WS }))).toContain(M1);
   });
 });
