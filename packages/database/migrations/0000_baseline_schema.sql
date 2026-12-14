@@ -527,6 +527,18 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
 CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
   ON "events" ("type", "timestamp");
 
+-- The dev facts by the keys the PR-state read matches (migration 0522): a
+-- PR's facts, its CI runs (by PR, by head sha) and its merge's deploys.
+CREATE INDEX IF NOT EXISTS "idx_events_dev_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'number')), "timestamp")
+  WHERE ("data"->>'number') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_run_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'pr')), "timestamp")
+  WHERE ("data"->>'pr') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_sha7"
+  ON "events" ((lower(left("data"->>'sha', 7))), "timestamp")
+  WHERE ("data"->>'sha') IS NOT NULL;
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (
