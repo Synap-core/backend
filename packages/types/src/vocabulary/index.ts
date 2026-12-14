@@ -2416,7 +2416,7 @@ export function resolveCaptureDoorLabel(
  * so it names what the person can do ("Needs the file"), not a failure.
  * `title_only` says what Build will use, not what is missing.
  */
-export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
+const IMPORT_STATUS_ROWS = {
   // Phase
   collecting: "Collecting",
   curating: "Curating",
@@ -2438,7 +2438,7 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   failed: "Failed",
   proposed: "Waiting for your review",
   needs_a_home: "Needs a home",
-  waiting: "Not built yet",
+  waiting: "Not created yet",
   skipped: "Skipped",
   created: "Created",
   // Why an item of a run failed or was skipped (its `reason`).
@@ -2454,16 +2454,35 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   withdrawn: "Withdrawn",
   expired: "Expired",
   reverted: "Reverted",
-  // A re-import's changed item.
+  // A re-import's changed item, and one it found missing.
   updated: "Updated",
-};
+  not_applied: "Not applied",
+  missing: "Missing from the source",
+  // How an import handled a folder (`corpusMap` handling, the run's folders).
+  "folder-note": "Folder note",
+  tag: "Tag",
+} as const;
 
+/** The import state rows, exactly typed: the keys of `importStatus.*`. */
+export type ImportStatusLabelRows = typeof IMPORT_STATUS_ROWS;
+
+export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> =
+  IMPORT_STATUS_ROWS;
+
+/**
+ * An import state's word, in `locale` (else the ambient catalog locale),
+ * through `importStatus.<token>`; an unknown token humanizes, never leaks.
+ */
 export function resolveImportStatusLabel(
-  status: string | null | undefined
+  status: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!status) return "";
+  const token = status.trim().toLowerCase();
+  if (!Object.hasOwn(IMPORT_STATUS_ROWS, token)) return humanizeToken(status);
   return (
-    IMPORT_STATUS_LABELS[status.trim().toLowerCase()] ?? humanizeToken(status)
+    translatedWord(`importStatus.${token}`, catalogLocaleOf(locale)) ??
+    IMPORT_STATUS_ROWS[token as keyof ImportStatusLabelRows]
   );
 }
 
@@ -4875,6 +4894,7 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeStates: AGENT_WAKE_STATE_LABELS,
   agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
+  importStatuses: IMPORT_STATUS_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */
