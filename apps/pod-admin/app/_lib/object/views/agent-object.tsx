@@ -43,6 +43,10 @@ import {
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalHeader,
   addToast,
 } from "@heroui/react";
 import { ChevronRight, MoreHorizontal, Pause, Play } from "lucide-react";
@@ -61,7 +65,6 @@ import { useSetAgentPosture } from "../../presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative } from "../../../../lib/format";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
-import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { navHref } from "../../../../lib/console-nav";
 import { keysOfHolderHref } from "../../../(admin)/keys/_lib/key-model";
 import {
@@ -73,8 +76,7 @@ import {
 } from "../../../../lib/agent-writes/agent-writes";
 import { computerHref } from "../../../../lib/console-nav";
 import { WriteModeChoice } from "../../write-mode-choice";
-import { agentTrustDoor } from "./agent-trust-door";
-import { AgentApprovals } from "./agent-approvals";
+import { AgentApprovals, agentExceptionsHref } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
 import { AgentMove } from "./agent-move";
 import { AgentLiveRuns } from "./agent-live-runs";
@@ -555,11 +557,13 @@ function Stat({ label, value }: { label: string; value: number }) {
 // ─── Governance ─────────────────────────────────────────────────────
 
 /**
- * What it may do: how its writes land (its posture) and its own approvals
- * (lane W3, `agent-approvals.tsx`). How its writes land: the one sentence, and — for the person who connected
- * it or a pod admin (`mayChange`, the server's own gate) — the control that
- * sets it pod-wide (`agentUsers.setPosture`, THE posture writer). Per-space
- * ask-first overrides stay listed under it: inside that space they win.
+ * May do's exceptions (UX review r2, 14 Dec 2026): READ here, their home is
+ * Permissions › Exceptions, its one door, filtered to this agent. Rows are
+ * where (or what) and the shared verdict (`AgentApprovals`). How its writes
+ * land is still chosen here, for the person who connected it or a pod admin
+ * (`mayChange`, the server's own gate): Exceptions sends an agent's posture
+ * rows back to its page, so one quiet Change opens THE posture choice
+ * (`agentUsers.setPosture`) in a dialog, never a second control on the face.
  */
 export function AgentGovernance({
   agentUserId,
@@ -568,9 +572,55 @@ export function AgentGovernance({
 }: {
   agentUserId: string;
   mayChange: boolean;
-  /** Offers the doors into the console and the way back of each approval. */
+  /** Offers the door into the console. */
   viewerIsPodAdmin: boolean;
 }) {
+  const t = objectViewsT();
+  const [choosing, setChoosing] = useState(false);
+  return (
+    <section className="flex flex-col gap-2" data-agent-exceptions="">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[12px] font-medium text-foreground">
+          {t("agent.approvals.title")}
+        </h3>
+        <div className="flex flex-wrap items-center gap-3">
+          {mayChange && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              className="min-h-8"
+              data-agent-writes-change=""
+              onPress={() => setChoosing(true)}
+            >
+              {t("agent.writes.change")}
+            </Button>
+          )}
+          {viewerIsPodAdmin && (
+            <TabDoor
+              href={agentExceptionsHref(agentUserId)}
+              label={t("agent.exceptions.door")}
+            />
+          )}
+        </div>
+      </div>
+      <AgentApprovals agentUserId={agentUserId} readOnly={!viewerIsPodAdmin} />
+      {choosing ? (
+        <Modal isOpen onOpenChange={(o) => !o && setChoosing(false)} size="lg">
+          <ModalContent>
+            <ModalHeader>{t("agent.writes.title")}</ModalHeader>
+            <ModalBody className="pb-6">
+              <AgentWritesChoice agentUserId={agentUserId} />
+            </ModalBody>
+          </ModalContent>
+        </Modal>
+      ) : null}
+    </section>
+  );
+}
+
+/** THE posture choice (`agentUsers.setPosture`), in May do's Change dialog. */
+function AgentWritesChoice({ agentUserId }: { agentUserId: string }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
   const gov = trpc.agentUsers.governance.useQuery(
@@ -597,83 +647,43 @@ export function AgentGovernance({
       });
     },
   });
+  if (gov.isLoading)
+    return (
+      <div className="h-10 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
+    );
+  if (gov.isError || !gov.data)
+    return (
+      <ResourceRowError
+        message={t("agent.writes.loadFailed")}
+        onRetry={() => void gov.refetch()}
+      />
+    );
   return (
-    <Section title={t("agent.approvals.title")}>
-      {gov.isLoading ? (
-        <div className="h-10 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
-      ) : gov.error?.data?.code === "NOT_FOUND" ? (
-        // The door answers NOT_FOUND to anyone the agent does not answer to.
-        <p className="text-[12.5px] text-foreground/65">
-          Only its owner, the people it works for, or a pod admin can see how
-          its writes land.
+    <div className="flex flex-col gap-2">
+      <WriteModeChoice
+        label={t("agent.writes.title")}
+        // The pick shows while the pod saves it; a refused one falls back.
+        value={
+          setPosture.isPending && setPosture.variables
+            ? (setPosture.variables.posture ?? "pod-default")
+            : currentWriteMode(gov.data)
+        }
+        isDisabled={setPosture.isPending}
+        lines={writeModeLines(gov.data)}
+        onChange={(mode) =>
+          setPosture.mutate({
+            agentUserId,
+            posture: agentPostureOfWriteMode(mode),
+          })
+        }
+      />
+      <ComputerDecidesLine read={gov.data} />
+      {gov.data.postures.spaces.length > 0 && (
+        <p className="text-[12px] text-foreground/65">
+          {t("agent.writes.spacesNote")}
         </p>
-      ) : gov.isError || !gov.data ? (
-        <ResourceRowError
-          message={t("agent.writes.loadFailed")}
-          onRetry={() => void gov.refetch()}
-        />
-      ) : (
-        <>
-          {mayChange ? (
-            <WriteModeChoice
-              label="How its writes land"
-              // The pick shows while the pod saves it; a refused one falls back.
-              value={
-                setPosture.isPending && setPosture.variables
-                  ? (setPosture.variables.posture ?? "pod-default")
-                  : currentWriteMode(gov.data)
-              }
-              isDisabled={setPosture.isPending}
-              lines={writeModeLines(gov.data)}
-              onChange={(mode) =>
-                setPosture.mutate({
-                  agentUserId,
-                  posture: agentPostureOfWriteMode(mode),
-                })
-              }
-            />
-          ) : (
-            <>
-              <p className="text-[12.5px] text-foreground">{gov.data.line}</p>
-              <p className="text-[12px] text-foreground/65">
-                {t("agent.writes.whoMay")}
-              </p>
-            </>
-          )}
-          <ComputerDecidesLine read={gov.data} />
-          {gov.data.postures.spaces.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <p className="text-[12px] text-foreground/65">
-                {t("agent.writes.spacesNote")}
-              </p>
-              <ul className="flex flex-col gap-1 text-[12px] text-foreground/65">
-                {gov.data.postures.spaces.map((sp) => (
-                  <li key={sp.workspaceId}>
-                    {t("agent.writes.space", {
-                      space: sp.name,
-                      mode: writeModeLabel(sp.posture),
-                    })}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {mayChange && (
-              <Link
-                href={navHref("settings")}
-                className="inline-flex min-h-6 items-center self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
-              >
-                {t("agent.writes.podDefault")}
-              </Link>
-            )}
-            <AgentTrustDoorLine agentUserId={agentUserId} />
-          </div>
-        </>
       )}
-      {/* Lane W3: the same approval rows Approvals lists, for this agent. */}
-      <AgentApprovals agentUserId={agentUserId} readOnly={!viewerIsPodAdmin} />
-    </Section>
+    </div>
   );
 }
 
@@ -702,21 +712,6 @@ function ComputerDecidesLine({
         {computer.name}
       </Link>
     </p>
-  );
-}
-
-/** Where this agent's trust is changed, for this viewer (`agent-trust-door.ts`). */
-function AgentTrustDoorLine({ agentUserId }: { agentUserId: string }) {
-  const door = agentTrustDoor(useConsoleRole(), agentUserId);
-  return door.kind === "link" ? (
-    <Link
-      href={door.href}
-      className="inline-flex min-h-6 items-center self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
-    >
-      {door.label}
-    </Link>
-  ) : (
-    <p className="text-[12px] text-foreground/65">{door.text}</p>
   );
 }
 
