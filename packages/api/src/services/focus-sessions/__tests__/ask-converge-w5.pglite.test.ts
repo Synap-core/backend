@@ -942,8 +942,10 @@ describe("param / criterion / provide / room question on the ONE answer door", (
       ask: CONFIRM,
     });
     expect(res.status).toBe(200);
+    // Filed; the question door (A3) says what a full question adds.
     expect(((await res.json()) as { slot?: unknown }).slot).toEqual({
       status: "blocked",
+      warnings: [expect.stringContaining("short of a full question")],
     });
     const slot = await slotOf(sessionId, "Region");
     expect(slot).toMatchObject({
@@ -975,7 +977,10 @@ describe("param / criterion / provide / room question on the ONE answer door", (
       userId: OWNER,
       agentUserId: IS_AGENT,
     });
-    expect(r.slot).toEqual({ status: "blocked" });
+    expect(r.slot).toEqual({
+      status: "blocked",
+      warnings: [expect.stringContaining("(no_mode)")],
+    });
     const slot = await slotOf(sessionId, "Region");
     expect(slot.owner).toBe("human");
     expect(slot.why).toBe("Which region should we bill?");

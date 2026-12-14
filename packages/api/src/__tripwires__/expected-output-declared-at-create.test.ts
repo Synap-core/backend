@@ -234,9 +234,12 @@ describe("a declared slot carries no receipt it did not earn", () => {
       [
         "the approval executor (the write an AI caller reaches)",
         "../routers/proposals/executors/focus-session.ts",
-        // Keyed at birth (`stampSlotKeys`, A2) around the floor — the floor
-        // itself is what this asserts, so the wrapper is allowed, not required.
-        [/expectedOutputs:\s*(?:stampSlotKeys\(\s*)?sanitizeDeclaredOutputs\(/],
+        // Keyed at birth (`stampSlotKeys`, A2) and filed through the question
+        // door (`fileAskList`, A3) around the floor — the floor itself is what
+        // this asserts, so the wrappers are allowed, not required.
+        [
+          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*\[\],\s*)?sanitizeDeclaredOutputs\(/,
+        ],
       ],
     ];
 
