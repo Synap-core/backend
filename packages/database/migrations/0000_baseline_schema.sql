@@ -5687,7 +5687,7 @@ CREATE TABLE IF NOT EXISTS "backup_runs" (
   "drill_fingerprint" text,
   "detail"            text,
   "created_at"        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill')),
+  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill', 'integrity')),
   CONSTRAINT "backup_runs_status_check" CHECK ("status" IN ('ok', 'failed', 'suspect'))
 );
 CREATE INDEX IF NOT EXISTS "idx_backup_runs_kind_finished_at"
