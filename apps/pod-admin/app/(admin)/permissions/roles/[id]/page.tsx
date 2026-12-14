@@ -21,7 +21,7 @@
  */
 
 import { addToast, Button, Input } from "@heroui/react";
-import { ArrowLeft, ChevronRight, Lock, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, LayoutGrid, Lock, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -61,7 +61,9 @@ import {
   roleLevels,
   roleLine,
   roleName,
+  roleChangesAnything,
   roleNever,
+  roleWhere,
 } from "../../../../_lib/access/roles";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
@@ -155,6 +157,8 @@ function RoleBody({
   const editable = !fixed && data.canManage;
   const madeBy = fixed ? null : (data.meta.get(role.id)?.madeBy ?? null);
   const levels = roleLevels(role);
+  const where = useRoleWhere(role);
+  const changes = roleChangesAnything(levels);
   const never = roleNever(tr, levels, words);
   const duplicate = useCreateRole(data.roles);
 
@@ -233,14 +237,7 @@ function RoleBody({
           description={
             <>
               {roleLine(tr, role, words)}
-              {!fixed ? (
-                // The same mark an admin sees on the editable page.
-                <span className="block text-[11.5px] text-foreground/55">
-                  {madeBy
-                    ? tr("role.madeBy", { name: madeBy })
-                    : tr("role.origin.custom")}
-                </span>
-              ) : null}
+              {!fixed ? <RoleMeta where={where.chip} madeBy={madeBy} /> : null}
             </>
           }
           actions={
@@ -287,11 +284,7 @@ function RoleBody({
               size="sm"
               classNames={{ input: "text-[13px] text-foreground/70" }}
             />
-            <span className="text-[11.5px] text-foreground/55">
-              {madeBy
-                ? tr("role.madeBy", { name: madeBy })
-                : tr("role.origin.custom")}
-            </span>
+            <RoleMeta where={where.chip} madeBy={madeBy} />
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button
@@ -361,20 +354,23 @@ function RoleBody({
           ))}
         </div>
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl ring-1 ring-inset ring-foreground/10">
-          <BoundLine
-            text={t("role.exceptions")}
-            // The verdict as the shared chip, never a sentence: a role's
-            // writes ask first unless an exception says otherwise.
-            chip={
-              <StatusPill
-                kind={MODE_TONE.ask}
-                label={resolveActionRunModeLabel("ask", locale)}
-                icon={MODE_ICON.ask}
-              />
-            }
-            door={t("role.exceptions.door")}
-            href={navHref("approvals")}
-          />
+          {/* A role that changes nothing has no writes to ask about. */}
+          {changes ? (
+            <BoundLine
+              text={t("role.exceptions")}
+              // The verdict as the shared chip, never a sentence: a role's
+              // writes ask first unless an exception says otherwise.
+              chip={
+                <StatusPill
+                  kind={MODE_TONE.ask}
+                  label={resolveActionRunModeLabel("ask", locale)}
+                  icon={MODE_ICON.ask}
+                />
+              }
+              door={t("role.exceptions.door")}
+              href={navHref("approvals")}
+            />
+          ) : null}
           <BoundLine
             text={t("role.personalities")}
             door={t("role.personalities.door")}
@@ -385,6 +381,25 @@ function RoleBody({
           />
         </div>
       </section>
+
+      {!fixed ? (
+        // Where a custom role applies, so one limited to a space never
+        // reads as the whole pod (preview `pm-role-new`'s Where).
+        <section
+          aria-label={tr("role.where")}
+          className="mb-8 flex flex-col gap-3"
+        >
+          <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+            {tr("role.where")}
+          </h2>
+          <div className="flex min-h-11 items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 text-[13px] ring-1 ring-inset ring-foreground/10">
+            <span className="min-w-[9rem] text-foreground/65">
+              {tr("role.where.spaces")}
+            </span>
+            <span className="flex-1 text-foreground">{where.words}</span>
+          </div>
+        </section>
+      ) : null}
 
       {never.length > 0 ? (
         <section
@@ -467,6 +482,59 @@ function RoleBody({
         isPending={archive.isPending}
       />
     </PageShell>
+  );
+}
+
+/**
+ * Where a role applies: "Everywhere", or its spaces by name ("Brand"), and
+ * the header's chip only when it is limited ("Brand only": mark the
+ * exception). A space whose name cannot be read is counted, never an id.
+ */
+function useRoleWhere(role: GrantRole) {
+  const tr = useT(ROLES_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
+  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+    enabled: !isBuiltInRole(role),
+  });
+  return roleWhere(
+    tr,
+    (items) => andList(ta, items),
+    role.grant,
+    (id) => spaces.data?.find((s) => s.id === id)?.name
+  );
+}
+
+/**
+ * A custom role's one mark, the same as its card's ("Custom"), then where
+ * it is limited to as a chip, and who made it as a quiet second line.
+ */
+function RoleMeta({
+  where,
+  madeBy,
+}: {
+  where: string | null;
+  madeBy: string | null;
+}) {
+  const tr = useT(ROLES_CATALOGS);
+  return (
+    <span className="flex flex-col gap-0.5">
+      <span className="flex flex-wrap items-center gap-2 text-[11.5px] text-foreground/55">
+        {tr("role.origin.custom")}
+        {where ? (
+          <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/75 ring-1 ring-inset ring-foreground/10">
+            <LayoutGrid aria-hidden className="h-3 w-3" />
+            {where}
+          </span>
+        ) : null}
+      </span>
+      {madeBy ? (
+        <span className="text-[11.5px] text-foreground/45">
+          {tr("role.madeBy", { name: madeBy })}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
