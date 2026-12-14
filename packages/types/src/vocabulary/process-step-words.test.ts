@@ -12,6 +12,7 @@ import { trackStepGateLabel } from "../units/track-step.js";
 import {
   STEP_FIELD_LABELS,
   STEP_RUNNER_KIND_LABELS,
+  humanizeToken,
   resolveStepFieldLabel,
   resolveFormerObjectNouns,
   resolveObjectNoun,
@@ -62,6 +63,25 @@ describe("step field words (the step panel's labels)", () => {
     expect(new Set(fields.map((f) => resolveStepFieldLabel(f))).size).toBe(
       fields.length
     );
+  });
+
+  it("names what an automation step does (its flow node's fields)", () => {
+    expect(resolveStepFieldLabel("outputType")).toBe("Does");
+    expect(resolveStepFieldLabel("properties")).toBe("Sets");
+    expect(resolveStepFieldLabel("checks")).toBe("Requires");
+    expect(resolveStepFieldLabel("ifFalse")).toBe("Otherwise");
+    expect(resolveStepFieldLabel("ifFalse", { locale: "fr" })).toBe("Sinon");
+    // Never the stored key, humanized ("If true", "Output type").
+    for (const field of [
+      "outputType",
+      "ifTrue",
+      "inputMapping",
+      "playbookId",
+    ]) {
+      expect(resolveStepFieldLabel(field), field).not.toBe(
+        humanizeToken(field)
+      );
+    }
   });
 
   it("every field has French words; an unknown field humanizes, none is empty", () => {

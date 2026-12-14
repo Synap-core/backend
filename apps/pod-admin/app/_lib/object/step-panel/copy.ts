@@ -11,6 +11,9 @@ export const en = {
   "panel.stepOf": "Step {n} of {m}",
   "panel.close": "Close the step",
   "makes.failed": "What it makes couldn’t be read.",
+  "value.hidden": "Set, not shown",
+  "value.showAll": "Show all",
+  "value.showLess": "Show less",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -18,6 +21,9 @@ export const fr: Catalog<typeof en> = {
   "panel.stepOf": "Étape {n} sur {m}",
   "panel.close": "Fermer l’étape",
   "makes.failed": "Ce qu’elle produit n’a pas pu être lu.",
+  "value.hidden": "Défini, non affiché",
+  "value.showAll": "Tout afficher",
+  "value.showLess": "Réduire",
 };
 
 export const CATALOGS = { en, fr };
