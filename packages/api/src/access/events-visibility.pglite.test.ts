@@ -518,7 +518,7 @@ describe("the events read doors: a default lower bound when the caller names no 
   const RECENT = randomUUID();
   const MID = randomUUID(); // 120 days ago: past the broad default (93 d)
   const ANCIENT = randomUUID(); // 400 days ago: past the narrowed default (366 d)
-  const byId = new Map([
+  const byId = new Map<string, string>([
     [RECENT, "RECENT"],
     [MID, "MID"],
     [ANCIENT, "ANCIENT"],
