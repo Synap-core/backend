@@ -383,7 +383,8 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     expect(page).not.toContain("pod default in Settings");
     // ONE door: Permissions › Exceptions, filtered to this agent.
     expect(
-      html.match(new RegExp(`href="/approvals\\?agent=${h.id}"`, "g"))?.length
+      // A door's href (never a row's data-row-href).
+      html.match(new RegExp(` href="/approvals\\?agent=${h.id}"`, "g"))?.length
     ).toBe(1);
     expect(page).toContain("Permissions › Exceptions");
     // Its posture's home is this page (lead, 14 Dec 2026): ONE quiet Change,
