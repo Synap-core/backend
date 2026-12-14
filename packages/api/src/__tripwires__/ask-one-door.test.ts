@@ -244,7 +244,7 @@ function starExportsOf(sf: ts.SourceFile, home: string): number {
 }
 
 /** The `door` a `fileAskList(before, after, { door })` call names, or null. */
-function doorOf(call: ts.CallExpression, sf: ts.SourceFile): string | null {
+function doorOf(call: ts.CallExpression): string | null {
   const opts = call.arguments[2];
   if (!opts || !ts.isObjectLiteralExpression(opts)) return null;
   for (const p of opts.properties) {
@@ -329,7 +329,7 @@ describe("ask-one-door — every question goes through one door", () => {
     );
     expect(starExportsOf(star, `${FOCUS}/block-output.ts`)).toBe(1);
     const [call] = callsOf(sf, "fileAskList");
-    expect(call && doorOf(call, sf)).toBe("pod_care");
+    expect(call && doorOf(call)).toBe("pod_care");
     expect(callsOf(sf, "stampAskProvenance")).toHaveLength(1);
     expect(declaredDoors().length).toBeGreaterThanOrEqual(15);
     expect(scanned.length).toBeGreaterThan(500);
@@ -358,7 +358,7 @@ describe("ask-one-door — every question goes through one door", () => {
     for (const s of scanned) {
       if (s.file === SLOTS_FILE) continue;
       for (const call of callsOf(s.sf, "fileAskList"))
-        used.push({ door: doorOf(call, s.sf), file: s.file });
+        used.push({ door: doorOf(call), file: s.file });
     }
     const unnamed = used.filter((u) => u.door === null).map((u) => u.file);
     expect(unnamed, "a fileAskList call with no literal door").toEqual([]);
