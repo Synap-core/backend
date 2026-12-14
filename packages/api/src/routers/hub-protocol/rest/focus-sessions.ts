@@ -196,10 +196,10 @@ import {
   type ExpectedOutput,
 } from "@synap/playbooks";
 import {
-  blockExpectedOutput,
   unblockExpectedOutput,
   type BlockExpectedOutputResult,
 } from "../../../services/focus-sessions/block-output.js";
+import { fileAsk } from "../../../services/focus-sessions/file-ask.js";
 import {
   expectedOutputWireSchema,
   outputRefWireSchema,
@@ -212,7 +212,7 @@ import {
   isOwnSessionCriteriaChange,
   postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
-import { stampAskProvenance } from "../../../services/focus-sessions/slot-asked-event.js";
+import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
 import {
   readSessionUndoSnapshot,
   stampSessionUpdate,
@@ -3194,12 +3194,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (patch.expectedOutputs !== undefined) {
         const stored =
           (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
-        set.expectedOutputs = stampAskProvenance(
+        set.expectedOutputs = fileAskList(
           stored,
           mergeExpectedOutputs(stored, patch.expectedOutputs, {
             keepUnlisted: !!agentUserId,
           }),
-          { askedBy: agentUserId ?? null }
+          { door: "hub_patch", provenance: { askedBy: agentUserId ?? null } }
         );
       }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`
@@ -4731,7 +4731,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   slotOwnershipRoute(
     "block",
     ({ sessionId, userId, agentUserId, body }) =>
-      blockExpectedOutput({
+      fileAsk({
         sessionId,
         userId,
         ...(body as z.infer<typeof BlockOutputBodySchema>),

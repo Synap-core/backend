@@ -73,9 +73,13 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import {
   logSlotsAsked,
   slotsMissingUnblocks,
-  stampAskProvenance,
   unblocksAdvisedMessage,
 } from "./slot-asked-event.js";
+import {
+  envelopeAdvisedMessage,
+  envelopeShortfalls,
+  fileAskList,
+} from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
   DECLINED_REASK_MESSAGE,
@@ -413,9 +417,12 @@ export async function blockExpectedOutput(
         lockedAfter = current;
         return current;
       }
-      lockedAfter = stampAskProvenance(current, stampedSlots, {
-        askedBy: params.agentUserId,
-        askCause: params.askCause,
+      lockedAfter = fileAskList(current, stampedSlots, {
+        door: "block",
+        provenance: {
+          askedBy: params.agentUserId,
+          askCause: params.askCause,
+        },
       });
       return lockedAfter;
     },
@@ -477,6 +484,14 @@ export async function blockExpectedOutput(
     },
   });
 
+  // THE QUESTION ENVELOPE (A3, `file-ask.ts`): what else a full question
+  // carries, said to the agent that asked it (a system cause names its own),
+  // never refused (refusals come in A10). Read on the slot as stamped.
+  const envelopeAdvice =
+    params.agentUserId && !params.askCause
+      ? envelopeAdvisedMessage(envelopeShortfalls(lockedBefore, lockedAfter))
+      : [];
+
   // AFTER the stamp: guidance annotates a block that has already landed; it
   // never decides whether the block happens.
   const blockGuidelines = await guidanceForBlockedSlots({
@@ -505,11 +520,12 @@ export async function blockExpectedOutput(
     ...(blockGuidelines ? { blockGuidelines } : {}),
     ...(hint ? { hint } : {}),
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
-    ...(unblocksAdvice || lifeWarning
+    ...(unblocksAdvice || lifeWarning || envelopeAdvice.length > 0
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
             ...(lifeWarning ? [lifeWarning] : []),
+            ...envelopeAdvice,
           ],
         }
       : {}),

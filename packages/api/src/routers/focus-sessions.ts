@@ -92,10 +92,9 @@ import type { FollowOutcome } from "../services/focus-sessions/follow-playbook.j
 import type { StageSubjectStatusOutcome } from "../services/focus-sessions/stage-subject-status.js";
 import { delegateExpectedOutput } from "../services/focus-sessions/delegate-output.js";
 import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-model.js";
-import {
-  blockExpectedOutput,
-  type BlockExpectedOutputResult,
-} from "../services/focus-sessions/block-output.js";
+import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
+import { fileAsk } from "../services/focus-sessions/file-ask.js";
+import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
 import { BLOCKED_REASONS } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
@@ -2700,11 +2699,15 @@ export const focusSessionsRouter = router({
       // `satisfiedByProposalId` lineage) the client did not echo. ONE merge,
       // shared with the MCP + Hub REST doors (`mergeExpectedOutputs`), so the
       // three cannot disagree about what a patch destroys.
-      if (patch.expectedOutputs !== undefined)
-        set.expectedOutputs = mergeExpectedOutputs(
-          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-          patch.expectedOutputs
+      if (patch.expectedOutputs !== undefined) {
+        const stored =
+          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+        set.expectedOutputs = fileAskList(
+          stored,
+          mergeExpectedOutputs(stored, patch.expectedOutputs),
+          { door: "person_update" }
         );
+      }
       if (patch.currentStage !== undefined)
         set.currentStage = patch.currentStage;
       // `undefined` leaves the anchor; `null` is the CLEAR. Assigned rather
@@ -2793,11 +2796,15 @@ export const focusSessionsRouter = router({
             extra.subjectEntityId = patch.subjectEntityId;
           if (patch.projectId !== undefined) extra.projectId = patch.projectId;
           if (trackFiling) Object.assign(extra, trackFiling.set);
-          if (patch.expectedOutputs !== undefined)
-            extra.expectedOutputs = mergeExpectedOutputs(
-              (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-              patch.expectedOutputs
+          if (patch.expectedOutputs !== undefined) {
+            const stored =
+              (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+            extra.expectedOutputs = fileAskList(
+              stored,
+              mergeExpectedOutputs(stored, patch.expectedOutputs),
+              { door: "person_update_governed" }
             );
+          }
           if (Object.keys(extra).length > 1) {
             const [merged] = await db
               .update(focusSessions)
@@ -3471,7 +3478,7 @@ export const focusSessionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const result = await blockExpectedOutput({
+      const result = await fileAsk({
         sessionId: input.sessionId,
         userId: ctx.userId,
         // Set only when an agent drives this caller; the person's own block
