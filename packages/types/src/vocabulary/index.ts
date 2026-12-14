@@ -2695,7 +2695,8 @@ export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
  * process and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
  * by the stored field: a playbook stage's `goal`, `runner`, `tools` (with its
  * `requires`), `expectedOutputs`, `subjectStatus` and `onApproved`; an
- * automation flow node's `expression` and `cases`. A step's GATE has its own
+ * automation flow node's `expression`, `cases` and the fields that say what
+ * it does. A step's GATE has its own
  * words (`trackStepGateLabel`, `@synap-core/types/units`).
  */
 export const STEP_FIELD_LABELS = {
@@ -2707,6 +2708,35 @@ export const STEP_FIELD_LABELS = {
   onApproved: "Once approved",
   expression: "Looks at",
   cases: "Branches",
+  // What an automation step DOES (founder, 14 Dec 2026): the fields of its
+  // flow node (`@synap-core/types/automations` `AutomationNode` `data`).
+  outputType: "Does",
+  profileSlug: "Kind",
+  entityId: "Record",
+  title: "Title",
+  dedupeBy: "Matched by",
+  properties: "Sets",
+  filter: "Where",
+  limit: "At most",
+  when: "If",
+  ifTrue: "Then",
+  ifFalse: "Otherwise",
+  checks: "Requires",
+  duration: "Waits",
+  prompt: "Prompt",
+  inputMapping: "Inputs",
+  paramsMapping: "Parameters",
+  payloadMapping: "Passes on",
+  playbookId: "Runs",
+  automationId: "Starts",
+  verbId: "Action",
+  skillId: "Skill",
+  method: "Method",
+  url: "Calls",
+  headers: "Headers",
+  body: "Body",
+  mode: "Mode",
+  goalOverride: "Goal",
 } as const satisfies Readonly<Record<string, string>>;
 
 /** The step field rows, exactly typed: the keys of the `stepField.*` catalog. */

@@ -7,6 +7,11 @@
  * step the person selected on the flow, in full, in ONE panel on the right
  * (~360 px; a bottom sheet under 1024 px). READ-ONLY: it holds no act.
  *
+ * An automation's step says what it DOES (founder, 14 Dec 2026: "the sidebar
+ * opening don't render any data"): every field its flow node holds, labelled
+ * through the vocabulary, a secret named and never drawn, a long value cut
+ * with "Show all" in place (`automationStepFacts`).
+ *
  * The flow is the bundle's cell; it only says WHICH step
  * (`frame-selection.ts`, `MapSelection` `step`). Everything drawn here comes
  * from the page's own read (`step-panel-model.ts`). Close, Esc, or an open
@@ -19,6 +24,7 @@
 
 import { Button } from "@heroui/react";
 import { X } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -31,7 +37,12 @@ import {
 } from "react";
 import type { MapSelection } from "@synap-core/types/cell-bridge";
 import type { ProcessRead } from "@synap-core/types/processes";
-import { resolveStepFieldLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNoun,
+  resolveStepFieldLabel,
+} from "@synap-core/types/vocabulary";
+
+import { navHref } from "../../../../lib/console-nav";
 
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
@@ -55,6 +66,7 @@ import {
   stepMakesOf,
   type AutomationStepDetail,
   type ProcessStepDetail,
+  type StepFactValue,
   type StepMakes,
 } from "./step-panel-model";
 
@@ -116,6 +128,16 @@ export function StepPanelShell({
   const t = useT(CATALOGS);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const height = useRemainingHeight(rootRef);
+  // Closing the panel hands the keyboard back to the flow it was opened
+  // from (the page's frame), not to the top of the document.
+  const open = panel !== null;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      rootRef.current?.querySelector<HTMLElement>("iframe")?.focus();
+    }
+    wasOpen.current = open;
+  }, [open]);
   return (
     <div
       ref={rootRef}
@@ -226,6 +248,110 @@ function Chip({ children, mono }: { children: ReactNode; mono?: boolean }) {
   );
 }
 
+/** A text longer than this is cut, with "Show all" in place. */
+const TEXT_CAP = 280;
+/** A group of more rows than this is cut the same way. */
+const ROWS_CAP = 6;
+
+/** "Show all" / "Show less", in place: what it uncovers stays where it is. */
+function ShowAll({ all, onToggle }: { all: boolean; onToggle: () => void }) {
+  const t = useT(CATALOGS);
+  return (
+    <Button
+      size="sm"
+      variant="light"
+      radius="md"
+      className="h-6 min-w-0 px-1.5 text-[12px] text-foreground/65"
+      aria-expanded={all}
+      onPress={onToggle}
+    >
+      {t(all ? "value.showLess" : "value.showAll")}
+    </Button>
+  );
+}
+
+function LongText({ text, mono }: { text: string; mono: boolean }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > TEXT_CAP;
+  if (mono && !long && !text.includes("\n")) return <Chip mono>{text}</Chip>;
+  return (
+    <span className="flex min-w-0 max-w-full flex-col items-start gap-1">
+      <span
+        className={
+          mono
+            ? "max-w-full whitespace-pre-wrap break-all rounded-md bg-foreground/[0.07] px-2 py-1 font-mono text-[11.5px] text-foreground/85"
+            : "whitespace-pre-line leading-relaxed"
+        }
+      >
+        {long && !all ? `${text.slice(0, TEXT_CAP).trimEnd()}…` : text}
+      </span>
+      {long ? <ShowAll all={all} onToggle={() => setAll((v) => !v)} /> : null}
+    </span>
+  );
+}
+
+function Capped<T>({
+  items,
+  children,
+}: {
+  items: T[];
+  children: (item: T, index: number) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const long = items.length > ROWS_CAP;
+  return (
+    <span className="flex w-full min-w-0 flex-col items-start gap-1.5">
+      {(long && !all ? items.slice(0, ROWS_CAP) : items).map(children)}
+      {long ? <ShowAll all={all} onToggle={() => setAll((v) => !v)} /> : null}
+    </span>
+  );
+}
+
+/** One field's value. A secret is said to be set, never drawn. */
+function FactValue({ value }: { value: StepFactValue }) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const hidden = (
+    <span className="text-foreground/65">{t("value.hidden")}</span>
+  );
+  switch (value.kind) {
+    case "hidden":
+      return hidden;
+    case "text":
+      return <LongText text={value.text} mono={value.mono} />;
+    case "list":
+      return (
+        <Capped items={value.items}>
+          {(item, i) => <span key={i}>{item}</span>}
+        </Capped>
+      );
+    case "rows":
+      return (
+        <Capped items={value.rows}>
+          {(row) => (
+            <span
+              key={row.key}
+              className="flex max-w-full flex-wrap items-baseline gap-1.5"
+              data-step-row={row.key}
+            >
+              <span className="text-foreground/65">{row.label}</span>
+              {row.value === null ? hidden : <Chip mono>{row.value}</Chip>}
+            </span>
+          )}
+        </Capped>
+      );
+    case "door":
+      return (
+        <Link
+          href={`${navHref(value.object === "playbook" ? "processes" : "automations")}/${encodeURIComponent(value.id)}`}
+          className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+        >
+          {value.name ?? resolveObjectNoun(value.object, locale)}
+        </Link>
+      );
+  }
+}
+
 /** One step of a process, in full. Pure of reads: `makes` is handed in. */
 export function ProcessStepPanel({
   detail,
@@ -314,7 +440,10 @@ export function AutomationStepPanel({
   onClose: () => void;
 }) {
   const t = useT(CATALOGS);
-  const hasFields = detail.looksAt !== null || detail.branches.length > 0;
+  const hasFields =
+    detail.looksAt !== null ||
+    detail.branches.length > 0 ||
+    detail.facts.length > 0;
   return (
     <>
       <Head
@@ -353,6 +482,11 @@ export function AutomationStepPanel({
               </span>
             </Field>
           )}
+          {detail.facts.map((fact) => (
+            <Field key={fact.field} field={fact.field}>
+              <FactValue value={fact.value} />
+            </Field>
+          ))}
         </dl>
       ) : null}
     </>

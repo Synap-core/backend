@@ -19,6 +19,7 @@ import {
   type MapSelection,
 } from "@synap-core/types/cell-bridge";
 import type { ProcessRead, ProcessStep } from "@synap-core/types/processes";
+import { actionPhrase } from "@synap-core/types/automations";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { needEntryLabel } from "../../../(admin)/processes/_lib/process-page";
 import { BESIDE_PARAM } from "../../beside/beside-model";
@@ -124,6 +125,33 @@ export function stepMakesOf(
   };
 }
 
+/**
+ * What one field of an automation step holds, ready to draw. `hidden` is a
+ * value that is set and never drawn (a secret); a row whose `value` is null
+ * is the same inside a group.
+ */
+export type StepFactValue =
+  | { kind: "text"; text: string; mono: boolean }
+  | {
+      kind: "rows";
+      rows: Array<{ key: string; label: string; value: string | null }>;
+    }
+  | { kind: "list"; items: string[] }
+  | { kind: "hidden" }
+  | {
+      kind: "door";
+      object: "playbook" | "automation";
+      id: string;
+      /** Its name as the flow stored it; null: the flow holds only the id. */
+      name: string | null;
+    };
+
+/** One labelled field of a step; `field` is its vocabulary key (`stepField.*`). */
+export interface StepFact {
+  field: string;
+  value: StepFactValue;
+}
+
 export interface AutomationStepDetail {
   id: string;
   /** Its label as the flow draws it (`data.label`, else its kind's word). */
@@ -140,6 +168,13 @@ export interface AutomationStepDetail {
   looksAt: string | null;
   /** Its branches (`data.cases`). */
   branches: Array<{ value: string; label: string }>;
+  /**
+   * What it does: every other field its node holds (founder, 14 Dec 2026:
+   * "the sidebar opening don't render any data"), in the node kind's order,
+   * then whatever else it holds. A kind this page does not know still shows
+   * its data; a secret is named and never drawn.
+   */
+  facts: StepFact[];
 }
 
 type Row = Record<string, unknown>;
@@ -147,6 +182,258 @@ const isRow = (v: unknown): v is Row =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? v.trim() : null;
+
+/** What stands where a secret sits inside a value drawn as one text. */
+export const HIDDEN_MARK = "•••";
+
+/**
+ * A field that holds a secret by its NAME: its value is never drawn, whatever
+ * it is (a literal, a template naming a secret). A connection id is a
+ * `secrets` row id: named, not drawn.
+ */
+const SECRET_KEY =
+  /secret|token|passw(or)?d|authori[sz]ation|api[-_ ]?key|credential|cookie|bearer|signature|private[-_ ]?key|^connection(id)?$/i;
+/** A value that IS a secret whatever its field is called. */
+const SECRET_VALUE =
+  /^(bearer|basic)\s+[\w.~+/=-]{12,}$|\b(sk|pk|rk)[-_][\w-]{16,}|\b(ghp|gho|ghs|ghu|github_pat|glpat)[-_][\w-]{16,}|\bxox[abprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b/i;
+
+export function isSecretField(key: string): boolean {
+  return SECRET_KEY.test(key);
+}
+const isSecretValue = (v: unknown): boolean =>
+  typeof v === "string" && SECRET_VALUE.test(v.trim());
+/**
+ * Whether `value` under `key` is never drawn. A number or a yes/no is a
+ * setting whatever its field is called (`maxTokens: 2000`), never a secret.
+ */
+const isSecret = (key: string, value: unknown): boolean =>
+  isSecretValue(value) ||
+  (isSecretField(key) &&
+    typeof value !== "number" &&
+    typeof value !== "boolean");
+
+/** A URL without what it may carry of a secret (its sign-in part, secret query values). */
+function safeUrl(url: string): string {
+  return url
+    .replace(/(\/\/)[^/@\s]+@/, `$1${HIDDEN_MARK}@`)
+    .replace(/([?&]([^=&#\s]+)=)([^&#\s]*)/g, (all, lead, key, value) =>
+      isSecret(String(key), decodeSafe(String(value)))
+        ? `${lead}${HIDDEN_MARK}`
+        : all
+    );
+}
+function decodeSafe(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
+const isScalar = (v: unknown): v is string | number | boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+const isEmpty = (v: unknown): boolean =>
+  v === null ||
+  v === undefined ||
+  (typeof v === "string" && !v.trim()) ||
+  (Array.isArray(v) && v.length === 0) ||
+  (isRow(v) && Object.keys(v).length === 0);
+
+/** A token, a path or a template reads as code; a sentence as words. */
+const isCode = (s: string): boolean => s.includes("{{") || !/\s/.test(s);
+
+/** A value as one text with every secret inside it replaced by the mark. */
+function redacted(value: unknown, key: string): unknown {
+  if (isEmpty(value)) return value;
+  if (isSecret(key, value)) return HIDDEN_MARK;
+  if (Array.isArray(value)) return value.map((v) => redacted(v, key));
+  if (isRow(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, redacted(v, k)])
+    );
+  }
+  return value;
+}
+
+/** One field's value, or null when it holds nothing to say. */
+function factValue(
+  key: string,
+  value: unknown,
+  opts: { hideValues?: boolean } = {}
+): StepFactValue | null {
+  if (isEmpty(value)) return null;
+  if (isSecret(key, value)) return { kind: "hidden" };
+  if (typeof value === "string") {
+    const said = key === "url" ? safeUrl(value.trim()) : value.trim();
+    return { kind: "text", text: said, mono: isCode(said) };
+  }
+  if (isScalar(value)) {
+    return { kind: "text", text: String(value), mono: true };
+  }
+  if (Array.isArray(value) && value.every(isScalar)) {
+    return {
+      kind: "list",
+      items: value.map((v) => (isSecretValue(v) ? HIDDEN_MARK : String(v))),
+    };
+  }
+  if (
+    isRow(value) &&
+    Object.values(value).every((v) => isScalar(v) || v === null)
+  ) {
+    return {
+      kind: "rows",
+      rows: Object.entries(value).map(([k, v]) => ({
+        key: k,
+        // A header's name is itself; a property or a parameter is a token.
+        label: opts.hideValues ? k : humanizeToken(k),
+        value:
+          opts.hideValues || isSecret(k, v)
+            ? null
+            : v === null
+              ? ""
+              : String(v),
+      })),
+    };
+  }
+  // A shape this page does not know (a nested list, a mixed object): its
+  // data as stored, secrets replaced, rather than nothing.
+  return {
+    kind: "text",
+    text: JSON.stringify(redacted(value, key), null, 2),
+    mono: true,
+  };
+}
+
+/** A guard's checks, each as the sentence it gives when it stops the run. */
+function guardChecks(checks: unknown): StepFactValue | null {
+  if (!Array.isArray(checks)) return factValue("checks", checks);
+  const items = checks.filter(isRow).flatMap((c) => {
+    const said = text(c.message) ?? text(c.path);
+    return said === null ? [] : [said];
+  });
+  return items.length > 0 ? { kind: "list", items } : null;
+}
+
+/**
+ * The fields of a node drawn elsewhere (its head, "Looks at", "Branches"),
+ * the names a door or a title already says, and what is no fact of the step.
+ */
+const NOT_A_FACT = new Set([
+  "label",
+  "expression",
+  "cases",
+  "playbookName",
+  "automationName",
+  "skillTitle",
+  "verbLabel",
+  "commandTitle",
+  "promptOverride",
+  "granted",
+]);
+
+/** A field another fact already says: held so the walk does not add it. */
+const SAID: StepFactValue = { kind: "hidden" };
+
+/** The order a kind's fields read in; a field not named comes after, as stored. */
+const FIELD_ORDER: Readonly<Record<string, readonly string[]>> = {
+  command: ["prompt", "inputMapping"],
+  delay: ["duration"],
+  output: [
+    "outputType",
+    "profileSlug",
+    "entityId",
+    "title",
+    "dedupeBy",
+    "properties",
+  ],
+  query: ["profileSlug", "filter", "limit"],
+  select: ["when", "ifTrue", "ifFalse"],
+  guard: ["checks"],
+  fetch: ["method", "url", "headers", "body"],
+  capability: ["verbId", "inputMapping"],
+  skill: ["skillId", "inputMapping"],
+  playbook_run: ["playbookId", "mode", "paramsMapping", "goalOverride"],
+  sub_automation: ["automationId", "payloadMapping"],
+};
+
+/**
+ * What a node does, from its `data`: the fields of its kind first, then
+ * every other field it holds, each labelled by its key.
+ */
+export function automationStepFacts(type: string, data: Row): StepFact[] {
+  const fields = new Map<string, StepFactValue>();
+  const put = (field: string, value: StepFactValue | null) => {
+    if (value && !fields.has(field)) fields.set(field, value);
+  };
+  // A write's settings live one level down (`config`): they are its fields.
+  const config = type === "output" && isRow(data.config) ? data.config : null;
+  const held: Row = config ? { ...data, ...config } : data;
+
+  if (type === "output") {
+    const outputType = text(data.outputType);
+    if (outputType) {
+      // "Create a change", "Update a record": the rule sentence's own words.
+      const slug = text(held.profileSlug);
+      const said =
+        outputType === "entity_create"
+          ? actionPhrase("create", slug)
+          : outputType === "entity_update"
+            ? actionPhrase("update", null)
+            : humanizeToken(outputType);
+      put("outputType", { kind: "text", text: said, mono: false });
+      // The kind is in the sentence: not said twice.
+      if (outputType === "entity_create" && slug)
+        fields.set("profileSlug", SAID);
+    }
+  }
+  if (type === "command") {
+    put(
+      "prompt",
+      factValue("prompt", text(data.promptOverride) ?? text(data.commandTitle))
+    );
+  }
+  if (type === "capability") {
+    const verb = text(data.verbLabel) ?? text(data.verbId);
+    if (verb)
+      put("verbId", { kind: "text", text: verb, mono: !data.verbLabel });
+  }
+  if (type === "skill") {
+    const skill = text(data.skillTitle) ?? text(data.skillId);
+    if (skill) {
+      put("skillId", { kind: "text", text: skill, mono: !data.skillTitle });
+    }
+  }
+  for (const [field, object, nameKey] of [
+    ["playbookId", "playbook", "playbookName"],
+    ["automationId", "automation", "automationName"],
+  ] as const) {
+    const id = text(held[field]);
+    const name = text(held[nameKey]);
+    if (id) put(field, { kind: "door", object, id, name });
+    else if (name) put(field, { kind: "text", text: name, mono: false });
+  }
+  if (type === "guard") put("checks", guardChecks(data.checks));
+  // A header's value is a credential more often than not: names only.
+  if (isRow(held.headers)) {
+    put("headers", factValue("headers", held.headers, { hideValues: true }));
+  }
+
+  for (const [key, value] of Object.entries(held)) {
+    if (NOT_A_FACT.has(key) || (config && key === "config")) continue;
+    put(key, factValue(key, value));
+  }
+
+  const order = FIELD_ORDER[type] ?? [];
+  const rank = (field: string) => {
+    const at = order.indexOf(field);
+    return at < 0 ? order.length : at;
+  };
+  return [...fields.entries()]
+    .filter(([, value]) => value !== SAID)
+    .map(([field, value], i) => ({ field, value, i }))
+    .sort((a, b) => rank(a.field) - rank(b.field) || a.i - b.i)
+    .map(({ field, value }) => ({ field, value }));
+}
 
 /** One node of an automation's flow (`automations.get` `flowDefinition`). */
 export function automationStepDetail(
@@ -182,5 +469,6 @@ export function automationStepDetail(
         const value = text(c.value);
         return value === null ? [] : [{ value, label: text(c.label) ?? value }];
       }),
+    facts: automationStepFacts(type, data),
   };
 }
