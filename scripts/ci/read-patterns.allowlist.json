@@ -72,7 +72,7 @@
       },
       "packages/api/src/services/focus-sessions/session-changes.ts": {
         "count": 1,
-        "reason": "COSTLY, filed as finding aebc5c6b with its fix; firstSettledRunWhere; whole-statement cost of the dev-fact read (outer bounded by floor); the unbounded inner `prior` subquery share is not separable; caller runs ~1.5/s. FIX NOW: bound prior by a constant; earlier: correlated 'prior event' subquery bounded only by the outer row (no constant bound)",
+        "reason": "bounded on its cursor path since backend#1905 (14 Dec 2026, lane-time: prior.timestamp > cursor - 7 days, plus subject_type); a first read (no cursor) keeps the unbounded shape, which is the site counted here. The measured cost below is from before #1905: measure again after the release (finding aebc5c6b)",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": true,
