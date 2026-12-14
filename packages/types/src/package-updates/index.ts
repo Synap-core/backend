@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import type { RendererBundleChange } from "../renderables/renderer-bundle.js";
 
 /**
  * What the comparison says about one field:
@@ -549,6 +550,17 @@ export interface RendererBundleUpdateState {
   waitReason: RendererBundleWaitReason | null;
   /** When it applies on its own (`waitReason: "soak"` only). */
   applyAfter: string | null;
+  /**
+   * The installed version's release notes, newest first (its definition's
+   * `changes`, kept on the pod); `[]` when it carries none.
+   */
+  installedChanges: RendererBundleChange[];
+  /**
+   * The newest version's release notes as the control plane's metadata read
+   * sent them; null when it sent none (a control plane that does not send
+   * them yet, or never read).
+   */
+  latestChanges: RendererBundleChange[] | null;
 }
 
 /** Pause or resume one renderer bundle's updates (`packageUpdates.pauseUpdates`). */

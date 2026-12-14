@@ -77,6 +77,7 @@ import {
 import {
   createGovernedFileEntityFromBuffer,
   createGovernedFileEntityForStoredDocument,
+  assertUploadPropertiesAskFree,
   type GovernedFileEntityResult,
 } from "../../create-governed-file-entity.js";
 import { checkHubRateLimit } from "../../../utils/hub-protocol-rate-limit.js";
@@ -3366,6 +3367,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
     const agentUserId = c.get("agentUserId") as string | undefined;
     const title = typeof body.title === "string" ? body.title : undefined;
     try {
+      // Before the stored document exists: a refusal leaves nothing behind.
+      assertUploadPropertiesAskFree(fields.properties, agentUserId);
       const fin = await storeDocumentFromPresignedUpload({
         userId,
         uploadToken,

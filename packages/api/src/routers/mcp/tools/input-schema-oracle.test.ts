@@ -77,7 +77,12 @@ const ALIAS_PARENT_FORMAT =
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
 
+const RESOLVES_WHEN =
+  "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
+  "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   ...Object.fromEntries(
     [
       "properties.launch",
@@ -155,6 +160,8 @@ const ACCEPTED: Record<string, string> = {
   ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_create_view.properties.config.description":
+    "the calendar's layout and the map view's config keys (wave View renderers 8 Dec 2026), after the manifest was frozen",
   ...Object.fromEntries(
     [
       "properties.scope.enum",

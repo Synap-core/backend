@@ -1841,7 +1841,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
+      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
       "parameters": [
         {
           "name": "attachTo",
@@ -5163,6 +5163,12 @@
           "description": "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
         },
         {
+          "name": "resolvesWhen",
+          "type": "object | null",
+          "required": false,
+          "description": "Closes it when this happens (system/synap/asks)."
+        },
+        {
           "name": "sessionId",
           "type": "string",
           "required": false,
@@ -5321,6 +5327,11 @@
             "description": "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one.",
             "type": "string",
             "maxLength": 120
+          },
+          "resolvesWhen": {
+            "type": ["object", "null"],
+            "properties": {},
+            "description": "Closes it when this happens (system/synap/asks)."
           },
           "sessionId": {
             "description": "Optional: a session of yours, still open, to file it on. Omit it: the ask lands where this conversation's writes are grouped, else on your standing asks session.",
@@ -12366,7 +12377,7 @@
           "name": "config",
           "type": "object",
           "required": false,
-          "description": "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField."
+          "description": "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none."
         },
         {
           "name": "initialContent",
@@ -12452,7 +12463,7 @@
             "type": "string"
           },
           "config": {
-            "description": "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField.",
+            "description": "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none.",
             "type": "object"
           },
           "initialContent": {
@@ -13033,6 +13044,12 @@
           "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
         },
         {
+          "name": "resolvesWhen",
+          "type": "object | null",
+          "required": false,
+          "description": "Closes it when this happens (system/synap/asks)."
+        },
+        {
           "name": "toSessionId",
           "type": "string",
           "required": false,
@@ -13177,6 +13194,11 @@
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
+          },
+          "resolvesWhen": {
+            "type": ["object", "null"],
+            "properties": {},
+            "description": "Closes it when this happens (system/synap/asks)."
           },
           "toSessionId": {
             "description": "Instead of channelId: the session (one of yours) this message is for. It lands in that session's room for its agent.",

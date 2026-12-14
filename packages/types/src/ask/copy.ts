@@ -134,6 +134,30 @@ export const en = {
     "{named, select, yes {Closes by itself when “{name}” moves} other {Closes by itself when the {noun} it waits on moves}}",
   "ask.resolvesWhen.movesTo":
     "{named, select, yes {Closes by itself when “{name}” reaches {status}} other {Closes by itself when the {noun} it waits on reaches {status}}}",
+  // A question that CLOSED on its own (`describeAskClosed`, `./card.ts`): the
+  // card's line and its room's line, then what happened (`{why}`), in plain
+  // words with the time it closed, never an id.
+  "ask.closed.line": "Closed on its own: {why}",
+  "ask.closed.room": "“{question}” closed on its own: {why}.",
+  // A question whose fact had ALREADY happened when it was filed (the birth
+  // policy): the door's reply to the asker. It was never put to the person.
+  "ask.notAsked": "Not asked: {why}, before the question was filed.",
+  // A question nobody answered in time went back to the agent (the lapse).
+  "ask.lapsed.room":
+    "“{question}” went back to the agent: nobody answered it in {days} days.",
+  "ask.closedBy.request":
+    "{named, select, yes {the request “{name}”} other {the request it waited on}} {to, select, approved {was approved} rejected {was refused} expired {expired} withdrawn {was withdrawn} other {was settled}} at {time}",
+  "ask.closedBy.pr":
+    "{pr} {to, select, merged {merged} closed {was closed without merging} checks_green {passed its checks} checks_failed {failed its checks} other {settled}} at {time}",
+  "ask.closedBy.mainGreen": "{repo} was green again at {time}",
+  "ask.closedBy.job":
+    "{job} {to, select, passed {passed} failed {failed} other {finished}} at {time}",
+  "ask.closedBy.aiBack": "this pod’s AI was back at {time}",
+  "ask.closedBy.answered":
+    "{named, select, yes {“{name}”} other {the other question}} {to, select, ended {ended without an answer} other {was answered}} at {time}",
+  "ask.closedBy.date": "the date it waited for came at {time}",
+  "ask.closedBy.moved":
+    "{named, select, yes {“{name}”} other {the {noun} it waited on}} reached {status} at {time}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -248,6 +272,24 @@ export const fr: Catalog<typeof en> = {
     "{named, select, yes {Se ferme seule quand « {name} » change} other {Se ferme seule quand l’élément attendu ({noun}) change}}",
   "ask.resolvesWhen.movesTo":
     "{named, select, yes {Se ferme seule quand « {name} » passe à {status}} other {Se ferme seule quand l’élément attendu ({noun}) passe à {status}}}",
+  "ask.closed.line": "Fermée d’elle-même : {why}",
+  "ask.closed.room": "« {question} » s’est fermée d’elle-même : {why}.",
+  "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
+  "ask.lapsed.room":
+    "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
+  "ask.closedBy.request":
+    "{named, select, yes {la demande « {name} »} other {la demande attendue}} {to, select, approved {a été acceptée} rejected {a été refusée} expired {a expiré} withdrawn {a été retirée} other {a été réglée}} à {time}",
+  "ask.closedBy.pr":
+    "{pr} {to, select, merged {a été fusionnée} closed {a été fermée sans fusion} checks_green {a passé ses vérifications} checks_failed {a échoué à ses vérifications} other {s’est réglée}} à {time}",
+  "ask.closedBy.mainGreen": "{repo} est repassé au vert à {time}",
+  "ask.closedBy.job":
+    "{job} {to, select, passed {a réussi} failed {a échoué} other {s’est terminé}} à {time}",
+  "ask.closedBy.aiBack": "l’IA de ce pod est revenue à {time}",
+  "ask.closedBy.answered":
+    "{named, select, yes {« {name} »} other {l’autre question}} {to, select, ended {s’est terminée sans réponse} other {a eu sa réponse}} à {time}",
+  "ask.closedBy.date": "la date attendue est arrivée à {time}",
+  "ask.closedBy.moved":
+    "{named, select, yes {« {name} »} other {l’élément attendu ({noun})}} a atteint {status} à {time}",
 };
 
 export const askCopyCatalogs = { en, fr } as const;

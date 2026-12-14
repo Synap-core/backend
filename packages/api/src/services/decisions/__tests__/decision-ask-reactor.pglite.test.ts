@@ -6,6 +6,7 @@
  * the rest), the needs-you push, the event append, and the decision entity
  * door (CAPTURED — the update an answer makes is asserted).
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -108,7 +109,6 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
   entities,
-  events,
   podSettings,
   eventOutbox,
   lifecycleTransitionOutbox,
@@ -210,6 +210,8 @@ describe("a proposed decision asks the person (W3)", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {
@@ -727,10 +729,8 @@ describe("a proposed decision asks the person (W3)", () => {
   });
 
   describe("who set a decision's default (the timeout arm, P5)", () => {
-    beforeAll(async () => {
-      // The write's audit row is where the author comes from.
-      await h.client!.exec(ddlFor(events as unknown as PgTable));
-    });
+    // The write's audit row is where the author comes from: `events` stands
+    // since the suite's setup (`pgliteWaitsDdl`, a question's Wait appends there).
     const stampOf = async (id: string) =>
       (
         await q<{ system_data: Record<string, unknown> }>(

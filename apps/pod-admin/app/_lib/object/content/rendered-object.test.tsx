@@ -73,6 +73,7 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import {
+  CellByKey,
   ModuleCell,
   RenderedObject,
   RendererNotice,
@@ -766,6 +767,46 @@ describe("a proposed state (frame contract v9): only a cell that declared it dra
   it("the same cell draws the object as it is when no proposed state is asked", () => {
     bound();
     expect(iframes(drawRecord())).toHaveLength(1);
+  });
+});
+
+describe("a cell's declared presentation: the host reads it once, call sites only place", () => {
+  const drawCell = () =>
+    html(
+      <CellByKey
+        cellKey={BOARD}
+        identity={{ anchor: { kind: "workspace", id: "ws-1" } }}
+        workspaceId="ws-1"
+        title="Picker"
+        fallback={FALLBACK}
+        initialHeight={240}
+      />
+    );
+  const RING = "ring-1 ring-inset";
+
+  it("a content cell (nothing declared) keeps the card's ring", () => {
+    const out = drawCell();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).toContain(RING);
+  });
+
+  it("a cell that declared control is shown directly: no ring, with no flag at the call site", () => {
+    reads.cell = {
+      data: { ...CELL, defaultConfig: { presentation: "control" } },
+    };
+    const out = drawCell();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).not.toContain(RING);
+  });
+
+  it("a declaration anywhere but its stored config, or an unknown one, does not count", () => {
+    for (const data of [
+      { ...CELL, presentation: "control" },
+      { ...CELL, defaultConfig: { presentation: "card" } },
+    ]) {
+      reads.cell = { data };
+      expect(drawCell()).toContain(RING);
+    }
   });
 });
 

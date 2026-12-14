@@ -19,8 +19,12 @@
  * The second query is BOUNDED IN TIME (`FOLLOW_UP_LEAD_MS` before the asked
  * PRs' earliest fact), so the `events` hypertable plans and scans only the
  * chunks that can hold those runs and deploys, never every week since the
- * pod began. A read that knows when the asking sessions began (`since`,
- * {@link prFactsSinceFor}) bounds the FIRST query too. Both read only the
+ * pod began. The FIRST query is bounded too, always: `since` is required
+ * (finding bd8582d0: the reads that left it unset were 109,185 calls and
+ * 3,564 s over 7-14 Dec 2026, 1.2% of database time, each also planning
+ * every chunk). A reader derives it from when the asking sessions began
+ * ({@link prFactsSinceFor}), or, asking about PRs no session names, from
+ * {@link prFactsSinceUnanchored}. Both read only the
  * JSON keys the fold uses ({@link FACT_DATA}), never the whole payload. A read
  * in flight answers any later read of the same floor that asks a SUBSET of its
  * PRs with a bound no earlier than its own (one read per request, however
@@ -86,10 +90,11 @@ export interface StatesReadOptions {
   now?: Date;
   /**
    * The earliest moment a fact of the asked PRs can be recorded
-   * ({@link prFactsSinceFor} over the sessions that recorded them). Absent:
-   * the PR facts are read from the pod's first event.
+   * ({@link prFactsSinceFor} over the sessions that recorded them, or
+   * {@link prFactsSinceUnanchored}). Required: a constant lower bound, so the
+   * hypertable plans and scans only the chunks from it on.
    */
-  since?: Date;
+  since: Date;
 }
 
 const PR_TYPES = [
@@ -127,22 +132,42 @@ export const FOLLOW_UP_LEAD_MS = 7 * 24 * 60 * 60 * 1000;
 export const PR_FACT_LEAD_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * How far back the facts of a PR that no session anchors are read: the open
+ * and merged PRs of a repo snapshot (`work-release`), or a session whose start
+ * is unknown. Measured on the founder's pod (14 Dec 2026, the newest snapshot
+ * of each repo): the oldest open PR's first fact was 35 days old (37 open
+ * PRs, 7 merged today). A PR whose first fact is older than this reads as
+ * unrecorded (absent), never as another state.
+ */
+export const PR_FACT_UNANCHORED_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** The `since` of a read of PRs no session start anchors. */
+export function prFactsSinceUnanchored(now: Date = new Date()): Date {
+  return new Date(now.getTime() - PR_FACT_UNANCHORED_LOOKBACK_MS);
+}
+
+/**
  * The `since` of a PR-state read asked for these sessions' PRs: the earliest
- * session's start less {@link PR_FACT_LEAD_MS}. `undefined` (no bound) when a
- * session's start is unknown, so a read is never cut by a missing date.
+ * session's start less {@link PR_FACT_LEAD_MS}. A start that is unknown (none
+ * on a stored session: `created_at` is NOT NULL) counts as
+ * {@link prFactsSinceUnanchored}, so the read is still bounded and a missing
+ * date never cuts a recent PR's facts.
  */
 export function prFactsSinceFor(
-  createdAts: ReadonlyArray<Date | string | null | undefined>
-): Date | undefined {
+  createdAts: ReadonlyArray<Date | string | null | undefined>,
+  now: Date = new Date()
+): Date {
   let earliest = Infinity;
   for (const c of createdAts) {
-    const t = c ? new Date(c).getTime() : NaN;
-    if (!Number.isFinite(t)) return undefined;
-    earliest = Math.min(earliest, t);
+    const t = c ? new Date(c).getTime() - PR_FACT_LEAD_MS : NaN;
+    earliest = Math.min(
+      earliest,
+      Number.isFinite(t) ? t : prFactsSinceUnanchored(now).getTime()
+    );
   }
   return Number.isFinite(earliest)
-    ? new Date(earliest - PR_FACT_LEAD_MS)
-    : undefined;
+    ? new Date(earliest)
+    : prFactsSinceUnanchored(now);
 }
 
 /** Shas are matched on their first 7 characters in SQL, exactly in the fold. */
@@ -190,14 +215,14 @@ async function readPullRequestFactRows(
   refs: readonly PullRequestRef[],
   visible: SQL,
   database: typeof db,
-  since?: Date
+  since: Date
 ): Promise<DevLoopEventRowLike[]> {
   return database
     .select(FACT_SELECT)
     .from(events)
     .where(
       and(
-        since ? gte(events.timestamp, since) : undefined,
+        gte(events.timestamp, since),
         inArray(events.type, PR_TYPES),
         // ONE key per row matched against the asked keys, not one OR arm per
         // PR: with N PRs the arms re-read the row's JSON 2N times (work-release
@@ -216,7 +241,7 @@ const shaOf = sql<string>`lower(left(${events.data}->>'sha', ${SHORT}))`;
 /** One read running now: the PRs it asks, its bound, and its answer. */
 interface RunningRead {
   prs: ReadonlySet<string>;
-  /** Its `since` in ms; `-Infinity` = unbounded. */
+  /** Its `since` in ms. */
   since: number;
   answer: Promise<Map<string, PullRequestStateFacts>>;
 }
@@ -239,13 +264,13 @@ export async function readPullRequestStates(
   refs: readonly PullRequestRef[],
   reader: EventReader,
   database: typeof db = db,
-  options: StatesReadOptions = {}
+  options: StatesReadOptions
 ): Promise<Map<string, PullRequestStateFacts>> {
   const unique = new Map(refs.map((r) => [pullRequestKey(r), r]));
   if (unique.size === 0) return new Map();
   const build = options.runningBuild ?? runningBuild();
   const now = options.now ?? new Date();
-  const since = options.since?.getTime() ?? -Infinity;
+  const since = options.since.getTime();
   const floor = JSON.stringify({
     build,
     userId: reader.userId,
@@ -296,7 +321,7 @@ async function readStates(
   database: typeof db,
   build: RunningBuild,
   now: Date,
-  since: Date | undefined
+  since: Date
 ): Promise<Map<string, PullRequestStateFacts>> {
   const out = new Map<string, PullRequestStateFacts>();
   const visible = eventVisibleWhere(reader);
@@ -509,10 +534,13 @@ export async function pullRequestsInDeploy(
   if (unique.size === 0 || deploy.type !== DEV_LOOP_EVENT_TYPES.deployed) {
     return [];
   }
+  // A deploy carries merges made before it: the PRs' facts are read over the
+  // unanchored lookback before the deploy (no session start anchors them).
   const prRows = await readPullRequestFactRows(
     [...unique.values()],
     eventVisibleWhere(reader),
-    database
+    database,
+    prFactsSinceUnanchored(new Date(deploy.timestamp))
   );
   if (prRows.length === 0) return [];
   const rows = [...prRows, deploy];

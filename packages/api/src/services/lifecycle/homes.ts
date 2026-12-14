@@ -71,7 +71,6 @@ import {
   type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
-  OBJECT_KINDS,
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveStatusLabel,
@@ -80,6 +79,7 @@ import {
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
 import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
+import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -674,21 +674,6 @@ async function playbookOutputKindsBySpace(
     out.set(r.workspaceId, [...new Set([...prev, ...kinds])]);
   }
   return out;
-}
-
-/**
- * Whether a declared output kind names RECORDS (entities) at all. A playbook
- * slot's kind may be an artifact word (`document`, `view`, `automation`…):
- * those objects live in their own stores, so counting entities of that slug
- * would report a false 0. THE object-identity registry (`OBJECT_KINDS`) says
- * which family each known kind belongs to; a slug it does not know (a space's
- * own kind, `soiree`) is a profile slug, i.e. records.
- */
-function isMadeRecordKind(slug: string): boolean {
-  const def = Object.hasOwn(OBJECT_KINDS, slug)
-    ? OBJECT_KINDS[slug]
-    : undefined;
-  return def === undefined || def.category === "entity";
 }
 
 /**

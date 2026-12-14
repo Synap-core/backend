@@ -44,6 +44,7 @@
  * `entityReadVisibleWhere` + `projectLensWhere` for a project, and
  * `listableEntityWhere` (no probe or demo rows).
  */
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import {
   and,
   drizzleSql as sql,
@@ -64,8 +65,11 @@ import {
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
-/** The widest window one read may ask for: a quarter (93 days). */
-export const TIME_WINDOW_MAX_DAYS = 93;
+/**
+ * The widest window one read may ask for: the dated cap of THE time caps
+ * (`TIME_READ_CAPS.dated.wideDays`, a quarter), never a second number.
+ */
+export const TIME_WINDOW_MAX_DAYS = TIME_READ_CAPS.dated.wideDays;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const TIME_WINDOW_DEFAULT_LIMIT = 200;
 export const TIME_WINDOW_MAX_LIMIT = 1000;

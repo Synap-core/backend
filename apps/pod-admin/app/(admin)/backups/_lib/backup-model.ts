@@ -174,14 +174,15 @@ export function backupVerdict(
           : "No backup has ever succeeded.",
       };
     case "error":
-      // Collapses `failed` (the newest run or restore drill failed) and
-      // `suspect` (the newest run saw a data drop and was kept aside).
+      // Collapses `failed` (the newest run, restore drill or daily read
+      // check failed) and `suspect` (the newest run saw a data drop and was
+      // kept aside).
       return {
         kind: "down",
         label: "Failing",
         sentence: last
-          ? `The latest backup or restore check failed, or saw data missing. The last good backup is from ${last}.`
-          : "The latest backup or restore check failed, and there is no good backup yet.",
+          ? `The latest backup, restore check or read check failed, or saw data missing. The last good backup is from ${last}.`
+          : "The latest backup, restore check or read check failed, and there is no good backup yet.",
       };
     case "never":
       return {

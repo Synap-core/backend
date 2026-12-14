@@ -2262,6 +2262,12 @@ CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
   ON "proposals" ("created_at")
   WHERE "status" = 'pending';
 
+-- 0519: the applied rows that can land an automation or a playbook (the
+-- needs-you landed read; LANDABLE_APPLIED_PREDICATE).
+CREATE INDEX IF NOT EXISTS "idx_proposals_landable_applied"
+  ON "proposals" ("updated_at" DESC)
+  WHERE "status" IN ('approved', 'auto_approved') AND ("target_type" IN ('automation', 'playbook') OR ("data" -> 'materialized') ?| ARRAY['automationIds', 'playbookIds'] OR ("data" -> 'landed') @> '[{"kind":"automation"}]'::jsonb OR ("data" -> 'landed') @> '[{"kind":"playbook"}]'::jsonb);
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
@@ -2553,7 +2559,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
--- `tried_at`: 0496.
+-- `tried_at`: 0496. `home`: 0512.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2576,6 +2582,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "launch"       jsonb,
   "reopen"       jsonb,
   "doors"        jsonb,
+  "home"         jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
@@ -5657,6 +5664,8 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
 -- 0481: the soak counts from the oldest version the pod has waited on.
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
+-- 0493: the newest version's release notes, from the control plane's metadata read.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "latest_changes" jsonb;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.
@@ -5685,7 +5694,7 @@ CREATE TABLE IF NOT EXISTS "backup_runs" (
   "drill_fingerprint" text,
   "detail"            text,
   "created_at"        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill')),
+  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill', 'integrity')),
   CONSTRAINT "backup_runs_status_check" CHECK ("status" IN ('ok', 'failed', 'suspect'))
 );
 CREATE INDEX IF NOT EXISTS "idx_backup_runs_kind_finished_at"
@@ -6926,6 +6935,17 @@ ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
   ON "host_jobs" (("spec" ->> 'agentUserId'))
   WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
+-- 0511: the Synap CLI updated from pod admin (`cli_update`) is a host job
+-- with no installation; one open update per computer.
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add', 'cli_update'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" IN ('agent_add', 'cli_update'));
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
+  ON "host_jobs" ("machine_user_id")
+  WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"

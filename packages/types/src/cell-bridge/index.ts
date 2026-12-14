@@ -110,6 +110,7 @@ export {
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
+  CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_SPACE_READ_OPS,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
@@ -240,6 +241,10 @@ export {
   mapSelectionMeta,
   mergeEngineMaps,
   parseMapSelection,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
+  type RelationsFromAnswer,
+  type RelationsFromEdge,
   type DataKindsAnswer,
   type DataKindsKind,
   type DataKindsLink,
@@ -264,6 +269,29 @@ export {
   type MapSelection,
   type MapSelectionType,
 } from "./graph-maps.js";
+export {
+  ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+  EVENTS_WINDOW_DEFAULT_LIMIT,
+  EVENTS_WINDOW_INTENT_PHASES,
+  EVENTS_WINDOW_MAX_LIMIT,
+  TIME_READ_CAPS,
+  TIME_READ_MAX_DAYS,
+  happenedDefaultSince,
+  happenedWindowMaxDays,
+  type HappenedWindowScope,
+  decodeEventsWindowCursor,
+  encodeEventsWindowCursor,
+  entitiesWindowAnswer,
+  eventsWindowAnswer,
+  timeWindowProblem,
+  type EntitiesWindowAnswer,
+  type EntitiesWindowItem,
+  type EntitiesWindowMatch,
+  type EntitiesWindowSpanEnd,
+  type EventsWindowActor,
+  type EventsWindowAnswer,
+  type EventsWindowItem,
+} from "./time-reads.js";
 export {
   GRAPH_SKELETON_MAX_LINKS,
   GRAPH_SKELETON_MAX_NODES,
@@ -479,6 +507,13 @@ export {
   type CellModuleFrameInput,
   type CellModuleFrameKit,
 } from "./module-frame.js";
+export {
+  CELL_PRESENTATIONS,
+  CELL_PRESENTATION_CONFIG_KEY,
+  cellPresentation,
+  parseCellPresentation,
+  type CellPresentation,
+} from "./cell-presentation.js";
 export {
   CELL_FRAME_INPUTS,
   CELL_FRAME_INPUTS_CONFIG_KEY,

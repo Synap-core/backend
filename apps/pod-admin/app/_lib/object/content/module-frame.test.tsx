@@ -44,6 +44,7 @@ import {
   RendererSkeleton,
   afterFrameStall,
   createModuleFrameHost,
+  moduleFrameChrome,
   moduleFrameFailure,
   moduleFrameStatusOf,
   observeNear,
@@ -995,5 +996,47 @@ describe("createModuleFrameHost — a proposed state (frame contract v9)", () =>
       status: "denied",
       error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
     });
+  });
+});
+
+describe("moduleFrameChrome — a placed control cell is shown directly", () => {
+  const base = {
+    fill: false,
+    bare: false,
+    chrome: "card" as const,
+    starting: false,
+  };
+
+  it("chrome none: no ring, no Full size row, the skeleton in the frame's own height", () => {
+    expect(moduleFrameChrome({ ...base, chrome: "none" })).toEqual({
+      sandboxBare: true,
+      sizeRow: false,
+      ownSkeletonHeight: true,
+    });
+  });
+
+  it("every other caller keeps what it saw: a card has its ring and its Full size row; bare drops only the ring; fill drops both", () => {
+    expect(moduleFrameChrome(base)).toEqual({
+      sandboxBare: false,
+      sizeRow: true,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, bare: true })).toEqual({
+      sandboxBare: true,
+      sizeRow: true,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, fill: true })).toEqual({
+      sandboxBare: true,
+      sizeRow: false,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, starting: true }).sizeRow).toBe(false);
+  });
+
+  it("a skeleton takes the height it is given, else the frame's first", () => {
+    const h = (el: ReactElement) => /height:(\d+)px/.exec(html(el))?.[1];
+    expect(h(<RendererSkeleton height={240} />)).toBe("240");
+    expect(h(<RendererSkeleton />)).toBe(String(FRAME_INITIAL_HEIGHT));
   });
 });

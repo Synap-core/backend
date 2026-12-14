@@ -491,6 +491,13 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // computer's name on the approval.
   "asPerson",
   "instanceLabel",
+  // `askLife` (A7, #1888 review f) — the question lives a session-update door
+  // VETTED when it filed the patch (`vetAskResolvesWhen`): server-only. The
+  // approval stamps them (`stampAskLife`), and a stamp carrying `resolvedBy`
+  // RETIRES the question it names. A revise that could set it would let an
+  // agent retire any open question of the person's on approval, with a
+  // receipt it invented.
+  "askLife",
 ] as const;
 
 /**
@@ -655,6 +662,8 @@ const PROTECTED_FIELD_REASON: Record<
     "it records that the request was filed as the person, which requires a proof of presence to approve",
   instanceLabel:
     "it names the computer the request came from, stamped from that computer's own key",
+  askLife:
+    "it is the question lives the door vetted when it filed the update (server-only); file the update again to change them",
 };
 
 export interface ComputeRevisedEnvelopeParams {

@@ -1670,6 +1670,16 @@ export interface CompositeUpdateEntityOp {
     title?: string;
     description?: string;
     properties?: Record<string, unknown>;
+    /**
+     * A new text for the entity's BODY document, written as a new version of
+     * that same document through the document door (one `replace_all`),
+     * compare-and-set on `baseRevision` (the revision read when the change
+     * was planned): a body edited since is refused, never overwritten. The
+     * write is recorded so the proposal's undo puts the previous text back
+     * while the body still holds this one. A re-import of a changed file
+     * uses it (`import-stable-identity`).
+     */
+    body?: { content: string; baseRevision: number };
   };
 }
 

@@ -17,6 +17,7 @@
  * under test here), the room post, the needs-you notification.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -205,6 +206,8 @@ describe("external-agent executor — dispatch through the stored binding", () =
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'o@x.test', 'Owner', 'UTC', 'human', null),
