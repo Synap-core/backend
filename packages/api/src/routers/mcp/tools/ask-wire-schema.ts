@@ -79,3 +79,15 @@ export const ASK_INPUT = z
 export function buildAskWireSchema(): Record<string, unknown> {
   return wireInputSchema(ASK_INPUT);
 }
+
+/**
+ * A question's `resolvesWhen` on an agent door (plan b4e8769a A7): the event
+ * that answers it without the person. One loose object on the wire (the token
+ * budget ratchet: the grammar is taught on demand in `system/synap/asks`);
+ * the door checks it strictly with the ONE rule (`vetAskResolvesWhen`).
+ * The doors take it `.nullable()`: `null` is an explicit "none" (nothing is
+ * derived).
+ */
+export const RESOLVES_WHEN_INPUT = z
+  .looseObject({})
+  .describe(`Closes it when this happens (${ASK_SKILL_REF}).`);

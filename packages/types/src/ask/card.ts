@@ -652,6 +652,24 @@ export function askClosedRoomLine(
   );
 }
 
+/**
+ * The door's reply for a question NOT asked because its `resolvesWhen` had
+ * already happened when it was filed (the birth policy, plan b4e8769a A7):
+ * "Not asked: the request “X” was approved at 14:02, before the question was
+ * filed." Null when the receipt's ref does not parse.
+ */
+export function askNotAskedLine(
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.notAsked",
+    { why }
+  );
+}
+
 /** The room's line of a question that lapsed back to the agent. */
 export function askLapsedRoomLine(
   question: string,
