@@ -1106,6 +1106,9 @@ export const SERVER_OWNED_OUTPUT_FIELDS = [
   // Same erasure reason: renaming a sibling must not drop where a one-shot
   // playbook's draft lands.
   "lands",
+  // Same erasure reason: renaming a sibling must not drop the subject a
+  // question was filed under (the checks before filing read it, A4).
+  "subjectKey",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
