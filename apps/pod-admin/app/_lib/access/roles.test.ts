@@ -127,29 +127,35 @@ describe("what a role allows and never allows", () => {
   });
 });
 
-describe("where a role applies", () => {
+describe("where a role applies (read through parsePlace, never by hand)", () => {
   const and = words.and;
   const names = (id: string) => ({ ws1: "Brand", ws2: "Sillage" })[id];
-  it("says Everywhere with no chip for a pod-wide role", () => {
-    expect(roleWhere(t, and, null, names)).toEqual({
+  const grant = (over: object) => ({ permissions: ["entity.read"], ...over });
+  it("says Everywhere with no chip for a role with no space", () => {
+    expect(roleWhere(t, and, grant({ workspaceIds: null }), names)).toEqual({
       words: "Everywhere",
       chip: null,
     });
-    expect(roleWhere(t, and, [], names).chip).toBeNull();
+    expect(roleWhere(t, and, grant({}), names).chip).toBeNull();
   });
   it("names its spaces and marks the header when it is limited", () => {
-    expect(roleWhere(t, and, ["ws1"], names)).toEqual({
+    expect(roleWhere(t, and, grant({ workspaceIds: ["ws1"] }), names)).toEqual({
       words: "Brand",
       chip: "Brand only",
     });
-    expect(roleWhere(t, and, ["ws1", "ws2"], names).words).toBe(
-      "Brand and Sillage"
-    );
+    expect(
+      roleWhere(t, and, grant({ workspaceIds: ["ws1", "ws2"] }), names).words
+    ).toBe("Brand and Sillage");
   });
   it("counts spaces whose names it cannot read, never shows an id", () => {
-    const r = roleWhere(t, and, ["ws1", "ws9"], names);
+    const r = roleWhere(t, and, grant({ workspaceIds: ["ws1", "ws9"] }), names);
     expect(r.words).toBe("2 spaces");
     expect(r.chip).not.toContain("ws9");
+  });
+  it("counts a role's projects", () => {
+    expect(
+      roleWhere(t, and, grant({ projectIds: ["p1", "p2"] }), names).words
+    ).toBe("2 projects");
   });
 });
 
