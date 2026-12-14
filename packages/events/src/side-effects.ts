@@ -555,28 +555,38 @@ export function factJobId(
  */
 function factKeyedBoss(boss: Boss, factId: string, reactorId: string): Boss {
   const sent = new Map<string, number>();
-  const send = ((name: unknown, data?: unknown, options?: unknown) => {
-    if (typeof name !== "string") {
-      // The request-object form: passed through as it is.
-      return (boss.send as (...a: unknown[]) => unknown).call(
-        boss,
-        name,
-        data,
-        options
-      );
-    }
-    const opts = (options ?? {}) as { id?: string };
-    if (opts.id) return boss.send(name, data as object, opts as never);
+  const keyed = (name: string, options: unknown): Record<string, unknown> => {
+    const opts = (options ?? {}) as Record<string, unknown>;
+    // A send that names its own id keeps it.
+    if (opts.id) return opts;
     const n = sent.get(name) ?? 0;
     sent.set(name, n + 1);
-    return boss.send(
-      name,
-      (data ?? null) as object,
-      {
-        ...opts,
-        id: factJobId(factId, reactorId, name, n),
-      } as never
-    );
+    return { ...opts, id: factJobId(factId, reactorId, name, n) };
+  };
+  const send = ((...args: unknown[]) => {
+    const raw = boss.send as (...a: unknown[]) => unknown;
+    const [first] = args;
+    if (typeof first === "string") {
+      // `send(name, data[, options])`: the same call, its options keyed.
+      const [, data, options] = args;
+      return raw.call(boss, first, data, keyed(first, options));
+    }
+    if (
+      args.length === 1 &&
+      first !== null &&
+      typeof first === "object" &&
+      typeof (first as { name?: unknown }).name === "string"
+    ) {
+      // `send({ name, data, options })`: pg-boss takes exactly ONE argument
+      // here (10.4.2 checkSendArgs); keyed the same way.
+      const request = first as { name: string; options?: unknown };
+      return raw.call(boss, {
+        ...request,
+        options: keyed(request.name, request.options),
+      });
+    }
+    // Anything else: forwarded unchanged, pg-boss says what is wrong.
+    return raw.apply(boss, args);
   }) as unknown as Boss["send"];
   return new Proxy(boss, {
     get(target, prop) {
