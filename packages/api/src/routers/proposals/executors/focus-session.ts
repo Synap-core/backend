@@ -97,6 +97,7 @@ import {
 } from "../../../services/playbooks/playbook-lifecycle.js";
 import { resolveFilingStage } from "../../../services/tracks/tracks-service.js";
 import { paramOwedSlots } from "../../../services/focus-sessions/param-slots.js";
+import { fileAskSlots } from "../../../services/focus-sessions/file-ask-slots.js";
 import { z } from "zod";
 import {
   sessionCriteriaSchema,
@@ -416,9 +417,14 @@ export function registerFocusSessionExecutors(): void {
             // the slot actually becomes owed.
             // Track param slots are server-minted and appended AFTER the floor
             // (see create-session.ts) — never run through it.
-            expectedOutputs: sanitizeDeclaredOutputs(
-              (innerData.expectedOutputs as ExpectedOutput[] | undefined) ?? []
-            ).concat(trackParamSlots),
+            expectedOutputs: fileAskSlots(
+              [],
+              sanitizeDeclaredOutputs(
+                (innerData.expectedOutputs as ExpectedOutput[] | undefined) ??
+                  []
+              ).concat(trackParamSlots),
+              { door: "proposal_start" }
+            ),
             channelId: (innerData.channelId as string | undefined) ?? null,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
             criteria,

@@ -46,6 +46,7 @@ import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { resolveAgentReachMany } from "../agent-dispatch/agent-binding.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
+import { fileAskSlots } from "../focus-sessions/file-ask-slots.js";
 import { reconcileOwedSince } from "../focus-sessions/update-session.js";
 import { deliverableOwedBy } from "@synap-core/types/units";
 import {
@@ -257,7 +258,9 @@ async function ensureAsk(
   };
   await updateExpectedOutputsLocked(sessionId, (current) => {
     write.before = current;
-    write.after = nextAskOutputs(current);
+    const next = nextAskOutputs(current);
+    write.after =
+      next && fileAskSlots(current, next, { door: "agent_template" });
     return write.after;
   });
   // A pass nobody is watching hands the person a question: tell them, once.
