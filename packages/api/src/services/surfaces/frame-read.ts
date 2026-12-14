@@ -244,6 +244,12 @@ export const FRAME_PROJECT_FILTER_UNSUPPORTED =
  * instead, the same answer as a project that does not exist.
  */
 export const FRAME_PROJECT_NOT_IN_SPACE = "FRAME_PROJECT_NOT_IN_SPACE" as const;
+/**
+ * An op whose records are not filed by project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`:
+ * activity), read on a project, lens or filter (400): the frame says the
+ * reason, never shows an empty list as the project's.
+ */
+export const FRAME_READ_NOT_BY_PROJECT = "FRAME_READ_NOT_BY_PROJECT" as const;
 
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
@@ -301,6 +307,7 @@ export class FrameReadError extends Error {
       | "FRAME_READ_UNKNOWN_OP"
       | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
       | typeof FRAME_PROJECT_NOT_IN_SPACE
+      | typeof FRAME_READ_NOT_BY_PROJECT
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -900,8 +907,8 @@ export async function frameRead(
   ) {
     throw new FrameReadError(
       400,
-      FRAME_PROJECT_FILTER_UNSUPPORTED,
-      `"${op}" reads records that carry no project, so it cannot be read on a project.`
+      FRAME_READ_NOT_BY_PROJECT,
+      `Activity is not filed by project, so "${op}" cannot be read on one. Read what is dated in the project (entities.window), or name its things (subjectIds).`
     );
   }
 

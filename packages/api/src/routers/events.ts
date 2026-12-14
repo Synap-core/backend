@@ -21,6 +21,7 @@ import {
   EVENTS_WINDOW_MAX_LIMIT,
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
+  happenedWindowMaxDays,
   timeWindowProblem,
   type EventsWindowAnswer,
 } from "@synap-core/types/cell-bridge";
@@ -251,6 +252,19 @@ async function readVisibleEvents(
     return name ? { ...event, subjectName: name } : event;
   });
   return { read, events: named };
+}
+
+/** Newest first, then by id: the `(timestamp DESC, id DESC)` position. */
+function byPositionDesc(
+  a: { cursorAt?: string; id: string },
+  b: { cursorAt?: string; id: string }
+): number {
+  // Fixed-width UTC ISO text and lowercase uuids: string order is time order
+  // and Postgres' uuid order.
+  const x = a.cursorAt ?? "";
+  const y = b.cursorAt ?? "";
+  if (x !== y) return x > y ? -1 : 1;
+  return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
 }
 
 export const eventsRouter = router({
@@ -575,7 +589,19 @@ export const eventsRouter = router({
       })
     )
     .query(async ({ ctx, input }): Promise<EventsWindowAnswer> => {
-      const problem = timeWindowProblem(input.from, input.to);
+      // The cap scales with how narrow the read is (THE time caps,
+      // `TIME_READ_CAPS.happened`): a month wide, a quarter for one session
+      // or named types, a year for named subjects of named types.
+      const problem = timeWindowProblem(
+        input.from,
+        input.to,
+        happenedWindowMaxDays({
+          subjectIds: input.subjectIds?.length,
+          subjectTypes: Boolean(input.subjectTypes?.length),
+          sessionId: Boolean(input.sessionId),
+          types: Boolean(input.types?.length),
+        })
+      );
       if (problem)
         throw new TRPCError({ code: "BAD_REQUEST", message: problem });
       const before = input.cursor
@@ -587,7 +613,7 @@ export const eventsRouter = router({
           message: "`cursor` is not a page's nextCursor.",
         });
       }
-      const { read, events } = await readVisibleEvents(ctx, {
+      const filters: VisibleEventsFilters = {
         fromDate: input.from,
         toDateExclusive: input.to,
         workspaceId: input.workspaceId,
@@ -601,17 +627,53 @@ export const eventsRouter = router({
           : [...EVENTS_WINDOW_INTENT_PHASES],
         ...(before ? { before } : {}),
         lean: true,
-        // One row past the page says whether another page exists.
+        // By timestamp alone: the index walks backward and stops at the
+        // limit. With `id` too the hot chunk is sorted whole first (617-648
+        // ms a pod-wide page, MEASURED); the tie at the page's edge is
+        // settled below.
+        orderByTimestampOnly: true,
+      };
+      // One row past the page says whether another page exists.
+      const first = await readVisibleEvents(ctx, {
+        ...filters,
         limit: input.limit + 1,
       });
-      const page = read.slice(0, input.limit);
+      const rows = [...first.read].sort(byPositionDesc);
+      let page = rows.slice(0, input.limit);
+      const named = new Map(first.events.map((e) => [e.id, e]));
+      const edge = page[page.length - 1]?.cursorAt;
+      if (
+        rows.length > input.limit &&
+        edge &&
+        rows[input.limit]!.cursorAt === edge
+      ) {
+        // A tie crosses the page's edge: SQL returned only some of the rows
+        // of that instant, in no set order. Read that instant's rows in the
+        // full position order (an index probe on the timestamp, then a sort
+        // of that one instant), so the cursor never skips or repeats one.
+        const tie = await readVisibleEvents(ctx, {
+          ...filters,
+          atTimestamp: edge,
+          orderByTimestampOnly: false,
+          limit: input.limit,
+        });
+        for (const e of tie.events) named.set(e.id, e);
+        page = [
+          ...page.filter((r) => r.cursorAt !== edge),
+          ...[...tie.read].sort(byPositionDesc),
+        ].slice(0, input.limit);
+      }
       const last = page[page.length - 1];
-      const kept = new Set(page.map((e) => e.id));
       return {
         from: input.from.toISOString(),
         to: input.to.toISOString(),
-        items: events
-          .filter((e) => kept.has(e.id))
+        // The page's rows in position order; a row the roster rule withheld
+        // (`readVisibleEvents`) is left out, never named.
+        items: page
+          .flatMap((r) => {
+            const e = named.get(r.id);
+            return e ? [e] : [];
+          })
           .map((e) => ({
             id: e.id,
             at: e.cursorAt ?? e.timestamp.toISOString(),
@@ -637,7 +699,7 @@ export const eventsRouter = router({
                 : null,
           })),
         nextCursor:
-          read.length > input.limit && last?.cursorAt
+          rows.length > input.limit && last?.cursorAt
             ? encodeEventsWindowCursor(last.cursorAt, last.id)
             : null,
       };

@@ -150,3 +150,34 @@ describe("searchEvents — the window options", () => {
     expect(row!.metadata).toBeUndefined();
   });
 });
+
+describe("searchEvents — the page order a window read uses", () => {
+  it("orderByTimestampOnly sends ORDER BY timestamp DESC alone (the index walks backward); the default keeps id", async () => {
+    seen.length = 0;
+    await repo.searchEvents({
+      ...WINDOW,
+      lean: true,
+      orderByTimestampOnly: true,
+      limit: 3,
+    });
+    expect(seen[0]).toMatch(/ORDER BY timestamp DESC LIMIT/);
+    seen.length = 0;
+    await repo.searchEvents({ ...WINDOW, lean: true, limit: 3 });
+    expect(seen[0]).toMatch(/ORDER BY timestamp DESC, id DESC LIMIT/);
+  });
+
+  it("the cursor bounds the timestamp index (timestamp <=) and atTimestamp reads one instant", async () => {
+    seen.length = 0;
+    const rows = await repo.searchEvents({
+      ...WINDOW,
+      lean: true,
+      before: { at: "2026-12-02T10:00:00.123002Z", id: ids.sameMsB },
+      atTimestamp: "2026-12-02T10:00:00.123001Z",
+      limit: 10,
+    });
+    expect(seen[0]).toMatch(
+      /timestamp <= \$\d+::timestamptz AND \(timestamp < /
+    );
+    expect(names(rows)).toEqual(["sameMsA"]);
+  });
+});
