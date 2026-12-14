@@ -57,8 +57,7 @@ BEGIN
   IF NOT edge_partial THEN
     DROP INDEX IF EXISTS "idx_links_unique_edge_l2";
     CREATE UNIQUE INDEX "idx_links_unique_edge_l2"
-      ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type")
-      WHERE "state" = 'active';
+      ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
   END IF;
   IF NOT assign_partial THEN
     DROP INDEX IF EXISTS "idx_links_assigned_to_one_l2";
