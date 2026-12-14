@@ -47,7 +47,7 @@ export type SetPersonTimeZoneResult =
  * overwriting the choice.
  */
 export async function setPersonTimeZone(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  // Any drizzle handle (db / tx), as `personTimeZone`.
   database: any,
   input: { userId: string; timeZone: string; source: TimeZoneSource }
 ): Promise<SetPersonTimeZoneResult> {
