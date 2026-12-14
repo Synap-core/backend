@@ -162,6 +162,7 @@ import {
   workspaces,
   workspaceMembers,
   apiKeys,
+  sessionRunners,
 } from "@synap/database";
 import {
   recordSessionEvaluation,
@@ -288,6 +289,8 @@ describe("session evaluations", () => {
       focusSessions,
       eventOutbox,
       lifecycleTransitionOutbox,
+      // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+      sessionRunners,
       playbooks,
       playbookRuns,
       proposals,

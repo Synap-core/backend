@@ -71,6 +71,7 @@ import {
   projectTracks,
   projects,
   proposals,
+  sessionRunners,
 } from "@synap/database/schema";
 import {
   backfillHoldWaits,
@@ -260,6 +261,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     projects,
     projectTracks,
     proposals,

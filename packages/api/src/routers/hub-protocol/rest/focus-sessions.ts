@@ -5205,6 +5205,34 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // The claim is a write on the session: the key's grant must allow a
+      // session update where the session counts (the PATCH door's check,
+      // `sessionGrantWorkspaceId`). A session that is not the person's is
+      // `claimRun`'s refusal (SESSION_NOT_YOURS below, never 404).
+      const [place] = await db
+        .select({
+          workspaceId: focusSessions.workspaceId,
+          projectId: focusSessions.projectId,
+          metadata: focusSessions.metadata,
+        })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, id), eq(focusSessions.userId, acting.userId))
+        )
+        .limit(1);
+      if (place) {
+        const write = {
+          subjectType: "focus_session",
+          action: "update",
+          projectId: place.projectId,
+          data: { id },
+        } as const;
+        const denial = await grantWriteDenial({
+          ...write,
+          workspaceId: await sessionGrantWorkspaceId(place, write),
+        });
+        if (denial) return c.json({ error: denial }, 403);
+      }
       // The row's client: the request's named conversation, else the key's.
       const requestKey = getRequestClientKey();
       const named = parseRunnerClientKey(requestKey);
@@ -5240,7 +5268,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       logger.error({ err, id }, "focus-sessions.run-claim failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
-        500
+        httpStatusForTrpcError(err) as never
       );
     }
   });
