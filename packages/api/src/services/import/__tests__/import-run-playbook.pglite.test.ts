@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
     paused: false,
   })),
   recheck: vi.fn(async (_input: unknown) => ({ status: "not_found" })),
+  notices: [] as Array<{ sessionId: string; content: string }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,6 +51,13 @@ vi.mock("@synap/database", async (importOriginal) => {
       realOpen({ ...input, database: db }),
   };
 });
+// The room line (its own suite): here only that the run says it is unbound.
+vi.mock("../../agent-dispatch/binding-call.js", () => ({
+  postSessionNotice: async (sessionId: string, content: string) => {
+    h.notices.push({ sessionId, content });
+    return true;
+  },
+}));
 vi.mock("../../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => h.owner,
 }));
@@ -70,7 +78,10 @@ import {
   IMPORT_PLAYBOOK_DEFINITION,
   IMPORT_STAGE_KEYS,
 } from "../import-playbook.js";
-import { ensureIntakeSession } from "../../intake/ensure-intake-session.js";
+import {
+  ensureIntakeSession,
+  IMPORT_NAME_TAKEN_NOTICE,
+} from "../../intake/ensure-intake-session.js";
 import { writeImportCuration } from "../../imports/session.js";
 import {
   followCurationPhase,
@@ -97,6 +108,7 @@ beforeEach(async () => {
   h.owner = USER;
   h.advance.mockClear();
   h.recheck.mockClear();
+  h.notices.length = 0;
 });
 
 async function playbookRows() {
@@ -244,10 +256,34 @@ describe("the import door mints the run FOLLOWING the playbook, by id", () => {
     expect(row.current_stage).toBeNull();
   });
 
-  it("with no Import playbook on the pod, the run is minted unbound, as before", async () => {
+  it("with no Import playbook and none seedable (no owner yet), the run is minted unbound, as before", async () => {
+    h.owner = null;
     const row = await session(await mintImport());
     expect(row.playbook_id).toBeNull();
     expect(row.stages).toEqual([]);
+  });
+
+  it("a fresh pod whose boot seed was skipped: the first import seeds the playbook and follows it", async () => {
+    expect(await playbookRows()).toHaveLength(0);
+    const row = await session(await mintImport());
+    const [seeded] = await playbookRows();
+    expect(seeded).toBeDefined();
+    expect(row.playbook_id).toBe(seeded!.id);
+    expect(row.stages.map((st) => st.key)).toEqual([...IMPORT_STAGE_KEYS]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("a person's own 'Import' leaves the run unbound, and its room says so", async () => {
+    await q(
+      `insert into playbooks (workspace_id, created_by, name, goal_template, status, stages, criteria, metadata)
+       values (null, $1, 'Import', 'mine', 'active', '[]'::jsonb, '[]'::jsonb, '{}'::jsonb)`,
+      [USER]
+    );
+    const id = await mintImport();
+    expect((await session(id)).playbook_id).toBeNull();
+    expect(h.notices).toEqual([
+      { sessionId: id, content: IMPORT_NAME_TAKEN_NOTICE },
+    ]);
   });
 });
 
@@ -297,6 +333,7 @@ describe("the curate phase and the run's stage never disagree", () => {
   });
 
   it("a run minted before the playbook is not moved: still readable as it was", async () => {
+    h.owner = null;
     const id = await mintImport(); // no playbook on the pod: unbound
     expect(
       await followCurationPhase({
@@ -373,6 +410,7 @@ describe("moveImportRunStage — only an import run, only a declared stage", () 
       })
     ).toBe("not_import_run");
     await q(`delete from playbooks`);
+    h.owner = null; // and none seeded
     const unbound = await mintImport();
     expect(
       await moveImportRunStage({
