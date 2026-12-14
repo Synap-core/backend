@@ -240,7 +240,11 @@ async function readVisibleEvents(
   const userId = requireUserId(ctx.userId);
   const read = await getEventRepository().searchEvents({
     ...filters,
-    visibleWhere: eventVisibleWhereFor(ctx),
+    // One session asked: the floor checks that session once (finding 0e616b68).
+    visibleWhere: eventVisibleWhereFor(
+      ctx,
+      filters.sessionId ? { sessionId: filters.sessionId } : {}
+    ),
   });
   const events = await omitUnreadableSessionEvents(read, {
     userId,
