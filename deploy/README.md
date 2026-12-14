@@ -195,6 +195,14 @@ The backend also reads search readiness itself: `/health` reports `search`
 **Search** alert after about 6 minutes down. Index writes missed meanwhile
 are recorded in the database and reindexed once search is ready again.
 
+The console reports its own usability too: `GET /api/health` on pod admin
+answers 503 `degraded: "render-errors"` while it has failed 3 or more server
+renders in the last 60 s (`POD_ADMIN_HEALTH_ERROR_THRESHOLD`; it recovers by
+itself when the window passes), with `errors.renderLast60s`, `lastDigest` and
+`lastAt`, never a message. The container healthcheck reads
+`/api/health?probe=liveness` (always 200), so this signal never makes heal
+restart the console: a restart does not fix a render bug.
+
 The disk is guarded the same way: a host image build (`--from-source`) stops
 itself when less than `SYNAP_BUILD_MIN_FREE_MB` (3072) would stay free, and
 when less than `SYNAP_DISK_LOW_MB` (5120) is free the heal tick runs the disk
