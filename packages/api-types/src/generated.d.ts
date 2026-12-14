@@ -7962,6 +7962,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"profileSlug",
 		"limit"
 	];
+	readonly "entities.window": readonly [
+		"from",
+		"to",
+		"statusCategories",
+		"timeZone",
+		"limit"
+	];
+	readonly "events.window": readonly [
+		"from",
+		"to",
+		"subjectIds",
+		"sessionId",
+		"types",
+		"subjectTypes",
+		"cursor",
+		"limit"
+	];
 	readonly "find.things": readonly [
 		"query",
 		"catalogs",
@@ -8221,6 +8238,36 @@ export interface CellBridgeDeclaredWrite {
 }
 export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
 declare const FRAME_READ_UNDECLARED: "FRAME_READ_UNDECLARED";
+/** Who did it: a person, or an agent acting for one. */
+export interface EventsWindowActor {
+	kind: "agent" | "person";
+	id: string;
+}
+/** One thing that happened, lean: never its payload. */
+export interface EventsWindowItem {
+	id: string;
+	/** When it happened, ISO-8601 at microsecond precision. */
+	at: string;
+	/** The event's type (`entity.update.completed`, `dev.pr_merged`...). */
+	type: string;
+	/** What it happened to; `name` when the viewer may read it. */
+	subject: {
+		id: string;
+		name?: string;
+		type: string;
+	} | null;
+	workspaceId: string | null;
+	sessionId: string | null;
+	actor: EventsWindowActor | null;
+}
+/** One page of `events.window`, newest first. */
+export interface EventsWindowAnswer {
+	from: string;
+	to: string;
+	items: EventsWindowItem[];
+	/** Pass back as `cursor` for the next (older) page; null on the last. */
+	nextCursor: string | null;
+}
 /**
  * What a frame is ABOUT, and the brand it draws in (frame contract v3).
  *
@@ -16222,6 +16269,7 @@ export interface EventRecord {
 	sessionId?: string;
 	appId?: string;
 	ceilingExempt?: boolean;
+	cursorAt?: string;
 }
 /**
  * One bucket of agent-run spend — a UTC day, or the whole window (`total`).
@@ -50868,6 +50916,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ceilingExempt?: boolean;
 				correlationId?: string;
 				costUsd?: number | null;
+				cursorAt?: string;
 				data: Record<string, unknown>;
 				eventType: string;
 				finishReason?: string;
@@ -50893,6 +50942,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				version: number;
 				workspaceId?: string;
 			})[];
+		}>;
+		window: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: string | undefined;
+				from: unknown;
+				limit?: number | undefined;
+				sessionId?: string | undefined;
+				subjectIds?: string[] | undefined;
+				subjectTypes?: string[] | undefined;
+				to: unknown;
+				types?: string[] | undefined;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: EventsWindowAnswer;
 		}>;
 	}>>;
 	feeds: import("@trpc/server").TRPCBuiltRouter<{
