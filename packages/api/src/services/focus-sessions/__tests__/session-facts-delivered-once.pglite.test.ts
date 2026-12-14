@@ -98,8 +98,10 @@ vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
 vi.mock("../accept-on-engagement.js", () => ({
   acceptDraftOnEngagement: async () => undefined,
 }));
-vi.mock("../notify-needs-you.js", () => ({
+vi.mock("../notify-needs-you.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   notifySessionNeedsYou: async () => false,
+  settleSessionNeedsYou: async () => undefined,
 }));
 vi.mock("../block-guidelines.js", () => ({
   guidanceForBlockedSlots: async () => undefined,
