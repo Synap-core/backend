@@ -87,6 +87,13 @@ export interface AuditLogOpts {
    * leave a proposal APPROVED but never materialized). Default false = best-effort.
    */
   throwOnError?: boolean;
+  /**
+   * The row's id and timestamp, when the fact is also OWED (`oweEvent`): the
+   * owed event's, so this row IS the fact's one `events` row. Default: a
+   * fresh id, now.
+   */
+  id?: string;
+  timestamp?: Date;
 }
 
 /**
@@ -145,7 +152,7 @@ export async function auditLog(
     });
 
     return await eventRepo.append({
-      id: event.id,
+      id: opts.id ?? event.id,
       version: event.version,
       type: event.type,
       subjectId: event.subjectId,
@@ -178,7 +185,7 @@ export async function auditLog(
           }
         : {}),
       source: event.source,
-      timestamp: event.timestamp,
+      timestamp: opts.timestamp ?? event.timestamp,
       correlationId: event.correlationId,
     });
   } catch (error) {

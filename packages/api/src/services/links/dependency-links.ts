@@ -18,10 +18,11 @@
  *
  *   1. {@link insertDependencyEdge} / {@link deleteDependencyEdge} — THE store
  *      write (the one `blocked_by` / `replaces` producer; the
- *      `blocked-by-one-producer` tripwire pins it). Every write emits
- *      `link.create.completed` / `link.delete.completed` through
- *      `recordDomainMutation`, so automations can trigger on a dependency
- *      being declared or dropped. Session↔session callers
+ *      `blocked-by-one-producer` tripwire pins it), through THE link write
+ *      door (`links-service.ts`): every write owes
+ *      `link.create.completed` / `link.delete.completed` in its
+ *      transaction, so automations can trigger on a dependency being
+ *      declared or dropped. Session↔session callers
  *      (`session-blocked-by.ts`) floor ownership THEN call this.
  *   2. {@link validateDependencyEdge} — the endpoint floor: both kinds allowed,
  *      no self edge, BOTH endpoints visible to the caller through the canonical
@@ -53,7 +54,6 @@
  * read. Telling never moves anything: no status change, no wake.
  */
 
-import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
@@ -61,7 +61,6 @@ import {
   or,
   inArray,
   links,
-  LINK_UNIQUE_EDGE_CONFLICT,
   entities,
   focusSessions,
   projectTracks,
@@ -106,7 +105,13 @@ import {
   checkPermissionOrPropose,
   type IssuerTrust,
 } from "../../utils/permission-check.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import {
+  LINK_EVENT_SUBJECT,
+  commitLinkWrite,
+  deleteLinks,
+  insertLinks,
+  type LinkActor,
+} from "./links-service.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import { linkProposalTitle } from "./link-proposal-title.js";
 import { ARM_NOT_A_DECISION, armOptionProblem } from "./arm-option.js";
@@ -115,67 +120,11 @@ import {
   notTakenRecordedSql,
 } from "../focus-sessions/session-closed-as.js";
 
-const logger = createLogger({ module: "dependency-links" });
+/** The event subject for a `links` row: the door's (`links-service.ts`). */
+export { LINK_EVENT_SUBJECT };
 
-/** The event subject for a `links` row (`@synap-core/types/events` SUBJECT_TYPES). */
-export const LINK_EVENT_SUBJECT = "link" as const;
-
-export interface DependencyEdgeInput {
-  fromType: string;
-  fromId: string;
-  toType: string;
-  toId: string;
-  linkType: WorkLinkType;
-}
-
-/** Who/what the write is attributed to, for the event spine. */
-export interface LinkAttribution {
-  agentUserId?: string | null;
-  /** The proposal that authorized it (auto-approved receipt or approval). */
-  proposalId?: string | null;
-  sessionId?: string | null;
-}
-
-/**
- * `link.<action>.completed` — the log row + the automation fan-out, in one
- * door. Payload `{ linkType, fromType, fromId, toType, toId }`. Never throws:
- * the edge is already written, and a failed log must not undo it (the log
- * helper reports its own failures).
- */
-export function recordLinkMutation(
-  action: "create" | "delete",
-  row: {
-    id: string;
-    workspaceId: string | null;
-    fromType: string;
-    fromId: string;
-    toType: string;
-    toId: string;
-    linkType: string;
-  },
-  userId: string,
-  attribution: LinkAttribution = {}
-): void {
-  void recordDomainMutation({
-    subjectType: LINK_EVENT_SUBJECT,
-    action,
-    subjectId: row.id,
-    userId,
-    workspaceId: row.workspaceId,
-    agentUserId: attribution.agentUserId ?? undefined,
-    proposalId: attribution.proposalId ?? undefined,
-    sessionId: attribution.sessionId ?? undefined,
-    data: {
-      linkType: row.linkType,
-      fromType: row.fromType,
-      fromId: row.fromId,
-      toType: row.toType,
-      toId: row.toId,
-    },
-  }).catch((err) => {
-    logger.error({ err, linkId: row.id, action }, "link event emit failed");
-  });
-}
+/** Who/what the write is attributed to, for the event spine (the door's actor, less the person). */
+export type LinkAttribution = Omit<LinkActor, "userId">;
 
 /**
  * THE store write for a dependency / replacement edge. Callers have ALREADY
@@ -191,33 +140,31 @@ export async function insertDependencyEdge(input: {
   attribution?: LinkAttribution;
 }): Promise<{ inserted: number; linkId?: string }> {
   const { edge } = input;
-  const inserted = await db
-    .insert(links)
-    .values({
-      workspaceId: input.workspaceId,
-      fromType: edge.fromType as never,
-      fromId: edge.fromId,
-      toType: edge.toType as never,
-      toId: edge.toId,
-      linkType: edge.linkType,
-      createdBy: input.createdBy,
-      metadata: input.metadata ?? {},
-    })
-    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
-    .returning({ id: links.id });
-  const linkId = inserted[0]?.id;
-  if (linkId) {
-    recordLinkMutation(
-      "create",
-      { id: linkId, workspaceId: input.workspaceId, ...edge },
-      input.createdBy,
-      input.attribution
-    );
-  } else {
+  // THE door: the row and its `link.create.completed` commit together.
+  const written = await commitLinkWrite((tx) =>
+    insertLinks(
+      tx,
+      [
+        {
+          workspaceId: input.workspaceId,
+          fromType: edge.fromType as never,
+          fromId: edge.fromId,
+          toType: edge.toType as never,
+          toId: edge.toId,
+          linkType: edge.linkType,
+          metadata: input.metadata ?? {},
+          createdBy: input.createdBy,
+        },
+      ],
+      { ...input.attribution, userId: input.createdBy }
+    )
+  );
+  const linkId = written.rows[0]?.id;
+  if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
     await restampArmOption(edge, input.metadata);
   }
-  return { inserted: inserted.length, ...(linkId ? { linkId } : {}) };
+  return { inserted: written.rows.length, ...(linkId ? { linkId } : {}) };
 }
 
 /** The edges whose `metadata.primary` names a goal's primary parent or pillar. */
@@ -366,34 +313,27 @@ async function hasOtherPrimary(
   );
 }
 
-/** THE delete. Emits `link.delete.completed` per row actually removed. */
+/**
+ * THE delete. Owes `link.delete.completed` per row removed, in its
+ * transaction. Still a delete that says "this stopped holding" (reason
+ * `expresses_change`): L5 turns it into a release that keeps the row.
+ */
 export async function deleteDependencyEdge(input: {
   edge: DependencyEdgeInput;
   userId: string;
   attribution?: LinkAttribution;
 }): Promise<{ removed: number }> {
-  const { edge } = input;
-  const deleted = await db
-    .delete(links)
-    .where(
-      and(
-        eq(links.fromType, edge.fromType as never),
-        eq(links.fromId, edge.fromId),
-        eq(links.toType, edge.toType as never),
-        eq(links.toId, edge.toId),
-        eq(links.linkType, edge.linkType)
-      )
+  const written = await commitLinkWrite((tx) =>
+    deleteLinks(
+      tx,
+      { edge: input.edge },
+      {
+        actor: { ...input.attribution, userId: input.userId },
+        reason: "expresses_change",
+      }
     )
-    .returning({ id: links.id, workspaceId: links.workspaceId });
-  for (const row of deleted) {
-    recordLinkMutation(
-      "delete",
-      { id: row.id, workspaceId: row.workspaceId, ...edge },
-      input.userId,
-      input.attribution
-    );
-  }
-  return { removed: deleted.length };
+  );
+  return { removed: written.rows.length };
 }
 
 /** The existing row's id, for an idempotent re-link. */
