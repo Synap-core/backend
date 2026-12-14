@@ -160,7 +160,7 @@ export function buildImportQualityReport(
       metric: filesFailed,
     });
     nextUpgrades.push(
-      "Re-run failed paths alone, or raise timeouts / use analyzeLarge for big notes."
+      "Re-run the files that failed on their own, or split very large notes."
     );
   }
 

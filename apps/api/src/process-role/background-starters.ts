@@ -578,8 +578,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // IoC: fill the import-corpus handler slot owned by @synap/jobs with
       // the orchestrator binding. jobs owns the queue + worker; api (which
       // alone may import the orchestrator) fills the slot here at boot —
-      // respecting the one-way api → jobs dependency. analyzeLarge produces
-      // a governed import.graph PROPOSAL (never a direct write); the job
+      // respecting the one-way api → jobs dependency. The corpus analyze
+      // files a governed import graph PROPOSAL (`capture.graph`, never a
+      // direct write); the job
       // says in the run session when it starts, finishes or fails
       // (services/import/import-corpus-job.ts).
       {
