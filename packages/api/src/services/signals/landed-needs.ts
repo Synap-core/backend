@@ -31,7 +31,10 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import type { ObjectNextAction } from "@synap-core/types/units";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
-import { resolveLandedObjects } from "../proposals/landed-read.js";
+import {
+  landedDataSql,
+  resolveLandedObjects,
+} from "../proposals/landed-read.js";
 import type { LandedNeedSignalInput } from "./needs-you-union.js";
 import {
   ACCESS_REQUEST_SCAN_LIMIT,
@@ -73,7 +76,9 @@ export async function listLandedNeedsPerson(args: {
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       targetId: proposals.targetId,
-      data: proposals.data,
+      // Only the keys the landed read uses (finding d6a044f9: the whole
+      // payload, ~3 KB a row for 101 rows a call, was 3.9% of DB time).
+      data: landedDataSql(proposals.data),
       workspaceId: proposals.workspaceId,
       updatedAt: proposals.updatedAt,
     })

@@ -948,19 +948,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/signals/landed-needs.ts": {
-        "count": 1,
-        "reason": "COSTLY, filed as finding d6a044f9 with its fix; listLandedNeedsPerson; qid 8812446285718831815, ~101 rows/call with whole data. FIX NOW: project the keys read (materialized, landed, ...); the OR filter still reads data",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 38532,
-          "meanMs": 300.2,
-          "totalS": 11568.0,
-          "sharePct": 3.904
-        },
-        "reviewBy": "2027-01-15"
-      },
       "packages/api/src/services/signals/needs-you-context.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); proposalRows",
