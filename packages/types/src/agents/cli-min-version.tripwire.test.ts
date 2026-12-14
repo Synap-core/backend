@@ -19,12 +19,13 @@
  * lineage, so "the newest tag reachable from the pin" would force the
  * minimum down to 1.12.0.
  *
- * Runs wherever synap-cli is laid out beside this checkout (backend CI's
- * layout, at its pin in sibling-pins.json; the devbox gates), so a bump of
- * that pin runs it again. Off CI with no checkout it skips with the reason;
- * in CI an absent checkout fails. When it runs, a registry it cannot read,
- * or a `latest` that is not a version, FAILS it: it never passes on what it
- * did not read.
+ * It reads npm, never the checkout: a synap-cli checkout beside this one
+ * (backend CI's layout at its pin in sibling-pins.json; the devbox gates)
+ * only decides whether it runs, so a bump of that pin selects it again. In
+ * CI (`CI` set, not an isolated checkout) it always runs, checkout or not;
+ * off CI with no checkout it skips with the reason. When it runs, a
+ * registry it cannot read, or a `latest` that is not a version, FAILS it:
+ * it never passes on what it did not read.
  *
  * NOT COVERED: a pod's raise-only override `SYNAP_MIN_CLI_VERSION` (an
  * operator's emergency act, read at runtime).

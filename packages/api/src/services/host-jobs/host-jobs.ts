@@ -710,8 +710,7 @@ export async function noteHostRunnerRefused(
 // ── CLI update (0511) ───────────────────────────────────────────────────────
 
 /** Why an open update was ended before a new one was queued. */
-export const CLI_UPDATE_DID_NOT_TAKE =
-  "The computer did not pick the update up.";
+const CLI_UPDATE_DID_NOT_TAKE = "The computer did not pick the update up.";
 /** Why an open update its runner stopped answering on was ended. */
 export const CLI_UPDATE_STOPPED_ANSWERING =
   "The computer stopped answering while the update ran.";

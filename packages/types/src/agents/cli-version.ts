@@ -160,7 +160,7 @@ export const CLI_UPDATE_TAKES_MS = 10 * 60_000;
 export const CLI_UPDATE_COUNTS_MS = 24 * 60 * 60_000;
 
 /** The newest `cli_update` job of a computer, as its state reads it. */
-export interface CliUpdateJobLike {
+interface CliUpdateJobLike {
   status: string;
   queuedAt: Date | string;
   /** When the computer's runner took it; null/absent while nobody has. */

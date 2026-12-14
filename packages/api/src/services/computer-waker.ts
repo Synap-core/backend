@@ -31,7 +31,7 @@ import { cliMinimumVersion } from "./cli-minimum.js";
 export const WAKE_LEASE_MS = 2 * 60_000;
 
 /** A computer's newest waker stamp: when it polled, and the version it said. */
-export interface WakerStamp {
+interface WakerStamp {
   at: Date;
   version: string | null;
 }

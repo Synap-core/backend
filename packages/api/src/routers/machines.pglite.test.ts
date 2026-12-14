@@ -78,6 +78,7 @@ import {
 import { machineKeyState } from "../services/machine-roster.js";
 import { machinesRouter } from "./machines.js";
 import {
+  CLI_UPDATE_STOPPED_ANSWERING,
   finishHostJob,
   leaseHostJob,
 } from "../services/host-jobs/host-jobs.js";
@@ -722,7 +723,18 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
   });
 
   it("refuses a folder that is not a full path or is too wide; a stranger and a key are refused", async () => {
-    for (const bad of ["code", "/a/../etc", "", "/", "~", "/Users/me"])
+    for (const bad of [
+      "code",
+      "/a/../etc",
+      "",
+      "/",
+      "~",
+      "/Users/me",
+      "/.",
+      "~/.",
+      "/Users/me/.",
+      "/Users//me",
+    ])
       await expect(
         caller(HUMAN).setTrustedFolders({
           machineId: pc,
@@ -883,7 +895,7 @@ describe("machines.setAutoUpdate / setTrustedFolders / updateCli", () => {
     );
     expect(dead).toEqual({
       status: "failed",
-      error: "The computer stopped answering while the update ran.",
+      error: CLI_UPDATE_STOPPED_ANSWERING,
     });
   });
 });

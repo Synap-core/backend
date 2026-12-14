@@ -508,53 +508,40 @@ async function loadMachineViews(
     .where(inArray(users.hostUserId, machineIds));
 
   const hostedIds = hosted.map((a) => a.id);
-  // Each hosted agent's newest add from pod admin (`agent_add`): one read,
-  // bounded by these agents.
-  const adds = hostedIds.length
-    ? await db
-        .selectDistinctOn([drizzleSql`${hostJobs.spec} ->> 'agentUserId'`], {
-          agentUserId: drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
-          status: hostJobs.status,
-          queuedAt: hostJobs.queuedAt,
-          templateSlug: drizzleSql<
-            string | null
-          >`${hostJobs.spec} ->> 'templateSlug'`,
-          error: hostJobs.error,
-        })
-        .from(hostJobs)
-        .where(
-          and(
-            // The computers' own jobs first: the queue index's lead column.
-            inArray(hostJobs.machineUserId, machineIds),
-            eq(hostJobs.kind, "agent_add"),
-            inArray(
-              drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
-              hostedIds
+  // Each hosted agent's newest add from pod admin (`agent_add`), bounded by
+  // these agents; each computer's newest "Update now" (`cli_update`),
+  // bounded by these computers; and the keys of the computers and what they
+  // host: three independent reads, run together.
+  const principalIds = [...machineIds, ...hostedIds];
+  const [adds, updates, keys] = await Promise.all([
+    hostedIds.length
+      ? db
+          .selectDistinctOn([drizzleSql`${hostJobs.spec} ->> 'agentUserId'`], {
+            agentUserId: drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
+            status: hostJobs.status,
+            queuedAt: hostJobs.queuedAt,
+            templateSlug: drizzleSql<
+              string | null
+            >`${hostJobs.spec} ->> 'templateSlug'`,
+            error: hostJobs.error,
+          })
+          .from(hostJobs)
+          .where(
+            and(
+              // The computers' own jobs first: the queue index's lead column.
+              inArray(hostJobs.machineUserId, machineIds),
+              eq(hostJobs.kind, "agent_add"),
+              inArray(
+                drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
+                hostedIds
+              )
             )
           )
-        )
-        .orderBy(
-          drizzleSql`${hostJobs.spec} ->> 'agentUserId'`,
-          desc(hostJobs.queuedAt)
-        )
-    : [];
-  const lastAddOf = new Map(
-    adds.map((r) => [
-      r.agentUserId,
-      {
-        status: r.status,
-        queuedAt: r.queuedAt,
-        templateSlug: r.templateSlug,
-        error: r.error,
-      },
-    ])
-  );
-
-  // Each computer's newest "Update now" (`cli_update`), bounded by these
-  // computers, and the keys of the computers and what they host: two
-  // independent reads, run together.
-  const principalIds = [...machineIds, ...hostedIds];
-  const [updates, keys] = await Promise.all([
+          .orderBy(
+            drizzleSql`${hostJobs.spec} ->> 'agentUserId'`,
+            desc(hostJobs.queuedAt)
+          )
+      : [],
     db
       .selectDistinctOn([hostJobs.machineUserId], {
         machineUserId: hostJobs.machineUserId,
@@ -588,6 +575,18 @@ async function loadMachineViews(
       .from(apiKeys)
       .where(inArray(apiKeys.userId, principalIds)),
   ]);
+  const lastAddOf = new Map(
+    adds.map((r) => [
+      r.agentUserId,
+      {
+        status: r.status,
+        queuedAt: r.queuedAt,
+        templateSlug: r.templateSlug,
+        error: r.error,
+      },
+    ])
+  );
+
   const lastUpdateOf = new Map(
     updates.map((r) => [
       r.machineUserId,

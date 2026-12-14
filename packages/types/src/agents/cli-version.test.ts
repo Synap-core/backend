@@ -203,6 +203,12 @@ describe("trusted folders", () => {
       "/Users/me/",
       "/home",
       "/home/me",
+      // A `.` or an empty part the CLI resolves away to one of the above.
+      "/.",
+      "~/.",
+      "/Users/me/.",
+      "/Users//me",
+      "/Users/me/./",
     ])
       expect(isTrustedFolderPath(wide), wide).toBe(false);
   });

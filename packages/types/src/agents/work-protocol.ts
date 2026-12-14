@@ -98,7 +98,7 @@ export function computerTakesOf(meta: unknown): WorkProtocol[] | null {
 /** The most folders a computer trusts. */
 export const TRUSTED_FOLDERS_MAX = 20;
 /** The longest path a trusted folder may have. */
-export const TRUSTED_FOLDER_MAX_LENGTH = 500;
+const TRUSTED_FOLDER_MAX_LENGTH = 500;
 
 /**
  * Folders too wide to trust: the whole disk, the folder of every home, and a
@@ -110,9 +110,12 @@ const TOO_WIDE_FOLDER = /^(?:\/|~|\/root|\/(?:Users|home)(?:\/[^/]+)?)$/;
 
 /**
  * A folder a computer may trust: an absolute path (`/…`) or one under its
- * home (`~/…`), with no `..` segment (a path that climbs out of what it
- * names is never a trust), and never the whole disk or a home folder itself
- * ({@link TOO_WIDE_FOLDER}). macOS and Linux first (decision 99fec634).
+ * home (`~/…`), and never the whole disk or a home folder itself
+ * ({@link TOO_WIDE_FOLDER}). Every part after the first names a folder: no
+ * `.` or `..` and no empty part (`//`). The CLI resolves the path, so
+ * `/.`, `~/.`, `/Users/me/.` or `/Users//me` would trust the whole disk or a
+ * home folder past the check. Pure string work, no Node `path` (this package
+ * runs in browsers too). macOS and Linux first (decision 99fec634).
  */
 export function isTrustedFolderPath(path: unknown): path is string {
   if (typeof path !== "string") return false;
@@ -121,8 +124,12 @@ export function isTrustedFolderPath(path: unknown): path is string {
   if (path !== path.trim() || /[\0\r\n]/.test(path)) return false;
   if (!(path.startsWith("/") || path === "~" || path.startsWith("~/")))
     return false;
-  if (TOO_WIDE_FOLDER.test(path.replace(/(.)\/+$/, "$1"))) return false;
-  return !path.split("/").includes("..");
+  const folder = path.replace(/(.)\/+$/, "$1");
+  if (TOO_WIDE_FOLDER.test(folder)) return false;
+  return folder
+    .split("/")
+    .slice(1)
+    .every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 /**

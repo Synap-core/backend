@@ -58,7 +58,7 @@ export type HostJobWireKind = (typeof HOST_JOB_WIRE_KINDS)[number];
  * `jobKinds`: the computer's own jobs, not an installation's.
  */
 export const HOST_JOB_OPT_IN_KINDS = ["agent_add", "cli_update"] as const;
-export type HostJobOptInKind = (typeof HOST_JOB_OPT_IN_KINDS)[number];
+type HostJobOptInKind = (typeof HOST_JOB_OPT_IN_KINDS)[number];
 
 /** Each log end, in UTF-8 bytes, as the box runner's. */
 export const HOST_LOG_CAP = 64 * 1024;
@@ -562,7 +562,7 @@ export interface LeasedAgentAddJob {
  * restarting`; the pod checks the update by the version the computer's next
  * poll says (`X-Synap-Runner`), never by the finish.
  */
-export interface LeasedCliUpdateJob {
+interface LeasedCliUpdateJob {
   id: string;
   kind: "cli_update";
   leaseId: string;
