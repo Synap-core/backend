@@ -75,6 +75,15 @@ vi.mock("@synap/database", async (importOriginal) => {
     emitMessageEvent: async () => undefined,
   };
 });
+// A completed turn here DID its work: this suite is about what the turn end
+// does next, not about judging the turn (`run-turn-end-failed` owns
+// no_effect). Until A6 the judgement's read failed in this fixture (no
+// `events` table) and a failed read answers "applied"; with `events` stood up
+// for the questions' Waits it is pinned instead of relied on by accident.
+vi.mock("../turn-effect.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  judgeTurnEffect: async () => "applied" as const,
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
