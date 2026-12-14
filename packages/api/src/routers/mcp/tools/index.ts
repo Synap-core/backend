@@ -615,6 +615,11 @@ const SESSION_OUTCOMES_INPUT = z
         .describe(
           "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning."
         ),
+      subjectKey: z
+        .string()
+        .max(120)
+        .optional()
+        .describe("With an ask: '<namespace>:<what>' naming its subject."),
       ref: z
         .xor([
           z.strictObject({
@@ -3701,6 +3706,11 @@ export function toolDefinitions() {
           .describe(
             "ONE line: what moves once they answer ('the EU launch deploy')."
           ),
+        subjectKey: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("'<namespace>:<what>' naming the question's subject."),
         blockedReason: z
           .enum(BLOCKED_REASONS)
           .optional()
