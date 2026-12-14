@@ -92,7 +92,9 @@ export const HANDED_STALE_RESUME_DAYS = workClockIn("stuck", "days");
  * days, each marked `resume` with `quietSince`. Never one the agent STARTED
  * itself: the starter is always on the roster, and that is not work handed to
  * it (plan v2 S8). One rule, `sessionHandedToAgentSql`, the one "nobody is
- * running it" reads too. Owner-floored
+ * running it" reads too. Each item says when the agent was last put on
+ * the session's roster (`handedAt`, `sessionHandedAtSql`): a worker compares
+ * it with its run's claim to tell a session handed back to it. Owner-floored
  * (`focus_sessions` is owner-private); `scheduled` is excluded for the same
  * reason `listOpenFocusSessions` excludes it (future work, not now).
  */
@@ -112,6 +114,7 @@ export async function readHandedToYou(
       drizzleSql,
       focusSessions,
       users,
+      sessionHandedAtSql,
       sessionHandedToAgentSql,
     } = await import("@synap/database");
     const { IN_FLIGHT_SESSION_STATUSES } =
@@ -147,6 +150,7 @@ export async function readHandedToYou(
         status: focusSessions.status,
         channelId: focusSessions.channelId,
         expectedOutputs: focusSessions.expectedOutputs,
+        handedAt: sessionHandedAtSql(agentUserId),
       })
       .from(focusSessions)
       .where(
@@ -175,6 +179,8 @@ export async function readHandedToYou(
         id: r.id,
         goal: r.goal,
         startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
+        // When THIS agent was last put on the roster (`sessionHandedAtSql`).
+        handedAt: new Date(r.handedAt).toISOString(),
         ...(r.status === "stale"
           ? { resume: true as const, quietSince: quietSince.get(r.id) ?? null }
           : {}),

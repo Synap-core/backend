@@ -69,6 +69,7 @@ import {
 import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
 import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { AGENT_PENDING_PROPOSAL_CAP } from "../../../utils/permission-check.js";
 
@@ -637,6 +638,8 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
   const WAKES = randomUUID(); // waker polled 30 s ago, "Wakes agents" on
   const SWITCH_OFF = randomUUID(); // waker polled 30 s ago, switch off
   const LAPSED = randomUUID(); // waker last polled 5 min ago, switch on
+  const OLD_CLI = randomUUID(); // waker polled 30 s ago on a CLI below the minimum
+  const NO_VERSION = randomUUID(); // waker polled 30 s ago, said no version (not outdated)
   const AGENT_ON = (m: string) => `${m.slice(0, 8)}-agent`;
   let wr: Awaited<ReturnType<typeof readAgentsForHandoff>>;
   const wrow = (machine: string) =>
@@ -647,10 +650,12 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       `insert into users (id, email, name, user_type) values ($1, 'w@x.test', 'W', 'human')`,
       [OWNER_W]
     );
-    for (const [m, on, polledAgo] of [
-      [WAKES, true, 30_000],
-      [SWITCH_OFF, false, 30_000],
-      [LAPSED, true, 5 * 60_000],
+    for (const [m, on, polledAgo, version] of [
+      [WAKES, true, 30_000, CLI_MIN_VERSION],
+      [SWITCH_OFF, false, 30_000, CLI_MIN_VERSION],
+      [LAPSED, true, 5 * 60_000, CLI_MIN_VERSION],
+      [OLD_CLI, true, 30_000, "1.12.0"],
+      [NO_VERSION, true, 30_000, null],
     ] as const) {
       await q(
         `insert into users (id, email, name, user_type, agent_type, created_by_user_id, agent_metadata) values ($1, $2, $3, 'agent', 'machine', $4, $5::jsonb)`,
@@ -665,9 +670,9 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       // The waker's lease: the stamp on the COMPUTER's own key, a `user_pat`
       // as the device flow mints it (`machine-connect.ts`), never hub_inbound.
       await q(
-        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, worker_served_at, created_at)
-         values ($1, $2, 'user_pat', $3, true, $4, $4, now())`,
-        [randomUUID(), m, OWNER_W, ago(polledAgo)]
+        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, worker_served_at, worker_served_version, created_at)
+         values ($1, $2, 'user_pat', $3, true, $4, $4, $5, now())`,
+        [randomUUID(), m, OWNER_W, ago(polledAgo), version]
       );
       // A Claude Code on it that nothing runs now (used, never served).
       const a = randomUUID();
@@ -702,6 +707,25 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       state: "cant_wake",
       how: "runner",
       why: "computer_offline",
+    });
+  });
+
+  it("a waker whose CLI is below the minimum reads cli_outdated (plan d8d386c6 §2)", () => {
+    expect(wrow(OLD_CLI).wake).toEqual({
+      state: "cant_wake",
+      how: "runner",
+      why: "cli_outdated",
+    });
+  });
+
+  it("a waker that said no version reads can_wake: the poll's door lets it work, so the roster agrees (cliVersionBelow)", () => {
+    // The door is the one rule: `cliOutdatedRefusal` refuses only a version
+    // it can read below the minimum, so the wake rule never calls a computer
+    // out of date that the door lets work.
+    expect(wrow(NO_VERSION).wake).toEqual({
+      state: "can_wake",
+      how: "runner",
+      why: null,
     });
   });
 });

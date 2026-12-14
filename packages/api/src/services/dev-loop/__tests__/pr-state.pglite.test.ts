@@ -54,7 +54,9 @@ import {
   FOLLOW_UP_LEAD_MS,
   LIVE_BUILD_LOOKBACK_MS,
   PR_FACT_LEAD_MS,
+  PR_FACT_UNANCHORED_LOOKBACK_MS,
   prFactsSinceFor,
+  prFactsSinceUnanchored,
   pullRequestKey,
   readPullRequestStates,
 } from "../pr-state.js";
@@ -84,6 +86,11 @@ const REPO = "Synap-core/backend";
 const HEAD = "d7e01700a5f860ea52015459760c2a4061be5d7d";
 const MERGE = "a2dd31c0d5f860ea52015459760c2a4061be5d7d";
 const reader = { userId: OWNER, roster: true };
+/**
+ * The bound every read passes (`since` is required, finding bd8582d0): before
+ * every fixture fact, so the folds below read them all.
+ */
+const SINCE = { since: new Date(Date.UTC(2026, 0, 1)) };
 
 const at = (min: number) =>
   new Date(Date.UTC(2026, 9, 27, 10, min)).toISOString();
@@ -194,7 +201,9 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
         { repo: REPO, number: 285 },
         { repo: "synap-core/BACKEND", number: 286 },
       ],
-      reader
+      reader,
+      undefined,
+      SINCE
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 285 }))).toEqual({
       state: "merged",
@@ -221,7 +230,9 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
         { repo: REPO, number: 287 },
         { repo: REPO, number: 288 },
       ],
-      reader
+      reader,
+      undefined,
+      SINCE
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 287 }))).toEqual({
       state: "merged",
@@ -241,16 +252,23 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
   it("a PR with no recorded fact is ABSENT, never guessed", async () => {
     const states = await readPullRequestStates(
       [{ repo: REPO, number: 999 }],
-      reader
+      reader,
+      undefined,
+      SINCE
     );
     expect(states.size).toBe(0);
   });
 
   it("another reader sees only their own facts", async () => {
-    const states = await readPullRequestStates([{ repo: REPO, number: 286 }], {
-      userId: STRANGER,
-      roster: true,
-    });
+    const states = await readPullRequestStates(
+      [{ repo: REPO, number: 286 }],
+      {
+        userId: STRANGER,
+        roster: true,
+      },
+      undefined,
+      SINCE
+    );
     expect(states.get(pullRequestKey({ repo: REPO, number: 286 }))).toEqual({
       state: "merged",
       liveOnPod: null,
@@ -302,7 +320,9 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
     });
     const states = await readPullRequestStates(
       [{ repo: REPO, number: 290 }],
-      reader
+      reader,
+      undefined,
+      SINCE
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 290 }))).toEqual({
       state: "open",
@@ -334,7 +354,8 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
           { repo: REPO, number: 286 },
         ],
         reader,
-        counted
+        counted,
+        SINCE
       ),
       // The same PRs, asked in another order and case.
       readPullRequestStates(
@@ -343,7 +364,8 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
           { repo: REPO, number: 285 },
         ],
         reader,
-        counted
+        counted,
+        SINCE
       ),
     ]);
     // One PR-facts query and one follow-up query, not two of each.
@@ -356,11 +378,17 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
 
     // A different reader floor is a different read.
     await Promise.all([
-      readPullRequestStates([{ repo: REPO, number: 286 }], reader, counted),
+      readPullRequestStates(
+        [{ repo: REPO, number: 286 }],
+        reader,
+        counted,
+        SINCE
+      ),
       readPullRequestStates(
         [{ repo: REPO, number: 286 }],
         { userId: STRANGER, roster: true },
-        counted
+        counted,
+        SINCE
       ),
     ]);
     expect(selects).toBe(6);
@@ -372,7 +400,8 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
         { repo: REPO, number: 286 },
       ],
       reader,
-      counted
+      counted,
+      SINCE
     );
     expect(selects).toBe(8);
   });
@@ -405,9 +434,15 @@ describe("readPullRequestStates — one read per request, bounded, projected", (
           { repo: REPO, number: 286 },
         ],
         reader,
-        counted
+        counted,
+        SINCE
       ),
-      readPullRequestStates([{ repo: REPO, number: 285 }], reader, counted),
+      readPullRequestStates(
+        [{ repo: REPO, number: 285 }],
+        reader,
+        counted,
+        SINCE
+      ),
     ]);
     // One PR-facts query and one follow-up, for both callers.
     expect(box.selects).toBe(2);
@@ -462,7 +497,9 @@ describe("readPullRequestStates — one read per request, bounded, projected", (
     h.seen.length = 0;
     const states = await readPullRequestStates(
       [{ repo: REPO, number: 285 }],
-      reader
+      reader,
+      undefined,
+      SINCE
     );
     // The fold still gets what it needs (state, checks, deployed).
     expect(
@@ -477,16 +514,42 @@ describe("readPullRequestStates — one read per request, bounded, projected", (
     }
   });
 
-  it("prFactsSinceFor: the earliest session's start less the lead; unknown when a start is", () => {
+  it("prFactsSinceFor: the earliest session's start less the lead; an unknown start counts as the unanchored lookback, never unbounded", () => {
     const a = new Date(Date.UTC(2026, 11, 1));
     const b = "2026-12-03T00:00:00.000Z";
-    expect(prFactsSinceFor([b, a])?.getTime()).toBe(
+    const now = new Date(Date.UTC(2026, 11, 14));
+    expect(prFactsSinceFor([b, a], now).getTime()).toBe(
       a.getTime() - PR_FACT_LEAD_MS
     );
     expect(PR_FACT_LEAD_MS).toBe(7 * DAY);
-    expect(prFactsSinceFor([a, null])).toBeUndefined();
-    expect(prFactsSinceFor([a, "not a date"])).toBeUndefined();
-    expect(prFactsSinceFor([])).toBeUndefined();
+    const unanchored = prFactsSinceUnanchored(now).getTime();
+    expect(unanchored).toBe(now.getTime() - PR_FACT_UNANCHORED_LOOKBACK_MS);
+    expect(PR_FACT_UNANCHORED_LOOKBACK_MS).toBe(90 * DAY);
+    expect(prFactsSinceFor([a, null], now).getTime()).toBe(unanchored);
+    expect(prFactsSinceFor([a, "not a date"], now).getTime()).toBe(unanchored);
+    expect(prFactsSinceFor([], now).getTime()).toBe(unanchored);
+    // A start older than the lookback still wins: the bound is the earliest.
+    const old = new Date(Date.UTC(2026, 0, 1));
+    expect(prFactsSinceFor([old, null], now).getTime()).toBe(
+      old.getTime() - PR_FACT_LEAD_MS
+    );
+  });
+
+  it("every events read of a state read carries a constant lower time bound (finding bd8582d0)", async () => {
+    h.seen.length = 0;
+    const states = await readPullRequestStates(
+      [{ repo: REPO, number: 285 }],
+      reader,
+      undefined,
+      SINCE
+    );
+    expect(states.get(pullRequestKey({ repo: REPO, number: 285 }))?.state).toBe(
+      "merged"
+    );
+    const reads = h.seen.filter((q) => /from "events"/.test(q));
+    // Non-vacuity: the PR facts read and its follow-up.
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    for (const q of reads) expect(q).toMatch(/"timestamp" >= \$/);
   });
 });
 
@@ -514,7 +577,7 @@ describe("withPullRequestStates — the packet's PR work units", () => {
   });
 
   it("a PR with facts carries prState with its word; one without, and a branch, carry none", async () => {
-    const out = await withPullRequestStates(units(), reader);
+    const out = await withPullRequestStates(units(), reader, undefined, SINCE);
     if (out.status !== "ok") throw new Error("section unavailable");
     expect(out.items[0]!.prState).toEqual({
       status: "ok",
@@ -535,7 +598,12 @@ describe("withPullRequestStates — the packet's PR work units", () => {
   it("a FAILED read is 'unavailable' on each PR unit, never absent — and the units stay listed", async () => {
     await h.client!.exec(`alter table events rename to events_away;`);
     try {
-      const out = await withPullRequestStates(units(), reader);
+      const out = await withPullRequestStates(
+        units(),
+        reader,
+        undefined,
+        SINCE
+      );
       if (out.status !== "ok") throw new Error("section unavailable");
       expect(out.items).toHaveLength(3);
       expect(out.items[0]!.prState).toMatchObject({ status: "unavailable" });
@@ -622,6 +690,7 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
 
   it("a merge in the running build reads true; one the build lacks reads false", async () => {
     const states = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: pod,
     });
     expect(liveOf(states, 401)).toBe(true);
@@ -637,17 +706,20 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
 
   it("an unknown build, or one the snapshot did not measure, reads null — never false", async () => {
     const unknown = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: { sha: null, repo: pod.repo },
     });
     expect(liveOf(unknown, 401)).toBeNull();
     expect(liveOf(unknown, 402)).toBeNull();
     const redeployed = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: { sha: "7".repeat(40), repo: pod.repo },
     });
     expect(liveOf(redeployed, 401)).toBeNull();
     expect(liveOf(redeployed, 402)).toBeNull();
     // no snapshot in the lookback (a clock two days on): not measured
     const later = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: pod,
       now: new Date(Date.now() + 2 * LIVE_BUILD_LOOKBACK_MS),
     });
@@ -656,12 +728,14 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
 
   it("an image that names no repo (built from source) reads the measure that saw its sha: the mark, not absent", async () => {
     const fromSource = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: { sha: BUILD, repo: null },
     });
     expect(liveOf(fromSource, 401)).toBe(true);
     expect(liveOf(fromSource, 402)).toBe(false);
     // no measure saw this sha: "not known", with why, on every merge
     const unseen = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: { sha: "6".repeat(40), repo: null },
     });
     const facts = unseen.get(pullRequestKey({ repo: REPO, number: 401 }));
@@ -671,6 +745,7 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
     });
     // the unknown build of the test above says why too
     const unstamped = await readPullRequestStates(asked, reader, db, {
+      ...SINCE,
       runningBuild: { sha: null, repo: pod.repo },
     });
     expect(
@@ -696,7 +771,9 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
             state: "open",
           })),
         },
-        reader
+        reader,
+        undefined,
+        SINCE
       );
       if (out.status !== "ok") throw new Error("section unavailable");
       expect(out.items[0]!.prState).toMatchObject({

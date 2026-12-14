@@ -253,6 +253,9 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   // The inputs a cell may declare and their one parser (frame contract v9),
   // which the renderer-bundle check applies to a cell's `inputs`.
   "../cell-bridge/proposed-input.js": "../cell-bridge/proposed-input.ts",
+  // The presentations a cell may declare and their one parser, which the
+  // renderer-bundle check applies to a cell's `presentation`.
+  "../cell-bridge/cell-presentation.js": "../cell-bridge/cell-presentation.ts",
   // The subject and installed-cell shapes the content types and the local
   // pack contract read (content-types.ts, local-pack.ts) and the cell refs
   // the pack walk answers (renderer-packs.ts); all type-only. The resolution

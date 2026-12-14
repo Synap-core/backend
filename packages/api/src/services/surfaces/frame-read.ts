@@ -153,6 +153,7 @@ import {
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
+  CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
   isCellBridgeReadOp,
@@ -181,6 +182,7 @@ import {
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectEntitiesCount,
+  readProjectEntitiesWindow,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -242,6 +244,12 @@ export const FRAME_PROJECT_FILTER_UNSUPPORTED =
  * instead, the same answer as a project that does not exist.
  */
 export const FRAME_PROJECT_NOT_IN_SPACE = "FRAME_PROJECT_NOT_IN_SPACE" as const;
+/**
+ * An op whose records are not filed by project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`:
+ * activity), read on a project, lens or filter (400): the frame says the
+ * reason, never shows an empty list as the project's.
+ */
+export const FRAME_READ_NOT_BY_PROJECT = "FRAME_READ_NOT_BY_PROJECT" as const;
 
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
@@ -299,6 +307,7 @@ export class FrameReadError extends Error {
       | "FRAME_READ_UNKNOWN_OP"
       | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
       | typeof FRAME_PROJECT_NOT_IN_SPACE
+      | typeof FRAME_READ_NOT_BY_PROJECT
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -889,6 +898,19 @@ export async function frameRead(
       );
     }
   }
+  // An op whose records carry no project (frame contract 33): on a project,
+  // lens or filter, the pod cannot narrow it, and the whole floor under a
+  // project's heading would be wrong. Refused, never answered unnarrowed.
+  if (
+    (input.projectId || projectFilter) &&
+    CELL_BRIDGE_PROJECT_REFUSED_OPS.has(op)
+  ) {
+    throw new FrameReadError(
+      400,
+      FRAME_READ_NOT_BY_PROJECT,
+      `Activity is not filed by project, so "${op}" cannot be read on one. Read what is dated in the project (entities.window), or name its things (subjectIds).`
+    );
+  }
 
   let surface: LoadedSurface | null;
   let notYours = false;
@@ -1101,6 +1123,9 @@ export async function frameRead(
     }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params);
+    }
+    if (op === "entities.window") {
+      return readProjectEntitiesWindow(ctx, input.projectId, params);
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)

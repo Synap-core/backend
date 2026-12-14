@@ -43,10 +43,15 @@ const SUBJECT_TYPE: Record<StatusOfAnswerType, TransitionSubjectType> = {
   run: "playbook_run",
 };
 
-/** The subject type each effect MOVES (its target's door). */
+/**
+ * The subject type each effect MOVES (its target's door) when what it is
+ * linked to moves. `null` for the explicit-target effects (R3): their via is
+ * the thing that moved itself (`subject`), already listed as a rule that
+ * FIRES on it, and `notify`, `run_flow` and `start_playbook` move nothing.
+ */
 const EFFECT_TARGET: Record<
   ReactionDeclaration["do"]["effect"],
-  TransitionSubjectType
+  TransitionSubjectType | null
 > = {
   meet_outcomes: "slot",
   pause_session: "focus_session",
@@ -55,6 +60,11 @@ const EFFECT_TARGET: Record<
   // W6's built-in: a stage whose work is all met moves its session on.
   advance_stage: "focus_session",
   roll_up: "entity",
+  notify: null,
+  resume: null,
+  close_ask: null,
+  run_flow: null,
+  start_playbook: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
@@ -69,7 +79,10 @@ export function ruleFiresOn(
 
 /** Does this rule move this subject (when what it is linked to moves)? Pure. */
 export function ruleMoves(r: ReactionDeclaration, s: ReactionSubject): boolean {
-  if (EFFECT_TARGET[r.do.effect] !== SUBJECT_TYPE[s.type]) return false;
+  const moved = EFFECT_TARGET[r.do.effect];
+  if (!moved || moved !== SUBJECT_TYPE[s.type]) return false;
+  // A rule on the thing itself fires on it; it is not listed twice.
+  if (r.via.link === "subject") return false;
   // D2's rule moves only a thing some session's stage declares `onApproved`
   // for; nothing here reads that, so it is not listed on every thing.
   if (r.via.link === "slot_stage") return false;

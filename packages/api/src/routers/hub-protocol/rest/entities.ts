@@ -12,6 +12,7 @@
  * on the parent `OpenAPIHono` (see hub-protocol-rest.ts).
  */
 
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { createRoute, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
@@ -77,6 +78,7 @@ import {
 import {
   createGovernedFileEntityFromBuffer,
   createGovernedFileEntityForStoredDocument,
+  assertUploadPropertiesAskFree,
   type GovernedFileEntityResult,
 } from "../../create-governed-file-entity.js";
 import { checkHubRateLimit } from "../../../utils/hub-protocol-rate-limit.js";
@@ -866,7 +868,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
       "when its records happen: at, start, end or due) fall in `[from, to)`, " +
       "in a space (`workspaceId`), a project (`projectId`) or the project " +
       "inside a space (both). One read across every kind; each record says " +
-      "which field matched and its role. A window spans at most 93 days. " +
+      "which field matched and its role. " +
+      `A window spans at most ${TIME_READ_CAPS.dated.wideDays} days. ` +
       "An empty window is `items: []`; `temporalFields: 0` means nothing " +
       "declares a date yet.",
     request: {
@@ -3366,6 +3369,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
     const agentUserId = c.get("agentUserId") as string | undefined;
     const title = typeof body.title === "string" ? body.title : undefined;
     try {
+      // Before the stored document exists: a refusal leaves nothing behind.
+      assertUploadPropertiesAskFree(fields.properties, agentUserId);
       const fin = await storeDocumentFromPresignedUpload({
         userId,
         uploadToken,

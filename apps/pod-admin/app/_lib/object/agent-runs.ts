@@ -52,6 +52,15 @@ export interface HolderRunnerLike {
   lastSeenAt: string | null;
   exitCode?: string | null;
   verdict?: string | null;
+  /** It replaced an earlier run of the session by its claim (the run fence); absent = none. */
+  tookOver?: {
+    epoch: number | null;
+    from: {
+      /** Its computer's name, else the host it named; null = unknown. */
+      computer: string | null;
+      lastSeenAt: string;
+    };
+  };
 }
 
 export interface HolderLike {
@@ -96,6 +105,13 @@ export type SessionRunView =
       /** What the run says it is doing ("Working", "Waiting for your answer"). */
       label: string;
       since: string | null;
+      /**
+       * It took over from an earlier run that stopped answering (the run
+       * fence): its run number, the earlier run's computer (its name, else
+       * the host it named, as the pod reads it; null = unknown) and when that
+       * run was last heard from. Absent = none.
+       */
+      tookOver?: { epoch: number; computer: string | null; stoppedAt: string };
     }
   | {
       kind: "ended";
@@ -186,15 +202,26 @@ export function sessionRunView(
     return { kind: "none" };
   }
   if (runner.live) {
+    const computer = runComputer(agent);
+    const took = runner.tookOver;
     return {
       kind: "live",
       agent: runAgent(agent),
-      computer: runComputer(agent),
+      computer,
       tone: resolveWaitKindState(holder.waitKind).tone,
       label:
         resolveRunnerStateLabel(runner.state) ||
         resolveWaitKindLabel(holder.waitKind),
       since: runner.stateSince ?? holder.since,
+      ...(took && took.epoch !== null
+        ? {
+            tookOver: {
+              epoch: took.epoch,
+              computer: took.from.computer,
+              stoppedAt: took.from.lastSeenAt,
+            },
+          }
+        : {}),
     };
   }
   return {
@@ -407,7 +434,8 @@ export type WakeFixDoorKind = "move" | "marketplace" | "computer";
  * the sentence): no_template → the Marketplace; no_computer (the agent is on
  * no computer) → its agent page's "Computer" section, where it is moved onto
  * one (`#computer`); no_waker, computer_offline, wakes_off → its computer's
- * "Starts its agents" card (`#start-agents`). paused has no page: it is
+ * "Starts its agents" card (`#start-agents`); cli_outdated → its computer's
+ * update card (`#update`), where "Update now" is. paused has no page: it is
  * resumed in place (`notRunningActs`). No page fits the rest
  * (binding_broken: the roster names no connector; no_template_wake: nothing
  * starts it) → null, no act. A page needs no door to itself: on the agent's
@@ -436,6 +464,13 @@ export function wakeFixDoor(
         ? {
             kind: "computer",
             href: `${at.computerHref(at.computerId)}#${START_AGENTS_ANCHOR}`,
+          }
+        : null;
+    case "cli_outdated":
+      return at.computerId
+        ? {
+            kind: "computer",
+            href: `${at.computerHref(at.computerId)}#${UPDATE_ANCHOR}`,
           }
         : null;
     default:
@@ -477,6 +512,8 @@ export function notRunningFixOf(
 /** The computer page's anchors a fix lands on (focused on arrival). */
 export const START_AGENTS_ANCHOR = "start-agents";
 export const TAKES_ANCHOR = "takes";
+/** The computer page's update card ("Update now"): a `cli_outdated` fix lands here. */
+export const UPDATE_ANCHOR = "update";
 /** The agent page's "Computer" section, where it is moved onto one. */
 export const MOVE_ANCHOR = "computer";
 

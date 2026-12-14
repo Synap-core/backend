@@ -172,11 +172,16 @@ describe("SpaceMap — what the page draws", () => {
     plainPlanNote(map(), "space");
   });
 
-  it("with a bundle that lacks the cell (no plan): the same plain note", () => {
+  it("with a bundle that lacks the cell: the renderers are older, never a plan note", () => {
     h.status = status([
       { key: "cell:synap-renderers:board", runtime: "frame" },
     ]);
-    plainPlanNote(map(), "space");
+    const out = map();
+    expect(out).toContain("renderers are older than the map");
+    expect(out).toContain("Display &gt; Renderers");
+    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("<iframe");
   });
 
   it("on a project with no plan: the note speaks of the project", () => {

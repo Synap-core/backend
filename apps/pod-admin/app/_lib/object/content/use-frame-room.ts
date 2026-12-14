@@ -26,7 +26,7 @@ import {
   identitySlotForKind,
   identityToken,
 } from "@synap-core/types/vocabulary";
-import { POD_URL } from "../../../../lib/trpc";
+import { podUrl } from "../../../../lib/pod-address";
 import type { BridgeClient } from "./html-bridge-reads";
 import type {
   FrameRoomRelay,
@@ -184,7 +184,7 @@ export function useFrameRoom(input: {
             ...(editorSchema !== undefined ? { editorSchema } : {}),
           },
           frame: () => frameRef.current(),
-          url: POD_URL,
+          url: podUrl(),
           askTicket: (args) => client.realtime.roomTicket.mutate(args),
           updateDocument: (args) => client.documents.update.mutate(args),
           user,

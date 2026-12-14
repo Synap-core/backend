@@ -37,6 +37,7 @@ import {
 } from "@synap-core/types/agents";
 import { randomUUID } from "crypto";
 import type { SlotAsk } from "@synap/playbooks";
+import type { AskResolvesWhen } from "@synap-core/types/ask";
 import { TRPCError } from "@trpc/server";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import {
@@ -122,6 +123,12 @@ export interface PostChannelMessageParams {
    * `ask` (`fileRoomQuestionOnSlot`); absent ⇒ a free-text answer.
    */
   ask?: SlotAsk;
+  /**
+   * With a `question` + `slotLabel`: what answers it without the person (A7),
+   * vetted by the post door BEFORE posting (`vetRoomQuestionResolvesWhen`);
+   * filed with the question on its slot (the block door checks it again).
+   */
+  resolvesWhen?: AskResolvesWhen;
   /**
    * With a `question` + `slotLabel`: the provider tool call this card asks the
    * person to approve (`RoomPostMeta.confirmationId`). SERVER-INTERNAL — set
@@ -317,6 +324,7 @@ async function fileSlotQuestion(
       slotLabel: params.slotLabel,
       question: content,
       ...(params.ask ? { ask: params.ask } : {}),
+      ...(params.resolvesWhen ? { resolvesWhen: params.resolvesWhen } : {}),
       agentUserId,
       userId,
       messageId,

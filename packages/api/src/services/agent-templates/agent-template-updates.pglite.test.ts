@@ -296,7 +296,7 @@ describe("the update plan of an agent template", () => {
       comparedBy: "field",
       installedVersion: "h-1",
       latestVersion: "h-2",
-      counts: { updates: 2, yours: 1, both: 1, same: 14 },
+      counts: { updates: 2, yours: 1, both: 1, same: 15 },
       needs: "choice",
     });
     expect(plan.rows[0]).toMatchObject({ rowKind: "agent", rowId: CLAUDE_ID });
@@ -313,6 +313,7 @@ describe("the update plan of an agent template", () => {
       toolGroups: "same",
       // 0496: declared by neither version, compared all the same.
       mcp: "same",
+      home: "same",
       accepts: "same",
       run: "same",
       requires: "same",
@@ -804,6 +805,20 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     expect(await servedTried()).toBe(false);
   });
 
+  it("a home change clears the mark: the program runs with another sign-in and config (review of #1861, S1)", async () => {
+    await markHermes();
+    expect(await servedTried()).toBe(true);
+    const { updateAgentTemplate } = await import("./update.js");
+    expect(
+      await updateAgentTemplate(person(), {
+        id: HERMES_ID,
+        fields: { home: { env: "CODEX_HOME" } },
+      })
+    ).toEqual({ status: "updated" });
+    expect(await mark()).toEqual({ tried_hash: null, tried_at: null });
+    expect(await servedTried()).toBe(false);
+  });
+
   it("an update that leaves wake and run alone keeps the mark", async () => {
     await markHermes();
     const before = await mark();
@@ -837,6 +852,19 @@ describe("the served tried: the catalog's word holds only for the catalog's wake
         fields: {
           wake: { ...WAKE_HERMES, args: ["chat", "-q", "{prompt}", "-v"] },
         },
+      })
+    ).toEqual({ status: "updated" });
+    expect((await row(HERMES_ID)).tried).toBe(true);
+    expect(await servedTried()).toBe(false);
+  });
+
+  it("official and untouched: tried; a person gives it a home the catalog's lacks: not tried", async () => {
+    expect(await servedTried()).toBe(true);
+    const { updateAgentTemplate } = await import("./update.js");
+    expect(
+      await updateAgentTemplate(person(), {
+        id: HERMES_ID,
+        fields: { home: { env: "CODEX_HOME" } },
       })
     ).toEqual({ status: "updated" });
     expect((await row(HERMES_ID)).tried).toBe(true);

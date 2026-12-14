@@ -150,6 +150,12 @@ beforeAll(async () => {
   ids.stranger = await session(STRANGER, "active", url(301));
 });
 
+/**
+ * When the deploy happened: the fixture's own day, so the PR facts' lookback
+ * (`prFactsSinceUnanchored` before the deploy) never moves with the clock.
+ */
+const DEPLOYED_AT = new Date(at(30));
+
 const deploy = {
   target: "pod.example",
   sha: BUILD_SHA,
@@ -159,12 +165,17 @@ const deploy = {
 
 describe("sessionsInDeploy — the open sessions whose recorded PR this build carries", () => {
   it("names exactly the owner's open sessions with a carried PR, sorted", async () => {
-    const got = await sessionsInDeploy({ userId: OWNER, data: deploy });
+    const got = await sessionsInDeploy({
+      userId: OWNER,
+      data: deploy,
+      occurredAt: DEPLOYED_AT,
+    });
     expect(got).toEqual([ids.carried, ids.carriedPaused].sort());
   });
 
   it("a build naming the merge commit itself carries it even with no builtAt", async () => {
     const got = await sessionsInDeploy({
+      occurredAt: DEPLOYED_AT,
       userId: OWNER,
       data: { target: "pod.example", sha: MERGE_301 },
     });
@@ -173,6 +184,7 @@ describe("sessionsInDeploy — the open sessions whose recorded PR this build ca
 
   it("a build made before every merge carries nothing", async () => {
     const got = await sessionsInDeploy({
+      occurredAt: DEPLOYED_AT,
       userId: OWNER,
       data: { ...deploy, builtAt: at(0) },
     });
@@ -180,7 +192,11 @@ describe("sessionsInDeploy — the open sessions whose recorded PR this build ca
   });
 
   it("another person's deploy reaches only their own sessions", async () => {
-    const got = await sessionsInDeploy({ userId: STRANGER, data: deploy });
+    const got = await sessionsInDeploy({
+      userId: STRANGER,
+      data: deploy,
+      occurredAt: DEPLOYED_AT,
+    });
     // The stranger recorded no PR facts: nothing they can see was merged.
     expect(got).toEqual([]);
   });

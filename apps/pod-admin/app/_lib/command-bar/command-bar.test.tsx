@@ -159,13 +159,24 @@ describe("mounted once, above both route groups", () => {
     expect(files).toContain("open/[type]/[id]/page.tsx");
   });
 
+  /** Files that draw `tag`, or import it to draw (a default component prop). */
+  const using = (tag: string) =>
+    files.filter((f) => {
+      const text = readFileSync(join(APP_ROOT, f), "utf8");
+      return (
+        new RegExp(`<${tag}\\b`).test(text) ||
+        new RegExp(`import\\s*\\{[^}]*\\b${tag}\\b[^}]*\\}\\s*from`).test(text)
+      );
+    });
+
   it("the palette is drawn by the bar alone, and the bar by the root providers alone", () => {
     // The resolved bar (frame contract 22) draws pod admin's own palette
-    // or the renderer cell's warm frame; the bar alone draws it.
-    expect(rendering("SearchModal")).toEqual([
+    // or the renderer cell's warm frame (each its default `Builtin` /
+    // `Frame`); the bar alone draws it.
+    expect(using("SearchModal")).toEqual([
       "_lib/command-bar/resolved-command-bar.tsx",
     ]);
-    expect(rendering("CommandBarFrame")).toEqual([
+    expect(using("CommandBarFrame")).toEqual([
       "_lib/command-bar/resolved-command-bar.tsx",
     ]);
     expect(rendering("ResolvedCommandBar")).toEqual([

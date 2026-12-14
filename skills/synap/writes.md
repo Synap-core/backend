@@ -139,6 +139,8 @@ You CAN store content you **hold** — you send it inline. Pick by what you have
 | A **large file** (over 10MB, up to 500MB video)                                             | `synap_request_upload` → PUT the bytes to `uploadUrl` → `synap_store_file({ uploadToken })`     | a `file` entity backed by stored bytes                               |
 | Only a file's **name**, nothing else                                                        | you **cannot** invent it — ask the human/client to provide the content or a link                | —                                                                    |
 
+A body that asks the person something (a `:::synap-ask` block) goes through `synap_create_document({entityId})` (or `synap_update_document` when the entity already has a body): the entity doors refuse a question definition.
+
 **A typed thing with a file → the KIND first, the bytes on it.** When a kind
 exists for the thing (a logo is a `brand-asset`, not a `file`; check the space
 brief or `synap_list_profiles`): (1) resolve-or-create that entity

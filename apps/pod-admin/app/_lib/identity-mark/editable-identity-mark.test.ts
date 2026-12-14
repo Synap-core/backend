@@ -36,8 +36,8 @@ describe("the editable mark", () => {
 });
 
 describe("the picker as a placed control, and its absent words", () => {
-  it("draws the cell with no card chrome (no ring, no Full size row) from a small first height", () => {
-    expect(mark).toContain('chrome="none"');
+  it("places the cell and picks no chrome: that is the cell's own `presentation: control` declaration, read once in CellByKey", () => {
+    expect(mark).not.toMatch(/chrome=/);
     expect(mark).toMatch(/PICKER_FRAME_HEIGHT = 240/);
     expect(mark).toContain("height={PICKER_FRAME_HEIGHT}");
   });

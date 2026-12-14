@@ -105,6 +105,8 @@ case "$*" in
   "compose ps -a -q postgres") echo pgcid ;;
   "compose ps -q --status running postgres") [ -n "${FAKE_TSDB:-}" ] && echo pgcid ;;
   "exec pgcid psql"*"where datallowconn and not datistemplate"*) printf '%s\n' postgres synap ;;
+  "exec pgcid psql -U synap -d synap "*"timescaledb_information.job_stats"*)
+    [ "${FAKE_TSDB_JOBS:-}" = unreadable ] && exit 2; [ -n "${FAKE_TSDB_JOBS:-}" ] && printf '%s\n' "$FAKE_TSDB_JOBS" ;;
   "exec pgcid psql -U synap -d synap "*"extname = 'timescaledb'"*) [ "$FAKE_TSDB" = unreadable ] && exit 2; echo 2.26.4 ;;
   "exec pgcid psql"*"from pg_config where name = 'PKGLIBDIR'"*) echo /usr/lib/postgresql/15/lib ;;
   "exec pgcid psql"*"current_setting('shared_buffers')"*) [ "${FAKE_PG_SB_MB:-}" = unreadable ] && exit 2; echo "${FAKE_PG_SB_MB:-2048}" ;;
@@ -281,6 +283,20 @@ FAKE_TSDB=current FAKE_TSDB_LIBS="2.25.0 2.26.4" doctor healthy --json; rc=$?
   && ok "timescaledb: on the image's newest library → ok" || bad "timescaledb current (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb")]' "$TMP/out")"
 FAKE_TSDB=unreadable FAKE_TSDB_LIBS="2.26.4" doctor healthy --json; rc=$?
 [ "$rc" != 0 ] && finding timescaledb "could not read" && ok "timescaledb: an unreadable extension version is a finding (never 'ok')" || bad "timescaledb unreadable (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb")]' "$TMP/out")"
+
+# ── 12b. TimescaleDB background jobs: a job whose last run failed is a FINDING
+# (the founder's pod: compression failed every run for three weeks, unseen);
+# none failing is ok; an unreadable job state is a finding too, never "ok".
+FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" FAKE_TSDB_JOBS="1000|policy_compression|2026-11-20 15:23 UTC|cannot drop portal \"\" while it is being set up" doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding timescaledb-jobs "job 1000 \\(policy_compression\\) failed its last run; last success: 2026-11-20 15:23 UTC; last error: cannot drop portal" \
+  && finding timescaledb-jobs "timescaledb-update.md" \
+  && ok "timescaledb-jobs: a failing background job is a finding naming the job, its last success, its error and the runbook" || bad "timescaledb-jobs failing (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb-jobs")]' "$TMP/out")"
+FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" doctor healthy --json; rc=$?
+[ "$rc" = 0 ] && jq -e '[.checks[] | select(.check == "timescaledb-jobs" and .severity == "ok")] | length == 1' "$TMP/out" >/dev/null \
+  && ok "timescaledb-jobs: no failing job → ok" || bad "timescaledb-jobs none (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb-jobs")]' "$TMP/out")"
+FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" FAKE_TSDB_JOBS=unreadable doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding timescaledb-jobs "could not read" \
+  && ok "timescaledb-jobs: an unreadable job state is a finding (never 'ok')" || bad "timescaledb-jobs unreadable (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb-jobs")]' "$TMP/out")"
 
 # ── 13. Postgres sized for this pod (synap _pg_oversized): shared_buffers over
 # half of POSTGRES_TUNE_MEMORY is a finding naming `synap tune-postgres`; an

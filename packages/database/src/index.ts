@@ -90,6 +90,7 @@ export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
 export * from "./utils/runner-live.js";
+export * from "./utils/run-fence.js";
 export * from "./utils/stage-run-waiting.js";
 export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
@@ -621,9 +622,23 @@ export {
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
+  holdsWithoutWaits,
   isCheckGateHold,
   lockHeldSubject,
+  type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
+// A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
+// slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
+// what @synap/jobs' evaluator reads is exported.
+export {
+  ASK_WAIT_ORIGIN,
+  askWaitSlotIn,
+  askWaitStanding,
+  endAskWait,
+  isLapseOnlyAskWait,
+  readAskWaitSession,
+  type AskWaitSlot,
+} from "./services/waits/ask-waits.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

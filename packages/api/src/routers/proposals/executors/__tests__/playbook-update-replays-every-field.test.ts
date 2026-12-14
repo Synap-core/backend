@@ -15,8 +15,19 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { updateInputSchema } from "../../../playbooks.js";
 
-/** Gate / attribution fields — not part of the playbook patch. */
-const NOT_REPLAYED = new Set(["id", "agentUserId", "source", "reasoning"]);
+/**
+ * Gate / attribution fields — not part of the playbook patch.
+ * `expectedVersion` is the write's compare-and-set (the version the CALLER
+ * read): it guards a direct write and is deliberately left out of a
+ * proposal's payload, whose reviewer judges the change.
+ */
+const NOT_REPLAYED = new Set([
+  "id",
+  "agentUserId",
+  "source",
+  "reasoning",
+  "expectedVersion",
+]);
 
 describe("playbook/update executor replays every updatable field", () => {
   const src = readFileSync(

@@ -127,6 +127,44 @@ describe("runImportCorpusJob — the run session carries its progress and result
     expect(writes[1]!.patch.result).toBeUndefined();
   });
 
+  it("a placement refusal is said in the room and on the progress; an internal error is not", async () => {
+    const { TRPCError } = await import("@trpc/server");
+    const notices: string[] = [];
+    const { deps, writes } = seams(async () => {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "2 items need a home: Clients/contacts.csv.",
+      });
+    });
+    deps.notice = async (_s, content) => {
+      notices.push(content);
+    };
+    await expect(
+      runImportCorpusJob(payload(), { jobId: JOB }, deps)
+    ).rejects.toThrow("need a home");
+    expect(writes[1]!.patch.progress).toMatchObject({
+      state: "failed",
+      reason: "2 items need a home: Clients/contacts.csv.",
+    });
+    expect(notices.at(-1)).toContain(
+      "Import refused (job 22222222-2222-4222-8222-222222222222): 2 items need a home"
+    );
+
+    // CONTROL: an internal error's text stays in the log.
+    const internal = seams(async () => {
+      throw new Error('relation "x" does not exist');
+    });
+    const said: string[] = [];
+    internal.deps.notice = async (_s, content) => {
+      said.push(content);
+    };
+    await expect(
+      runImportCorpusJob(payload(), { jobId: JOB }, internal.deps)
+    ).rejects.toThrow();
+    expect(internal.writes[1]!.patch.progress.reason).toBeUndefined();
+    expect(said.at(-1)).toContain("the reason is in the pod's log");
+  });
+
   it("a refused job is recorded failed before anything runs", async () => {
     const analyze = vi.fn();
     const { deps, writes, moves } = seams(analyze);

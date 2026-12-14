@@ -203,6 +203,9 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   // a gated tRPC mutation: classified `gated-trpc`.)
   "POST /cell-instances": "checkPermissionOrPropose",
   "PATCH /cell-instances/:id/config": "checkPermissionOrPropose",
+  // rest/focus-sessions.ts — a run claim needs the key's session update right
+  // where the session counts (the PATCH door's check).
+  "POST /focus-sessions/:id/run-claim": "grantWriteDenial",
 };
 
 const ID = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";

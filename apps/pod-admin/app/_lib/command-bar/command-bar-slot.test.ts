@@ -13,14 +13,23 @@
  *    pod admin's own bar (rules out "nothing opens");
  *  - ⌘K before the cell is ready opens pod admin's bar and keeps it for that
  *    opening; a cell that fails while open hands over (rules out "⌘K waits
- *    for a boot" and "a failed boot is an empty bar").
+ *    for a boot" and "a failed boot is an empty bar");
+ *  - words handed to an opening open pod admin's bar (rules out "the cell
+ *    opens empty and drops them");
+ *  - a pending read never drops a ready cell (rules out "the warm frame
+ *    boots again on every first visit");
+ *  - a project page is the project in its own space; a member's space or
+ *    project page is that scope (rules out "every action from ⌘K refused on
+ *    a project page").
  */
 import { describe, expect, it } from "vitest";
 import {
   COMMAND_BAR_SUBJECT,
   barForOpening,
   commandBarContextOf,
+  commandBarScopeOf,
   commandBarSlotOf,
+  heldSlot,
 } from "./command-bar-slot";
 import {
   effectiveRenderersInput,
@@ -172,6 +181,80 @@ describe("the page the cell is told", () => {
       anchor: null,
     });
   });
+
+  it("a member's space or project page (/open/workspace, /open/project) is that scope", () => {
+    const W = "11111111-1111-4111-8111-111111111111";
+    expect(commandBarContextOf(`/open/project/${W}`, null)).toEqual({
+      workspaceId: null,
+      projectId: W,
+      anchor: { kind: "project", id: W },
+    });
+    expect(commandBarContextOf(`/open/workspace/${W}`, null)).toEqual({
+      workspaceId: W,
+      projectId: null,
+      anchor: { kind: "workspace", id: W },
+    });
+    // Not an id: no scope, the anchor alone.
+    expect(commandBarContextOf("/open/project/not-an-id!", null)).toEqual({
+      workspaceId: null,
+      projectId: null,
+      anchor: { kind: "project", id: "not-an-id!" },
+    });
+  });
+});
+
+describe("the bar's scope on a project page", () => {
+  const P = "33333333-3333-4333-8333-333333333333";
+  const S = "22222222-2222-4222-8222-222222222222";
+  const T = "44444444-4444-4444-8444-444444444444";
+  const onProject = { workspaceId: null, projectId: P, anchor: null };
+  const ready = (context: Record<string, unknown>) =>
+    ({ state: "ready", context }) as never;
+
+  it("the project in its own space; with no home space, the first it spans", () => {
+    expect(
+      commandBarScopeOf(onProject, ready({ workspaceId: S, workspaceIds: [T] }))
+    ).toEqual({ workspaceId: S, projectId: P, anchor: null });
+    expect(
+      commandBarScopeOf(
+        onProject,
+        ready({ workspaceId: null, workspaceIds: [T, S] })
+      )
+    ).toEqual({ workspaceId: T, projectId: P, anchor: null });
+  });
+
+  it("unread or failed: the space stays unknown, never guessed", () => {
+    expect(commandBarScopeOf(onProject, { state: "loading" })).toEqual(
+      onProject
+    );
+    expect(
+      commandBarScopeOf(onProject, { state: "failed", error: "down" })
+    ).toEqual(onProject);
+  });
+
+  it("a space page and a pod-wide page are unchanged", () => {
+    const onSpace = { workspaceId: S, projectId: null, anchor: null };
+    const podHome = { workspaceId: null, projectId: null, anchor: null };
+    expect(commandBarScopeOf(onSpace, ready({ workspaceId: T }))).toBe(onSpace);
+    expect(commandBarScopeOf(podHome, ready({ workspaceId: T }))).toBe(podHome);
+  });
+});
+
+describe("the slot held while the next page is read", () => {
+  const cell = { kind: "cell" as const, cellKey: BUNDLE_BAR };
+  it("a ready cell is kept while the next read is pending", () => {
+    expect(heldSlot(cell, { kind: "loading" })).toBe(cell);
+  });
+  it("only an answer replaces it", () => {
+    expect(heldSlot(cell, { kind: "builtin" })).toEqual({ kind: "builtin" });
+    expect(heldSlot(cell, { kind: "cell", cellKey: SPACE_BAR })).toEqual({
+      kind: "cell",
+      cellKey: SPACE_BAR,
+    });
+  });
+  it("nothing answered yet: loading", () => {
+    expect(heldSlot(null, { kind: "loading" })).toEqual({ kind: "loading" });
+  });
 });
 
 describe("which bar one opening shows", () => {
@@ -192,5 +275,18 @@ describe("which bar one opening shows", () => {
   it("kept for the opening: a cell ready meanwhile does not take over; one that fails hands over", () => {
     expect(at(true, true, false, "builtin")).toBe("builtin");
     expect(at(true, false, true, "cell")).toBe("builtin");
+  });
+
+  it("words handed to the opening: pod admin's bar, which opens on them, even with the cell ready", () => {
+    const handed = (current: "cell" | "builtin" | null) =>
+      barForOpening({
+        isOpen: true,
+        cellReady: true,
+        cellFailed: false,
+        handed: true,
+        current,
+      });
+    expect(handed(null)).toBe("builtin");
+    expect(handed("builtin")).toBe("builtin");
   });
 });

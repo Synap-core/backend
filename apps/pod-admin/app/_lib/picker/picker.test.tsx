@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * The picker shell (`picker.tsx`, `model.ts`), on its own, with the words and
- * rows a caller would bring: the rows are pressed buttons in a named group,
+ * rows a caller would bring: the rows are radios in ONE named radio group
+ * (one Tab stop, the arrow keys move and select, the selected row checked),
  * a list caps its rows behind "Show all" (a search or a selection past the cap
  * opens them), the search field appears only above its threshold, the phone's
  * two steps move focus (to the back button, then back to the selected row),
@@ -98,7 +99,7 @@ import {
   usePickerSteps,
   type PickerSteps,
 } from "./picker";
-import { capRows, phoneStepOf, showsSearch } from "./model";
+import { capRows, nextRadioIndex, phoneStepOf, showsSearch } from "./model";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const count = (out: string, re: RegExp) => (out.match(re) ?? []).length;
@@ -214,8 +215,8 @@ describe("showsSearch: the field appears above its threshold, and stays while se
   });
 });
 
-describe("rows: pressed buttons in a named group, never a listbox", () => {
-  it("each row is a button whose pressed state is the selection", () => {
+describe("rows: radios in ONE named radio group, never a listbox", () => {
+  it("each row is a radio whose checked state is the selection, the selected one marked", () => {
     const out = html(
       <PickerList label="Choices">
         <PickerRow
@@ -235,10 +236,12 @@ describe("rows: pressed buttons in a named group, never a listbox", () => {
         />
       </PickerList>
     );
-    expect(out).toContain('role="group"');
+    expect(out).toContain('role="radiogroup"');
     expect(out).toContain('aria-label="Choices"');
-    expect(count(out, /<button type="button" aria-pressed="true"/g)).toBe(1);
-    expect(count(out, /<button type="button" aria-pressed="false"/g)).toBe(1);
+    expect(count(out, /role="radio" aria-checked="true"/g)).toBe(1);
+    expect(count(out, /role="radio" aria-checked="false"/g)).toBe(1);
+    // A check mark, not only a tint, on the selected row alone.
+    expect(count(out, /data-picker-check/g)).toBe(1);
     expect(out).toContain("Suggested");
     expect(out).not.toContain('role="listbox"');
     expect(out).not.toContain('role="option"');
@@ -247,6 +250,49 @@ describe("rows: pressed buttons in a named group, never a listbox", () => {
     expect(html(<PickerGroupTitle>New</PickerGroupTitle>)).toMatch(
       /^<h3[^>]*>New<\/h3>$/
     );
+  });
+});
+
+describe("the keyboard: ONE Tab stop for the rows, the arrows move and select", () => {
+  const radios = (el: HTMLElement) => [
+    ...el.querySelectorAll<HTMLElement>('[role="radio"]'),
+  ];
+  const press = (target: HTMLElement, key: string) =>
+    act(() => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+      );
+    });
+
+  it("nothing selected: the first row is the group's one Tab stop", () => {
+    const el = mount(<Harness />);
+    expect(radios(el).map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+  });
+
+  it("the selected row is the Tab stop; Down selects the next, Up wraps, End the last", () => {
+    const el = mount(<Harness initial="a" />);
+    expect(radios(el).map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+    press(radios(el)[0]!, "ArrowDown");
+    expect(radios(el)[1]!.getAttribute("aria-checked")).toBe("true");
+    expect(radios(el).map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+    press(radios(el)[1]!, "End");
+    expect(radios(el)[2]!.getAttribute("aria-checked")).toBe("true");
+    press(radios(el)[2]!, "ArrowDown");
+    expect(radios(el)[0]!.getAttribute("aria-checked")).toBe("true");
+    press(radios(el)[0]!, "ArrowUp");
+    expect(radios(el)[2]!.getAttribute("aria-checked")).toBe("true");
+    expect(radios(el).filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  });
+
+  it("where each key goes (pure)", () => {
+    expect(nextRadioIndex("ArrowDown", 2, 3)).toBe(0);
+    expect(nextRadioIndex("ArrowRight", 0, 3)).toBe(1);
+    expect(nextRadioIndex("ArrowUp", 0, 3)).toBe(2);
+    expect(nextRadioIndex("ArrowLeft", 1, 3)).toBe(0);
+    expect(nextRadioIndex("Home", 2, 3)).toBe(0);
+    expect(nextRadioIndex("End", 0, 3)).toBe(2);
+    expect(nextRadioIndex("Tab", 0, 3)).toBeNull();
+    expect(nextRadioIndex("ArrowDown", 0, 0)).toBeNull();
   });
 });
 
@@ -266,11 +312,11 @@ describe("the phone's two steps: the list and the preview take turns, focus foll
     expect(document.activeElement).toBe(back);
     // The list pane is hidden on a phone while the preview shows.
     expect(
-      el.querySelector('[role="group"]')?.parentElement?.className
+      el.querySelector('[role="radiogroup"]')?.parentElement?.className
     ).toContain("hidden md:flex");
     act(() => back.click());
     expect(document.activeElement).toBe(rowButton(el, "Row b"));
-    expect(rowButton(el, "Row b").getAttribute("aria-pressed")).toBe("true");
+    expect(rowButton(el, "Row b").getAttribute("aria-checked")).toBe("true");
   });
   it("no back button while nothing is selected", () => {
     const el = mount(<Harness />);

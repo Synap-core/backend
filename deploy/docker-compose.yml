@@ -716,6 +716,11 @@ services:
     # REPLACES the file's, so it must keep `timescaledb`
     # (pg-connection-budget.test.sh I). Takes effect when postgres restarts:
     # the next `synap update` recreates it, its definition having changed.
+    # pg_stat_statements.track_planning: count planning time per statement too
+    # (plan D6, time lane 14 Dec 2026). Off, planning appears in no total: on
+    # the founder's pod an unbounded events read planned in 134-530 ms on a
+    # fresh connection and no statistic showed it. A statistic, not sizing:
+    # it changes no memory and no plan.
     command:
       [
         "postgres",
@@ -723,6 +728,8 @@ services:
         "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}",
         "-c",
         "shared_preload_libraries=timescaledb,pg_stat_statements",
+        "-c",
+        "pg_stat_statements.track_planning=on",
       ]
     volumes:
       - postgres_data:/home/postgres/pgdata

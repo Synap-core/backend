@@ -5,7 +5,14 @@
  * it don't open a sidebar"; approved mockup, pod document 40d68144 section
  * `step-panel-mockups`): on a process or automation page of the console, the
  * step the person selected on the flow, in full, in ONE panel on the right
- * (~360 px; a bottom sheet under 1024 px). READ-ONLY: it holds no act.
+ * (~360 px; a bottom sheet under 1024 px). A process step has ONE act, "Edit
+ * step" (its name and instruction, through the governed `playbooks.update`),
+ * for a reader the door would let write; an automation's step is read-only.
+ *
+ * An automation's step says what it DOES (founder, 14 Dec 2026: "the sidebar
+ * opening don't render any data"): every field its flow node holds, labelled
+ * through the vocabulary, a secret named and never drawn, a long value cut
+ * with "Show all" in place (`automationStepFacts`).
  *
  * The flow is the bundle's cell; it only says WHICH step
  * (`frame-selection.ts`, `MapSelection` `step`). Everything drawn here comes
@@ -17,8 +24,9 @@
  * page reads exactly as it did before it had a panel.
  */
 
-import { Button } from "@heroui/react";
+import { addToast, Button, Input, Textarea } from "@heroui/react";
 import { X } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -31,7 +39,13 @@ import {
 } from "react";
 import type { MapSelection } from "@synap-core/types/cell-bridge";
 import type { ProcessRead } from "@synap-core/types/processes";
-import { resolveStepFieldLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveActionLabel,
+  resolveObjectNoun,
+  resolveStepFieldLabel,
+} from "@synap-core/types/vocabulary";
+
+import { navHref } from "../../../../lib/console-nav";
 
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
@@ -39,8 +53,10 @@ import {
   runnerLabel,
   stepGateLabel,
 } from "../../../(admin)/processes/_lib/process-page";
+import { ErrorNote } from "../../copy-button";
 import { useBeside } from "../../beside/beside-host";
 import { BESIDE_PARAM } from "../../beside/beside-model";
+import { useReauthOnUnauthorized } from "../use-reauth";
 import { useRemainingHeight } from "../content/fill-height";
 import {
   FrameSelectionProvider,
@@ -52,10 +68,19 @@ import {
   automationStepDetail,
   processStepDetail,
   stepClosesBeside,
+  stepEditInput,
+  stepEditOf,
+  stepEditSavable,
+  stepEditSourceOf,
   stepMakesOf,
+  stepSaveAnswer,
+  stepSaveFailure,
   type AutomationStepDetail,
   type ProcessStepDetail,
+  type StepEdit,
+  type StepFactValue,
   type StepMakes,
+  type StepSaveOutcome,
 } from "./step-panel-model";
 
 /**
@@ -116,6 +141,16 @@ export function StepPanelShell({
   const t = useT(CATALOGS);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const height = useRemainingHeight(rootRef);
+  // Closing the panel hands the keyboard back to the flow it was opened
+  // from (the page's frame), not to the top of the document.
+  const open = panel !== null;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      rootRef.current?.querySelector<HTMLElement>("iframe")?.focus();
+    }
+    wasOpen.current = open;
+  }, [open]);
   return (
     <div
       ref={rootRef}
@@ -226,20 +261,195 @@ function Chip({ children, mono }: { children: ReactNode; mono?: boolean }) {
   );
 }
 
-/** One step of a process, in full. Pure of reads: `makes` is handed in. */
+/** A text longer than this is cut, with "Show all" in place. */
+const TEXT_CAP = 280;
+/** A group of more rows than this is cut the same way. */
+const ROWS_CAP = 6;
+
+/** "Show all" / "Show less", in place: what it uncovers stays where it is. */
+function ShowAll({ all, onToggle }: { all: boolean; onToggle: () => void }) {
+  const t = useT(CATALOGS);
+  return (
+    <Button
+      size="sm"
+      variant="light"
+      radius="md"
+      className="h-6 min-w-0 px-1.5 text-[12px] text-foreground/65"
+      aria-expanded={all}
+      onPress={onToggle}
+    >
+      {t(all ? "value.showLess" : "value.showAll")}
+    </Button>
+  );
+}
+
+function LongText({ text, mono }: { text: string; mono: boolean }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > TEXT_CAP;
+  if (mono && !long && !text.includes("\n")) return <Chip mono>{text}</Chip>;
+  return (
+    <span className="flex min-w-0 max-w-full flex-col items-start gap-1">
+      <span
+        className={
+          mono
+            ? "max-w-full whitespace-pre-wrap break-all rounded-md bg-foreground/[0.07] px-2 py-1 font-mono text-[11.5px] text-foreground/85"
+            : "whitespace-pre-line leading-relaxed"
+        }
+      >
+        {long && !all ? `${text.slice(0, TEXT_CAP).trimEnd()}…` : text}
+      </span>
+      {long ? <ShowAll all={all} onToggle={() => setAll((v) => !v)} /> : null}
+    </span>
+  );
+}
+
+function Capped<T>({
+  items,
+  children,
+}: {
+  items: T[];
+  children: (item: T, index: number) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const long = items.length > ROWS_CAP;
+  return (
+    <span className="flex w-full min-w-0 flex-col items-start gap-1.5">
+      {(long && !all ? items.slice(0, ROWS_CAP) : items).map(children)}
+      {long ? <ShowAll all={all} onToggle={() => setAll((v) => !v)} /> : null}
+    </span>
+  );
+}
+
+/** One field's value. A secret is said to be set, never drawn. */
+function FactValue({ value }: { value: StepFactValue }) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const hidden = (
+    <span className="text-foreground/65">{t("value.hidden")}</span>
+  );
+  switch (value.kind) {
+    case "hidden":
+      return hidden;
+    case "text":
+      return <LongText text={value.text} mono={value.mono} />;
+    case "list":
+      return (
+        <Capped items={value.items}>
+          {(item, i) => <span key={i}>{item}</span>}
+        </Capped>
+      );
+    case "rows":
+      return (
+        <Capped items={value.rows}>
+          {(row) => (
+            <span
+              key={row.key}
+              className="flex max-w-full flex-wrap items-baseline gap-1.5"
+              data-step-row={row.key}
+            >
+              <span className="text-foreground/65">{row.label}</span>
+              {row.value === null ? hidden : <Chip mono>{row.value}</Chip>}
+            </span>
+          )}
+        </Capped>
+      );
+    case "door":
+      return (
+        <Link
+          href={`${navHref(value.object === "playbook" ? "processes" : "automations")}/${encodeURIComponent(value.id)}`}
+          className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+        >
+          {value.name ?? resolveObjectNoun(value.object, locale)}
+        </Link>
+      );
+  }
+}
+
+/**
+ * The door a step is edited through (`useProcessStepPanel`). Absent: the
+ * step is read-only here (the reader may not change the process, or what a
+ * save stands on is not read).
+ */
+export interface StepEditDoor {
+  /** Save the step's new name and instruction; resolves with how it ended. */
+  save: (edit: StepEdit) => Promise<StepSaveOutcome>;
+  /** Read the process again (after somebody else changed it). */
+  reload: () => void;
+}
+
+/** A change of this step that waits for approval (sent in this visit). */
+export interface StepFiled {
+  proposalId: string;
+  edit: StepEdit;
+}
+
+/** Why a save did not land, said as what it is. Null: nothing to say. */
+function SaveProblem({ outcome }: { outcome: StepSaveOutcome | null }) {
+  const t = useT(CATALOGS);
+  if (!outcome) return null;
+  const message =
+    outcome.state === "conflict"
+      ? t("edit.conflict")
+      : outcome.state === "refused"
+        ? t("edit.refused")
+        : outcome.state === "signed-out"
+          ? t("edit.signedOut")
+          : outcome.state === "failed"
+            ? t("edit.failed")
+            : null;
+  if (message === null) return null;
+  return (
+    <div role="alert" data-step-save={outcome.state}>
+      <ErrorNote
+        message={message}
+        detail={outcome.state === "failed" ? outcome.detail : null}
+      />
+    </div>
+  );
+}
+
+/**
+ * One step of a process, in full. Pure of reads: `makes` is handed in.
+ * With an `edit` door it has ONE act, "Edit step" (the approved mockup's
+ * states 2 to 4): its name and instruction, saved through the governed
+ * door. A change sent for review shows as waiting, with the door to its
+ * request, and offers no second edit.
+ */
 export function ProcessStepPanel({
   detail,
   makes,
   onClose,
+  edit = null,
+  filed = null,
 }: {
   detail: ProcessStepDetail;
   makes: StepMakes;
   onClose: () => void;
+  edit?: StepEditDoor | null;
+  filed?: StepFiled | null;
 }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const { step } = detail;
   const gate = stepGateLabel(step);
+  const [form, setForm] = useState<StepEdit | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<StepSaveOutcome | null>(null);
+  const editing = form !== null && edit !== null && filed === null;
+  const save = async () => {
+    if (!form || !edit) return;
+    setSaving(true);
+    setProblem(null);
+    const outcome = await edit.save(form);
+    setSaving(false);
+    // Saved or sent for review: the form closes. Anything else keeps what
+    // the person typed and says why it did not land.
+    if (outcome.state === "saved" || outcome.state === "proposed") {
+      setForm(null);
+      return;
+    }
+    setProblem(outcome);
+  };
   const fields = (
     <>
       <Field field="runner">{runnerLabel(step, locale)}</Field>
@@ -276,30 +486,163 @@ export function ProcessStepPanel({
       )}
     </>
   );
+  const head = (
+    <Head
+      title={filed ? filed.edit.name : step.name}
+      onClose={onClose}
+      meta={
+        <>
+          <span>{t("panel.stepOf", { n: detail.index, m: detail.total })}</span>
+          {gate ? <span>{gate}</span> : null}
+        </>
+      }
+    />
+  );
+  const instruction = (said: string, label: string) => (
+    <section className="flex flex-col gap-1.5" data-step-field="goal">
+      <h2 className="text-[12px] font-medium text-foreground/65">{label}</h2>
+      <p className="whitespace-pre-line text-[13px] leading-relaxed text-foreground/85">
+        {said}
+      </p>
+    </section>
+  );
+  const goalLabel = resolveStepFieldLabel("goal", { locale });
+
+  if (editing && form) {
+    return (
+      <>
+        {head}
+        <form
+          className="flex flex-col gap-3"
+          data-step-edit=""
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <Input
+            size="sm"
+            label={resolveStepFieldLabel("name", { locale })}
+            value={form.name}
+            maxLength={500}
+            isRequired
+            isDisabled={saving}
+            onValueChange={(name) => setForm({ ...form, name })}
+          />
+          <Textarea
+            size="sm"
+            label={goalLabel}
+            value={form.goal}
+            minRows={5}
+            maxRows={16}
+            isDisabled={saving}
+            onValueChange={(goal) => setForm({ ...form, goal })}
+          />
+          <p className="text-[12px] leading-relaxed text-foreground/65">
+            {t("edit.approvalNote")}
+          </p>
+          <SaveProblem outcome={problem} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              radius="md"
+              color="primary"
+              isLoading={saving}
+              isDisabled={!stepEditSavable(step, form)}
+            >
+              {resolveActionLabel("save", "imperative", locale)}
+            </Button>
+            <Button
+              size="sm"
+              radius="md"
+              variant="light"
+              isDisabled={saving}
+              onPress={() => {
+                setForm(null);
+                setProblem(null);
+              }}
+            >
+              {resolveActionLabel("cancel", "imperative", locale)}
+            </Button>
+            {problem?.state === "conflict" ? (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                onPress={() => {
+                  setProblem(null);
+                  edit?.reload();
+                }}
+              >
+                {t("edit.reload")}
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      </>
+    );
+  }
+
+  if (filed) {
+    return (
+      <>
+        {head}
+        <section
+          className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.05] px-3 py-2.5 text-[12.5px] leading-relaxed text-foreground/85"
+          data-step-waiting=""
+        >
+          <p className="font-medium">{t("waiting.title")}</p>
+          <p className="text-foreground/65">{t("waiting.note")}</p>
+          <Link
+            href={`/proposal/${encodeURIComponent(filed.proposalId)}`}
+            className="self-start underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+          >
+            {t("waiting.open")}
+          </Link>
+        </section>
+        {filed.edit.goal.trim()
+          ? instruction(filed.edit.goal.trim(), t("waiting.proposed"))
+          : null}
+        {step.goal || step.name !== filed.edit.name ? (
+          <details className="text-[12.5px] text-foreground/65">
+            <summary className="cursor-pointer select-none">
+              {t("waiting.current")}
+            </summary>
+            <div className="mt-2 flex flex-col gap-1.5">
+              <p className="font-medium text-foreground/85">{step.name}</p>
+              {step.goal ? (
+                <p className="whitespace-pre-line leading-relaxed">
+                  {step.goal}
+                </p>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
+        <dl className="flex flex-col gap-3.5">{fields}</dl>
+      </>
+    );
+  }
+
   return (
     <>
-      <Head
-        title={step.name}
-        onClose={onClose}
-        meta={
-          <>
-            <span>
-              {t("panel.stepOf", { n: detail.index, m: detail.total })}
-            </span>
-            {gate ? <span>{gate}</span> : null}
-          </>
-        }
-      />
-      {step.goal ? (
-        <section className="flex flex-col gap-1.5" data-step-field="goal">
-          <h2 className="text-[12px] font-medium text-foreground/65">
-            {resolveStepFieldLabel("goal", { locale })}
-          </h2>
-          <p className="whitespace-pre-line text-[13px] leading-relaxed text-foreground/85">
-            {step.goal}
-          </p>
-        </section>
+      {head}
+      {edit ? (
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          className="self-start"
+          data-step-edit-start=""
+          onPress={() => {
+            setProblem(null);
+            setForm(stepEditOf(step));
+          }}
+        >
+          {t("edit.start")}
+        </Button>
       ) : null}
+      {step.goal ? instruction(step.goal, goalLabel) : null}
       <dl className="flex flex-col gap-3.5">{fields}</dl>
     </>
   );
@@ -314,7 +657,10 @@ export function AutomationStepPanel({
   onClose: () => void;
 }) {
   const t = useT(CATALOGS);
-  const hasFields = detail.looksAt !== null || detail.branches.length > 0;
+  const hasFields =
+    detail.looksAt !== null ||
+    detail.branches.length > 0 ||
+    detail.facts.length > 0;
   return (
     <>
       <Head
@@ -353,6 +699,11 @@ export function AutomationStepPanel({
               </span>
             </Field>
           )}
+          {detail.facts.map((fact) => (
+            <Field key={fact.field} field={fact.field}>
+              <FactValue value={fact.value} />
+            </Field>
+          ))}
         </dl>
       ) : null}
     </>
@@ -368,20 +719,78 @@ export function useProcessStepPanel(
   playbookId: string,
   read: Pick<ProcessRead, "steps" | "moves"> | undefined,
   selection: MapSelection | null,
-  onClose: () => void
+  onClose: () => void,
+  /** The reader may change this process (`mayEditProcess`): "Edit step" is drawn. */
+  mayEdit = false
 ): ReactNode | null {
   const detail = read ? processStepDetail(read, selection) : null;
   const playbook = trpc.playbooks.get.useQuery(
     { id: playbookId },
     { enabled: detail !== null, staleTime: 30_000, retry: false }
   );
+  const utils = trpc.useUtils();
+  const update = trpc.playbooks.update.useMutation();
+  useReauthOnUnauthorized(update.error);
+  // The changes sent for review in this visit, by step key: selecting the
+  // step again still says its change waits.
+  const [filed, setFiled] = useState<Record<string, StepFiled>>({});
   if (!detail) return null;
+  const stepKey = detail.step.key;
+  // A change sent for review that the process now holds has landed: the step
+  // reads as itself again, and can be edited again.
+  const sent = filed[stepKey] ?? null;
+  const waiting =
+    sent &&
+    !(
+      detail.step.name === sent.edit.name.trim() &&
+      (detail.step.goal ?? "").trim() === sent.edit.goal.trim()
+    )
+      ? sent
+      : null;
+  // A save stands on the stored stages, whole, and the version they were
+  // read at: no Edit until that read is in.
+  const source = stepEditSourceOf(playbook);
+  const door: StepEditDoor | null =
+    mayEdit && source.state === "ready"
+      ? {
+          reload: () => void utils.playbooks.invalidate(),
+          save: async (edit) => {
+            const input = stepEditInput(playbookId, source, stepKey, edit);
+            // The stored list no longer holds this step: somebody removed it.
+            if (!input) return { state: "conflict" };
+            try {
+              const outcome = stepSaveAnswer(
+                await update.mutateAsync(input as never)
+              );
+              if (outcome.state === "proposed") {
+                setFiled((f) => ({
+                  ...f,
+                  [stepKey]: { proposalId: outcome.proposalId, edit },
+                }));
+                await utils.proposals.invalidate();
+              }
+              if (outcome.state === "saved") {
+                addToast({
+                  title: resolveActionLabel("save", "past"),
+                  color: "default",
+                });
+                await utils.playbooks.invalidate();
+              }
+              return outcome;
+            } catch (err) {
+              return stepSaveFailure(err);
+            }
+          },
+        }
+      : null;
   return (
     <ProcessStepPanel
-      key={detail.step.key}
+      key={stepKey}
       detail={detail}
-      makes={stepMakesOf(playbook, detail.step.key)}
+      makes={stepMakesOf(playbook, stepKey)}
       onClose={onClose}
+      edit={door}
+      filed={waiting}
     />
   );
 }

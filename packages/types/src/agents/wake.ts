@@ -41,6 +41,7 @@ export const AGENT_WAKE_REFUSALS = [
   "no_computer",
   "no_waker",
   "computer_offline",
+  "cli_outdated",
   "wakes_off",
 ] as const;
 export type AgentWakeRefusal = (typeof AGENT_WAKE_REFUSALS)[number];

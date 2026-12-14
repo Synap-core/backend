@@ -75,6 +75,8 @@ export interface RendererPackRow {
   source: string;
   defaults: RendererBundleDefaultsRow;
   installedAt: Date;
+  /** When its CURRENT version was installed (an update moves it). */
+  versionInstalledAt: Date;
 }
 
 /** Every installed pack, oldest install first (then by slug: a stable order). */
@@ -89,6 +91,7 @@ export async function readRendererPacks(tx?: Tx): Promise<RendererPackRow[]> {
       source: rendererBundles.source,
       defaults: rendererBundles.defaults,
       installedAt: rendererBundles.installedAt,
+      versionInstalledAt: rendererBundles.updatedAt,
     })
     .from(rendererBundles)
     .orderBy(asc(rendererBundles.installedAt), asc(rendererBundles.slug));

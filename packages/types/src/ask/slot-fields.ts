@@ -10,8 +10,10 @@
  *   `resolvesWhen` — the event that answers it without the person: the hold
  *                    `until` grammar (`../lifecycle/hold.ts`), plus `date:`.
  *   `lapsesAt`     — when it stops being owed (14 days by default).
- *   `onLapse`      — its stated default on expiry (P12): take the recommended
- *                    answer, or drop the question.
+ *   `onLapse`      — what it states for its expiry. NOT HONOURED as an answer:
+ *                    a lapsed question ALWAYS goes back to the asker,
+ *                    unanswered (`effectiveOnLapse`, plan A6); `recommended`
+ *                    still parses (stored slots) and is refused at filing.
  *   `resolvedBy`   — RECEIPT: the event that closed it.
  *   `mergedInto`   — RECEIPT: the open question it was folded into.
  *
@@ -108,9 +110,11 @@ export const AskResolvesWhenSchema = z
 // ─── Lapse ──────────────────────────────────────────────────────────────────
 
 /**
- * What a question does when it lapses — the default it STATES (P12):
- *   `recommended` — the agent takes the recommended answer;
- *   `drop`        — the question is dropped and goes back to the agent.
+ * What a question STATES for its lapse. Only `drop` is what happens: the
+ * question goes back to the agent, unanswered. `recommended` (take the
+ * recommended answer) is NOT honoured, never will be by default: it still
+ * parses so a stored slot keeps parsing, and the filing check refuses it
+ * (`effectiveOnLapse`, `AskEnvelopeSchema`, #1889 review i).
  */
 export const ASK_ON_LAPSE = ["recommended", "drop"] as const;
 export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];
@@ -134,10 +138,30 @@ export const AskResolvedBySchema = z
   .object({
     /** The `resolvesWhen.moves` that fired, in its stored spelling. */
     ref: z.string().min(1).max(RESOLVES_WHEN_MOVES_MAX_CHARS),
-    /** The event (or transition) that carried it. */
-    eventId: z.string().min(1).max(200),
-    /** ISO — when it closed. */
+    /**
+     * The event (or transition) that carried it: the fact itself (the
+     * proposal's decision, the thing's move, the PR's merge), never the
+     * question's own move. Null when no recorded fact names an id (a state
+     * read with no transition on file, a date).
+     */
+    eventId: z.string().min(1).max(200).nullable(),
+    /**
+     * ISO — when what it waited on HAPPENED (the decision's, the move's, the
+     * fact's own time), which the line says ("was approved at 14:02"). When
+     * the question closed is the slot's `retiredAt`.
+     */
     at: z.string().min(1).max(40),
+    /**
+     * The Wait that closed it (`waits.id`): its durable `wait.fired` row and
+     * the cause chain (the slot's owed → retired move carries `by: "wait"`)
+     * answer "why did this close?".
+     */
+    waitId: z.string().min(1).max(64).optional(),
+    /**
+     * Where the awaited thing landed, in one word (`approved`, `merged`,
+     * `done`, `answered`…): what the line about it says. Absent for a date.
+     */
+    to: z.string().min(1).max(80).optional(),
   })
   .strict();
 export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
