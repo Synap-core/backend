@@ -196,6 +196,32 @@ export async function oweEvents(
   }));
 }
 
+/**
+ * Owe a fact whose write ALREADY COMMITTED, in its own transaction, then
+ * deliver it. For a door whose writes span several transactions (a question
+ * stamped, then a slot handed back), where no one transaction holds the
+ * fact: the delivery is durable from here on, but a crash between the
+ * write's commit and this owe still loses the fact (as the older log row
+ * did). A door with ONE write transaction owes in it (`oweEvent`) instead.
+ * Never throws: a failed owe is logged and `null` comes back.
+ */
+export async function oweAndDispatch(
+  fact: OwedFact
+): Promise<OwedEvent | null> {
+  let owed: OwedEvent;
+  try {
+    owed = await oweEvent(db, fact);
+  } catch (err) {
+    logger.error(
+      { err, type: owedEventType(fact), subjectId: fact.subjectId },
+      "a committed write's event could not be owed — it is lost"
+    );
+    return null;
+  }
+  await dispatchOwed(owed);
+  return owed;
+}
+
 /** What earlier attempts already did (the row's progress). */
 interface OwedProgress {
   eventId: string | null;
