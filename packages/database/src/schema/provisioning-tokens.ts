@@ -8,7 +8,7 @@
  * Self-hosted backends don't have provisioning tokens, so the control plane cannot call them.
  */
 
-import { pgTable, text, timestamp, uuid, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const provisioningTokens = pgTable(
   "provisioning_tokens",
@@ -21,9 +21,6 @@ export const provisioningTokens = pgTable(
       .notNull(),
   },
   (table) => ({
-    tokenHashIdx: index("idx_provisioning_tokens_token_hash").on(
-      table.tokenHash
-    ),
   })
 );
 
