@@ -33054,6 +33054,38 @@ export type PublishResult = {
 	token?: string;
 	tokenPrefix: string | null;
 };
+declare const PUBLIC_COPY_AVAILABILITY: readonly [
+	"allowed",
+	"policy_denies",
+	"refused"
+];
+export type PublicCopyAvailability = (typeof PUBLIC_COPY_AVAILABILITY)[number];
+export interface PublicCopyStatus {
+	/** May this person publish (or update) a copy of the record now? */
+	availability: PublicCopyAvailability;
+	/** The space whose policy decides; null when refused. */
+	workspaceId: string | null;
+	/**
+	 * `policy_denies` only: may this person allow public copies in that space
+	 * (its owner, signed in)? False for every other availability.
+	 */
+	canAllowInSpace: boolean;
+	/**
+	 * Do this space's public pages answer at all? A live copy in a space whose
+	 * public pages are off reads as "unavailable" to everyone. Null when
+	 * refused.
+	 */
+	publicPagesOn: boolean | null;
+	/** The record's standalone publication, or null (none, or refused). */
+	publication: {
+		/** False after an agent's approved publish, until the owner mints the link. */
+		hasToken: boolean;
+		/** Served on the public web right now (the one derivation). */
+		live: boolean;
+		/** When the copy now served was taken. */
+		publishedAt: Date | null;
+	} | null;
+}
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
 		pageSize: z.ZodDefault<z.ZodNumber>;
@@ -69783,6 +69815,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				affectsExistingShares: false;
 				note: "Existing shares, links and published pages stay as they are. This only limits what can be shared from now on; stop or unpublish them one by one to take them back.";
 			}>;
+		}>;
+		publicCopy: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				resourceId: string;
+				resourceType: "document" | "entity" | "project" | "view";
+			};
+			meta: object;
+			output: PublicCopyStatus;
 		}>;
 		publish: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

@@ -57,7 +57,7 @@ export const en = {
   "share.public.link.notHeld":
     "The link was shown when you published. To get a new one, stop sharing and publish again.",
   "share.public.link.noAddress":
-    "This pod has no public address, so the copy has no link to give.",
+    "No public web address is set up here, so the copy has no link to give.",
   "share.public.update": "Update the copy",
   "share.public.update.off":
     "Public copies are now off in this space: this copy stays readable until you stop sharing it, but it can’t be updated.",
@@ -172,7 +172,7 @@ export const fr: Catalog<typeof en> = {
   "share.public.link.notHeld":
     "Le lien a été affiché lors de la publication. Pour en obtenir un nouveau, arrêtez le partage puis publiez à nouveau.",
   "share.public.link.noAddress":
-    "Ce pod n’a pas d’adresse publique : la copie n’a pas de lien à donner.",
+    "Aucune adresse web publique n’est configurée ici : la copie n’a pas de lien à donner.",
   "share.public.update": "Mettre à jour la copie",
   "share.public.update.off":
     "Les copies publiques sont désormais désactivées dans cet espace : cette copie reste lisible jusqu’à ce que vous arrêtiez de la partager, mais elle ne peut plus être mise à jour.",

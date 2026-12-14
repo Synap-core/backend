@@ -59,7 +59,8 @@ describe("isPublicCopyPath: exactly /d/<one segment>", () => {
 
   it("no admin page may live under /d/", () => {
     expect(isBannedAdminPath("/d/anything")).toBe(true);
-    expect(isBannedAdminPath("/device")).toBe(false);
+    // `/display` is an admin page that starts with a d: still allowed.
+    expect(isBannedAdminPath("/display")).toBe(false);
   });
 });
 

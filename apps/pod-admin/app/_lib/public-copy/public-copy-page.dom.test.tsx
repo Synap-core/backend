@@ -66,6 +66,19 @@ let host: HTMLDivElement;
 beforeEach(() => {
   setAmbientCatalogLocale("en");
   resetPodAddress();
+  // next-themes (the public providers' theme) reads the system scheme.
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+      }) as unknown as MediaQueryList
+  );
   calls = [];
   answers = [];
   vi.stubGlobal(

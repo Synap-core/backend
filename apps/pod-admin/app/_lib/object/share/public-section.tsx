@@ -72,7 +72,7 @@ const FAILED_WORDS = {
 export function PublicSection({ copy }: { copy: PublicCopy }) {
   const t = exportT();
   const headingId = useId();
-  const { view, pending, failure } = copy;
+  const { view, failure } = copy;
   const failed = failure ? t(FAILED_WORDS[failure]) : null;
   return (
     <section
