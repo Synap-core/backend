@@ -897,11 +897,10 @@ export class EventRepository {
     if (filters.lean && !filters.fromDate) {
       throw new Error("searchEvents: a lean read needs fromDate (a window)");
     }
+    // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
+    const leanSelect = `SELECT ${LEAN_EVENT_COLUMNS} FROM events`;
     const opened = openEventsWhere(
-      filters.lean
-        ? // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
-          `SELECT ${LEAN_EVENT_COLUMNS} FROM events`
-        : "SELECT * FROM events",
+      filters.lean ? leanSelect : "SELECT * FROM events",
       filters.visibleWhere
     );
     let query = opened.query;
