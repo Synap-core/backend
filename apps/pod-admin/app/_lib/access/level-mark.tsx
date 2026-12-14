@@ -9,8 +9,12 @@
  *
  * The level, its tone and its word are the shared model's
  * (`@synap-core/types/grants`: `AREA_LEVELS`, `accessLevelMark`,
- * `areaLevelLabel`); this file only draws them. Only Full wears a tone
- * (danger), as `*` does; a level that could not be read is its own mark.
+ * `areaLevelLabel`); this file only draws them. Filled bars are NEUTRAL at
+ * every level (review W3 round 2: orange means only Asks first). Full wears
+ * the danger tone only where it is the exception worth noticing, `alarm`:
+ * an agent or a key holding Full (`alarmsOnFull`), in the grid and an
+ * access panel; a role, a person's Owner or Admin, never. A level that could
+ * not be read is its own mark.
  *
  *   bare    the bars alone (a dense grid or table, where the column names
  *           the area): None draws dim bars and no word, the word is the
@@ -33,10 +37,21 @@ export function levelBars(level: AreaLevel | "unread"): number {
   return level === "unread" ? 0 : AREA_LEVELS.indexOf(level);
 }
 
-/** The ink of the bars: Full is danger; None and unread are dim. */
-export function levelInk(level: AreaLevel | "unread"): string {
+/**
+ * Whether Full is worth noticing for this holder: an agent or a key holding
+ * every right (a person's role, a role itself, never).
+ */
+export function alarmsOnFull(kind: string): boolean {
+  return kind === "agent" || kind === "key";
+}
+
+/**
+ * The ink of the bars: neutral; None and unread dim; Full danger only with
+ * `alarm` (an agent or a key holding it).
+ */
+export function levelInk(level: AreaLevel | "unread", alarm = false): string {
   const { tone } = accessLevelMark(level);
-  return tone === "danger"
+  return tone === "danger" && alarm
     ? "text-danger"
     : tone === "muted"
       ? "text-foreground/30"
@@ -51,15 +66,18 @@ export function levelInk(level: AreaLevel | "unread"): string {
 export function LevelBars({
   level,
   inherit = false,
+  alarm = false,
 }: {
   level: AreaLevel | "unread";
   inherit?: boolean;
+  /** Full in the danger tone (`alarmsOnFull`). */
+  alarm?: boolean;
 }) {
   const filled = levelBars(level);
   return (
     <span
       aria-hidden
-      className={`inline-flex items-end gap-[2px] ${inherit ? "" : levelInk(level)}`}
+      className={`inline-flex items-end gap-[2px] ${inherit ? "" : levelInk(level, alarm)}`}
     >
       {[1, 2, 3].map((i) => (
         <span
@@ -86,6 +104,7 @@ export function AccessLevelMark({
   locale,
   unreadWord,
   cappedWord,
+  alarm = false,
 }: {
   level: AreaLevel | "unread";
   bare?: boolean;
@@ -96,6 +115,8 @@ export function AccessLevelMark({
   unreadWord?: string;
   /** "Capped by {name}", from the caller's catalog. */
   cappedWord?: string;
+  /** Full in the danger tone: an agent or a key holds it (`alarmsOnFull`). */
+  alarm?: boolean;
 }) {
   const word =
     level === "unread" ? (unreadWord ?? "") : areaLevelLabel(level, locale);
@@ -106,7 +127,7 @@ export function AccessLevelMark({
       title={[word, capped ? cappedWord : null].filter(Boolean).join(" · ")}
       data-level={level}
     >
-      <LevelBars level={level} />
+      <LevelBars level={level} alarm={alarm} />
       {bare && quiet ? (
         <span className="sr-only">{word}</span>
       ) : (

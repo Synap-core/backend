@@ -41,7 +41,7 @@ import {
   stateChip,
   whereText,
 } from "../../../_lib/access/access-view";
-import { AccessLevelMark } from "../../../_lib/access/level-mark";
+import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
 import { WHO_CAN_CATALOGS } from "./copy";
 import {
   ASK_PARAM,
@@ -175,7 +175,11 @@ export function WhoCanView({
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[12.5px]">
-                  <AccessLevelMark level={r.level} locale={locale} />
+                  <AccessLevelMark
+                    level={r.level}
+                    locale={locale}
+                    alarm={alarmsOnFull(r.holder.kind)}
+                  />
                   {r.partial ? (
                     <span className="text-foreground/55">
                       · {t("who.partial")}

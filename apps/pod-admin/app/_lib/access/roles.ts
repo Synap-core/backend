@@ -137,6 +137,43 @@ export function levelsSummary(
 }
 
 /**
+ * Where a role applies, in words: "Everywhere", or its spaces by name
+ * ("Brand"), counted when a name cannot be read (never an id); `chip` only
+ * when it is limited ("Brand only": mark the exception), else null.
+ */
+export function roleWhere(
+  t: RolesT,
+  and: (items: string[]) => string,
+  spaceIds: readonly string[] | null | undefined,
+  spaceName: (id: string) => string | undefined
+): { words: string; chip: string | null } {
+  const ids = spaceIds ?? [];
+  if (ids.length === 0)
+    return { words: t("role.where.everywhere"), chip: null };
+  const names = ids.flatMap((id) => {
+    const name = spaceName(id);
+    return name ? [name] : [];
+  });
+  const words =
+    names.length === ids.length
+      ? and(names)
+      : t("role.where.count", { n: ids.length });
+  return { words, chip: t("role.where.only", { spaces: words }) };
+}
+
+/**
+ * Whether a role changes anything (Change or Full in some area). One that
+ * only sees has no writes, so its page says nothing about how writes ask.
+ */
+export function roleChangesAnything(
+  levels: Readonly<Record<AccessAreaId, AreaLevel>>
+): boolean {
+  return ACCESS_AREAS.some(
+    (a) => levels[a.id] === "change" || levels[a.id] === "full"
+  );
+}
+
+/**
  * What a role never DOES, from its levels: deleting and approving where it
  * changes or sees but is not Full (Full is the level that deletes and
  * approves). Behaviours only: an area it does not reach is already its None

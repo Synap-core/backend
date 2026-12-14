@@ -68,6 +68,11 @@ export const en = {
   "role.holders.byAccess": "Matched by their access",
   "role.origin.mine": "Only you",
   "role.madeBy": "Made by {name}",
+  "role.where": "Where",
+  "role.where.spaces": "Spaces",
+  "role.where.everywhere": "Everywhere",
+  "role.where.only": "{spaces} only",
+  "role.where.count": "{n, plural, one {# space} other {# spaces}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -115,6 +120,11 @@ export const fr: Catalog<typeof en> = {
   "role.holders.byAccess": "Reconnus à leur accès",
   "role.origin.mine": "Vous seul",
   "role.madeBy": "Créé par {name}",
+  "role.where": "Où",
+  "role.where.spaces": "Espaces",
+  "role.where.everywhere": "Partout",
+  "role.where.only": "{spaces} seulement",
+  "role.where.count": "{n, plural, one {# espace} other {# espaces}}",
 };
 
 export const ROLES_CATALOGS = { en, fr };
