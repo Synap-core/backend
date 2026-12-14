@@ -563,7 +563,7 @@ function Stat({ label, value }: { label: string; value: number }) {
  * land is still chosen here, for the person who connected it or a pod admin
  * (`mayChange`, the server's own gate): Exceptions sends an agent's posture
  * rows back to its page, so one quiet Change opens THE posture choice
- * (`agentUsers.setPosture`) in a dialog, never a second control on the face.
+ * (`agentUsers.setPosture`) in a dialog, from its Everywhere row.
  */
 export function AgentGovernance({
   agentUserId,
@@ -583,28 +583,18 @@ export function AgentGovernance({
         <h3 className="text-[12px] font-medium text-foreground">
           {t("agent.approvals.title")}
         </h3>
-        <div className="flex flex-wrap items-center gap-3">
-          {mayChange && (
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              className="min-h-8"
-              data-agent-writes-change=""
-              onPress={() => setChoosing(true)}
-            >
-              {t("agent.writes.change")}
-            </Button>
-          )}
-          {viewerIsPodAdmin && (
-            <TabDoor
-              href={agentExceptionsHref(agentUserId)}
-              label={t("agent.exceptions.door")}
-            />
-          )}
-        </div>
+        {viewerIsPodAdmin && (
+          <TabDoor
+            href={agentExceptionsHref(agentUserId)}
+            label={t("agent.exceptions.door")}
+          />
+        )}
       </div>
-      <AgentApprovals agentUserId={agentUserId} readOnly={!viewerIsPodAdmin} />
+      <AgentApprovals
+        agentUserId={agentUserId}
+        readOnly={!viewerIsPodAdmin}
+        onChangeWrites={mayChange ? () => setChoosing(true) : undefined}
+      />
       {choosing ? (
         <Modal isOpen onOpenChange={(o) => !o && setChoosing(false)} size="lg">
           <ModalContent>

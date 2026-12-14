@@ -386,8 +386,13 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
       html.match(new RegExp(`href="/approvals\\?agent=${h.id}"`, "g"))?.length
     ).toBe(1);
     expect(page).toContain("Permissions › Exceptions");
-    // How its writes land is chosen behind one quiet Change, never on the face.
-    expect(html).toContain("data-agent-writes-change");
+    // Its posture's home is this page (lead, 14 Dec 2026): ONE quiet Change,
+    // on the Everywhere row; an approval's way back is in its ⋯ menu.
+    expect(html.match(/data-agent-writes-change/g)?.length).toBe(1);
+    expect(html).toMatch(
+      /data-row-id="pod"[^]*?data-agent-writes-change[^]*?data-row-id="space:w-brand"/
+    );
+    expect(html).toMatch(/data-row-id="rule-1"[^]*?aria-label="More for /);
   });
 
   it("a failed read says so with a retry, never 'no approval'", () => {

@@ -166,20 +166,20 @@ export interface PostureException {
 
 /**
  * Its posture as rows on its page (UX review r2, 14 Dec 2026: May do reads
- * its exceptions, Exceptions is their home). Everywhere only when it names a
- * posture of its own (following the pod is the default, never a row), then
- * each space's own. A posture the pod does not name is left out.
+ * its exceptions). Everywhere first, always: it is the agent's own default
+ * and the row its Change sits on (lead, 14 Dec 2026), following the pod when
+ * it names none; then each space's own. A posture the pod does not name is
+ * left out of the spaces, and reads as following the pod everywhere.
  */
 export function postureExceptions(read: AgentWritesRead): PostureException[] {
-  const out: PostureException[] = [];
-  const pod = read.postures.pod;
-  if (isAgentWriteMode(pod) && pod !== "pod-default")
-    out.push({
+  const out: PostureException[] = [
+    {
       key: "pod",
       workspaceId: null,
       spaceName: null,
-      mode: writeModeVerdict(pod),
-    });
+      mode: writeModeVerdict(currentWriteMode(read)),
+    },
+  ];
   for (const sp of read.postures.spaces ?? []) {
     const mode = sp.posture ?? "pod-default";
     if (!isAgentWriteMode(mode)) continue;

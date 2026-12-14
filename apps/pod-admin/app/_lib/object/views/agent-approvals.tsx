@@ -10,16 +10,27 @@
  *    action, and the space only when it is not everywhere.
  * Each row is where or what, then the shared verdict chip (Asks first · Goes
  * ahead · Never). It is on this agent's page, so no row repeats its name or
- * where a rule came from; a row opens its line on Exceptions, where Take
- * back lives. A read that failed says so with a retry, never "none".
+ * where a rule came from; a row opens its line on Exceptions. Its posture is
+ * the agent's own default, so its home IS this page (lead, 14 Dec 2026): the
+ * Everywhere row carries ONE quiet Change (owner or pod admin). An approval
+ * keeps its way back in a ⋯ menu (W3's `approvalMenu`), never a filled
+ * button. A read that failed says so with a retry, never "none".
  */
 
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+} from "@heroui/react";
+import { MoreHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
-import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import {
   approvalMode,
   approvalTitle,
@@ -31,7 +42,17 @@ import {
   postureExceptions,
   type AgentWritesRead,
 } from "../../../../lib/agent-writes/agent-writes";
-import { MODE_TONE } from "../../../(admin)/approvals/_lib/approval-line";
+import {
+  APPROVAL_HREFS,
+  MODE_TONE,
+  approvalMenu,
+  type ApprovalMenuItem,
+} from "../../../(admin)/approvals/_lib/approval-line";
+import { useTakeBack } from "../../../(admin)/approvals/_lib/use-take-back";
+import {
+  en as approvalsEn,
+  fr as approvalsFr,
+} from "../../../(admin)/approvals/_lib/copy";
 import {
   ResourceRow,
   ResourceRowError,
@@ -50,15 +71,21 @@ export function agentExceptionsHref(agentUserId: string): string {
   return `${navHref("approvals")}?agent=${encodeURIComponent(agentUserId)}`;
 }
 
+const APPROVALS_CATALOGS = { en: approvalsEn, fr: approvalsFr };
+
 export function AgentApprovals({
   agentUserId,
   readOnly,
+  onChangeWrites,
 }: {
   agentUserId: string;
   /** A member's view: words only, no door into the console. */
   readOnly: boolean;
+  /** Opens THE posture choice; absent = this viewer may not change it. */
+  onChangeWrites?: () => void;
 }) {
   const t = objectViewsT();
+  const ta = useT(APPROVALS_CATALOGS);
   const locale = useConsoleLocale();
   const router = useRouter();
   const gov = trpc.agentUsers.governance.useQuery(
@@ -94,7 +121,58 @@ export function AgentApprovals({
     () => toolNamesOf(catalog.data ?? [], compositions.data ?? []),
     [catalog.data, compositions.data]
   );
+  const titleOf = (row: GovernanceRuleRow) => approvalTitle(row, { toolName });
+  const takeBack = useTakeBack<GovernanceRuleRow>(titleOf);
   const home = agentExceptionsHref(agentUserId);
+  // Exceptions' own words for a row's menu.
+  const menuWord = (i: ApprovalMenuItem) =>
+    i.key === "takeBack"
+      ? ta("takeBack.label")
+      : i.key === "settings"
+        ? ta("takeBack.settings")
+        : i.key === "agent"
+          ? ta("takeBack.agent")
+          : i.key === "source"
+            ? ta("takeBack.source")
+            : ta("row.open");
+  const menu = (row: GovernanceRuleRow, title: string): ReactNode => {
+    const items = approvalMenu(row, APPROVAL_HREFS, true);
+    if (items.length === 0) return undefined;
+    return (
+      <Dropdown placement="bottom-end">
+        <DropdownTrigger>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="light"
+            radius="md"
+            aria-label={ta("row.menu", { what: title })}
+            className="min-h-9 min-w-9"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={ta("row.menu", { what: title })}
+          onAction={(key) => {
+            const item = items.find((i) => i.key === key);
+            if (!item) return;
+            if (item.key === "takeBack") takeBack.ask(row);
+            else router.push(item.href);
+          }}
+        >
+          {items.map((i) => (
+            <DropdownItem
+              key={i.key}
+              color={i.key === "takeBack" ? "danger" : "default"}
+            >
+              {menuWord(i)}
+            </DropdownItem>
+          ))}
+        </DropdownMenu>
+      </Dropdown>
+    );
+  };
   const verdict = (mode: keyof typeof MODE_TONE) => ({
     kind: MODE_TONE[mode],
     label: resolveActionRunModeLabel(mode, locale),
@@ -128,25 +206,50 @@ export function AgentApprovals({
     : [];
   const spaceName = (id: string | null) =>
     (spaces.data ?? []).find((s) => s.id === id)?.name ?? null;
-  const rows = [
+  const rows: Array<{
+    key: string;
+    primary: string;
+    secondary: string | null;
+    mode: keyof typeof MODE_TONE;
+    href: string;
+    actions?: ReactNode;
+  }> = [
     ...posture.map((p) => ({
       key: p.key,
       primary: p.spaceName ?? t("agent.exceptions.everywhere"),
       secondary: t("agent.exceptions.writes"),
       mode: p.mode,
       href: home,
+      // Its default's one Change: on the Everywhere row, quiet.
+      actions:
+        p.workspaceId === null && onChangeWrites ? (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="min-h-9"
+            data-agent-writes-change=""
+            onPress={onChangeWrites}
+          >
+            {t("agent.writes.changeShort")}
+          </Button>
+        ) : undefined,
     })),
-    ...own.map((r) => ({
-      key: r.id,
-      primary: approvalTitle(r, { toolName }),
-      // Everywhere is the default: only a space is said.
-      secondary:
-        r.scopeKind === "workspace"
-          ? (spaceName(r.workspaceId) ?? t("agent.exceptions.aSpace"))
-          : null,
-      mode: approvalMode(r.verdict),
-      href: `${home}&focus=${encodeURIComponent(r.id)}`,
-    })),
+    ...own.map((r) => {
+      const title = titleOf(r);
+      return {
+        key: r.id,
+        primary: title,
+        // Everywhere is the default: only a space is said.
+        secondary:
+          r.scopeKind === "workspace"
+            ? (spaceName(r.workspaceId) ?? t("agent.exceptions.aSpace"))
+            : null,
+        mode: approvalMode(r.verdict),
+        href: `${home}&focus=${encodeURIComponent(r.id)}`,
+        actions: readOnly ? undefined : menu(r, title),
+      };
+    }),
   ];
   if (rows.length === 0)
     return (
@@ -166,6 +269,7 @@ export function AgentApprovals({
             secondary={row.secondary ?? undefined}
             status={verdict(row.mode)}
             onSelect={open(row.href)}
+            actions={row.actions}
             wrap
           />
         </div>
@@ -175,6 +279,7 @@ export function AgentApprovals({
           {t("agent.exceptions.more", { n: rows.length - FIRST_ROWS })}
         </p>
       ) : null}
+      {takeBack.modal}
     </div>
   );
 }

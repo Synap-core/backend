@@ -176,8 +176,10 @@ describe("who may change it (the server's gate)", () => {
 
 // UX review r2 (14 Dec 2026): May do reads its posture as exception rows.
 describe("its posture as exceptions on its page", () => {
-  it("following the pod is the default: no row", () => {
-    expect(postureExceptions(read())).toEqual([]);
+  it("Everywhere always comes first: following the pod, it goes ahead", () => {
+    expect(postureExceptions(read())).toEqual([
+      { key: "pod", workspaceId: null, spaceName: null, mode: "auto" },
+    ]);
   });
 
   it("a posture of its own is Everywhere, then each space's own, as the shared verdict", () => {
