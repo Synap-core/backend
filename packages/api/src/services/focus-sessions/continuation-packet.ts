@@ -1993,7 +1993,8 @@ export async function readAllWorkUnits(
   return withPullRequestStates(
     workUnitsSection(slots(row), { uncapped: true }),
     { userId: ctx.userId, roster: ctx.roster },
-    ctx.database ?? db
+    ctx.database ?? db,
+    { sessionsCreatedAt: [row.createdAt] }
   );
 }
 
@@ -2006,25 +2007,34 @@ export async function withPullRequestStates(
   units: PacketSection<PacketWorkUnitItem>,
   reader: SessionReader,
   database: typeof db = db,
-  opts: WorkUnitStatesReadOpts = {}
+  opts: WorkUnitStatesReadOpts
 ): Promise<PacketSection<PacketWorkUnitItem>> {
   const [one] = await withPullRequestStatesFor([units], reader, database, opts);
   return one!;
 }
 
-/** How a work-unit state read is bounded (`readPullRequestStates`' `since`). */
-export interface WorkUnitStatesReadOpts {
-  /**
-   * The earliest moment a fact of these PRs can be recorded: the sessions'
-   * own `prFactsSinceFor(createdAt)`. Absent: read from the first event.
-   */
-  since?: Date;
-  /**
-   * Or the starts of the sessions that recorded these units: the bound is
-   * then derived from them (`prFactsSinceFor`). Ignored when `since` is set.
-   */
-  sessionsCreatedAt?: ReadonlyArray<Date | string | null | undefined>;
-}
+/**
+ * How a work-unit state read is bounded (`readPullRequestStates`' `since`,
+ * required: an unbounded read planned and scanned every `events` chunk,
+ * finding bd8582d0). Exactly one of the two.
+ */
+export type WorkUnitStatesReadOpts =
+  | {
+      /**
+       * The earliest moment a fact of these PRs can be recorded: the
+       * sessions' own `prFactsSinceFor(createdAt)`.
+       */
+      since: Date;
+      sessionsCreatedAt?: never;
+    }
+  | {
+      /**
+       * Or the starts of the sessions that recorded these units: the bound
+       * is then derived from them (`prFactsSinceFor`).
+       */
+      sessionsCreatedAt: ReadonlyArray<Date | string | null | undefined>;
+      since?: never;
+    };
 
 /**
  * {@link withPullRequestStates} for MANY sessions' units (a list page): ONE
@@ -2035,7 +2045,7 @@ export async function withPullRequestStatesFor(
   sections: ReadonlyArray<PacketSection<PacketWorkUnitItem>>,
   reader: SessionReader,
   database: typeof db = db,
-  opts: WorkUnitStatesReadOpts = {}
+  opts: WorkUnitStatesReadOpts
 ): Promise<Array<PacketSection<PacketWorkUnitItem>>> {
   const refsOf = sections.map((units) => {
     const refs = new Map<number, PullRequestRef>();
@@ -2048,11 +2058,7 @@ export async function withPullRequestStatesFor(
   });
   const all = refsOf.flatMap((refs) => [...refs.values()]);
   if (all.length === 0) return [...sections];
-  const since =
-    opts.since ??
-    (opts.sessionsCreatedAt
-      ? prFactsSinceFor(opts.sessionsCreatedAt)
-      : undefined);
+  const since = opts.since ?? prFactsSinceFor(opts.sessionsCreatedAt);
   let states: Map<string, PullRequestStateFacts>;
   try {
     // The session reader's own floor: roster only when it honours one
@@ -3647,7 +3653,8 @@ export async function projectContinuationPacket(
     withPullRequestStates(
       workUnitsSection(all, { uncapped: true }),
       reader,
-      database
+      database,
+      { sessionsCreatedAt: [row.createdAt] }
     ),
     readNextMoveHold(database, row).catch(
       unavailable(

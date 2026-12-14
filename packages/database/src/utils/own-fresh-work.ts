@@ -33,7 +33,7 @@
  * (the project the person named; a `done` option of a task).
  */
 
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { entities } from "../schema/entities.js";
 import { events } from "../schema/events.js";
@@ -44,6 +44,15 @@ import { readPodNumberSetting } from "./pod-settings.js";
 type DbHandle = typeof import("../client-pg.js").db;
 
 const logger = createLogger({ module: "own-fresh-work" });
+
+/**
+ * How long before its subject's `created_at` an event about it can be
+ * recorded. Measured on the founder's pod (14 Dec 2026, 90 days): no
+ * completed event preceded its subject's creation (44,729 entity events,
+ * 121,739 session events; the closest came 0.5 ms after). The margin only
+ * keeps a clock skew between the two writes from hiding a touch.
+ */
+export const SUBJECT_EVENT_LEAD_MS = 60 * 60 * 1000;
 
 /** Event sources that are never a person (`auditLog`'s `source`). */
 const NON_PERSON_SOURCES = ["system", "automation", "sync", "migration"];
@@ -160,13 +169,20 @@ export async function isOwnFreshWork(
       if (rows.some((r) => !r.createdAt || r.createdAt < since)) return false;
 
       // 1. Made by THIS agent through THIS key: the create event's governed
-      // proposal records the key, or an applied plan of theirs made it.
+      // proposal records the key, or an applied plan of theirs made it. Every
+      // subject was created after `since` (checked above), so its create
+      // event is too: the constant bound lets the `events` hypertable skip
+      // every older chunk.
       const made = await db
         .selectDistinct({ id: events.subjectId })
         .from(events)
         .innerJoin(proposals, eq(proposals.id, events.proposalId))
         .where(
           and(
+            gte(
+              events.timestamp,
+              new Date(since.getTime() - SUBJECT_EVENT_LEAD_MS)
+            ),
             inArray(events.subjectId, ids),
             eq(events.type, "entity.create.completed"),
             eq(events.agentUserId, agentUserId),

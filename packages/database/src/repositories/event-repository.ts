@@ -651,8 +651,17 @@ export class EventRepository {
    * SECURITY: same tenancy clamp as getCorrelatedEvents — events are restricted
    * to `userId` so another tenant's events sharing a correlation id never leak.
    *
+   * TIME BOUND (finding cb8a0090): `since` is required and is a constant
+   * lower bound on `timestamp`, so the hypertable plans and scans only the
+   * chunks from `since` on, never every chunk since the pod began (unbounded,
+   * this read cost 447 ms a call, 0.71% of database time, 7-14 Dec 2026). A
+   * caller passes the earliest moment a correlated event of its rows can be
+   * recorded (proposals display: an hour before its page's earliest
+   * proposal, `CORRELATED_EVENT_LEAD_MS`).
+   *
    * @param correlationIds - de-duplicated correlation ids for the page
    * @param userId - owner clamp (required)
+   * @param since - constant lower time bound (inclusive)
    * @param limit - hard cap on rows returned across ALL ids (defense against a
    *   pathological correlation fan-out); default 2000 covers normal pages.
    * @returns flat list of EventRecord ordered by timestamp ASC; caller groups
@@ -661,6 +670,7 @@ export class EventRepository {
   async getCorrelatedEventsBatch(
     correlationIds: string[],
     userId: string,
+    since: Date,
     limit: number = 2000
   ): Promise<EventRecord[]> {
     if (correlationIds.length === 0) {
@@ -681,10 +691,11 @@ export class EventRepository {
       FROM events
       WHERE correlation_id = ANY($1::uuid[])
       AND user_id = $2
+      AND timestamp >= $3
       ORDER BY timestamp ASC
-      LIMIT $3
+      LIMIT $4
     `,
-      [correlationIds, userId, limit]
+      [correlationIds, userId, since.toISOString(), limit]
     );
 
     return result.rows.map((row) => this.mapRow(row));
