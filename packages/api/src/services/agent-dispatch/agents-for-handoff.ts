@@ -78,7 +78,7 @@ import { readAllowedWork } from "./work-fit.js";
 import type { AgentDuty } from "@synap-core/types/agents";
 import {
   computerWakerOf,
-  loadWakerSeenAt,
+  loadWakerStamps,
   wakesAgentsOf,
 } from "../computer-waker.js";
 import { HAND_OFF_ACCEPT, namedVerdicts, type RouteRefusal } from "./route.js";
@@ -257,20 +257,20 @@ async function readWakeFacts(
   installedRead: Promise<readonly InstalledAgentTemplate[]>,
   now: Date
 ) {
-  const [presence, dispatch, verdicts, installedTemplates, wakerSeenAt] =
+  const [presence, dispatch, verdicts, installedTemplates, wakerStamps] =
     await Promise.all([
       loadAgentPresence(v.agentIds, now),
       loadAgentDispatchSummaries(v.agentIds),
       namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, v.agentIds),
       installedRead,
-      loadWakerSeenAt(v.machineIds),
+      loadWakerStamps(v.machineIds),
     ]);
   return {
     presence,
     dispatch,
     verdicts,
     installedTemplates,
-    wakerSeenAt,
+    wakerStamps,
     machineNameOf: new Map(
       v.machineRows.map((m) => [m.id, machineName(m)] as const)
     ),
@@ -370,11 +370,12 @@ function deriveAgentRow(
     template: resolved,
     onComputer: !!hostId,
     // What can start it: its host computer's waker (plan v2 slice 4), the
-    // wake lease + the "Wakes agents" switch; `null` = no waker ever ran there.
+    // wake lease, its CLI version + the "Wakes agents" switch; `null` = no
+    // waker ever ran there.
     waker: hostId
       ? computerWakerOf(
           {
-            wakerSeenAt: f.wakerSeenAt.get(hostId) ?? null,
+            stamp: f.wakerStamps.get(hostId) ?? null,
             wakesAgents: f.wakesAgentsOfMachine.get(hostId) ?? false,
           },
           now
