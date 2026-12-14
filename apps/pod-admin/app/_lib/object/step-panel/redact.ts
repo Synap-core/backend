@@ -18,6 +18,8 @@
  * import either package, so the words are mirrored, never narrowed.
  */
 
+import { isUuid } from "@synap-core/types/property-render";
+
 /** What stands where a secret sits inside a value drawn as one text. */
 export const HIDDEN_MARK = "•••";
 
@@ -81,7 +83,6 @@ export function isSecretEntry(
 
 // ── Token shapes ────────────────────────────────────────────────────────────
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The pod's own ids are not credentials: read around them. */
 const UUID_INSIDE =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -152,7 +153,7 @@ function maskPath(path: string, hookHost: boolean): string {
         return segment;
       }
       const secret =
-        UUID.test(said) ||
+        isUuid(said) ||
         (said.includes(":") && said.length >= 12) ||
         (said.length >= 24 && /\d/.test(said)) ||
         looksLikeToken(said, 8) ||
