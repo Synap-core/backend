@@ -66,6 +66,8 @@ import {
  * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
  * `set-space-icon` needs a pod that has it.
  * 32 adds `relations.from` and its list param `sourceIds`.
+ * 33 adds the time reads `events.window` and `entities.window` and the list
+ * params `subjectIds`, `types` and `subjectTypes`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
