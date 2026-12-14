@@ -557,13 +557,17 @@ function Stat({ label, value }: { label: string; value: number }) {
 // ─── Governance ─────────────────────────────────────────────────────
 
 /**
- * May do's exceptions (UX review r2, 14 Dec 2026): READ here, their home is
- * Permissions › Exceptions, its one door, filtered to this agent. Rows are
- * where (or what) and the shared verdict (`AgentApprovals`). How its writes
- * land is still chosen here, for the person who connected it or a pod admin
- * (`mayChange`, the server's own gate): Exceptions sends an agent's posture
- * rows back to its page, so one quiet Change opens THE posture choice
- * (`agentUsers.setPosture`) in a dialog, from its Everywhere row.
+ * May do's exceptions (UX review r2, 14 Dec 2026): READ here; the rules'
+ * home is Permissions › Exceptions, its one door, filtered to this agent.
+ * Rows are where (or what) and the shared verdict (`AgentApprovals`).
+ *
+ * Its posture (how its writes land) is different: it is the agent's OWN
+ * default, so its one home IS this page (lead decision, 14 Dec 2026), and
+ * Exceptions' posture rows link back here (`approvals-model`: way back
+ * "agent"). Its Everywhere row carries THE posture choice's one quiet Change
+ * (`agentUsers.setPosture`, in a dialog), for the person who connected it or
+ * a pod admin (`mayChange`, the server's own gate). This is its home, not a
+ * stopgap: keep it.
  */
 export function AgentGovernance({
   agentUserId,
