@@ -19,7 +19,7 @@ import type { ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { en as barEn } from "../command-bar/copy";
 import { en, fr } from "./copy";
-import { PROJECT_COUNT_WINDOW } from "./projects-home-model";
+import { PROJECT_COUNT_WINDOW, PROJECT_ROW_CAP } from "./projects-home-model";
 
 interface Read {
   data?: unknown;
@@ -416,6 +416,10 @@ describe("the reads the row makes", () => {
     expect(counts).toHaveLength(1);
     const asked = (counts[0]!.input as { projectIds: string[] }).projectIds;
     expect(asked).toHaveLength(PROJECT_COUNT_WINDOW);
+    // The count is a server fan-out, one full count per id: never asked for
+    // more projects than the row draws.
+    expect(asked.length).toBeLessThanOrEqual(PROJECT_ROW_CAP);
+    expect(asked).toHaveLength(12);
     expect(asked).not.toContain(uuid(900));
     expect(callsTo("projects.get")).toEqual([]);
     // Non-vacuity: the recorder does see the page's reads.
@@ -423,12 +427,10 @@ describe("the reads the row makes", () => {
     expect(pod.calls.length).toBeGreaterThan(4);
   });
 
-  it("an admin never asks the member's cards, nor a member the admin's", async () => {
-    const enabled = (path: string) =>
-      (callsTo(path)[0]!.options as { enabled?: boolean }).enabled;
+  it("the projects Home is an admin's: it asks the admin list and never the member's cards", async () => {
     await drawHome("admin");
-    expect(enabled("projects.adminList")).toBe(true);
-    expect(enabled("projects.cards")).toBe(false);
+    expect(callsTo("projects.adminList")).toHaveLength(1);
+    expect(callsTo("projects.cards")).toEqual([]);
   });
 });
 

@@ -23,11 +23,14 @@ import {
 /** The most project cards the row draws; the rest are behind "Show all". */
 export const PROJECT_ROW_CAP = 12;
 /**
- * The most projects ONE count read is asked about (`signals.countByProject`
- * takes 50 ids): a project that needs the person reaches the row from
- * anywhere among these, not only from the newest `PROJECT_ROW_CAP`.
+ * The most projects ONE count read is asked about: the cards the row draws,
+ * no more. `signals.countByProject` runs one full needs-you count per project
+ * id on the server (a fan-out, review C1 of 14 Dec 2026), so asking for 50 to
+ * draw 12 cost up to 50 counts per Home load. Until a grouped count door
+ * exists, a project that needs the person comes first among the newest
+ * `PROJECT_ROW_CAP`, not from beyond them.
  */
-export const PROJECT_COUNT_WINDOW = 50;
+export const PROJECT_COUNT_WINDOW = PROJECT_ROW_CAP;
 /** Where the Status page lists each stuck run and failing flow (`status/page.tsx`). */
 export const POD_HEALTH_ANCHOR = "pod-health";
 /** Rows of "Needs you" and of "Agents at work" (mockup: 3 each). */
@@ -35,6 +38,8 @@ export const HOME_REQUESTS_CAP = 3;
 export const HOME_AGENTS_CAP = 3;
 /** Rows under the pill before "Show all results". */
 export const PILL_RESULTS_CAP = 6;
+/** The same, once the routes (Start work, Keep) follow the found rows. */
+export const PILL_RESULTS_CAP_WITH_ROUTES = 4;
 
 // ─── A section's read ───────────────────────────────────────────────────────
 
