@@ -16,6 +16,7 @@ import { synapPackOf } from "./renderers-model";
 const SYNAP = {
   slug: "synap-renderers",
   version: "h-1",
+  versionInstalledAt: "2026-12-11T09:30:00.000Z",
   setSha256: "s1",
   source: "synap",
   defaults: {
@@ -63,6 +64,7 @@ describe("packsView", () => {
         slug: "synap-renderers",
         synap: true,
         version: "h-1",
+        versionInstalledAt: "2026-12-11T09:30:00.000Z",
         isDefault: true,
         menu: ["remove"],
       },
@@ -70,6 +72,8 @@ describe("packsView", () => {
         slug: "acme-pack",
         synap: false,
         version: "2.0.0",
+        // ACME's pod row did not say: no date, never a made-up one.
+        versionInstalledAt: null,
         isDefault: false,
         menu: ["make-default", "remove"],
       },
@@ -146,6 +150,7 @@ describe("Synap's card describes Synap's own pack", () => {
     expect(synapPackOf(status({ default: "acme-pack", types: {} }))).toEqual({
       slug: "synap-renderers",
       version: "h-1",
+      versionInstalledAt: "2026-12-11T09:30:00.000Z",
     });
     expect(
       synapPackOf(status({ default: null, types: {} }, [ACME]))

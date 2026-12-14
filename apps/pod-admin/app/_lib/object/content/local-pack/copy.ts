@@ -5,6 +5,7 @@
  * are this feature's own acts (not a domain verb of the vocabulary).
  */
 import type { Catalog } from "@synap-core/types/i18n";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 
 export const en = {
   "localPack.title": "Local pack",
@@ -108,14 +109,21 @@ export const fr: Catalog<typeof en> = {
     "Si votre navigateur le demande, autorisez ce site à accéder aux appareils de votre réseau local.",
 };
 
-/** The catalog key naming a content type (a view type is a param of `localPack.type.view`). */
+/**
+ * The catalog key naming a content type. A view type is a param of
+ * `localPack.type.view`, named through the vocabulary door ("table" → "Table"),
+ * never as the raw token.
+ */
 export function contentTypeKey(
   type: string
 ):
   | { key: Exclude<keyof typeof en, "localPack.type.view">; name?: never }
   | { key: "localPack.type.view"; name: string } {
   if (type.startsWith("views.")) {
-    return { key: "localPack.type.view", name: type.slice("views.".length) };
+    return {
+      key: "localPack.type.view",
+      name: humanizeToken(type.slice("views.".length)),
+    };
   }
   switch (type) {
     case "document":
@@ -133,7 +141,7 @@ export function contentTypeKey(
     case "command-bar":
       return { key: "localPack.type.commandBar" };
     default:
-      // `packContentTypes` answers only the types above; anything else is named as it is.
-      return { key: "localPack.type.view", name: type };
+      // `packContentTypes` answers only the types above; anything else is humanized.
+      return { key: "localPack.type.view", name: humanizeToken(type) };
   }
 }

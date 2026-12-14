@@ -17,6 +17,7 @@ import {
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
+  Tooltip,
 } from "@heroui/react";
 import { ArrowRight, ChevronDown, MoreHorizontal, Shapes } from "lucide-react";
 import Link from "next/link";
@@ -189,6 +190,7 @@ export function RenderersCard() {
             when: {
               until: (iso) => formatUntil(iso, now, { locale }),
               since: (iso) => formatRelative(iso, now, { locale }),
+              date: (iso) => formatAbsoluteDate(iso, now, { locale }),
             },
           }),
           pending,
@@ -283,7 +285,23 @@ function ReadyRow({
       <ResourceRow
         Icon={Shapes}
         primary={t("renderers.name")}
-        secondary={say(view.secondary)}
+        secondary={
+          view.version ? (
+            // The hash is a detail: on demand, never the line.
+            <Tooltip
+              content={t("renderers.version.detail", {
+                version: view.version,
+              })}
+              delay={400}
+            >
+              <span tabIndex={0} className="rounded-sm">
+                {say(view.secondary)}
+              </span>
+            </Tooltip>
+          ) : (
+            say(view.secondary)
+          )
+        }
         status={
           view.mark
             ? { kind: view.mark.kind, label: say(view.mark.label) }
@@ -458,7 +476,7 @@ function Actions({
       variant="flat"
       isLoading={pending === "undo"}
       isDisabled={busy}
-      aria-label={t("renderers.action.undo.label", { version: p.version })}
+      aria-label={t("renderers.action.undo.label")}
       onPress={() => state.onUndo(p.receiptId)}
     >
       {resolveActionLabel("undo", "imperative")}

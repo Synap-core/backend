@@ -30,7 +30,8 @@ const ready = (
   kind: "ready",
   view: {
     mark: null,
-    secondary: { key: "renderers.version", params: { version: "h-1" } },
+    secondary: { key: "renderers.version", params: { date: "20 Nov" } },
+    version: "h-1a2b3c",
     notes: [],
     door: null,
     primary: null,
@@ -56,15 +57,12 @@ describe("RenderersBody", () => {
     const out = render(
       ready({
         whatsNew: {
-          title: {
-            key: "renderers.whatsNew.available",
-            params: { version: "h-2" },
-          },
+          title: { key: "renderers.whatsNew.available" },
           changes: [{ date: "2026-12-08", summary: "Tables are rebuilt." }],
         },
       })
     );
-    expect(out).toContain("What’s new in h-2");
+    expect(out).toContain("What’s new in this update");
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain("Tables are rebuilt.");
   });
@@ -109,15 +107,17 @@ describe("RenderersBody", () => {
         mark: { kind: "stale", label: { key: "renderers.state.available" } },
         secondary: {
           key: "renderers.update.available",
-          params: { version: "h-2" },
+          params: { date: "23 Nov" },
         },
+        version: "h-2",
         notes: [{ key: "renderers.update.soakShortly" }],
         primary: { kind: "update", version: "h-2" },
         overflow: ["pause"],
       })
     );
     expect(out).toContain(en["renderers.state.available"]);
-    expect(out).toContain("Version h-2 is available");
+    expect(out).toContain("An update published 23 Nov is available");
+    expect(out).not.toContain("h-2");
     expect(out).toContain(en["renderers.update.soakShortly"]);
     expect(out.match(/>Update</g)).toHaveLength(1);
     expect(out).not.toContain(en["renderers.action.reinstall"]);
@@ -162,11 +162,19 @@ describe("RenderersBody", () => {
     expect(out).toContain(">Retry<");
   });
 
-  it("Undo names what it undoes for a screen reader", () => {
+  it("Undo names what it undoes for a screen reader, never by its hash", () => {
     const out = render(
       ready({ primary: { kind: "undo", receiptId: "r", version: "h-2" } })
     );
-    expect(out).toContain('aria-label="Undo the update to h-2"');
+    expect(out).toContain('aria-label="Undo the update"');
+    expect(out).not.toContain("h-2");
+  });
+
+  // Catches: the machine version (`h-<hash>`) as the line a person reads.
+  it("installed: the line is the day it was installed; the hash is only on demand", () => {
+    const out = render(ready({}));
+    expect(out).toContain("Installed 20 Nov");
+    expect(out).not.toContain("h-1a2b3c");
   });
 
   // Catches: a refusal that only shows as a raw install error.
