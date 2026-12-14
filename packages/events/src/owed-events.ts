@@ -52,6 +52,13 @@ import {
   claimOwedEvent,
   db,
   eventRepository,
+  getActingAgentUserId,
+  isInsideAutomationRun,
+  isProbeWriteContext,
+  runInsideAutomationRun,
+  runOutsideRequestContext,
+  runWithActingAgent,
+  runWithProbeWrites,
   insertEventOutbox,
   isUniqueViolation,
   listDueOwedEvents,
@@ -163,10 +170,15 @@ export async function oweEvents(
         subjectId: fact.subjectId,
         action: fact.action,
         data: fact.data,
-        agentUserId: fact.agentUserId ?? null,
+        // The acting agent: the one the door names, else the request's
+        // (an agent key's write). Recorded here, at owe time, so every
+        // delivery of the fact acts as it (`asTheRow`).
+        agentUserId: fact.agentUserId ?? getActingAgentUserId() ?? null,
         sessionId: fact.sessionId ?? null,
         source: fact.source ?? null,
         delivery: fact.delivery,
+        ...(isProbeWriteContext() ? { probe: true } : {}),
+        ...(isInsideAutomationRun() ? { automationRun: true } : {}),
       },
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
@@ -321,11 +333,33 @@ interface DispatchOutcome {
   parkedType: string | null;
 }
 
+/**
+ * THE ACTING CONTEXT of a delivery is the ROW's, never the ambient
+ * request's (lead decision, 14 Dec 2026): the inline dispatch runs inside
+ * the request that owed the fact (its key's grant, its acting agent, its
+ * named session...), a sweep retry runs in the worker with none of it, and
+ * the two must attribute and govern the reactors' writes identically. So a
+ * delivery LEAVES the request's context and enters only what the row
+ * recorded at owe time: its acting agent (`agentUserId`), a probe key's
+ * marking (`probe`), an automation run (`automationRun`). The person is the
+ * row's `user_id` and the chain its `cause`, both on the fan-out payload.
+ */
+export function asTheRow<T>(row: EventOutboxRow, fn: () => T): T {
+  const p = row.payload;
+  return runOutsideRequestContext(() =>
+    runWithActingAgent(p.agentUserId ?? undefined, () =>
+      runWithProbeWrites(p.probe === true, () =>
+        p.automationRun === true ? runInsideAutomationRun(fn) : fn()
+      )
+    )
+  );
+}
+
 async function dispatchOne(id: string): Promise<DispatchOutcome> {
   try {
     const row = await claimOwedEvent(db, id);
     if (!row) return { complete: false, parkedType: null };
-    const result = await emitOwedEvent(row);
+    const result = await asTheRow(row, () => emitOwedEvent(row));
     const { parked, settled } = await settleOwedEvent(db, id, result, row);
     if (!settled) {
       // Our lease lapsed and a later claim holds the row: its settle is the
