@@ -179,6 +179,11 @@ export const users = pgTable("users", {
   // Synap-specific fields
   avatarUrl: text("avatar_url"),
   timezone: text("timezone").default("UTC").notNull(),
+  /**
+   * When the person CHOSE their zone (`users.setTimeZone`, source person).
+   * Null = never chosen: the device's zone may still fill in the default.
+   */
+  timezoneChosenAt: timestamp("timezone_chosen_at", { withTimezone: true }),
   locale: text("locale").default("en").notNull(),
 
   // User type: 'human' (Kratos-authenticated) or 'agent' (AI agent)

@@ -558,6 +558,23 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// Recurring items (time plan slice 11): the ONE next-item door.
+export {
+  createNextOccurrence,
+  findNextOccurrence,
+  isLate,
+  repeatKindFields,
+  defaultRepeatNextDeps,
+  type CreateNextOccurrenceInput,
+  type CreateNextOccurrenceResult,
+  type RepeatNextDeps,
+  type RepeatKindFields,
+  type RepeatCreateInput,
+  listLateRepeatCandidates,
+  lateRepeatCandidatesSql,
+  REPEAT_SWEEP_LOOKBACK_DAYS,
+  REPEAT_SWEEP_BATCH,
+} from "./services/repeat/index.js";
 export {
   SessionStageConflictError,
   sessionStageIs,

@@ -15,7 +15,11 @@
  * merge-order list from a person.
  *
  * Run by .github/workflows/depends-on.yml, on:
- *   pull_request_target  the PR itself (opened, edited, synchronize, …);
+ *   pull_request_target  the PR itself (opened, edited, synchronize, …). The
+ *                        workflow no longer listens to it: GitHub restricts
+ *                        the event on public repos (startup_failure from 2
+ *                        Dec 2026), so the sweep gives a PR its check. The
+ *                        branch stays for a policy that allows the event again;
  *   merge_group          the queue's commit, judged by its PR's lines;
  *   push / schedule / workflow_dispatch
  *                        a SWEEP of every open PR: a held PR is released the

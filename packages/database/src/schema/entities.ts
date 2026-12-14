@@ -14,6 +14,7 @@ import {
   integer,
   jsonb,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { documents } from "./documents.js";
@@ -147,6 +148,13 @@ export const entities = pgTable(
       table.type,
       table.workspaceId
     ),
+    // Recurring items (0523): at most one live next item per item — the
+    // fact `createNextOccurrence` relies on, never a read-then-write check.
+    repeatPreviousUq: uniqueIndex("entities_repeat_previous_uq")
+      .on(sql`(${table.systemData} #>> '{repeat,previousId}')`)
+      .where(
+        sql`${table.deletedAt} IS NULL AND (${table.systemData} #>> '{repeat,previousId}') IS NOT NULL`
+      ),
   })
 );
 

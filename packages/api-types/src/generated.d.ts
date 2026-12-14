@@ -17183,6 +17183,18 @@ export interface ReconcileReport {
 	 */
 	layers?: InstallLayerReport[];
 }
+export type DeclareTemporalRoleResult = {
+	/** Index rows written (declared) or dropped (cleared). */
+	indexRows: number;
+	propertyDefId: string;
+	status: "cleared" | "declared" | "unchanged";
+} | {
+	existing: string;
+	status: "kept";
+} | {
+	reason: string;
+	status: "refused";
+};
 declare const REACTION_OUTCOMES: readonly [
 	"applied",
 	"proposed",
@@ -51047,6 +51059,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				subjectId?: string | undefined;
 				subjectType?: "apiKey" | "chat" | "document" | "entity" | "member" | "message" | "project" | "relation" | "system" | "task" | "user" | "workspace" | undefined;
+				timeZone?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -67295,6 +67308,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				initialStatus?: string | null | undefined;
 				slug?: string | undefined;
+				temporalRole?: {
+					profileId: string;
+					role: "at" | "due" | "end" | "start" | null;
+				} | undefined;
 				uiHints?: Record<string, unknown> | undefined;
 				valueType?: "array" | "boolean" | "date" | "entity_id" | "number" | "object" | "secret" | "string" | undefined;
 			};
@@ -67313,6 +67330,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					valueType: PropertyValueType;
 					workspaceId: string | null;
 				};
+				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
 		}>;
 	}>>;
@@ -74035,6 +74053,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				locale: string;
 				name: string | null;
 				timezone: string;
+				timezoneChosen: boolean;
 			};
 		}>;
 		setLocale: import("@trpc/server").TRPCMutationProcedure<{
@@ -74044,6 +74063,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				locale: "en" | "fr";
+			};
+		}>;
+		setTimeZone: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				source?: "device" | "person" | undefined;
+				timeZone: string;
+			};
+			meta: object;
+			output: {
+				status: "set";
+				timeZone: string;
+			} | {
+				status: "kept";
+				timeZone: string;
 			};
 		}>;
 		updateFeedPreferences: import("@trpc/server").TRPCMutationProcedure<{
@@ -76753,6 +76786,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string | null;
 					parentAgentId: string | null;
 					timezone: string;
+					timezoneChosenAt: Date | null;
 					updatedAt: Date;
 					userType: string;
 				};

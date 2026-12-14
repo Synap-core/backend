@@ -716,6 +716,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_via",
     addedBy: "0225_users_created_via.sql",
   },
+  {
+    table: "users",
+    column: "timezone_chosen_at",
+    addedBy: "0518_users_timezone_chosen_at.sql",
+  },
   // widget_definitions
   {
     table: "widget_definitions",

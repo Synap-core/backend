@@ -344,6 +344,43 @@ export function sessionLastAgentWorkSql(s: string, clocks?: EventClocks): SQL {
   )`;
 }
 
+/**
+ * SQL boolean, never NULL: the session aliased `s` has agent evidence of WORK
+ * newer than `since` (SQL timestamptz). The same answer as
+ * `coalesce(sessionLastAgentWorkSql(s) > since, false)`: the newest of the
+ * four terms is newer than `since` exactly when one of them has a row newer
+ * than it, and `GREATEST` skips a term with none. The parity test
+ * (`needs-you-worked-since.pglite.test.ts`) holds the two equal.
+ *
+ * The reapers ask only this yes/no, so each term reads the rows newer than
+ * `since` on its `(key, timestamp)` index, never the newest row of all time:
+ * on `events`, a hypertable, `max(timestamp)` per session walked the newest
+ * chunk's timestamp index backward looking for that session (measured on the
+ * founder's pod, 13 Dec 2026: ~110 ms a session, ~3.5 s of each hourly stale
+ * sweep); bounded, the older chunks are excluded and the newest one is probed
+ * by session. A reader that SHOWS the clock keeps {@link sessionLastAgentWorkSql}.
+ */
+export function sessionAgentWorkedSinceSql(s: string, since: SQL): SQL {
+  return drizzleSql`(EXISTS (SELECT 1 FROM messages ny_wm
+       WHERE ny_wm.channel_id = ${col(s, "channel_id")}
+         AND ny_wm.timestamp > ${since}
+         AND ny_wm.author_type = ${MessageAuthorType.AI_AGENT}
+         AND ${notCoordinationPost("ny_wm")}
+         AND (ny_wm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND})
+    OR EXISTS (SELECT 1 FROM chat_turns ny_wt
+       WHERE ny_wt.channel_id = ${col(s, "channel_id")}
+         AND ny_wt.updated_at > ${since})
+    OR EXISTS (SELECT 1 FROM proposals ny_wp
+       WHERE ny_wp.session_id = ${col(s, "id")}
+         AND ny_wp.agent_user_id IS NOT NULL
+         AND ny_wp.created_at > ${since})
+    OR EXISTS (SELECT 1 FROM events ny_we
+       WHERE ny_we.session_id = ${col(s, "id")}
+         AND ny_we.agent_user_id IS NOT NULL
+         AND ny_we.type NOT IN (${ASKING_EVENTS})
+         AND ny_we.timestamp > ${since}))`;
+}
+
 /** SQL boolean: an IS turn is running in the room of the session aliased `s`. */
 export function sessionTurnInFlightSql(s: string): SQL {
   return drizzleSql`EXISTS (

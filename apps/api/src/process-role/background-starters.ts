@@ -451,6 +451,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Same seam, entity writes: a `proposed` decision opens ONE owed ask
       // slot for the person; a decision resolved elsewhere retires it.
       api.registerDecisionAskReactor();
+      // Same seam: an item with a `repeat` closed (done or lost) queues its
+      // ONE next item (recurring items, time plan slice 11).
+      api.registerRepeatNextReactor();
       // "Choose an agent" answered ⇒ the run that owed it is re-dispatched
       // through the same executor path, idempotently.
       api.registerAgentChoiceRedispatchReactor();

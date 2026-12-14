@@ -55,6 +55,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "users_control_plane_user_id_unique"
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "user_type" text DEFAULT 'human';
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_metadata" jsonb;
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "created_via" text;
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "timezone_chosen_at" timestamp with time zone;
 -- 0320: the computer an agent runs on (MACHINE-IDENTITY-PLAN). FK + the
 -- (person, type, computer) unique index live in 0320.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_user_id" text;
@@ -980,6 +981,11 @@ CREATE INDEX IF NOT EXISTS "entities_profile_id_idx"
 
 CREATE INDEX IF NOT EXISTS "entities_type_workspace_idx"
   ON "entities" ("type", "workspace_id");
+
+-- 0523: at most one live next item per repeating item (recurring items).
+CREATE UNIQUE INDEX IF NOT EXISTS "entities_repeat_previous_uq"
+  ON "entities" (("system_data" #>> '{repeat,previousId}'))
+  WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,previousId}') IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS "entities_document_id_idx"
   ON "entities" ("document_id")

@@ -43,111 +43,32 @@ export interface ActivityDaily {
 
 import { resolveObjectNoun } from "../vocabulary/index.js";
 
-// ── Calendar days (UTC arithmetic on `YYYY-MM-DD`, no time zone involved) ───
+// ── Calendar days and time zones: the one home is `@synap-core/types/time` ──
 
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const DAY_MS = 86_400_000;
+import {
+  DAY_MS,
+  addCalendarDays,
+  dayNumber,
+  dateOfDayNumber,
+  dayRangeIn,
+  isTimeZone,
+} from "../time/zone.js";
 
-function dayNumber(date: string): number {
-  const m = DATE_RE.exec(date);
-  if (!m) throw new RangeError(`not a calendar day: ${date}`);
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS;
-}
+export {
+  addCalendarDays,
+  calendarDayIn,
+  todayInTimeZone,
+  viewerTimeZone,
+} from "../time/zone.js";
 
-function dateOfDayNumber(n: number): string {
-  return new Date(n * DAY_MS).toISOString().slice(0, 10);
-}
-
-/** `date` moved by `delta` calendar days. */
-export function addCalendarDays(date: string, delta: number): string {
-  return dateOfDayNumber(dayNumber(date) + delta);
+/** `true` when the runtime knows `tz` as an IANA zone name (`isTimeZone`). */
+export function isValidTimeZone(tz: string): boolean {
+  return isTimeZone(tz);
 }
 
 /** 0 = Sunday … 6 = Saturday. */
 function weekdayOf(date: string): number {
   return new Date(dayNumber(date) * DAY_MS).getUTCDay();
-}
-
-// ── Time zones ──────────────────────────────────────────────────────────────
-
-/** `true` when the runtime knows `tz` as an IANA zone name. */
-export function isValidTimeZone(tz: string): boolean {
-  if (!tz) return false;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const formatters = new Map<string, Intl.DateTimeFormat>();
-function wallClock(tz: string): Intl.DateTimeFormat {
-  let f = formatters.get(tz);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-    formatters.set(tz, f);
-  }
-  return f;
-}
-
-/** The wall-clock reading of instant `ms` in `tz`, as UTC-epoch ms. */
-function wallMs(ms: number, tz: string): number {
-  const p: Record<string, number> = {};
-  for (const part of wallClock(tz).formatToParts(new Date(ms))) {
-    if (part.type !== "literal") p[part.type] = Number(part.value);
-  }
-  return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
-}
-
-/** The calendar day instant `ms` falls on in `tz`. */
-export function calendarDayIn(ms: number, tz: string): string {
-  return new Date(wallMs(ms, tz)).toISOString().slice(0, 10);
-}
-
-/**
- * The viewer's IANA zone — the ONE derivation every heat read and every day
- * door uses, so a cell's count and the list it opens bucket the same day.
- * `UTC` only when the runtime reports none.
- */
-export function viewerTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}
-
-/** The viewer's today in `tz`. */
-export function todayInTimeZone(tz: string, now: Date = new Date()): string {
-  return calendarDayIn(now.getTime(), tz);
-}
-
-/**
- * The FIRST instant whose calendar day in `tz` is `date`. Usually local
- * midnight; on a day whose midnight a DST jump skips (America/Santiago) it is
- * the transition instant; on a day whose midnight repeats it is the moment the
- * date turns. Bucketing an instant with SQL `at time zone` agrees with it.
- */
-function dayStartMs(date: string, tz: string): number {
-  const guess = dayNumber(date) * DAY_MS;
-  const offsets = new Set(
-    [guess - DAY_MS, guess, guess + DAY_MS].map((t) => wallMs(t, tz) - t)
-  );
-  let best = Number.POSITIVE_INFINITY;
-  for (const off of offsets) {
-    const t = guess - off;
-    if (calendarDayIn(t, tz) === date && t < best) best = t;
-  }
-  if (!Number.isFinite(best)) {
-    throw new RangeError(`no instant starts ${date} in ${tz}`);
-  }
-  return best;
 }
 
 /**
@@ -158,10 +79,7 @@ export function activityDayRange(
   date: string,
   tz: string
 ): { since: string; until: string } {
-  return {
-    since: new Date(dayStartMs(date, tz)).toISOString(),
-    until: new Date(dayStartMs(addCalendarDays(date, 1), tz)).toISOString(),
-  };
+  return dayRangeIn(date, tz);
 }
 
 /** The window of `days` calendar days ending on `to` (inclusive). */
