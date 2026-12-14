@@ -24,7 +24,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { is } from "drizzle-orm";
+import { is, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as schema from "./index.js";
 
@@ -34,7 +34,9 @@ type Entry = { name: string; key: string };
 
 const colName = (c: unknown): string => {
   const col = c as { name?: string; queryChunks?: unknown[] };
-  if (typeof col.name === "string") return col.name;
+  const order = (c as { indexConfig?: { order?: string } }).indexConfig?.order;
+  if (typeof col.name === "string")
+    return order === "desc" ? `${col.name} desc` : col.name;
   // An expression index key: compare by its SQL text.
   return dialect.sqlToQuery(c as never).sql;
 };
@@ -111,6 +113,20 @@ describe("no table indexes the same columns twice", () => {
         bIdx: index("planted_b_idx").on(t.b),
       })
     );
+    // Same columns but a different predicate or sort order are NOT duplicates.
+    const distinct = pgTable(
+      "planted_distinct",
+      { a: text("a"), b: text("b") },
+      (t) => ({
+        plain: index("planted_d_plain").on(t.a, t.b),
+        partial: index("planted_d_partial")
+          .on(t.a, t.b)
+          .where(sql`${t.b} IS NOT NULL`),
+        desc: index("planted_d_desc").on(t.a, t.b.desc()),
+      })
+    );
+    expect(duplicateGroups(distinct)).toEqual([]);
+
     const groups = duplicateGroups(planted);
     expect(groups).toHaveLength(2);
     expect(groups.flat()).toEqual(
