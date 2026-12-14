@@ -41,11 +41,14 @@ const q = (extra: Partial<ExpectedOutput> = {}): ExpectedOutput =>
   }) as ExpectedOutput;
 
 describe("questionCountsOf: where each question went", () => {
-  it("counts open, parked, answered, not asked, merged, resolved, lapsed", () => {
+  it("counts open, parked, folded, answered, not asked, merged, resolved, lapsed", () => {
     const at = "2026-12-14T09:00:00.000Z";
     const counts = questionCountsOf([
       q(),
       q(),
+      // A head still asked, one question folded under it (A5): counted folded.
+      q({ key: "head" }),
+      q({ foldedInto: { key: "head", at } } as Partial<ExpectedOutput>),
       q({ parkedAt: at } as Partial<ExpectedOutput>),
       q({
         answer: {
@@ -63,9 +66,10 @@ describe("questionCountsOf: where each question went", () => {
       { kind: "document", label: "Report" } as ExpectedOutput,
     ]);
     expect(counts).toEqual({
-      asked: 8,
-      open: 2,
+      asked: 10,
+      open: 3,
       parked: 1,
+      folded: 1,
       answered: 1,
       notAsked: 1,
       merged: 1,
