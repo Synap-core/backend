@@ -23,7 +23,9 @@
  *        is Dependabot's (isDependabotAuthor: opened by Dependabot, and
  *        every commit made and signed by Dependabot, dependabotOnly; a PR on
  *        a `dependabot/*` branch that fails either waits for the founder);
- *      - it is not CONFLICTING and not already queued;
+ *      - it is not CONFLICTING and not already queued (a conflict GitHub
+ *        finds only at the enqueue is a skip too, never a red pass:
+ *        NOT_MERGEABLE);
  *      - it carries no commit of another OPEN PR that is older than it
  *        (sharedCommitOf): 29 Oct 2026, all 5 `invalid_merge_commit` queue
  *        removals were PRs carrying the commits of another PR still unmerged
@@ -918,6 +920,21 @@ export function victimDecision(input) {
 export const ALREADY_QUEUED =
   /already (in the merge queue|queued|enqueued)|is already in (a|the) merge queue/i;
 
+/**
+ * An enqueue refused because the PR cannot be merged as it stands: GitHub
+ * found a conflict that the listing still read as MERGEABLE or UNKNOWN (a
+ * push to main makes GitHub recompute every PR's mergeability, so the pass a
+ * landing starts reads most of them UNKNOWN). The PR is SKIPPED, like one the
+ * listing read as CONFLICTING: only its author can fix it, so it is not a
+ * failed write and never turns the pass red. Founder, 2026-12-14: from 30
+ * Nov to 14 Dec, 140 of the 381 finished passes a push to main started were
+ * red, and 58 of the latest 60 red passes failed on GitHub's message "Pull
+ * request has merge conflicts and Pull request not in mergeable state". Any
+ * other refusal (a required check GitHub still expects, a token, an outage)
+ * stays a failed write.
+ */
+export const NOT_MERGEABLE = /merge conflicts|not in mergeable state/i;
+
 // ── F. the stale-PR sweep (pure) ────────────────────────────────────────────
 
 /** A ready PR with no push and no author comment for this long is stale. */
@@ -1387,7 +1404,8 @@ export function layoutDepends(env) {
 // ── driver ──────────────────────────────────────────────────────────────────
 
 /**
- * One pass. Returns { code, enqueued: [n], rerun: [n], failures }.
+ * One pass. Returns { code, enqueued: [n], rerun: [n], dequeued: [n],
+ * unmergeable: [n] (GitHub refused the enqueue: NOT_MERGEABLE), failures }.
  * `dependsOf(pr, repo)` → the resolver's results (default: layout).
  */
 export async function runBot({
@@ -1411,7 +1429,14 @@ export async function runBot({
     env.MERGE_BOT_DRY_RUN === "1";
   const dryRun = askedDry || !botToken;
   const whileRed = env.MERGE_BOT_ENQUEUE_WHILE_RED === "true";
-  const out = { code: 0, enqueued: [], rerun: [], dequeued: [], failures: 0 };
+  const out = {
+    code: 0,
+    enqueued: [],
+    rerun: [],
+    dequeued: [],
+    unmergeable: [],
+    failures: 0,
+  };
   if (!repo) {
     log("::warning::no GITHUB_REPOSITORY: nothing to do");
     return out;
@@ -1607,10 +1632,12 @@ export async function runBot({
       log(`${tag} WOULD enqueue${how} at ${pr.headRefOid.slice(0, 9)}`);
       continue;
     }
-    if (enqueue(gh, pr, d.jump, botToken, log, how)) {
+    const entered = enqueue(gh, pr, d.jump, botToken, log, how);
+    if (entered === true) {
       out.enqueued.push(pr.number);
       queued.set(pr.number, pr.headRefOid);
-    } else out.failures++;
+    } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
+    else out.failures++;
   }
   // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
   // never turns the pass red and never undoes what A-E did.
@@ -1637,7 +1664,7 @@ export async function runBot({
     }
   }
   log(
-    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.failures} write(s) failed`
+    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.unmergeable.length ? `${out.unmergeable.length} refused as not mergeable (#${out.unmergeable.join(", #")}), ` : ""}${out.failures} write(s) failed`
   );
   out.code = out.failures ? 1 : 0;
   return out;
@@ -1646,7 +1673,9 @@ export async function runBot({
 /**
  * Enqueue one PR with the bot's token: with the jump, then (if GitHub refuses
  * it) without. "Already queued" (a concurrent pass got there first) counts as
- * entered. True when it entered.
+ * entered. True when it entered; "unmergeable" when GitHub refused it as not
+ * mergeable (NOT_MERGEABLE: a skip, never retried without the jump, which
+ * would be refused the same way); false when the write failed.
  */
 function enqueue(gh, pr, jump, token, log, how = "") {
   const tag = `#${pr.number}`;
@@ -1667,6 +1696,12 @@ function enqueue(gh, pr, jump, token, log, how = "") {
       if (ALREADY_QUEUED.test(e.message)) {
         log(`${tag} was already queued (${e.message})`);
         return true;
+      }
+      if (NOT_MERGEABLE.test(e.message)) {
+        log(
+          `${tag} not enqueued: GitHub refused it as not mergeable (${e.message}); skipped: only its author can resolve it`
+        );
+        return "unmergeable";
       }
       last = e;
       if (j)
