@@ -456,13 +456,31 @@ const SETTLED_RUN_STATUSES: readonly CiFinishedStatus[] = [
 ];
 
 /**
+ * How far before the caller's cursor the change feed looks for an earlier
+ * settled run of the same key (`firstSettledRunWhere`). Founder's decision
+ * 7d2c2899 (14 Dec 2026, "I agree on recommendations for now"), measured on
+ * his pod over 54 days: 8,435 re-runs of a settled key, the longest 3 d 18 h
+ * after the previous settled run, none over 7 days. A re-run settled more
+ * than about 6 days after the previous one is reported again (its session
+ * is woken once more for the same sha); none was seen.
+ */
+export const PRIOR_SETTLED_RUN_LOOKBACK_DAYS = 7;
+
+/**
  * Keep a `ci.finished` row only when it settled something AND is the FIRST
  * settled run of its key — (repo, sha, PR) for a PR's run, (repo, sha,
  * workflow) for a devbox job or a run tied to no PR — so a re-run on the same
- * sha wakes nobody again. Other types pass. The subject id (`repo@sha`, both
- * producers) walks the subject index.
+ * sha wakes nobody again. Other types pass.
+ *
+ * The earlier run is looked for on the subject index (`idx_events_subject`:
+ * subject_type, subject_id, timestamp) with all three columns: the subject
+ * TYPE too, or the planner walks the index without its leading column (3.7 s
+ * a read on the founder's pod), and, given a cursor, a CONSTANT lower time
+ * bound ({@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} before it), so the events
+ * hypertable plans and scans only those chunks (finding aebc5c6b: unbounded,
+ * this subquery was 5.9% of database time; bounded, a read is 1-2 ms).
  */
-function firstSettledRunWhere(ci: string) {
+function firstSettledRunWhere(ci: string, floor: string | null) {
   const e = eventsTable;
   const key = (data: SQLWrapper) =>
     drizzleSql`coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '')`;
@@ -476,7 +494,13 @@ function firstSettledRunWhere(ci: string) {
     and not exists (
       select 1 from events prior
        where prior.type = ${ci}
-         and prior.subject_id = ${e.subjectId}
+         and prior.subject_type = ${e.subjectType}
+         and prior.subject_id = ${e.subjectId}${
+           floor
+             ? drizzleSql`
+         and prior.timestamp > ${floor}::timestamptz - ${drizzleSql.raw(`interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`)}`
+             : drizzleSql``
+         }
          and lower(prior.data->>'repo') = lower(${e.data}->>'repo')
          and lower(prior.data->>'sha') = lower(${e.data}->>'sha')
          and prior.data->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
@@ -597,7 +621,7 @@ export async function readSessionOutcomeFacts(p: {
         inArray(eventsTable.type, checksKind ? [...types, ci] : types),
         or(...ofSession.map((s) => s.where)),
         eventVisibleWhere({ userId: p.userId, roster: false }),
-        ...(checksKind ? [firstSettledRunWhere(ci)] : []),
+        ...(checksKind ? [firstSettledRunWhere(ci, floor)] : []),
         ...(floor
           ? [
               // The raw column first: it walks the timestamp index (and the

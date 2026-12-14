@@ -349,3 +349,102 @@ describe("the dev facts of the whole set", () => {
     for (const e of page.events) expect(typeof e.wake).toBe("boolean");
   });
 });
+
+/**
+ * The first-settled-run rule's earlier run (`firstSettledRunWhere`, finding
+ * aebc5c6b, decision 7d2c2899): looked for on the subject index with its
+ * three columns and, given a cursor, a constant bound
+ * `PRIOR_SETTLED_RUN_LOOKBACK_DAYS` before it.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - a re-run of a key settled 3 days before the cursor wakes nobody (rules
+ *    out "the bound cut the earlier run that the rule needs");
+ *  - a re-run whose earlier settled run is 10 days before the cursor IS
+ *    reported again (the decision's stated cost, pinned so it never moves
+ *    silently);
+ *  - the plan probes idx_events_subject on subject_type, subject_id AND
+ *    timestamp (rules out the 3.7 s plan: the bound without subject_type
+ *    walks the index without its leading column).
+ */
+describe("the earlier settled run of a key: bounded, on the whole subject index", () => {
+  const BE = "Synap-core/backend";
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("a re-run 3 days on wakes nobody; 10 days on is reported again; the plan uses all three index columns", async () => {
+    await h.client!.exec(
+      "CREATE INDEX IF NOT EXISTS idx_events_subject ON events (subject_type, subject_id, timestamp);"
+    );
+    // Other runs on the pod: the rows a probe without the subject type walks.
+    await h.client!.exec(`
+      INSERT INTO events (id, timestamp, type, subject_id, subject_type, data, user_id)
+        SELECT gen_random_uuid(), now() - make_interval(mins => g),
+               'ci.finished', 'other/repo@' || md5(g::text), 'ci_run',
+               jsonb_build_object('repo', 'other/repo', 'sha', md5(g::text), 'status', 'success', 'workflow', 'CI'),
+               '${OWNER}'
+          FROM generate_series(1, 20000) g;
+    `);
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const cursor = new Date(Date.now() - 1000);
+    const run = (sha: string, at: Date, status: string) =>
+      q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), $1, 'ci.finished', $2, 'ci_run', $3::jsonb, $4)`,
+        [
+          at.toISOString(),
+          `${BE}@${sha}`,
+          JSON.stringify({
+            repo: BE,
+            sha,
+            status,
+            workflow: "devbox time-lane",
+            sessionId: owner,
+            ingestedAt: at.toISOString(),
+          }),
+          OWNER,
+        ]
+      );
+    const near = "d".repeat(40);
+    const far = "e".repeat(40);
+    await run(near, new Date(cursor.getTime() - 3 * DAY), "failure");
+    await run(far, new Date(cursor.getTime() - 10 * DAY), "failure");
+    const after = new Date(Date.now() + 1000);
+    await run(near, after, "success");
+    await run(far, after, "success");
+    await h.client!.exec("ANALYZE events;");
+
+    h.sent.length = 0;
+    const page = await listConversationChanges({
+      userId: OWNER,
+      conversation: CONVERSATION,
+      kinds: new Set(["checks_finished"]),
+      since: cursor,
+    });
+    const shas = page.events
+      .filter((e) => e.kind === "checks_finished")
+      .map((e) => (e as { checks?: { sha?: string } }).checks?.sha);
+    expect(shas.some((s) => s && far.startsWith(s))).toBe(true);
+    expect(shas.some((s) => s && near.startsWith(s))).toBe(false);
+
+    const read = h.sent.filter(
+      (s) => /from "events"/.test(s.sql) && /events prior/.test(s.sql)
+    );
+    expect(read).toHaveLength(1);
+    expect(read[0]!.sql).toMatch(
+      /prior\.subject_type = "events"\."subject_type"/
+    );
+    expect(read[0]!.sql).toMatch(
+      /prior\.timestamp > \$\d+::timestamptz - interval '7 days'/
+    );
+    const r = await q<{ "QUERY PLAN": string }>(
+      `EXPLAIN (COSTS OFF) ${read[0]!.sql}`,
+      read[0]!.params
+    );
+    const plan = r.rows.map((row) => row["QUERY PLAN"]).join("\n");
+    const probe = plan
+      .split("\n")
+      .find((l) => /Index Cond:.*subject_id/.test(l));
+    expect(probe, plan).toBeDefined();
+    expect(probe).toMatch(/subject_type/);
+    expect(probe).toMatch(/"?timestamp"? >/);
+  });
+});
