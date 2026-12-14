@@ -76,6 +76,16 @@ export type QualityReportInput = {
     intentCounts?: Record<string, number>;
   } | null;
   itemCount?: number;
+  /**
+   * The space the run lands in. Set, records with no pin of their own land
+   * there (or pod-wide, for a pod-scope kind): "all pod-wide" is no finding.
+   */
+  runWorkspaceId?: string | null;
+  /**
+   * Did the AI read the items? A deterministic import (the default, decision
+   * D4) makes one note per file by design: one kind is no finding then.
+   */
+  aiStructured?: boolean;
 };
 
 function isCreate(
@@ -197,7 +207,11 @@ export function buildImportQualityReport(
     });
   }
 
-  if (homes.podWide > 0 && Object.keys(homes.byWorkspace).length === 0) {
+  if (
+    homes.podWide > 0 &&
+    Object.keys(homes.byWorkspace).length === 0 &&
+    !input.runWorkspaceId
+  ) {
     findings.push({
       id: "all-pod-wide",
       severity: "info",
@@ -219,7 +233,9 @@ export function buildImportQualityReport(
   }
 
   const contentWithoutProfileVariety =
-    Object.keys(byProfile).length <= 1 && contentEntities > 10;
+    input.aiStructured !== false &&
+    Object.keys(byProfile).length <= 1 &&
+    contentEntities > 10;
   if (contentWithoutProfileVariety) {
     findings.push({
       id: "low-type-diversity",

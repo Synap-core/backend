@@ -1040,6 +1040,8 @@ export class ImportOrchestrator {
       stats,
       corpusMap: corpusMapSummary,
       itemCount: input.items.length,
+      runWorkspaceId: workspaceId,
+      aiStructured: input.aiStructure === true,
     });
 
     // Dry-run / previewOnly: return the full graph + quality without filing a
@@ -1921,6 +1923,8 @@ export class ImportOrchestrator {
       stats,
       corpusMap: folders.corpusMap,
       itemCount: input.items.length,
+      runWorkspaceId: workspaceId,
+      aiStructured: input.aiStructure === true,
     });
 
     let proposalId: string | null = null;
