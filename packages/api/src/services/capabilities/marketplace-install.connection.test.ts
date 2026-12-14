@@ -33,7 +33,8 @@ vi.mock("./create-from-definition.js", () => ({
   })),
   loadCapabilityTemplate: vi.fn(),
 }));
-vi.mock("./cp-template-client.js", () => ({
+vi.mock("./cp-template-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./cp-template-client.js")>()),
   fetchCPCapabilityTemplate: vi.fn(async () => null),
 }));
 vi.mock("./capability-catalog.js", async (orig) => ({
