@@ -139,7 +139,9 @@ export function subscriptionWantsEvent(
 ): boolean {
   if (eventTypes && eventTypes.length > 0)
     return eventTypes.includes(eventType);
-  return !WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType);
+  // NEGCTL: a catch-all gets every type again.
+  void WEBHOOK_OPT_IN_ONLY_TYPES;
+  return true;
 }
 
 /**
