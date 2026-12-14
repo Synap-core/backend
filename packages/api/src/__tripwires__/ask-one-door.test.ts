@@ -12,8 +12,13 @@
  * THE RULES, over every non-test source file of the api, the jobs and the api
  * app (derived by walking the trees; parsed with the TypeScript compiler, so a
  * string or a comment never counts):
- *   1. `stampAskProvenance(` (who asked) is called only by `file-ask-list.ts`.
- *   2. `blockExpectedOutput(` (the writer) is called only by `file-ask.ts`.
+ *   1. `stampAskProvenance` (who asked) is NAMED only by `file-ask-list.ts`
+ *      (and its own module): any identifier counts, so a call, an import
+ *      (aliased or not), a destructured dynamic import, a re-export, a
+ *      `ns.stampAskProvenance` or passing it as a value all fail; so does an
+ *      `export *` of its module.
+ *   2. `blockExpectedOutput` (the writer): the same, named only by
+ *      `file-ask.ts` (and its own module).
  *   3. The `door` of every `fileAskList(…)` call is one of `FILE_ASK_DOORS`,
  *      and every door is used at exactly one call: a new producer adds its
  *      door, and a door nobody uses is removed.
@@ -23,10 +28,16 @@
  *      producer fails until it is filed through a door and listed; a producer
  *      that stops building one must leave the list.
  *
- * WHAT IT DOES NOT SEE, stated: a slot whose `owner` is computed (a variable,
- * a spread of a client's list). Those come through the wire doors
- * (`session_start`, `output_mutations`, `hub_patch`, `person_update*`),
- * which rule 3 pins.
+ * WHAT IT DOES NOT SEE, stated:
+ *   - a slot whose `owner` is computed (a variable, a spread of a client's
+ *     list). Those come through the wire doors (`session_start`,
+ *     `output_mutations`, `hub_patch`, `person_update*`), which rule 3 pins;
+ *   - a writer reached by a computed name (`mod["blockExpectedOutput"]`, a
+ *     name built at runtime) or through `export *` of a module that itself
+ *     re-exports it under another name;
+ *   - a door name in a variable (`fileAskList(a, b, opts)`): rule 3 fails it
+ *     as "no literal door", it does not resolve it;
+ *   - test files, `.d.ts`, and code outside the three roots.
  */
 import { describe, it, expect } from "vitest";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -38,6 +49,19 @@ const ROOTS = ["packages/api/src", "packages/jobs/src", "apps/api/src"];
 const FOCUS = "packages/api/src/services/focus-sessions";
 const DOOR_FILE = `${FOCUS}/file-ask.ts`;
 const SLOTS_FILE = `${FOCUS}/file-ask-list.ts`;
+/** Each guarded name, its own module, and the ONE file allowed to name it. */
+const GUARDED: ReadonlyArray<{ name: string; home: string; door: string }> = [
+  {
+    name: "stampAskProvenance",
+    home: `${FOCUS}/slot-asked-event.ts`,
+    door: SLOTS_FILE,
+  },
+  {
+    name: "blockExpectedOutput",
+    home: `${FOCUS}/block-output.ts`,
+    door: DOOR_FILE,
+  },
+];
 
 /**
  * Rule 4's allowance: the files that build an `owner: "human"` literal, how
@@ -48,7 +72,7 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
     [`${FOCUS}/block-output.ts`]: {
       count: 4,
       reaches:
-        "the writer behind `fileAsk` (its stamp, and the slot as stamped for the push and the guidance)",
+        "block (the writer behind fileAsk: its stamp, and the slot as stamped for the push and the guidance)",
     },
     [`${FOCUS}/param-slots.ts`]: {
       count: 1,
@@ -144,13 +168,19 @@ function visit(node: ts.Node, fn: (n: ts.Node) => void): void {
   ts.forEachChild(node, (c) => visit(c, fn));
 }
 
-/** `owner: "human"` property assignments. */
+/** A property's name, quoted or not (`owner`, `"owner"`, `'owner'`). */
+function propName(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  return null;
+}
+
+/** `owner: "human"` (or `"owner": "human"`) property assignments. */
 function humanOwnerLiterals(sf: ts.SourceFile): number {
   let n = 0;
   visit(sf, (node) => {
     if (
       ts.isPropertyAssignment(node) &&
-      node.name.getText(sf) === "owner" &&
+      propName(node.name) === "owner" &&
       ts.isStringLiteralLike(unwrap(node.initializer)) &&
       (unwrap(node.initializer) as ts.StringLiteralLike).text === "human"
     )
@@ -175,6 +205,44 @@ function callsOf(sf: ts.SourceFile, name: string): ts.CallExpression[] {
   return out;
 }
 
+/**
+ * Every identifier spelled `name`: a call, an import or export specifier
+ * (either side of an `as`), a destructured binding, a property access, a
+ * value passed along. Its own declaration in `home` is not a use.
+ */
+function namesOf(sf: ts.SourceFile, name: string): number {
+  let n = 0;
+  visit(sf, (node) => {
+    if (!ts.isIdentifier(node) || node.text !== name) return;
+    const parent = node.parent;
+    if (
+      parent &&
+      (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) &&
+      parent.name === node
+    )
+      return;
+    n++;
+  });
+  return n;
+}
+
+/** `export * from "…/<module>"` statements re-exporting `home`'s module. */
+function starExportsOf(sf: ts.SourceFile, home: string): number {
+  const base = home.split("/").pop()!.replace(/\.ts$/, "");
+  let n = 0;
+  for (const st of sf.statements) {
+    if (
+      ts.isExportDeclaration(st) &&
+      !st.exportClause &&
+      st.moduleSpecifier &&
+      ts.isStringLiteralLike(st.moduleSpecifier) &&
+      st.moduleSpecifier.text.replace(/\.js$/, "").endsWith(`/${base}`)
+    )
+      n++;
+  }
+  return n;
+}
+
 /** The `door` a `fileAskList(before, after, { door })` call names, or null. */
 function doorOf(call: ts.CallExpression, sf: ts.SourceFile): string | null {
   const opts = call.arguments[2];
@@ -182,7 +250,7 @@ function doorOf(call: ts.CallExpression, sf: ts.SourceFile): string | null {
   for (const p of opts.properties) {
     if (
       ts.isPropertyAssignment(p) &&
-      p.name.getText(sf) === "door" &&
+      propName(p.name) === "door" &&
       ts.isStringLiteralLike(unwrap(p.initializer))
     )
       return (unwrap(p.initializer) as ts.StringLiteralLike).text;
@@ -233,9 +301,33 @@ describe("ask-one-door — every question goes through one door", () => {
         'const t = "owner: \\"human\\"";',
         'fileAskList(x, y, { door: "pod_care" });',
         "stampAskProvenance(x, y, {});",
+        'const q = { "owner": "human" };',
       ].join("\n")
     );
-    expect(humanOwnerLiterals(sf)).toBe(2);
+    expect(humanOwnerLiterals(sf)).toBe(3);
+    // Every way to reach the writer by name is a use.
+    const aliased = parse(
+      "y.ts",
+      [
+        'import { blockExpectedOutput as block } from "./block-output.js";',
+        'const { blockExpectedOutput: b2 } = await import("./block-output.js");',
+        'export { blockExpectedOutput } from "./block-output.js";',
+        "run(mod.blockExpectedOutput);",
+        "// blockExpectedOutput in a comment",
+        'const s = "blockExpectedOutput";',
+      ].join("\n")
+    );
+    expect(namesOf(aliased, "blockExpectedOutput")).toBe(4);
+    const declared = parse(
+      "z.ts",
+      "export async function blockExpectedOutput() {}"
+    );
+    expect(namesOf(declared, "blockExpectedOutput")).toBe(0);
+    const star = parse(
+      "w.ts",
+      'export * from "../focus-sessions/block-output.js";'
+    );
+    expect(starExportsOf(star, `${FOCUS}/block-output.ts`)).toBe(1);
     const [call] = callsOf(sf, "fileAskList");
     expect(call && doorOf(call, sf)).toBe("pod_care");
     expect(callsOf(sf, "stampAskProvenance")).toHaveLength(1);
@@ -243,19 +335,22 @@ describe("ask-one-door — every question goes through one door", () => {
     expect(scanned.length).toBeGreaterThan(500);
   });
 
-  it("only the door's step stamps who asked (stampAskProvenance)", () => {
-    const callers = scanned
-      .filter((s) => callsOf(s.sf, "stampAskProvenance").length > 0)
-      .map((s) => s.file);
-    expect(callers).toEqual([SLOTS_FILE]);
-  });
-
-  it("only the door calls its writer (blockExpectedOutput)", () => {
-    const callers = scanned
-      .filter((s) => callsOf(s.sf, "blockExpectedOutput").length > 0)
-      .map((s) => s.file);
-    expect(callers).toEqual([DOOR_FILE]);
-  });
+  for (const g of GUARDED) {
+    it(`only ${g.door.split("/").pop()} names ${g.name}`, () => {
+      const naming = scanned
+        .filter((s) => s.file !== g.home && namesOf(s.sf, g.name) > 0)
+        .map((s) => s.file);
+      expect(naming).toEqual([g.door]);
+      const callers = scanned.filter(
+        (s) => callsOf(s.sf, g.name).length > 0 && s.file !== g.home
+      );
+      expect(callers.map((s) => s.file)).toEqual([g.door]);
+      const stars = scanned
+        .filter((s) => starExportsOf(s.sf, g.home) > 0)
+        .map((s) => s.file);
+      expect(stars, `an export * of ${g.home}`).toEqual([]);
+    });
+  }
 
   it("each fileAskList call names a declared door, used once", () => {
     const declared = declaredDoors();
@@ -292,13 +387,15 @@ describe("ask-one-door — every question goes through one door", () => {
   it("every allowance names where its slot goes", () => {
     const declared = new Set(declaredDoors());
     for (const [file, a] of Object.entries(HUMAN_SLOT_BUILDERS)) {
-      if (a.reaches.startsWith("none:") || file.endsWith("block-output.ts"))
-        continue;
-      const named = a.reaches.match(/\b[a-z]+(?:_[a-z]+)+\b|\b[a-z]+\b/g) ?? [];
-      expect(
-        named.some((d) => declared.has(d)),
-        `${file}: "${a.reaches}" names no door`
-      ).toBe(true);
+      if (a.reaches.startsWith("none:")) continue;
+      // "door[ (note)], door[ (note)]…": every entry is a declared door.
+      const entries = a.reaches
+        .replace(/\([^)]*\)/g, "")
+        .split(",")
+        .map((e) => e.trim());
+      expect(entries.length, `${file}: names no door`).toBeGreaterThan(0);
+      const unknown = entries.filter((e) => !declared.has(e));
+      expect(unknown, `${file}: "${a.reaches}"`).toEqual([]);
     }
   });
 });

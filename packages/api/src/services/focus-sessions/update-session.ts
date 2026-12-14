@@ -3127,7 +3127,13 @@ export async function updateFocusSession(
       { keepUnlisted: true }
     ).outputs;
     const missing = slotsMissingUnblocks(stored, posed);
-    envelopeShort = envelopeShortfalls(stored, posed);
+    // On the slots as they will be STAMPED: a question born retired (its
+    // `resolvesWhen` already happened, "Not asked") is never posed, so it is
+    // never short of anything (`stampAskLife`, the same stamp as the write).
+    envelopeShort = envelopeShortfalls(
+      stored,
+      stampAskLife(posed, params.askLife)
+    );
     if (missing.length > 0) {
       params = {
         ...params,
