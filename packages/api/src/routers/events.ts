@@ -462,10 +462,9 @@ export const eventsRouter = router({
         // hypertable never plans every chunk for a feed.
         fromDate:
           input.since ??
-          happenedDefaultSince(
-            Boolean(input.sessionId || input.appId),
-            input.until ?? new Date()
-          ),
+          (input.sessionId || input.appId
+            ? undefined
+            : happenedDefaultSince(input.until ?? new Date())),
         toDate: input.until,
         limit: input.limit,
         offset: input.offset,
@@ -552,16 +551,15 @@ export const eventsRouter = router({
         sessionId: input.sessionId,
         fromDate:
           input.fromDate ??
-          happenedDefaultSince(
-            Boolean(
-              input.userId ||
-              input.subjectId ||
-              input.subjectIds?.length ||
-              input.correlationId ||
-              input.sessionId
-            ),
-            input.toDate ?? new Date()
-          ),
+          // Narrowed by an identity: a history its callers page to the
+          // start (ThingHistory, AppActivityPage): no default.
+          (input.userId ||
+          input.subjectId ||
+          input.subjectIds?.length ||
+          input.correlationId ||
+          input.sessionId
+            ? undefined
+            : happenedDefaultSince(input.toDate ?? new Date())),
         toDate: input.toDate,
         limit: input.limit,
         offset: input.offset,
@@ -929,11 +927,9 @@ export const eventsRouter = router({
         subjectType: input.subjectType,
         // The same default floor as `search`, so a count pages what it counts.
         fromDate:
-          input.fromDate ??
-          happenedDefaultSince(
-            Boolean(input.userId),
-            input.toDate ?? new Date()
-          ),
+          (input.fromDate ?? input.userId)
+            ? undefined
+            : happenedDefaultSince(input.toDate ?? new Date()),
         toDate: input.toDate,
       });
 

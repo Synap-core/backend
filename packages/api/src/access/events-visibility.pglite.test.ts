@@ -517,7 +517,7 @@ describe("the events read doors: a default lower bound when the caller names no 
   const DAVE = "dave-ev";
   const RECENT = randomUUID();
   const MID = randomUUID(); // 120 days ago: past the broad default (93 d)
-  const ANCIENT = randomUUID(); // 400 days ago: past the narrowed default (366 d)
+  const ANCIENT = randomUUID(); // 400 days ago: kept by a narrowed read (no default)
   const byId = new Map<string, string>([
     [RECENT, "RECENT"],
     [MID, "MID"],
@@ -541,7 +541,7 @@ describe("the events read doors: a default lower bound when the caller names no 
     }
   });
 
-  it("events.search: a broad read keeps 93 days; narrowed by an actor, 366; an explicit start is kept", async () => {
+  it("events.search: a broad read keeps 93 days; a read narrowed by an identity keeps its whole history; an explicit start is kept", async () => {
     const search = (input: Record<string, unknown> = {}) =>
       eventsRouter
         .createCaller(human(DAVE))
@@ -549,7 +549,11 @@ describe("the events read doors: a default lower bound when the caller names no 
         Array<{ id: string }>
       >;
     expect(seen(await search())).toEqual(["RECENT"]);
-    expect(seen(await search({ userId: DAVE }))).toEqual(["MID", "RECENT"]);
+    expect(seen(await search({ userId: DAVE }))).toEqual([
+      "ANCIENT",
+      "MID",
+      "RECENT",
+    ]);
     expect(
       seen(
         await search({
@@ -565,7 +569,7 @@ describe("the events read doors: a default lower bound when the caller names no 
       seen((await caller.read({ limit: 100 })) as Array<{ id: string }>)
     ).toEqual(["RECENT"]);
     expect((await caller.count({})).count).toBe(1);
-    expect((await caller.count({ userId: DAVE })).count).toBe(2);
+    expect((await caller.count({ userId: DAVE })).count).toBe(3);
   });
 
   it("system.getRecentEvents and system.searchEvents too; the total counts the same window", async () => {

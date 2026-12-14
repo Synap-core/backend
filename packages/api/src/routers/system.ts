@@ -327,7 +327,9 @@ export const systemRouter = router({
         // No start given: THE default floor (a constant), never every chunk.
         fromDate: input.since
           ? new Date(input.since)
-          : happenedDefaultSince(Boolean(input.userId)),
+          : input.userId
+            ? undefined
+            : happenedDefaultSince(),
         limit: input.limit,
       });
 
@@ -496,10 +498,11 @@ export const systemRouter = router({
         // the total below counts the same window.
         fromDate: input.fromDate
           ? new Date(input.fromDate)
-          : happenedDefaultSince(
-              Boolean(input.userId || input.subjectId || input.correlationId),
-              input.toDate ? new Date(input.toDate) : new Date()
-            ),
+          : input.userId || input.subjectId || input.correlationId
+            ? undefined
+            : happenedDefaultSince(
+                input.toDate ? new Date(input.toDate) : new Date()
+              ),
         toDate: input.toDate ? new Date(input.toDate) : undefined,
         limit: input.limit,
         offset: input.offset,
