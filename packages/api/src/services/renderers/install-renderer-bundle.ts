@@ -522,7 +522,7 @@ async function installTimed(
           reactVersion: def.reactVersion,
           kitExports: def.kitExports,
           defaults: def.defaults,
-          // Which part runs (0523): the public part, or the full bundle.
+          // Which part runs (0524): the public part, or the full bundle.
           part: rendererBundlePart(def),
           source: options.source,
           installedBy: options.userId,

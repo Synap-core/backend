@@ -182,10 +182,10 @@ const M0449 = readFileSync(
   ),
   "utf8"
 );
-const M0523 = readFileSync(
+const M0524 = readFileSync(
   resolve(
     HERE,
-    "../../../../database/migrations/0523_renderer_bundles_part.sql"
+    "../../../../database/migrations/0524_renderer_bundles_part.sql"
   ),
   "utf8"
 );
@@ -305,7 +305,7 @@ const reasonOf = (err: unknown) =>
 beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
-  await h.client!.exec(M0523);
+  await h.client!.exec(M0524);
   await h.client!.exec(M0503);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
   // Every write keeps a version (0480).
@@ -637,7 +637,7 @@ describe("the version and racing installs", () => {
     ).toMatchObject({ version: "h-0123456789ab" });
   });
 
-  it("records the part it runs (0523): public for a public part, null for a full bundle, and the read says which", async () => {
+  it("records the part it runs (0524): public for a public part, null for a full bundle, and the read says which", async () => {
     expect(await installedRendererBundlePart("synap-renderers")).toBeNull();
     await installRendererBundle(
       { ...bundle(), part: "public", partOf: "synap-renderers" },

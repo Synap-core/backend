@@ -1,4 +1,4 @@
--- 0523: which PART of a renderer bundle a pod runs (design 543b45b7, pod
+-- 0524: which PART of a renderer bundle a pod runs (design 543b45b7, pod
 -- health W3 lane D; founder, 14 Dec 2026: "a public part of the same bundle,
 -- no plan needed, Apache-2.0").
 --
@@ -9,7 +9,7 @@
 -- `synap-renderers-public`). Both install as the one pack `synap-renderers`.
 --
 --   renderer_bundles.part — 'public' when the installed definition is the
---     public part, NULL for a full bundle (every row before 0523). Written by
+--     public part, NULL for a full bundle (every row before 0524). Written by
 --     the install from the definition's own `part`. The pod reads it so a
 --     pod whose plan ended keeps its full bundle and is never moved down to
 --     the public part, whose smaller kit would break the cells it drops.
