@@ -141,7 +141,9 @@ describe("Share: the trigger", () => {
 
 describe("Share: Send a link", () => {
   it("says honestly who can open it, and never promises a public link or a person by email", () => {
-    const out = dialog(renderToStaticMarkup(<ShareMenu documentId="d1" />));
+    const html = dialog(renderToStaticMarkup(<ShareMenu documentId="d1" />));
+    // Send a link's own section (the Public copy section follows it).
+    const out = html.slice(0, html.indexOf("data-public-section"));
     expect(out).toContain(">Send a link</h2>");
     expect(out).toContain(
       "Anyone who can already open this document can open the link."
@@ -188,6 +190,34 @@ describe("Share: Download a copy, for a document only", () => {
       "Anyone who can already open this page can open the link."
     );
     expect(out).not.toContain("Download a copy");
+  });
+});
+
+describe("Share: Public copy, for a document only", () => {
+  it("a document: the section sits between the link and the download, behind the share right", () => {
+    const out = dialog(renderToStaticMarkup(<ShareMenu documentId="d1" />));
+    const link = out.indexOf(">Send a link</h2>");
+    const pub = out.indexOf(">Public copy</h2>");
+    const download = out.indexOf(">Download a copy</h2>");
+    expect(link).toBeGreaterThan(-1);
+    expect(pub).toBeGreaterThan(link);
+    expect(download).toBeGreaterThan(pub);
+    // This mock's `documents.get` grants no share right: one line, no act.
+    expect(out).toContain('data-public-section="notAllowed"');
+    expect(out).toContain(
+      "Only people who can edit this document can share a public copy of it."
+    );
+  });
+
+  it("a page with no document: no Public copy section", () => {
+    const out = dialog(renderToStaticMarkup(<ShareMenu />));
+    expect(out).not.toContain("Public copy");
+    expect(out).not.toContain("data-public-section");
+  });
+
+  it("never promises a person by email or a list of who it is shared with", () => {
+    const out = dialog(renderToStaticMarkup(<ShareMenu documentId="d1" />));
+    expect(out).not.toMatch(/email|shared with/i);
   });
 });
 

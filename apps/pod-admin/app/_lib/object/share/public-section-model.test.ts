@@ -1,0 +1,183 @@
+/**
+ * The Public copy section's ONE state (`publicSectionView`), and the policy
+ * edit its Allow button sends (`allowPublicDocumentCopies`).
+ *
+ * The discriminating rows: a live copy under a policy that now DENIES is
+ * still `live` (stays readable, `canUpdate: false`), so a rule that checks
+ * the policy before the publication reads it as "off" and hides Stop
+ * sharing; a failed document read is `unread`, never `notAllowed` (a
+ * failure is not a refusal); a refused answer never shows a publication.
+ */
+import { describe, expect, it } from "vitest";
+import { catalogProblems } from "@synap-core/types/i18n";
+import { en, fr } from "../../public-copy/copy";
+import {
+  allowPublicDocumentCopies,
+  publicSectionView,
+  type PublicSectionInput,
+} from "./public-section-model";
+
+const base: PublicSectionInput = {
+  document: { state: "read", canShare: true, type: "markdown" },
+  status: {
+    state: "read",
+    data: {
+      availability: "allowed",
+      workspaceId: "w1",
+      canAllowInSpace: false,
+      publicPagesOn: true,
+      publication: null,
+    },
+  },
+  heldLink: null,
+  noAddress: false,
+  confirmingStop: false,
+  pending: null,
+  failure: null,
+};
+const withStatus = (
+  data: Partial<
+    Extract<PublicSectionInput["status"], { state: "read" }>["data"]
+  >
+): PublicSectionInput => ({
+  ...base,
+  status: {
+    state: "read",
+    data: {
+      ...(
+        base.status as Extract<PublicSectionInput["status"], { state: "read" }>
+      ).data,
+      ...data,
+    },
+  },
+});
+const LIVE = {
+  live: true,
+  publishedAt: "2026-12-14T10:00:00Z",
+  hasToken: true,
+};
+
+describe("publicSectionView", () => {
+  it("the document read decides first: loading, failed (never a refusal), no right, not text", () => {
+    expect(
+      publicSectionView({ ...base, document: { state: "loading" } })
+    ).toEqual({
+      kind: "checking",
+    });
+    expect(
+      publicSectionView({ ...base, document: { state: "failed" } })
+    ).toEqual({
+      kind: "unread",
+    });
+    expect(
+      publicSectionView({
+        ...base,
+        document: { state: "read", canShare: false, type: "markdown" },
+      })
+    ).toEqual({ kind: "notAllowed" });
+    expect(
+      publicSectionView({
+        ...base,
+        document: { state: "read", canShare: true, type: "html" },
+      })
+    ).toEqual({ kind: "notText" });
+  });
+
+  it("the status: not asked yet, asking, failed", () => {
+    expect(publicSectionView({ ...base, status: { state: "idle" } }).kind).toBe(
+      "checking"
+    );
+    expect(
+      publicSectionView({ ...base, status: { state: "loading" } }).kind
+    ).toBe("checking");
+    expect(
+      publicSectionView({ ...base, status: { state: "failed" } }).kind
+    ).toBe("unread");
+  });
+
+  it("allowed and nothing live: off (Publish)", () => {
+    expect(publicSectionView(base)).toEqual({ kind: "off" });
+    // A drafted (unpublished) row is not live either.
+    expect(
+      publicSectionView(withStatus({ publication: { ...LIVE, live: false } }))
+    ).toEqual({ kind: "off" });
+  });
+
+  it("a live copy under a policy that now denies: still live, can't be updated", () => {
+    const view = publicSectionView(
+      withStatus({ availability: "policy_denies", publication: LIVE })
+    );
+    expect(view).toMatchObject({ kind: "live", canUpdate: false });
+  });
+
+  it("policy denies, nothing live: who may allow", () => {
+    expect(
+      publicSectionView(
+        withStatus({ availability: "policy_denies", canAllowInSpace: true })
+      )
+    ).toEqual({ kind: "policyOff", canAllow: true });
+  });
+
+  it("refused: never a publication, whatever the answer carries", () => {
+    expect(
+      publicSectionView(
+        withStatus({ availability: "refused", publication: LIVE })
+      )
+    ).toEqual({ kind: "refused" });
+  });
+
+  it("live: the held link, the day, public pages off; the confirm replaces it", () => {
+    const view = publicSectionView({
+      ...withStatus({ publication: LIVE, publicPagesOn: false }),
+      heldLink: "https://admin.x/d/t",
+    });
+    expect(view).toMatchObject({
+      kind: "live",
+      link: "https://admin.x/d/t",
+      canUpdate: true,
+      pagesOff: true,
+    });
+    expect((view as { publishedAt: Date }).publishedAt).toBeInstanceOf(Date);
+    expect(
+      publicSectionView({
+        ...withStatus({ publication: LIVE }),
+        confirmingStop: true,
+      })
+    ).toEqual({ kind: "confirmStop" });
+  });
+});
+
+describe("allowPublicDocumentCopies", () => {
+  const cell = (read: "direct" | "denied", fields: string[] = []) => ({
+    guest: { read: "direct" as const, create: "proposal" as const },
+    link: { read: "direct" as const, create: "proposal" as const },
+    public: { read, create: "denied" as const, fields },
+  });
+
+  it("opens the document cell, adds the title once, sends every other cell back as read", () => {
+    const policy = {
+      entity: cell("direct", ["price"]),
+      document: cell("denied", ["summary"]),
+      view: cell("denied"),
+      project: cell("denied"),
+    };
+    const out = allowPublicDocumentCopies(policy);
+    expect(out.version).toBe(1);
+    expect(out.kinds.document.public).toEqual({
+      read: "direct",
+      create: "denied",
+      fields: ["title", "summary"],
+    });
+    expect(out.kinds.entity).toBe(policy.entity);
+    expect(out.kinds.view).toBe(policy.view);
+    expect(out.kinds.document.guest).toBe(policy.document.guest);
+    const again = allowPublicDocumentCopies(out.kinds);
+    expect(again.kinds.document.public.fields).toEqual(["title", "summary"]);
+  });
+});
+
+describe("the public copy page's words", () => {
+  it("every English key has its French, with the same arguments", () => {
+    expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+});
