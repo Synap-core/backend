@@ -33,28 +33,27 @@ export interface OwedFactCapture extends Record<string, unknown> {
   durable: true;
 }
 
-type OweEvents = (
+type OweEvent = (
   tx: unknown,
-  facts: ReadonlyArray<Record<string, unknown>>
-) => Promise<Array<{ id: string; type: string }>>;
+  fact: Record<string, unknown>
+) => Promise<{ id: string; type: string }>;
 
-/** The real `oweEvent` / `oweEvents`, each fact also handed to `onFact`. */
+/** The real `oweEvent`, each fact also handed to `onFact`. */
 export function captureOwedFacts(
   actual: Record<string, unknown>,
   onFact: (fact: OwedFactCapture) => void
-): {
-  oweEvents: OweEvents;
-  oweEvent: (
-    tx: unknown,
-    fact: Record<string, unknown>
-  ) => Promise<{ id: string; type: string }>;
-} {
-  const owe = actual.oweEvents as OweEvents;
-  const oweEvents: OweEvents = async (tx, facts) => {
-    const owed = await owe(tx, facts);
-    facts.forEach((f, i) =>
+): { oweEvent: OweEvent } {
+  // `@synap/events` exports the one-fact door (`oweEvent`); every session
+  // door owes through it.
+  const owe = actual.oweEvent as OweEvent;
+  if (typeof owe !== "function") {
+    throw new Error("captureOwedFacts: @synap/events exports no oweEvent");
+  }
+  return {
+    oweEvent: async (tx, f) => {
+      const owed = await owe(tx, f);
       onFact({
-        type: owed[i]!.type,
+        type: owed.type,
         subjectType: f.subjectType as string,
         action: f.action as string,
         subjectId: f.subjectId as string,
@@ -62,14 +61,10 @@ export function captureOwedFacts(
         workspaceId: (f.workspaceId as string | null | undefined) ?? null,
         sessionId: (f.sessionId as string | null | undefined) ?? null,
         data: (f.data as Record<string, unknown>) ?? {},
-        eventId: owed[i]!.id,
+        eventId: owed.id,
         durable: true,
-      })
-    );
-    return owed;
-  };
-  return {
-    oweEvents,
-    oweEvent: async (tx, fact) => (await oweEvents(tx, [fact]))[0]!,
+      });
+      return owed;
+    },
   };
 }
