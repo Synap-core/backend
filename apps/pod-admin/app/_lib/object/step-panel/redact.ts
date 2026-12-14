@@ -83,6 +83,8 @@ export function isSecretEntry(
 
 // ── Token shapes ────────────────────────────────────────────────────────────
 
+/** `isUuid` as a plain yes/no: its guard would narrow a string to nothing. */
+const isUuidText = (text: string): boolean => isUuid(text);
 /** The pod's own ids are not credentials: read around them. */
 const UUID_INSIDE =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -153,7 +155,7 @@ function maskPath(path: string, hookHost: boolean): string {
         return segment;
       }
       const secret =
-        isUuid(said) ||
+        isUuidText(said) ||
         (said.includes(":") && said.length >= 12) ||
         (said.length >= 24 && /\d/.test(said)) ||
         looksLikeToken(said, 8) ||
