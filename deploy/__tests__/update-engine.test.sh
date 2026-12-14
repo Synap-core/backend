@@ -192,9 +192,14 @@ case "$*" in
   "exec pg1 psql"*"from pg_database where not datistemplate"*) echo synap; exit 0 ;;
   "exec pg1 psql"*"from pg_config where name = 'PKGLIBDIR'"*) echo /usr/lib/postgresql/15/lib; exit 0 ;;
   "exec pg1 psql"*"where datallowconn and not datistemplate"*) printf '%s\n' postgres synap; exit 0 ;;
+  # SYNAP_UPDATE_TSDB_EXTENSION=update: the runbook's ALTER, in a fresh -X
+  # session; it moves the database to FAKE_TSDB_ALTER_TO ($F/tsdb_ext).
+  "exec pg1 psql -X -U synap -d synap -v ON_ERROR_STOP=1 -c ALTER EXTENSION timescaledb UPDATE")
+    [ -n "${FAKE_TSDB_ALTER_FAIL:-}" ] && { echo "ERROR: extension timescaledb is in use" >&2; exit 1; }
+    echo "${FAKE_TSDB_ALTER_TO:-2.28.3}" > "$F/tsdb_ext"; exit 0 ;;
   "exec pg1 psql -U synap -d synap "*"extname = 'timescaledb'"*)
     [ -n "${FAKE_TSDB_READ_FAIL:-}" ] && { echo "psql: connection refused" >&2; exit 2; }
-    echo "${FAKE_TSDB_EXT:-2.26.4}"; exit 0 ;;
+    cat "$F/tsdb_ext" 2>/dev/null || echo "${FAKE_TSDB_EXT:-2.26.4}"; exit 0 ;;
   "exec pg1 psql"*"extname = 'timescaledb'"*) exit 0 ;;   # no extension in the other databases
   # A model of the cluster's database list ($F/dbs), so a restore that renames
   # the live database aside and creates a fresh one is observable.
@@ -690,6 +695,25 @@ FAKE_TSDB_EXT=2.26.4 FAKE_TSDB_LIBS_NEW="2.26.4 2.27.0 2.28.3" run_update --rele
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [[ "$(envpin SYNAP_IMAGE_POSTGRES)" == *"@sha256:$(D64 b)" ]] \
   && grep -q "database 'synap' runs 2.26.4; this postgres image ships up to 2.28.3" "$S/out" && ! grep -q "ALTER EXTENSION" "$FAKE/log" \
   && ok "tsdbnewer: a newer postgres image is taken; the extension lag is a notice, never an automatic ALTER EXTENSION" || { bad "tsdbnewer: rc=$rc"; show; }
+# … SYNAP_UPDATE_TSDB_EXTENSION=update (opt-in, the founder picks the default):
+# after the VERIFIED update, the runbook runs: the services holding a session
+# stop, ALTER EXTENSION as the first command of a fresh `psql -X` session, the
+# services start again; a database still behind ends the command 3, never
+# "Update complete", and the record says why.
+setup tsdbauto r1; PG_DIGEST=b publish "$R2" 0012_new.sql bundle
+echo "SYNAP_UPDATE_TSDB_EXTENSION=update" >> "$DEPLOY/.env"
+FAKE_TSDB_EXT=2.26.4 FAKE_TSDB_LIBS_NEW="2.26.4 2.27.0 2.28.3" FAKE_TSDB_ALTER_TO=2.28.3 run_update --release "$R2"; rc=$?
+st=$(grep -n "compose stop" "$FAKE/log" | tail -1 | cut -d: -f1); al=$(grep -n "psql -X -U synap -d synap -v ON_ERROR_STOP=1 -c ALTER EXTENSION timescaledb UPDATE" "$FAKE/log" | head -1 | cut -d: -f1)
+sa=$(grep -n "compose start" "$FAKE/log" | tail -1 | cut -d: -f1)
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ -n "$al" ] && [ -n "$st" ] && [ -n "$sa" ] && [ "$st" -lt "$al" ] && [ "$al" -lt "$sa" ] \
+  && [ "$(last status)" = succeeded ] && [ -z "$(last reason)" ] && grep -q "database 'synap' 2.26.4 → 2.28.3" "$S/out" && grep -q "Update complete" "$S/out" \
+  && ok "tsdbauto: opted in, the verified update stops the services, ALTERs the extension in a fresh -X session, starts them again" || { bad "tsdbauto: rc=$rc stop=$st alter=$al start=$sa"; show; }
+setup tsdbautofail r1; PG_DIGEST=b publish "$R2" 0012_new.sql bundle
+echo "SYNAP_UPDATE_TSDB_EXTENSION=update" >> "$DEPLOY/.env"
+FAKE_TSDB_EXT=2.26.4 FAKE_TSDB_LIBS_NEW="2.26.4 2.27.0 2.28.3" FAKE_TSDB_ALTER_FAIL=1 run_update --release "$R2"; rc=$?
+[ "$rc" = 3 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && [ "$(last reason)" = "timescaledb extension behind its image" ] \
+  && grep -q "compose start" "$FAKE/log" && ! grep -q "Update complete" "$S/out" \
+  && ok "tsdbautofail: an ALTER that fails leaves the release live, the services started, and the command ends 3 with the reason recorded" || { bad "tsdbautofail: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 setup tsdbolder r1; PG_DIGEST=b publish "$R2" 0012_new.sql bundle
 cp "$DEPLOY/docker-compose.yml" "$S/compose.orig"
 FAKE_TSDB_EXT=2.28.3 FAKE_TSDB_LIBS_NEW="2.25.0 2.26.4" run_update --release "$R2"; rc=$?
