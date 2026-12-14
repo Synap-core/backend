@@ -108,11 +108,13 @@ describe("the landed read's index", () => {
     // An empty table: make a scan unattractive so the plan shows whether the
     // index is USABLE at all (a predicate it cannot prove leaves it out).
     await h.client!.exec("SET enable_seqscan = off");
-    const plan = await h.client!.query<{ "QUERY PLAN": string }>(
+    // The simple protocol: the statement keeps its $n placeholders unbound,
+    // which is what GENERIC_PLAN plans (the extended protocol would bind).
+    const [plan] = (await h.client!.exec(
       `EXPLAIN (GENERIC_PLAN) ${statement}`
-    );
+    )) as Array<{ rows: Array<{ "QUERY PLAN": string }> }>;
+    const text = plan!.rows.map((r) => r["QUERY PLAN"]).join("\n");
     await h.client!.exec("RESET enable_seqscan");
-    const text = plan.rows.map((r) => r["QUERY PLAN"]).join("\n");
     expect(text, text).toContain("idx_proposals_landable_applied");
   });
 
