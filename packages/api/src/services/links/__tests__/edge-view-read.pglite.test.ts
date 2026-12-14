@@ -41,6 +41,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
+  apiKeys,
   links,
   podMembers,
   projectMembers,
@@ -95,6 +96,7 @@ beforeAll(async () => {
   // The links, and what the user read floor (`workspaceLensWhere`) reads: a
   // known user who has joined nothing sees the pod-wide rows.
   for (const t of [
+    apiKeys,
     links,
     users,
     workspaces,
