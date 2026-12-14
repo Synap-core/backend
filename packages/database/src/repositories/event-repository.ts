@@ -207,6 +207,20 @@ const DATA_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
  * never re-derives who may see what. It is compiled FIRST, so its `$1..$n`
  * placeholders stay valid and every filter after it numbers from `n + 1`.
  */
+/**
+ * The slug a JSONB record names, in SQL: its `profileSlug`, else
+ * `profile_slug`, else `type` (JSON null counts as absent), when that is a
+ * string; else the same on its `entity`. The SQL twin of the chart door's
+ * `recordProfileSlug` (`routers/events.ts`).
+ */
+function profileSlugOfSql(column: "data" | "metadata"): string {
+  const pick = (o: string) =>
+    `COALESCE(NULLIF(${o}->'profileSlug', 'null'::jsonb), NULLIF(${o}->'profile_slug', 'null'::jsonb), NULLIF(${o}->'type', 'null'::jsonb))`;
+  const direct = pick(column);
+  const nested = pick(`(${column}->'entity')`);
+  return `(CASE WHEN jsonb_typeof(${direct}) = 'string' THEN ${direct} #>> '{}' WHEN jsonb_typeof(${nested}) = 'string' THEN ${nested} #>> '{}' END)`;
+}
+
 function openEventsWhere(
   select: string,
   visibleWhere: SQL | undefined
@@ -1391,6 +1405,68 @@ export class EventRepository {
 
     const result = await this.query(query, params);
     return parseInt(result.rows[0].count, 10);
+  }
+
+  /**
+   * How many of a person's events fall in each day, week (Monday first) or
+   * month of `[fromDate, toDate)`, cut in the IANA zone `timeZone`: counted in
+   * SQL, so every row in the window counts (no row limit to stop at). Each
+   * bucket is the first instant of its period in that zone, the instant
+   * `periodStartIn` (`@synap-core/types/time`) names. Clamped to the person's
+   * own events (`user_id`), like the chart door that reads it
+   * (`events.aggregateTimeSeries`). `profileSlug` matches the slug an event's
+   * `data` or `metadata` names (`profileSlug`, `profile_slug` or `type`, else
+   * the same on its `entity`). Buckets with no event are absent.
+   */
+  async countEventsPerPeriod(filters: {
+    userId: string;
+    fromDate: Date;
+    toDate: Date;
+    period: "day" | "week" | "month";
+    timeZone: string;
+    workspaceId?: string;
+    subjectType?: string;
+    subjectId?: string;
+    eventTypes?: readonly string[];
+    profileSlug?: string;
+  }): Promise<Array<{ bucket: Date; count: number }>> {
+    const params: unknown[] = [filters.period, filters.timeZone];
+    const p = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    let where = `user_id = ${p(filters.userId)}
+      AND timestamp >= ${p(filters.fromDate.toISOString())}
+      AND timestamp < ${p(filters.toDate.toISOString())}`;
+    if (filters.workspaceId) {
+      // Real column (0223) with JSONB fallback for un-backfilled rows.
+      where += ` AND COALESCE(workspace_id, data->>'workspaceId') = ${p(filters.workspaceId)}`;
+    }
+    if (filters.subjectType) {
+      where += ` AND subject_type = ${p(filters.subjectType)}`;
+    }
+    if (filters.subjectId) {
+      where += ` AND subject_id = ${p(filters.subjectId)}`;
+    }
+    if (filters.eventTypes && filters.eventTypes.length > 0) {
+      where += ` AND type IN (${filters.eventTypes.map((t) => p(t)).join(", ")})`;
+    }
+    if (filters.profileSlug) {
+      const slug = p(filters.profileSlug);
+      where += ` AND (${profileSlugOfSql("data")} = ${slug} OR ${profileSlugOfSql("metadata")} = ${slug})`;
+    }
+    const result = await this.query(
+      `SELECT (date_trunc($1, timestamp AT TIME ZONE $2) AT TIME ZONE $2) AS bucket,
+              count(*)::int AS count
+       FROM events
+       WHERE ${where}
+       GROUP BY 1
+       ORDER BY 1`,
+      params
+    );
+    return (result.rows as Array<{ bucket: Date | string; count: number }>).map(
+      (r) => ({ bucket: new Date(r.bucket), count: Number(r.count) })
+    );
   }
 
   /**

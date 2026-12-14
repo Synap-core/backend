@@ -51056,6 +51056,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					x: string;
 					y: number;
 				}[];
+				truncated: boolean;
 			};
 		}>;
 		count: import("@trpc/server").TRPCQueryProcedure<{
