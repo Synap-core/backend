@@ -1248,7 +1248,9 @@ describe("W-seam: an effect registered from outside fires for any origin", () =>
       expect(
         await evaluateWait({ waitId: id, eventId: null, why: "event" })
       ).toBe("ended");
-      expect(fx.calls).toHaveLength(1);
+      // This Wait's own calls (the safety net also judged an earlier
+      // test's fixture Wait, which this registration now reaches).
+      expect(fx.calls.filter((c) => c.wait.id === id)).toHaveLength(1);
     } finally {
       registerWaitEffect("move_status", null);
     }
