@@ -25,17 +25,23 @@ import {
   focusSessions,
   and,
   eq,
+  desc,
   gte,
   inArray,
   or,
   drizzleSql,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { askNotAskedAgainRoomLine } from "@synap-core/types/ask";
+import {
+  askNotAskedAgainRoomLine,
+  askNotAskedOnFileRoomLine,
+} from "@synap-core/types/ask";
 import { deriveSlotKeys } from "@synap-core/types/units";
+import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
 import {
   SAME_SUBJECT_WINDOW_DAYS,
+  type FieldOnFile,
   type FileAskContext,
   type NotAskedQuestion,
   type SubjectQuestion,
@@ -63,6 +69,12 @@ export async function readFileAskContext(input: {
   /** The slots the write may pose. */
   slots: readonly (ExpectedOutput | null | undefined)[];
   /**
+   * The session's stored slots, when the caller holds them: only a slot the
+   * write newly POSES is read for (an echo of a stored question reads
+   * nothing).
+   */
+  stored?: readonly ExpectedOutput[];
+  /**
    * The question lives the door vetted and stamps after the step
    * (`askLife`): check 3 reads the ones still waiting (no receipt).
    */
@@ -73,9 +85,18 @@ export async function readFileAskContext(input: {
   }>;
   now?: Date;
 }): Promise<FileAskContext> {
+  const posedNow = input.stored
+    ? posedBy(
+        input.stored,
+        input.slots.filter((s): s is ExpectedOutput => !!s)
+      )
+    : null;
   const asks = input.slots.filter(
     (s): s is ExpectedOutput =>
-      !!s && s.owner === "human" && (s.ask != null || "paramName" in s)
+      !!s &&
+      s.owner === "human" &&
+      (s.ask != null || "paramName" in s) &&
+      (posedNow === null || posedNow(s))
   );
   const waiting = (input.lives ?? []).filter((l) => !l.resolvedBy);
   const context: FileAskContext = {
@@ -120,6 +141,8 @@ export async function readFileAskContext(input: {
           )
         )
       )
+      // The newest first: the cap keeps the most recent answers.
+      .orderBy(desc(focusSessions.updatedAt))
       .limit(SUBJECT_SESSIONS_MAX);
     const wanted = new Set(keys);
     const found: SubjectQuestion[] = [];
@@ -169,20 +192,28 @@ export async function readFileAskContext(input: {
   ];
   if (ids.length > 0) {
     const rows = await db
-      .select({ id: entities.id, properties: entities.properties })
+      .select({
+        id: entities.id,
+        properties: entities.properties,
+        createdByKind: entities.createdByKind,
+        agentUserId: entities.agentUserId,
+      })
       .from(entities)
       .where(and(inArray(entities.id, ids), eq(entities.userId, input.userId)));
+    const byAgent = new Set<string>();
     const statuses = new Map<string, string>();
     const props = new Map<string, Readonly<Record<string, unknown>>>();
     for (const row of rows) {
       const p = (row.properties ?? {}) as Record<string, unknown>;
       props.set(row.id, p);
+      if (row.createdByKind === "agent" || row.agentUserId) byAgent.add(row.id);
       if (typeof p.decisionStatus === "string") {
         statuses.set(row.id, p.decisionStatus);
       }
     }
     context.decisionStatuses = statuses;
     context.entityProperties = props;
+    context.entityWrittenByAgent = byAgent;
   }
   return context;
 }
@@ -199,9 +230,13 @@ export async function tellRoomNotAskedAgain(input: {
   session: { id: string; userId: string; channelId: string | null };
   notAsked: readonly NotAskedQuestion[];
   context: FileAskContext | undefined;
+  /** Check 2's questions skipped whole: every field already on file. */
+  onFile?: ReadonlyArray<{ label: string; fields: readonly FieldOnFile[] }>;
 }): Promise<void> {
   const again = input.notAsked.filter((q) => q.from === "same_subject");
-  if (again.length === 0 || !input.session.channelId) return;
+  const onFile = input.onFile ?? [];
+  if ((again.length === 0 && onFile.length === 0) || !input.session.channelId)
+    return;
   try {
     const { ownerWords } = await import("./close-ask.js");
     const words = await ownerWords(input.session.userId);
@@ -219,6 +254,22 @@ export async function tellRoomNotAskedAgain(input: {
           timeZone: words.timeZone,
         }),
         `ask-not-asked-again:${input.session.id}:${q.label}:${q.ref}`
+      );
+    }
+    for (const f of onFile) {
+      await roomLine(
+        input.session,
+        askNotAskedOnFileRoomLine(
+          f.label,
+          f.fields.map((x) => ({
+            label: x.label,
+            value:
+              typeof x.value === "string" ? x.value : JSON.stringify(x.value),
+            byAgent: x.writtenBy === "agent",
+          })),
+          { locale: words.locale }
+        ),
+        `ask-not-asked-on-file:${input.session.id}:${f.label}`
       );
     }
   } catch (err) {

@@ -339,7 +339,8 @@ describe("update_session — the same subject, through the real door (A4 1a)", (
       {
         kind: "decision",
         key: "where",
-        label: "Where do we deploy?",
+        // The same question (its words), on the same subject, asked the same way.
+        label: "Which region?",
         owner: "human",
         blockedReason: "decision",
         subjectKey: "deploy-target:eu",
@@ -387,5 +388,50 @@ describe("update_session — the same subject, through the real door (A4 1a)", (
     expect(posted().some((c) => /You answered this on .*: EU/.test(c))).toBe(
       true
     );
+  });
+});
+
+describe("update_session — fields already on file (A4 check 2, review item 4)", () => {
+  it("a form whose every field is on file is not asked: the reply and the room say the values, and who wrote them", async () => {
+    const id = await session();
+    const contact = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, agent_user_id)
+       values ($1, $2, 'person', 'Ada', $3::jsonb, $4)`,
+      [contact, USER, JSON.stringify({ email: "ada@x.io" }), AGENT]
+    );
+    posted().length = 0;
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: "Ada's email?",
+          owner: "human",
+          blockedReason: "decision",
+          unblocks: "The intro mail",
+          ref: { kind: "entity", id: contact },
+          ask: {
+            mode: "form",
+            form: { fields: [{ key: "email", label: "Email", type: "text" }] },
+          },
+        } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    expect(
+      warningsOf(res).some((w) =>
+        /"Ada's email\?" was not asked: every field is already on file \(Email = "ada@x.io" \(written by an agent, not the person\)\)/.test(
+          w
+        )
+      )
+    ).toBe(true);
+    expect(
+      posted().some((c) =>
+        /Already on file: Email: ada@x.io \(written by an agent\)/.test(c)
+      )
+    ).toBe(true);
   });
 });

@@ -177,6 +177,7 @@ import {
 import { archivedAnswerHistory } from "./answer-history.js";
 import {
   logSlotsAsked,
+  posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
@@ -185,10 +186,10 @@ import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
   fileAskList,
-  mergedBeforeFiling,
-  mergedMessage,
   parkedBeforeFiling,
   parkedMessage,
+  fieldsOnFileMessage,
+  formFieldsOnFile,
   notAskedBeforeFiling,
   notAskedMessage,
   type EnvelopeShortfall,
@@ -3190,6 +3191,10 @@ export async function updateFocusSession(
           sessionId,
           // The lives this door vetted and stamps after the step (check 3).
           lives: params.askLife,
+          // Only what this write newly POSES is read for.
+          stored: Array.isArray(existing.expectedOutputs)
+            ? (existing.expectedOutputs as ExpectedOutput[])
+            : [],
           slots: [
             ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
             ...(params.addOutput
@@ -4290,17 +4295,44 @@ export async function updateFocusSession(
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
   // The questions the checks answered before filing (A4): said, never silent.
   const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
-  const merged = mergedBeforeFiling(outputsBefore, outputsAfter);
   const notAskedLabels = new Set(
-    [...notAsked, ...merged].map((q) => normalizeExpectedLabel(q.label))
+    notAsked.map((q) => normalizeExpectedLabel(q.label))
+  );
+  // Check 2's fields already on file, said with their values and who wrote
+  // them (review of #1941, item 4): on the questions this write posed.
+  const posedLabels = new Set(
+    outputsAfter
+      .filter(posedBy(outputsBefore, outputsAfter))
+      .map((o) => normalizeExpectedLabel(o.label))
+  );
+  const onFile = askContext
+    ? [
+        ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
+        ...(params.addOutput
+          ? [params.addOutput as unknown as ExpectedOutput]
+          : []),
+      ].flatMap((item) => {
+        const label = normalizeExpectedLabel(item?.label);
+        if (!label || !(posedLabels.has(label) || notAskedLabels.has(label)))
+          return [];
+        const fields = formFieldsOnFile(item, askContext);
+        return fields.length
+          ? [{ label: item.label, fields, skipped: notAskedLabels.has(label) }]
+          : [];
+      })
+    : [];
+  const onFileSkipped = new Set(
+    onFile.filter((f) => f.skipped).map((f) => normalizeExpectedLabel(f.label))
   );
   const warnings = mutatesOutputs
     ? [
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
-        ...notAsked.map(notAskedMessage),
-        ...merged.map(mergedMessage),
+        ...notAsked
+          .filter((q) => !onFileSkipped.has(normalizeExpectedLabel(q.label)))
+          .map(notAskedMessage),
+        ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
         ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
@@ -4329,6 +4361,7 @@ export async function updateFocusSession(
     session: { id: sessionId, userId, channelId: existing.channelId ?? null },
     notAsked,
     context: askContext,
+    onFile: onFile.filter((f) => f.skipped),
   });
 
   // An AGENT that handed the person a slot tells them — once per session

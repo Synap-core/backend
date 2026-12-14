@@ -693,6 +693,28 @@ export function askNotAskedAgainRoomLine(
   return askT(locale)("ask.notAskedAgain.room", { question, date, answer });
 }
 
+/**
+ * The room's line of a form NOT asked because every field is already on
+ * file (A4 check 2): the values, each marked when an agent wrote it, so the
+ * person can correct one.
+ */
+export function askNotAskedOnFileRoomLine(
+  question: string,
+  fields: ReadonlyArray<{ label: string; value: string; byAgent: boolean }>,
+  opts: { locale?: Locale } = {}
+): string {
+  const t = askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale());
+  const values = fields
+    .map((f) =>
+      t(f.byAgent ? "ask.onFile.byAgent" : "ask.onFile.value", {
+        label: f.label,
+        value: f.value,
+      })
+    )
+    .join("; ");
+  return t("ask.notAskedOnFile.room", { question, values });
+}
+
 /** The room's line of a question that lapsed back to the agent. */
 export function askLapsedRoomLine(
   question: string,

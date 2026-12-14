@@ -113,9 +113,22 @@ import {
 // DERIVED from it (below), never hand-copied.
 import {
   ASK_LIMITS,
+  ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_SUBJECT_KEY_PATTERN,
   ASK_URGENCIES,
   RELAY_SURFACE_MAX_CHARS,
 } from "@synap-core/types/ask";
+
+/**
+ * A question's `subjectKey` on the MCP wire: the SAME bound and format the
+ * slot wire parses (`AskSubjectKeySchema`), stated, so a model is told what
+ * the door accepts.
+ */
+const ASK_SUBJECT_KEY_WIRE = z
+  .string()
+  .max(ASK_SUBJECT_KEY_MAX_CHARS)
+  .regex(new RegExp(ASK_SUBJECT_KEY_PATTERN))
+  .optional();
 import { RELAY_DISPOSITIONS } from "../../../services/focus-sessions/session-answer.js";
 
 import { automationDataContractSchema } from "../../automations.js";
@@ -615,11 +628,9 @@ const SESSION_OUTCOMES_INPUT = z
         .describe(
           "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning."
         ),
-      subjectKey: z
-        .string()
-        .max(120)
-        .optional()
-        .describe("With an ask: '<namespace>:<what>' naming its subject."),
+      subjectKey: ASK_SUBJECT_KEY_WIRE.describe(
+        "With an ask: '<namespace>:<what>' naming its subject, no spaces."
+      ),
       ref: z
         .xor([
           z.strictObject({
@@ -3706,11 +3717,9 @@ export function toolDefinitions() {
           .describe(
             "ONE line: what moves once they answer ('the EU launch deploy')."
           ),
-        subjectKey: z
-          .string()
-          .max(120)
-          .optional()
-          .describe("'<namespace>:<what>' naming the question's subject."),
+        subjectKey: ASK_SUBJECT_KEY_WIRE.describe(
+          "'<namespace>:<what>' naming its subject, no spaces."
+        ),
         blockedReason: z
           .enum(BLOCKED_REASONS)
           .optional()
