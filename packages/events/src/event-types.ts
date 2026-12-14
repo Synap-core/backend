@@ -941,6 +941,47 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_SLOT_ASKED: {
+    type: "focus_session.slot_asked.completed",
+    label: "Question asked",
+    domain: "Focus sessions",
+    description:
+      "An agent asked the person something about one of a session's slots.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotAskedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_QUESTION_WITHDRAWN: {
+    type: "focus_session.question_withdrawn.completed",
+    label: "Question withdrawn",
+    domain: "Focus sessions",
+    description: "An agent withdrew a question it had asked the person.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.QuestionWithdrawnPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_SLOT_HANDED_BACK: {
+    type: "focus_session.slot_handed_back.completed",
+    label: "Handed back",
+    domain: "Focus sessions",
+    description:
+      'The person said "Not mine" about a slot an agent handed them.',
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotHandedBackPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
   FOCUS_SESSION_SLOT_ATTESTED: {
     type: "focus_session.slot_attested.completed",
     label: "Marked as done by you",
