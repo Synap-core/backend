@@ -189,7 +189,12 @@ function asRun<T>(
   );
 }
 
-const claim = (session: string, processKey: string, key = KEY, agent = AGENT) =>
+const claim = (
+  session: string,
+  processKey: string,
+  key: string = KEY,
+  agent: string = AGENT
+) =>
   claimRun({
     sessionId: session,
     ownerId: OWNER,
