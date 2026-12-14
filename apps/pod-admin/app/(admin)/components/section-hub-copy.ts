@@ -13,12 +13,12 @@ export const en = {
     "What your pod holds: the kinds of things and the things themselves.",
   "about.engine":
     "What runs by itself: the event, the automation that reacts, the process it starts, and the tools they use.",
-  "about.people":
-    "Who uses your pod: the people you invited and the agents working for them.",
-  "about.governance":
-    "How work is allowed: the rules every piece of work follows, and who may do what.",
-  "about.pod":
-    "The pod’s own machine: health, security, backups, updates and the AI it calls.",
+  "about.knowhow":
+    "What the work is told: the rules every piece of work follows.",
+  "about.status":
+    "How your pod is doing: its machine, its disk and its server errors.",
+  "about.safety":
+    "What keeps your pod safe: how people sign in, its keys, its backups and every change made.",
   "page.kinds":
     "The kinds of things your pod knows, their fields and how each one moves.",
   "page.entities": "Every record in your pod, across spaces.",
@@ -85,12 +85,12 @@ export const fr: Catalog<typeof en> = {
     "Ce que contient votre pod : les types de choses et les choses elles-mêmes.",
   "about.engine":
     "Ce qui tourne tout seul : l’évènement, l’automatisation qui réagit, le processus qu’elle lance et les outils qu’ils utilisent.",
-  "about.people":
-    "Qui utilise votre pod : les personnes invitées et les agents qui travaillent pour elles.",
-  "about.governance":
-    "Ce qui est permis : les règles que suit chaque travail, et qui peut faire quoi.",
-  "about.pod":
-    "La machine du pod : santé, sécurité, sauvegardes, mises à jour et l’IA qu’il appelle.",
+  "about.knowhow":
+    "Ce qui guide le travail : les règles que suit chaque travail.",
+  "about.status":
+    "Comment va votre pod : sa machine, son disque et ses erreurs du serveur.",
+  "about.safety":
+    "Ce qui protège votre pod : la connexion, ses clés, ses sauvegardes et chaque changement fait.",
   "page.kinds":
     "Les types de choses que connaît votre pod, leurs champs et leur cycle de vie.",
   "page.entities": "Chaque fiche de votre pod, dans tous les espaces.",

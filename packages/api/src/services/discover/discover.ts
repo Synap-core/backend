@@ -516,7 +516,7 @@ export interface DiscoverTeamRoster {
   members: Array<{ displayName: string; personId?: string | null }>;
 }
 
-interface DiscoverResult {
+export interface DiscoverResult {
   /** The briefing — first key on the wire, pending review first inside it. */
   startHere: StartHere;
   /**
@@ -583,6 +583,24 @@ interface DiscoverResult {
    */
   teamRoster?: DiscoverTeamRoster;
 }
+
+/** The parts of a {@link DiscoverResult} that `briefing: false` leaves out. */
+type BriefingPart =
+  "startHere" | "start" | "who" | "pendingReview" | "teamRoster";
+
+/**
+ * A `briefing: false` answer: the map without the briefing, marked so the
+ * absence is read as "not asked", never as "nothing waits".
+ */
+export type DiscoverMap = Omit<DiscoverResult, BriefingPart> & {
+  briefing: false;
+};
+
+/** What the implementation builds: either answer. */
+type DiscoverAnswer = Omit<DiscoverResult, "startHere"> & {
+  startHere?: StartHere;
+  briefing?: false;
+};
 
 /** Take listProfiles's `{ profiles }` shape → a light slug+name+kind list. */
 function trimProfiles(res: unknown): ProfileSample[] {
@@ -833,8 +851,8 @@ function lightRowProse(
 }
 
 /** The light briefing's goals and projects with their row prose cut. */
-function capLightRowProse(result: DiscoverResult): void {
-  const goals = result.startHere.openGoals;
+function capLightRowProse(result: DiscoverAnswer): void {
+  const goals = result.startHere?.openGoals;
   if (goals && "items" in goals) {
     goals.items = goals.items.map((g) => {
       const { text, cut } = lightRowProse(
@@ -853,9 +871,35 @@ function capLightRowProse(result: DiscoverResult): void {
   });
 }
 
+/** Orient: the lens map AND the agent briefing (`startHere` first). */
 export async function discover(
   params: DiscoverParams
 ): Promise<DiscoverResult> {
+  // `startHere` is read whenever the briefing is: the full answer's shape.
+  return (await readOrient(params, true)) as DiscoverResult;
+}
+
+/**
+ * Orient's MAP only: workspaces, projects, profiles and a pinned space's
+ * `brief`, without the agent briefing (`startHere`, the pinned space's
+ * `start`, `who`, `teamRoster`, `pendingReview`). The briefing is the costly
+ * part (10 Dec 2026, live pod: orient 9-16 s beside 0.25 s for
+ * `GET /workspaces` under the same load), and a caller that reads only the
+ * map (the IS's per-turn space purposes and brief, through
+ * `GET /orient?briefing=false`) never shows it. The answer carries
+ * `briefing: false`, so the absence never reads as "nothing waits".
+ */
+export async function discoverMap(
+  params: DiscoverParams
+): Promise<DiscoverMap> {
+  return (await readOrient(params, false)) as DiscoverMap;
+}
+
+async function readOrient(
+  params: DiscoverParams,
+  /** The agent briefing (startHere, start, who, team, pending review). */
+  briefing: boolean
+): Promise<DiscoverAnswer> {
   const { caller, userId, authScopes, workspaceId, projectId } = params;
   const detail: DiscoverDetail = params.detail ?? "light";
   const wantScopes =
@@ -899,19 +943,25 @@ export async function discover(
   // `count` and `oldest` are aggregated over the SAME floored population as the
   // list: widening the list without widening this would make `oldestDays` a
   // number computed over a different set than the count printed beside it.
-  const pendingRead: Promise<PendingReviewState> =
-    readPendingReviewState(userId);
+  const pendingRead: Promise<PendingReviewState> | undefined = briefing
+    ? readPendingReviewState(userId)
+    : undefined;
+  pendingRead?.catch(() => undefined);
   // A PINNED orient also carries the space brief (the caller chose the space,
   // light included). Its `keyKinds` and `startHere.topKinds` read the SAME
-  // lens-ranked listing — one read, started here and shared.
-  const ranked = readRankedLensProfiles({ caller, userId, workspaceId });
+  // lens-ranked listing — one read, started here and shared. Neither reads it
+  // on a map-only, unpinned orient, so it is not started there.
+  const ranked =
+    briefing || workspaceId
+      ? readRankedLensProfiles({ caller, userId, workspaceId })
+      : undefined;
   // Each consumer surfaces its own failure; this only keeps a rejection that
   // lands before they attach from reading as unhandled.
-  ranked.catch(() => undefined);
+  ranked?.catch(() => undefined);
   // Who the user IS — the one thing orient never carried. Best-effort, same
   // rule as the roster: a failed read costs a prose block, never the map.
-  const whoRead = buildWhoBlock(userId);
-  const startHereRead = pendingRead.then((pending) =>
+  const whoRead = briefing ? buildWhoBlock(userId) : Promise.resolve(undefined);
+  const startHereRead = pendingRead?.then((pending) =>
     buildStartHere({
       caller,
       userId,
@@ -925,14 +975,15 @@ export async function discover(
       ranked,
     })
   );
-  startHereRead.catch(() => undefined);
+  startHereRead?.catch(() => undefined);
   // Team roster — same loader capture uses for structure. One workspace only
   // (pinned or first accessible sample) so light orient stays cheap. Best-
   // effort: never fail orient on roster errors. No emails in the payload.
   const sampleWsId = workspaceId ?? lensWsIds[0];
-  const rosterRead = sampleWsId
-    ? loadTeamRosterForCapture(db, { workspaceId: sampleWsId, userId })
-    : undefined;
+  const rosterRead =
+    briefing && sampleWsId
+      ? loadTeamRosterForCapture(db, { workspaceId: sampleWsId, userId })
+      : undefined;
   rosterRead?.catch(() => undefined);
 
   const needWorkspaces = want("workspaces");
@@ -1183,9 +1234,9 @@ export async function discover(
   }
 
   // Pending-review backlog, read since the top (see `pendingRead`).
-  const pendingState: PendingReviewState = await pendingRead;
+  const pendingState: PendingReviewState | undefined = await pendingRead;
   const pendingSummary =
-    pendingState.status === "ok" &&
+    pendingState?.status === "ok" &&
     (pendingState.count > 0 || pendingState.reviewLater > 0)
       ? {
           count: pendingState.count,
@@ -1231,7 +1282,10 @@ export async function discover(
           }
         )
       : Promise.resolve(undefined);
-  const contractRead = readContractPart("start");
+  // `start` is part of the briefing: a map-only orient does not derive it.
+  const contractRead = briefing
+    ? readContractPart("start")
+    : Promise.resolve(undefined);
   const fullContractRead =
     detail === "full" ? readContractPart("full") : Promise.resolve(undefined);
   const [who, startHere, brief, contractOut, fullOut] = await Promise.all([
@@ -1272,8 +1326,8 @@ export async function discover(
     }
   }
 
-  const result: DiscoverResult = {
-    startHere,
+  const result: DiscoverAnswer = {
+    ...(startHere ? { startHere } : { briefing: false as const }),
     ...(start ? { start } : {}),
     ...(brief ? { brief } : {}),
     ...(contract ? { contract } : {}),

@@ -16,6 +16,13 @@ export default defineConfig({
   sourcemap: true,
   outDir: "dist",
   splitting: false,
+  // The bundles are ESM and inline CommonJS packages (pino, through
+  // `@synap-core/core`) whose `require("os")` esbuild turns into a throwing
+  // `__require`. Give them a real `require`: the fal backfill CLI died on the
+  // pod with "Dynamic require of "os" is not supported" without it.
+  banner: {
+    js: "import { createRequire as __synapCreateRequire } from 'node:module'; const require = __synapCreateRequire(import.meta.url);",
+  },
   noExternal: [
     "@synap-core/types",
     "@synap-core/core",

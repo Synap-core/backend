@@ -212,8 +212,11 @@ describe("askEnvelopeProblems: every refusal names its code", () => {
     ]);
   });
 
-  it("a commitment never lapses into an answer", () => {
+  it("onLapse 'recommended' is refused, routine or commitment: a lapsed question never takes an answer", () => {
     const v = valid();
+    expect(codesOf({ ...v, onLapse: "recommended" })).toEqual([
+      "envelope_invalid",
+    ]);
     expect(
       codesOf({
         ...v,
@@ -221,6 +224,7 @@ describe("askEnvelopeProblems: every refusal names its code", () => {
         ask: { ...v.ask, stakes: "commitment" },
       })
     ).toEqual(["envelope_invalid"]);
+    expect(codesOf({ ...v, onLapse: "drop" })).toEqual([]);
   });
 
   it("a form, an act and a provide need no recommended answer (O7)", () => {
@@ -251,12 +255,18 @@ describe("askEnvelopeProblems: every refusal names its code", () => {
   });
 });
 
-describe("effectiveOnLapse (P12)", () => {
+describe("effectiveOnLapse: a lapsed question goes back to the asker (#1889 review i)", () => {
   const ask = (a: Record<string, unknown>) => AskSchema.parse(a) as Ask;
-  it("takes the recommended answer by default, drops without one, never for a commitment", () => {
+  it("is always drop: never the recommended answer, whatever the question states", () => {
     expect(
       effectiveOnLapse(ask({ mode: "confirm", yes: { recommended: true } }))
-    ).toBe("recommended");
+    ).toBe("drop");
+    expect(
+      effectiveOnLapse(
+        ask({ mode: "confirm", yes: { recommended: true } }),
+        "recommended"
+      )
+    ).toBe("drop");
     expect(effectiveOnLapse(ask({ mode: "confirm" }))).toBe("drop");
     expect(
       effectiveOnLapse(

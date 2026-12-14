@@ -180,6 +180,12 @@ describe("member console", () => {
     "/agents",
     "/governance",
     "/pod",
+    "/knowhow",
+    "/status",
+    "/safety",
+    "/access",
+    "/approvals",
+    "/intelligence",
   ])("%s stays admin", (path) => {
     expect(isMemberConsolePath(path)).toBe(false);
     expect(routeAccess(path)).toBe("admin");

@@ -35,6 +35,7 @@ import {
   adoptLegacyAppKeys,
   ensureCoreRenderers,
   ensureCaptureAgent,
+  ensureImportPlaybookSafely,
   ensureSessionNarrativeRule,
   ensureDocumentRefresherRule,
   convergeActivatorsAtBoot,
@@ -874,6 +875,13 @@ async function runStartupHooksInner(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "Failed to seed capture agent on startup (non-fatal)");
   }
+
+  // Seed the pod-wide Import playbook every import run follows (intake waves
+  // 3+6, decision 1ca54306). Create-only: a person's edit or archive is never
+  // overwritten. After ensureSynapCoreCapability, so a pod owner exists to
+  // own it (a pre-bootstrap pod is skipped and seeded on a later boot).
+  // Never throws.
+  await ensureImportPlaybookSafely();
 
   // Seed the D10 governance rule: an agent's update to a narrative section of
   // its OWN session's document auto-applies (with undo). A stored rule, so a

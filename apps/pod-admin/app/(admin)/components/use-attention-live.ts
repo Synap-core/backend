@@ -21,6 +21,7 @@ import {
   startAttentionLive,
   type AttentionSocket,
 } from "./attention-live";
+import { AUDIT_READ_PATH, auditLiveRead } from "../audit/_lib/audit-live";
 
 export function useAttentionLive(): void {
   const utils = trpc.useUtils();
@@ -38,6 +39,14 @@ export function useAttentionLive(): void {
         ATTENTION_READ_PATHS.some(
           (path) => queryClient.isFetching({ queryKey: [path] }) > 0
         ),
+      // The audit log rides the same socket on its own, slower refresh.
+      also: [
+        auditLiveRead({
+          invalidate: () => utils.system.listAuditLogs.invalidate(),
+          busy: () =>
+            queryClient.isFetching({ queryKey: [[...AUDIT_READ_PATH]] }) > 0,
+        }),
+      ],
       open: async (auth) => {
         const { io } = await import("socket.io-client");
         const socket = io(`${pod.replace(/\/+$/, "")}/presence`, {

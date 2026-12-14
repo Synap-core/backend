@@ -1480,14 +1480,14 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     });
   });
 
-  it("the keyboard meets the lead, Not now, Other options, then More, in that order", () => {
+  it("the keyboard meets the lead, Not now, Other options, then the conversation, in that order", () => {
     const html = draw(RECOMMENDATION);
     const at = (needle: string) => html.indexOf(needle);
     const order = [
       at(">Apply the safe change<"),
       at(`>${ASK_COPY.notNow}…<`),
       at("<summary"),
-      at("data-story-depth"),
+      at("data-ask-conversation"),
     ];
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -1497,12 +1497,12 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(lead?.autoFocus).toBeFalsy();
   });
 
-  it("no 'Message the AI': the conversation is a door under More about this request", () => {
+  it("no 'Message the AI': the conversation is one plain door, no fold around it alone", () => {
     const html = draw(RECOMMENDATION);
     expect(text(html)).not.toContain("Message the AI");
-    const depth = html.slice(html.indexOf("data-story-depth"));
-    expect(text(depth)).toContain(rt("story.depth"));
-    expect(text(depth)).toContain(rt("ask.openConversation"));
+    expect(text(html)).not.toContain(rt("story.depth"));
+    const door = html.slice(html.indexOf("data-ask-conversation"));
+    expect(text(door)).toContain(rt("ask.openConversation"));
     expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
     // The why carries no label.
     expect(text(html)).not.toContain(ASK_COPY.whyHeading);
@@ -1544,5 +1544,152 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(text(html)).not.toContain("Add details");
     // The caution is carried on the list too.
     expect(text(html)).toContain("Needs a sign-in");
+  });
+});
+
+describe('"More about this request" — only for what the ask carries, and it opens (founder, 13 Dec 2026)', () => {
+  const rt = createT("en", REQUEST_CATALOGS);
+  const STORY = { story: null, read: { status: "off" } } as const;
+  const slotFor = (ask: Ask) => ({
+    sessionId: SESSION_ID,
+    label: "Ship it on Friday?",
+    sessionTitle: "Launch plan",
+    ask,
+    why: null,
+    claimedDone: false,
+    blockedReason: "decision",
+    owedSince: null,
+    askerName: null,
+    askCause: null,
+  });
+  const CONFIRM = { mode: "confirm", prompt: "Ship it on Friday?" } as Ask;
+  const LOOKED_AT = {
+    ...CONFIRM,
+    lookedAt: [
+      {
+        kind: "document",
+        id: "d0000000-0000-4000-8000-000000000001",
+        title: "Launch brief",
+      },
+    ],
+  } as unknown as Ask;
+  const SECRET = {
+    mode: "provide",
+    provide: { kind: "secret", name: "KEY" },
+  } as unknown as Ask;
+  const draw = (ask: Ask, layout: "story" | "alone", showTalk = false) => {
+    const slot = slotFor(ask);
+    return render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+        // Off by default: what is left is what the ask itself carries.
+        showTalk={showTalk}
+        {...(layout === "story" ? { story: STORY } : {})}
+      />
+    );
+  };
+  const drawSecret = (purpose: Record<string, unknown> | undefined) => {
+    seen.provide = {
+      kind: "secret",
+      sessionId: SESSION_ID,
+      expectedLabel: "Ship it on Friday?",
+      askFingerprint: "fp",
+      secret: {
+        name: "KEY",
+        rows: [{ ref: "vault://k", name: "KEY", type: "api_key" }],
+        grant: {
+          status: "will_grant",
+          agentUserId: "a1",
+          agentName: "Claude-code",
+          minutes: 60,
+          uses: "session",
+        },
+        ...(purpose ? { purpose } : {}),
+      },
+    };
+    try {
+      return draw(SECRET, "story");
+    } finally {
+      seen.provide = null;
+    }
+  };
+  const hasFold = (html: string) =>
+    html.includes("data-story-depth") || text(html).includes(rt("story.depth"));
+  /** The panel the fold opens: its `hidden` attribute and its classes. */
+  const panel = (html: string) => {
+    const depth = html.slice(html.indexOf("data-story-depth"));
+    const m = depth.match(/<div id="[^"]+"( hidden="")?[^>]*class="([^"]*)"/);
+    if (!m) throw new Error("no fold panel drawn");
+    return { hidden: !!m[1], classes: m[2]!.split(/\s+/) };
+  };
+
+  it.each(["story", "alone"] as const)(
+    "%s: nothing behind it, no fold",
+    (layout) => {
+      expect(hasFold(draw(CONFIRM, layout))).toBe(false);
+    }
+  );
+
+  it.each(["story", "alone"] as const)(
+    "%s: one looked-at item, the fold holds it, closed until pressed",
+    (layout) => {
+      const html = draw(LOOKED_AT, layout);
+      expect(hasFold(html)).toBe(true);
+      const depth = html.slice(html.indexOf("data-story-depth"));
+      expect(text(depth)).toContain(rt("story.depth"));
+      expect(text(depth)).toContain("Launch brief");
+      // Closed: hidden for real. A `flex` class would beat the attribute and
+      // show the panel while closed, so pressing the fold would open nothing.
+      const closed = panel(html);
+      expect(closed.hidden).toBe(true);
+      expect(closed.classes).toContain("hidden");
+      expect(closed.classes).not.toContain("flex");
+    }
+  );
+
+  it.each(["story", "alone"] as const)(
+    "%s: only the conversation door, no fold: the door is a plain link in its place",
+    (layout) => {
+      const html = draw(CONFIRM, layout, true);
+      expect(hasFold(html)).toBe(false);
+      const door = html.slice(html.indexOf("data-ask-conversation"));
+      expect(html).toContain("data-ask-conversation");
+      expect(door).toMatch(
+        new RegExp(
+          `<a href="/open/session/${SESSION_ID}"[^>]*>${rt("ask.openConversation")}`
+        )
+      );
+      expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
+    }
+  );
+
+  it.each(["story", "alone"] as const)(
+    "%s: looked-at items and the door, the fold holds both",
+    (layout) => {
+      const html = draw(LOOKED_AT, layout, true);
+      expect(hasFold(html)).toBe(true);
+      const depth = html.slice(html.indexOf("data-story-depth"));
+      expect(text(depth)).toContain("Launch brief");
+      expect(depth).toContain("data-ask-conversation");
+      expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
+    }
+  );
+
+  it("story: a secret that declared no purpose, and nothing else, draws no fold", () => {
+    const html = drawSecret(undefined);
+    // The secret's own card is drawn (the test is not of an empty page).
+    expect(html).toContain("data-secret-give");
+    expect(hasFold(html)).toBe(false);
+  });
+
+  it("story: a secret with a declared purpose keeps the fold, holding what was declared", () => {
+    const html = drawSecret({ for: "Merging", tool: "GitHub tool" });
+    expect(hasFold(html)).toBe(true);
+    const depth = html.slice(html.indexOf("data-story-depth"));
+    expect(depth).toContain("data-secret-facts");
+    expect(text(depth)).toContain("Merging");
   });
 });

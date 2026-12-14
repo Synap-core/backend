@@ -34,6 +34,17 @@ export const GRAPH_SKELETON_MAX_LINKS = 200_000;
 export const GRAPH_SKELETON_TITLE_MAX = 60;
 /** The longest `version` a frame may pass back. */
 export const GRAPH_SKELETON_VERSION_MAX = 64;
+/**
+ * The most JSON characters a `graph.skeleton` answer may take when a host
+ * hands it to a frame (`cellBridgeAnswer`). Every other read is held to
+ * `CELL_BRIDGE_MAX_ANSWER_CHARS` (1 M); the skeleton is bounded by its own
+ * ceilings instead: at `GRAPH_SKELETON_MAX_NODES` things with full titles and
+ * `GRAPH_SKELETON_MAX_LINKS` links it is about 9 M characters
+ * (`graph-skeleton.test.ts` builds it). A pod admin's pod-wide graph of
+ * 18,700 things was 1.7 M on 11 Dec 2026, over the 1 M cap: the host refused
+ * it and the Entities page said "The entities could not be read."
+ */
+export const GRAPH_SKELETON_ANSWER_MAX_CHARS = 16_000_000;
 
 /**
  * The renderer-bundle cell pod admin's Entities page places to draw the

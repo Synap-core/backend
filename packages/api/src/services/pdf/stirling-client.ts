@@ -38,6 +38,7 @@ import { VerbRefusal } from "../capabilities/verb-refusal.js";
 import { pdfText, type PdfCopyKey } from "./copy.js";
 import { stirlingBaseUrl } from "./engine-config.js";
 import type { PdfVerb, PdfVerbInput } from "./params.js";
+import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
 
 const MB = 1024 * 1024;
 
@@ -52,38 +53,17 @@ export const DEFAULT_TIMEOUT_MS = 3 * 60_000;
 /** The health probe. */
 export const PROBE_TIMEOUT_MS = 3_000;
 
-/** Refusal codes (also in each sentence, as `[CODE]`: see `refuse`). */
-export const PDF_REFUSAL_CODES = {
-  engineOff: "PDF_ENGINE_OFF",
-  engineDown: "PDF_ENGINE_DOWN",
-  engineTimeout: "PDF_ENGINE_TIMEOUT",
-  engineRefused: "PDF_ENGINE_REFUSED",
-  badOutput: "PDF_ENGINE_BAD_OUTPUT",
-  resultTooLarge: "RESULT_TOO_LARGE",
-  fileNotFound: "FILE_NOT_FOUND",
-  fileNotReadable: "FILE_NOT_READABLE",
-  fileNoBytes: "FILE_NO_BYTES",
-  fileTooLarge: "FILE_TOO_LARGE",
-  storageUnreadable: "STORAGE_UNREADABLE",
-  notAPdf: "NOT_A_PDF",
-  unsupportedType: "UNSUPPORTED_TYPE",
-  documentNotReadable: "DOCUMENT_NOT_READABLE",
-  notATextDocument: "NOT_A_TEXT_DOCUMENT",
-  resultNotKept: "PDF_RESULT_NOT_KEPT",
-} as const;
-
 /**
- * A refusal whose sentence also carries its code. The capability result drops
- * `VerbRefusal.code` today (only `message` + `errorClass` cross
- * `execute-capability.ts`), so the code rides in the words where an agent can
- * read it; `.code` stays set for any caller that does read it.
+ * A refusal: the sentence for a reader, the code for a program. The code
+ * rides as `VerbRefusal.code`, which the capability door passes on as the
+ * error result's `reasonCode`; it is never written into the sentence.
  */
 export function refuse(
   message: string,
   errorClass: ConstructorParameters<typeof VerbRefusal>[1],
   code: string
 ): VerbRefusal {
-  return new VerbRefusal(`${message} [${code}]`, errorClass, code);
+  return new VerbRefusal(message, errorClass, code);
 }
 
 /**

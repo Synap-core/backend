@@ -34,6 +34,8 @@ export default function RulePage() {
       <AutomationObject
         id={id}
         frame={FRAME}
+        // The console page has the room for one side: the selected step.
+        stepPanel
         onOpenRun={(run) =>
           setTarget({
             flowType: "automation",

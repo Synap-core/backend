@@ -37,6 +37,10 @@ import {
   type RuleSeed,
 } from "./index.js";
 import { normalizeExpiresAt } from "./expiry.js";
+import {
+  withRuleStrength,
+  type RuleStrength,
+} from "@synap-core/types/skill-rule";
 import { compileRuleSentence, type RuleCompileFailure } from "./compile.js";
 import { applyRuleProjectScope } from "./scope.js";
 import { readRuleSentence } from "./sentence-schema.js";
@@ -112,6 +116,11 @@ export interface CreateRuleGovernedInput {
    * no sentence: the reactions reactor runs it, never the matcher.
    */
   reaction?: RuleReaction;
+  /**
+   * How hard the rule is meant (`guidance` default, `must`). Stored beside the
+   * loop blob at `metadata.strength` (`withRuleStrength`), only when `must`.
+   */
+  strength?: RuleStrength;
 }
 
 /**
@@ -351,6 +360,8 @@ export async function createRuleGoverned(
       ...(input.auditSource ? { auditSource: input.auditSource } : {}),
       ...(input.seed ? { seed: input.seed } : {}),
       ...(input.reaction ? { reaction: input.reaction } : {}),
+      // Replay sufficiency: a Must filed for review approves into a Must.
+      ...(input.strength === "must" ? { strength: "must" } : {}),
     },
   });
 
@@ -533,7 +544,10 @@ export async function createRuleGoverned(
         // other agent-authored instruction skill (prompt-injection surface).
         approved: !input.agentUserId,
         tags: ["rule"],
-        metadata: { [RULE_METADATA_KEY]: metadata },
+        metadata: withRuleStrength(
+          { [RULE_METADATA_KEY]: metadata },
+          input.strength ?? "guidance"
+        ),
       })
       .returning({ id: skills.id });
   } catch (err) {

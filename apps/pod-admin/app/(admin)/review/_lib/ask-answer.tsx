@@ -137,7 +137,7 @@ import {
   type ProvideControlProps,
 } from "./ask-kit";
 import { OwnWords } from "./own-words";
-import { SecretFacts, SecretProvide } from "./secret-provide";
+import { SecretFacts, SecretProvide, secretHasFacts } from "./secret-provide";
 import { SecretHandedOver } from "./secret-handed-over";
 import { RefuseSheet, RefuseTrigger } from "../../../_lib/request/refuse-sheet";
 import {
@@ -155,6 +155,7 @@ import {
   type StoryRead,
 } from "../../../_lib/request/request-story-view";
 import { fileProblem, uploadProvidedFile } from "./provide-file";
+import type { SecretSheet } from "./provide-options";
 
 /** How a card settled: the receipt a host may draw ("Answer sent", "Marked as done"…). */
 export type { AskSettleKind };
@@ -188,8 +189,9 @@ export interface AskAnswerProps {
    */
   quietReceipt?: boolean;
   /**
-   * Draw the door to the asker's conversation ("Open the conversation", under
-   * More about this request). Off where the card sits inside a document.
+   * Draw the door to the asker's conversation ("Open the conversation": under
+   * More about this request when the fold holds more, else a plain link in
+   * its place). Off where the card sits inside a document.
    * Default on.
    */
   showTalk?: boolean;
@@ -200,6 +202,20 @@ export interface AskAnswerProps {
   story?: { story: RequestStory | null; read: StoryRead };
   /** The host's pin for the decision bar (the story's footer). */
   barClassName?: string;
+}
+
+/**
+ * Is there anything to fold behind "More about this request"? ONE answer, for
+ * both layouts, over the facts the fold's children draw from: what the agent
+ * looked at, what it declared for a secret. The conversation door alone is no
+ * reason for a fold: it is then drawn as a plain link where the fold was
+ * (founder, 13 Dec 2026: "nothing shown when clicking … we should remove").
+ */
+export function askHasDepth(facts: {
+  lookedAt: number;
+  secret: SecretSheet | null;
+}): boolean {
+  return facts.lookedAt > 0 || secretHasFacts(facts.secret);
 }
 
 /** Every read an answer changes: the rows, the badges, Sessions, Home. */
@@ -646,6 +662,20 @@ export function AskAnswer({
       )}
     </div>
   );
+  // ONE fold for depth, in both layouts, drawn only when it holds more than
+  // the conversation door; the door alone stands in its place, plain.
+  const depthBlock = askHasDepth({
+    lookedAt: view.lookedAt.length,
+    secret: secretSheet,
+  }) ? (
+    <StoryDepth>
+      {lookedAtBlock}
+      {secretSheet && <SecretFacts sheet={secretSheet} />}
+      {conversationDoor}
+    </StoryDepth>
+  ) : (
+    conversationDoor
+  );
 
   if (story) {
     // The ask as ONE story (option B), in the frame a proposal uses too: who
@@ -700,13 +730,7 @@ export function AskAnswer({
                 />
               ) : undefined
             }
-            depth={
-              <StoryDepth>
-                {lookedAtBlock}
-                {secretSheet && <SecretFacts sheet={secretSheet} />}
-                {conversationDoor}
-              </StoryDepth>
-            }
+            depth={depthBlock}
           >
             {((showContext && view.context) || view.claimedDone) && (
               <div className="flex flex-col gap-2">
@@ -729,19 +753,13 @@ export function AskAnswer({
   }
 
   // Alone (a session's Needs you, a document): the head, the decision, then
-  // ONE fold for depth, as in Review's story (`StoryDepth`).
-  const hasDepth = view.lookedAt.length > 0 || conversationDoor !== null;
+  // the same fold as Review's story.
   return (
     <div className="flex flex-col gap-4 pb-4">
       {headBlock}
       {handedOverBlock ?? decisionBlock}
       {askedReceipt}
-      {hasDepth && (
-        <StoryDepth>
-          {lookedAtBlock}
-          {conversationDoor}
-        </StoryDepth>
-      )}
+      {depthBlock}
     </div>
   );
 }

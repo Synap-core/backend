@@ -48,11 +48,7 @@ import {
 import { runStatusesIn } from "@synap-core/types/units";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { sessionNameField } from "./session-update-goal.js";
-import {
-  HAND_OFF_ACCEPT,
-  route,
-  routeRefusalLine,
-} from "../agent-dispatch/route.js";
+import { HAND_OFF_ACCEPT, route } from "../agent-dispatch/route.js";
 import {
   readSessionWorkShape,
   workMisfit,
@@ -106,7 +102,7 @@ export async function handOffRefusalOf(p: {
   if (r.kind === "refused") {
     return {
       reason: r.reason,
-      line: `${routeRefusalLine(r.reason, who)} ${
+      line: `${resolveRouteRefusalLine({ reason: r.reason, who })} ${
         r.reason === "paused"
           ? "Say so, or hand this to another agent (synap_list_agents)."
           : "Hand it to one of their agents (synap_list_agents)."
@@ -122,29 +118,39 @@ export async function handOffRefusalOf(p: {
   };
 }
 
+/** The agent's name: a refusal and a proposal name the agent, never a bare id. */
+async function agentNameOf(agentId: string): Promise<string | null> {
+  const [agent] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, agentId))
+    .limit(1);
+  return agent?.name ?? null;
+}
+
 /**
- * {@link handOffRefusalOf} for a SESSION, from ids: the agent's name and
- * the session's work shape are read here, so the work must fit
- * (`wrong_work`) as on every other door. A person's own door (tRPC `attachAgent`) asks it
- * before the append: one rule, not a second check.
+ * {@link handOffRefusalOf} for a SESSION, from ids: the session's work shape
+ * (and the agent's name, unless the caller already read it) are read here,
+ * so the work must fit (`wrong_work`) as on every other door. A person's
+ * own door (tRPC `attachAgent`, Hub `PATCH addAgentId`) and the AI's gate
+ * ({@link gateAgentHandOff}) ask it before the append: one rule, not a
+ * second check. `sessionId: null` = a GOAL hand-off: no session's work to
+ * match.
  */
 export async function sessionHandOffRefusal(p: {
   ownerId: string;
-  sessionId: string;
+  sessionId: string | null;
   agentId: string;
+  agentName?: string | null;
 }): Promise<{ reason: RouteRefusalReason; line: string } | null> {
-  const [[agent], session] = await Promise.all([
-    db
-      .select({ name: users.name })
-      .from(users)
-      .where(eq(users.id, p.agentId))
-      .limit(1),
-    readSessionWorkShape(p.sessionId),
+  const [agentName, session] = await Promise.all([
+    p.agentName !== undefined ? p.agentName : agentNameOf(p.agentId),
+    p.sessionId ? readSessionWorkShape(p.sessionId) : null,
   ]);
   return handOffRefusalOf({
     ownerId: p.ownerId,
     agentId: p.agentId,
-    agentName: agent?.name,
+    agentName,
     session,
   });
 }
@@ -216,21 +222,17 @@ export async function gateAgentHandOff(p: {
   slot?: { expectedLabel: string; agentType: string };
 }): Promise<AgentHandOffDecision> {
   // The reviewer approves a hand-off to a NAMED agent, never to a bare id.
-  const [agent] = await db
-    .select({ name: users.name })
-    .from(users)
-    .where(eq(users.id, p.agentId))
-    .limit(1);
+  const agentName = await agentNameOf(p.agentId);
   // A session hand-off is matched against the session's work; a goal's is not.
-  const session =
-    !p.track && p.sessionId ? await readSessionWorkShape(p.sessionId) : null;
-  const refused = await handOffRefusal({
+  const refused = await sessionHandOffRefusal({
     ownerId: p.userId,
+    sessionId: p.track ? null : p.sessionId,
     agentId: p.agentId,
-    agentName: agent?.name,
-    session,
+    agentName,
   });
-  if (refused) return { status: "denied", agentId: p.agentId, reason: refused };
+  if (refused) {
+    return { status: "denied", agentId: p.agentId, reason: refused.line };
+  }
   const perm = p.track
     ? await checkPermissionOrPropose({
         userId: p.userId,
@@ -246,7 +248,7 @@ export async function gateAgentHandOff(p: {
           id: p.track.id,
           name: p.track.name,
           addAgentId: p.agentId,
-          agentName: agent?.name ?? null,
+          agentName,
           role: p.track.role,
           commitment: p.track.commitment,
         },
@@ -267,7 +269,7 @@ export async function gateAgentHandOff(p: {
           goal: p.goal ?? null,
           ...sessionNameField({ title: p.title, goal: p.goal }),
           addAgentId: p.agentId,
-          agentName: agent?.name ?? null,
+          agentName,
           ...(p.slot ?? {}),
         },
       });
@@ -309,11 +311,7 @@ export async function gateAgentRemoval(p: {
   agentId: string;
   reasoning?: string;
 }): Promise<AgentHandOffDecision> {
-  const [agent] = await db
-    .select({ name: users.name })
-    .from(users)
-    .where(eq(users.id, p.agentId))
-    .limit(1);
+  const agentName = await agentNameOf(p.agentId);
   const perm = await checkPermissionOrPropose({
     userId: p.userId,
     agentUserId: p.agentUserId,
@@ -329,7 +327,7 @@ export async function gateAgentRemoval(p: {
       goal: p.goal ?? null,
       ...sessionNameField({ title: p.title, goal: p.goal }),
       removeAgentId: p.agentId,
-      agentName: agent?.name ?? null,
+      agentName,
     },
   });
   if ("denied" in perm && perm.denied) {

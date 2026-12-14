@@ -31,7 +31,10 @@
  *     waker leaves its agents `no_waker`, and a waker holding the lease with
  *     "Wakes agents" on makes them `can_wake` (plan v2 slice 4);
  *   - PARITY: for every row, `canTakeYourWork` is exactly what the real
- *     `route()` answers when a hand-off NAMES that agent for this person.
+ *     `route()` answers when a hand-off NAMES that agent for this person;
+ *   - the narrow read (`readAgentWakes`) is the same floor: the rows it
+ *     returns equal the full roster's, and an agent outside the floor or a
+ *     computer is never returned, whatever ids it is asked for.
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -59,12 +62,14 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
-  PULL_LIVE_WINDOW_MS,
+  readAgentWakes,
   readAgentsForHandoff,
   type HandoffAgent,
 } from "../agents-for-handoff.js";
+import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
 import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { AGENT_PENDING_PROPOSAL_CAP } from "../../../utils/permission-check.js";
 
@@ -633,6 +638,8 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
   const WAKES = randomUUID(); // waker polled 30 s ago, "Wakes agents" on
   const SWITCH_OFF = randomUUID(); // waker polled 30 s ago, switch off
   const LAPSED = randomUUID(); // waker last polled 5 min ago, switch on
+  const OLD_CLI = randomUUID(); // waker polled 30 s ago on a CLI below the minimum
+  const NO_VERSION = randomUUID(); // waker polled 30 s ago, said no version (not outdated)
   const AGENT_ON = (m: string) => `${m.slice(0, 8)}-agent`;
   let wr: Awaited<ReturnType<typeof readAgentsForHandoff>>;
   const wrow = (machine: string) =>
@@ -643,10 +650,12 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       `insert into users (id, email, name, user_type) values ($1, 'w@x.test', 'W', 'human')`,
       [OWNER_W]
     );
-    for (const [m, on, polledAgo] of [
-      [WAKES, true, 30_000],
-      [SWITCH_OFF, false, 30_000],
-      [LAPSED, true, 5 * 60_000],
+    for (const [m, on, polledAgo, version] of [
+      [WAKES, true, 30_000, CLI_MIN_VERSION],
+      [SWITCH_OFF, false, 30_000, CLI_MIN_VERSION],
+      [LAPSED, true, 5 * 60_000, CLI_MIN_VERSION],
+      [OLD_CLI, true, 30_000, "1.12.0"],
+      [NO_VERSION, true, 30_000, null],
     ] as const) {
       await q(
         `insert into users (id, email, name, user_type, agent_type, created_by_user_id, agent_metadata) values ($1, $2, $3, 'agent', 'machine', $4, $5::jsonb)`,
@@ -661,9 +670,9 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       // The waker's lease: the stamp on the COMPUTER's own key, a `user_pat`
       // as the device flow mints it (`machine-connect.ts`), never hub_inbound.
       await q(
-        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, worker_served_at, created_at)
-         values ($1, $2, 'user_pat', $3, true, $4, $4, now())`,
-        [randomUUID(), m, OWNER_W, ago(polledAgo)]
+        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, worker_served_at, worker_served_version, created_at)
+         values ($1, $2, 'user_pat', $3, true, $4, $4, $5, now())`,
+        [randomUUID(), m, OWNER_W, ago(polledAgo), version]
       );
       // A Claude Code on it that nothing runs now (used, never served).
       const a = randomUUID();
@@ -700,6 +709,25 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       why: "computer_offline",
     });
   });
+
+  it("a waker whose CLI is below the minimum reads cli_outdated (plan d8d386c6 §2)", () => {
+    expect(wrow(OLD_CLI).wake).toEqual({
+      state: "cant_wake",
+      how: "runner",
+      why: "cli_outdated",
+    });
+  });
+
+  it("a waker that said no version reads can_wake: the poll's door lets it work, so the roster agrees (cliVersionBelow)", () => {
+    // The door is the one rule: `cliOutdatedRefusal` refuses only a version
+    // it can read below the minimum, so the wake rule never calls a computer
+    // out of date that the door lets work.
+    expect(wrow(NO_VERSION).wake).toEqual({
+      state: "can_wake",
+      how: "runner",
+      why: null,
+    });
+  });
 });
 
 describe("readAgentsForHandoff — parity with the route", () => {
@@ -719,6 +747,59 @@ describe("readAgentsForHandoff — parity with the route", () => {
         admitted: a.canTakeYourWork,
       });
       expect(r.kind === "refused" ? r.reason : null).toBe(a.whyNot);
+    }
+  });
+});
+
+// Rules out: a narrow read that widens past the floor (an id asked is an id
+// read), or that derives a row its own way.
+describe("readAgentWakes — the roster's rows for a few agents, on its floor", () => {
+  it("visible agents read exactly as the full roster reads them; an agent outside the floor and a computer are absent", async () => {
+    // A third person in a space the owner cannot see, with their own agent:
+    // outside the owner's floor (tied to a membership the owner cannot see).
+    const outsider = randomUUID();
+    const space = randomUUID();
+    const foreign = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 'out@x.test', 'Outsider', 'human')`,
+      [outsider]
+    );
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id) values ($1, 'f@x.test', 'Foreign Claude', 'agent', 'claude-code', $2)`,
+      [foreign, outsider]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), space, outsider]
+    );
+    try {
+      const full = await readAgentsForHandoff(OWNER, { now: NOW });
+      // Non-vacuity: the floor really leaves the foreign agent out, and
+      // DEVBOX is a computer, not an agent row.
+      expect(full.agents.map((a) => a.agentUserId)).not.toContain(foreign);
+      expect(full.computers.map((c) => c.agentUserId)).toContain(DEVBOX);
+      // Own agents of every kind of row, and a teammate's visible one.
+      const visible = [ON_DEVBOX, ON_LABEL, PAUSED, BOUND, NEVER, THEIRS];
+      const wakes = await readAgentWakes(OWNER, [...visible, foreign, DEVBOX], {
+        now: NOW,
+      });
+      expect([...wakes.keys()].sort()).toEqual([...visible].sort());
+      for (const id of visible) {
+        const {
+          duty: _duty,
+          open: _open,
+          allowedWork: _work,
+          handOff: _handOff,
+          handOffReason: _reason,
+          ...rest
+        } = full.agents.find((a) => a.agentUserId === id)!;
+        expect(wakes.get(id)).toEqual(rest);
+      }
+    } finally {
+      await q(`delete from workspace_members where user_id = $1`, [outsider]);
+      await q(`delete from users where id = any($1::text[])`, [
+        [outsider, foreign],
+      ]);
     }
   });
 });

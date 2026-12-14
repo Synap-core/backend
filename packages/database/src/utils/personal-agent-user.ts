@@ -26,7 +26,8 @@ import { users } from "../schema/users.js";
 
 type Database = typeof defaultDb;
 
-async function findPersonalAgentUserId(
+/** The person's personal agent, or null when none was made yet (read only). */
+export async function findPersonalAgentUserId(
   database: Database,
   userId: string
 ): Promise<string | null> {

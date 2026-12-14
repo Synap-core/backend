@@ -8,8 +8,10 @@
  * hand-off that does not fit is refused BEFORE a person is asked to approve
  * it, not by the worker after.
  *
- * Read by the hand-off refusal (`handOffRefusal`), the runner pick
- * (`resolveRunner`) and the waker's work list (`/computers/me/wakes`).
+ * Read by the hand-off refusal (`handOffRefusalOf`: `workMisfit`), the
+ * hand-off roster (`readAgentsForHandoff`: each agent's `allowedWork`), the
+ * runner pick (`resolveRunner`) and the waker's work list
+ * (`/computers/me/wakes`: `readSessionWorkProtocols`).
  * One read per call for any number of agents or sessions (never per row),
  * of the keys the rule reads only; what the caller already holds (the
  * installed templates, a host's metadata) is passed in, never read twice. A

@@ -348,3 +348,237 @@ describe("audit.listForWorkspace — the admin gate sits ON the floor", () => {
     expect(r.total).toBe(2);
   });
 });
+
+describe("events.window — the same floor, always bounded, lean, keyset-paged (frame contract 33)", () => {
+  const HOUR = 60 * 60 * 1000;
+  const around = () => ({
+    from: new Date(Date.now() - HOUR),
+    to: new Date(Date.now() + HOUR),
+  });
+  const win = async (ctx: never, input: Record<string, unknown> = {}) =>
+    eventsRouter.createCaller(ctx).window({ ...around(), ...input } as never);
+
+  it("answers what search answers for the same person: the events floor, not the raw table", async () => {
+    expect(names((await win(human(ALICE))).items)).toEqual(ALICE_HUMAN);
+    expect(names((await win(agentKey(ALICE))).items)).toEqual(ALICE_AGENT);
+  });
+
+  it("reads only inside [from, to): a window that ends before the events holds none", async () => {
+    const r = await win(human(BOB), {
+      from: new Date(Date.now() - 3 * HOUR),
+      to: new Date(Date.now() - 2 * HOUR),
+    });
+    expect(r.items).toEqual([]);
+    expect(r.nextCursor).toBeNull();
+  });
+
+  it("a space reads its rows and the pod-wide ones, never another space's", async () => {
+    expect(names((await win(human(ALICE), { workspaceId: WS })).items)).toEqual(
+      ["ALICE_PERSONAL", "BOB_ROSTER", "BOB_WS"]
+    );
+    expect(names((await win(human(ALICE), { workspaceId: WB })).items)).toEqual(
+      ["ALICE_PERSONAL"]
+    );
+  });
+
+  it("is lean: no payload, the subject and the actor only", async () => {
+    const r = await win(human(ALICE), { limit: 50 });
+    for (const item of r.items) {
+      expect(Object.keys(item).sort()).toEqual([
+        "actor",
+        "at",
+        "id",
+        "sessionId",
+        "subject",
+        "type",
+        "workspaceId",
+      ]);
+      expect(item.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+    }
+  });
+
+  it("pages by keyset: one row a page, every row once, newest first", async () => {
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const r = await win(human(ALICE), {
+        limit: 1,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...r.items.map((i) => i.id));
+      if (!r.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    expect(names(seen.map((id) => ({ id })))).toEqual(ALICE_HUMAN);
+    expect(new Set(seen).size).toBe(seen.length);
+    const all = (await win(human(ALICE))).items.map((i) => i.id);
+    expect(seen).toEqual(all);
+  });
+
+  it("a window wider than 93 days, inverted, or a cursor that is not one is the caller's error", async () => {
+    const now = Date.now();
+    await expect(
+      win(human(ALICE), {
+        from: new Date(now - 94 * 24 * HOUR),
+        to: new Date(now),
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      win(human(ALICE), { from: new Date(now), to: new Date(now - HOUR) })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      win(human(ALICE), { cursor: "not-a-cursor" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+describe("events.window — scope-scaled caps and a cheap, exact page order", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const win = async (ctx: never, input: Record<string, unknown>) =>
+    eventsRouter.createCaller(ctx).window(input as never);
+  const CAROL = "carol-ev";
+  const AT = new Date(Date.now() - 5 * 60 * 1000);
+  const TIE = Array.from({ length: 5 }, () => randomUUID());
+  const BEFORE = randomUUID();
+  const AFTER = randomUUID();
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [CAROL]);
+    // A batch write: five of Carol's personal events at ONE instant, one
+    // before it and one after it.
+    const at = (ms: number) => new Date(AT.getTime() + ms).toISOString();
+    for (const [id, when] of [
+      ...TIE.map((id) => [id, at(0)] as const),
+      [BEFORE, at(-1000)] as const,
+      [AFTER, at(1000)] as const,
+    ]) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, $2, 'entity.update.completed', $3, 'entity', '{}'::jsonb, $4, null)`,
+        [id, when, randomUUID(), CAROL]
+      );
+    }
+  });
+
+  it("pages a tie at the page's edge exactly: every row once, newest first, ties by id", async () => {
+    const window = {
+      from: new Date(Date.now() - DAY),
+      to: new Date(Date.now() + DAY),
+    };
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const r = await win(human(CAROL), {
+        ...window,
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...r.items.map((i) => i.id));
+      if (!r.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    expect(seen).toEqual([AFTER, ...[...TIE].sort().reverse(), BEFORE]);
+  });
+
+  it("a wide read is a month; one session or named types a quarter; named, typed subjects a year", async () => {
+    const to = new Date();
+    const back = (days: number) => new Date(to.getTime() - days * DAY);
+    await expect(
+      win(human(ALICE), { from: back(32), to })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      win(human(ALICE), { from: back(31), to })
+    ).resolves.toBeDefined();
+    await expect(
+      win(human(ALICE), { from: back(93), to, sessionId: S_ROSTER })
+    ).resolves.toBeDefined();
+    await expect(
+      win(human(ALICE), { from: back(93), to, types: ["entity.created"] })
+    ).resolves.toBeDefined();
+    await expect(
+      win(human(ALICE), {
+        from: back(366),
+        to,
+        subjectIds: [S_PRIVATE],
+        subjectTypes: ["focus_session"],
+      })
+    ).resolves.toBeDefined();
+    // Named subjects without their types are refused at any width, with why.
+    await expect(
+      win(human(ALICE), { from: back(7), to, subjectIds: [S_PRIVATE] })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/needs `subjectTypes`/),
+    });
+  });
+});
+
+describe("the events read doors: a default lower bound when the caller names no start (THE time caps)", () => {
+  const DAVE = "dave-ev";
+  const RECENT = randomUUID();
+  const MID = randomUUID(); // 120 days ago: past the broad default (93 d)
+  const ANCIENT = randomUUID(); // 400 days ago: kept by a narrowed read (no default)
+  const byId = new Map<string, string>([
+    [RECENT, "RECENT"],
+    [MID, "MID"],
+    [ANCIENT, "ANCIENT"],
+  ]);
+  const seen = (rows: Array<{ id: string }>) =>
+    rows.map((r) => byId.get(r.id) ?? r.id).sort();
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [DAVE]);
+    for (const [id, days] of [
+      [RECENT, 0],
+      [MID, 120],
+      [ANCIENT, 400],
+    ] as const) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, now() - make_interval(days => $2), 'entity.update.completed', $3, 'entity', '{}'::jsonb, $4, null)`,
+        [id, days, randomUUID(), DAVE]
+      );
+    }
+  });
+
+  it("events.search: a broad read keeps 93 days; a read narrowed by an identity keeps its whole history; an explicit start is kept", async () => {
+    const search = (input: Record<string, unknown> = {}) =>
+      eventsRouter
+        .createCaller(human(DAVE))
+        .search({ limit: 100, offset: 0, ...input }) as Promise<
+        Array<{ id: string }>
+      >;
+    expect(seen(await search())).toEqual(["RECENT"]);
+    expect(seen(await search({ userId: DAVE }))).toEqual([
+      "ANCIENT",
+      "MID",
+      "RECENT",
+    ]);
+    expect(
+      seen(
+        await search({
+          fromDate: new Date(Date.now() - 2 * 366 * 24 * 60 * 60 * 1000),
+        })
+      )
+    ).toEqual(["ANCIENT", "MID", "RECENT"]);
+  });
+
+  it("events.read and events.count take the same default floor", async () => {
+    const caller = eventsRouter.createCaller(human(DAVE));
+    expect(
+      seen((await caller.read({ limit: 100 })) as Array<{ id: string }>)
+    ).toEqual(["RECENT"]);
+    expect((await caller.count({})).count).toBe(1);
+    expect((await caller.count({ userId: DAVE })).count).toBe(3);
+  });
+
+  it("system.getRecentEvents and system.searchEvents too; the total counts the same window", async () => {
+    const sys = systemRouter.createCaller(human(DAVE));
+    expect(seen((await sys.getRecentEvents({ limit: 100 })).events)).toEqual([
+      "RECENT",
+    ]);
+    const r = await sys.searchEvents({ limit: 100, offset: 0 });
+    expect(seen(r.events)).toEqual(["RECENT"]);
+    expect(r.pagination.total).toBe(1);
+  });
+});

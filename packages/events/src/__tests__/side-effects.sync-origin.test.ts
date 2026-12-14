@@ -138,6 +138,8 @@ describe("connection-sync-approval reactor (on the proposal's transition)", () =
     expect(call![1]).toEqual({ proposalId: "prop-1", userId: "user-1" });
     expect(call![2]).toMatchObject({
       singletonKey: "connection-sync-approval:prop-1",
+      // A bare key dedups nothing on this standard queue (pg-boss job_i4).
+      singletonSeconds: 3600,
     });
   });
 

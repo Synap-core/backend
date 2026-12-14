@@ -34,6 +34,12 @@ import {
   type GraphSkeletonRead,
   DATA_MAP_MAX_NODES,
   GRAPH_SKELETON_VERSION_MAX,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
+  ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+  EVENTS_WINDOW_MAX_LIMIT,
+  entitiesWindowAnswer,
+  eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -132,6 +138,93 @@ function isoInstant(
     throw badRequest(`"${op}" ${name} is not an ISO instant.`);
   }
   return at;
+}
+
+/** `entities.count`'s input from a frame's params, without its lens. */
+function entitiesCountParams(op: string, p: Params) {
+  const statuses = listOfKnown(p.statuses);
+  const categories = listOfKnown(p.statusCategories);
+  const filters = [
+    ...(statuses
+      ? [{ field: "status", operator: "in" as const, value: statuses }]
+      : []),
+    ...(categories
+      ? [
+          {
+            field: "statusCategory",
+            operator: "in" as const,
+            value: categories,
+          },
+        ]
+      : []),
+  ];
+  return {
+    profileSlug: str(p.profileSlug),
+    facetSlug: str(p.facetSlug),
+    includeDescendants: bool(p.includeDescendants),
+    createdAfter: isoInstant(op, "createdAfter", p.createdAfter),
+    filters: filters.length > 0 ? filters : undefined,
+  };
+}
+
+/**
+ * `entities.count` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * what is filed in the project, over the caller's whole floor, counted ONCE.
+ * A sum of per-space counts would count a pod-wide thing once per space.
+ */
+export async function readProjectEntitiesCount(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { entitiesRouter } = await import("../../routers/entities.js");
+  return entitiesRouter
+    .createCaller({ ...viewerCtx, workspaceId: null } as Context)
+    .count(defined({ ...entitiesCountParams("entities.count", p), projectId }));
+}
+
+/**
+ * A time read's window (frame contract 33): `from` and `to` are required ISO
+ * instants. Their span is the procedure's to judge (`timeWindowProblem`).
+ */
+function windowParams(op: string, p: Params): { from: Date; to: Date } {
+  const from = isoInstant(op, "from", p.from);
+  const to = isoInstant(op, "to", p.to);
+  if (!from || !to) throw badRequest(`"${op}" needs from and to.`);
+  return { from, to };
+}
+
+/** `entities.window`'s input from a frame's params, without its lens. */
+function entitiesWindowParams(op: string, p: Params) {
+  return {
+    ...windowParams(op, p),
+    statusCategory: listOfKnown(p.statusCategories) as never,
+    timeZone: str(p.timeZone),
+    limit:
+      int(p.limit, 1, ENTITIES_WINDOW_FRAME_MAX_LIMIT) ??
+      ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+    // A frame gets identity, status and the dates, never the properties.
+    detail: "lean" as const,
+  };
+}
+
+/**
+ * `entities.window` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * what is dated in the project, over the caller's whole floor, read ONCE.
+ */
+export async function readProjectEntitiesWindow(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { entitiesRouter } = await import("../../routers/entities.js");
+  return entitiesWindowAnswer(
+    await entitiesRouter
+      .createCaller({ ...viewerCtx, workspaceId: null } as Context)
+      .window(
+        defined({ ...entitiesWindowParams("entities.window", p), projectId })
+      )
+  );
 }
 
 /** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
@@ -342,30 +435,9 @@ export async function runFrameReadOp(
       // list's own WHERE, counted, so a card's number is the number of
       // things the list pages through, never the length of one capped page.
       const { entitiesRouter } = await import("../../routers/entities.js");
-      const createdAfter = isoInstant(op, "createdAfter", p.createdAfter);
-      const statuses = listOfKnown(p.statuses);
-      const categories = listOfKnown(p.statusCategories);
-      const filters = [
-        ...(statuses
-          ? [{ field: "status", operator: "in" as const, value: statuses }]
-          : []),
-        ...(categories
-          ? [
-              {
-                field: "statusCategory",
-                operator: "in" as const,
-                value: categories,
-              },
-            ]
-          : []),
-      ];
       return entitiesRouter.createCaller(ctx).count(
         defined({
-          profileSlug: str(p.profileSlug),
-          facetSlug: str(p.facetSlug),
-          includeDescendants: bool(p.includeDescendants),
-          createdAfter,
-          filters: filters.length > 0 ? filters : undefined,
+          ...entitiesCountParams(op, p),
           workspaceId: ws,
           // As `entities.list`: the project narrows THIS space.
           ...(narrowTo
@@ -376,9 +448,12 @@ export async function runFrameReadOp(
     }
     case "entities.get": {
       const { entitiesRouter } = await import("../../routers/entities.js");
-      return entitiesRouter
-        .createCaller(ctx)
-        .get({ id: required(op, "an id", str(p.id)) });
+      const caller = entitiesRouter.createCaller(ctx);
+      const one = (id: string) => caller.get({ id });
+      const keys = batchKeys(op, p, "ids", "id");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "an id", str(p.id)));
     }
     case "views.list": {
       const { viewsRouter } = await import("../../routers/views.js");
@@ -660,17 +735,94 @@ export async function runFrameReadOp(
       // `relations.get` pages by `limit` alone (1 to 100): an `offset` is not
       // one of its inputs, so it is not forwarded.
       const { relationsRouter } = await import("../../routers/relations.js");
+      const caller = relationsRouter.createCaller(ctx);
       const direction = str(p.direction);
-      return relationsRouter.createCaller(ctx).get(
-        defined({
-          entityId: required(op, "an id", str(p.id)),
-          type: str(p.type),
-          direction:
-            direction === "source" || direction === "target"
-              ? direction
-              : ("both" as const),
-          limit: int(p.limit, 1, 100),
-        })
+      const one = (entityId: string) =>
+        caller.get(
+          defined({
+            entityId,
+            type: str(p.type),
+            direction:
+              direction === "source" || direction === "target"
+                ? direction
+                : ("both" as const),
+            limit: int(p.limit, 1, 100),
+          })
+        );
+      // `ids` (frame contract 30): several entities' neighbours in one read.
+      const keys = batchKeys(op, p, "ids", "id");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "an id", str(p.id)));
+    }
+    case "relations.from": {
+      // The links leaving some things (frame contract 32): a graph view's
+      // frame asks the relations among its rows, a list of things at a time
+      // (`relations.list` with `sourceIds`, the same floor the desktop's graph
+      // view reads), never one read per row. The lens is the door's: an
+      // omitted `workspaceId` reads the context's space, which is the door's.
+      const sourceIds = batchKeys(op, p, "sourceIds", "id");
+      if (!sourceIds) throw badRequest(`"${op}" needs sourceIds.`);
+      const limit =
+        int(p.limit, 1, RELATIONS_FROM_PAGE_MAX) ?? RELATIONS_FROM_PAGE_MAX;
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsFromAnswer(
+        await relationsRouter.createCaller(ctx).list(
+          defined({
+            sourceIds,
+            type: str(p.type),
+            limit,
+            offset: int(p.offset, 0, 100_000) ?? 0,
+          })
+        ),
+        limit
+      );
+    }
+    case "events.window": {
+      // What happened in a window (frame contract 33): THE events door
+      // (`events.window`, the floored read `events.search` makes), lean and
+      // keyset-paged, in the door's space. Events carry no project: refused
+      // under one before this runs (`CELL_BRIDGE_PROJECT_REFUSED_OPS`).
+      const list = (name: string) => {
+        const raw = str(p[name]);
+        if (raw === undefined) return undefined;
+        const keys = cellBridgeListKeys(raw);
+        if (!keys) {
+          throw badRequest(
+            `"${op}" ${name} holds 1 to ${CELL_BRIDGE_BATCH_MAX} keys.`
+          );
+        }
+        return keys;
+      };
+      const { eventsRouter } = await import("../../routers/events.js");
+      return eventsWindowAnswer(
+        await eventsRouter.createCaller(ctx).window(
+          defined({
+            ...windowParams(op, p),
+            workspaceId: ws,
+            sessionId: str(p.sessionId),
+            subjectIds: list("subjectIds"),
+            types: list("types"),
+            subjectTypes: list("subjectTypes"),
+            cursor: str(p.cursor),
+            limit: int(p.limit, 1, EVENTS_WINDOW_MAX_LIMIT),
+          })
+        )
+      );
+    }
+    case "entities.window": {
+      // What is dated in a window, across kinds (frame contract 33): THE
+      // cross-kind window (`entities.window`, `readTimeWindow`), lean. In the
+      // door's space; a project filter narrows to the project inside it.
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesWindowAnswer(
+        await entitiesRouter.createCaller(ctx).window(
+          defined({
+            ...entitiesWindowParams(op, p),
+            workspaceId: ws,
+            ...(narrowTo ? { projectId: narrowTo } : {}),
+          })
+        )
       );
     }
     // ── What a space runs (the machinery reads, decision d2389fad). Each answer
@@ -678,9 +830,41 @@ export async function runFrameReadOp(
     // frame never receives a flow definition, a trigger's settings, a run's
     // payload or a surface's address.
     case "automations.list": {
+      const status = str(p.status);
+      // Inside a space: only what the space USES (`reactionUsedIn`), and how
+      // many pod-level automations it does not (`hiddenPodLevel`, a door to
+      // the pod view). Outside any space: the pod view, every automation.
+      if (workspaceId) {
+        const { listAutomationsUsedInSpace } =
+          await import("../automations/space-relevance.js");
+        if (!ctx.userId) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+        }
+        // The statuses `automations.list` accepts, refused the same way.
+        if (
+          status !== undefined &&
+          !["draft", "active", "paused", "error"].includes(status)
+        ) {
+          throw badRequest(`"${status}" is not an automation status.`);
+        }
+        return automationsListAnswer(
+          await listAutomationsUsedInSpace(
+            {
+              userId: ctx.userId,
+              agentUserId: ctx.agentUserId ?? null,
+              isHubProtocol: ctx.isHubProtocol,
+            },
+            defined({
+              workspaceId,
+              status: status as never,
+              limit: int(p.limit, 1, 100) ?? 50,
+              offset: int(p.offset, 0, 100_000),
+            })
+          )
+        );
+      }
       const { automationsRouter } =
         await import("../../routers/automations.js");
-      const status = str(p.status);
       return automationsListAnswer(
         await automationsRouter.createCaller(ctx).list(
           defined({
@@ -696,15 +880,23 @@ export async function runFrameReadOp(
     case "automations.runs": {
       const { automationsRouter } =
         await import("../../routers/automations.js");
-      return automationRunsAnswer(
-        await automationsRouter.createCaller(ctx).listRuns(
-          defined({
-            automationId: required(op, "an automationId", str(p.automationId)),
-            workspaceId: workspaceId ?? undefined,
-            limit: int(p.limit, 1, 100) ?? 20,
-          })
-        )
-      );
+      const caller = automationsRouter.createCaller(ctx);
+      const one = async (automationId: string) =>
+        automationRunsAnswer(
+          await caller.listRuns(
+            defined({
+              automationId,
+              workspaceId: workspaceId ?? undefined,
+              limit: int(p.limit, 1, 100) ?? 20,
+            })
+          )
+        );
+      // `automationIds` (frame contract 30): several automations' runs in one
+      // read, answered per automation.
+      const keys = batchKeys(op, p, "automationIds", "automationId");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "an automationId", str(p.automationId)));
     }
     case "playbooks.list": {
       // `listAllPage` narrows to the playbooks usable in the space

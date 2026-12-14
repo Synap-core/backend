@@ -91,6 +91,7 @@ import type { SessionTargetsWrite } from "../services/focus-sessions/session-tar
 import type { FollowOutcome } from "../services/focus-sessions/follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "../services/focus-sessions/stage-subject-status.js";
 import { delegateExpectedOutput } from "../services/focus-sessions/delegate-output.js";
+import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-model.js";
 import {
   blockExpectedOutput,
   type BlockExpectedOutputResult,
@@ -269,8 +270,11 @@ function slotOwnershipResult(
       });
     case "ref_unreachable":
     case "ask_refused":
+    case "not_asked":
       // Block only. The `default` below returns SUCCESS, so a refusal with no
-      // case here would report `ok: true` while the pointer was dropped.
+      // case here would report `ok: true` while the pointer was dropped. A
+      // question NOT ASKED (its fact already happened) handed nothing over:
+      // said, like a refusal, with its line.
       throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
     case "not_owed_by_you":
       // Attestation only. A slot an AGENT still owes is not the human's to
@@ -3458,6 +3462,12 @@ export const focusSessionsRouter = router({
          * definition). `null` clears a stored ask; omitted leaves it alone.
          */
         ask: expectedOutputWireSchema.shape.ask,
+        /**
+         * What answers the question without the person (A7) — the slot
+         * wire's own field, checked by the ONE rule (`vetAskResolvesWhen`).
+         * Already happened: nothing is handed over, and the call says so.
+         */
+        resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen.nullable(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3473,6 +3483,9 @@ export const focusSessionsRouter = router({
         unblocks: input.unblocks,
         ref: input.ref,
         ask: input.ask,
+        ...(input.resolvesWhen !== undefined
+          ? { resolvesWhen: input.resolvesWhen }
+          : {}),
       });
       return slotOwnershipResult(result, input);
     }),
@@ -3982,4 +3995,47 @@ export const focusSessionsRouter = router({
         roster: rosterReadFor(ctx),
       })
     ),
+
+  /**
+   * THE read of an import run's ITEMS (pod admin's session page, "Items"):
+   * counts that reconcile what the source held with what was staged,
+   * proposed, created, left unchanged, skipped and failed; each status's rows
+   * (the overview: a few of each; `status`: a page of one); what needs a
+   * home, a re-import's changes and the folder handling, when the run's
+   * proposals carry them. Items are read as the session's owner once the
+   * session read lets the caller in. `{ status: "not_import" }` for any other session.
+   * All derivation lives in `readImportRun` / `deriveImportRun`; a failed
+   * read throws.
+   */
+  importRun: protectedProcedure
+    .input(
+      z.object({
+        sessionId: z.string().uuid(),
+        status: z.enum(IMPORT_RUN_ITEM_STATUSES).optional(),
+        // Clamped to the page ceiling by the model, once.
+        limit: z.number().int().min(1).optional(),
+        cursor: z.number().int().min(0).nullish(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const { readImportRun } =
+        await import("../services/focus-sessions/import-run.js");
+      const result = await readImportRun({
+        sessionId: input.sessionId,
+        userId: requireUserId(ctx.userId),
+        roster: rosterReadFor(ctx),
+        page: {
+          ...(input.status ? { status: input.status } : {}),
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          ...(input.cursor != null ? { cursor: input.cursor } : {}),
+        },
+      });
+      if (!result) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.sessionId} not found`,
+        });
+      }
+      return result;
+    }),
 });

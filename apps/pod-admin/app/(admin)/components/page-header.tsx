@@ -9,23 +9,36 @@ export function PageHeader({
   title,
   description,
   actions,
+  leading,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  /** A mark beside the title block (a place's identity mark). */
+  leading?: ReactNode;
 }) {
+  const titleBlock = (
+    <div className="flex min-w-0 flex-col gap-1">
+      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+        {title}
+      </h1>
+      {description && (
+        <p className="max-w-2xl text-[13px] text-foreground/65">
+          {description}
+        </p>
+      )}
+    </div>
+  );
   return (
     <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
-          {title}
-        </h1>
-        {description && (
-          <p className="max-w-2xl text-[13px] text-foreground/65">
-            {description}
-          </p>
-        )}
-      </div>
+      {leading ? (
+        <div className="flex min-w-0 items-start gap-3">
+          {leading}
+          {titleBlock}
+        </div>
+      ) : (
+        titleBlock
+      )}
       {actions && (
         // Capped at the row so a phone wraps the actions instead of
         // scrolling the page sideways.

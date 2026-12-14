@@ -346,6 +346,16 @@ describe("dispatchDueOwedEvents", () => {
       due: 2,
       delivered: 2,
       pruned: 0,
+      parkedTypes: [],
     });
+  });
+
+  it("reports the type of a row that parked in the sweep", async () => {
+    h.rows.set("fact-1", stored({ attempts: 12 }));
+    h.appendError = new Error("still down");
+    h.parkNext = true;
+    const swept = await dispatchDueOwedEvents();
+    expect(swept.delivered).toBe(0);
+    expect(swept.parkedTypes).toEqual([stored().type]);
   });
 });

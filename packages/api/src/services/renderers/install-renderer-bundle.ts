@@ -99,6 +99,7 @@ import {
 import {
   CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
+  CELL_PRESENTATION_CONFIG_KEY,
   FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
   isCellBridgePersonWriteOp,
@@ -436,6 +437,11 @@ async function installTimed(
                 : {}),
               ...(cell.inputs !== undefined && cell.inputs.length > 0
                 ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
+                : {}),
+              // How a host presents it (`cellPresentation`): stored only when
+              // it is not the default, on an update too.
+              ...(cell.presentation === "control"
+                ? { [CELL_PRESENTATION_CONFIG_KEY]: cell.presentation }
                 : {}),
             },
           });

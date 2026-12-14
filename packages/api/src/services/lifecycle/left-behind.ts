@@ -33,7 +33,13 @@
  * SESSION-KIND-LENS-EXEMPT: returns things, each with ONE ended-session MARK
  * (id, label, terminal status, when), never a page of session rows.
  */
-import { db, and, drizzleSql, WORKER_TARGET_LINK_ROLE } from "@synap/database";
+import {
+  db,
+  and,
+  drizzleSql,
+  uuidFromTextSql,
+  WORKER_TARGET_LINK_ROLE,
+} from "@synap/database";
 import {
   entities,
   entityFacets,
@@ -149,7 +155,7 @@ export async function readLeftBehind(
   const facetGrant = grantReadPredicate(entityFacets);
 
   const res = await db.execute(drizzleSql`
-    WITH ended AS (
+    WITH ended AS MATERIALIZED (
       SELECT DISTINCT ON (u.thing_id) u.*
         FROM (
           SELECT ${focusSessions.subjectEntityId}::text AS thing_id,
@@ -169,8 +175,11 @@ export async function readLeftBehind(
                  ${focusSessions.status} AS session_status,
                  COALESCE(${focusSessions.closedAt}, ${focusSessions.updatedAt}) AS ended_at
             FROM ${links}
+            -- Each target link probes its session by key. Casting the key to
+            -- text made every link scan all of the person's agent sessions:
+            -- 1.87M buffers, 4.6 s of every agent orient (11 Dec 2026).
             JOIN ${focusSessions}
-              ON ${links.fromId} = ${focusSessions.id}::text
+              ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}
            WHERE ${links.fromType} = 'session'
              AND ${links.toType} = 'entity'
              AND ${links.linkType} = 'targets'
@@ -199,7 +208,14 @@ export async function readLeftBehind(
              ended.session_id, ended.session_title, ended.session_goal,
              ended.session_status, ended.ended_at
         FROM ended
-        JOIN ${entities} ON ${entities.id}::text = ended.thing_id
+        -- The ended things are few (read once: MATERIALIZED), the entities
+        -- many: join on the key with the thing id as a uuid, and bound the
+        -- entities to those ids (the index condition below), so the floor
+        -- runs on the ended things only. The lateral probe this replaces
+        -- re-ran the floor per row (7.2M buffers, 29 s), and a text cast
+        -- hid the key (EXPLAIN ANALYZE, founder pod, 11 Dec 2026).
+        JOIN ${entities}
+          ON ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
         LEFT JOIN LATERAL (
           SELECT profiles.slug AS slug,
                  entity_facets.workspace_id::text AS workspace_id,
@@ -217,6 +233,9 @@ export async function readLeftBehind(
            LIMIT 1
         ) f ON TRUE
        WHERE ${entities.deletedAt} IS NULL
+         AND ${entities.id} = ANY (ARRAY(
+           SELECT ${uuidFromTextSql(drizzleSql`ended.thing_id`)} FROM ended
+         ))
          AND ${and(...kindConds) ?? drizzleSql`TRUE`}
          AND NOT EXISTS (
            SELECT 1 FROM focus_sessions live
@@ -225,7 +244,8 @@ export async function readLeftBehind(
          )
          AND NOT EXISTS (
            SELECT 1 FROM links lt
-             JOIN focus_sessions live ON lt.from_id = live.id::text
+             JOIN focus_sessions live
+               ON live.id = ${uuidFromTextSql(drizzleSql`lt.from_id`)}
             WHERE lt.from_type = 'session'
               AND lt.to_type = 'entity'
               AND lt.link_type = 'targets'

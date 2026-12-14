@@ -22,6 +22,7 @@
  *     the slot's use read counts.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -455,6 +456,8 @@ describe("provide asks — the server doors", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     // The "used by" join keeps its unique key: the provide door upserts on it.
     await h.client!.exec(
       `create table "secret_usages" (id uuid primary key default gen_random_uuid(), secret_id uuid not null, consumer_type text not null, consumer_id text not null, consumer_label text, workspace_id uuid, context_type text, context_id text, created_at timestamp with time zone not null default now(), constraint secret_usages_unique unique (secret_id, consumer_type, consumer_id, context_id));`

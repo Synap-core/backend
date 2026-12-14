@@ -1040,7 +1040,7 @@ export const sendMessageProcedure = protectedProcedure
     }
     // No pick: the channel's personality, else the space's (both just merged
     // into `effectiveAgentConfig.personality`), resolved to its stored row,
-    // else none. A failed read is logged and the turn keeps the legacy id in
+    // else the default of the person's Synap AI (0506), else none. A failed read is logged and the turn keeps the legacy id in
     // `agentConfig.personality`, which the IS still renders for one release.
     if (turnPersonality === undefined) {
       try {

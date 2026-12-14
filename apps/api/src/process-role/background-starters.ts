@@ -330,6 +330,52 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "update-setting-host-sync",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "only the API service mounts the host's update-setting folder read-write",
+    // The pod's auto-update setting reaches the host through a file the
+    // backend writes (state/update-setting/updates.json; founder, 11 Dec
+    // 2026, options A+C). The save writes it; this pass, now and every
+    // 10 min, rewrites it when it differs from the DB (a failed save write,
+    // a restored pod, a folder heal only just gave to the backend). The
+    // timer is unref'd and the process exits on SIGTERM, so it needs no stop.
+    async start({ localMode, log }) {
+      if (localMode) return; // a local pod has no host update timer
+      const { readPodUpdateSettingsRaw } =
+        await import("../routers/pod-updates-deps.js");
+      const { reconcileHostUpdateSetting } =
+        await import("../pod-updates/index.js");
+      let lastProblem: string | null = null;
+      const pass = async () => {
+        try {
+          const r = await reconcileHostUpdateSetting({
+            readSettingsRaw: readPodUpdateSettingsRaw,
+          });
+          if (r === "written")
+            log.info("Pod update setting written to the host's setting file");
+          lastProblem = null;
+        } catch (err) {
+          const code =
+            (err as { code?: unknown } | null)?.code ??
+            (err instanceof Error ? err.message : String(err));
+          const problem = String(code);
+          // ENOENT: no update-setting folder (a dev machine, a compose
+          // without the mount). Said once per kind of failure, not every pass.
+          if (problem !== lastProblem)
+            log.warn(
+              { problem },
+              "Could not sync the pod update setting to the host's setting file (retried every 10 min)"
+            );
+          lastProblem = problem;
+        }
+      };
+      await pass();
+      setInterval(() => void pass(), 10 * 60_000).unref();
+    },
+  },
+  {
     key: "session-changed-listener",
     runsIn: API_SIDE,
     phase: "boot",
@@ -756,6 +802,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/pod-hygiene-cleanup-pack-cron.js");
         const { registerNotificationCreator } =
           await import("@synap/jobs/utils/notification-creator.js");
+        const { registerParkedEventsSignal } =
+          await import("@synap/jobs/workers/lifecycle-transition-sweeper.js");
         const { registerEventEndRunner } =
           await import("@synap/jobs/workers/event-end-cron.js");
         const { registerKeyGrantAudience } =
@@ -776,6 +824,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
+        const { registerAskCloser } =
+          await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
         const { registerReactionSource, registerReactionStateSource } =
@@ -839,6 +889,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // A question's Wait (A7) closes it through THE slot door, in the
+        // Wait's own transaction: its `resolvesWhen` happened (retired
+        // `resolved`, never an answer written), or it lapsed back to the
+        // agent. Unfilled, the Wait stays waiting (`effect_unavailable`).
+        registerAskCloser((executor, input) =>
+          api.closeAskOnWait(executor, input)
+        );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
           await import("@synap/jobs/workers/cp-entitlement-sync.js");
@@ -1018,6 +1075,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerServiceHealthNotifier((input) =>
           api.notifyIntelligenceServiceUnhealthy(input)
         );
+        // A durable event parked after its 12th try: one bell card per type
+        // per UTC day for the pod's owner and admins, its count bumped.
+        registerParkedEventsSignal(async (types) => {
+          await api.raiseParkedEventSignals(types);
+        });
         log.info(
           "Registered capability / mail-feed / event-sync / event-end / session-recap / signal handlers (IoC)"
         );

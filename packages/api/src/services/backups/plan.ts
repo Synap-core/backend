@@ -129,7 +129,13 @@ export function parseAddedDestinations(raw: unknown): BackupAddedDestination[] {
   return out;
 }
 
-export const DEFAULT_EVERY_MINUTES: BackupEveryMinutes = 60;
+/**
+ * Every 6 hours by default (decision D7, 4ee6f145, founder 10 Dec 2026): the
+ * hourly full dump cost ~10% of all database time and skip-if-unchanged never
+ * skipped (automations write every 5 min). Hourly stays a choice in Backups ›
+ * Settings, and a plan already saved keeps its cadence.
+ */
+export const DEFAULT_EVERY_MINUTES: BackupEveryMinutes = 360;
 export const DEFAULT_DRILL_EVERY_DAYS: DrillEveryDays = 7;
 
 /**

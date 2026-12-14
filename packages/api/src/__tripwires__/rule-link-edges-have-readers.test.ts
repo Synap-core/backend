@@ -42,7 +42,12 @@ const READER = "services/rules/lineage.ts";
  * Doors that must actually CALL the reader. A reader nothing calls is the same
  * severance one level up.
  */
-const CONSUMERS = ["routers/skills.ts"];
+const CONSUMERS = [
+  "routers/skills.ts",
+  // `knowhow.agentReach` / `reachesNow`: a rule whose fact skill is off,
+  // read through `readRuleFactSkillIdsBulk`.
+  "services/knowhow/agent-reach.ts",
+];
 
 function read(rel: string): string {
   const path = join(API_SRC, rel);

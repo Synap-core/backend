@@ -250,6 +250,7 @@ import {
   scrubGuestPayloads,
 } from "../services/forms/guest-retention.js";
 import { wakeAgentOnDevDecision } from "../services/agent-dispatch/wake-external-agent.js";
+import { undoBodyEdits } from "../services/proposals/undo-body-edits.js";
 import {
   loadApprovedStartWorkOffers,
   loadProposalStartWorkOffers,
@@ -3757,6 +3758,16 @@ export const proposalsRouter = router({
           (s) => s.reason !== "already_reverted"
         );
         const opSkips = stillLive.map(revertSkipView);
+        // An item that rewrote an entity's body: the body goes back too, only
+        // while it still holds what the item wrote.
+        if (liveLeft !== -1) {
+          for (const skip of await undoBodyEdits(
+            opPlan.plan.documentEdits,
+            userId
+          )) {
+            opSkips.push(revertSkipView(skip));
+          }
+        }
         if (liveLeft === -1) {
           return {
             success: false,
@@ -4088,6 +4099,14 @@ export const proposalsRouter = router({
         liveSkips = stillLive.map(revertSkipView);
         for (const s of stillLive) {
           failures.push(`${describeRevertTarget(s.target)} (${s.detail})`);
+        }
+        // Bodies the run rewrote (a re-import's `update_entity` with a body):
+        // each put back only while it still holds what the run wrote.
+        for (const skip of await undoBodyEdits(plan.documentEdits, userId)) {
+          liveSkips.push(revertSkipView(skip));
+          failures.push(
+            `${describeRevertTarget(skip.target)} (${skip.detail})`
+          );
         }
 
         // Documents a document-create proposal made: no soft delete, so they

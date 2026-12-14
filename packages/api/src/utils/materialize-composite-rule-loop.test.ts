@@ -245,3 +245,31 @@ describe("Rule Loop composite ops", () => {
     ).toBe(false);
   });
 });
+
+describe("create_automation — the door's whole body rides the op", () => {
+  it("hands metadata (dataContract), state and triggerConfig to the door", async () => {
+    const automationCaller = stubAutomationCaller();
+    const metadata = { dataContract: { mode: "reacts" } };
+    await materializeCompositeGraph(
+      [
+        {
+          ...automationOp,
+          metadata,
+          state: { seen: 0 },
+          triggerConfig: { eventPattern: "entity.create.completed" },
+        } as CompositeProposalOperation,
+      ],
+      noopEntityCaller,
+      noopRelationCaller,
+      undefined,
+      { automationCaller }
+    );
+    expect(automationCaller.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata,
+        state: { seen: 0 },
+        triggerConfig: { eventPattern: "entity.create.completed" },
+      })
+    );
+  });
+});

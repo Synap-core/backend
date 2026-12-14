@@ -132,6 +132,17 @@ function openPageAs(id: NavId, label: string): NeedsYouAction {
   return { kind: "link", label, exit: consoleRoute(navHref(id)) };
 }
 
+/**
+ * A page's name mid-sentence: lower case, an acronym kept ("Open AI
+ * providers", never "Open ai providers").
+ */
+function midSentence(label: string): string {
+  return label
+    .split(" ")
+    .map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase()))
+    .join(" ");
+}
+
 /** "Open <page>" to the console page a section belongs to. */
 function openPage(
   id: NavId,
@@ -139,7 +150,7 @@ function openPage(
 ): NeedsYouAction {
   return {
     kind: "link",
-    label: `Open ${navLabel(id).toLowerCase()}`,
+    label: `Open ${midSentence(navLabel(id))}`,
     exit: consoleRoute(navHref(id, params)),
   };
 }

@@ -20,6 +20,7 @@
  * `session-evaluations.pglite.test.ts`, whose harness this mirrors).
  */
 
+import { pgliteWaitsDdl } from "../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -263,6 +264,8 @@ describe("session attention notifications", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     // The derived DDL carries no column defaults; the real table defaults
     // `status` to 'unread' (0000 baseline) — the dedupe reads OPEN rows only.
     await h.client!.exec(

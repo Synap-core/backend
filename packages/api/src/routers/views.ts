@@ -1651,7 +1651,11 @@ export const viewsRouter = router({
         facetSlugs: facetSlugsByEntity.get(entity.id) ?? [],
       }));
 
-      // Get relations between entities (unless the caller asked the lean page)
+      // The relations BETWEEN the page's rows (unless the caller asked the
+      // lean page). Both ends in the page, so both ends are rows the reader's
+      // floor already returned: a relation from a row to something the
+      // reader cannot read (its id, kind, type, metadata, space, author)
+      // never leaves here (finding cc957f47; it was `source OR target`).
       const entityIds = fetchedEntities.map((e) => e.id);
       const withRelations = input.includeRelations !== false;
       const fetchedRelations =
@@ -1660,7 +1664,7 @@ export const viewsRouter = router({
               .select()
               .from(relations)
               .where(
-                or(
+                and(
                   inArray(relations.sourceEntityId, entityIds),
                   inArray(relations.targetEntityId, entityIds)
                 )

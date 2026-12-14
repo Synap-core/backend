@@ -20,7 +20,7 @@
 #      ("legacy" layout) and moves it into the volume — with a pre-move dump
 #      and a `docker commit` rescue image — then verifies row counts match.
 #   4. compose: the `postgres-backup` service runs `backup_loop` below: it
-#      dumps every database hourly to deploy/backups/postgres on the HOST
+#      dumps every database (every 6 h by default, decision D7) to deploy/backups/postgres on the HOST
 #      (outside Docker's volume store, so `prune --volumes` / `down -v` cannot
 #      reach it) and, once `synap backup init` ran, pushes an ENCRYPTED restic
 #      snapshot off the host (see "Off-host backups" further down).
@@ -42,6 +42,8 @@
 #   deploy/pgdata-safety.sh restore <dir> # restore a backup dir produced by `backup`
 #   deploy/pgdata-safety.sh init|run|loop|drill [snap]|status|restore-snapshot <snap>
 #                                         # off-host backups — see that section
+#   deploy/pgdata-safety.sh integrity     # the daily read check, now
+#   deploy/pgdata-safety.sh scan <table> [db]  # read a table row by row, name bad rows
 #
 # Callers may set COMPOSE_CMD (default `docker compose`) and must run from, or
 # set SYNAP_DEPLOY_DIR to, the deploy dir that holds docker-compose.yml.
@@ -201,6 +203,186 @@ _pgs_dump_stderr_shown() {
     ' "$1"
 }
 
+# ── Unreadable rows (finding b5cac3b8, 13 Dec 2026) ─────────────────────────
+# One bit flipped in a page of Postgres's shared memory made one events row
+# unreadable ("unknown type of jsonb container"); pg_dump failed for 9 hours
+# and every run said only "database dump failed". The disk copy was intact: a
+# restart fixed it, and an UPDATE of the row would have written the flip to
+# disk. So a failed dump now names the row, and a daily read check finds one
+# before the dump does.
+#
+# _pgs_scan_sql is the ONE scan, read by both. Static SQL: the table, the mode
+# and the limits arrive as settings (set_config from psql variables), so no
+# name is ever spliced into SQL text. It runs inside BEGIN READ ONLY and
+# writes nothing. Each row is read whole (`t::text` converts every column, so
+# a broken jsonb, text or any other value fails); a row that fails is reported
+# with its ctid and its id (read alone, which usually still works), its
+# SQLSTATE and message, as one NOTICE line each, sent to the client the moment
+# it is found (so a scan stopped by its time limit still reports what it saw).
+#   synap.scan_mode   auto: read the whole table in one statement first (one
+#                     sequential read, the daily cost) and go row by row only
+#                     when that read fails; rows: row by row at once.
+#   synap.scan_max_bad      stop after this many bad rows (20).
+#   synap.scan_budget_ms    stop the row-by-row pass after this long; the
+#                     result then says partial. statement_timeout is the
+#                     backstop above it.
+# Result line: `synap-scan result table=<t> status=ok|bad|partial|unlocated|missing
+# rows=<n> bad=<k> ms=<ms>`. unlocated = the whole read failed and no single
+# row did (the error is in the `wholeread` line before it).
+# Measured on the founder's pod (14 Dec 2026, host load ~25): the open events
+# chunk (151,571 rows, 174 MB) reads whole in 2.8 s; messages (206k, 386 MB)
+# 3.7 s; inbound_deliveries (86k, 547 MB) 25 s; automation_runs (181k,
+# 1.8 GB) 50 s.
+_pgs_scan_sql() {
+    cat <<'SQL'
+DO $synap_scan$
+DECLARE
+  name text := current_setting('synap.scan_table', true);
+  rel regclass;
+  mode text := coalesce(nullif(current_setting('synap.scan_mode', true), ''), 'auto');
+  max_bad int := coalesce(nullif(current_setting('synap.scan_max_bad', true), '')::int, 20);
+  budget interval := coalesce(nullif(current_setting('synap.scan_budget_ms', true), '')::bigint, 600000) * interval '1 millisecond';
+  t0 timestamptz := clock_timestamp();
+  whole_failed boolean := false;
+  has_id boolean;
+  stopped boolean := false;
+  r record;
+  n bigint := 0;
+  bad int := 0;
+  rid text;
+  st text;
+  msg text;
+BEGIN
+  rel := to_regclass(name);
+  IF rel IS NULL THEN
+    RAISE NOTICE 'synap-scan result table=% status=missing rows=0 bad=0 ms=0', name;
+    RETURN;
+  END IF;
+  IF mode = 'auto' THEN
+    BEGIN
+      EXECUTE format('SELECT count(*) FROM %s t WHERE length(t::text) >= 0', rel) INTO n;
+      RAISE NOTICE 'synap-scan result table=% status=ok rows=% bad=0 ms=%', rel, n,
+        round(extract(epoch FROM clock_timestamp() - t0) * 1000);
+      RETURN;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+      whole_failed := true;
+      RAISE NOTICE 'synap-scan wholeread table=% error=% %', rel, st, msg;
+    END;
+  END IF;
+  has_id := EXISTS (SELECT 1 FROM pg_attribute
+                     WHERE attrelid = rel AND attname = 'id' AND attnum > 0 AND NOT attisdropped);
+  n := 0;
+  FOR r IN EXECUTE format('SELECT ctid AS c FROM %s', rel) LOOP
+    n := n + 1;
+    BEGIN
+      EXECUTE format('SELECT length(t::text) FROM %s t WHERE t.ctid = $1', rel) USING r.c;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+      bad := bad + 1;
+      rid := '-';
+      IF has_id THEN
+        BEGIN
+          EXECUTE format('SELECT id::text FROM %s WHERE ctid = $1', rel) INTO rid USING r.c;
+        EXCEPTION WHEN OTHERS THEN
+          rid := '?';
+        END;
+      END IF;
+      RAISE NOTICE 'synap-scan bad table=% ctid=% id=% error=% %', rel, r.c, coalesce(rid, '-'), st, msg;
+    END;
+    IF bad >= max_bad OR (n % 1000 = 0 AND clock_timestamp() - t0 > budget) THEN
+      stopped := true;
+      EXIT;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'synap-scan result table=% status=% rows=% bad=% ms=%', rel,
+    CASE WHEN bad > 0 THEN 'bad' WHEN stopped THEN 'partial' WHEN whole_failed THEN 'unlocated' ELSE 'ok' END,
+    n, bad, round(extract(epoch FROM clock_timestamp() - t0) * 1000);
+END
+$synap_scan$;
+SQL
+}
+
+# Scan table $3 of database $2 (container $1) for unreadable rows; mode $4
+# (auto|rows). Prints the scan's lines without their prefix (`bad …`,
+# `wholeread …`, `result …`); when psql itself fails (time limit, database
+# down) a last line `error <what psql said>`. Never writes: READ ONLY, and the
+# name only ever reaches SQL as a setting. Lowest priority in the backup
+# container ($_BK_PRIO); the scan's work is in the server, so its real bound
+# is the budget (BACKUP_SCAN_BUDGET_SECONDS, default 600) plus a 60 s
+# statement_timeout above it.
+_pgs_scan() {
+    local c="$1" db="$2" tbl="$3" mode="${4:-auto}" budget out rc
+    budget="$(_bk_cfg BACKUP_SCAN_BUDGET_SECONDS)"; budget="${budget:-600}"
+    case "$budget" in ''|*[!0-9]*) budget=600 ;; esac
+    out="$( { printf '%s\n' "BEGIN READ ONLY;" "SET LOCAL statement_timeout = '$(( budget + 60 ))s';" \
+                "SELECT set_config('synap.scan_table', :'tbl', true), set_config('synap.scan_mode', :'mode', true), set_config('synap.scan_budget_ms', :'budget_ms', true), set_config('synap.scan_max_bad', '20', true);"
+              _pgs_scan_sql
+              printf '%s\n' "COMMIT;"; } \
+            | _pgs_xi "$c" ${_BK_PRIO:-} psql -X -q -U synap -d "$db" -v ON_ERROR_STOP=1 \
+                  -v tbl="$tbl" -v mode="$mode" -v budget_ms="$(( budget * 1000 ))" -f - 2>&1 >/dev/null)"; rc=$?
+    printf '%s\n' "$out" | sed -n 's/.*synap-scan //p'
+    if [ "$rc" != 0 ]; then
+        printf 'error %s\n' "$(printf '%s\n' "$out" | grep -v 'synap-scan ' | grep -m1 -E 'ERROR|FATAL|error' | sed 's/^psql:[^ ]* //')"
+    fi
+    return 0
+}
+
+# The table a failed pg_dump names (its stderr, file $1): the schema-qualified
+# name from "Command was: COPY <name> (…" when there, else the bare name from
+# 'Dumping the contents of table "<name>" failed'. Nothing (return 1) when the
+# failure names no table, or a name outside [A-Za-z0-9_."] (it then reaches no
+# scan; it would only ever reach SQL as a setting anyway).
+_pgs_dump_failed_table() {
+    local t
+    t="$(sed -n 's/.*Command was: COPY \([^ (]*\).*/\1/p' "$1" | head -n 1)"
+    [ -n "$t" ] || t="$(sed -n 's/.*Dumping the contents of table "\([^"]*\)" failed.*/\1/p' "$1" | head -n 1)"
+    case "$t" in ''|*[!A-Za-z0-9_.\"]*) return 1 ;; esac
+    printf '%s\n' "$t"
+}
+
+# One line for backup_runs.detail and the log from a scan's lines ($1):
+# "bad rows (2): ctid (5143,7) id 19b6… [XX000 unknown type of jsonb container]; …;
+# scan ok|bad|partial… <n> rows <ms> ms". At most 20 rows (the scan stops there).
+_pgs_scan_summary() {
+    printf '%s\n' "$1" | awk '
+        /^bad / { n++; c = $0; sub(/.* ctid=/, "", c); sub(/ .*/, "", c)
+                  i = $0; sub(/.* id=/, "", i); sub(/ .*/, "", i)
+                  e = $0; sub(/.* error=/, "", e)
+                  rows = rows (rows == "" ? "" : "; ") "ctid " c " id " i " [" e "]" }
+        /^wholeread / { w = $0; sub(/.* error=/, "", w) }
+        /^result / { s = $0; sub(/.* status=/, "", s); sub(/ .*/, "", s)
+                     r = $0; sub(/.* rows=/, "", r); sub(/ .*/, "", r)
+                     m = $0; sub(/.* ms=/, "", m) }
+        /^error / { x = substr($0, 7) }
+        END {
+            out = ""
+            if (n) out = "bad rows (" n "): " rows
+            if (s == "unlocated") out = out (out == "" ? "" : "; ") "the whole table fails to read [" w "] but no single row does"
+            if (s != "") out = out (out == "" ? "" : "; ") "scan " s ", " r " rows, " m " ms"
+            if (x != "") out = out (out == "" ? "" : "; ") "scan stopped: " x
+            if (out == "") out = "scan gave no result"
+            print out
+        }'
+}
+
+# Is the scan (lines $1) clean: a result `ok` and nothing else wrong?
+_pgs_scan_clean() {
+    printf '%s\n' "$1" | grep -q '^result .* status=ok ' && ! printf '%s\n' "$1" | grep -q '^error '
+}
+
+# After pg_dump of database $2 failed with stderr file $3: name the table, scan
+# it, and print one line saying what is unreadable (for backup_runs.detail and
+# the log). Prints nothing when the failure names no table.
+_pgs_dump_explain() {
+    local c="$1" db="$2" log="$3" t err lines
+    t="$(_pgs_dump_failed_table "$log")" || return 0
+    err="$(sed -n 's/.*Error message from server: //p' "$log" | head -n 1 | tr -s ' ')"
+    _pgs_err "pg_dump of '$db' failed on table $t${err:+ ($err)}: scanning it row by row (read only)"
+    lines="$(_pgs_scan "$c" "$db" "$t" rows)"
+    printf 'table %s of %s%s: %s\n' "$t" "$db" "${err:+ [$err]}" "$(_pgs_scan_summary "$lines")"
+}
+
 # Dump every non-template database of $1 into dir $2 as <db>.dump, read each
 # dump's table of contents back (an unreadable dump is a failure), and record
 # the users|entities|api_keys fingerprint in $2/fingerprint — the number a
@@ -233,7 +415,12 @@ _pgs_dump_into() {
         if [ "$r" != 0 ]; then
             cat "$tmp/$db.dump.log" >&2
             case "$r" in 124|137) [ -n "${_BK_DUMP_TIMEOUT:-}" ] && { _pgs_err "pg_dump of '$db' passed its time limit and was stopped"; return 124; } ;; esac
-            _pgs_err "pg_dump failed for '$db'"; return 1
+            _pgs_err "pg_dump failed for '$db'"
+            # Name the unreadable row (finding b5cac3b8): kept in $tmp/failure
+            # for the caller's record, and logged.
+            _pgs_dump_explain "$c" "$db" "$tmp/$db.dump.log" > "$tmp/failure"
+            [ -s "$tmp/failure" ] && _pgs_err "$(cat "$tmp/failure")"
+            return 1
         fi
         _pgs_dump_stderr_shown "$tmp/$db.dump.log" >&2
         _pgs_xi "$c" ${_BK_PRIO:-} ${_BK_DUMP_TIMEOUT:-} pg_restore -l < "$tmp/$db.dump" > /dev/null; r=$?
@@ -843,8 +1030,8 @@ _bk_lock() {
         fi
     fi
     _pgs_err "another backup run holds $l — this ${1:-backup} run is skipped"
-    # backup_runs only knows backup|drill; a skipped retention simply runs when next due.
-    [ "${1:-backup}" = retention ] && return 1
+    # A skipped retention or read check simply runs when next due.
+    case "${1:-backup}" in retention|integrity) return 1 ;; esac
     _bk_record "$(_pgs_container)" "${1:-backup}" failed "$(_bk_now)" "" "" "" "" "skipped: another backup or drill run held the lock"
     return 1
 }
@@ -999,8 +1186,9 @@ backup_run() {
     rc=1
     if _pgs_running "$c"; then _pgs_dump_into "$c" "$tmp"; rc=$?; fi
     if [ "$rc" != 0 ]; then
-        rm -rf "$tmp"
         why="database dump failed"
+        [ -s "$tmp/failure" ] && why="$why: $(cat "$tmp/failure")"
+        rm -rf "$tmp"
         [ "$rc" = 124 ] && why="database dump timed out after ${dlimit}s and was stopped"
         _pgs_err "[backup] FAILED — $why; previous dumps kept"
         _bk_record "$c" backup failed "$started" "" "" "" "" "$why"
@@ -1746,6 +1934,75 @@ _bk_write_usage() {
         "$(_bk_now)" "$dumps" "${mirror:-null}" "${cache:-null}" > "$tmp" && mv -f "$tmp" "$b/.usage.json"
 }
 
+# ── The daily read check (finding b5cac3b8) ─────────────────────────────────
+# A page that goes bad in memory is found by the next read of it: the hourly
+# dump found the 13 Dec flip six hours later, and then only said it failed.
+# Once a day (BACKUP_INTEGRITY_INTERVAL_SECONDS, default 86400) this reads,
+# whole, the tables a flip is most likely to hit and most costly to lose: the
+# open (uncompressed) chunk of the events hypertable, the newest one, and the
+# 3 largest tables with a json or jsonb column (pgboss, the transient job
+# queue, and TimescaleDB's own tables left out). Each is one sequential read;
+# only a table that fails is scanned row by row (_pgs_scan_sql). Measured on
+# the founder's pod, 14 Dec 2026, host load ~25: about 82 s for the four
+# tables (automation_runs 50 s, inbound_deliveries 25 s, messages 3.7 s,
+# events chunk 2.8 s), so once a day, never hourly.
+# Records a backup_runs row, kind `integrity`: ok, or failed with the bad rows
+# (table, ctid, id, error) in detail. A failed check makes the pod's backup
+# status `failed` (readBackupStatus), the reading pod health marks critical,
+# until a later check passes. A check that could not finish is failed too: an
+# unread table is not a clean one.
+# What to do with a bad row: compare the page on disk with what Postgres
+# returns BEFORE any UPDATE; if the disk copy is intact, restart Postgres (an
+# UPDATE writes the flipped in-memory page to disk).
+_bk_integrity_targets() {
+    local c="$1"
+    if [ "$(_pgs_psql "$c" synap "select to_regclass('timescaledb_information.chunks') is not null and to_regclass('public.events') is not null" 2>/dev/null)" = t ]; then
+        _pgs_psql "$c" synap "select format('%I.%I', chunk_schema, chunk_name) from timescaledb_information.chunks where hypertable_schema = 'public' and hypertable_name = 'events' and not is_compressed order by range_end desc limit 1" || return 1
+    fi
+    _pgs_psql "$c" synap "select format('%I.%I', n.nspname, c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema', 'pgboss') and n.nspname not like '\_timescaledb%' and n.nspname not like 'timescaledb%' and exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.atttypid in ('jsonb'::regtype, 'json'::regtype)) order by pg_table_size(c.oid) desc limit 3"
+}
+
+_bk_integrity_due() {
+    local f s
+    s="$(_bk_cfg BACKUP_INTEGRITY_INTERVAL_SECONDS)"
+    case "$s" in ''|*[!0-9]*) s=86400 ;; esac
+    f="$(_bk_backups_dir)/.last-integrity"
+    [ ! -e "$f" ] || [ -n "$(find "$f" -mmin +$(( s / 60 )) 2>/dev/null)" ]
+}
+
+backup_integrity() {
+    local c started targets t lines bad="" good="" st=ok _BK_PRIO=""
+    c="$(_pgs_container)"; started="$(_bk_now)"
+    touch "$(_bk_backups_dir)/.last-integrity" 2>/dev/null || true
+    if ! _pgs_running "$c"; then
+        _pgs_err "[integrity] postgres is not running — no read check"
+        _bk_record "$c" integrity failed "$started" "" "" "" "" "read check could not run: postgres is not running"
+        return 1
+    fi
+    [ "$c" = direct ] && _BK_PRIO="$(_bk_prio)"
+    if ! targets="$(_bk_integrity_targets "$c")" || [ -z "$targets" ]; then
+        _pgs_err "[integrity] could not list the tables to read"
+        _bk_record "$c" integrity failed "$started" "" "" "" "" "read check could not run: the tables to read could not be listed"
+        return 1
+    fi
+    for t in $targets; do
+        lines="$(_pgs_scan "$c" synap "$t" auto)"
+        if _pgs_scan_clean "$lines"; then
+            good="$good${good:+, }$t ($(printf '%s\n' "$lines" | sed -n 's/^result .* rows=\([0-9]*\) .* ms=\([0-9]*\)$/\1 rows, \2 ms/p'))"
+        else
+            st=failed; bad="$bad${bad:+ | }table $t: $(_pgs_scan_summary "$lines")"
+        fi
+    done
+    if [ "$st" = ok ]; then
+        _pgs_log "[integrity] every row reads: $good"
+        _bk_record "$c" integrity ok "$started" "" "" "" "" "every row reads: $good"
+        return 0
+    fi
+    _pgs_err "[integrity] UNREADABLE ROWS — $bad. Before any UPDATE, compare the page on disk with what Postgres returns; if the disk copy is intact, restart Postgres, then read again: pgdata-safety.sh integrity."
+    _bk_record "$c" integrity failed "$started" "" "" "" "" "unreadable rows: $bad"
+    return 1
+}
+
 backup_loop() {
     mkdir -p "$(_bk_backups_dir)" "$(_bk_state_dir)"
     # A mkdir lock left by this service's previous life (killed mid-run) is
@@ -1756,7 +2013,7 @@ backup_loop() {
         _bk_kit_layout || true
         _bk_plan_base_write || true
         if _bk_auto_init_due; then backup_init --non-interactive || true; fi
-        every="$(_bk_plan database.everySeconds)"; every="${every:-${BACKUP_INTERVAL_SECONDS:-3600}}"
+        every="$(_bk_plan database.everySeconds)"; every="${every:-${BACKUP_INTERVAL_SECONDS:-21600}}"
         # The healthcheck's clock: two of these without a dump is unhealthy.
         printf '%s\n' "$every" > "$(_bk_backups_dir)/.interval" 2>/dev/null || true
         if why="$(_bk_plan_paused)"; then
@@ -1773,6 +2030,8 @@ backup_loop() {
                 if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
             fi
         fi
+        # The daily read check runs whatever the plan says: it copies nothing.
+        if _bk_integrity_due; then _bk_lock integrity && { backup_integrity; _bk_unlock; }; fi
         _bk_write_usage || true
         if _bk_wait "$every"; then cycle=manual; else cycle=scheduled; fi
     done
@@ -2067,9 +2326,11 @@ if [ -n "$_pgs_main" ]; then
         loop)    backup_loop ;;
         drill)   _bk_lock drill || exit 1; backup_drill "${2:-latest}"; _r=$?; _bk_unlock; exit $_r ;;
         retention) _bk_lock retention || exit 1; backup_retention "${2:-}"; _r=$?; _bk_unlock; exit $_r ;;
+        integrity) _bk_lock integrity || exit 1; backup_integrity; _r=$?; _bk_unlock; exit $_r ;;
+        scan)    _pgs_scan "$(_pgs_container)" "${3:-synap}" "${2:?usage: pgdata-safety.sh scan <table> [db]}" rows ;;
         status)  backup_status ;;
         minio-import) _bk_minio_import "${2:?usage: pgdata-safety.sh minio-import <dir>}" ;;
         restore-snapshot) backup_restore_snapshot "${2:-}" ;;
-        *) echo "usage: $0 layout|guard|backup [label]|restore <dir>|init [--non-interactive]|run|loop|drill [snap]|retention [--dry-run]|status|restore-snapshot <snap>" >&2; exit 2 ;;
+        *) echo "usage: $0 layout|guard|backup [label]|restore <dir>|init [--non-interactive]|run|loop|drill [snap]|retention [--dry-run]|integrity|scan <table> [db]|status|restore-snapshot <snap>" >&2; exit 2 ;;
     esac
 fi

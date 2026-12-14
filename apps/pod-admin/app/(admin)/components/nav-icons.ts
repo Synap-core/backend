@@ -6,6 +6,7 @@
 import {
   Activity,
   AppWindow,
+  BookOpen,
   Bot,
   Boxes,
   Bug,
@@ -29,7 +30,6 @@ import {
   Plug,
   RefreshCw,
   ScrollText,
-  Server,
   Shapes,
   ShieldCheck,
   SlidersHorizontal,
@@ -77,5 +77,5 @@ export const NAV_ICONS: Record<NavIconName, LucideIcon> = {
   SlidersHorizontal,
   LockKeyhole,
   Cog,
-  Server,
+  BookOpen,
 };

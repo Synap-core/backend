@@ -652,6 +652,8 @@ export function SearchModal({
       setQuery((q) => withDictation(q, said));
       setActiveIdx(0);
     },
+    // Mounted closed on every page: ask about dictation once it opens.
+    active: isOpen,
   });
   const listening = voice.phase !== "idle";
 

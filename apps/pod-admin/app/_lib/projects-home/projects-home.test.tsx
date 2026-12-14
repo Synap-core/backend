@@ -87,7 +87,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/home",
 }));
 
-// The Pod page's hub and the moved blocks read the pod on their own: here
+// The Status and Safety hubs and the moved blocks read the pod on their own: here
 // each only says that it was drawn, and where.
 vi.mock("../../(admin)/components/section-hub", () => ({
   SectionHub: ({
@@ -386,10 +386,10 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain(`href="/agents/${uuid(501)}"`);
   });
 
-  it("says the stuck work in one line that opens the Pod page's health checks", async () => {
+  it("says the stuck work in one line that opens the Status page's health checks", async () => {
     const html = await drawHome();
     expect(html).toContain("3 runs still going after 24h");
-    expect(html).toContain('href="/pod#pod-health"');
+    expect(html).toContain('href="/status#pod-health"');
   });
 
   it("holds ONE filled button: the pill's send", async () => {
@@ -518,7 +518,7 @@ describe("a failed read", () => {
   });
 });
 
-describe("pod administration left Home for the Pod page", () => {
+describe("pod administration left Home for the Status and Safety pages", () => {
   const moved = (html: string) =>
     [...html.matchAll(/data-moved="([a-z-]+)"/g)].map((m) => m[1]);
 
@@ -526,26 +526,29 @@ describe("pod administration left Home for the Pod page", () => {
     expect(moved(await drawHome("admin"))).toEqual([]);
   });
 
-  it("the Pod page draws all of it: the security ask first, then the brief, the health checks and the glance", async () => {
-    const { default: PodPage } = await import("../../(admin)/pod/page");
-    const html = renderToStaticMarkup(
-      <ConsoleRoleProvider role="admin">
-        <PodPage />
-      </ConsoleRoleProvider>
-    );
-    expect(html).toContain('data-hub="pod"');
-    expect(moved(html)).toEqual([
-      "security-nudge",
-      "morning-brief",
-      "health-band",
-      "glance",
-    ]);
-    expect(html.indexOf('data-moved="security-nudge"')).toBeLessThan(
-      html.indexOf('data-slot="after"')
-    );
+  it("the Status page draws the brief, the health checks and the glance; Safety the security ask, first", async () => {
+    const { default: StatusPage } = await import("../../(admin)/status/page");
+    const { default: SafetyPage } = await import("../../(admin)/safety/page");
+    const draw = (Page: () => ReactNode) =>
+      renderToStaticMarkup(
+        <ConsoleRoleProvider role="admin">
+          <Page />
+        </ConsoleRoleProvider>
+      );
+    const status = draw(StatusPage);
+    expect(status).toContain('data-hub="status"');
+    expect(moved(status)).toEqual(["morning-brief", "health-band", "glance"]);
     // The admin's band, on the anchor Home's stuck line opens.
-    expect(html).toContain('data-admin="true"');
-    expect(html).toMatch(/id="pod-health"[^>]*>\s*<i data-moved="health-band"/);
+    expect(status).toContain('data-admin="true"');
+    expect(status).toMatch(
+      /id="pod-health"[^>]*>\s*<i data-moved="health-band"/
+    );
+    const safety = draw(SafetyPage);
+    expect(safety).toContain('data-hub="safety"');
+    expect(moved(safety)).toEqual(["security-nudge"]);
+    expect(safety.indexOf('data-moved="security-nudge"')).toBeLessThan(
+      safety.indexOf('data-slot="after"')
+    );
   });
 
   it("a member keeps the member Home: the brief, the health checks floored on them and their cards, and no projects Home", async () => {

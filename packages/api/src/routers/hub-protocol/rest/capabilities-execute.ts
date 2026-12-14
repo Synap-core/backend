@@ -406,7 +406,14 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
           //       path. This is the same self-heal signal the browser P1 chip uses.
           // A genuine provider/transient/server fault stays 500 (correctly
           // sanitized — its raw message may carry a driver stack).
+          //
+          // Every branch carries the verb's own refusal code (`reasonCode`,
+          // `VerbRefusal.code`: `PDF_RESULT_NOT_KEPT`, …) beside the sentence:
+          // the code is a field, never parsed out of the words.
           const ec = outcome.errorClass;
+          const reasonCode = outcome.reasonCode
+            ? { reasonCode: outcome.reasonCode }
+            : {};
           const isReconnect =
             ec === "auth" || ec === "no_connection" || ec === "target_missing";
           if (isReconnect) {
@@ -419,8 +426,19 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
                     : "CONNECTION_REAUTH",
                 errorClass: ec,
                 providerRef: outcome.providerRef,
+                ...reasonCode,
               },
               424
+            );
+          }
+          // A REFUSAL ON PERMISSION (the person may not do this here: a PDF
+          // whose home they only read, a file they cannot read) is the
+          // caller's to act on, not a server fault: a 403, so its sentence,
+          // class and code survive the 5xx sanitizer.
+          if (ec === "permission") {
+            return c.json(
+              { error: outcome.message, errorClass: ec, ...reasonCode },
+              403
             );
           }
           // REPAIRABLE ARGUMENTS — a 400, never a 500. The call was refused
@@ -452,12 +470,16 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
                     ? "FILE_NOT_FOUND"
                     : "INVALID_PARAMETERS",
                 repair: outcome.repair,
+                ...reasonCode,
               },
               forbidden ? 403 : notFound ? 404 : 400
             );
           }
           return c.json(
-            { error: `Capability execution failed: ${outcome.message}` },
+            {
+              error: `Capability execution failed: ${outcome.message}`,
+              ...reasonCode,
+            },
             500
           );
         }

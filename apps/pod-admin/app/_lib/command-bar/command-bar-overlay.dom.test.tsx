@@ -238,6 +238,27 @@ describe("the real overlay frame", () => {
     expect(q("[role=dialog]")).not.toBeNull();
   });
 
+  it("open, the dialog only places the cell: no card of its own around the palette's", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    mount(draw(true));
+    const dialog = q("[role=dialog]")!;
+    // The cell draws the field, the list and its card; a second surface here
+    // is the box the founder saw around the palette (11 Dec 2026).
+    expect(dialog.className).not.toMatch(/\bbg-|\bshadow|\brounded/);
+  });
+
   it("a cell whose read fails is a failed boot, with no frame", () => {
     states.length = 0;
     h.cell = { data: undefined, error: new Error("not found") };

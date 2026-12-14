@@ -119,20 +119,31 @@ describe("tripwire: handing a session to an agent asks the route", () => {
     return f!.src;
   };
 
+  /** One exported function's source: its header up to the next top-level `export`. */
+  const fnOf = (file: string, header: string) => {
+    const start = file.indexOf(header);
+    expect(start, `${header} is missing`).toBeGreaterThan(-1);
+    const end = file.indexOf("\nexport ", start + header.length);
+    return file.slice(start, end === -1 ? undefined : end);
+  };
+
   it("the gate asks route() with the hand-off reaches, before governance", () => {
     const gate = src(HAND_OFF_GATE);
-    const refusal = gate.slice(
-      gate.indexOf("export async function handOffRefusal")
-    );
-    expect(refusal).toMatch(/^export async function handOffRefusal/);
+    const refusal = fnOf(gate, "export async function handOffRefusalOf(");
     expect(refusal).toMatch(/await route\(\{[^}]*accept: HAND_OFF_ACCEPT/);
-    const body = gate.slice(
-      gate.indexOf("export async function gateAgentHandOff")
-    );
-    expect(body).toMatch(/^export async function gateAgentHandOff/);
-    const asked = body.indexOf("handOffRefusal(");
+    // The gate asks the session's refusal, which is `handOffRefusalOf`
+    // (the route above) with the session's work shape: one rule per door.
+    const session = fnOf(gate, "export async function sessionHandOffRefusal(");
+    expect(session.indexOf("handOffRefusalOf(")).toBeGreaterThan(-1);
+    const body = fnOf(gate, "export async function gateAgentHandOff(");
+    // Bounded: the slice stops before the next door (the removal gate also
+    // calls checkPermissionOrPropose).
+    expect(body).not.toMatch(/export async function gateAgentRemoval/);
+    const asked = body.indexOf("sessionHandOffRefusal(");
+    const governed = body.indexOf("checkPermissionOrPropose(");
     expect(asked).toBeGreaterThan(-1);
-    expect(asked).toBeLessThan(body.indexOf("checkPermissionOrPropose("));
+    expect(governed).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(governed);
   });
 
   it("approving a hand-off re-asks it before the roster write", () => {

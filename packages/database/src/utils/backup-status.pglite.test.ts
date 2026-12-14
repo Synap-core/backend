@@ -41,6 +41,10 @@ const MIGRATION = readFileSync(
   resolve(HERE, "../../migrations/0295_backup_runs.sql"),
   "utf8"
 );
+const WIDEN = readFileSync(
+  resolve(HERE, "../../migrations/0517_backup_runs_integrity_kind.sql"),
+  "utf8"
+);
 const BASELINE = readFileSync(
   resolve(HERE, "../../migrations/0000_baseline_schema.sql"),
   "utf8"
@@ -88,6 +92,8 @@ beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(MIGRATION);
   await pg.exec(MIGRATION); // idempotent
+  await pg.exec(WIDEN);
+  await pg.exec(WIDEN); // idempotent
 });
 
 afterAll(async () => {
@@ -96,8 +102,15 @@ afterAll(async () => {
 });
 
 describe("0295 backup_runs", () => {
-  it("baseline carries the same CREATE TABLE; coherence names a 0295 column", () => {
-    expect(createBlock(BASELINE)).toBe(createBlock(MIGRATION));
+  it("baseline carries the same CREATE TABLE (with 0517's kinds); coherence names a 0295 column", () => {
+    const kinds0517 = `CHECK ("kind" IN ('backup', 'drill', 'integrity'))`;
+    expect(WIDEN).toContain(kinds0517);
+    expect(createBlock(BASELINE)).toBe(
+      createBlock(MIGRATION).replace(
+        `CHECK ("kind" IN ('backup', 'drill'))`,
+        kinds0517
+      )
+    );
     const mine = REQUIRED_COLUMNS.filter(
       (c) => c.addedBy === "0295_backup_runs.sql"
     );
@@ -169,6 +182,42 @@ describe("0295 backup_runs", () => {
     ).rejects.toThrow();
   });
 
+  it("0517: a read-check row (kind integrity) lands; a failed one turns the status failed, a later ok clears it", async () => {
+    await pg.exec("delete from backup_runs");
+    const t = (h: number) => `2026-12-14T${String(h).padStart(2, "0")}:00:00Z`;
+    await pg.exec(
+      recordSql(["backup", "ok", t(1), "10", "s1", "5|100|1", "", ""])
+    );
+    const bad =
+      "unreadable rows: table _timescaledb_internal._hyper_1_91_chunk: bad rows (1): ctid (5143,7) id 19b62a07 [XX000 unknown type of jsonb container]; scan bad, 151571 rows, 1200 ms";
+    await pg.exec(
+      recordSql(["integrity", "failed", t(2), "", "", "", "", bad])
+    );
+    const read = () =>
+      readBackupStatus(
+        async (text) => (await pg.query<BackupRunDbRow>(text)).rows,
+        new Date("2026-12-14T03:00:00Z")
+      );
+    const s = await read();
+    expect(s.status).toBe("failed");
+    expect(s.lastIntegrity?.detail).toBe(bad);
+    expect(s.lastBackup?.status).toBe("ok"); // the backup itself is not blamed
+    expect(s.recent.map((r) => r.kind)).toEqual(["backup"]); // runs list: backups and drills only
+    await pg.exec(
+      recordSql([
+        "integrity",
+        "ok",
+        t(2).replace(":00:00", ":30:00"),
+        "",
+        "",
+        "",
+        "",
+        "every row reads",
+      ])
+    );
+    expect((await read()).status).toBe("ok");
+  });
+
   it("a failed read throws — never folded into 'never'", async () => {
     await expect(
       readBackupStatus(async () => {
@@ -233,6 +282,33 @@ describe("projectBackupStatus precedence", () => {
         now
       ).status
     ).toBe("failed");
+  });
+  it("a failed read check turns a fresh ok into failed; suspect still outranks it", () => {
+    expect(
+      projectBackupStatus(
+        [
+          row({ finished_at: at(11) }),
+          row({ kind: "integrity", status: "failed", finished_at: at(10) }),
+        ],
+        now
+      ).status
+    ).toBe("failed");
+    expect(
+      projectBackupStatus(
+        [
+          row({ status: "suspect", snapshot_id: null, finished_at: at(11) }),
+          row({ kind: "integrity", status: "failed", finished_at: at(10) }),
+        ],
+        now
+      ).status
+    ).toBe("suspect");
+    // a read check alone is not a backup
+    expect(
+      projectBackupStatus(
+        [row({ kind: "integrity", status: "ok", finished_at: at(11) })],
+        now
+      ).status
+    ).toBe("never");
   });
   it("a green drill after a red one clears it", () => {
     expect(

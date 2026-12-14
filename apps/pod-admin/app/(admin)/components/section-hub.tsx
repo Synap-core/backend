@@ -2,7 +2,7 @@
 
 /**
  * A section's own page (decision 8ec6b558): its dashboard, the present
- * first. Data, Engine, People and agents, Rules and access and Pod have one;
+ * first. Data, Engine, Know-how, Status and Safety have one;
  * a section that lands on a page of the table (Spaces, Apps…) does not.
  *
  *   1. Needs you now — Home's rows (`buildNeedsYou`) for this section's pages,
@@ -73,7 +73,7 @@ const SHELL_CATALOGS = { en: shellEn, fr: shellFr };
 /** The sections that have a page of their own (no `landing`). */
 export type HubSectionId = Extract<
   NavSectionId,
-  "data" | "engine" | "people" | "governance" | "pod"
+  "data" | "engine" | "knowhow" | "status" | "safety"
 >;
 
 const TONE_KIND: Record<CardTone, StatusKind> = {

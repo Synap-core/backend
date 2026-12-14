@@ -19,6 +19,11 @@
  * never sent with a project lens (a read that names both is refused, not
  * narrowed).
  *
+ * Each read also carries its frame LOAD (`loadId`, `depth`: the leaf's
+ * `read-load.ts`, stamped by the frame host): the door logs them to measure
+ * reads per load, never uses them for access. A read with no load (a caller
+ * outside a frame host) sends neither.
+ *
  * A refusal (403 `FRAME_READ_UNDECLARED` / `FRAME_SPACE_FORBIDDEN`, 400
  * `FRAME_READ_UNKNOWN_OP`, 404) throws: the frame host answers the frame with
  * the error, never with an empty answer.
@@ -27,10 +32,16 @@
 import {
   CELL_FRAME_NO_READS,
   type CellBridgeParamValue,
+  type CellBridgeReadLoad,
   type CellBridgeReadOp,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
 import type { BridgeClient } from "./html-bridge-reads";
+import {
+  cachedFrameRead,
+  type FrameReadCache,
+  type FrameReadInput,
+} from "./frame-read-cache";
 
 /** The host's lens: its space, and the project a cell on a project reads across. */
 export interface FrameReadLens {
@@ -133,7 +144,8 @@ export function reviewLens(
 
 export type FrameRead = (
   op: CellBridgeReadOp,
-  params: Record<string, CellBridgeParamValue>
+  params: Record<string, CellBridgeParamValue>,
+  load?: CellBridgeReadLoad
 ) => Promise<unknown>;
 
 /** The code the door answers (400) to a project filter it cannot narrow a read to. */
@@ -157,13 +169,20 @@ export function isProjectFilterRefusal(err: unknown): boolean {
   );
 }
 
-/** One frame read, through the door. */
+/**
+ * One frame read, through the door. `cache`: the console's query cache, which
+ * keeps a map's answer between visits (`frame-read-cache.ts`); absent, every
+ * read goes to the pod.
+ */
 export function readThroughFrameDoor(
   client: BridgeClient,
   surface: FrameSurface,
   op: CellBridgeReadOp,
   params: Record<string, CellBridgeParamValue>,
-  lens: FrameReadLens
+  lens: FrameReadLens,
+  cache?: FrameReadCache | null,
+  /** The frame load this read belongs to (logged, never used for access). */
+  load?: CellBridgeReadLoad
 ): Promise<unknown> {
   // The door answers 400 to a project lens with a project filter: refuse here
   // too, loudly, never by quietly reading the whole space.
@@ -174,7 +193,7 @@ export function readThroughFrameDoor(
       )
     );
   }
-  return client.surfaces.frameRead.query({
+  const input = {
     surface,
     op,
     params,
@@ -191,7 +210,13 @@ export function readThroughFrameDoor(
     ...(surface.kind === "cell-version" && lens.withMyData === true
       ? { withMyData: true }
       : {}),
-  });
+    // The frame load this read belongs to (logged, never used for access;
+    // `frameReadQueryKey` leaves it out of the cache key).
+    ...(load ? { loadId: load.loadId, depth: load.depth } : {}),
+  };
+  return cachedFrameRead(cache, input as FrameReadInput, (asked) =>
+    client.surfaces.frameRead.query(asked as typeof input)
+  );
 }
 
 /**
@@ -202,13 +227,14 @@ export function readThroughFrameDoor(
 export function frameReadFor(
   client: BridgeClient,
   surface: FrameSurface | null | undefined,
-  lens: FrameReadLens
+  lens: FrameReadLens,
+  cache?: FrameReadCache | null
 ): FrameRead {
   if (!surface) {
     return async () => {
       throw new Error(CELL_FRAME_NO_READS);
     };
   }
-  return (op, params) =>
-    readThroughFrameDoor(client, surface, op, params, lens);
+  return (op, params, load) =>
+    readThroughFrameDoor(client, surface, op, params, lens, cache, load);
 }

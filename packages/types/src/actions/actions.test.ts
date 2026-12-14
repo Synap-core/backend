@@ -73,9 +73,45 @@ const open = (read: EmbedAskRead) => {
   return read;
 };
 
+describe("the icon actions: the picker's choice, one rule each", () => {
+  it("each names its ONE door and takes one icon: text, or null for the initials, never nothing", () => {
+    expect(BLOCK_ACTIONS["set-project-icon"].door).toBe("projects.update");
+    expect(BLOCK_ACTIONS["set-space-icon"].door).toBe(
+      "workspaces.setIdentityIcon"
+    );
+    for (const action of ["set-project-icon", "set-space-icon"] as const) {
+      expect(pickBlockActionInput(action, { icon: "glyph:rocket" })).toEqual({
+        ok: true,
+        action,
+        input: { icon: "glyph:rocket" },
+      });
+      expect(pickBlockActionInput(action, { icon: null })).toEqual({
+        ok: true,
+        action,
+        input: { icon: null },
+      });
+      expect(pickBlockActionInput(action, {})).toEqual({
+        ok: false,
+        error: `"${action}" needs icon.`,
+      });
+      expect(pickBlockActionInput(action, { icon: 3 })).toMatchObject({
+        ok: false,
+      });
+      // A field outside the rule is dropped, never sent to the door.
+      expect(
+        pickBlockActionInput(action, { icon: "🚀", color: "red" })
+      ).toEqual({ ok: true, action, input: { icon: "🚀" } });
+    }
+  });
+});
+
 describe("the action table", () => {
   it("is one action today, to one door, with an input of the bridge's field rules", () => {
-    expect(BLOCK_ACTION_SLUGS).toEqual(["answer-ask"]);
+    expect(BLOCK_ACTION_SLUGS).toEqual([
+      "answer-ask",
+      "set-project-icon",
+      "set-space-icon",
+    ]);
     expect(BLOCK_ACTIONS["answer-ask"].door).toBe("focusSessions.answerOutput");
     expect(BLOCK_ACTION_RESULTS).toEqual([
       "applied",

@@ -93,6 +93,11 @@ import {
   type RuleSeed,
 } from "./index.js";
 import { normalizeExpiresAt } from "./expiry.js";
+import {
+  readRuleStrength,
+  withRuleStrength,
+  type RuleStrength,
+} from "@synap-core/types/skill-rule";
 import { compileRuleSentence, type RuleCompileFailure } from "./compile.js";
 import { applyRuleProjectScope } from "./scope.js";
 import { readRuleSentence } from "./sentence-schema.js";
@@ -184,6 +189,13 @@ export interface UpdateRuleGovernedInput {
    * in the playbook's space). Rung 0 only; every later rung runs unchanged.
    */
   grantNamedPermission?: NamedGrantPermission;
+  /**
+   * How hard the rule is meant: `guidance` or `must` (`@synap-core/types/
+   * skill-rule`). ABSENT leaves the stored strength alone, like `expiresAt`.
+   * The only field a PROSE rule takes through this door: see
+   * {@link proseStrengthOnlyProblem}.
+   */
+  strength?: RuleStrength;
 }
 
 export type UpdateRuleGovernedResult =
@@ -246,12 +258,19 @@ export async function updateRuleGoverned(
     row.metadata as Record<string, unknown> | null
   );
   if (!existing) {
-    return {
-      status: "denied",
-      reason: isProseRule(row)
-        ? PROSE_RULE_EDIT_MESSAGE
-        : "This skill is categorised as a rule but carries no rule metadata, so there is nothing to edit.",
-    };
+    if (!isProseRule(row)) {
+      return {
+        status: "denied",
+        reason:
+          "This skill is categorised as a rule but carries no rule metadata, so there is nothing to edit.",
+      };
+    }
+    // A PROSE rule takes ONE edit here: its strength, which lives beside the
+    // loop blob (never in it), so setting it cannot turn the row into a
+    // half-formed loop rule. Every other change goes to the skill door.
+    const problem = proseStrengthOnlyProblem(row, input);
+    if (problem) return { status: "denied", reason: problem };
+    return updateProseRuleStrength(row, input, input.strength!);
   }
 
   // ABSENT leaves the stored date alone; `null` clears it. Two different acts,
@@ -381,6 +400,8 @@ export async function updateRuleGoverned(
       ...(input.sentence === null ? { clearSentence: true } : {}),
       ...(input.auditSource ? { auditSource: input.auditSource } : {}),
       ...(input.seed ? { seed: input.seed } : {}),
+      // Absent stays absent across the approval hop ("leave it alone").
+      ...(input.strength ? { strength: input.strength } : {}),
     },
   });
 
@@ -593,10 +614,15 @@ export async function updateRuleGoverned(
       // The rule's intent IS the fact an agent reads while reasoning — that is
       // why a rule lives in `skills`. Editing the prose must edit the body.
       body: intent,
-      metadata: {
-        ...((row.metadata as Record<string, unknown> | null) ?? {}),
-        [RULE_METADATA_KEY]: metadata,
-      },
+      // The strength rides beside the blob: absent in the edit keeps the
+      // stored one (the bag is carried), a value replaces it.
+      metadata: withRuleStrength(
+        {
+          ...((row.metadata as Record<string, unknown> | null) ?? {}),
+          [RULE_METADATA_KEY]: metadata,
+        },
+        input.strength ?? readRuleStrength(row.metadata)
+      ),
       updatedAt: new Date(),
     })
     .where(eq(skills.id, input.ruleId));
@@ -619,5 +645,106 @@ export async function updateRuleGoverned(
     automationIds: automationIdsAfter,
     draft,
     ...(scopeNote ? { scopeNote } : {}),
+  };
+}
+
+/**
+ * Why a PROSE rule refuses this edit, or null when the edit is a strength
+ * change and nothing else. A prose rule's words are its skill body and its
+ * scope is the row's own, so the edit must send them back UNCHANGED (the full
+ * shape this door takes) and carry no review date, sentence, draft, fact skill
+ * or automation, none of which a prose rule has. Anything else is the skill
+ * door's (`PROSE_RULE_EDIT_MESSAGE`), as before.
+ */
+export function proseStrengthOnlyProblem(
+  row: {
+    body: string | null;
+    description: string | null;
+    name: string;
+    scope: "pod" | "user" | "workspace";
+    workspaceId: string | null;
+  },
+  input: Pick<
+    UpdateRuleGovernedInput,
+    | "intent"
+    | "scope"
+    | "strength"
+    | "expiresAt"
+    | "sentence"
+    | "draft"
+    | "factSkillId"
+    | "automationIds"
+  >
+): string | null {
+  if (!input.strength) return PROSE_RULE_EDIT_MESSAGE;
+  const words = (
+    row.body?.trim() ||
+    row.description?.trim() ||
+    row.name.trim()
+  ).trim();
+  const sameWords = input.intent.trim() === words;
+  const sameScope =
+    input.scope.kind === row.scope &&
+    (row.scope !== "workspace" ||
+      (input.scope.workspaceId ?? row.workspaceId) === row.workspaceId) &&
+    !input.scope.projectId;
+  const nothingElse =
+    (input.expiresAt === undefined || input.expiresAt === null) &&
+    (input.sentence === undefined || input.sentence === null) &&
+    input.draft !== true &&
+    !input.factSkillId &&
+    (input.automationIds ?? []).length === 0;
+  return sameWords && sameScope && nothingElse
+    ? null
+    : `${PROSE_RULE_EDIT_MESSAGE} Its strength can be set here: send its words and scope unchanged with only \`strength\`.`;
+}
+
+/**
+ * Set a PROSE rule's strength, through the same gate as every rule edit
+ * (`rule/update`): an agent's edit is a proposal, and its replay re-enters
+ * {@link updateRuleGoverned} with the same fields, landing here again.
+ */
+async function updateProseRuleStrength(
+  row: typeof skills.$inferSelect,
+  input: UpdateRuleGovernedInput,
+  strength: RuleStrength
+): Promise<UpdateRuleGovernedResult> {
+  const workspaceId = row.workspaceId ?? input.workspaceId ?? null;
+  const perm = await checkPermissionOrPropose({
+    userId: input.userId,
+    agentUserId: input.agentUserId,
+    workspaceId: workspaceId ?? undefined,
+    subjectType: "rule",
+    action: "update",
+    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+    // The payload the replay needs to land here again: the words and scope
+    // unchanged, and the strength.
+    data: {
+      id: input.ruleId,
+      intent: input.intent.trim(),
+      scope: input.scope,
+      automationIds: [],
+      strength,
+      ...(input.auditSource ? { auditSource: input.auditSource } : {}),
+    },
+  });
+  if ("denied" in perm && perm.denied) {
+    return { status: "denied", reason: perm.reason };
+  }
+  if ("proposalId" in perm) {
+    return { status: "proposed", proposalId: perm.proposalId };
+  }
+  await db
+    .update(skills)
+    .set({
+      metadata: withRuleStrength(row.metadata, strength),
+      updatedAt: new Date(),
+    })
+    .where(eq(skills.id, input.ruleId));
+  return {
+    status: "updated",
+    ruleId: input.ruleId,
+    automationIds: [],
+    draft: false,
   };
 }

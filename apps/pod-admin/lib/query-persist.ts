@@ -92,6 +92,24 @@ const NEVER_PERSIST_PATHS = [
 ] as const;
 
 /**
+ * Frame reads kept in memory only: the whole graph (`graph.skeleton`, the
+ * Entities map) is megabytes (1.7 MB for 18,700 things), and the stored cache
+ * is written whole, at most once a second, while any query changes. A
+ * revisit in the same page life draws it from memory (`frame-read-cache.ts`);
+ * after a reload it is asked again.
+ */
+const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
+  "graph.skeleton",
+]);
+
+/** The op of a `surfaces.frameRead` query key, or null for any other key. */
+function frameReadOpOf(queryKey: readonly unknown[]): string | null {
+  const second = queryKey[1] as { input?: { op?: unknown } } | undefined;
+  const op = second?.input?.op;
+  return typeof op === "string" ? op : null;
+}
+
+/**
  * The tRPC path of a query key (`[["apiKeys", "list"], { input, type }]` →
  * `"apiKeys.list"`), or null for a key that is not a tRPC one.
  */
@@ -116,6 +134,10 @@ export function mayPersistQueryKey(queryKey: readonly unknown[]): boolean {
   const path = trpcPathOf(queryKey)?.toLowerCase();
   if (!path) return false;
   if (NEVER_PERSIST_PATHS.some((p) => p.toLowerCase() === path)) return false;
+  if (path === "surfaces.frameread") {
+    const op = frameReadOpOf(queryKey);
+    if (op !== null && NEVER_PERSIST_FRAME_OPS.has(op)) return false;
+  }
   return !NEVER_PERSIST_PATH_WORDS.some((word) => path.includes(word));
 }
 

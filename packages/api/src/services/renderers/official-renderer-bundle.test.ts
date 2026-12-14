@@ -485,12 +485,32 @@ describe("fetchOfficialRendererBundleMeta (?meta=1)", () => {
       contentHash: HASH,
       publishedAt: new Date(META.publishedAt),
       retired: false,
+      // An answer with no notes (a control plane that sends none yet).
+      changes: null,
     });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(
       "https://cp.test/internal/renderer-bundles/synap-renderers?meta=1"
     );
     expect((init as RequestInit).headers).toEqual(POD_JWT.headers);
+  });
+
+  // Catches: the notes the control plane sends never reaching the pass, or a
+  // malformed note failing the whole read.
+  it("reads the row's release notes when sent, dropping a malformed one", async () => {
+    answer(200, {
+      package: {
+        ...META,
+        changes: [
+          { date: "2026-12-08", summary: "Tables are rebuilt." },
+          { date: "yesterday", summary: "Not a date." },
+        ],
+      },
+    });
+    expect(
+      (await fetchOfficialRendererBundleMeta({ slug: "synap-renderers" }))
+        .changes
+    ).toEqual([{ date: "2026-12-08", summary: "Tables are rebuilt." }]);
   });
 
   it("reads one version's row, retired included", async () => {

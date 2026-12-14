@@ -32,11 +32,13 @@ import {
 } from "@synap-core/types/proposals";
 import {
   planCrossKindEdges,
+  planPlaybookDefinition,
   planSessionEdges,
   sessionOpsRootFirst,
   trackOpsRootFirst,
   type PlanSessionEdge,
 } from "../services/capture-agent/capture-plan.js";
+import type { PlaybookDefinition } from "../schemas/playbook-definition.js";
 import { createLogger } from "@synap-core/core";
 // RELATION_SLUGS is the single source of truth in @synap/database (owned by the
 // governed entity materializer). Imported here so this composite path and the
@@ -50,6 +52,8 @@ import {
   type IdentityResolutionInput,
 } from "../routers/proposals/executors/identity-resolution.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
+import { isImportSourceProvider } from "../import/import-stable-identity.js";
+import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
 import {
   advanceExistingFacet,
   type AdvanceableFacet,
@@ -465,6 +469,8 @@ export interface MaterializeUpdateResult {
   targetId: string;
   before: Record<string, unknown>;
   after: Record<string, unknown>;
+  /** An `update_entity` that rewrote the body (`patch.body`): its undo record. */
+  documentEdit?: DocumentEditRecord;
 }
 
 /** Per-op result for a `create_project` op (connected plan). */
@@ -708,6 +714,15 @@ export type AutomationCreateCaller = {
     enabled?: boolean;
     /** Its space; absent = the batch's. */
     workspaceId?: string;
+    /**
+     * The rest of the `automations.create` body, as the op wrote it:
+     * `triggerConfig` (absent: the caller reads
+     * `flowDefinition.triggerConfig`), `metadata` (its `dataContract`),
+     * `state`.
+     */
+    triggerConfig?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    state?: Record<string, unknown>;
   }) => Promise<{ id: string }>;
 };
 
@@ -724,18 +739,28 @@ export type RuleCreateCaller = {
  * A process (`create_playbook`). Routes to the EXISTING `playbooks.create`
  * door (wired by `buildRuleLoopCallers`), which decides its status: the op's
  * `draft` keeps it off; otherwise a person's approval makes it active.
+ *
+ * The input is the playbook DEFINITION the op carries, whole
+ * (`planPlaybookDefinition`: stages, expectedOutputs, activators, criteria,
+ * params, guidance, tools, runner, metadata…), with its subject's kind
+ * resolved; the door parses it with its own schema.
  */
 export type PlaybookCreateCaller = {
-  create: (input: {
-    name: string;
-    description?: string;
-    goalTemplate: string;
-    subjectProfile: { profileSlug: string; statusProperty?: string };
-    /** The status asked for; absent = none stated. */
-    status?: "draft" | "active";
-    /** Its space; absent = the batch's. */
-    workspaceId?: string;
-  }) => Promise<{ id: string; status: "draft" | "active" }>;
+  create: (
+    input: Partial<Omit<PlaybookDefinition, "status" | "subjectProfile">> & {
+      name: string;
+      goalTemplate: string;
+      /** Absent: a playbook on no subject (it runs on a schedule). */
+      subjectProfile?: {
+        profileSlug?: string;
+        statusProperty?: string;
+      } & Record<string, unknown>;
+      /** The status asked for; absent = none stated. */
+      status?: "draft" | "active";
+      /** Its space; absent = the batch's. */
+      workspaceId?: string;
+    }
+  ) => Promise<{ id: string; status: "draft" | "active" }>;
 };
 
 /**
@@ -840,6 +865,8 @@ export type CompositeUpdateCaller = {
   apply: (op: CompositeUpdateOperation) => Promise<{
     before: Record<string, unknown>;
     after: Record<string, unknown>;
+    /** An `update_entity` that rewrote the body: what it changed, for undo. */
+    documentEdit?: DocumentEditRecord;
   }>;
 };
 
@@ -1527,7 +1554,8 @@ export async function materializeCompositeGraph(
     }
     const targetId = updateOperationTargetId(op);
     try {
-      const { before, after } = await options.updateCaller.apply(op);
+      const { before, after, documentEdit } =
+        await options.updateCaller.apply(op);
       registerEntityRef(refToRealId, i, op.ref, targetId, false);
       updateResults.push({
         ref: op.ref,
@@ -1536,6 +1564,7 @@ export async function materializeCompositeGraph(
         targetId,
         before,
         after,
+        ...(documentEdit ? { documentEdit } : {}),
       });
     } catch (err) {
       logger.warn(
@@ -1731,18 +1760,26 @@ export async function materializeCompositeGraph(
       try {
         const profileSlug = op.subjectProfileRef
           ? kindSlugOf(op.subjectProfileRef)
-          : (op.subjectProfile.profileSlug as string);
+          : op.subjectProfile?.profileSlug;
         const workspaceId = spaceOf(op);
+        // The whole definition the op carries, passed through; only the
+        // subject's kind is resolved (a kind this batch defined).
+        const { subjectProfile: _subject, ...definition } =
+          planPlaybookDefinition(op);
         const created = await options.playbookCaller.create({
+          ...(definition as Partial<
+            Omit<PlaybookDefinition, "status" | "subjectProfile">
+          >),
           name: op.name,
-          ...(op.description ? { description: op.description } : {}),
           goalTemplate: op.goalTemplate,
-          subjectProfile: {
-            profileSlug,
-            ...(op.subjectProfile?.statusProperty
-              ? { statusProperty: op.subjectProfile.statusProperty }
-              : {}),
-          },
+          ...(profileSlug || op.subjectProfile
+            ? {
+                subjectProfile: {
+                  ...(op.subjectProfile ?? {}),
+                  ...(profileSlug ? { profileSlug } : {}),
+                },
+              }
+            : {}),
           ...(op.status ? { status: op.status } : {}),
           ...(workspaceId ? { workspaceId } : {}),
         });
@@ -1783,6 +1820,9 @@ export async function materializeCompositeGraph(
           flowDefinition: op.flowDefinition,
           ...(op.enabled === undefined ? {} : { enabled: op.enabled }),
           ...(workspaceId ? { workspaceId } : {}),
+          ...(op.triggerConfig ? { triggerConfig: op.triggerConfig } : {}),
+          ...(op.metadata ? { metadata: op.metadata } : {}),
+          ...(op.state ? { state: op.state } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, created.id, false);
         automationResults.push({
@@ -1881,21 +1921,41 @@ export async function materializeCompositeGraph(
         // the caller's stable namespace (a retry), link the prior entity instead of
         // re-creating. Keyed by `${namespace}:${op.ref}` — distinct ops have
         // distinct refs, so two same-named entities never collide.
-        const idemExternalId =
-          options?.idempotency && op.ref
+        //
+        // An imported file's STABLE key (an `import:` link the op declares,
+        // `import-stable-identity.ts`) is its key instead: the same file applied
+        // again — this proposal retried, or a second run's proposal filed before
+        // the first was approved — links the entity it already made, never a
+        // second one. Its link is registered by the `externalLinks` pass below.
+        const stableLink = options?.idempotency
+          ? op.externalLinks?.find((l) => isImportSourceProvider(l.provider))
+          : undefined;
+        const idemProvider =
+          stableLink?.provider ?? options?.idempotency?.provider;
+        const idemExternalId = stableLink
+          ? stableLink.externalId
+          : options?.idempotency && op.ref
             ? `${options.idempotency.namespace}:${op.ref}`
+            : undefined;
+        const idemSeenKey =
+          idemExternalId !== undefined
+            ? stableLink
+              ? `${stableLink.provider}\0${idemExternalId}`
+              : idemExternalId
             : undefined;
         let idemHitId: string | null = null;
         if (
           options?.idempotency &&
+          idemProvider &&
           idemExternalId &&
+          idemSeenKey &&
           !op.existingEntityId &&
           // Only honor a hit from a PRIOR call (a real retry). A hit on a key already
           // created in THIS call is a within-proposal duplicate ref → do NOT merge.
-          !idemSeenThisCall.has(idemExternalId)
+          !idemSeenThisCall.has(idemSeenKey)
         ) {
           idemHitId = await options.idempotency.lookup(
-            options.idempotency.provider,
+            idemProvider,
             idemExternalId
           );
         }
@@ -1935,7 +1995,7 @@ export async function materializeCompositeGraph(
           if (await options?.idempotency?.ownsRetry?.(idemHitId)) {
             linkedByRetry = true;
           }
-          if (idemExternalId) idemSeenThisCall.add(idemExternalId);
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         } else if (resolutionDecision && !resolutionDecision.keepBoth) {
           realId = resolutionDecision.receipt.entityId;
           linkedExisting = true;
@@ -2123,15 +2183,16 @@ export async function materializeCompositeGraph(
             }
           }
           // Register the op's stable key so a retry under the same namespace links
-          // this entity instead of re-creating it.
-          if (options?.idempotency && idemExternalId) {
+          // this entity instead of re-creating it. A stable import key is
+          // registered with the op's other `externalLinks` below.
+          if (options?.idempotency && idemExternalId && !stableLink) {
             await options.idempotency.register(
               realId,
               options.idempotency.provider,
               idemExternalId
             );
-            idemSeenThisCall.add(idemExternalId);
           }
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         }
 
         // External records this entity mirrors (a connection sync's Google event,

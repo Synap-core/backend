@@ -68,6 +68,8 @@ import { visibleSkillsWhere } from "../skills/visibility.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "../../connectors/external-dispatch-constants.js";
 import { AI_DECISION } from "../../lib/ai-events.js";
 import type { ObjectKind } from "./types.js";
+import { rowsOf } from "../../utils/execute-rows.js";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import { isUuid } from "@synap-core/types/property-render";
 
 /** `events.data.kind` for a capability run's ai_decision event (see runs/index.ts). */
@@ -148,6 +150,64 @@ export const PROBE_ORDER: ObjectKind[] = [
   "document",
   "entity",
 ];
+
+/**
+ * The id column(s) each probe matches on: a probe can only hit when a row of
+ * its table carries the id (every probe ANDs `eq(<table>.id, id)` onto its
+ * floor). `candidateKinds` asks all of them in ONE statement of primary-key
+ * lookups, so only the kinds that hold the id run their floored probe.
+ */
+export const PROBE_ID_COLUMNS: Partial<
+  Record<ObjectKind, readonly PgColumn[]>
+> = {
+  proposal: [proposals.id],
+  session: [focusSessions.id],
+  capability: [capabilities.id, skills.id, tools.id],
+  automation_run: [automationRuns.id],
+  playbook_run: [playbookRuns.id],
+  automation: [automations.id],
+  playbook: [playbooks.id],
+  agent: [users.id],
+  workspace: [workspaces.id],
+  project: [projects.id],
+  track: [projectTracks.id],
+  channel: [channels.id],
+  view: [views.id],
+  document: [documents.id],
+  entity: [entities.id],
+};
+
+/**
+ * The kinds whose table holds `id` at all, before any floor: one statement of
+ * primary-key lookups (each compared in the key's own type, so every lookup
+ * is an index probe). Why: the probes used to run one after another, so an id
+ * late in `PROBE_ORDER` (a view, a document, an entity: every pod admin
+ * `/open` page) paid up to fifteen floored round trips before its own (live,
+ * 11 Dec 2026: `diagnose.resolveOpen` 6.8 s cold, 0.2-0.6 s warm, the first
+ * hop of every `/open` page). A failed read THROWS, like every probe.
+ */
+export async function candidateKinds(id: string): Promise<Set<ObjectKind>> {
+  const entries = Object.entries(PROBE_ID_COLUMNS) as Array<
+    [ObjectKind, readonly PgColumn[]]
+  >;
+  const holds = (column: PgColumn) =>
+    drizzleSql`EXISTS (SELECT 1 FROM ${column.table} WHERE ${column} = ${
+      column.getSQLType() === "uuid"
+        ? drizzleSql`${id}::uuid`
+        : drizzleSql`${id}`
+    })`;
+  const columns = entries.map(
+    ([kind, cols]) =>
+      drizzleSql`(${drizzleSql.join(cols.map(holds), drizzleSql` OR `)}) AS ${drizzleSql.identifier(kind)}`
+  );
+  const res = await db.execute(
+    drizzleSql`SELECT ${drizzleSql.join(columns, drizzleSql`, `)}`
+  );
+  const row = rowsOf<Record<string, unknown>>(res)[0] ?? {};
+  return new Set(
+    entries.filter(([kind]) => row[kind] === true).map(([kind]) => kind)
+  );
+}
 
 /** True for a complete UUID — the only shape any probed column can hold. */
 export function isFullUuid(id: string): boolean {
@@ -665,10 +725,15 @@ export async function resolveObjectKind(
   // order) so that constant is load-bearing: its test protects real resolution
   // precedence, and reordering it — e.g. floating the broad `entity` catch above
   // `proposal` — actually changes behaviour instead of silently diverging.
+  // Only a kind whose table holds the id can hit, so only those run their
+  // floored probe, still in PROBE_ORDER: the answer is the one the full
+  // sequence gave, without its misses (`candidateKinds`).
   const byKind = new Map(probes.map((p) => [p.kind, p]));
+  const held = await candidateKinds(id);
   for (const kind of PROBE_ORDER) {
     const probe = byKind.get(kind);
-    if (!probe) continue;
+    // A kind with no id column listed is always probed (never skipped).
+    if (!probe || (PROBE_ID_COLUMNS[kind] && !held.has(kind))) continue;
     const hit = await probe.run();
     if (hit) return { kind, id, ...hit };
   }

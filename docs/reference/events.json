@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 174,
+  "eventCount": 176,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3416,6 +3416,44 @@
       "domain": "Packages",
       "description": "An installed package's update was undone.",
       "subject": { "type": "package", "id": "the installed package" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "RENDERER_PACK_CHOICES_UPDATED",
+      "type": "renderer_pack.update.completed",
+      "label": "Renderer packs chosen",
+      "domain": "Packages",
+      "description": "A person changed which renderer pack draws each content type, pod-wide.",
+      "subject": { "type": "renderer_pack", "id": "the pod's pack choices" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "RENDERER_PACK_REMOVED",
+      "type": "renderer_pack.delete.completed",
+      "label": "Renderer pack removed",
+      "domain": "Packages",
+      "description": "A person removed an installed renderer pack from the pod.",
+      "subject": { "type": "renderer_pack", "id": "the removed pack's slug" },
       "source": "pod",
       "class": "fact",
       "reach": "log",

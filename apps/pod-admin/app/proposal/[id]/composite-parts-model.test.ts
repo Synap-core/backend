@@ -252,3 +252,59 @@ describe("turnOnRecords — what a turn-on request switches on", () => {
     );
   });
 });
+
+/**
+ * A plan's playbook shows what starts it once approved: each activator
+ * becomes a live rule, so a card with only its name let a person approve a
+ * weekday 7:00 run handed to an agent without seeing it. Rows that rule out
+ * the old card: a collector names no subject in words (never an empty kind),
+ * a clock reads as its schedule, a hand-off says so, the tools are listed.
+ */
+describe("compositeItems — a plan's playbook", () => {
+  const graph: ProposalReviewGraph = {
+    entities: [],
+    relations: [],
+    entityCount: 0,
+    relationCount: 0,
+    facetCount: 0,
+    playbooks: [
+      {
+        ref: "digest",
+        name: "Morning digest",
+        goalTemplate: "Collect what changed overnight",
+        subjectProfileSlug: "",
+        bornStatus: "active",
+        noSubject: true,
+        activators: [
+          {
+            on: "schedule",
+            mode: "run",
+            cron: "0 7 * * 1-5",
+            timezone: "Europe/Paris",
+            handToAgentId: "agent-1",
+          },
+        ],
+        tools: ["web_search"],
+        stageCount: 2,
+      },
+    ],
+  };
+
+  it("draws the starts, the tools, the steps and the missing subject", () => {
+    const items = compositeItems(
+      graph,
+      { operations: [{ op: "create_playbook", ref: "digest" }] },
+      () => undefined
+    );
+    const record = items.find((i) => i.shape === "record");
+    if (record?.shape !== "record") throw new Error("no record drawn");
+    const byKey = Object.fromEntries(
+      record.record.fields.map((f) => [f.key, JSON.stringify(f.after)])
+    );
+    expect(byKey.subject).toMatch(/collects on its schedule/);
+    expect(byKey.startsOn).toMatch(/handed to the AI/);
+    expect(byKey.startsOn).toMatch(/7/);
+    expect(byKey.tools).toContain("web_search");
+    expect(byKey.stages).toMatch(/2 steps/);
+  });
+});

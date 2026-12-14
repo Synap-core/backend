@@ -385,10 +385,15 @@ export interface HostModuleSource {
 export function useHostModules(
   enabled = true,
   code = "",
-  source: HostModuleSource | null = null
+  source: HostModuleSource | null = null,
+  /**
+   * The installed pack that owns the cell (`packOfCell`, decision d69849d3):
+   * its frame runs on that pack's own set. Absent: the default pack's.
+   */
+  bundleSlug?: string
 ): HostModulesState {
   const podManifestQuery = trpc.renderers.hostModuleManifest.useQuery(
-    undefined,
+    bundleSlug ? { bundleSlug } : undefined,
     {
       // A local pack's frame reads its own manifest, never the pod's.
       enabled: enabled && source === null,

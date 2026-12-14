@@ -11,14 +11,19 @@
  * only by that poll.
  *
  * The engine itself (`synap update`) never decides WHEN to run — that is this
- * setting's job, through whichever caller runs it (the CP rolling update today,
- * a host-side timer later). A caller that runs it passes `--release <channel>`
- * explicitly from `channel` here; `SYNAP_UPDATE_CHANNEL` in deploy/.env stays
- * only the default for an operator typing a bare `synap update`.
+ * setting's job, through whichever caller runs it: the CP rolling update, and
+ * the host's own nightly timer (founder, 11 Dec 2026, options A+C). The host
+ * reads the setting from a FILE this backend writes in its own folder
+ * (`state/update-setting/updates.json`, below), and follows it only when the
+ * owner chose it (`explicit`); a pod nobody configured keeps its timer as
+ * installed. What the host then does comes back in `state/auto-update.json`
+ * (`readHostAutoUpdate`). `SYNAP_UPDATE_CHANNEL` in deploy/.env stays the
+ * default for an operator typing a bare `synap update`.
  */
 
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 // ── U3: the setting ──────────────────────────────────────────────────────────
 
@@ -83,6 +88,261 @@ export function parseUpdateSettingsPatch(
     if (key !== "auto" && key !== "channel") return null;
   }
   return Object.keys(patch).length > 0 ? patch : null;
+}
+
+// ── The setting on the host (founder, 11 Dec 2026, options A+C) ─────────────
+
+/**
+ * The backend's own writable folder for the setting (compose: a nested rw
+ * mount on the `backend` service only; heal keeps it owned by uid 10001).
+ * Never `state/update-policy.json`: that file is the host operator's.
+ */
+export const UPDATE_SETTING_DIR =
+  process.env.SYNAP_UPDATE_SETTING_DIR ||
+  "/opt/synap/deploy/state/update-setting";
+export const UPDATE_SETTING_FILE = "updates.json";
+
+/** `state/update-setting/updates.json` — exactly these five keys. */
+export interface HostUpdateSettingFile {
+  version: 1;
+  auto: boolean;
+  channel: UpdateChannel;
+  /** The owner chose it: the host follows the file only then. */
+  explicit: boolean;
+  updatedAt: string;
+}
+
+export function renderHostUpdateSetting(
+  setting: PodUpdateSettings & { explicit: boolean },
+  now: Date = new Date()
+): HostUpdateSettingFile {
+  return {
+    version: 1,
+    auto: setting.auto,
+    channel: setting.channel,
+    explicit: setting.explicit,
+    updatedAt: now.toISOString(),
+  };
+}
+
+/** True when the host file already says what the DB says (`updatedAt` aside). */
+export function hostUpdateSettingMatches(
+  text: string | null,
+  setting: PodUpdateSettings & { explicit: boolean }
+): boolean {
+  if (text === null) return false;
+  try {
+    const f = JSON.parse(text) as Record<string, unknown> | null;
+    return (
+      !!f &&
+      f.version === 1 &&
+      f.auto === setting.auto &&
+      f.channel === setting.channel &&
+      f.explicit === setting.explicit
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface HostSettingFs {
+  read(p: string): Promise<string>;
+  write(p: string, text: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  unlink(p: string): Promise<void>;
+}
+
+const hostSettingFs: HostSettingFs = {
+  read: (p) => readFile(p, "utf-8"),
+  // 0644: root (heal, the update engine) and `synap doctor` read it; no secret.
+  write: (p, text) => writeFile(p, text, { mode: 0o644 }),
+  rename: (from, to) => rename(from, to),
+  unlink: (p) => unlink(p),
+};
+
+/**
+ * Writes the setting file (tmp + rename inside the folder). Throws on failure;
+ * never creates the folder (it is the mount: absent = this pod has no host
+ * door for it, ENOENT).
+ */
+export async function writeHostUpdateSetting(
+  setting: PodUpdateSettings & { explicit: boolean },
+  opts: { dir?: string; fs?: HostSettingFs; now?: Date } = {}
+): Promise<void> {
+  const dir = opts.dir ?? UPDATE_SETTING_DIR;
+  const fs = opts.fs ?? hostSettingFs;
+  const path = join(dir, UPDATE_SETTING_FILE);
+  const tmp = join(dir, `.${UPDATE_SETTING_FILE}.${randomUUID()}.tmp`);
+  const text = `${JSON.stringify(renderHostUpdateSetting(setting, opts.now))}\n`;
+  try {
+    await fs.write(tmp, text);
+    await fs.rename(tmp, path);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
+ * The self-heal of a missed write (a failed PUT write, a pod restored from a
+ * backup, a folder heal only just gave to the backend): writes the file only
+ * when it differs from what the DB says. Throws when the DB read or the write
+ * fails; an unreadable file is rewritten.
+ */
+export async function reconcileHostUpdateSetting(deps: {
+  readSettingsRaw: () => Promise<unknown>;
+  dir?: string;
+  fs?: HostSettingFs;
+  now?: Date;
+}): Promise<"written" | "unchanged"> {
+  const setting = resolvePodUpdateSettings(await deps.readSettingsRaw());
+  const dir = deps.dir ?? UPDATE_SETTING_DIR;
+  const fs = deps.fs ?? hostSettingFs;
+  const current = await fs
+    .read(join(dir, UPDATE_SETTING_FILE))
+    .catch(() => null);
+  if (hostUpdateSettingMatches(current, setting)) return "unchanged";
+  await writeHostUpdateSetting(setting, { dir, fs, now: deps.now });
+  return "written";
+}
+
+// ── What the host does about it: state/auto-update.json ─────────────────────
+
+/** Written by every heal tick (`synap` `_ue_auto_update_status_write`). */
+export const AUTO_UPDATE_STATUS_PATH =
+  process.env.SYNAP_AUTO_UPDATE_STATUS_PATH ||
+  "/opt/synap/deploy/state/auto-update.json";
+
+const TIMER_STATES = [
+  "enabled",
+  "disabled",
+  "masked",
+  "not-installed",
+  "no-systemd",
+  "other",
+] as const;
+const DECIDED_BY = ["operator", "pod", "env", "default"] as const;
+const FILE_READS = ["ok", "absent", "invalid"] as const;
+
+export type HostDecidedBy = (typeof DECIDED_BY)[number];
+
+export interface HostAutoUpdate {
+  checkedAt: string;
+  /** synap-update.timer as systemd has it. */
+  timer: (typeof TIMER_STATES)[number];
+  /** What the next nightly run would use. `invalid`: the operator's value is not valid. */
+  effective: {
+    auto: boolean;
+    channel: "stable" | "fast" | "source" | "invalid";
+    window: string;
+    pinned: boolean;
+  };
+  /** Where each effective value came from. */
+  source: {
+    auto: HostDecidedBy;
+    channel: HostDecidedBy;
+    window: HostDecidedBy;
+    pinned: HostDecidedBy;
+  };
+  /** The operator's state/update-policy.json. */
+  operator: (typeof FILE_READS)[number];
+  /** The setting file as the host read it. */
+  pod: {
+    read: (typeof FILE_READS)[number];
+    auto: boolean | null;
+    channel: UpdateChannel | null;
+    explicit: boolean | null;
+  };
+}
+
+/** `absent` (no heal tick wrote it yet) and `unreadable` are different facts. */
+export type HostAutoUpdateRead =
+  | ({ read: "ok" } & HostAutoUpdate)
+  | { read: "absent" }
+  | { read: "unreadable"; detail: string };
+
+const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T =>
+  typeof v === "string" && (list as readonly string[]).includes(v);
+
+const EFFECTIVE_CHANNELS = ["stable", "fast", "source", "invalid"] as const;
+
+const record = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+
+/** A version-1 status, or null. Strict: a value outside its enum is not one. */
+export function parseHostAutoUpdate(raw: unknown): HostAutoUpdate | null {
+  const r = record(raw);
+  const e = record(r?.effective);
+  const s = record(r?.source);
+  const p = record(r?.pod);
+  if (!r || !e || !s || !p || r.version !== 1) return null;
+  const { checkedAt, timer, operator } = r;
+  const { auto, channel, window, pinned } = e;
+  const { read } = p;
+  const src = [s.auto, s.channel, s.window, s.pinned];
+  if (
+    typeof checkedAt !== "string" ||
+    !oneOf(TIMER_STATES, timer) ||
+    typeof auto !== "boolean" ||
+    !oneOf(EFFECTIVE_CHANNELS, channel) ||
+    typeof window !== "string" ||
+    typeof pinned !== "boolean" ||
+    !oneOf(FILE_READS, operator) ||
+    !oneOf(FILE_READS, read)
+  ) {
+    return null;
+  }
+  const [sa, sc, sw, sp] = src;
+  if (
+    !oneOf(DECIDED_BY, sa) ||
+    !oneOf(DECIDED_BY, sc) ||
+    !oneOf(DECIDED_BY, sw) ||
+    !oneOf(DECIDED_BY, sp)
+  ) {
+    return null;
+  }
+  const ok = read === "ok";
+  const { auto: podAuto, channel: podChannel, explicit: podExplicit } = p;
+  return {
+    checkedAt: checkedAt.slice(0, 40),
+    timer,
+    effective: { auto, channel, window: window.slice(0, 20), pinned },
+    source: { auto: sa, channel: sc, window: sw, pinned: sp },
+    operator,
+    pod: {
+      read,
+      auto: ok && typeof podAuto === "boolean" ? podAuto : null,
+      channel: ok && isUpdateChannel(podChannel) ? podChannel : null,
+      explicit: ok && typeof podExplicit === "boolean" ? podExplicit : null,
+    },
+  };
+}
+
+export async function readHostAutoUpdate(
+  path: string = AUTO_UPDATE_STATUS_PATH,
+  read: (p: string) => Promise<string> = (p) => readFile(p, "utf-8")
+): Promise<HostAutoUpdateRead> {
+  let text: string;
+  try {
+    text = await read(path);
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    if (code === "ENOENT") return { read: "absent" };
+    return {
+      read: "unreadable",
+      detail: typeof code === "string" ? code : "read failed",
+    };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { read: "unreadable", detail: "not JSON" };
+  }
+  const status = parseHostAutoUpdate(raw);
+  return status
+    ? { read: "ok", ...status }
+    : { read: "unreadable", detail: "not a version-1 status" };
 }
 
 // ── U4: the last outcome ─────────────────────────────────────────────────────
@@ -200,17 +460,21 @@ export interface PodUpdatesStatus {
   settings: (PodUpdateSettings & { explicit: boolean }) | null;
   settingsRead: "ok" | "failed";
   lastUpdate: LastUpdateRead;
+  /** What the host does about automatic updates (`state/auto-update.json`). */
+  host: HostAutoUpdateRead;
 }
 
 /**
- * `updates` on `GET /api/provision/status`. Never throws: each half degrades to
- * its own failed state. Contains no secret — the setting and outcome metadata.
+ * `updates` on `GET /api/provision/status`. Never throws: each part degrades to
+ * its own failed state. Contains no secret — the setting, outcome metadata and
+ * the host's auto-update state.
  */
 export async function buildPodUpdatesStatus(deps: {
   readSettingsRaw: () => Promise<unknown>;
   readLastUpdate: () => Promise<LastUpdateRead>;
+  readHostAutoUpdate: () => Promise<HostAutoUpdateRead>;
 }): Promise<PodUpdatesStatus> {
-  const [settingsResult, lastUpdate] = await Promise.all([
+  const [settingsResult, lastUpdate, host] = await Promise.all([
     deps.readSettingsRaw().then(
       (raw) => ({ ok: true as const, raw }),
       () => ({ ok: false as const })
@@ -219,6 +483,10 @@ export async function buildPodUpdatesStatus(deps: {
       read: "failed",
       error: err instanceof Error ? err.message : String(err),
     })),
+    deps.readHostAutoUpdate().catch((): HostAutoUpdateRead => ({
+      read: "unreadable",
+      detail: "read failed",
+    })),
   ]);
   return {
     settings: settingsResult.ok
@@ -226,5 +494,6 @@ export async function buildPodUpdatesStatus(deps: {
       : null,
     settingsRead: settingsResult.ok ? "ok" : "failed",
     lastUpdate,
+    host,
   };
 }

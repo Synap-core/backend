@@ -18,7 +18,7 @@ import {
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
-import { ASK_INPUT } from "./ask-wire-schema.js";
+import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
 import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-table.js";
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
@@ -51,6 +51,7 @@ import {
 } from "@synap-core/types/surfaces";
 import { DENIED_BY_RULE_REASON } from "@synap/governance-policy";
 import { workClockIn } from "@synap-core/types/work-clock";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   SESSION_STATUSES,
   TERMINAL_SESSION_STATUSES,
@@ -1829,7 +1830,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
+        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
         DOCUMENT_RULES,
       input: z.object({
         attachTo: z
@@ -3746,6 +3747,7 @@ export function toolDefinitions() {
           .describe(
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         sessionId: z
           .string()
           .optional()
@@ -5199,7 +5201,7 @@ export function toolDefinitions() {
             )
             .optional()
             .describe(
-              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
+              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes; also `metadata` (dataContract), `state`, as synap_create_automation. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
             )
         ),
         rules: groupedInput(
@@ -5255,7 +5257,7 @@ export function toolDefinitions() {
             .array(z.record(z.string(), z.unknown()))
             .optional()
             .describe(
-              "{ref, name, goalTemplate, subjectProfileRef | subjectProfile, workspaceRef?, status?}; flows run it by playbookName."
+              "The playbooks.create body (stages, expectedOutputs, activators, criteria…) + ref, subjectProfileRef?, workspaceRef?; no subject = a schedule activator. Flows run it by playbookName."
             )
         ),
         views: groupedInput(
@@ -6798,7 +6800,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField."
+            "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none."
           ),
         initialContent: z
           .record(z.string(), z.unknown())
@@ -7121,6 +7123,7 @@ export function toolDefinitions() {
             "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
           ),
         ask: ASK_INPUT.optional(),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         toSessionId: z
           .string()
           .optional()
@@ -7926,6 +7929,10 @@ export function toolDefinitions() {
           .describe(
             "ISO-8601 instant with offset (e.g. '2026-12-31T00:00:00Z') after which the rule stops applying. A non-instant is refused rather than stored."
           ),
+        strength: z
+          .enum(RULE_STRENGTHS)
+          .optional()
+          .describe("guidance (default) or must: how hard it is meant."),
       }),
     }),
     defineTool({
@@ -8003,6 +8010,10 @@ export function toolDefinitions() {
           .describe(
             "true keeps (or returns) the rule to DRAFT — nothing compiled, nothing can fire. Omitted/false = live: a draft is ACTIVATED (recompiled, refused by clause if it has a hole)."
           ),
+        strength: z
+          .enum(RULE_STRENGTHS)
+          .optional()
+          .describe("guidance or must. Omit to keep it."),
       }),
     }),
     defineTool({

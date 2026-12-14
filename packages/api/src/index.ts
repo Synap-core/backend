@@ -438,6 +438,9 @@ export {
   notifyIntelligenceServiceUnhealthy,
   type NotifyIntelligenceServiceUnhealthyInput,
 } from "./services/connection-health/notify-service-unhealthy.js";
+// Exported for @synap/jobs' `registerParkedEventsSignal` IoC slot (the
+// event outbox sweeper's parked types → one bell card per type per day).
+export { raiseParkedEventSignals } from "./services/event-outbox/parked-events-signal.js";
 export {
   runCalBackfill,
   type RunCalBackfillResult,
@@ -608,6 +611,9 @@ export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.j
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
 // gate held because AI was not available grades again when AI is back.
 export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
+// Exported for @synap/jobs' `registerAskCloser` IoC slot (A7): a question's
+// Wait closes it through the slot door, in the Wait's own transaction.
+export { closeAskOnWait } from "./services/focus-sessions/close-ask.js";
 // Exported for @synap/jobs' `registerAiAvailabilityNotifier` IoC slot: the
 // payers' notice when the pulled AI availability changes (W3 C5).
 export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js";
@@ -751,6 +757,7 @@ export {
 } from "./services/reconcile-installed-packs.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,

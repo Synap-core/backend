@@ -188,15 +188,20 @@ export async function triggerAutoRespond(params: {
       },
       {
         ...A2AI_TRIGGER_JOB_OPTIONS,
-        // One in-flight/queued job per user message — concurrent double-enqueue
-        // collapses to a single IS turn (pod chat_turns also key on this id).
+        // Labels the job with its message. NOT a dedup: on this
+        // standard-policy queue a bare key is unique under no index (pg-boss
+        // 10.4.2), so a double-enqueue is two jobs; the turn ledger
+        // (`chat_turns`, keyed on this id) is what makes it ONE IS turn
+        // (A2AI_TRIGGER_JOB_OPTIONS says why there is no window).
         singletonKey: params.userMessageId,
       }
     );
     if (jobId === null) {
+      // pg-boss inserted nothing (a conflicting job id); the bare
+      // singletonKey never causes this on a standard queue.
       logger.info(
         { channelId: params.channelId, userMessageId: params.userMessageId },
-        "triggerAutoRespond: a job for this message was already queued"
+        "triggerAutoRespond: pg-boss queued no job for this message"
       );
     }
     return true;

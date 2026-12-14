@@ -387,14 +387,14 @@ export async function attachGrantsOrRevoke(args: {
     for (const grant of args.grants) {
       if (
         grant.roleId &&
-        !(await new GrantRoleRepository(db).findOwned(
+        !(await new GrantRoleRepository(db).findUsable(
           args.onBehalfOf,
           grant.roleId
         ))
       )
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "That role is not one of yours.",
+          message: "That role is not available to you.",
         });
     }
     await new GrantRepository(db).attachMany(

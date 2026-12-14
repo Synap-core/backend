@@ -337,6 +337,9 @@ describe("content is drawn, never injected", () => {
         // `work-map` cell, placed directly (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // The icon picker on a space's or project's header mark: the
+        // bundle's `icon-picker` cell, placed directly.
+        join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
         join("app", "_lib", "graph-cell", "graph-cell.tsx"),
@@ -453,6 +456,8 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
+        // The icon picker cell on the header mark of a space or project.
+        join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
         // The work map on the project's goals page and the goal page: one
         // frame per page, anchored to the project (`work-map.test.tsx`).

@@ -15,7 +15,13 @@
  *           last `days` days, at most the log's retention): ops answered,
  *           ops refused (FRAME_READ_UNDECLARED), declared but never used,
  *           asked but not declared. Only rows the caller may see: a row in a
- *           space it reads, or its own.
+ *           space it reads, or its own. And per LOAD (`loads`, the last
+ *           {@link LOAD_WINDOW_DAYS} days whatever `days` says): how many
+ *           frame loads (distinct `load_id`; a row without one is not a
+ *           load, counted apart as `readsWithoutLoad`), the p50 and max
+ *           calls per load, the p50 and max depth per load, and the default
+ *           budget they are compared with (observe only). ONE grouped read
+ *           for every surface of the inspection.
  *   tokens  hard-coded colours and fonts in the stored code (inspect-lint).
  *   a11y    static accessibility lint of the stored HTML (inspect-lint).
  *   render  always unavailable here: the pod has no browser. A screenshot
@@ -23,7 +29,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, and, eq, or, inArray } from "@synap/database";
+import { db, and, drizzleSql, eq, or, inArray } from "@synap/database";
 import {
   cellInstances,
   documents,
@@ -34,6 +40,7 @@ import {
 import { storage } from "@synap/storage";
 import { count, gte, max, type SQL } from "drizzle-orm";
 import {
+  CELL_BRIDGE_DEFAULT_READ_BUDGET,
   CELL_FRAME_MAX_BYTES,
   FRAME_READ_UNDECLARED,
   storedDeclaredReads,
@@ -45,6 +52,7 @@ import { scopedDb } from "../../access/scoped-db.js";
 import type { AccessContext } from "../../access/context.js";
 import type { Principal } from "../../access/door.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { rowsOf } from "../../utils/execute-rows.js";
 import {
   callerPrincipal,
   callerReadsLens,
@@ -105,6 +113,24 @@ export interface SurfaceReads {
   declaredUnused: string[];
   /** Ops it asked for that the declaration does not name (all, when it declares nothing). */
   usedUndeclared: string[];
+  /** Its reads per frame LOAD, the last {@link LOAD_WINDOW_DAYS} days. */
+  loads: SurfaceLoads;
+}
+
+/** How many reads one frame load of a surface makes, and how deep (observe only). */
+export interface SurfaceLoads {
+  days: number;
+  since: string;
+  /** Frame loads seen (distinct load ids). A read logged without one is not a load. */
+  loads: number;
+  /** Reads logged without a load id in the window (a host older than the load measure). */
+  readsWithoutLoad: number;
+  /** Calls per load; null when there is no load. */
+  calls: { p50: number; max: number } | null;
+  /** Depth per load (its deepest read); null when no load carried a depth. */
+  depth: { p50: number; max: number } | null;
+  /** What these are compared with: the default read budget of one load. */
+  budget: { calls: number; depth: number };
 }
 
 export interface ReadsReport {
@@ -416,11 +442,129 @@ async function readLog(
     .groupBy(frameReadLog.op, frameReadLog.allowed);
 }
 
+/** The per-load window: a constant bound, whatever the inspection's `days`. */
+export const LOAD_WINDOW_DAYS = 7;
+
+/** One surface whose loads are read, in the space its reads are floored to. */
+interface LoadTarget {
+  surfaceKind: "cell" | "document";
+  key: string;
+  logSpace: string | null;
+}
+
+const loadKey = (surfaceKind: string, key: string) =>
+  `${surfaceKind}\u0000${key}`;
+
+/**
+ * Reads per frame load of every surface in `targets`, in ONE grouped read:
+ * rows of the window grouped by (surface, load id), then per surface the
+ * loads counted (rows with no load id form one group of their own, counted
+ * apart, never a load), the p50 (`percentile_disc`: an observed value) and
+ * max of calls and of depth. The same floor as `readLog`.
+ */
+async function readLoads(
+  ctx: InspectContext,
+  targets: LoadTarget[],
+  since: Date,
+  readable: string[],
+  boundSpace: string | null
+): Promise<Map<string, SurfaceLoads>> {
+  const empty = (): SurfaceLoads => ({
+    days: LOAD_WINDOW_DAYS,
+    since: since.toISOString(),
+    loads: 0,
+    readsWithoutLoad: 0,
+    calls: null,
+    depth: null,
+    budget: { ...CELL_BRIDGE_DEFAULT_READ_BUDGET },
+  });
+  const out = new Map<string, SurfaceLoads>(
+    targets.map((t) => [loadKey(t.surfaceKind, t.key), empty()])
+  );
+  if (targets.length === 0) return out;
+  const floor: SQL | undefined =
+    readable.length > 0
+      ? or(
+          inArray(frameReadLog.workspaceId, readable),
+          eq(frameReadLog.userId, ctx.userId)
+        )
+      : eq(frameReadLog.userId, ctx.userId);
+  const which = or(
+    ...targets.map((t) =>
+      and(
+        eq(frameReadLog.surfaceKind, t.surfaceKind),
+        eq(frameReadLog.surfaceKey, t.key),
+        t.logSpace ? eq(frameReadLog.workspaceId, t.logSpace) : undefined
+      )
+    )
+  );
+  const where = and(
+    gte(frameReadLog.at, since),
+    which,
+    // A bound key reads its own space's rows only, its person's included.
+    boundSpace ? eq(frameReadLog.workspaceId, boundSpace) : undefined,
+    floor
+  );
+  const result = await db.execute(drizzleSql`
+    with per_load as (
+      select
+        ${frameReadLog.surfaceKind} as surface_kind,
+        ${frameReadLog.surfaceKey} as surface_key,
+        ${frameReadLog.loadId} as load_id,
+        count(*)::int as calls,
+        max(${frameReadLog.depth})::int as depth
+      from ${frameReadLog}
+      where ${where}
+      group by ${frameReadLog.surfaceKind}, ${frameReadLog.surfaceKey}, ${frameReadLog.loadId}
+    )
+    select
+      surface_kind,
+      surface_key,
+      (count(*) filter (where load_id is not null))::int as loads,
+      coalesce(sum(calls) filter (where load_id is null), 0)::int as reads_without_load,
+      percentile_disc(0.5) within group (order by calls) filter (where load_id is not null) as p50_calls,
+      (max(calls) filter (where load_id is not null))::int as max_calls,
+      percentile_disc(0.5) within group (order by depth) filter (where load_id is not null) as p50_depth,
+      (max(depth) filter (where load_id is not null))::int as max_depth
+    from per_load
+    group by surface_kind, surface_key`);
+  const num = (v: unknown) =>
+    v === null || v === undefined ? null : Number(v);
+  for (const r of rowsOf<{
+    surface_kind: string;
+    surface_key: string;
+    loads: number;
+    reads_without_load: number;
+    p50_calls: unknown;
+    max_calls: unknown;
+    p50_depth: unknown;
+    max_depth: unknown;
+  }>(result)) {
+    const entry = out.get(loadKey(r.surface_kind, r.surface_key));
+    if (!entry) continue;
+    const p50Calls = num(r.p50_calls);
+    const maxCalls = num(r.max_calls);
+    const p50Depth = num(r.p50_depth);
+    const maxDepth = num(r.max_depth);
+    entry.loads = Number(r.loads);
+    entry.readsWithoutLoad = Number(r.reads_without_load);
+    entry.calls =
+      p50Calls !== null && maxCalls !== null
+        ? { p50: p50Calls, max: maxCalls }
+        : null;
+    entry.depth =
+      p50Depth !== null && maxDepth !== null
+        ? { p50: p50Depth, max: maxDepth }
+        : null;
+  }
+  return out;
+}
+
 /** Compare what a surface declares with what its frame asked for. */
 function compareReads(
   declared: CellBridgeDeclaredReads | null,
   rows: Array<{ op: string; allowed: boolean; n: number; lastAt: Date | null }>
-): Omit<SurfaceReads, "surfaceKind" | "key" | "declared"> {
+): Omit<SurfaceReads, "surfaceKind" | "key" | "declared" | "loads"> {
   const toCount = (r: (typeof rows)[number]): OpCount => ({
     op: r.op,
     count: Number(r.n),
@@ -506,25 +650,48 @@ async function readsSection(
             permits(scope, { subject: "event", action: "read", workspaceId })
           ))
     );
-    const surfaces: SurfaceReads[] = [];
-    for (const s of logged) {
-      const rows = await readLog(
+    // A page reads in its own space; a cell in the host's lens.
+    const logSpaceOf = (s: (typeof logged)[number]) =>
+      s.surfaceKind === "document" ? null : target.logSpace;
+    const loadSince = new Date(Date.now() - LOAD_WINDOW_DAYS * 86_400_000);
+    // The per-op reads and the one per-load read run together.
+    const [surfaces, loads] = await Promise.all([
+      (async () => {
+        const out: Array<Omit<SurfaceReads, "loads">> = [];
+        for (const s of logged) {
+          const rows = await readLog(
+            ctx,
+            s.surfaceKind,
+            s.key,
+            logSpaceOf(s),
+            since,
+            readable,
+            boundSpace
+          );
+          out.push({ ...s, ...compareReads(s.declared, rows) });
+        }
+        return out;
+      })(),
+      readLoads(
         ctx,
-        s.surfaceKind,
-        s.key,
-        // A page reads in its own space; a cell in the host's lens.
-        s.surfaceKind === "document" ? null : target.logSpace,
-        since,
+        logged.map((s) => ({
+          surfaceKind: s.surfaceKind,
+          key: s.key,
+          logSpace: logSpaceOf(s),
+        })),
+        loadSince,
         readable,
         boundSpace
-      );
-      surfaces.push({ ...s, ...compareReads(s.declared, rows) });
-    }
+      ),
+    ]);
     return {
       status: "ok",
       days,
       since: since.toISOString(),
-      surfaces,
+      surfaces: surfaces.map((s) => ({
+        ...s,
+        loads: loads.get(loadKey(s.surfaceKind, s.key))!,
+      })),
       notLogged,
     };
   } catch (err) {

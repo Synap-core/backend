@@ -52,12 +52,15 @@ export function OpenObject({
   width,
   reader,
   modes,
+  shareDocumentId,
   ...props
 }: ObjectPageProps & {
   width?: ReceiverWidth;
   reader?: ReaderLayout | null;
   /** The reader bar's modes (a document's Read · Source); reader only. */
   modes?: ReaderModes | null;
+  /** The document Share's Download section copies; reader only. */
+  shareDocumentId?: string | null;
 }) {
   if (reader) {
     return (
@@ -67,6 +70,7 @@ export function OpenObject({
         facts={props.facts}
         advanced={props.advanced}
         modes={modes}
+        shareDocumentId={shareDocumentId}
       >
         {props.children}
       </OpenReader>

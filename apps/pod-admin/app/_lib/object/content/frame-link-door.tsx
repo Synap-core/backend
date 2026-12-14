@@ -55,7 +55,11 @@ export function useFrameLinkDoor(
       ...browserFrameLinkEnv(setAsking),
       // Beside a map with its own panel, nothing opens beside too: one
       // side panel per screen (an object the map opens changes the page).
-      ...(besideOpen && !selection ? { beside: besideOpen } : {}),
+      // An object page with a step panel keeps its opens as they were
+      // (`opens: "pass"`: the open clears the step first).
+      ...(besideOpen && (!selection || selection.opens === "pass")
+        ? { beside: besideOpen }
+        : {}),
     }),
     [besideOpen, selection]
   );

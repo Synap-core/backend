@@ -116,7 +116,9 @@ describe("@synap-core/types does not import @synap/database", () => {
         .map((s) => `${relative(PKG, f)} → ${s}`)
     );
     expect(offenders).toEqual([]);
-  });
+    // Parses every compiled file (~1.7 s idle, past 5 s on a loaded devbox):
+    // the default 5 s timeout made this a load flake, not a finding.
+  }, 30_000);
 
   it("package.json declares no dependency on the database package", () => {
     const pkg = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8"));

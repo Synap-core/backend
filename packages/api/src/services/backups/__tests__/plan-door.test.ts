@@ -112,13 +112,15 @@ async function refusal(p: Promise<unknown>): Promise<PlanRefusal> {
 }
 
 describe("backup plan door", () => {
-  it("nothing saved: the default copies the database hourly and files with it, to every place the host has", async () => {
+  // Decision D7 (founder, 10 Dec 2026): every 6 h by default; hourly stays a
+  // choice, and a saved plan keeps its cadence.
+  it("nothing saved: the default copies the database every 6 h and files with it, to every place the host has", async () => {
     const v = await readPlan(harness());
     expect(v.source).toBe("default");
     expect(v.plan.enabled).toBe(true);
     expect(v.plan.database).toEqual({
       enabled: true,
-      everyMinutes: 60,
+      everyMinutes: 360,
       destinations: ["offsite"],
       added: [],
     });

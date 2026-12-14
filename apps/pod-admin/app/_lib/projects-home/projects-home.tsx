@@ -4,7 +4,8 @@
  * The projects Home: the Home of someone who OPERATES PROJECTS (founder, 9 Dec
  * 2026, decision 22027855, mockup "Home D2"). This screen renders ONE
  * person's set of projects so they can open anything, see where each project
- * stands and what needs them. Running the pod itself is the Pod page's.
+ * stands and what needs them. Running the pod itself is the Status and
+ * Safety pages'.
  *
  * Top to bottom, in the one main region:
  *   1. the pill          — the pod's search, typed here (`home-pill.tsx`);
@@ -18,7 +19,7 @@
  *      Agents at work    — `agentUsers.roster` (duty, where, live) and
  *                          `lifecycle.moving` (what each is on);
  *   4. one stuck line    — the stuck-work health checks (`diagnose.global`),
- *                          a door to the Pod page where each is listed.
+ *                          a door to the Status page where each is listed.
  *
  * What each section shows is decided in `projects-home-model.ts`. Every
  * section owns its reads and says its own failure with Retry: one failed
@@ -581,7 +582,7 @@ function StuckWorkLine() {
   if (!line) return null;
   return (
     <Link
-      href={`${navSection("pod").href}#${POD_HEALTH_ANCHOR}`}
+      href={`${navSection("status").href}#${POD_HEALTH_ANCHOR}`}
       prefetch={false}
       className={`flex min-h-11 items-center gap-3 px-4 py-2.5 text-[12.5px] transition-colors hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${BOX}`}
     >

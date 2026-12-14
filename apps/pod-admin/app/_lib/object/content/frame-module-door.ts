@@ -144,16 +144,19 @@ export function handleFrameModuleRequest(
 export function useFrameModuleDoor(
   frameRef: RefObject<HTMLIFrameElement | null>,
   live: boolean,
-  run: number
+  run: number,
+  /** The pack the frame's cell belongs to; absent: the default pack. */
+  bundleSlug?: string
 ): void {
   const utils = trpc.useUtils();
   useEffect(() => {
     if (!live) return;
     const read: ReadHostModule = (name) =>
       readModuleThroughManifest(name, () =>
-        utils.renderers.hostModuleManifest.fetch(undefined, {
-          staleTime: Infinity,
-        })
+        utils.renderers.hostModuleManifest.fetch(
+          bundleSlug ? { bundleSlug } : undefined,
+          { staleTime: Infinity }
+        )
       );
     const onMessage = (event: MessageEvent) => {
       const frame = (frameRef.current?.contentWindow ??
@@ -162,5 +165,5 @@ export function useFrameModuleDoor(
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameRef, live, run, utils]);
+  }, [frameRef, live, run, utils, bundleSlug]);
 }

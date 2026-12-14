@@ -21,6 +21,7 @@
  * governed `addOutput` door: the stub appends the slot it was asked for, so
  * the retirement that follows reads a real row).
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -160,6 +161,8 @@ beforeAll(async () => {
     sessionEvaluations,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
 }, 120_000);
 
 afterAll(async () => {

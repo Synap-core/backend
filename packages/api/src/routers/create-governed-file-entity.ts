@@ -22,6 +22,8 @@ import {
   db,
   getWorkspaceMembership,
   ProfileResolutionService,
+  assertNoUnfiledAskDefinition,
+  inlineBodyText,
 } from "@synap/database";
 import {
   storeDocumentFromBuffer,
@@ -105,9 +107,30 @@ export interface GovernedFileEntityProposed {
 export type GovernedFileEntityResult =
   GovernedFileEntityCreated | GovernedFileEntityProposed;
 
+/**
+ * An AGENT's upload may not carry a question definition in
+ * `properties.content`: `entities.create` refuses it, but only AFTER the blob
+ * is stored, which would leave a stored document behind a refusal that says
+ * nothing was written. Callers run this BEFORE they store anything. A
+ * person's words (no `agentUserId`) stay as written. `ask-definition-guard.ts`.
+ */
+export function assertUploadPropertiesAskFree(
+  properties: Record<string, unknown> | undefined,
+  agentUserId: string | null | undefined
+): void {
+  assertNoUnfiledAskDefinition(
+    [inlineBodyText(properties)],
+    agentUserId ?? null,
+    "write",
+    "file"
+  );
+}
+
 export async function createGovernedFileEntityFromBuffer(
   params: CreateGovernedFileEntityParams
 ): Promise<GovernedFileEntityResult> {
+  // 0. Refuse before anything is stored.
+  assertUploadPropertiesAskFree(params.properties, params.agentUserId);
   // 1. Store the blob → documents row + immutable v1 version (NO entity yet).
   //    Honest provenance: an agent-key upload is stamped `ai_agent`.
   const stored = await storeDocumentFromBuffer({

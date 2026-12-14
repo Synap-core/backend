@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 174 event types its doors emit or log. 86 reach reactions and webhooks, 81 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 176 event types its doors emit or log. 86 reach reactions and webhooks, 81 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -288,12 +288,14 @@ The pod's fact catalog: the 174 event types its doors emit or log. 86 reach reac
 
 ### Packages
 
-| Event type                | Name                    | Description                                             | Subject                          | Reach | Waitable | Filter keys |
-| ------------------------- | ----------------------- | ------------------------------------------------------- | -------------------------------- | ----- | -------- | ----------- |
-| `package.updated`         | Package updated         | An installed package took an update.                    | `package`: the installed package | log   | no       |             |
-| `package.updates_paused`  | Package updates paused  | Automatic updates of an installed package were paused.  | `package`: the installed package | log   | no       |             |
-| `package.updates_resumed` | Package updates resumed | Automatic updates of an installed package were resumed. | `package`: the installed package | log   | no       |             |
-| `package.update_undone`   | Package update undone   | An installed package's update was undone.               | `package`: the installed package | log   | no       |             |
+| Event type                       | Name                    | Description                                                             | Subject                                  | Reach | Waitable | Filter keys |
+| -------------------------------- | ----------------------- | ----------------------------------------------------------------------- | ---------------------------------------- | ----- | -------- | ----------- |
+| `package.updated`                | Package updated         | An installed package took an update.                                    | `package`: the installed package         | log   | no       |             |
+| `package.updates_paused`         | Package updates paused  | Automatic updates of an installed package were paused.                  | `package`: the installed package         | log   | no       |             |
+| `package.updates_resumed`        | Package updates resumed | Automatic updates of an installed package were resumed.                 | `package`: the installed package         | log   | no       |             |
+| `package.update_undone`          | Package update undone   | An installed package's update was undone.                               | `package`: the installed package         | log   | no       |             |
+| `renderer_pack.update.completed` | Renderer packs chosen   | A person changed which renderer pack draws each content type, pod-wide. | `renderer_pack`: the pod's pack choices  | log   | no       |             |
+| `renderer_pack.delete.completed` | Renderer pack removed   | A person removed an installed renderer pack from the pod.               | `renderer_pack`: the removed pack's slug | log   | no       |             |
 
 ### Presence
 

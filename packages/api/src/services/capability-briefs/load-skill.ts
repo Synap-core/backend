@@ -37,9 +37,14 @@ export interface SkillLensOptions {
 
 /**
  * Every servable gate, in one place, so the catalog never advertises a skill
- * the resolver would then refuse to hand over.
+ * the resolver would then refuse to hand over. Exported for the know-how
+ * reach read (`services/knowhow/agent-reach.ts`): what an agent that connects
+ * from outside can load is THIS predicate, never a copy of it.
  */
-function servableSkillsWhere(userId: string, options?: SkillLensOptions) {
+export function servableSkillsWhere(
+  userId: string,
+  options?: SkillLensOptions
+) {
   return and(
     visibleSkillsWhere(userId, options?.workspaceId),
     eq(skills.kind, "instruction"),

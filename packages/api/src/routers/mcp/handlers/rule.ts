@@ -39,6 +39,7 @@ import { TRPCError } from "@trpc/server";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { ruleSentenceSchema } from "../../../services/rules/sentence-schema.js";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   ok,
   readReasoning,
@@ -68,6 +69,7 @@ const createRuleArgsSchema = z.object({
   // Parsed separately below so a malformed sentence reports WHICH FIELD is
   // wrong instead of collapsing into "the sentence did not match the shape".
   sentence: z.unknown().optional(),
+  strength: z.enum(RULE_STRENGTHS).optional(),
 });
 
 /**
@@ -129,6 +131,7 @@ const updateRuleArgsSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }).nullish(),
   sentence: z.unknown().optional(),
   draft: z.boolean().optional(),
+  strength: z.enum(RULE_STRENGTHS).optional(),
 });
 
 export const ruleHandlers = {
@@ -202,6 +205,7 @@ export const ruleHandlers = {
       ...(parsed.data.expiresAt ? { expiresAt: parsed.data.expiresAt } : {}),
       automationIds: [],
       ...(sentence ? { sentence } : {}),
+      ...(parsed.data.strength ? { strength: parsed.data.strength } : {}),
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
@@ -278,6 +282,8 @@ export const ruleHandlers = {
         ...(parsed.data.draft !== undefined
           ? { draft: parsed.data.draft }
           : {}),
+        // Absent keeps the stored strength.
+        ...(parsed.data.strength ? { strength: parsed.data.strength } : {}),
         automationIds: [],
         ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
       });

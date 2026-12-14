@@ -40,7 +40,9 @@ export const CELL_BRIDGE_READ_OPS = {
     "statuses",
     "statusCategories",
   ],
-  "entities.get": ["id"],
+  // `ids` (frame contract 30): several records in ONE read, answered per id
+  // (`CellBridgeBatchAnswer`): a whiteboard of 69 cards asked 69 reads.
+  "entities.get": ["id", "ids"],
   "views.list": ["type", "profileSlug", "limit", "offset"],
   "profiles.list": ["creatableOnly"],
   "lifecycle.board": [
@@ -102,7 +104,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // slug or id), its fields (`propertyDefs.list`: with a profileId the host
   // asks `profileIds: [profileId]`, without one every field of its own
   // space) and its declared
-  // lifecycle (`lifecycle.get`, in the host's space).
+  // lifecycle (`lifecycle.get`, in the host's space). A frame's
+  // `views.execute` answers the rows without `relations` (frame contract 29:
+  // the key is absent, not read); a page that needs links reads `graph.of`.
   "views.get": ["id"],
   "views.execute": ["id", "limit", "offset"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
@@ -114,7 +118,8 @@ export const CELL_BRIDGE_READ_OPS = {
   // (the same data `relations.getConnections` returns, without channels/sessions).
   // Params: id (entity uuid), direction (source|target|both), type (relation type filter),
   // limit, offset. The host stamps its workspace lens.
-  "graph.of": ["id", "direction", "type", "limit", "offset"],
+  // `ids` (frame contract 30): several entities' neighbours in one read.
+  "graph.of": ["id", "ids", "direction", "type", "limit", "offset"],
   // What a space RUNS, for a page that draws its machinery (the live
   // machinery page, decision d2389fad): its automations with their run
   // counts (`automations.list`, answered through `automationsListAnswer`:
@@ -125,7 +130,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // `playbooksListAnswer`), and the surfaces one object carries
   // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
   "automations.list": ["status", "limit", "offset"],
-  "automations.runs": ["automationId", "limit"],
+  // `automationIds` (frame contract 30): several automations' last runs in
+  // one read; a space map asked one read per failing automation.
+  "automations.runs": ["automationId", "automationIds", "limit"],
   // `params: true` (frame contract 22): each playbook also carries its
   // declared params (what a run asks), for a bar's quick-run form.
   "playbooks.list": ["status", "limit", "cursor", "params"],
@@ -240,6 +247,42 @@ export const CELL_BRIDGE_READ_OPS = {
   // person asks, never per keystroke. No stream: one answer, the frame draws
   // its pending state while it waits.
   "ask.answer": ["query", "limit"],
+  // The links LEAVING some things (frame contract 32): a graph view's frame
+  // asks the relations among its rows, one bounded read per list of up to
+  // `CELL_BRIDGE_BATCH_MAX` things (`sourceIds`, a list param answered as ONE
+  // page of edges, not per key), never one read per row. The relations floor
+  // of `relations.list` narrowed by `sourceIds`, folded by
+  // `relationsFromAnswer`: id, both ends and the relation type, nothing else.
+  // At most `RELATIONS_FROM_PAGE_MAX` edges a page (`limit`, `offset`); the
+  // answer's `hasMore` says when a page was full. The host's space lens.
+  "relations.from": ["sourceIds", "type", "limit", "offset"],
+  // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
+  // required, at most `TIME_READ_MAX_DAYS` wide, so a read of time is always
+  // bounded. `events.window`: what happened, newest first, through the events
+  // door's floor (`events.window`, the `events.search` floor: the events
+  // visibility rule, a session's events only to who reads the session, the
+  // subject named when the viewer reads it), lean (`eventsWindowAnswer`:
+  // never a payload), one keyset page at a time (`cursor`, `limit` up to
+  // `EVENTS_WINDOW_MAX_LIMIT`). Narrowed by `subjectIds` (an object's events,
+  // a list param, one page), `sessionId`, `types` (exact) and `subjectTypes`;
+  // intent phases (`*.requested`, `*.validated`) are left out unless `types`
+  // names them. The host's space (its rows and the pod-wide ones); refused
+  // under a project (events carry no project). `entities.window`: what is
+  // dated in the window across kinds (`entities.window`, `readTimeWindow`),
+  // lean (`entitiesWindowAnswer`), narrowed by `statusCategories`; in the
+  // host's space, under a project filter the project inside it, on a
+  // project read once (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "events.window": [
+    "from",
+    "to",
+    "subjectIds",
+    "sessionId",
+    "types",
+    "subjectTypes",
+    "cursor",
+    "limit",
+  ],
+  "entities.window": ["from", "to", "statusCategories", "timeZone", "limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -310,15 +353,33 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * of the project the caller reads, merged (`mergeEngineMaps`); a space
  * whose read fails fails the read. `graph.skeleton` (frame contract 20): as
  * `data.kinds`, what is filed in the project, read once. `work.graph` (frame
- * contract 21): the project's sessions and goals, read once.
+ * contract 21): the project's sessions and goals, read once. `entities.count`
+ * (frame contract 29): what is filed in the project over the caller's floor,
+ * counted once (a per-space sum would count a pod-wide thing per space).
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
     "data.kinds",
+    "entities.count",
     "engine.map",
     "graph.skeleton",
     "work.graph",
+    // What is dated in the project, read once over the caller's floor
+    // (frame contract 33).
+    "entities.window",
   ]);
+
+/**
+ * Ops a host on a PROJECT (its lens, or a project filter) cannot answer: the
+ * records they read carry no project, so the pod cannot narrow them, and an
+ * answer for the whole floor under a project's heading would be wrong. The
+ * door refuses them (400), never answers the unnarrowed set. `events.window`
+ * (frame contract 33): events carry a space and a session, not a project; a
+ * project's dated things are `entities.window`, an object's events
+ * `subjectIds`.
+ */
+export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["events.window"]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -420,6 +481,13 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "search.records": "refused",
   // One answer over the whole space's recall (frame contract 24).
   "ask.answer": "refused",
+  // The links leaving things the frame names by id (frame contract 32): not
+  // a set of the space's records, like `graph.of`.
+  "relations.from": "unaffected",
+  // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
+  // what is dated narrows to the project inside the space, as the list does.
+  "events.window": "refused",
+  "entities.window": "filters",
 };
 
 /**
@@ -586,12 +654,27 @@ export interface AutomationFrameRow {
   workspaceId: string | null;
 }
 
-/** The `automations.list` answer: the space's automations, lean. */
+/**
+ * The `automations.list` answer: the space's automations, lean. Inside a
+ * space, the automations it USES (`reactionUsedIn`, `../automations`) and
+ * `hiddenPodLevel`: how many pod-level automations it read and does not use
+ * (the pod view lists them). Absent = no space, a pod older than it, or the
+ * count cannot be told (the key withholds the space's playbooks).
+ * `truncated`: more candidates existed than the read's cap, so the list and
+ * the count cover the most recently updated ones; present only when true.
+ */
 export function automationsListAnswer(answer: unknown): {
   automations: AutomationFrameRow[];
+  hiddenPodLevel?: number;
+  truncated?: boolean;
 } {
   const rows = listOf(answer, "automations", "The space's automations");
+  const hidden = recordOf(answer).hiddenPodLevel;
   return {
+    ...(typeof hidden === "number" && Number.isFinite(hidden)
+      ? { hiddenPodLevel: hidden }
+      : {}),
+    ...(recordOf(answer).truncated === true ? { truncated: true } : {}),
     automations: rows.map(recordOf).map((a) => {
       const nodes = recordOf(a.flowDefinition).nodes;
       return {
@@ -2169,6 +2252,9 @@ export type CellBridgeParamValue = string | number | boolean;
 export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "profileSlugs",
   "playbookIds",
+  // Frame contract 30: records, their neighbours, automations' runs.
+  "ids",
+  "automationIds",
   // A narrowing list, not a batch (frame contract 22): the catalogs a find
   // searches, the collections and kinds a record search reads.
   "catalogs",
@@ -2178,6 +2264,15 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   // `entities.count` counts.
   "statuses",
   "statusCategories",
+  // `relations.from` (frame contract 32): the things whose links are read,
+  // answered as one page of edges (`RelationsFromAnswer`), not per key.
+  "sourceIds",
+  // `events.window` (frame contract 33): narrowing lists, one page of events
+  // (`EventsWindowAnswer`), not per key: the things whose events are read,
+  // the exact event types, the subject types.
+  "subjectIds",
+  "types",
+  "subjectTypes",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

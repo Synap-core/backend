@@ -70,10 +70,12 @@ import { Button } from "@heroui/react";
 import { Maximize2, MousePointerClick } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { Locale } from "@synap-core/types/i18n";
+import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
+import { iconChangedBy } from "../../identity-mark/icon-act";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
@@ -82,6 +84,7 @@ import {
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
+import { markFrameReadsStale, type FrameReadCache } from "./frame-read-cache";
 import {
   frameReadFor,
   frameReviewKey,
@@ -157,6 +160,12 @@ export interface ModuleFrameIdentity {
 export function createModuleFrameHost(options: {
   frameWindow: () => CellBridgeTarget | null;
   client: BridgeClient;
+  /**
+   * The console's query cache: a map's read is kept between visits
+   * (`frame-read-cache.ts`), and a write from the frame marks every kept
+   * frame read stale. Absent: every read goes to the pod.
+   */
+  readCache?: FrameReadCache | null;
   lens: CellFrameLens;
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
@@ -217,6 +226,11 @@ export function createModuleFrameHost(options: {
   onWriteError?: (err: unknown, request: CellFrameWriteRequest) => void;
 }): (event: CellBridgeEventLike) => Promise<void> {
   const { identity, lens, client } = options;
+  const readSurface =
+    options.readSurface ??
+    (identity.typeKey
+      ? { kind: "cell" as const, typeKey: identity.typeKey }
+      : null);
   const workspaceScope: CellFrameWorkspaceScope = lens.workspaceId
     ? { type: "workspace", workspaceId: lens.workspaceId }
     : { type: "pod" };
@@ -225,6 +239,8 @@ export function createModuleFrameHost(options: {
     mechanism: options.mechanism ?? "module",
     ...(options.acts === true ? { acts: true } : {}),
     lens,
+    // Named in the leaf's read-budget warning (observe only).
+    ...(readSurface ? { surfaceLabel: frameSurfaceKey(readSurface) } : {}),
     identity: {
       ...(identity.typeKey ? { typeKey: identity.typeKey } : {}),
       ...(identity.viewId ? { viewId: identity.viewId } : {}),
@@ -248,10 +264,7 @@ export function createModuleFrameHost(options: {
     read: refusalAware(
       frameReadFor(
         client,
-        options.readSurface ??
-          (identity.typeKey
-            ? { kind: "cell", typeKey: identity.typeKey }
-            : null),
+        readSurface,
         {
           workspaceId: lens.workspaceId,
           projectId: lens.projectId ?? null,
@@ -260,7 +273,8 @@ export function createModuleFrameHost(options: {
             : {}),
           // The person's opt-in rides the read only when they gave it.
           ...reviewLens(options.review),
-        }
+        },
+        options.readCache
       ),
       options.projectFilter ? options.onProjectFilterRefused : undefined
     ),
@@ -279,6 +293,8 @@ export function createModuleFrameHost(options: {
               options.onWriteError?.(err, request);
               throw err;
             }
+            // What the frame changed may be on a map: the next visit reads anew.
+            markFrameReadsStale(options.readCache);
             options.onWriteAnswer?.(result, request);
             return result;
           },
@@ -296,9 +312,9 @@ function refusalAware(
   onRefused: (() => void) | undefined
 ): FrameRead {
   if (!onRefused) return read;
-  return async (op, params) => {
+  return async (op, params, load) => {
     try {
-      return await read(op, params);
+      return await read(op, params, load);
     } catch (err) {
       if (isProjectFilterRefusal(err)) onRefused();
       throw err;
@@ -783,8 +799,11 @@ export function RendererSkeleton({
   fill = false,
   subject = "cell",
   announce = true,
+  height,
 }: {
   fill?: boolean;
+  /** Its own height instead of `FRAME_INITIAL_HEIGHT` (a frame that starts small). */
+  height?: number;
   subject?: RendererWordSubject;
   announce?: boolean;
 }) {
@@ -805,10 +824,31 @@ export function RendererSkeleton({
       {...(speaks
         ? { role: "status", "aria-busy": true, "aria-label": label }
         : { "aria-hidden": true })}
-      style={{ height: fillHeight ?? FRAME_INITIAL_HEIGHT }}
+      style={{ height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }}
       className="w-full rounded-lg bg-foreground/[0.05] shimmer-pulse"
     />
   );
+}
+
+/**
+ * What a frame wears around its cell, decided ONCE (pure, so a test reads it):
+ * the ring on the iframe, the Full size row above it, and whether its
+ * skeleton starts at the frame's own first height. `chrome: "none"` is a
+ * placed control cell shown directly; every other combination is what each
+ * caller already got (ring unless `bare` or `fill`, Full size unless `fill`).
+ */
+export function moduleFrameChrome(o: {
+  fill: boolean;
+  bare: boolean;
+  chrome: "card" | "none";
+  starting: boolean;
+}): { sandboxBare: boolean; sizeRow: boolean; ownSkeletonHeight: boolean } {
+  const none = o.chrome === "none";
+  return {
+    sandboxBare: o.fill || o.bare || none,
+    sizeRow: !o.fill && !none && !o.starting,
+    ownSkeletonHeight: none,
+  };
 }
 
 /** The sandboxed element itself. Presentational: no bridge, no data. */
@@ -879,6 +919,7 @@ export function ModuleFrame({
   title,
   fill = false,
   bare = false,
+  chrome = "card",
   refusedAction,
   subject = "cell",
   cover,
@@ -891,11 +932,17 @@ export function ModuleFrame({
   readSurface,
   initialHeight,
   readOnly = false,
+  bundleSlug,
 }: {
   code: string;
   deps?: Record<string, string>;
   externalHosts?: readonly string[];
   hostModules: CellFrameHostModules;
+  /**
+   * The installed pack whose set `hostModules` is (decision d69849d3): a kit
+   * layer asked on demand comes from the same pack. Absent: the default pack.
+   */
+  bundleSlug?: string;
   identity: ModuleFrameIdentity;
   /** The lens every read and write is stamped with. */
   workspaceId: string | null;
@@ -907,6 +954,13 @@ export function ModuleFrame({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
+  /**
+   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
+   * no Full size row, and the skeleton in the frame's own first height. Pod
+   * admin places it; the cell is the whole UI. Default `"card"` is every
+   * other cell's look (ring unless `bare`, Full size row).
+   */
+  chrome?: "card" | "none";
   refusedAction?: ReactNode;
   /** What it draws, for its words. */
   subject?: RendererWordSubject;
@@ -952,6 +1006,9 @@ export function ModuleFrame({
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
+  // The console's query cache (none when a test renders the frame bare):
+  // a map's read is kept between visits (`frame-read-cache.ts`).
+  const queryClient = useContext(QueryClientContext) ?? null;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const loads = useRef(0);
   const [run, setRun] = useState(0);
@@ -1082,6 +1139,7 @@ export function ModuleFrame({
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
+      readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
@@ -1119,6 +1177,15 @@ export function ModuleFrame({
           void utils.views.get.invalidate({ id: stale.viewId });
           void utils.views.execute.invalidate();
         }
+        // An icon the picker changed: what draws that place's mark reads again.
+        const icon = iconChangedBy(request, result);
+        if (icon?.kind === "workspace") {
+          void utils.workspaces.adminGet.invalidate({ id: icon.id });
+          void utils.workspaces.list.invalidate();
+        } else if (icon?.kind === "project") {
+          void utils.projects.get.invalidate({ id: icon.id });
+          void utils.projects.list.invalidate();
+        }
       },
       onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
     });
@@ -1143,6 +1210,7 @@ export function ModuleFrame({
   }, [
     utils,
     client,
+    queryClient,
     lensKey,
     projectKey,
     filterKey,
@@ -1191,7 +1259,7 @@ export function ModuleFrame({
   // review no link leaves the frame: the door does not listen.
   const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
-  useFrameModuleDoor(frameRef, live, run);
+  useFrameModuleDoor(frameRef, live, run, bundleSlug);
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
   // not `on.hotkey` of the bridge host, which a cell in review or a preview
   // might not have running).
@@ -1276,7 +1344,14 @@ export function ModuleFrame({
     );
   }
   const starting = status !== "ready";
-  const coverNode = cover ?? <RendererSkeleton fill={fill} subject={subject} />;
+  const look = moduleFrameChrome({ fill, bare, chrome, starting });
+  const coverNode = cover ?? (
+    <RendererSkeleton
+      fill={fill}
+      subject={subject}
+      height={look.ownSkeletonHeight ? initialHeight : undefined}
+    />
+  );
   return (
     <div
       ref={area.ref}
@@ -1286,7 +1361,7 @@ export function ModuleFrame({
       className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-reads-wide={fill ? "" : undefined}
     >
-      {!fill && !starting && (
+      {look.sizeRow && (
         <div className="flex justify-end">
           <Button
             size="sm"
@@ -1319,7 +1394,7 @@ export function ModuleFrame({
               srcDoc={srcDoc}
               height={fill ? fillHeight : (height ?? initialHeight)}
               full={fullSize.isFull}
-              bare={fill || bare}
+              bare={look.sandboxBare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}
               onLoad={() => {

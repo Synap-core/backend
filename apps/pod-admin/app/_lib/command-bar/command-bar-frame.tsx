@@ -258,7 +258,10 @@ export function CommandBarFrame({
           role={open ? "dialog" : undefined}
           aria-modal={open ? true : undefined}
           aria-label={label}
-          className="relative w-[min(640px,92vw)] overflow-hidden rounded-xl bg-background shadow-large"
+          // Placement only: the cell draws its own surface (field, list,
+          // card). A card here too drew a box around the palette's own
+          // (founder, 11 Dec 2026). Width for a one-list palette.
+          className="relative w-[min(760px,92vw)]"
         >
           {srcDoc && (
             <ModuleSandbox

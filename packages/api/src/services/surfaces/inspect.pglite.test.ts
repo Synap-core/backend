@@ -24,6 +24,12 @@
  *    read log counts the rows of the key's space only (rules out "the log is
  *    floored on every space the person reads"): a page moved between
  *    spaces keeps rows of both.
+ *  - per LOAD (observe only, design aa6166ee): loads are distinct load ids
+ *    (rows without one are counted apart, never a load: rules out "every
+ *    read is a load"); p50 and max of calls and of depth per load, from the
+ *    rows (the depth is the deepest read of the load: rules out "always 1",
+ *    the negative control's mutation); the same floor (another space's
+ *    load is not counted) and a 7-day window inside the 30-day one.
  *
  * NOT COVERED: the tRPC twin `surfaces.inspect` and the MCP handler (thin
  * wrappers over the same `inspectSurface`), every lint rule (the unit test
@@ -131,6 +137,7 @@ const NOTE = randomUUID(); // A's markdown document: not a page
 const VIEW = randomUUID(); // A's bento placing a framed and a built-in cell
 
 const RADAR = "cell:pkg:radar"; // framed, declares entities.list + views.list
+const GAUGE = "cell:pkg:gauge"; // framed, declares nothing; read per load
 const LIST = "entity-list"; // built-in
 const DECLARED = [
   { op: "entities.list", params: { profileSlug: "deal" } },
@@ -173,12 +180,18 @@ async function log(
   key: string,
   op: string,
   allowed: boolean,
-  opts: { user?: string; ws?: string | null; daysAgo?: number } = {}
+  opts: {
+    user?: string;
+    ws?: string | null;
+    daysAgo?: number;
+    loadId?: string;
+    depth?: number;
+  } = {}
 ) {
   const at = new Date(Date.now() - (opts.daysAgo ?? 1) * 86_400_000);
   await q(
-    `insert into frame_read_log (user_id, workspace_id, surface_kind, surface_key, op, params_hash, allowed, declared, at)
-     values ($1,$2,$3,$4,$5,'h',$6,true,$7)`,
+    `insert into frame_read_log (user_id, workspace_id, surface_kind, surface_key, op, params_hash, allowed, declared, at, load_id, depth)
+     values ($1,$2,$3,$4,$5,'h',$6,true,$7,$8,$9)`,
     [
       opts.user ?? A,
       opts.ws === undefined ? WA : opts.ws,
@@ -187,6 +200,8 @@ async function log(
       op,
       allowed,
       at.toISOString(),
+      opts.loadId ?? null,
+      opts.depth ?? null,
     ]
   );
 }
@@ -217,7 +232,8 @@ beforeAll(async () => {
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
      values ($1, null, 'Radar', 'frame', $2, true, $3::jsonb),
-            ($4, null, 'Entity list', 'builtin', null, true, null)`,
+            ($4, null, 'Entity list', 'builtin', null, true, null),
+            ($5, null, 'Gauge', 'frame', 'export default () => null', true, null)`,
     [
       RADAR,
       [
@@ -227,6 +243,7 @@ beforeAll(async () => {
       ].join("\n"),
       JSON.stringify(DECLARED),
       LIST,
+      GAUGE,
     ]
   );
   await q(
@@ -289,6 +306,21 @@ beforeAll(async () => {
   h.bodies.set("k/c", "<p>C</p>");
   await log("document", MOVED, "entities.list", true);
   await log("document", MOVED, "views.list", true, { ws: WC });
+
+  // The gauge, per load. L1: 3 reads (depths 1, 1, 2); L2: a waterfall of 5
+  // (depths 1 to 5); L3: 1 read. Calls per load 1, 3, 5; depth 1, 2, 5.
+  const gauge = (loadId: string, depth: number, o = {}) =>
+    log("cell", GAUGE, "entities.list", true, { loadId, depth, ...o });
+  for (const d of [1, 1, 2]) await gauge("L1", d);
+  for (const d of [1, 2, 3, 4, 5]) await gauge("L2", d);
+  await gauge("L3", 1);
+  // Two reads with no load id: not a load.
+  await log("cell", GAUGE, "entities.list", true);
+  await log("cell", GAUGE, "entities.list", true);
+  // B's load in B's space: never A's to see.
+  for (let i = 1; i <= 50; i++) await gauge("L4", i, { user: B, ws: WB });
+  // A load 10 days ago: inside the 30-day read window, outside the 7-day one.
+  for (let i = 1; i <= 30; i++) await gauge("L5", i, { daysAgo: 10 });
 }, 120_000);
 
 describe("GET /surfaces/inspect", () => {
@@ -407,6 +439,40 @@ describe("GET /surfaces/inspect", () => {
     expect((await inspect({ kind: "document", id: B_PAGE }, B)).status).toBe(
       200
     );
+  });
+});
+
+describe("reads per frame load (observe only)", () => {
+  it("loads, calls and depth per load, against the default budget, floored and windowed", async () => {
+    const { status, body } = await inspect({ kind: "cell", typeKey: GAUGE });
+    expect(status).toBe(200);
+    expect(body.reads.status).toBe("ok");
+    const loads = body.reads.surfaces[0].loads;
+    expect(loads).toMatchObject({
+      days: 7,
+      loads: 3,
+      readsWithoutLoad: 2,
+      calls: { p50: 3, max: 5 },
+      depth: { p50: 2, max: 5 },
+      budget: { calls: 20, depth: 4 },
+    });
+    // The 30-day window of the op counts still sees the 10-day-old load.
+    expect(body.reads.surfaces[0].used).toEqual([
+      expect.objectContaining({
+        op: "entities.list",
+        count: 3 + 5 + 1 + 2 + 30,
+      }),
+    ]);
+  });
+
+  it("a surface with no load says 0 loads and no numbers, never zeros", async () => {
+    const { body } = await inspect({ kind: "cell", typeKey: RADAR });
+    expect(body.reads.surfaces[0].loads).toMatchObject({
+      loads: 0,
+      readsWithoutLoad: 3,
+      calls: null,
+      depth: null,
+    });
   });
 });
 

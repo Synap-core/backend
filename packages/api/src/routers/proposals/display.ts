@@ -35,6 +35,10 @@ import {
   userVisibleWhere,
 } from "../../utils/user-visible-where.js";
 import { statusAtCreate } from "@synap-core/types/units";
+import {
+  reviewDataContract,
+  reviewPlaybookExtras,
+} from "./playbook-part-review.js";
 import { skillObjectKind, skillTitleName } from "@synap-core/types/skill-rule";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { visibleSkillsWhere } from "../../services/skills/visibility.js";
@@ -573,6 +577,38 @@ function governancePolicySentence(
  * list well below this and offers "Show all"). */
 export const RUN_SUBJECTS_RESOLVED_MAX = 50;
 
+/**
+ * How long before its proposal a correlated event can be recorded. The
+ * proposal's own `.requested` event is written while the proposal is built,
+ * just before its row. Measured on the founder's pod (14 Dec 2026, 60 days,
+ * 34,721 correlated events of 18,247 proposals): the earliest was 1 min 56 s
+ * before its proposal's `created_at`, none an hour before. Later events (an
+ * approval weeks after) are read: the bound is a floor only.
+ */
+export const CORRELATED_EVENT_LEAD_MS = 60 * 60 * 1000;
+
+/**
+ * The constant lower time bound of a page's correlated events read
+ * (`getCorrelatedEventsBatch`): {@link CORRELATED_EVENT_LEAD_MS} before the
+ * page's earliest proposal, so the `events` hypertable plans and scans only
+ * the chunks those events can be in (finding cb8a0090).
+ */
+export function correlatedEventsSince(
+  rows: ReadonlyArray<{ createdAt: Date | string }>
+): Date {
+  let earliest = Infinity;
+  for (const r of rows) {
+    const t = new Date(r.createdAt).getTime();
+    if (Number.isFinite(t)) earliest = Math.min(earliest, t);
+  }
+  // A stored proposal always has one (`created_at` is NOT NULL): no date is a
+  // broken row, said as an error, never read as "no history".
+  if (!Number.isFinite(earliest)) {
+    throw new Error("correlated events: no proposal on the page has a date");
+  }
+  return new Date(earliest - CORRELATED_EVENT_LEAD_MS);
+}
+
 export async function enrichProposalsForDisplay(
   inputRows: ProposalRow[],
   userId: string,
@@ -894,7 +930,11 @@ export async function enrichProposalsForDisplay(
     // round-trip per proposal → pool exhaustion). Grouped in memory below.
     correlationIds.length > 0
       ? eventRepo
-          .getCorrelatedEventsBatch(correlationIds, userId)
+          .getCorrelatedEventsBatch(
+            correlationIds,
+            userId,
+            correlatedEventsSince(rows)
+          )
           .then((events) => {
             const grouped = new Map<string, EventRecord[]>();
             for (const ev of events) {
@@ -2846,7 +2886,15 @@ function buildConfigReviewItems(
         fields: Object.entries((op.patch ?? {}) as Record<string, unknown>)
           .filter(([, value]) => value !== undefined)
           .map(([key, value]) => {
-            const after = excerptOf(value);
+            // A body rewrite shows its new text, not its write envelope.
+            const after = excerptOf(
+              key === "body" &&
+                value &&
+                typeof value === "object" &&
+                "content" in value
+                ? (value as { content: unknown }).content
+                : value
+            );
             const now = target?.values?.[key];
             const before =
               now === undefined || now === null || now === ""
@@ -2900,6 +2948,7 @@ function buildConfigReviewItems(
           ...(stepSkills
             ? { reach: flowReach(op.flowDefinition, stepSkills) }
             : {}),
+          ...reviewDataContract(op.metadata),
         });
         return;
       case "create_rule":
@@ -2912,18 +2961,19 @@ function buildConfigReviewItems(
           ...(op.behaviourRefs ? { behaviourRefs: op.behaviourRefs } : {}),
         });
         return;
-      case "create_playbook":
+      case "create_playbook": {
         renderedOpIndexes.add(index);
+        const subjectProfileSlug =
+          (op.subjectProfileRef
+            ? kindSlugByRef.get(op.subjectProfileRef)
+            : op.subjectProfile?.profileSlug) ?? "";
         playbooks.push({
           ...spaceOf(op),
           ref: op.ref,
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
           goalTemplate: op.goalTemplate,
-          subjectProfileSlug:
-            (op.subjectProfileRef
-              ? kindSlugByRef.get(op.subjectProfileRef)
-              : op.subjectProfile?.profileSlug) ?? "",
+          subjectProfileSlug,
           ...(op.subjectProfile?.statusProperty
             ? { statusProperty: op.subjectProfile.statusProperty }
             : {}),
@@ -2932,8 +2982,11 @@ function buildConfigReviewItems(
             personApproved: true,
             actorIsAgent: true,
           }),
+          // What starts it, who runs it, with what: approval makes it active.
+          ...reviewPlaybookExtras(op, subjectProfileSlug),
         });
         return;
+      }
       case "create_workspace":
         renderedOpIndexes.add(index);
         workspaces.push({ ref: op.ref, name: op.name });

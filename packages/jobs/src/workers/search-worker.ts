@@ -223,6 +223,15 @@ export async function handleFullReindex(
 
 /** The singleton key of the boot reindex, so several booting workers queue one. */
 export const SEARCH_INDEX_VERSION_SINGLETON = "search-index-version";
+/**
+ * ...and its window: on this standard-policy queue the key alone dedups
+ * nothing (pg-boss 10.4.2: only `singletonSeconds` sets `singleton_on`, which
+ * `job_i4` indexes). 15 minutes, as the missed-writes catch-up
+ * (`MISSED_REINDEX_WINDOW_S`): the processes of one deploy boot within it.
+ * Residual, stated: a second deploy that moves the indexer again inside the
+ * same clock-aligned window queues no second reindex; its next boot does.
+ */
+export const BOOT_REINDEX_WINDOW_S = 15 * 60;
 
 /**
  * At boot: when this pod's search index predates the indexer (a collection's
@@ -231,7 +240,8 @@ export const SEARCH_INDEX_VERSION_SINGLETON = "search-index-version";
  * rows written after the deploy. A collection whose documents the index
  * refused (`searchIndexRejected`) is retried once per boot too: a deploy is
  * what can fix it, and the catch-up stopped retrying it. Returns the
- * collections it queued.
+ * collections it queued: none when the window already holds this reindex
+ * (`send` answers null).
  */
 export async function enqueueSearchReindexIfBehind(
   boss: Pick<PgBoss, "send">
@@ -243,13 +253,24 @@ export async function enqueueSearchReindexIfBehind(
     ]),
   ];
   if (behind.length === 0) return [];
-  await boss.send(
+  const jobId = await boss.send(
     "search-reindex",
     { collections: behind },
-    { singletonKey: SEARCH_INDEX_VERSION_SINGLETON }
+    {
+      singletonKey: SEARCH_INDEX_VERSION_SINGLETON,
+      singletonSeconds: BOOT_REINDEX_WINDOW_S,
+    }
   );
+  if (!jobId) {
+    // Another process of this deploy queued it inside the window.
+    logger.info(
+      { collections: behind },
+      "Search index is behind the indexer — reindex already queued in this window"
+    );
+    return [];
+  }
   logger.info(
-    { collections: behind },
+    { collections: behind, jobId },
     "Search index is behind the indexer — full reindex queued"
   );
   return behind;

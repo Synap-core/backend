@@ -44,6 +44,7 @@ import {
   unfiledAskAfterApprovalSentence,
   unfiledAskDefinitionMessage,
   unfiledAskDefinitionRefusal,
+  inlineBodyText,
   UnfiledAskDefinitionError,
 } from "./ask-definition-guard.js";
 import { createDocumentWithContent } from "./claim-document-revision.js";
@@ -219,5 +220,25 @@ describe("createDocumentWithContent refuses an agent's unfiled definition", () =
     await expect(
       create({ ...agent, type: "html", mimeType: "text/html" })
     ).rejects.toThrow(/createHtmlPage/);
+  });
+});
+
+describe("the file-upload door", () => {
+  it("names dropping properties.content, says a retry cannot succeed, and never the document route", () => {
+    const m = unfiledAskDefinitionRefusal(
+      [DEFINITION],
+      "agent-1",
+      "write",
+      "file"
+    );
+    expect(m).toMatch(/Drop `properties.content`/);
+    expect(m).toMatch(/cannot succeed/);
+    expect(m).not.toMatch(/synap_create_document/);
+  });
+
+  it("inlineBodyText reads only a string `content`", () => {
+    expect(inlineBodyText({ content: "x" })).toBe("x");
+    expect(inlineBodyText({ content: 3 })).toBe("");
+    expect(inlineBodyText(undefined)).toBe("");
   });
 });

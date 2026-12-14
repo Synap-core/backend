@@ -544,3 +544,69 @@ describe("loose ends — what the agent's own ended sessions left behind", () =>
     expect(moving).toEqual(expect.arrayContaining([deal, theirs]));
   });
 });
+
+describe("left behind — the read probes each thing by its key", () => {
+  // 10 Dec 2026, founder's pod: the join cast the entities key to text
+  // (`entities.id::text = ended.thing_id`), so every agent orient scanned all
+  // 18.5k entities through the visibility floor: 5.4 to 6.6 s, the whole
+  // orient wait. On a pod where the entities outnumber the ended things (as
+  // they do: thousands of entities, a few dozen things), the plan must probe
+  // the key: an index condition on `id`. The cast leaves no plan but a scan
+  // of every entity, whatever the planner picks.
+  it("joins the ended things to entities through the primary key", async () => {
+    // Many entities nobody here can read, so the planner sees a real table.
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, properties, created_at)
+       select gen_random_uuid(), $1, $2, 'finding', $3, 'filler ' || g, '{}'::jsonb, now()
+         from generate_series(1, 3000) g`,
+      [OTHER, HIDDEN, FINDING]
+    );
+    await h.client!.exec("ANALYZE");
+    const { db, drizzleSql } = await import("@synap/database");
+    const { rowsOf } = await import("../../../utils/execute-rows.js");
+    const { readLeftBehind } = await import("../left-behind.js");
+    const handle = db as unknown as {
+      execute: (query: unknown) => Promise<unknown>;
+    };
+    const real = handle.execute.bind(handle);
+    let plan: string[] = [];
+    handle.execute = async (query: unknown) => {
+      await h.client!.exec("SET enable_seqscan = off");
+      try {
+        const res = await real(drizzleSql`EXPLAIN ${query as never}`);
+        plan = rowsOf<Record<string, string>>(res).map(
+          (r) => Object.values(r)[0] ?? ""
+        );
+      } finally {
+        await h.client!.exec("SET enable_seqscan = on");
+      }
+      return { rows: [] };
+    };
+    try {
+      await readLeftBehind({ userId: USER, roster: false }, { limit: 20 });
+    } finally {
+      handle.execute = real;
+    }
+    // The properties, not one plan: the planner may pick an index scan or a
+    // bitmap scan, a nested loop or a hash join, as the data changes.
+    const keyed = (index: RegExp, cond: RegExp) =>
+      plan.some((l, i) => index.test(l) && cond.test(plan[i + 1] ?? ""));
+    // Entities are read through their key, bounded to the ended things (an
+    // `id =` index condition: the join's CASE or the ended ids' ANY).
+    expect(
+      keyed(/entities_pkey/, /Index Cond: \(+id = /),
+      plan.join("\n")
+    ).toBe(true);
+    // 11 Dec 2026: the target arm joined `links.from_id = focus_sessions.id
+    // ::text`, so each target link scanned all of the person's agent
+    // sessions (1.87M buffers, 4.6 s of every agent orient). Each session is
+    // probed by its key now, and no join compares a session key as text.
+    expect(
+      keyed(/focus_sessions_pkey/, /Index Cond: \(+id = CASE/),
+      plan.join("\n")
+    ).toBe(true);
+    expect(plan.join("\n")).not.toMatch(
+      /from_id = \((focus_sessions\w*|live)\.id\)::text/
+    );
+  });
+});

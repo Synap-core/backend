@@ -2362,6 +2362,12 @@ export interface HubOrientResult {
   note: string;
   /** Internal team for the pinned/sample workspace — omitted when empty. */
   teamRoster?: HubOrientTeamRoster;
+  /**
+   * Present (and `false`) only when the caller asked for the map only
+   * (`HubOrientOptions.briefing: false`): the briefing parts were not read,
+   * which is not "nothing waits".
+   */
+  briefing?: false;
   /** The pinned space's brief — present only when orient was pinned. */
   brief?: HubBuiltSpaceBrief | { status: "unavailable" };
   /**
@@ -2385,6 +2391,13 @@ export interface HubOrientOptions {
   scope?: HubOrientScope[];
   workspaceId?: string;
   projectId?: string;
+  /**
+   * `false`: the map only (workspaces, projects, profiles, a pinned space's
+   * `brief`), without the agent briefing (`startHere`, `start`, `who`,
+   * `teamRoster`, `pendingReview`), its costly reads. The answer then
+   * carries `briefing: false`. A pod that predates it ignores it.
+   */
+  briefing?: boolean;
 }
 
 // ─── Threads & Channels ──────────────────────────────────────────────────────

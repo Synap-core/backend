@@ -171,7 +171,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // proposals' `session_id`) — never a client filter over the pod-wide page.
   const scope = sessionId ? { sessionId } : {};
   const signals = trpc.signals.list.useQuery(
-    { lens: "page", caps: { blocking: NEEDS_YOU_PAGE_LIMIT }, ...scope },
+    {
+      lens: "page",
+      // Only what waits on the person: no liveness, outputs or activity
+      // read on every poll (the page reads Blocking alone).
+      classes: ["blocking"],
+      caps: { blocking: NEEDS_YOU_PAGE_LIMIT },
+      ...scope,
+    },
     // Live through `useAttentionLive`; the poll is the fallback.
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );

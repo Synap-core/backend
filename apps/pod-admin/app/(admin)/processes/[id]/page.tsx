@@ -28,6 +28,8 @@ export default function ProcessPage() {
       // The console is pod-admin only (`proxy.ts`).
       viewerIsPodAdmin
       onArchived={() => router.push(navHref("processes"))}
+      // The console page has the room for one side: the selected step.
+      stepPanel
     />
   );
 }

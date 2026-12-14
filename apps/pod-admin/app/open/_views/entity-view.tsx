@@ -34,7 +34,8 @@ import {
   useProposedChanges,
 } from "../../_lib/object/proposed/proposed-changes";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
-import { ExportMenu } from "../../_lib/object/export/export-menu";
+import { ShareMenu } from "../../_lib/object/share/share-menu";
+import { objectPage } from "../../_lib/object/content/markdown-model";
 import {
   EntityBody,
   entityBodyDocumentId,
@@ -95,10 +96,14 @@ export function EntityView({
       title,
       summary: summaryShownBelow ? null : summary.text,
       status: entityHeaderStatus(plan, id, next),
-      // A record has no header primary. Export, when it has a text body to
-      // export (its "Content").
+      // A record has no header primary. Share, where Export was: when it
+      // has a body document (its "Content"), its link (the entity's own
+      // page, also from the beside panel) and a copy of that body.
       secondaryActions: bodyDocumentId ? (
-        <ExportMenu documentId={bodyDocumentId} />
+        <ShareMenu
+          documentId={bodyDocumentId}
+          path={objectPage("entity", id)}
+        />
       ) : undefined,
       // The renderer drawing its page, and the door to pick another or
       // its fields, as the ⋯ menu (absent when no renderer can draw it).

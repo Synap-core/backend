@@ -21,6 +21,8 @@ export const en = {
   "view.handoff.title": "This view is not drawn here yet",
   "view.handoff.body":
     "Nothing installed here draws this layout, so this page says what the view is, without its live data.",
+  "view.handoff.bodyBasic":
+    "You chose the basic look for this view. Reset its look above to draw it here again.",
   "view.handoff.bodySnapshot":
     "This is a read-only summary. Moving cards and filtering are not available here yet.",
   "view.untitled": "Untitled view",
@@ -102,9 +104,6 @@ export const en = {
   "surfaces.detach.proposed": "Sent for approval: detach {title}.",
   "surfaces.detach.absent": "{title} was no longer attached here.",
   "surfaces.detach.failed": "Couldn’t detach {title}.",
-  "reader.copyLink": "Copy link",
-  "reader.linkCopied": "Link copied",
-  "reader.copyLink.aria": "Copy this page’s link",
   "reader.more.aria": "More about {title}",
   "reader.trail.aria": "Breadcrumb",
   "reader.signedInAs": "Signed in as {who}",
@@ -122,6 +121,8 @@ export const fr: Catalog<typeof en> = {
   "view.handoff.title": "Cette vue n’est pas encore dessinée ici",
   "view.handoff.body":
     "Rien d’installé ici ne dessine cette mise en page : cette page dit ce qu’est la vue, sans ses données en direct.",
+  "view.handoff.bodyBasic":
+    "Vous avez choisi l’apparence de base pour cette vue. Rétablissez son apparence ci-dessus pour la dessiner de nouveau ici.",
   "view.handoff.bodySnapshot":
     "Ceci est un résumé en lecture seule. Déplacer les cartes et filtrer n’est pas encore possible ici.",
   "view.untitled": "Vue sans titre",
@@ -203,9 +204,6 @@ export const fr: Catalog<typeof en> = {
   "surfaces.detach.proposed": "Envoyé pour approbation : détacher {title}.",
   "surfaces.detach.absent": "{title} n’était plus attachée ici.",
   "surfaces.detach.failed": "Impossible de détacher {title}.",
-  "reader.copyLink": "Copier le lien",
-  "reader.linkCopied": "Lien copié",
-  "reader.copyLink.aria": "Copier le lien de cette page",
   "reader.more.aria": "Plus sur {title}",
   "reader.trail.aria": "Fil d’Ariane",
   "reader.signedInAs": "Connecté en tant que {who}",

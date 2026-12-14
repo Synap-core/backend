@@ -18,10 +18,12 @@
  * and wake the very wait that stamped it. A failed stamp is logged, never
  * thrown — presence is not worth failing the wait over.
  *
- * READ: {@link loadSessionRunners}. Keyed by session id only: its caller has
- * already read the session through its own floor (the continuation packet,
- * its one caller). The access-layer rule for the table is
- * `sessionRunnerReadableWhere` (`access/registry.ts`).
+ * READ: {@link loadSessionRunnersFor} (many sessions in one query) and
+ * {@link loadSessionRunners} (one). Keyed by session ids only: each caller
+ * has already read its sessions through its own floor (the continuation
+ * packet, the session holder, the path sections, `/computers/me/wakes`). The
+ * access-layer rule for the table is `sessionRunnerReadableWhere`
+ * (`access/registry.ts`).
  *
  * A runner is a conversation's OS PROCESS (0373): the client names its process
  * (`X-Synap-Process: <host>:<pid>:<startedAtMs>`), the primary key carries it,
@@ -401,11 +403,6 @@ function rememberWriteStamp(key: string, at: number): void {
   }
 }
 
-/** Test seam: forget every write stamp. */
-export function resetWritingRunnerStamps(): void {
-  lastWriteStamp.clear();
-}
-
 /**
  * Record what THIS request's runner says it is doing (0384) on its process's
  * LIVE rows — every session whose wait it holds — when the state differs and
@@ -600,7 +597,10 @@ function rememberReport(key: string, state: RunnerState, at: number): void {
   }
 }
 
-/** Test seam: forget every debounced report. */
+/**
+ * Test seam: forget what this pod process remembers of its runners (the
+ * debounced reports, the heartbeats and the write stamps).
+ */
 export function resetRunnerReportDebounce(): void {
   lastReported.clear();
   lastHeartbeat.clear();

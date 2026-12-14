@@ -7,7 +7,12 @@
  *      registered `entities` rule, a key's grant ANDed), then: in the trash or
  *      no stored bytes → `target_missing`; over 100 MB → `validation`; a type
  *      the verb cannot take → `validation`.
- *   3. The engine call (`callStirling`): the stored bytes stream from storage
+ *   3. Where the result would be kept (`outputHomeOf`), and whether the
+ *      person may add to it: a person who only READS that space is refused
+ *      HERE (`PDF_RESULT_NOT_KEPT`, class permission), before the engine is
+ *      paid a conversion. The question is the door's own
+ *      (`personCanWriteSpace`); the door asks it again as the backstop.
+ *   3b. The engine call (`callStirling`): the stored bytes stream from storage
  *      to the engine; the result comes back buffered (≤ 50 MB) and sniffed.
  *   4+5. The output, through THE one door for outside media
  *      (`holdExternalMedia`, bytes in hand): the governed `file` create (honest
@@ -19,8 +24,8 @@
  *      honestly `pending`, never faked. The source is never overwritten; an
  *      output the door does not keep is a refusal (`PDF_RESULT_NOT_KEPT`).
  *
- * `pdf.info` stops after step 3 and returns the engine's JSON: it creates
- * nothing.
+ * `pdf.info` keeps nothing (no step 3): it stops after step 3b and returns
+ * the engine's JSON.
  *
  * `pdf.from_document` (`runPdfFromDocument`) has a DOCUMENT as its source, not
  * a file: the document's own read floor (`loadReadableDocument`), its readable
@@ -55,6 +60,7 @@ import type { HeldMediaLink } from "@synap-core/types/capability-media";
 import {
   heldMediaFailureSentence,
   holdExternalMedia,
+  personCanWriteSpace,
 } from "../media-copy/hold-external-media.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
@@ -75,7 +81,6 @@ import {
   engineDownRefusal,
   engineOffRefusal,
   PDF_INPUT_MAX_BYTES,
-  PDF_REFUSAL_CODES,
   probePdfEngine,
   refuse,
   STIRLING_RESPONSE_MAX_BYTES,
@@ -85,6 +90,7 @@ import {
   type StirlingResult,
   type ToPdfRoute,
 } from "./stirling-client.js";
+import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
 
 /** The relation each new file carries to each of its sources. */
 export const DERIVED_FROM = "derived_from";
@@ -215,6 +221,10 @@ export async function runPdfVerb(
     for (const src of sources) assertPdf(src);
   }
 
+  const sourceFileIds = sources.map((s) => s.id);
+  const home = outputHomeOf(await sourceHomes(sourceFileIds));
+  await assertMayKeepIn(ctx.userId, home);
+
   const spec = stirlingCallFor(verb, input, route);
   const result = await callStirling(
     spec,
@@ -227,12 +237,11 @@ export async function runPdfVerb(
     pages:
       verb === "pdf.split" ? (input as PdfVerbInput<"pdf.split">).pages : "",
   });
-  const sourceFileIds = sources.map((s) => s.id);
   return fileTheResult({
     verb,
     result,
     title,
-    home: outputHomeOf(await sourceHomes(sourceFileIds)),
+    home,
     sourceEntityIds: sourceFileIds,
     note:
       verb === "pdf.split" && result.mimeType === "application/zip"
@@ -260,6 +269,7 @@ export async function runPdfFromDocument(
   await assertEngineUp(deps);
 
   const source = await loadSourceDocument(ctx.userId, documentId);
+  await assertMayKeepIn(ctx.userId, source.home);
   const bytes = Buffer.from(source.markdown, "utf8");
   // The engine reads its parts from storage; this document's readable form is
   // stored nowhere, so its one part is served from memory under a key that
@@ -474,25 +484,7 @@ async function loadSourceDocument(
   userId: string,
   documentId: string
 ): Promise<SourceDocument> {
-  const { loadReadableDocument } =
-    await import("../../utils/document-edit-access.js");
-  const notReadable = () =>
-    refuse(
-      pdfText("pdf.refusal.document_not_readable", { documentId }),
-      "permission",
-      PDF_REFUSAL_CODES.documentNotReadable
-    );
-  let doc: Awaited<ReturnType<typeof loadReadableDocument>>;
-  try {
-    doc = await loadReadableDocument(userId, documentId);
-  } catch (err) {
-    // The floor answers NOT_FOUND for both "absent" and "not yours".
-    if ((err as { code?: unknown } | null)?.code === "NOT_FOUND") {
-      throw notReadable();
-    }
-    throw err;
-  }
-  if (doc.deletedAt) throw notReadable();
+  const doc = await readableDocumentRow(userId, documentId);
   const title = doc.title?.trim() || pdfText("pdf.untitled_document");
   const notText = () =>
     refuse(
@@ -526,9 +518,51 @@ async function loadSourceDocument(
     throw notText();
   }
 
-  // The entity whose body this document is (`entities.document_id`, owned by
-  // the document's owner): the link target, and where its readers are
-  // decided. Without one, the document's own space decides.
+  return {
+    title,
+    markdown: printableMarkdown(content),
+    ...(await documentHolder(documentId, doc)),
+  };
+}
+
+/**
+ * The document's row on its read floor (`loadReadableDocument`, the floor
+ * `documents.get` reads through), or the refusal `DOCUMENT_NOT_READABLE`: for
+ * a document that is absent, not the person's to read, or in the trash. The
+ * row only, never its stored body.
+ */
+async function readableDocumentRow(userId: string, documentId: string) {
+  const { loadReadableDocument } =
+    await import("../../utils/document-edit-access.js");
+  const notReadable = () =>
+    refuse(
+      pdfText("pdf.refusal.document_not_readable", { documentId }),
+      "permission",
+      PDF_REFUSAL_CODES.documentNotReadable
+    );
+  let doc: Awaited<ReturnType<typeof loadReadableDocument>>;
+  try {
+    doc = await loadReadableDocument(userId, documentId);
+  } catch (err) {
+    // The floor answers NOT_FOUND for both "absent" and "not yours".
+    if ((err as { code?: unknown } | null)?.code === "NOT_FOUND") {
+      throw notReadable();
+    }
+    throw err;
+  }
+  if (doc.deletedAt) throw notReadable();
+  return doc;
+}
+
+/**
+ * The entity whose body this document is (`entities.document_id`, owned by
+ * the document's owner): the link target, and where its readers are decided.
+ * Without one, the document's own space decides.
+ */
+async function documentHolder(
+  documentId: string,
+  doc: { userId: string; workspaceId: string | null }
+): Promise<Pick<SourceDocument, "entityId" | "home">> {
   const [holder] = await db
     .select({
       id: entities.id,
@@ -545,13 +579,31 @@ async function loadSourceDocument(
     )
     .limit(1);
   return {
-    title,
-    markdown: printableMarkdown(content),
     entityId: holder?.id ?? null,
     home: holder
       ? sourceHomeOf(holder)
       : sourceHomeOf({ workspaceId: doc.workspaceId }),
   };
+}
+
+/**
+ * Would `pdf.from_document` keep this document's PDF for this person? Its
+ * step 3 (`assertMayKeepIn`), asked with nothing converted: the document's
+ * row and its holder only, never its stored body. What a document page's
+ * Export menu reads, so "PDF on the pod" is off WITH its reason for a person
+ * who reads the document but may not add to the space it is kept in. The
+ * document goes through the run's own floor (`readableDocumentRow`): one the
+ * person cannot read, or one in the trash, is refused as the run refuses it
+ * (`DOCUMENT_NOT_READABLE`), so this read never says `ok` for a document the
+ * run would not print.
+ */
+export async function pdfOfDocumentKeep(
+  userId: string,
+  documentId: string
+): Promise<"ok" | "read_only"> {
+  const doc = await readableDocumentRow(userId, documentId);
+  const { home } = await documentHolder(documentId, doc);
+  return (await mayKeepIn(userId, home)) ? "ok" : "read_only";
 }
 
 /**
@@ -625,6 +677,33 @@ export async function runPdfInfo(
     );
   }
   return { fileId: src!.id, info };
+}
+
+/**
+ * Step 3: may the person add the result to its home? Asked BEFORE the engine
+ * converts anything, so a person who only reads that space is told at once,
+ * not after a conversion of up to minutes. The question is the media door's
+ * own (`personCanWriteSpace`, what `holdExternalMedia` asks of an explicit
+ * home); the door asks it again when the file is kept (the backstop). No home
+ * (owner-only): the file is the person's own, nothing to ask.
+ */
+async function assertMayKeepIn(
+  userId: string,
+  home: string | null
+): Promise<void> {
+  if (await mayKeepIn(userId, home)) return;
+  throw refuse(
+    pdfText("pdf.refusal.home_read_only"),
+    "permission",
+    PDF_REFUSAL_CODES.resultNotKept
+  );
+}
+
+async function mayKeepIn(
+  userId: string,
+  home: string | null
+): Promise<boolean> {
+  return !home || personCanWriteSpace(userId, home);
 }
 
 async function assertEngineUp(deps: StirlingDeps): Promise<void> {

@@ -62,7 +62,28 @@ grep -q "$T/deploy/pgdata-safety.sh loop" "$T/loop.sh" && grep -q "^SYNAP_BACKUP
 
 cat > "$T/bin/psql" <<'SH'
 #!/bin/sh
+# The read scan (_pgs_scan): SQL on stdin, the table as `-v tbl=`. Answered as
+# psql prints a NOTICE read from stdin (psql:<stdin>:N: NOTICE:  …), on stderr.
+case "$*" in *" -f -"*)
+  tbl=""; mode=""; for a in "$@"; do case "$a" in tbl=*) tbl="${a#tbl=}" ;; mode=*) mode="${a#mode=}" ;; esac; done
+  sql="$(cat)"
+  printf '%s\n' "$sql" | grep -q "BEGIN READ ONLY" && printf '%s\n' "$sql" | grep -q 'DO \$synap_scan\$' \
+    && printf '%s\n' "$sql" | grep -q "set_config('synap.scan_table', :'tbl', true)" || { echo "scan sql not as expected" >&2; exit 3; }
+  echo "scan $tbl $mode" >> "${SCAN_LOG:-/dev/null}"
+  if [ -n "${FAKE_SCAN_TIMEOUT:-}" ]; then echo "psql:<stdin>:4: ERROR:  canceling statement due to statement timeout" >&2; exit 3; fi
+  if [ "$tbl" = "${FAKE_BAD_TABLE:-}" ]; then
+    [ "$mode" = auto ] && echo "psql:<stdin>:4: NOTICE:  synap-scan wholeread table=${tbl#*.} error=XX000 unknown type of jsonb container" >&2
+    echo "psql:<stdin>:4: NOTICE:  synap-scan bad table=${tbl#*.} ctid=(5143,7) id=19b62a07-0000-4000-8000-000000000001 error=XX000 unknown type of jsonb container" >&2
+    echo "psql:<stdin>:4: NOTICE:  synap-scan result table=${tbl#*.} status=bad rows=151445 bad=1 ms=22673" >&2
+  else
+    echo "psql:<stdin>:4: NOTICE:  synap-scan result table=${tbl#*.} status=ok rows=1200 bad=0 ms=31" >&2
+  fi
+  exit 0 ;;
+esac
 case "$*" in
+  *"timescaledb_information.chunks') is not null"*) echo t ;;
+  *"from timescaledb_information.chunks"*) echo "_timescaledb_internal._hyper_1_91_chunk" ;;
+  *pg_table_size*) [ -n "${FAKE_NO_TARGETS:-}" ] && exit 1; printf 'public.automation_runs\npublic.messages\n' ;;
   *pg_stat_user_tables*) [ -n "${FAKE_SIG:-}" ] && echo "$FAKE_SIG" || exit 1 ;;
   *pg_database*) printf 'synap\nkratos\n' ;;
   *"from api_keys"*) echo "${FAKE_USERS:-0}|${FAKE_ENTS:-0}|1" ;;
@@ -71,7 +92,23 @@ case "$*" in
 esac
 SH
 # FAKE_PG_DUMP_HANG: a stuck dump (no output, no exit), for the time limit.
-printf '#!/bin/sh\n[ -n "${FAKE_PG_DUMP_HANG:-}" ] && exec python3 -c "import time; time.sleep(${FAKE_PG_DUMP_HANG})"\necho dump\n' > "$T/bin/pg_dump"
+# FAKE_PG_DUMP_FAIL=<db>: that database's dump fails as pg_dump 15 printed it
+# on 13 Dec 2026 (finding b5cac3b8), unless FAKE_PG_DUMP_FAIL_LOG names
+# another stderr file to print.
+cat > "$T/bin/pg_dump" <<'SH'
+#!/bin/sh
+[ -n "${FAKE_PG_DUMP_HANG:-}" ] && exec python3 -c "import time; time.sleep(${FAKE_PG_DUMP_HANG})"
+for a in "$@"; do db="$a"; done
+if [ -n "${FAKE_PG_DUMP_FAIL:-}" ] && [ "$db" = "$FAKE_PG_DUMP_FAIL" ]; then
+    if [ -n "${FAKE_PG_DUMP_FAIL_LOG:-}" ]; then cat "$FAKE_PG_DUMP_FAIL_LOG" >&2; else
+    echo 'pg_dump: error: Dumping the contents of table "_hyper_1_91_chunk" failed: PQgetResult() failed.' >&2
+    echo 'pg_dump: detail: Error message from server: ERROR:  unknown type of jsonb container' >&2
+    echo 'pg_dump: detail: Command was: COPY _timescaledb_internal._hyper_1_91_chunk (id, type, subject_id, data, "timestamp") TO stdout;' >&2
+    fi
+    exit 1
+fi
+echo dump
+SH
 printf '#!/bin/sh\ncat >/dev/null; exit 0\n' > "$T/bin/pg_restore"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\necho "restic must not run without a repository: $*" >> "$RUNS_LOG"; exit 1\n' > "$T/bin/restic"
@@ -290,8 +327,8 @@ grep -q "'backup', 'ok'" "$RUNS_LOG" && [ ! -e "$T/backups/.paused" ] \
     && ok "plan: on, every 6 h → a dump, .paused cleared, the loop waits 21600 (in 30 s steps, W2b) and the healthcheck's .interval says so" \
     || { bad "plan 6 h: sleep=$(cat "$SLEEP_LOG") interval=$(cat "$T/backups/.interval" 2>&1) runs=$(cat "$RUNS_LOG")"; cat "$T/out"; }
 : > "$SLEEP_LOG"; echo '{"version":1,"enabled":"yes"}' > "$PLAN"; run 6 143
-[ "$(cat "$T/backups/.interval")" = 3600 ] && grep -q "'backup', 'ok'" "$RUNS_LOG" \
-    && ok "plan: not a valid version 1 → .env rules (BACKUP_INTERVAL_SECONDS, a dump)" || bad "invalid plan: sleep=$(cat "$SLEEP_LOG")"
+[ "$(cat "$T/backups/.interval")" = 21600 ] && grep -q "'backup', 'ok'" "$RUNS_LOG" \
+    && ok "plan: not a valid version 1 → .env rules: compose's default, every 6 h (decision D7), a dump" || bad "invalid plan: sleep=$(cat "$SLEEP_LOG")"
 # base.json: what this host can copy to. No repository → no places.
 [ "$(python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); print(b["version"], b["destinations"])' "$T/state/backup-plan/base.json" 2>&1)" = "1 []" ] \
     && ok "base.json: no repository in .env → no off-host places" || bad "base.json: $(cat "$T/state/backup-plan/base.json" 2>&1)"
@@ -332,6 +369,72 @@ rm -f "$T/state/backup-plan/base.json" "$T/state/backup-plan/.base.json.tmp"; ln
     && ok "base.json: a symlink planted at base.json is replaced, the canary untouched" \
     || bad "symlink at base.json: canary=$(cat "$T/canary") base=$(ls -l "$T/state/backup-plan/")"
 : > "$T/deploy/.env"; rm -f "$T/state/registration.json" "$PLAN"
+
+echo "── a failed dump names the unreadable row (finding b5cac3b8)"
+export SCAN_LOG="$T/scan.log"
+touch "$T/backups/.last-integrity"   # the daily check is not due here
+: > "$RUNS_LOG"; : > "$SCAN_LOG"; n0="$(newest)"
+FAKE_PG_DUMP_FAIL=synap FAKE_BAD_TABLE=_timescaledb_internal._hyper_1_91_chunk run 6 150
+row="$(grep "'backup', 'failed'" "$RUNS_LOG")"
+[ "$(cat "$SCAN_LOG")" = "scan _timescaledb_internal._hyper_1_91_chunk rows" ] \
+    && ok "the failing table is read from pg_dump's COPY line (schema-qualified) and scanned row by row, once" \
+    || bad "scan asked for: $(cat "$SCAN_LOG") $(tail -5 "$T/out")"
+case "$row" in *"database dump failed: table _timescaledb_internal._hyper_1_91_chunk of synap [ERROR: unknown type of jsonb container]: bad rows (1): ctid (5143,7) id 19b62a07-0000-4000-8000-000000000001 [XX000 unknown type of jsonb container]; scan bad, 151445 rows, 22673 ms"*)
+    ok "backup_runs.detail names the table, the server's error, the row's ctid and id, and the scan" ;;
+  *) bad "failed row detail: $row" ;;
+esac
+grep -q "bad rows (1): ctid (5143,7)" "$T/out" && [ "$(newest)" = "$n0" ] && [ -z "$(ls -d "$T/backups/"*.partial 2>/dev/null)" ] \
+    && ok "the same line is in the log; no dump published, no partial left" || bad "log/dump after a failed dump: $(tail -5 "$T/out")"
+# The bare name (no COPY line) is used when that is all pg_dump said.
+printf '%s\n' 'pg_dump: error: Dumping the contents of table "inbound_deliveries" failed: PQgetCopyData() failed.' 'pg_dump: detail: Error message from server: ERROR:  invalid memory alloc request size 18446744073709551613' > "$T/dump-bare.log"
+: > "$RUNS_LOG"; : > "$SCAN_LOG"
+FAKE_PG_DUMP_FAIL=synap FAKE_PG_DUMP_FAIL_LOG="$T/dump-bare.log" run 6 151
+[ "$(cat "$SCAN_LOG")" = "scan inbound_deliveries rows" ] && grep -q "'backup', 'failed'.*table inbound_deliveries of synap \[ERROR: invalid memory alloc request size 18446744073709551613\]: scan ok, 1200 rows, 31 ms" "$RUNS_LOG" \
+    && ok "no COPY line: the bare table name is scanned; a scan that finds nothing says so (scan ok, n rows)" || bad "bare name: scan=$(cat "$SCAN_LOG") runs=$(cat "$RUNS_LOG")"
+# A failure that names no table: no scan, the old reason.
+printf '%s\n' 'pg_dump: error: connection to server failed: FATAL:  the database system is shutting down' > "$T/dump-conn.log"
+: > "$RUNS_LOG"; : > "$SCAN_LOG"
+FAKE_PG_DUMP_FAIL=kratos FAKE_PG_DUMP_FAIL_LOG="$T/dump-conn.log" run 6 152
+[ ! -s "$SCAN_LOG" ] && grep -q "'backup', 'failed'.*'database dump failed')" "$RUNS_LOG" \
+    && ok "a dump failure naming no table: no scan, 'database dump failed' as before" || bad "no-table failure: scan=$(cat "$SCAN_LOG") runs=$(cat "$RUNS_LOG")"
+# A name pg_dump printed with SQL in it is never scanned.
+printf '%s\n' 'pg_dump: error: Dumping the contents of table "x; drop table users" failed: PQgetResult() failed.' > "$T/dump-evil.log"
+: > "$SCAN_LOG"; FAKE_PG_DUMP_FAIL=synap FAKE_PG_DUMP_FAIL_LOG="$T/dump-evil.log" run 6 153
+[ ! -s "$SCAN_LOG" ] && ok "a table name outside [A-Za-z0-9_.\"] is not scanned" || bad "evil name scanned: $(cat "$SCAN_LOG")"
+# The scan stopped by its time limit: what psql said is kept.
+: > "$RUNS_LOG"; FAKE_PG_DUMP_FAIL=synap FAKE_SCAN_TIMEOUT=1 run 6 154
+grep -q "'backup', 'failed'.*scan stopped: ERROR:  canceling statement due to statement timeout" "$RUNS_LOG" \
+    && ok "a scan stopped by its time limit says so in detail" || bad "scan timeout: $(cat "$RUNS_LOG")"
+
+echo "── the daily read check (finding b5cac3b8)"
+rm -f "$T/backups/.last-integrity"; : > "$RUNS_LOG"; : > "$SCAN_LOG"
+run 6 155
+[ "$(cat "$SCAN_LOG")" = "scan _timescaledb_internal._hyper_1_91_chunk auto
+scan public.automation_runs auto
+scan public.messages auto" ] && ok "due: reads the open events chunk and the largest json tables, one whole read each (auto)" || bad "integrity targets: $(cat "$SCAN_LOG")"
+grep -q "'integrity', 'ok'.*'every row reads: _timescaledb_internal._hyper_1_91_chunk (1200 rows, 31 ms), public.automation_runs (1200 rows, 31 ms), public.messages (1200 rows, 31 ms)'" "$RUNS_LOG" \
+    && [ -e "$T/backups/.last-integrity" ] && ok "an ok integrity row lists what was read; .last-integrity written" || bad "integrity ok row: $(cat "$RUNS_LOG")"
+: > "$RUNS_LOG"; : > "$SCAN_LOG"; run 6 156
+[ ! -s "$SCAN_LOG" ] && ! grep -q "'integrity'" "$RUNS_LOG" && ok "not due again within BACKUP_INTEGRITY_INTERVAL_SECONDS: no read" || bad "re-ran: $(cat "$SCAN_LOG")"
+touch -t 200001010000 "$T/backups/.last-integrity"; : > "$RUNS_LOG"
+FAKE_BAD_TABLE=public.messages run 6 157
+row="$(grep "'integrity', 'failed'" "$RUNS_LOG")"
+case "$row" in *"unreadable rows: table public.messages: bad rows (1): ctid (5143,7) id 19b62a07-0000-4000-8000-000000000001 [XX000 unknown type of jsonb container]; scan bad, 151445 rows, 22673 ms"*)
+    grep -q "restart Postgres" "$T/out" && ok "a bad row: a failed integrity row with table, ctid, id, error; the log says what to do before any UPDATE" || bad "no runbook line in the log" ;;
+  *) bad "integrity failed row: $row $(tail -5 "$T/out")" ;;
+esac
+grep -q "'backup', 'ok'" "$RUNS_LOG" && ok "the backup itself still ran (the read check is a separate row)" || bad "backup did not run beside the check"
+rm -f "$T/backups/.last-integrity"; : > "$RUNS_LOG"; FAKE_NO_TARGETS=1 run 6 158
+grep -q "'integrity', 'failed'.*'read check could not run: the tables to read could not be listed'" "$RUNS_LOG" \
+    && ok "tables not listable: a failed check, never a silent ok" || bad "no targets: $(cat "$RUNS_LOG")"
+rm -f "$T/backups/.last-integrity"; : > "$RUNS_LOG"; FAKE_SCAN_TIMEOUT=1 run 6 159
+grep -q "'integrity', 'failed'.*scan stopped: ERROR:  canceling statement due to statement timeout" "$RUNS_LOG" \
+    && ok "a read stopped by its time limit is a failed check (an unread table is not a clean one)" || bad "scan timeout check: $(cat "$RUNS_LOG")"
+plan false true 3600 true true; rm -f "$T/backups/.last-integrity"; : > "$SCAN_LOG"; run 6 160
+[ -s "$SCAN_LOG" ] && ok "backups paused by the plan: the read check still runs (it copies nothing)" || bad "paused plan skipped the check"
+rm -f "$PLAN"
+grep -q "^BACKUP_SCAN_BUDGET_SECONDS " "$SCRIPT_DIR/../env.schema" && grep -q "^BACKUP_INTEGRITY_INTERVAL_SECONDS " "$SCRIPT_DIR/../env.schema" \
+    && ok "BACKUP_SCAN_BUDGET_SECONDS and BACKUP_INTEGRITY_INTERVAL_SECONDS are declared .env keys" || bad "scan keys missing from env.schema"
 
 echo; echo "RESULTS PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

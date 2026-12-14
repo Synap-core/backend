@@ -13,6 +13,11 @@ import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { catalogProblems } from "@synap-core/types/i18n";
 
+/** A status read with no pack list of its own (`RenderersStatus.packs`). */
+const NO_PACKS = {
+  packs: [],
+  choices: { default: null, types: {} },
+} as const;
 const SPACE = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "33333333-3333-4333-8333-333333333333";
 const HOME_VIEW = "55555555-5555-4555-8555-555555555555";
@@ -1053,7 +1058,7 @@ describe("the model", () => {
           via: "binding",
           readFailed: false,
         },
-        status: { bundle: null, defaults: {}, installed: [] },
+        status: { ...NO_PACKS, bundle: null, defaults: {}, installed: [] },
       })
     ).toEqual({ state: "undrawable" });
   });
@@ -1068,7 +1073,7 @@ describe("the model", () => {
           via: "attached-surface",
           readFailed: false,
         },
-        status: { bundle: null, defaults: {}, installed: [] },
+        status: { ...NO_PACKS, bundle: null, defaults: {}, installed: [] },
       })
     ).toEqual({ state: "undrawable", title: "Mine" });
   });
@@ -1084,6 +1089,7 @@ describe("the model", () => {
           readFailed: false,
         },
         status: {
+          ...NO_PACKS,
           bundle: null,
           defaults: {},
           installed: [
@@ -1101,6 +1107,7 @@ describe("the model", () => {
 
   it("a space package's frame module made for the desktop app is said, not drawn (finding 5d0bc7be)", () => {
     const status = {
+      ...NO_PACKS,
       bundle: BUNDLE,
       defaults: {},
       installed: [
@@ -1131,6 +1138,7 @@ describe("the model", () => {
 
   it("draws what this host runs: the bundle's cell, a page cell, an HTML cell", () => {
     const status = {
+      ...NO_PACKS,
       bundle: BUNDLE,
       defaults: {},
       installed: [

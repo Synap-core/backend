@@ -37,7 +37,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 1. **Find.** `synap_find_surfaces` with `kind` and `id` (the object's anchor) lists what the object already carries: its kind's renderers, the surfaces attached to it, its body document, views pinned to it, its home or start page, session outputs and Sites. A store it could not read comes back under `unavailable`: that is not "nothing there". Then `synap_list_views` and `synap_list_cells`. Reuse or extend; never make a twin.
 2. **Choose the body** with the table in "Which body", and say in one line which one and why.
-3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
+3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). A document that holds a `:::synap-ask` is created without `attachTo`, then attached with `synap_attach_surface`. Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
 4. **Inspect it** before you hand it over: `synap_inspect_surface` with `kind` (`cell`, `document` or `view`) and `typeKey` or `id` (a cell by `typeKey`, a document or a view by `id`) reports section by section: the reads it made, hard-coded colours instead of tokens, accessibility, and the render. A section it could not check comes back `unavailable` (the render always does on the pod: it has no headless renderer), and that is not a pass: open the surface yourself for what it could not see. Fix what it names first.
 5. **Hand over**: give the person the open link the reply carries, `/open/<kind>/<id>?surface=<id>` for an attached surface, `/open/<id>` otherwise. An agent's write is a proposal: `proposed` is success; pass the review link on, never retry.
 
@@ -179,7 +179,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
 - An **HTML page** (a source that opens with `<`) is drawn as a page, not a module: it gets **no host modules**, so it can run inline script only and cannot `import` anything, not even `react`. To use React or `@synap/kit`, write the cell as an ES module that default-exports a component.
-- Write the cell for the web and desktop frame. The phone (Relay) runs an ES-module cell bound as a kind's `detail` renderer, on that thing's page, with the same `SynapWidget` bridge (queries and the four governed writes); an HTML page, or a cell in another slot, shows the generic page there. The phone frame allows no approved outside host: a cell that needs one renders blank there.
+- Write the cell for the web and desktop frame. The phone (Relay) runs an ES-module cell bound as a kind's `detail` renderer, on that thing's page, with the same `SynapWidget` bridge (queries and the governed writes: `create_entity`, `update_entity`, `delete_entity`, `create_relation`, `run_playbook`, `run_capability`; `act` is only for a renderer bundle from Synap); an HTML page, or a cell in another slot, shows the generic page there. The phone frame allows no approved outside host: a cell that needs one renders blank there.
 
 ### Define a cell: the one recipe
 
@@ -316,11 +316,11 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 29. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 33. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
-- `entities.get`: `id`
+- `entities.get`: `id`, `ids`
 - `views.list`: `type`, `profileSlug`, `limit`, `offset`
 - `profiles.list`: `creatableOnly`
 - `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`
@@ -343,9 +343,9 @@ Frame contract 29. Every op a frame may declare in `reads` and ask with `window.
 - `profiles.get`: `identifier`, `fill`
 - `propertyDefs.list`: `profileId`
 - `lifecycle.get`: `profileSlug`
-- `graph.of`: `id`, `direction`, `type`, `limit`, `offset`
+- `graph.of`: `id`, `ids`, `direction`, `type`, `limit`, `offset`
 - `automations.list`: `status`, `limit`, `offset`
-- `automations.runs`: `automationId`, `limit`
+- `automations.runs`: `automationId`, `automationIds`, `limit`
 - `playbooks.list`: `status`, `limit`, `cursor`, `params`
 - `surfaces.of`: `kind`, `id`
 - `connections.list`: no params
@@ -368,6 +368,9 @@ Frame contract 29. Every op a frame may declare in `reads` and ask with `window.
 - `entities.recent`: `profileSlug`, `limit`
 - `commands.list`: `limit`
 - `ask.answer`: `query`, `limit`
+- `relations.from`: `sourceIds`, `type`, `limit`, `offset`
+- `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
+- `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
 
 <!-- generated:frame-read-ops:end -->
 
@@ -386,7 +389,7 @@ The same reads a kind's own page makes, so a frame can be that kind's dashboard.
 | `attention.count`      | `profileSlug`, `trackId`                                                                                                  | `{ needsYou, decisions, blocked, review, captures, truncated, … }`                                                                                                                                                                                                                                                                                           |
 | `sessions.list`        | `profileSlug` (its things) or `entityId` (one thing), `status`, `kind` (default `work`), `limit`                          | `[{ id, title, goal, status, currentStage, progress, startedAt, … }]`                                                                                                                                                                                                                                                                                        |
 
-**Several kinds or playbooks in one read** (frame contract 8): `flow.of` and `attention.needsYou` take `profileSlugs` instead of `profileSlug`, `playbook.process` takes `playbookIds` instead of `playbookId`: an array of at most 50 keys (never both forms at once). The answer is `{ items: [{ key, status: "ok", answer } | { key, status: "not_found" } | { key, status: "unavailable", code, error }] }`, one item per key in the order asked; a failed key never fails the others. One read counts once against the frame's budget (240 reads a minute per surface), so a map of many kinds stays far under it.
+**Several kinds, playbooks or objects in one read** (frame contract 8, ids from 30): `flow.of` and `attention.needsYou` take `profileSlugs` instead of `profileSlug`, `playbook.process` takes `playbookIds` instead of `playbookId`, `entities.get` and `graph.of` take `ids` instead of `id`, `automations.runs` takes `automationIds` instead of `automationId`: an array of at most 50 keys (never both forms at once). A board of cards, or a map's failing automations, is one read, not one per item. The answer is `{ items: [{ key, status: "ok", answer } | { key, status: "not_found" } | { key, status: "unavailable", code, error }] }`, one item per key in the order asked; a failed key never fails the others. One read counts once against the frame's budget (240 reads a minute per surface), so a map of many kinds stays far under it.
 
 **On a project** (the host names a project as its lens): `entities.list`, `views.list`, `flow.of`, `attention.needsYou`, `automations.list`, `automations.runs`, `playbooks.list`, `surfaces.of`, `connections.list`, `capabilities.list` and `space.health` read every space of the project you can read and answer `{ projectId, spaces: [{ workspaceId, name, status: "ok", answer } | { workspaceId, name, status: "unavailable", error }], omitted }`, each `answer` the op's own one-space answer (a batch answer for a batch read), `name` the space's name (null when it could not be named). `playbook.process` reads the playbook by id, in its own space. `window.synap.open("workspace", id)` opens one of those spaces.
 

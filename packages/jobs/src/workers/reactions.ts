@@ -6,7 +6,8 @@
  *
  *   1. the reactor sees every transition (`action === 'transition'`) whose
  *      subject type some rule listens to, and queues ONE job for it
- *      (`singletonKey reaction:<eventId>`: a redelivered move is one job);
+ *      (`singletonKey reaction:<eventId>` with `REACTION_FACT_DEDUP_SECONDS`:
+ *      a redelivered move is one job);
  *   2. the job reads the move from the transition log (the truth, not the
  *      event copy), lists the rules (`listReactions`, built-in and declared)
  *      that match it, and has each one's effect PLAN its writes (read only);
@@ -72,6 +73,20 @@ import {
 const logger = createLogger({ module: "reactions" });
 
 export const REACTIONS_QUEUE = "reactions";
+
+/**
+ * The dedup window of a move's job (`singletonSeconds`). On this
+ * STANDARD-policy queue a bare `singletonKey` dedups nothing (pg-boss 10.4.2,
+ * `src/plans.js`: only `job_i4`, over `singleton_on`, indexes it for a
+ * standard queue, and `singleton_on` is set only with `singletonSeconds`). A
+ * key names ONE move (its transition id) or one receipt (its proposal id), so
+ * one job per key per window is right: an hour, as the hold resume's
+ * (`HOLD_RESUME_FACT_DEDUP_SECONDS`), wider than a redelivery after a crash
+ * between the send and the outbox settle. Residual: a redelivery across a
+ * clock-aligned hour boundary is a second job, whose writes are
+ * compare-and-sets (a second apply of one rule finds the status moved).
+ */
+export const REACTION_FACT_DEDUP_SECONDS = 3600;
 
 /**
  * One move (`transitionId`, off the outbox), or one RECEIPT born
@@ -386,7 +401,10 @@ export const reactionsReactor: Reactor = {
     await boss.send(
       REACTIONS_QUEUE,
       { transitionId } satisfies ReactionsJobData,
-      { singletonKey: `reaction:${transitionId}` }
+      {
+        singletonKey: `reaction:${transitionId}`,
+        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+      }
     );
   },
 };
@@ -421,6 +439,7 @@ export async function queueReceiptReactions(proposalId: string): Promise<void> {
       { bornProposalId: proposalId } satisfies ReactionsJobData,
       {
         singletonKey: `reaction:born:${proposalId}`,
+        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
         startAfter: RECEIPT_REACTIONS_DELAY_S,
       }
     );

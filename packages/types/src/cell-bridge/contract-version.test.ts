@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { BLOCK_ACTION_SLUGS } from "../actions/index.js";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_LIST_PARAMS,
@@ -59,6 +60,14 @@ import {
  * not the tables: its shape is 26's;
  * 28 adds `pod.health`.
  * 29 adds the count door (`entities.count`) and its list params.
+ * 30 adds the id lists (`ids` on `entities.get` and `graph.of`,
+ * `automationIds` on `automations.runs`).
+ * 31 adds the block actions the host knows (`blockActions`: `answer-ask`,
+ * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
+ * `set-space-icon` needs a pod that has it.
+ * 32 adds `relations.from` and its list param `sourceIds`.
+ * 33 adds the time reads `events.window` and `entities.window` and the list
+ * params `subjectIds`, `types` and `subjectTypes`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -89,6 +98,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   27: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
   28: "236270d64813ddc7b18027d8604618a677908cb5612d8beff4c5debea7efbe7e",
   29: "63868b6d12d47a6016944362183eb0a6a18781d6cb5486ebef203d397c90c8cf",
+  30: "642bd0a1bd45e97d9dd1c36f9ec00867bfb9b1062a9411e9b94ae139784758d9",
+  31: "2c0bb570a5f9af28d7b6fad43ad348bd85343c38371fb1f9d831ad09f2963741",
+  32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
+  33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
 };
 
 describe("the frame contract's version", () => {
@@ -119,6 +132,7 @@ describe("the frame contract's version", () => {
             ...FRAME_COMMAND_BAR_MESSAGE_TYPES,
             ...COMMAND_BAR_CONTEXT_FIELDS,
           ],
+          blockActions: BLOCK_ACTION_SLUGS,
         })
       )
       .digest("hex");
@@ -201,10 +215,14 @@ describe("the frame contract's version", () => {
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     // `entities.count` (frame contract 29) is the list's own WHERE, counted.
+    // `entities.window` (frame contract 33): space x project is their
+    // intersection (entities/window.pglite.test.ts, "a space scope is that
+    // space; space × project is their intersection").
     expect(narrowed.sort()).toEqual([
       "entities.count",
       "entities.list",
       "entities.recent",
+      "entities.window",
       "graph.skeleton",
       "lifecycle.board",
     ]);

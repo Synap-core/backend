@@ -9,7 +9,7 @@
  *   stays beside it. Keys are today's tokens: `kind.<slug>.one|other`,
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
- *   `stepRunner.<kind>`, `deviceStatus.<status>`, `need.<slug>`,
+ *   `stepRunner.<kind>`, `stepField.<field>`, `deviceStatus.<status>`, `need.<slug>`,
  *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`. A row added to a table is a key of this
  *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
  *   without it;
@@ -31,6 +31,7 @@ import type {
   StatusLabelRows,
   WaitKindLabelRows,
   StepRunnerKindLabelRows,
+  StepFieldLabelRows,
   DeviceStatusLabelRows,
   NeedLabelRows,
   IntentLabelRows,
@@ -65,6 +66,7 @@ type RunnerStateKey = `runner.${keyof RunnerStateLabelRows & string}`;
 
 type WaitKindKey = `waitKind.${keyof WaitKindLabelRows & string}`;
 type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
+type StepFieldKey = `stepField.${keyof StepFieldLabelRows & string}`;
 type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
@@ -157,6 +159,14 @@ export const vocabularySentencesEn = {
     "{who} does not take {work}: it takes {takes} only.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveCliUpdateRefusalLine`: why "Update now" (`machines.updateCli`)
+  // was refused (`CLI_UPDATE_REFUSALS`).
+  "vocabulary.refusal.cliUpdate.installs_off":
+    "Turn on “Installs from the pod” for this computer, or run `synap update` on it.",
+  // `resolveTrustedFolderRefusalLine`: a folder `machines.setTrustedFolders`
+  // refuses (`isTrustedFolderPath`).
+  "vocabulary.refusal.trustedFolder":
+    "A trusted folder is a full path: it starts with / or ~/, has no .., and is never the whole disk or a home folder itself.",
   // `resolveWorkProtocolLabel`: a work protocol (`WORK_PROTOCOLS`) as the
   // work it names, mid-sentence.
   "vocabulary.workProtocol.code": "code work",
@@ -294,6 +304,7 @@ export type VocabularyEn = Readonly<
     | RunnerStateKey
     | WaitKindKey
     | StepRunnerKey
+    | StepFieldKey
     | DeviceStatusKey
     | NeedKey
     | IntentKey
@@ -316,6 +327,7 @@ export interface VocabularyTables {
   readonly runnerStates: Readonly<Record<string, string>>;
   readonly waitKinds: Readonly<Record<string, string>>;
   readonly stepRunners: Readonly<Record<string, string>>;
+  readonly stepFields: Readonly<Record<string, string>>;
   readonly deviceStatuses: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
@@ -364,6 +376,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [kind, label] of Object.entries(tables.stepRunners)) {
     words[`stepRunner.${kind}`] = label;
+  }
+  for (const [field, label] of Object.entries(tables.stepFields)) {
+    words[`stepField.${field}`] = label;
   }
   for (const [status, label] of Object.entries(tables.deviceStatuses)) {
     words[`deviceStatus.${status}`] = label;

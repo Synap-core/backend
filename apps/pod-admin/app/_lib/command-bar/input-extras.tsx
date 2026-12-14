@@ -141,8 +141,15 @@ type VoicePhase = "idle" | "starting" | "listening" | "writing";
  * recording or an answer that belongs to an earlier or cancelled start is
  * dropped.
  */
-export function useDictation({ onText }: { onText: (said: string) => void }) {
-  const door = useVoiceDoor();
+export function useDictation({
+  onText,
+  active = true,
+}: {
+  onText: (said: string) => void;
+  /** The input is in view: only then is the pod asked about dictation. */
+  active?: boolean;
+}) {
+  const door = useVoiceDoor({ active });
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [problem, setProblem] = useState<Words | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);

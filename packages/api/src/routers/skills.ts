@@ -82,6 +82,7 @@ import { randomUUID } from "crypto";
 import { parseSkillMd } from "../skills/skill-md-parser.js";
 import { parseSkillToml } from "../skills/skill-toml-parser.js";
 import { checkSkillCode } from "@synap-core/types/skill-code";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   SKILL_SLUG_PATTERN,
   SKILL_SLUG_PATTERN_MESSAGE,
@@ -687,6 +688,11 @@ export const skillsRouter = router({
          * here in a way it is not in Zapier.
          */
         draft: z.boolean().default(false),
+        /**
+         * How hard the rule is meant: `guidance` (the default) or `must`.
+         * Words only — the pod enforces neither (`@synap-core/types/skill-rule`).
+         */
+        strength: z.enum(RULE_STRENGTHS).optional(),
         /** WHY — shown to the reviewer when an agent's create is proposed. */
         reasoning: z.string().max(2000).optional(),
       })
@@ -706,6 +712,7 @@ export const skillsRouter = router({
         automationIds: input.automationIds,
         ...(input.sentence ? { sentence: input.sentence } : {}),
         ...(input.draft ? { draft: true } : {}),
+        ...(input.strength ? { strength: input.strength } : {}),
         ...(input.reasoning ? { reasoning: input.reasoning } : {}),
         auditSource: "rules.createRule",
       });
@@ -942,6 +949,8 @@ export const skillsRouter = router({
                 rule,
                 /** `loop` (the rule loop wrote it) or `prose` (a guideline skill). */
                 form: view.form,
+                /** `guidance` (the default) or `must` — words, never enforcement. */
+                strength: view.strength,
                 /**
                  * The rule's automations, from the `activates` edge — the
                  * membership store. Prefer this over `rule.behaviours`, which
@@ -1244,6 +1253,8 @@ export const skillsRouter = router({
           rule: { ...rule, ...(factSkillId ? { factSkillId } : {}) },
           /** `loop` (the rule loop wrote it) or `prose` (a guideline skill). */
           form: view.form,
+          /** `guidance` (the default) or `must` — words, never enforcement. */
+          strength: view.strength,
         },
         divergence,
       };
@@ -2340,6 +2351,7 @@ export const skillsRouter = router({
         executionTimeMs: number;
         errorClass?: string;
         providerRef?: string;
+        reasonCode?: string;
         held?: unknown;
       } =
         outcome.kind === "run"
@@ -2352,6 +2364,7 @@ export const skillsRouter = router({
               ...(outcome.providerRef
                 ? { providerRef: outcome.providerRef }
                 : {}),
+              ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
               ...(outcome.held ? { held: outcome.held } : {}),
             };
 

@@ -339,6 +339,22 @@ function refusalOf(err: unknown): MediaIntakeFailure {
   return "store_failed";
 }
 
+/**
+ * May this person write in this space? THE question the door asks of an
+ * explicit `home` (the default of `canWriteSpace`). Exported so a caller that
+ * pays for work before it reaches the door (the PDF verbs, before the engine
+ * converts anything) asks the SAME question first, never a second membership
+ * check; the door still asks it again, as the backstop.
+ */
+export async function personCanWriteSpace(
+  userId: string,
+  workspaceId: string,
+  database: typeof db = db
+): Promise<boolean> {
+  const member = await getWorkspaceMembership(database, workspaceId, userId);
+  return !!member && isSpaceWriteRole(member.role);
+}
+
 function messageOf(err: unknown): string | undefined {
   return err instanceof Error ? err.message : undefined;
 }
@@ -409,14 +425,8 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
       }),
     canWriteSpace:
       deps.canWriteSpace ??
-      (async (userId: string, workspaceId: string) => {
-        const member = await getWorkspaceMembership(
-          deps.database ?? db,
-          workspaceId,
-          userId
-        );
-        return !!member && isSpaceWriteRole(member.role);
-      }),
+      ((userId: string, workspaceId: string) =>
+        personCanWriteSpace(userId, workspaceId, deps.database ?? db)),
     defaultWorkspace:
       deps.defaultWorkspace ??
       ((userId: string) =>

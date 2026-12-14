@@ -20,7 +20,8 @@
  *     poll, or the page's own act, carries those).
  * Each, and every reconnect (what happened while the socket was down), asks
  * ONE refresh of the three reads through THE coalesced refresh
- * (`@synap-core/types/live`): at most one a second, leading and trailing (the
+ * (`@synap-core/types/live`): at most one per 10 s window
+ * (`ATTENTION_REFRESH_WINDOW_MS`), leading and trailing (the
  * first push refreshes at once, a burst folds into one trailing refresh, the
  * last state is never dropped), and never while one of the three reads is in
  * flight (`busy`: an invalidation would cancel and restart it).
@@ -49,8 +50,16 @@ import {
 /** The fallback poll of every needs-you read (was 60 s before 9e1e17fb). */
 export const NEEDS_YOU_POLL_MS = 300_000;
 
-/** The fastest a burst of pushes may refresh the reads. */
-export const ATTENTION_REFRESH_WINDOW_MS = LIVE_REFRESH_WINDOW_MS;
+/**
+ * The fastest a burst of pushes may refresh the reads: the first push at
+ * once, then at most one refresh per window. 10 s, not the 1 s of
+ * `LIVE_REFRESH_WINDOW_MS`: while agents work, `focus_session:updated`
+ * arrives every few seconds, and the three reads take seconds each, so a
+ * 1 s window kept them running back to back in every open tab (live pod,
+ * 11 Dec 2026: 1,299 `signals.count` reads in one hour, 4-5 s each, which
+ * slowed every other read of the pod). A count is seen at most 10 s late.
+ */
+export const ATTENTION_REFRESH_WINDOW_MS = 10 * LIVE_REFRESH_WINDOW_MS;
 
 /** What the pod emits to the person's room when a needs-you count moves. */
 export const ATTENTION_EVENTS = [
@@ -158,6 +167,23 @@ function readTicket(answer: unknown): { userId: string; token: string } | null {
 }
 
 /**
+ * Another read the same socket keeps live (one socket per tab): the pushes
+ * that may change it, and its OWN coalesced refresh, so a busy stream of one
+ * read's events never refreshes the other's at that pace. `refresh` only
+ * invalidates: a read no page has mounted does not run.
+ */
+export interface LiveRead {
+  /** The pushes that may change this read. */
+  events: readonly string[];
+  /** Refresh it once (an invalidation). */
+  refresh: () => void;
+  /** At most one refresh per window: the first push at once, a burst folded. */
+  windowMs: number;
+  /** Is a read of it in flight? The refresh waits for it. */
+  busy?: () => boolean;
+}
+
+/**
  * Start the live refresh; returns its stop. Pure of React and of socket.io:
  * the page passes `open` (socket.io) and `askTicket` (the tRPC mutation).
  */
@@ -173,6 +199,8 @@ export function startAttentionLive(options: {
   clearTimer?: ClearTimer;
   /** The jitter draw (tests); `Math.random` otherwise. */
   random?: () => number;
+  /** Other reads this socket keeps live, each on its own refresh. */
+  also?: readonly LiveRead[];
 }): () => void {
   const setTimer = options.setTimer ?? defaultSetTimer;
   const clearTimer = options.clearTimer ?? defaultClearTimer;
@@ -186,6 +214,15 @@ export function startAttentionLive(options: {
       clearTimer,
     }
   );
+  const others = (options.also ?? []).map((read) => ({
+    events: read.events,
+    refresher: createCoalescedRefresh(read.refresh, {
+      windowMs: read.windowMs,
+      busy: read.busy,
+      setTimer,
+      clearTimer,
+    }),
+  }));
   let gone = false;
   let socket: AttentionSocket | null = null;
   let retry: unknown = null;
@@ -221,11 +258,21 @@ export function startAttentionLive(options: {
         if (!gone) refresher.request();
       });
     }
+    for (const other of others) {
+      for (const event of other.events) {
+        s.on(event, () => {
+          if (!gone) other.refresher.request();
+        });
+      }
+    }
     s.on("connect", () => {
       if (gone) return;
       connectedAt = Date.now();
       // A reconnect: what changed while the socket was down is unknown.
-      if (connectedBefore) refresher.request();
+      if (connectedBefore) {
+        refresher.request();
+        for (const other of others) other.refresher.request();
+      }
       connectedBefore = true;
     });
     s.on("disconnect", (reason: unknown) => {
@@ -271,6 +318,7 @@ export function startAttentionLive(options: {
   return () => {
     gone = true;
     refresher.dispose();
+    for (const other of others) other.refresher.dispose();
     if (retry !== null) clearTimer(retry);
     retry = null;
     socket?.disconnect();

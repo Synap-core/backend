@@ -1296,8 +1296,12 @@ export const MAP_SELECTION_META_KEY = "mapSelection" as const;
 
 /**
  * What a map node is: a kind of the data map, a part of the engine (an
- * event from frame contract 25: `when:<key>`, `engineMapEventId`), or a
- * thing of the whole graph (`graph.skeleton`, its entity id).
+ * event from frame contract 25: `when:<key>`, `engineMapEventId`), a thing
+ * of the whole graph (`graph.skeleton`, its entity id), or ONE STEP of the
+ * engine object a flow frame draws (a process page, an automation page:
+ * founder, 9 Dec 2026). A step is named inside its object, which the host
+ * already knows (the page's own): a process's step by its stage `key`, an
+ * automation's by its flow node `id`.
  */
 export const MAP_SELECTION_TYPES = [
   "kind",
@@ -1306,12 +1310,17 @@ export const MAP_SELECTION_TYPES = [
   "automation",
   "tool",
   "entity",
+  "step",
 ] as const;
 export type MapSelectionType = (typeof MAP_SELECTION_TYPES)[number];
 
 export interface MapSelection {
   type: MapSelectionType;
-  /** A kind's slug, the engine part's id as `engine.map` names it, or a thing's id. */
+  /**
+   * A kind's slug, the engine part's id as `engine.map` names it, a thing's
+   * id, or a step's name inside the page's object (a stage `key`, a flow
+   * node `id`).
+   */
   id: string;
 }
 
@@ -1444,4 +1453,53 @@ export function mergeEngineMaps(
     edges: edgeRows.slice(0, ENGINE_MAP_MAX_EDGES),
     cut: cut || edgeRows.length > ENGINE_MAP_MAX_EDGES,
   };
+}
+
+// ── relations.from ──────────────────────────────────────────────────────────
+
+/** The most edges one `relations.from` page carries (`relations.list`'s own cap). */
+export const RELATIONS_FROM_PAGE_MAX = 500;
+
+/** One link leaving one of the things asked: its id, both ends, its relation type. */
+export interface RelationsFromEdge {
+  id: string;
+  source: string;
+  target: string;
+  relation: string;
+}
+
+/** The `relations.from` answer: one page of the links leaving the things asked. */
+export interface RelationsFromAnswer {
+  edges: RelationsFromEdge[];
+  /** True when the page was full: a next page (`offset`) may hold more. */
+  hasMore: boolean;
+}
+
+/**
+ * A `relations.list` page read with `sourceIds` → the lean edges a graph
+ * view's frame draws (frame contract 32): id, both ends and the relation type
+ * only, never a relation's metadata or who wrote it. A row with no end (a
+ * dependency edge with no entity on one side) is dropped; `hasMore` is true
+ * when the page held `limit` rows. An answer without its list was not that
+ * read: it throws, so the frame gets an error, never "no links".
+ */
+export function relationsFromAnswer(
+  answer: unknown,
+  limit: number
+): RelationsFromAnswer {
+  const rows = listOf(recordOf(answer).relations, "The links");
+  const edges: RelationsFromEdge[] = [];
+  for (const r of rows.slice(0, RELATIONS_FROM_PAGE_MAX).map(recordOf)) {
+    const id = textOrNull(r.id, 100);
+    const source = textOrNull(r.sourceEntityId, 64);
+    const target = textOrNull(r.targetEntityId, 64);
+    if (!id || !source || !target) continue;
+    edges.push({
+      id,
+      source,
+      target,
+      relation: textOrNull(r.type, 100) ?? "related",
+    });
+  }
+  return { edges, hasMore: rows.length >= limit };
 }

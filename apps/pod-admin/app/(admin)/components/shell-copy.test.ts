@@ -75,9 +75,7 @@ describe("the shell's catalogs", () => {
   it("says the client's words in French (audit 110dd4ab G1)", () => {
     const t = createT("fr", { en, fr });
     expect(
-      ["nav.section.home", "nav.page.members"].map((k) =>
-        t(k as keyof typeof en)
-      )
+      ["nav.section.home", "nav.group.team"].map((k) => t(k as keyof typeof en))
     ).toEqual(["Accueil", "Équipe"]);
     // Requests is a kind's plural: the vocabulary says it in French.
     expect(resolveObjectNounPlural("proposal", "fr")).toBe("Demandes");
@@ -88,9 +86,9 @@ describe("the shell's catalogs", () => {
     expect(hubs.map((s) => s.id)).toEqual([
       "data",
       "engine",
-      "people",
-      "governance",
-      "pod",
+      "knowhow",
+      "status",
+      "safety",
     ]);
     for (const s of hubs) {
       expect(hubEn[`about.${s.id}` as keyof typeof hubEn], s.id).toBeTruthy();

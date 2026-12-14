@@ -125,9 +125,9 @@ function templateView(role: GrantRole): KeyTemplateView {
   };
 }
 
-/** The person's stored roles as GrantRoles (only those that set their uses are templates). */
+/** The stored roles the person sees, as GrantRoles (only those that set their uses are templates). */
 async function storedTemplates(personUserId: string): Promise<GrantRole[]> {
-  const rows = await new GrantRoleRepository(db).listForUser(personUserId);
+  const rows = await new GrantRoleRepository(db).listVisible(personUserId);
   return rows
     .filter((r) => r.uses && r.uses.length > 0)
     .map((r) => ({
@@ -150,7 +150,7 @@ async function storedTemplates(personUserId: string): Promise<GrantRole[]> {
     }));
 }
 
-/** Every template the person can make a key from: built-ins, then their own. */
+/** Every template the person can make a key from: built-ins, then the pod's stored roles. */
 export async function listKeyTemplates(
   personUserId: string
 ): Promise<KeyTemplateView[]> {

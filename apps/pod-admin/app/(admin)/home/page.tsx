@@ -7,13 +7,14 @@
  * mockup "Home D2"): the page of someone who OPERATES PROJECTS, not the pod
  * (`_lib/projects-home/projects-home.tsx`: the pill, the projects row, Needs
  * you, Agents at work and one line for stuck work). Running the pod left for
- * the Pod page (`pod/page.tsx`): the security nudge, the morning brief, the
- * health checks (`_lib/health-band.tsx`) and "Pod at a glance".
+ * the Status page (`status/page.tsx`: the morning brief, the health checks,
+ * `_lib/health-band.tsx`, and "Pod at a glance") and the Safety page
+ * (`safety/page.tsx`: the security nudge).
  *
  * A member (D8) keeps the member Home, unchanged: the morning brief, the
  * Requests card, the health checks floored on them (`diagnose` and `signals`
  * are user-floored; rows whose page a member cannot open are dropped) and
- * their three cards (`_lib/member-cards.tsx`, plan W4). The Pod page is not
+ * their three cards (`_lib/member-cards.tsx`, plan W4). Status and Safety are not
  * theirs to open, so nothing of theirs moved there. An admin sees it through
  * "Preview member menu".
  *

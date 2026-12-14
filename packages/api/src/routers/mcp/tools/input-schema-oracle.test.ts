@@ -77,7 +77,12 @@ const ALIAS_PARENT_FORMAT =
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
 
+const RESOLVES_WHEN =
+  "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
+  "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   ...Object.fromEntries(
     [
       "properties.launch",
@@ -138,10 +143,25 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_create_rule.properties.strength":
+    "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, words only",
+  "synap_update_rule.properties.strength":
+    "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  ...Object.fromEntries(
+    [
+      "properties.playbooks.description",
+      "properties.automations.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_create_view.properties.config.description":
+    "the calendar's layout and the map view's config keys (wave View renderers 8 Dec 2026), after the manifest was frozen",
   ...Object.fromEntries(
     [
       "properties.scope.enum",

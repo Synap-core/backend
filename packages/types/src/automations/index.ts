@@ -154,6 +154,18 @@ export {
 } from "./ai-dispatch-guardrails.js";
 export type { MaxAiDispatchesPerDayRead } from "./ai-dispatch-guardrails.js";
 
+// ── Space relevance: THE rule of whether a reaction is used in a space ──────
+export {
+  reactionUsedIn,
+  reactionWatchedKinds,
+  reactionScopeIds,
+} from "./space-relevance.js";
+export type {
+  ReactionDecl,
+  ReactionUse,
+  SpaceFacts,
+} from "./space-relevance.js";
+
 // ── Rule health: "silent too long", derived from run history ───────────────
 export {
   ruleSilence,

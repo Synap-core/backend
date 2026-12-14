@@ -72,6 +72,7 @@ export const en = {
   "review.summary.yours":
     "You edited this {kind}; the catalog has not changed what you edited.",
   "review.version": "Version",
+  "review.notes": "What this version brings",
   "review.summary.package":
     "The catalog has a new version of this {kind}. Updating adds what it brings and keeps your edits.",
   "review.queue": "{index} of {total}",
@@ -282,6 +283,7 @@ export const fr: Catalog<typeof en> = {
   "review.summary.yours":
     "Vous avez modifié cet élément ({kind}) ; le catalogue n’a pas changé ce que vous avez modifié.",
   "review.version": "Version",
+  "review.notes": "Ce qu’apporte cette version",
   "review.summary.package":
     "Le catalogue a une nouvelle version de cet élément ({kind}). La mise à jour ajoute ce qu’elle apporte et garde vos modifications.",
   "review.queue": "{index} sur {total}",

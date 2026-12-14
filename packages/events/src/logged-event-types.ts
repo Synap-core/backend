@@ -439,6 +439,35 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // A person changed which renderer pack draws what, pod-wide
+  // (`renderers.setChoices`, decision d69849d3). Logged by its door only.
+  RENDERER_PACK_CHOICES_UPDATED: {
+    type: "renderer_pack.update.completed",
+    label: "Renderer packs chosen",
+    domain: "Packages",
+    description:
+      "A person changed which renderer pack draws each content type, pod-wide.",
+    subject: { type: "renderer_pack", id: "the pod's pack choices" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  // A person removed an installed renderer pack (`renderers.removePack`):
+  // its cells retired, its set and choices gone.
+  RENDERER_PACK_REMOVED: {
+    type: "renderer_pack.delete.completed",
+    label: "Renderer pack removed",
+    domain: "Packages",
+    description: "A person removed an installed renderer pack from the pod.",
+    subject: { type: "renderer_pack", id: "the removed pack's slug" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   PERSON_DEVICE_REVOKED: {
     type: "person_device.revoke.completed",

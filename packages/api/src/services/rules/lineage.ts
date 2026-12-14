@@ -239,3 +239,36 @@ export async function readRuleFactSkillId(
     .slice()
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0]!.fromId;
 }
+
+/**
+ * {@link readRuleFactSkillId} for many rules in ONE query: each rule's fact
+ * skill from the `skill(fact) --documents--> skill(rule)` edge, the earliest
+ * edge winning as there. Rules with no fact half are absent from the map.
+ */
+export async function readRuleFactSkillIdsBulk(
+  ruleSkillIds: readonly string[],
+  database: typeof db = db
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (ruleSkillIds.length === 0) return out;
+  const rows = await database
+    .select({
+      fromId: links.fromId,
+      toId: links.toId,
+      createdAt: links.createdAt,
+    })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "skill"),
+        eq(links.toType, "skill"),
+        inArray(links.toId, [...ruleSkillIds]),
+        eq(links.linkType, DOCUMENTS)
+      )
+    );
+  const sorted = rows
+    .slice()
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  for (const r of sorted) if (!out.has(r.toId)) out.set(r.toId, r.fromId);
+  return out;
+}

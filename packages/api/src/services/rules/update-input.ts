@@ -21,6 +21,7 @@
 
 import { z } from "zod";
 import { ruleSentenceSchema } from "./sentence-schema.js";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import type { UpdateRuleGovernedInput } from "./update.js";
 
 export const ruleEditFieldsSchema = z.object({
@@ -52,6 +53,12 @@ export const ruleEditFieldsSchema = z.object({
   sentence: ruleSentenceSchema.nullish(),
   /** `true` keeps/returns the rule to draft; `false` ACTIVATES it. */
   draft: z.boolean().default(false),
+  /**
+   * How hard the rule is meant: `guidance` or `must` (words, never
+   * enforcement). ABSENT leaves the stored strength alone. The one field a
+   * PROSE rule takes here (with its words and scope sent back unchanged).
+   */
+  strength: z.enum(RULE_STRENGTHS).optional(),
   /** WHY this edit — shown to the reviewer when an agent's edit is proposed. */
   reasoning: z.string().max(2000).optional(),
 });
@@ -74,6 +81,7 @@ export function ruleEditToGovernedInput(
   | "sentence"
   | "draft"
   | "reasoning"
+  | "strength"
 > {
   return {
     intent: input.intent,
@@ -88,5 +96,6 @@ export function ruleEditToGovernedInput(
     ...(input.sentence !== undefined ? { sentence: input.sentence } : {}),
     ...(input.draft ? { draft: true } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+    ...(input.strength ? { strength: input.strength } : {}),
   };
 }

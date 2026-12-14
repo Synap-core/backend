@@ -2262,6 +2262,12 @@ CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
   ON "proposals" ("created_at")
   WHERE "status" = 'pending';
 
+-- 0519: the applied rows that can land an automation or a playbook (the
+-- needs-you landed read; LANDABLE_APPLIED_PREDICATE).
+CREATE INDEX IF NOT EXISTS "idx_proposals_landable_applied"
+  ON "proposals" ("updated_at" DESC)
+  WHERE "status" IN ('approved', 'auto_approved') AND ("target_type" IN ('automation', 'playbook') OR ("data" -> 'materialized') ?| ARRAY['automationIds', 'playbookIds'] OR ("data" -> 'landed') @> '[{"kind":"automation"}]'::jsonb OR ("data" -> 'landed') @> '[{"kind":"playbook"}]'::jsonb);
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
@@ -2553,7 +2559,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
--- `tried_at`: 0496.
+-- `tried_at`: 0496. `home`: 0512.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2576,6 +2582,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "launch"       jsonb,
   "reopen"       jsonb,
   "doors"        jsonb,
+  "home"         jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
@@ -3647,7 +3654,10 @@ CREATE TABLE IF NOT EXISTS "frame_read_log" (
   "at"           timestamp with time zone NOT NULL DEFAULT now(),
   -- 0473: the project lens and how many of its spaces the read ran in.
   "project_id"   uuid,
-  "spaces_read"  integer
+  "spaces_read"  integer,
+  -- 0513: the frame load the read belongs to, and its depth in that load.
+  "load_id"      text,
+  "depth"        smallint
 );
 CREATE INDEX IF NOT EXISTS "frame_read_log_surface_idx"
   ON "frame_read_log" ("surface_kind", "surface_key", "at");
@@ -5654,6 +5664,8 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
 -- 0481: the soak counts from the oldest version the pod has waited on.
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
+-- 0493: the newest version's release notes, from the control plane's metadata read.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "latest_changes" jsonb;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.
@@ -5682,7 +5694,7 @@ CREATE TABLE IF NOT EXISTS "backup_runs" (
   "drill_fingerprint" text,
   "detail"            text,
   "created_at"        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill')),
+  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill', 'integrity')),
   CONSTRAINT "backup_runs_status_check" CHECK ("status" IN ('ok', 'failed', 'suspect'))
 );
 CREATE INDEX IF NOT EXISTS "idx_backup_runs_kind_finished_at"
@@ -5713,7 +5725,8 @@ CREATE INDEX IF NOT EXISTS "grants_on_behalf_of_idx" ON "grants" ("on_behalf_of"
 -- grant roles (0307) — reusable permission lists; grants.role_id = lineage.
 CREATE TABLE IF NOT EXISTS "grant_roles" (
   "id"              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  "user_id"         text        NOT NULL,
+  -- 0505: the owner of a `person` role; NULL for a `pod` role (nobody owns it).
+  "user_id"         text,
   "name"            text        NOT NULL,
   "description"     text        NOT NULL DEFAULT '',
   "permissions"     text[]      NOT NULL DEFAULT '{}'::text[],
@@ -5728,6 +5741,24 @@ CREATE TABLE IF NOT EXISTS "grant_roles" (
 );
 CREATE INDEX IF NOT EXISTS "grant_roles_user_idx" ON "grant_roles" ("user_id");
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "uses" text[];  -- 0363 (KEY_USES ids; NULL = the role sets no door)
+-- 0505: roles are pod-wide. `scope` pod (everyone sees, pod admins edit) or
+-- person (the old one-owner shape); `created_by` = who made it; active pod
+-- role names are distinct.
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "scope" text NOT NULL DEFAULT 'pod';
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "created_by" text;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_scope_check"
+    CHECK ("scope" IN ('pod', 'person'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_owner_check"
+    CHECK (("scope" = 'person') = ("user_id" IS NOT NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
+  ON "grant_roles" (lower(btrim("name")))
+  WHERE "scope" = 'pod' AND "archived_at" IS NULL;
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
@@ -6058,6 +6089,10 @@ CREATE INDEX IF NOT EXISTS idx_focus_sessions_automation_id
 CREATE INDEX IF NOT EXISTS "idx_focus_sessions_user_started_not_automation"
   ON "focus_sessions" ("user_id", "started_at" DESC, "id" DESC)
   WHERE NOT coalesce((("origin" = 'automation' OR ("metadata" #>> '{automationRunId}' IS NOT NULL or "metadata" #>> '{automationId}' IS NOT NULL)) AND "metadata" #>> '{triage,acceptedAt}' IS NULL AND "status" <> 'scheduled' AND "metadata" #>> '{kind}' IS DISTINCT FROM 'agent-proposal-package'), false);
+-- 0504: the conversation a session's client key names (the conversation
+-- change feed, `clientKeyConversationSql`).
+CREATE INDEX IF NOT EXISTS "idx_focus_sessions_client_key_conversation"
+  ON "focus_sessions" ((substr(metadata ->> 'clientKey', nullif(strpos(metadata ->> 'clientKey', '|conv:'), 0) + 6)));
 
 -- 0324: the lifecycle transition outbox (D8) — the event a status move owes,
 -- written in the move's own transaction; dispatched + retried from here.
@@ -6900,6 +6935,17 @@ ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
   ON "host_jobs" (("spec" ->> 'agentUserId'))
   WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
+-- 0511: the Synap CLI updated from pod admin (`cli_update`) is a host job
+-- with no installation; one open update per computer.
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add', 'cli_update'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" IN ('agent_add', 'cli_update'));
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
+  ON "host_jobs" ("machine_user_id")
+  WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
@@ -7136,6 +7182,13 @@ CREATE TABLE IF NOT EXISTS "personalities" (
   "archived_at"        timestamp with time zone,
   "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  -- 0506: what a duty carried (duties merged into personalities).
+  "write_mode"         text,
+  "worker"             boolean NOT NULL DEFAULT false,
+  "metadata"           jsonb NOT NULL DEFAULT '{}'::jsonb,
+  CONSTRAINT "personalities_write_mode_check"
+    CHECK ("write_mode" IS NULL
+        OR "write_mode" IN ('ask-first', 'create-with-undo')),
   CONSTRAINT "personalities_scope_check"
     CHECK ("scope" IN ('pod', 'person')),
   CONSTRAINT "personalities_owner_check"
@@ -7156,6 +7209,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
   ON "personalities" ("owner_user_id", "slug") WHERE "scope" = 'person';
 CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
   ON "personalities" ("owner_user_id");
+
+-- 0506: personalities, one object. What an agent CAN ALSO BE (its default is
+-- `users.agent_role`, the default personality's slug). The official
+-- personalities, the merge of duties and the foreign keys are 0506's (it runs
+-- after the baseline on a new pod); the baseline only carries the table.
+CREATE TABLE IF NOT EXISTS "agent_personalities" (
+  "agent_user_id"    text NOT NULL,
+  "personality_id"   uuid NOT NULL,
+  "added_by_user_id" text,
+  "created_at"       timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("agent_user_id", "personality_id")
+);
+
+CREATE INDEX IF NOT EXISTS "agent_personalities_personality_idx"
+  ON "agent_personalities" ("personality_id");
 
 -- 0476: pod health snapshots — one stored reading per health metric per tick
 -- (plan 8e355eba, W1). Written by the health tick, read by diagnose
