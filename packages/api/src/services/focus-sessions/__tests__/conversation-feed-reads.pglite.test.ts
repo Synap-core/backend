@@ -440,10 +440,12 @@ describe("the earlier settled run of a key: bounded, on the whole subject index"
       read[0]!.params
     );
     const plan = r.rows.map((row) => row["QUERY PLAN"]).join("\n");
-    const probe = plan
-      .split("\n")
-      .find((l) => /Index Cond:.*subject_id/.test(l));
-    expect(probe, plan).toBeDefined();
+    // The earlier run's probe: the subject index scanned as `prior`.
+    const lines = plan.split("\n");
+    const scan = lines.findIndex((l) => /idx_events_subject/.test(l));
+    expect(scan, plan).toBeGreaterThanOrEqual(0);
+    const probe = lines.slice(scan + 1).find((l) => /Index Cond:/.test(l));
+    expect(probe, plan).toMatch(/subject_id = events\.subject_id/);
     expect(probe).toMatch(/subject_type/);
     expect(probe).toMatch(/"?timestamp"? >/);
   });
