@@ -493,16 +493,15 @@ function RoleBody({
 function useRoleWhere(role: GrantRole) {
   const tr = useT(ROLES_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
-  const ids = role.grant.workspaceIds ?? [];
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
-    enabled: ids.length > 0,
+    enabled: !isBuiltInRole(role),
   });
   return roleWhere(
     tr,
     (items) => andList(ta, items),
-    ids,
+    role.grant,
     (id) => spaces.data?.find((s) => s.id === id)?.name
   );
 }

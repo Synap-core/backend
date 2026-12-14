@@ -28,10 +28,14 @@ import {
   areaLevelsOfPermissions,
   levelAbove,
   memberRolePermissions,
+  parsePlace,
+  PlaceError,
   type AccessAreaId,
   type AreaLevel,
   type GrantRole,
   type MemberRole,
+  type Place,
+  type PlaceScopeLike,
 } from "@synap-core/types/grants";
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import type { TFunction } from "@synap-core/types/i18n";
@@ -137,27 +141,42 @@ export function levelsSummary(
 }
 
 /**
- * Where a role applies, in words: "Everywhere", or its spaces by name
- * ("Brand"), counted when a name cannot be read (never an id); `chip` only
- * when it is limited ("Brand only": mark the exception), else null.
+ * Where a role applies, in words, read through the ONE grant-reach parse
+ * (`parsePlace`; a role is given to agents and keys, so its holder reads
+ * "no space" as unbounded): "Everywhere", its spaces by name ("Brand"),
+ * counted when a name cannot be read (never an id), or its projects
+ * counted. `chip` only when it is limited ("Brand only": mark the
+ * exception), else null.
  */
 export function roleWhere(
   t: RolesT,
   and: (items: string[]) => string,
-  spaceIds: readonly string[] | null | undefined,
+  grant: PlaceScopeLike,
   spaceName: (id: string) => string | undefined
 ): { words: string; chip: string | null } {
-  const ids = spaceIds ?? [];
-  if (ids.length === 0)
+  let place: Place;
+  try {
+    place = parsePlace(grant, "key");
+  } catch (e) {
+    // A stored reach that is no place (an empty list): it reaches nowhere.
+    if (!(e instanceof PlaceError)) throw e;
+    const words = t("role.where.count", { n: 0 });
+    return { words, chip: words };
+  }
+  if (place.kind === "pod" || place.kind === "unbounded")
     return { words: t("role.where.everywhere"), chip: null };
-  const names = ids.flatMap((id) => {
-    const name = spaceName(id);
-    return name ? [name] : [];
-  });
   const words =
-    names.length === ids.length
-      ? and(names)
-      : t("role.where.count", { n: ids.length });
+    place.kind === "projects"
+      ? t("role.where.projects", { n: place.ids.length })
+      : (() => {
+          const names = place.ids.flatMap((id) => {
+            const name = spaceName(id);
+            return name ? [name] : [];
+          });
+          return names.length === place.ids.length
+            ? and(names)
+            : t("role.where.count", { n: place.ids.length });
+        })();
   return { words, chip: t("role.where.only", { spaces: words }) };
 }
 

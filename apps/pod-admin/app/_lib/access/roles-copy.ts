@@ -73,6 +73,7 @@ export const en = {
   "role.where.everywhere": "Everywhere",
   "role.where.only": "{spaces} only",
   "role.where.count": "{n, plural, one {# space} other {# spaces}}",
+  "role.where.projects": "{n, plural, one {# project} other {# projects}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -125,6 +126,7 @@ export const fr: Catalog<typeof en> = {
   "role.where.everywhere": "Partout",
   "role.where.only": "{spaces} seulement",
   "role.where.count": "{n, plural, one {# espace} other {# espaces}}",
+  "role.where.projects": "{n, plural, one {# projet} other {# projets}}",
 };
 
 export const ROLES_CATALOGS = { en, fr };
