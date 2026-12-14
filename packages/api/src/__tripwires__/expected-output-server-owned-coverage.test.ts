@@ -127,6 +127,7 @@ const SAMPLE: Required<
     quote: "yes ship it",
     relayedAt: "2026-09-08T14:30:00.000Z",
   },
+  subjectKey: "deploy-target:eu",
   resolvesWhen: { moves: "pr:synap-core/backend#1694" },
   lapsesAt: "2026-09-22T09:00:00.000Z",
   onLapse: "recommended",
