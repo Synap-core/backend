@@ -108,7 +108,7 @@ describe("the side nav's sections", () => {
       "/projects",
       "/processes",
       "/tools",
-      "/rules",
+      "/knowhow/skills",
       "/members",
       "/marketplace",
     ]) {

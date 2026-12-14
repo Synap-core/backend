@@ -29423,6 +29423,11 @@ export type StatusOfAnswer = StatusOf | {
 	id: string;
 	type: "unknown";
 };
+declare const RULE_STRENGTHS: readonly [
+	"guidance",
+	"must"
+];
+export type RuleStrength = (typeof RULE_STRENGTHS)[number];
 export interface DependencyState {
 	blocked: boolean;
 	/**
@@ -30862,11 +30867,6 @@ declare function proposeCapabilityEnable(input: {
  * unexplained classification is not reviewable.
  */
 export type RuleShape = "behaviour" | "extraction" | "fact" | "notification" | "schedule" | "structure" | "unknown";
-declare const RULE_STRENGTHS: readonly [
-	"guidance",
-	"must"
-];
-export type RuleStrength = (typeof RULE_STRENGTHS)[number];
 export interface RuleBehaviourRecord {
 	/**
 	 * The KEY the snapshot below is stored under — NOT the membership store.
@@ -34086,11 +34086,17 @@ export interface AgentPersonalitiesView {
 export type AgentPersonalityChange = "added" | "removed" | "unchanged";
 export interface PersonalityUsage {
 	slug: string;
-	/** The agents that hold it: as their default, or as one they can also be. */
+	/**
+	 * The agents that hold it: as their default, or as one they can also be.
+	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
+	 * tile the way the Agents list draws it (one object, one look); absent for
+	 * any other agent.
+	 */
 	agents: {
 		agentUserId: string;
 		isDefault: boolean;
 		name: string | null;
+		synapAi?: true;
 	}[];
 	/**
 	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
@@ -34234,6 +34240,12 @@ export interface ReachesNow {
 		name: string | null;
 		reaches: "always" | "when-it-fits";
 		skipped?: "no-room" | "too-long";
+		/**
+		 * A person's own Synap AI (`isPersonalAgent`), drawn as the AI tile,
+		 * the way the Agents list draws it (one object, one look). Absent: any
+		 * other agent.
+		 */
+		synapAi?: true;
 	}>;
 	/** True when the roster was longer than {@link REACHES_NOW_AGENT_CAP}. */
 	capped: boolean;

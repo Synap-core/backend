@@ -43,7 +43,13 @@ export const CONSOLE_PAGES = {
   // `automations`; who may act without asking is `governance` (Approvals).
   // Tools and Rules open to members, read-only (decision 8ec6b558): their
   // reads are floored on the caller (pod-admin route-policy).
-  rules: { path: "/rules", audience: "member", focus: true, verb: "see-all" },
+  // Under Know-how since 11 Dec 2026 (`/rules` redirects there).
+  rules: {
+    path: "/knowhow/rules",
+    audience: "member",
+    focus: true,
+    verb: "see-all",
+  },
   // Automations, Members and Marketplace open to members (Lane M, decision
   // 8ec6b558): read-only lists floored on the caller; a member's install is
   // a request (pod-admin route-policy says how, page by page).

@@ -9,9 +9,10 @@
  * reviewer does not know yet.
  *
  * `resolveProposalTargetName` reads the skill's CURRENT name by id. The noun
- * stays the vocabulary's ("Tool", founder D2, `resolveObjectNoun`), except for
- * a rule (`@synap-core/types/skill-rule`): "Rule", called by its `rules/` ref
- * (proposal 0a641510 read "Update Tool" for an edit of `rules/work-units`).
+ * is the row's (`skillObjectKind`, `@synap-core/types/skill-rule`): a rule is
+ * "Rule", called by its `rules/` ref (proposal 0a641510 read "Update Tool"
+ * for an edit of `rules/work-units`); an instruction skill is "Skill"
+ * (founder, 10–11 Dec 2026); a code skill stays "Tool" (founder D2).
  *
  * Driven end to end: the REAL `skills` router as an agent → the REAL gate
  * (proposed by the person's own rule) → `createProposal` → the stored proposal
@@ -237,14 +238,14 @@ describe("skill proposals name the skill", () => {
     const res = await asAgent(() =>
       skills().update({ id: SKILL_ID, body: "# rewritten by an agent" })
     );
-    expect(await storedSummary(res)).toBe('Update Tool "House style"');
+    expect(await storedSummary(res)).toBe('Update Skill "House style"');
   });
 
   it("a rename is named by the name the reviewer knows, not the new one", async () => {
     const res = await asAgent(() =>
       skills().update({ id: SKILL_ID, name: "House voice" })
     );
-    expect(await storedSummary(res)).toBe('Update Tool "House style"');
+    expect(await storedSummary(res)).toBe('Update Skill "House style"');
   });
 
   it('a rule edit is titled as a rule, by its ref — never "Update Tool"', async () => {
@@ -271,6 +272,6 @@ describe("skill proposals name the skill", () => {
 
   it("a delete names the skill too", async () => {
     const res = await asAgent(() => skills().delete({ id: SKILL_ID }));
-    expect(await storedSummary(res)).toBe('Delete Tool "House style"');
+    expect(await storedSummary(res)).toBe('Delete Skill "House style"');
   });
 });

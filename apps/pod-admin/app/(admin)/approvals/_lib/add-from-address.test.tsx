@@ -75,6 +75,7 @@ vi.mock("./add-exception-modal", async (orig) => {
 });
 
 import ApprovalsPage from "../page";
+import { navHref } from "../../../../lib/console-nav";
 
 const SPACE = "11111111-1111-4111-8111-111111111111";
 const RULE = "22222222-2222-4222-8222-222222222222";
@@ -117,7 +118,7 @@ describe("Add exception opened from an address", () => {
     expect(ruleReads().map((r) => r.input)).toEqual([{ id: RULE }]);
     const reason = renderToStaticMarkup(h.modal[0]!.reason as ReactElement);
     expect(reason).toContain("Never publish on Brand without Antoine’s OK");
-    expect(reason).toContain(`href="/rules?focus=${RULE}"`);
+    expect(reason).toContain(`href="${navHref("rules", { focus: RULE })}"`);
     expect(reason).toContain("From the rule");
   });
 
