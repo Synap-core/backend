@@ -15,6 +15,9 @@
  *     playbook run) closes failed;
  *   - over-reach: a completed run, and a completed automation run, close
  *     `closed`.
+ *   - "run rows only": an intake run (an import corpus job) that recorded its
+ *     own progress `failed` closes failed; one that recorded `finished` closes
+ *     `closed`.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -110,6 +113,25 @@ afterAll(async () => {
   await h.client?.close();
 });
 
+async function intakeRun(state: string): Promise<string> {
+  const id = randomUUID();
+  // Quiet past the intake's idle window, so move 4's intake branch selects it.
+  await q(
+    `insert into focus_sessions (id, user_id, status, origin, metadata, expected_outputs, channel_id, updated_at)
+     values ($1, $2, 'active', 'human', $3::jsonb, '[]'::jsonb, $4, now() - interval '3 days')`,
+    [
+      id,
+      randomUUID(),
+      JSON.stringify({
+        intake: { door: "import" },
+        run: { progress: { state } },
+      }),
+      randomUUID(),
+    ]
+  );
+  return id;
+}
+
 describe("move 4 closes a run's session as its run ended", () => {
   it("failed run → failed; failed then re-run to completion → closed; failed automation run → failed; completed → closed", async () => {
     const failedRun = await session();
@@ -148,5 +170,27 @@ describe("move 4 closes a run's session as its run ended", () => {
         summary: ENDED_RUN_CLOSE_SUMMARY,
       });
     }
+  });
+
+  it("an intake run whose job recorded `failed` closes failed; `finished` closes closed", async () => {
+    await h.client!.exec(
+      "delete from playbook_runs; delete from focus_sessions;"
+    );
+    const failedJob = await intakeRun("failed");
+    const finishedJob = await intakeRun("finished");
+
+    h.closes.length = 0;
+    const n = await closeEndedRunSessions();
+    const byId = new Map(h.closes.map((c) => [c.sessionId, c]));
+    // Non-vacuity: both intake runs were selected by the intake branch.
+    expect(n).toBe(2);
+    expect(byId.get(failedJob)).toMatchObject({
+      terminalStatus: "failed",
+      summary: ENDED_RUN_FAILED_SUMMARY,
+    });
+    expect(byId.get(finishedJob)).toMatchObject({
+      terminalStatus: "closed",
+      summary: ENDED_RUN_CLOSE_SUMMARY,
+    });
   });
 });

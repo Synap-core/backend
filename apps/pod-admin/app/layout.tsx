@@ -6,6 +6,7 @@ import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
 import { navCollapsedScript } from "../lib/nav-collapsed";
+import { serverPodUrl } from "../lib/public-pod-url";
 import { CONSOLE_ROLE_HEADER, parseConsoleRole } from "../lib/route-policy";
 
 /**
@@ -74,11 +75,6 @@ export const metadata: Metadata = {
 // time and expose only that safe, browser-required value to client modules.
 export const dynamic = "force-dynamic";
 
-function runtimeConfigScript(): string {
-  const podUrl = process.env.POD_PUBLIC_URL?.trim() ?? "";
-  return `window.__SYNAP_POD_ADMIN_RUNTIME__=${JSON.stringify({ podUrl }).replace(/</g, "\\u003c")};`;
-}
-
 export default async function RootLayout({
   children,
 }: {
@@ -104,9 +100,12 @@ export default async function RootLayout({
         suppressHydrationWarning
         className="bg-background text-foreground antialiased min-h-screen font-sans"
       >
-        <script dangerouslySetInnerHTML={{ __html: runtimeConfigScript() }} />
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
-        <Providers identityId={identityId} consoleRole={consoleRole}>
+        <Providers
+          podUrl={serverPodUrl()}
+          identityId={identityId}
+          consoleRole={consoleRole}
+        >
           {children}
         </Providers>
       </body>

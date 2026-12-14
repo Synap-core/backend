@@ -172,6 +172,13 @@ export const rendererBundleUpdates = pgTable("renderer_bundle_updates", {
     mode: "date",
     withTimezone: true,
   }),
+  /**
+   * The newest version's release notes as the control plane's metadata read
+   * sent them (`[{ date, summary }]`, newest first); null when it sent none
+   * (0493).
+   */
+  latestChanges:
+    jsonb("latest_changes").$type<Array<{ date: string; summary: string }>>(),
   pausedAt: timestamp("paused_at", { mode: "date", withTimezone: true }),
   updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
     .defaultNow()

@@ -10,6 +10,7 @@
  * with no template installed nobody is asked at all.
  */
 
+import { pgliteWaitsDdl } from "../../__tests__/pglite-ddl.js";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -223,6 +224,8 @@ beforeAll(async () => {
     users,
   ])
     if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
   await h.client!.exec(
     `create unique index if not exists agent_templates_slug_unique on agent_templates (slug)`
   );

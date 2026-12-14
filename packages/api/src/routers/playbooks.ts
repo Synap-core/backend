@@ -596,8 +596,28 @@ async function convergeActivatorsAfterWrite(
   await convergePlaybookActivatorsSafely({ playbookId, ...actor });
 }
 
+/** What a refused compare-and-set says (`updateInputSchema.expectedVersion`). */
+function playbookVersionConflictMessage(
+  read: number,
+  stored: number | null
+): string {
+  return stored === null
+    ? `This playbook changed while your change was being saved (you read version ${read}): read it again.`
+    : `This playbook changed since you read it (it is at version ${stored}, you read version ${read}): read it again.`;
+}
+
 export const updateInputSchema = z.object({
   id: z.string().uuid(),
+  /**
+   * Compare-and-set: the definition `version` the caller read (`playbooks.get`
+   * / `playbooks.process`). When it is no longer the stored one, somebody
+   * else changed the definition since, and the write is refused (`CONFLICT`)
+   * rather than laid over their change: `stages` REPLACES the stored list, so
+   * a form opened on an older read would drop the stages or words it never
+   * saw. Checked on load, and again in the UPDATE itself. Never part of a
+   * proposal's payload: a proposed edit is judged by its reviewer.
+   */
+  expectedVersion: z.number().int().positive().optional(),
   agentUserId: z.string().uuid().optional(),
   source: z.string().optional(),
   reasoning: z.string().optional(),
@@ -2646,6 +2666,21 @@ export const playbooksRouter = router({
         workspaceId: existing.workspaceId,
       });
 
+      // 2'. Compare-and-set (`expectedVersion`): refuse before anything is
+      // checked, proposed or written when the definition moved since the read.
+      if (
+        input.expectedVersion !== undefined &&
+        input.expectedVersion !== existing.version
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: playbookVersionConflictMessage(
+            input.expectedVersion,
+            existing.version
+          ),
+        });
+      }
+
       // 2a. A `subjectProfile` patch keeps the stored process keys it does not
       // name (`carryProcessOver`) — the patch REPLACES the jsonb they live in.
       if (input.subjectProfile !== undefined) {
@@ -2948,8 +2983,26 @@ export const playbooksRouter = router({
           const [row] = await tx
             .update(playbooks)
             .set(set)
-            .where(eq(playbooks.id, input.id))
+            .where(
+              input.expectedVersion !== undefined
+                ? and(
+                    eq(playbooks.id, input.id),
+                    eq(playbooks.version, input.expectedVersion)
+                  )
+                : eq(playbooks.id, input.id)
+            )
             .returning();
+          // The definition moved between the load above and this write: the
+          // compare-and-set holds in the UPDATE itself, nothing was written.
+          if (!row) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: playbookVersionConflictMessage(
+                input.expectedVersion ?? existing.version,
+                null
+              ),
+            });
+          }
           // A new version is kept in the same transaction (0416): a step
           // pinned at it can run it after the next edit.
           if (set.version !== undefined) {

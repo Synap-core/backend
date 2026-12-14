@@ -178,6 +178,8 @@ beforeEach(() => {
           sourceDocCount: items.length,
           itemsProcessed: items.length,
           itemsFailed: 0,
+          notStructured: [],
+          emptySkipped: [],
           wikilinkLinksResolved: 0,
           wikilinkLinksUnresolved: 0,
           byType: { note: items.length },

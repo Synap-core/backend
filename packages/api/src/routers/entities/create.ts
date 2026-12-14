@@ -41,6 +41,7 @@ import {
   linkEntityToProject,
   stampProvenance,
   assertNoUnfiledAskDefinition,
+  inlineBodyText,
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
@@ -347,10 +348,8 @@ export const createProcs = {
       // proposal carries it raw (at approval, a proposal filed before this
       // is refused the same way). `ask-definition-guard.ts`.
       // `properties.content` is the inline body: guarded the same way.
-      const inlineBody = (input.properties as { content?: unknown } | undefined)
-        ?.content;
       assertNoUnfiledAskDefinition(
-        [input.content ?? "", typeof inlineBody === "string" ? inlineBody : ""],
+        [input.content ?? "", inlineBodyText(input.properties)],
         actingAgentUserId ?? null,
         ctx.governanceProposalId ? "approval" : "write",
         "body"

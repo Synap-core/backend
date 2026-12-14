@@ -277,8 +277,12 @@ export function FilterRow({
           wrap ? "flex-wrap" : "overflow-x-auto"
         }`}
       >
+        {/* On a phone the search gives way first, so the row's primary is
+            never pushed off the screen. */}
         {search && (
-          <div className="min-w-[10rem] max-w-md flex-1">{search}</div>
+          <div className="min-w-[6.5rem] max-w-md flex-1 sm:min-w-[10rem]">
+            {search}
+          </div>
         )}
         {filters}
         {tabs && <div className="shrink-0">{tabs}</div>}

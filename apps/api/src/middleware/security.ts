@@ -839,6 +839,14 @@ const STORE_UNIT_PATHS: ReadonlySet<string> = new Set([
   "/api/hub-protocol/import/store-unit",
 ]);
 
+/**
+ * `POST /entities/:entityId/source-file` (an entity's source file, 32MB) at
+ * both Hub mounts, trailing slash too. Exact, like the sets above: a suffix
+ * match gave any path ENDING in `/source-file` (an auth proxy's) the budget.
+ */
+const SOURCE_FILE_PATH =
+  /^\/api\/(?:hub|hub-protocol)\/entities\/[^/]+\/source-file\/?$/;
+
 export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
   const contentLength = c.req.header("content-length");
 
@@ -847,8 +855,7 @@ export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
     const path = c.req.path;
     // Bulk media: source-file attach OR combined store-unit (entity + WAV).
     const isBulkMedia =
-      /\/entities\/[^/]+\/source-file\/?$/.test(path) ||
-      path.endsWith("/source-file") ||
+      SOURCE_FILE_PATH.test(path) ||
       STORE_UNIT_PATHS.has(path.replace(/\/$/, "")) ||
       path === "/api/media/transcribe";
     // Exact route, at both Hub mounts (apps/api/src/index.ts): a substring

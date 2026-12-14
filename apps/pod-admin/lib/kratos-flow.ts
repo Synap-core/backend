@@ -12,25 +12,13 @@
  * delivers mail.
  */
 
-import {
-  POD_PUBLIC_URL_CONFIGURATION_ERROR,
-  publicPodUrl as runtimePublicPodUrl,
-} from "./public-pod-url";
+import { podUrl } from "./pod-address";
 import { libT } from "./copy";
 import { clearPersistedQueryCache } from "./query-persist";
 
-/**
- * Resolve the public Pod API URL from server-injected runtime configuration.
- * This keeps a reusable Pod Admin image correct after hostname transitions.
- */
-function publicPodUrl(): string {
-  return runtimePublicPodUrl();
-}
-
+/** The pod's public Kratos door; throws by name while the console has no pod address. */
 function kratosPublic(): string {
-  const podUrl = publicPodUrl();
-  if (!podUrl) throw new Error(POD_PUBLIC_URL_CONFIGURATION_ERROR);
-  return `${podUrl.replace(/\/$/, "")}/.ory/kratos/public`;
+  return `${podUrl().replace(/\/$/, "")}/.ory/kratos/public`;
 }
 
 function isJsonResponse(response: Response): boolean {

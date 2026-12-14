@@ -219,6 +219,31 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
     });
   });
 
+  it("REDELIVERY: an answer whose criterion was already checked after it re-checks nothing", async () => {
+    const answeredAt = "2026-12-14T10:00:00.000Z";
+    // The session row, then the evaluation the first delivery recorded.
+    queue.push([SESSION_ROW], [{ id: "evaluation-1" }]);
+    await sessionUnblockNotifyReactor.handler(
+      answered({
+        unblocksTarget: { criterion: "tests-pass" },
+        answeredAt,
+      }) as never,
+      {} as never
+    );
+    expect(recheckMock).not.toHaveBeenCalled();
+
+    // Not yet checked since the answer: it runs.
+    queue.push([SESSION_ROW], []);
+    await sessionUnblockNotifyReactor.handler(
+      answered({
+        unblocksTarget: { criterion: "tests-pass" },
+        answeredAt,
+      }) as never,
+      {} as never
+    );
+    expect(recheckMock).toHaveBeenCalledTimes(1);
+  });
+
   it("a refusal re-checks nothing", async () => {
     await run(
       answered({

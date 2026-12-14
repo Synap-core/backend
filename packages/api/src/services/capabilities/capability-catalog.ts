@@ -474,6 +474,12 @@ export interface ConnState {
    * this is what finally makes "connected" mean USABLE instead of merely listed.
    */
   reauthConnIds: Set<string>;
+  /**
+   * Whether the pod has a connection service: true when one resolved, false
+   * when none is configured, null when it faulted. Optional: a state built
+   * before it was read (tests, older callers) says nothing about it.
+   */
+  broker?: boolean | null;
 }
 
 /**
@@ -554,6 +560,33 @@ export function deriveConnection(
   // capability registers its own MCP server; its key, if any, is a vault[]
   // entry and was caught above).
   return { required: false, kind: null, state: "missing" };
+}
+
+/**
+ * Whether a tool just installed can reach its service, as an install's result
+ * says it (`market.install`, kind capability). `state` is null only when no
+ * tool needs a connection; a connection that could not be checked is
+ * `unverified`, never `connected`.
+ */
+export interface MarketInstallConnection {
+  required: boolean;
+  state: CapabilityCardConnection["state"] | "unverified" | null;
+}
+
+/**
+ * The installed card's connection (`deriveConnection`, what the Tools page
+ * draws), said as an install's result: never a second derivation. An
+ * unverified read (the broker faulted) is `unverified`, whatever the
+ * connectable default `state` holds.
+ */
+export function installConnectionOfCard(
+  connection: CapabilityCardConnection | undefined
+): MarketInstallConnection {
+  if (!connection?.required) return { required: false, state: null };
+  return {
+    required: true,
+    state: connection.unverified ? "unverified" : connection.state,
+  };
 }
 
 /**
@@ -680,6 +713,11 @@ export async function loadConnState(
   let providerAvailable: Set<string> | null = null;
   let providerConnFault: ConnState["providerConnFault"] = null;
   const resolved = await resolveBroker("nango");
+  const broker = resolved.ok
+    ? true
+    : resolved.reason === "not-configured"
+      ? false
+      : null;
   if (!resolved.ok) {
     // No broker at all is a legitimate state (no connectors on this pod).
     if (resolved.reason !== "not-configured") {
@@ -771,6 +809,7 @@ export async function loadConnState(
     vaultExists,
     vaultMeta,
     reauthConnIds,
+    broker,
   };
 }
 

@@ -508,6 +508,180 @@ const SUBJECT_NOUN_KIND: Partial<Record<string, string>> = {
   playbook_run: "run",
 };
 
+/** The receipt fields {@link describeAskClosed} reads (`AskResolvedBy`). */
+export interface AskClosedReceipt {
+  /** The `resolvesWhen` ref that fired, in its stored spelling. */
+  ref: string;
+  /** Where the awaited thing landed (`approved`, `merged`, `answered`…). */
+  to?: string | null;
+  /** ISO — when what it waited on happened (the time the line shows). */
+  at: string;
+}
+
+/**
+ * The clock time a question closed, in the owner's zone ("14:02"), with its
+ * day in front when it is not `now`'s day there ("12 Dec 14:02").
+ */
+function closedAtWords(
+  at: string,
+  opts: { locale: Locale; timeZone?: string | null; now: number }
+): string {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return at;
+  const zone = opts.timeZone || "UTC";
+  let parts: (d: Date) => Record<string, string>;
+  try {
+    const fmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    parts = (d) =>
+      Object.fromEntries(fmt.formatToParts(d).map((p) => [p.type, p.value]));
+  } catch {
+    // An unknown zone name reads as UTC, never as a thrown line.
+    return closedAtWords(at, { ...opts, timeZone: "UTC" });
+  }
+  const p = parts(date);
+  const time = `${p.hour}:${p.minute}`;
+  const today = parts(new Date(opts.now));
+  if (p.year === today.year && p.month === today.month && p.day === today.day) {
+    return time;
+  }
+  // The day, read in the zone: the calendar date the person saw it close on.
+  const day = formatAbsoluteDate(
+    new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), 12)),
+    opts.now,
+    { locale: opts.locale }
+  );
+  return `${day} ${time}`;
+}
+
+/**
+ * WHAT CLOSED A QUESTION ON ITS OWN, in plain words with the time
+ * ("the request “Publish the March post” was approved at 14:02"): the
+ * `{why}` of the card's line (`ask.closed.line`) and of its room's line
+ * (`ask.closed.room`). Never an id: a thing the grammar names by id is named
+ * by `name` (resolved by the caller through the reader's floor), else by its
+ * kind. `null` when the ref does not parse.
+ */
+export function describeAskClosed(
+  receipt: AskClosedReceipt,
+  opts: {
+    locale?: Locale;
+    name?: string | null;
+    timeZone?: string | null;
+    now?: number;
+  } = {}
+): string | null {
+  const target = parseWaitUntil({ moves: receipt.ref });
+  if (!target) return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const t = askT(locale);
+  const time = closedAtWords(receipt.at, {
+    locale,
+    timeZone: opts.timeZone,
+    now: opts.now ?? Date.now(),
+  });
+  const to = receipt.to?.trim() || "other";
+  const name = opts.name?.trim() ?? "";
+  const named = name ? "yes" : "no";
+  switch (target.kind) {
+    case "date":
+      return t("ask.closedBy.date", { time });
+    case "wait":
+      return target.ref.kind === "answer"
+        ? t("ask.closedBy.answered", { named, name, to, time })
+        : t("ask.closedBy.request", { named, name, to, time });
+    case "fact": {
+      const ref = target.ref;
+      if (ref.kind === "ai") return t("ask.closedBy.aiBack", { time });
+      const label = untilFactLabel(ref);
+      if (ref.kind === "main")
+        return t("ask.closedBy.mainGreen", { repo: label, time });
+      if (ref.kind === "job")
+        return t("ask.closedBy.job", { job: label, to, time });
+      return t("ask.closedBy.pr", { pr: label, to, time });
+    }
+    case "subject": {
+      const noun = nounInSentence(
+        resolveObjectNoun(
+          SUBJECT_NOUN_KIND[target.subjectType] ?? target.subjectType,
+          locale
+        )
+      );
+      return t("ask.closedBy.moved", {
+        named,
+        name,
+        noun,
+        status: resolveStatusLabel(receipt.to?.trim() || "done", locale),
+        time,
+      });
+    }
+  }
+}
+
+/** The card's line of a question that closed on its own ("Closed on its own: …"). */
+export function askClosedLine(
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.closed.line",
+    { why }
+  );
+}
+
+/** Its room's line: which question closed, and what closed it. */
+export function askClosedRoomLine(
+  question: string,
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.closed.room",
+    { question, why }
+  );
+}
+
+/**
+ * The door's reply for a question NOT asked because its `resolvesWhen` had
+ * already happened when it was filed (the birth policy, plan b4e8769a A7):
+ * "Not asked: the request “X” was approved at 14:02, before the question was
+ * filed." Null when the receipt's ref does not parse.
+ */
+export function askNotAskedLine(
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.notAsked",
+    { why }
+  );
+}
+
+/** The room's line of a question that lapsed back to the agent. */
+export function askLapsedRoomLine(
+  question: string,
+  days: number,
+  opts: { locale?: Locale } = {}
+): string {
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.lapsed.room",
+    { question, days }
+  );
+}
+
 /**
  * WHAT MOVES when the person answers (decision E): the slot's own declared
  * `unblocks`, else the line its cause implies (a system producer: a run, a

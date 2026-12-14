@@ -9,6 +9,7 @@
  * (`enabled`, `windowDays`, …) are never rewritten by a run.
  */
 
+import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
 import {
   db,
   tools,
@@ -330,7 +331,7 @@ export async function findApprovedConnectionImport(
     .from(proposals)
     .where(
       and(
-        inArray(proposals.proposalType, ["capture.graph", "import.graph"]),
+        inArray(proposals.proposalType, [...IMPORT_GRAPH_PROPOSAL_TYPES]),
         eq(proposals.status, "approved"),
         drizzleSql`${proposals.data} -> 'connectionSync' ->> 'connectionId' = ${connectionId}`
       )

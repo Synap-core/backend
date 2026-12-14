@@ -14,19 +14,22 @@
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { POD_URL, trpc } from "../../../lib/trpc";
+import { trpc } from "../../../lib/trpc";
+import { podUrlOrNull } from "../../../lib/pod-address";
 import {
   ATTENTION_READ_PATHS,
   startAttentionLive,
   type AttentionSocket,
 } from "./attention-live";
+import { AUDIT_READ_PATH, auditLiveRead } from "../audit/_lib/audit-live";
 
 export function useAttentionLive(): void {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!POD_URL) return;
+    const pod = podUrlOrNull();
+    if (!pod) return;
     return startAttentionLive({
       askTicket: () => utils.client.realtime.presenceTicket.mutate(),
       caches: utils,
@@ -36,9 +39,17 @@ export function useAttentionLive(): void {
         ATTENTION_READ_PATHS.some(
           (path) => queryClient.isFetching({ queryKey: [path] }) > 0
         ),
+      // The audit log rides the same socket on its own, slower refresh.
+      also: [
+        auditLiveRead({
+          invalidate: () => utils.system.listAuditLogs.invalidate(),
+          busy: () =>
+            queryClient.isFetching({ queryKey: [[...AUDIT_READ_PATH]] }) > 0,
+        }),
+      ],
       open: async (auth) => {
         const { io } = await import("socket.io-client");
-        const socket = io(`${POD_URL.replace(/\/+$/, "")}/presence`, {
+        const socket = io(`${pod.replace(/\/+$/, "")}/presence`, {
           path: "/socket.io/",
           // Wired first, then connected (`startAttentionLive`).
           autoConnect: false,

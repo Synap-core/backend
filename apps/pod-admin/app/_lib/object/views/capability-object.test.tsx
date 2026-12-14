@@ -403,7 +403,7 @@ describe("a tool's page reads the approval rows", () => {
     // Never the old lie: an action with no row of its own is NOT "asks first".
     expect(html).not.toContain('data-everyone-from="default"');
     expect(text(html)).toContain("Same as the tool");
-    expect(text(html)).toContain("It follows the whole tool: runs on its own.");
+    expect(text(html)).toContain("It follows the whole tool: goes ahead.");
   });
 
   it("a row on one action outranks the tool's row", () => {

@@ -49,10 +49,11 @@ export function playbookRunTargets(flow: unknown): string[] {
  *
  *   - `previous` = `"new"`: a row created with this flow has no starter row
  *     yet, so only the insert runs.
- *   - `previous` = the flow stored before this write (`null` when it had
- *     none): when neither flow starts a playbook the write touches nothing,
- *     since a starter row only exists for a playbook a stored flow started
- *     and every flow write passes here (0494 removed the older strays).
+ *   - any other `previous` (the flow stored before this write, or `null`):
+ *     the by-table delete ALWAYS runs. It is never skipped because neither
+ *     the new nor the previous flow starts a playbook: `previous` is read
+ *     without a lock, so it can be stale under two concurrent saves, and a
+ *     stray row would then stay for good. It is one indexed delete.
  *   - `flow` = `null`: the automation is gone, its starter rows go.
  */
 export async function syncPlaybookRunStarters(
@@ -80,9 +81,6 @@ export async function syncPlaybookRunStarters(
       });
   }
   if (previous === "new") return;
-  if (targets.length === 0 && playbookRunTargets(previous).length === 0) {
-    return;
-  }
   await db
     .delete(playbookAutomations)
     .where(

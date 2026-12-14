@@ -12,21 +12,38 @@
  * modal on the same key. Nothing is granted until the person saves.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { KeyPermissionsModal } from "../../(admin)/keys/_lib/key-permissions-modal";
 import { AccessPanel } from "./access-panel";
 import { ACCESS_CATALOGS } from "./copy";
 
-export function SynapAiAccess({ keyId }: { keyId: string }) {
+export function SynapAiAccess({
+  keyId,
+  title,
+  lead,
+  everyArea,
+}: {
+  keyId: string;
+  /** As `AccessPanel`'s: its page heads the rows with its role. */
+  title?: string;
+  lead?: ReactNode;
+  everyArea?: boolean;
+}) {
   const t = useT(ACCESS_CATALOGS);
   const utils = trpc.useUtils();
   const [choosing, setChoosing] = useState(false);
   const holder = { kind: "key", id: keyId } as const;
   return (
     <>
-      <AccessPanel holder={holder} onChange={() => setChoosing(true)} />
+      <AccessPanel
+        holder={holder}
+        onChange={() => setChoosing(true)}
+        title={title}
+        lead={lead}
+        everyArea={everyArea}
+      />
       {choosing ? (
         <KeyPermissionsModal
           keyId={keyId}

@@ -14,6 +14,7 @@
  * `expireSessionEphemerals` (own proposal sweep, not under test).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -161,6 +162,7 @@ import {
   workspaces,
   workspaceMembers,
   apiKeys,
+  sessionRunners,
 } from "@synap/database";
 import {
   recordSessionEvaluation,
@@ -287,6 +289,8 @@ describe("session evaluations", () => {
       focusSessions,
       eventOutbox,
       lifecycleTransitionOutbox,
+      // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+      sessionRunners,
       playbooks,
       playbookRuns,
       proposals,
@@ -301,6 +305,8 @@ describe("session evaluations", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await h.client!.exec(
       readFileSync(
         join(

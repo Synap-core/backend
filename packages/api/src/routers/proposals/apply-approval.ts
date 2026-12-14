@@ -8,6 +8,7 @@
  * before the privileged `governance_rules` insert (see the comment inline).
  */
 
+import { isImportGraphProposalType } from "../../services/import/import-graph-proposal-types.js";
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { settleGenerateRunOnDecision } from "../../services/playbooks/generate-run-decision.js";
 import { TRPCError } from "@trpc/server";
@@ -840,6 +841,27 @@ export async function completeProposalApproval(
         "expected-output stamp failed after a successful approval"
       );
     }
+  }
+
+  // AN IMPORT RUN REACHES ITS LAST STAGE when its last graph is decided and
+  // one applied (the Import playbook's `commit`), and its `items-accounted`
+  // criterion is graded across the run's graphs. Only a run the import door
+  // minted moves (`run-stage.ts` checks the session); never throws.
+  if (
+    result.success &&
+    !result.queued &&
+    args.proposal.sessionId &&
+    isImportGraphProposalType(args.proposal.proposalType)
+  ) {
+    const { commitImportRun } =
+      await import("../../services/import/run-commit.js");
+    await commitImportRun({
+      sessionId: args.proposal.sessionId,
+      approved: {
+        proposalId: args.proposal.id,
+        dispositions: args.input.dispositions ?? null,
+      },
+    });
   }
 
   return result;

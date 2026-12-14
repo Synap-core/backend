@@ -94,6 +94,7 @@ import {
   notifications,
   notificationPreferences,
   users,
+  sessionRunners,
 } from "@synap/database";
 import { completeFocusSession } from "../complete-session.js";
 
@@ -119,6 +120,8 @@ beforeAll(async () => {
     focusSessions,
     eventOutbox,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     playbooks,
     playbookRuns,
     sessionStageRuns,

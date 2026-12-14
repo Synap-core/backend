@@ -44,7 +44,7 @@ export const en = {
   // A product name, the same in every language.
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Change",
-  "access.panel.where.everywhere": "in every space",
+  "access.panel.where.everywhere": "Everywhere",
   "access.panel.where.spaces": "in {spaces}",
   "access.panel.where.more":
     "in {spaces} and {n, plural, one {# more} other {# more}}",
@@ -57,7 +57,8 @@ export const en = {
   "access.panel.source.computer": "{computer}’s limit",
   "access.panel.source.app": "the app’s ask",
   "access.panel.source.role": "role: {role}",
-  "access.panel.clipped": "its own allows {wanted} · held by",
+  "access.panel.cappedBy": "Capped by {name}",
+  "access.panel.ownAllows": "Its own allows {wanted}",
   "access.panel.cantTouch": "Can’t touch: {areas}",
   "access.panel.nothing.title": "Can’t touch anything yet",
   "access.panel.whoMay": "Only its owner or a pod admin can change this.",
@@ -119,7 +120,7 @@ export const en = {
   "access.panel.refused.allow": "Allow",
   "access.panel.refused.sent": "Sent for approval. Nothing has changed yet.",
   "access.panel.refused.review": "Review",
-  "access.panel.refused.loadFailed": "Couldn’t read what it was refused.",
+  "access.panel.refused.loadFailed": "Couldn’t load what it was refused.",
 
   // An access request's Review page (P3, 5A), and its row in Requests.
   // The title: one clause per level its lines need, in level order
@@ -190,7 +191,7 @@ export const fr: Catalog<typeof en> = {
   "access.panel.title": "Ce qu’il peut faire",
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Modifier",
-  "access.panel.where.everywhere": "dans tous les espaces",
+  "access.panel.where.everywhere": "Partout",
   "access.panel.where.spaces": "dans {spaces}",
   "access.panel.where.more":
     "dans {spaces} et {n, plural, one {# autre} other {# autres}}",
@@ -203,7 +204,8 @@ export const fr: Catalog<typeof en> = {
   "access.panel.source.computer": "limite de {computer}",
   "access.panel.source.app": "la demande de l’app",
   "access.panel.source.role": "rôle : {role}",
-  "access.panel.clipped": "le sien permet {wanted} · retenu par",
+  "access.panel.cappedBy": "Plafonné par {name}",
+  "access.panel.ownAllows": "Le sien permet {wanted}",
   "access.panel.cantTouch": "Ne touche pas : {areas}",
   "access.panel.nothing.title": "Ne peut encore rien toucher",
   "access.panel.whoMay":
@@ -265,7 +267,7 @@ export const fr: Catalog<typeof en> = {
   "access.panel.refused.sent":
     "Envoyé pour approbation. Rien n’a encore changé.",
   "access.panel.refused.review": "Examiner",
-  "access.panel.refused.loadFailed": "Impossible de lire ses refus.",
+  "access.panel.refused.loadFailed": "Impossible de charger ses refus.",
 
   "access.request.title": "{holder} demande {clauses}",
   "access.request.title.see": "à voir : {things}",

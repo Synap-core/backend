@@ -126,7 +126,8 @@ describe("member console", () => {
     "/settings/review",
     // Read-only, reads floored on the caller (decision 8ec6b558, Lane C audit).
     "/tools",
-    "/rules",
+    "/knowhow/skills",
+    "/knowhow/rules",
     // Lane M: lists floored on the caller, admin acts not drawn for them.
     "/workspaces",
     "/projects",
@@ -155,7 +156,10 @@ describe("member console", () => {
     // (Lane C and Lane M audits): their reads are pod-admin only or wider
     // than decided.
     "/tools/x",
-    "/rules/x",
+    "/rules",
+    "/knowhow/rules/x",
+    "/knowhow/skills/x",
+    "/knowhow/personalities",
     "/toolsx",
     "/projects/1",
     "/processes/1",

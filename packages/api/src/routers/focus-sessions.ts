@@ -92,10 +92,9 @@ import type { FollowOutcome } from "../services/focus-sessions/follow-playbook.j
 import type { StageSubjectStatusOutcome } from "../services/focus-sessions/stage-subject-status.js";
 import { delegateExpectedOutput } from "../services/focus-sessions/delegate-output.js";
 import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-model.js";
-import {
-  blockExpectedOutput,
-  type BlockExpectedOutputResult,
-} from "../services/focus-sessions/block-output.js";
+import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
+import { fileAsk } from "../services/focus-sessions/file-ask.js";
+import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
 import { BLOCKED_REASONS } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
@@ -270,8 +269,11 @@ function slotOwnershipResult(
       });
     case "ref_unreachable":
     case "ask_refused":
+    case "not_asked":
       // Block only. The `default` below returns SUCCESS, so a refusal with no
-      // case here would report `ok: true` while the pointer was dropped.
+      // case here would report `ok: true` while the pointer was dropped. A
+      // question NOT ASKED (its fact already happened) handed nothing over:
+      // said, like a refusal, with its line.
       throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
     case "not_owed_by_you":
       // Attestation only. A slot an AGENT still owes is not the human's to
@@ -2697,11 +2699,15 @@ export const focusSessionsRouter = router({
       // `satisfiedByProposalId` lineage) the client did not echo. ONE merge,
       // shared with the MCP + Hub REST doors (`mergeExpectedOutputs`), so the
       // three cannot disagree about what a patch destroys.
-      if (patch.expectedOutputs !== undefined)
-        set.expectedOutputs = mergeExpectedOutputs(
-          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-          patch.expectedOutputs
+      if (patch.expectedOutputs !== undefined) {
+        const stored =
+          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+        set.expectedOutputs = fileAskList(
+          stored,
+          mergeExpectedOutputs(stored, patch.expectedOutputs),
+          { door: "person_update" }
         );
+      }
       if (patch.currentStage !== undefined)
         set.currentStage = patch.currentStage;
       // `undefined` leaves the anchor; `null` is the CLEAR. Assigned rather
@@ -2790,11 +2796,15 @@ export const focusSessionsRouter = router({
             extra.subjectEntityId = patch.subjectEntityId;
           if (patch.projectId !== undefined) extra.projectId = patch.projectId;
           if (trackFiling) Object.assign(extra, trackFiling.set);
-          if (patch.expectedOutputs !== undefined)
-            extra.expectedOutputs = mergeExpectedOutputs(
-              (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-              patch.expectedOutputs
+          if (patch.expectedOutputs !== undefined) {
+            const stored =
+              (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+            extra.expectedOutputs = fileAskList(
+              stored,
+              mergeExpectedOutputs(stored, patch.expectedOutputs),
+              { door: "person_update_governed" }
             );
+          }
           if (Object.keys(extra).length > 1) {
             const [merged] = await db
               .update(focusSessions)
@@ -3459,10 +3469,16 @@ export const focusSessionsRouter = router({
          * definition). `null` clears a stored ask; omitted leaves it alone.
          */
         ask: expectedOutputWireSchema.shape.ask,
+        /**
+         * What answers the question without the person (A7) — the slot
+         * wire's own field, checked by the ONE rule (`vetAskResolvesWhen`).
+         * Already happened: nothing is handed over, and the call says so.
+         */
+        resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen.nullable(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const result = await blockExpectedOutput({
+      const result = await fileAsk({
         sessionId: input.sessionId,
         userId: ctx.userId,
         // Set only when an agent drives this caller; the person's own block
@@ -3474,6 +3490,9 @@ export const focusSessionsRouter = router({
         unblocks: input.unblocks,
         ref: input.ref,
         ask: input.ask,
+        ...(input.resolvesWhen !== undefined
+          ? { resolvesWhen: input.resolvesWhen }
+          : {}),
       });
       return slotOwnershipResult(result, input);
     }),

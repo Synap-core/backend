@@ -14,6 +14,7 @@ import type { ImportItem } from "../../../import/import-items.js";
 import {
   itemHomesByRef,
   keyWritableSpaceIds,
+  placeImportItems,
   reachableImportWorkspaces,
   refuseCorpusPlacementAtEnqueue,
   withStagingHomes,
@@ -186,6 +187,21 @@ describe("refuseCorpusPlacementAtEnqueue", () => {
     });
   });
 
+  it("refuses a named workspace outside the key's grant before the job is queued", async () => {
+    reads = 0;
+    await expect(
+      check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: FINANCE })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining(FINANCE),
+    });
+    // DB-free: the grant names its spaces. CONTROL: its own space passes.
+    expect(reads).toBe(0);
+    expect(
+      await check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: SALES })
+    ).toBe(SALES);
+  });
+
   it("reads nothing when there is nothing to check", async () => {
     reads = 0;
     await check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: SALES });
@@ -228,6 +244,37 @@ describe("itemHomesByRef", () => {
     expect(labelByRef.get("t3")).toBe("Inbox/c.md");
   });
 
+  it("a CSV's rows land where the door placed their file, never refused after it passed", async () => {
+    // The door sees the input path only.
+    const runSpace = await runWithGrant(SALES_NOTES, () =>
+      refuseCorpusPlacementAtEnqueue(membershipsDb, {
+        userId: "user-1",
+        workspaceId: null,
+        items: [{ path: "Sales/contacts.csv" }],
+      })
+    );
+    expect(runSpace).toBe(SALES);
+    // The worker sees the adapted rows: no path of their own, their file.
+    const row = (title: string): ImportItem => ({
+      title,
+      path: [],
+      metadata: {},
+      body: "",
+      links: [],
+      labels: [],
+      sourceFile: "Sales/contacts.csv",
+    });
+    const { homeByRef } = itemHomesByRef({
+      items: [row("Ada"), row("Grace")],
+      refs: ["r1", "r2"],
+      reachable,
+    });
+    expect([...homeByRef]).toEqual([
+      ["r1", SALES],
+      ["r2", SALES],
+    ]);
+  });
+
   it("a run that names a workspace never homes an item by its folder", () => {
     const { homeByRef } = itemHomesByRef({
       items: [item(["Sales"], "a"), item([], "b", FINANCE)],
@@ -254,5 +301,48 @@ describe("withStagingHomes", () => {
       { path: "Sales/b.md", content: "b", workspaceId: SALES },
       { path: "c.md", content: "c" },
     ]);
+  });
+});
+
+describe("placeImportItems: a record drawn out of a note is named by its file", () => {
+  it("labels the records a note references with the note's file", async () => {
+    const note: ImportItem = {
+      title: "Daily",
+      path: ["1. Daily"],
+      metadata: {},
+      body: "lists",
+      links: [],
+      labels: [],
+      sourceFile: "1. Daily/2023-05-31.md",
+    };
+    const { labelByRef } = await placeImportItems({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "2023-05-31",
+        },
+        {
+          op: "create_entity",
+          ref: "e0",
+          profileSlug: "note",
+          title: "Book reading list",
+        },
+        {
+          op: "create_relation",
+          type: "references",
+          sourceRef: "src0",
+          targetRef: "e0",
+        },
+      ],
+      items: [note],
+      refs: ["src0"],
+      runWorkspaceId: null,
+      reachable: [],
+      getEntityScope: async () => "pod",
+    });
+    expect(labelByRef.get("e0")).toBe("1. Daily/2023-05-31.md");
+    expect(labelByRef.get("src0")).toBe("1. Daily/2023-05-31.md");
   });
 });
