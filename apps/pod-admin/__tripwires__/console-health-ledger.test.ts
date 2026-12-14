@@ -27,7 +27,7 @@ describe("console health ledger wiring", () => {
 
   it("/api/health reads the same ledger module, and is not static", () => {
     const src = read("app/api/health/route.ts");
-    expect(src).toMatch(/from "@\/lib\/error-ledger"/);
+    expect(src).toMatch(/from "(\.\.\/)+lib\/error-ledger"/);
     expect(src).toMatch(/getErrorLedger\(\)/);
     expect(src).not.toMatch(/force-static/);
   });

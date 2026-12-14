@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getErrorLedger } from "@/lib/error-ledger";
+import { getErrorLedger } from "../../../lib/error-ledger";
 import { GET } from "./route";
 
 const req = (q = "") => new Request(`http://localhost:3000/api/health${q}`);

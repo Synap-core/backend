@@ -1,5 +1,8 @@
-import { healthFromLedger, thresholdFromEnv } from "@/lib/console-health";
-import { getErrorLedger } from "@/lib/error-ledger";
+import {
+  healthFromLedger,
+  thresholdFromEnv,
+} from "../../../lib/console-health";
+import { getErrorLedger } from "../../../lib/error-ledger";
 
 /**
  * Health of the console, never gated by the proxy so the deploy pipeline can
