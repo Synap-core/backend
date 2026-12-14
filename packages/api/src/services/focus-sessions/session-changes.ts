@@ -467,6 +467,37 @@ const SETTLED_RUN_STATUSES: readonly CiFinishedStatus[] = [
 export const PRIOR_SETTLED_RUN_LOOKBACK_DAYS = 7;
 
 /**
+ * How long before a session began a fact about its declared work can be
+ * recorded, which bounds the change feed's FIRST read (no cursor). Measured on
+ * the founder's pod (2026-12-04, 1,839 sessions naming a PR with a recorded
+ * fact): a PR's earliest fact came at most 3.03 days before its session began
+ * (`PR_FACT_LEAD_MS` reads the same evidence). Unbounded, that first read cost
+ * 17-66 ms of planning + 96-124 ms per call (14 Dec 2026, one session).
+ */
+export const SESSION_FACT_LEAD_DAYS = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The first read's constant lower bound: the earliest start of the sessions
+ * asked less {@link SESSION_FACT_LEAD_DAYS}, as millisecond ISO text; null
+ * when a start is unknown (never on a stored session), then unbounded.
+ */
+export function sessionFactsFirstReadSince(
+  sessions: ReadonlyArray<{ createdAt?: Date | string | null }>
+): string | null {
+  let earliest = Infinity;
+  for (const s of sessions) {
+    const t = s.createdAt ? new Date(s.createdAt).getTime() : NaN;
+    if (!Number.isFinite(t)) return null;
+    earliest = Math.min(earliest, t);
+  }
+  return Number.isFinite(earliest)
+    ? new Date(earliest - SESSION_FACT_LEAD_DAYS * DAY_MS).toISOString()
+    : null;
+}
+
+/**
  * Keep a `ci.finished` row only when it settled something AND is the FIRST
  * settled run of its key — (repo, sha, PR) for a PR's run, (repo, sha,
  * workflow) for a devbox job or a run tied to no PR — so a re-run on the same
@@ -475,8 +506,9 @@ export const PRIOR_SETTLED_RUN_LOOKBACK_DAYS = 7;
  * The earlier run is looked for on the subject index (`idx_events_subject`:
  * subject_type, subject_id, timestamp) with all three columns: the subject
  * TYPE too, or the planner walks the index without its leading column (3.7 s
- * a read on the founder's pod), and, given a cursor, a CONSTANT lower time
- * bound ({@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} before it), so the events
+ * a read on the founder's pod), and a CONSTANT lower time bound
+ * ({@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} before the cursor, or before the
+ * first read's own bound when there is no cursor), so the events
  * hypertable plans and scans only those chunks (finding aebc5c6b: unbounded,
  * this subquery was 5.9% of database time; bounded, a read is 1-2 ms).
  */
@@ -553,7 +585,12 @@ export const OUTCOME_FACT_KINDS = [
  * merged page keeps the exclusive-cursor contract.
  */
 export async function readSessionOutcomeFacts(p: {
-  sessions: ReadonlyArray<{ id: string; expectedOutputs: unknown }>;
+  /** `createdAt` bounds a first read (no `floor`): see `sessionFactsFirstReadSince`. */
+  sessions: ReadonlyArray<{
+    id: string;
+    expectedOutputs: unknown;
+    createdAt?: Date | string | null;
+  }>;
   userId: string;
   kinds: ReadonlySet<SessionChangeKind>;
   /** Exclusive millisecond ISO floor; null = no floor. */
@@ -569,6 +606,7 @@ export async function readSessionOutcomeFacts(p: {
     return { events: [], hasMore: false };
   }
   const { floor, limit } = p;
+  const firstReadSince = floor ? null : sessionFactsFirstReadSince(p.sessions);
   const types = prKinds.map((k) =>
     k === "pr_merged"
       ? DEV_LOOP_EVENT_TYPES.prMerged
@@ -621,7 +659,15 @@ export async function readSessionOutcomeFacts(p: {
         inArray(eventsTable.type, checksKind ? [...types, ci] : types),
         or(...ofSession.map((s) => s.where)),
         eventVisibleWhere({ userId: p.userId, roster: false }),
-        ...(checksKind ? [firstSettledRunWhere(ci, floor)] : []),
+        ...(checksKind
+          ? [firstSettledRunWhere(ci, floor ?? firstReadSince)]
+          : []),
+        // No cursor: the sessions' own start bounds the read (constant).
+        ...(!floor && firstReadSince
+          ? [
+              drizzleSql`${eventsTable.timestamp} > ${firstReadSince}::timestamptz`,
+            ]
+          : []),
         ...(floor
           ? [
               // The raw column first: it walks the timestamp index (and the
@@ -731,6 +777,7 @@ export async function listSessionChanges(p: {
       status: true,
       updatedAt: true,
       expectedOutputs: true,
+      createdAt: true,
     },
   });
   if (!session) return null;
