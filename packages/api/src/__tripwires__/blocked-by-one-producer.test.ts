@@ -88,9 +88,11 @@ describe("tripwire: blocked_by / replaces edges are written by exactly one produ
     expect(INSERTS_LINKS.test("db.insert(links).values(")).toBe(true);
   });
 
-  it("the producer writes links and floors both endpoints before any write", () => {
+  it("the producer writes links (through THE link door) and floors both endpoints before any write", () => {
     const src = readFileSync(join(ROOTS[0]!, PRODUCER), "utf8");
-    expect(src).toMatch(INSERTS_LINKS);
+    // Since L2 the store write is the link door's (`links-service.ts`,
+    // tripwire `links-one-write-door`): the producer hands it the edge.
+    expect(src).toMatch(/\binsertLinks\(/);
     // The generic floor: every endpoint through its canonical read rule.
     expect(src).toMatch(/checkLinkEndpointsVisible\(/);
   });

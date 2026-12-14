@@ -46,7 +46,7 @@ import {
 } from "@synap/database";
 import type { Link } from "@synap/database/schema";
 import type { LinkInput, LinkEndpointType } from "@synap/playbooks";
-import { dispatchOwed, oweEvents, type OwedEvent } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type { SQL } from "drizzle-orm";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
@@ -177,43 +177,68 @@ async function oweLinkFacts(
   extra: (row: Link) => Record<string, unknown> = () => ({})
 ): Promise<LinkWrite> {
   if (rows.length === 0) return NOTHING;
-  const facts = rows.map((row) => ({
-    subjectType: LINK_EVENT_SUBJECT,
-    subjectId: row.id,
-    action,
-    userId: actor.userId,
-    workspaceId: row.workspaceId,
-    agentUserId: actor.agentUserId ?? null,
-    sessionId: actor.sessionId ?? null,
-    source: actor.agentUserId ? "intelligence" : "api",
-    data: linkEventData(row, extra(row)),
-    delivery: "shadow" as const,
-  }));
-  const owed = await oweEvents(
-    tx as unknown as Parameters<typeof oweEvents>[0],
-    facts
-  );
+  const owe = tx as unknown as Parameters<typeof oweEvent>[0];
+  const source = actor.agentUserId
+    ? ("intelligence" as const)
+    : ("api" as const);
+  const written: Array<{ row: Link; data: Record<string, unknown> }> = [];
+  const owed: OwedEvent[] = [];
+  for (const row of rows) {
+    const data = linkEventData(row, extra(row));
+    written.push({ row, data });
+    // The verb is spelled as literals, so the catalog tripwire
+    // (`emitted-types-catalogued`) reads every type this door owes.
+    owed.push(
+      await oweEvent(owe, {
+        subjectType: LINK_EVENT_SUBJECT,
+        action:
+          action === "create"
+            ? "create"
+            : action === "release"
+              ? "release"
+              : action === "void"
+                ? "void"
+                : "delete",
+        subjectId: row.id,
+        userId: actor.userId,
+        workspaceId: row.workspaceId,
+        agentUserId: actor.agentUserId ?? null,
+        sessionId: actor.sessionId ?? null,
+        source,
+        data,
+        delivery: "shadow",
+      })
+    );
+  }
   const afterCommit = async () => {
-    for (let i = 0; i < facts.length; i++) {
-      const fact = facts[i]!;
+    for (let i = 0; i < written.length; i++) {
+      const { row, data } = written[i]!;
       const o = owed[i]!;
       if (o.duplicate) continue;
       try {
         await recordDomainMutation({
-          subjectType: fact.subjectType,
-          action: fact.action,
-          subjectId: fact.subjectId,
-          userId: fact.userId,
-          workspaceId: fact.workspaceId,
-          agentUserId: fact.agentUserId,
+          subjectType: LINK_EVENT_SUBJECT,
+          action:
+            action === "create"
+              ? "create"
+              : action === "release"
+                ? "release"
+                : action === "void"
+                  ? "void"
+                  : "delete",
+          subjectId: row.id,
+          userId: actor.userId,
+          workspaceId: row.workspaceId,
+          agentUserId: actor.agentUserId ?? null,
           proposalId: actor.proposalId ?? null,
-          sessionId: fact.sessionId,
-          data: fact.data,
+          sessionId: actor.sessionId ?? null,
+          source,
+          data,
           owed: { id: o.id, at: o.at },
         });
       } catch (err) {
         logger.error(
-          { err, linkId: fact.subjectId, action },
+          { err, linkId: row.id, action },
           "link event log failed (the owed delivery still runs)"
         );
       }
