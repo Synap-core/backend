@@ -452,3 +452,64 @@ describe("the earlier settled run of a key: bounded, on the whole subject index"
     );
   });
 });
+
+/**
+ * The FIRST read (no cursor) is bounded by the sessions' own start, less
+ * `SESSION_FACT_LEAD_DAYS`, and its earlier-run probe 7 days further back:
+ * a constant bound, where it planned every events chunk (17-66 ms + 96-124
+ * ms a call on the founder's pod). Exact by the measured lead: a PR's first
+ * fact came at most 3.03 days before its session.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - a fact 3 days before the session's start is still read (rules out "the
+ *    bound cut a fact the lead allows");
+ *  - a fact 10 days before it is not (rules out "the first read is still
+ *    unbounded");
+ *  - the SQL carries the constant bound, and the earlier-run probe its own.
+ */
+describe("the first read of a session's dev facts: bounded by the session's start", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("reads from the session's start less 7 days, never the whole history", async () => {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const fact = (number: number, daysAgo: number) =>
+      q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), $1, 'dev.pr_merged', gen_random_uuid()::text, 'pull_request', $2::jsonb, $3)`,
+        [
+          new Date(Date.now() - daysAgo * DAY).toISOString(),
+          JSON.stringify({
+            repo: "Synap-core/backend",
+            number,
+            url: `https://github.com/Synap-core/backend/pull/${number}`,
+            title: "t",
+            sessionId: owner,
+          }),
+          OWNER,
+        ]
+      );
+    await fact(7801, 3);
+    await fact(7802, 10);
+
+    h.sent.length = 0;
+    const page = await listConversationChanges({
+      userId: OWNER,
+      conversation: CONVERSATION,
+      kinds: new Set(["pr_merged", "checks_finished"]),
+    });
+    const numbers = page.events
+      .filter((e) => e.session.id === owner)
+      .map((e) => (e as { pr?: { number: number } }).pr?.number);
+    expect(numbers).toContain(7801);
+    expect(numbers).not.toContain(7802);
+
+    const read = h.sent.filter(
+      (s) => /from "events"/.test(s.sql) && /events prior/.test(s.sql)
+    );
+    expect(read).toHaveLength(1);
+    expect(read[0]!.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);
+    expect(read[0]!.sql).toMatch(
+      /prior\.timestamp > \$\d+::timestamptz - interval '7 days'/
+    );
+  });
+});

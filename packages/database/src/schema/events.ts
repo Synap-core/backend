@@ -11,7 +11,7 @@
  * PostgreSQL-only schema with Row-Level Security (RLS) for multi-user support.
  */
 
-import { sql } from "drizzle-orm";
+import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -24,6 +24,24 @@ import {
   integer,
   numeric,
 } from "drizzle-orm/pg-core";
+
+/**
+ * The keys the PR-state read matches dev facts on (migration 0522), ONE
+ * spelling for its indexes and for the read (`services/dev-loop/pr-state.ts`):
+ * the planner uses an expression index only for the same expression.
+ *  - a PR fact's key, `owner/name#n` lowercased (`dev.pr_*`, `dev.merge_queued`);
+ *  - a CI run's PR key, the same spelling from its `pr`;
+ *  - a sha's first 7 characters, lowercased (a run on a PR's head, a deploy
+ *    of its merge). The 7 is a literal: a bound length would be another
+ *    expression to the planner.
+ */
+export const devPrKeyOf = (data: AnyColumn | SQL): SQL =>
+  sql`(lower(${data}->>'repo') || '#' || (${data}->>'number'))`;
+export const devRunPrKeyOf = (data: AnyColumn | SQL): SQL =>
+  sql`(lower(${data}->>'repo') || '#' || (${data}->>'pr'))`;
+export const DEV_SHA_KEY_LENGTH = 7;
+export const devSha7Of = (data: AnyColumn | SQL): SQL =>
+  sql`(lower(left(${data}->>'sha', ${sql.raw(String(DEV_SHA_KEY_LENGTH))})))`;
 
 export const events = pgTable(
   "events",
@@ -180,6 +198,20 @@ export const events = pgTable(
       table.type,
       table.timestamp
     ),
+
+    // INDEX: the dev facts by the keys the PR-state read matches (0522), so a
+    // read of named PRs probes their rows instead of every fact of a type.
+    // Partial on the JSON key: the read's `<key> IN (...)` proves it even in
+    // a generic plan. Mirrors 0522's CREATE INDEX exactly.
+    devPrKeyIdx: index("idx_events_dev_pr_key")
+      .on(devPrKeyOf(table.data), table.timestamp)
+      .where(sql`(${table.data}->>'number') IS NOT NULL`),
+    devRunPrKeyIdx: index("idx_events_dev_run_pr_key")
+      .on(devRunPrKeyOf(table.data), table.timestamp)
+      .where(sql`(${table.data}->>'pr') IS NOT NULL`),
+    devSha7Idx: index("idx_events_dev_sha7")
+      .on(devSha7Of(table.data), table.timestamp)
+      .where(sql`(${table.data}->>'sha') IS NOT NULL`),
   })
 );
 

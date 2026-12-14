@@ -605,6 +605,9 @@ export { registerSessionCriteriaUnmetReactor } from "./notifications/session-cri
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
+// An import run whose every proposal was declined closes on the decision
+// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
+export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
@@ -620,6 +623,31 @@ export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js
 export { meetOutcomesReactionEffect } from "./services/reactions/meet-outcomes-effect.js";
 export { reachStageStatusReactionEffect } from "./services/reactions/reach-stage-status-effect.js";
 export { advanceStageReactionEffect } from "./services/reactions/advance-stage-effect.js";
+// The explicit-target effects (R3), shared by reactions and Waits: each acts
+// on one target through its own door.
+export {
+  notifyEffect,
+  notifyReactionEffect,
+  registerReactionNotice,
+  type ReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./services/reactions/notify-effect.js";
+export {
+  closeAskEffect,
+  closeAskReactionEffect,
+} from "./services/reactions/close-ask-effect.js";
+export {
+  resumeEffect,
+  resumeReactionEffect,
+} from "./services/reactions/resume-effect.js";
+export {
+  runFlowEffect,
+  runFlowReactionEffect,
+} from "./services/reactions/run-flow-effect.js";
+export {
+  startPlaybookEffect,
+  startPlaybookReactionEffect,
+} from "./services/reactions/start-playbook-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,

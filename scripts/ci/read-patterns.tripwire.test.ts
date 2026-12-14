@@ -802,12 +802,12 @@ const FIXED: Array<{
     fixed: "columns: { workingState: false },",
     regressed: "",
   },
-  {
-    pattern: "subquery-unqualified-column",
-    file: "packages/api/src/services/agent-dispatch/nobody-running.ts",
-    fixed: "WHERE pr.session_id = ${outer(focusSessions.id)}",
-    regressed: "WHERE pr.session_id = ${focusSessions.id}",
-  },
+  // nobody-running.ts was pinned here (backend#1791) until backend#1867 took
+  // its selected `handedAt` subqueries out: the field is now
+  // `sessionHandedAtSql` (@synap/database utils/session-started-by.ts), built
+  // in another module, which the scan does not see (header "Not seen"); it
+  // names the session's columns qualified (`focusSessionColumnSql`). No
+  // selected subquery is left in nobody-running.ts to pin.
   {
     pattern: "subquery-unqualified-column",
     file: "packages/api/src/services/focus-sessions/owed-outputs.ts",

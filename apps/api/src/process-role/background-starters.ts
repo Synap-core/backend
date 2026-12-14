@@ -483,6 +483,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // a hold resume, a reaction): the undecided proposals the move made moot
       // are retired with their reason (`retire-satisfied-reactor.ts`).
       api.registerRetireSatisfiedProposalsReactor();
+      // A proposal's move that leaves an import run with every proposal
+      // declined closes that run at once (`import-run-declined-reactor.ts`).
+      api.registerImportRunDeclinedReactor();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -575,8 +578,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // IoC: fill the import-corpus handler slot owned by @synap/jobs with
       // the orchestrator binding. jobs owns the queue + worker; api (which
       // alone may import the orchestrator) fills the slot here at boot —
-      // respecting the one-way api → jobs dependency. analyzeLarge produces
-      // a governed import.graph PROPOSAL (never a direct write); the job
+      // respecting the one-way api → jobs dependency. The corpus analyze
+      // files a governed import graph PROPOSAL (`capture.graph`, never a
+      // direct write); the job
       // says in the run session when it starts, finishes or fails
       // (services/import/import-corpus-job.ts).
       {
@@ -916,6 +920,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.
         registerReactionEffect(api.rollUpReactionEffect);
+        // The explicit-target effects (R3): a rule acts on the thing that
+        // moved through that thing's own door: tell its owner (the
+        // notification door), resume its pause, close it as a question
+        // (the close a question's Wait uses), run an automation's steps on
+        // it (the matcher's run door), start a playbook on it (the run
+        // door).
+        registerReactionEffect(api.notifyReactionEffect);
+        registerReactionEffect(api.resumeReactionEffect);
+        registerReactionEffect(api.closeAskReactionEffect);
+        registerReactionEffect(api.runFlowReactionEffect);
+        registerReactionEffect(api.startPlaybookReactionEffect);
         registerReactionSource(api.relationReactionSource);
         registerReactionStateSource(() => api.reactionEnabledStates());
         // The status watcher (W6): late, approaching, stuck and

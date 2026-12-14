@@ -118,6 +118,7 @@ import {
   notifications,
   notificationPreferences,
   users,
+  sessionRunners,
 } from "@synap/database";
 import {
   recordSessionEvaluation,
@@ -255,6 +256,8 @@ describe("session attention notifications", () => {
       focusSessions,
       eventOutbox,
       lifecycleTransitionOutbox,
+      // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+      sessionRunners,
       playbooks,
       playbookRuns,
       proposals,

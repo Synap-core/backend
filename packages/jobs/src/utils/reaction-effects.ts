@@ -28,10 +28,12 @@ import {
   type AnyTransitionPayload,
   type Hold,
   type TransitionCause,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import type {
   PlannedWrite,
   ReactionDeclaration,
+  ReactionDo,
   ReactionEffectKey,
 } from "./reactions.js";
 
@@ -72,6 +74,94 @@ export interface ReactionEffect {
     write: PlannedWrite,
     ctx: ReactionEffectContext
   ): Promise<ReactionEffectOutcome>;
+}
+
+// ── Explicit targets (R3): one effect, shared by reactions and Waits ────
+
+/**
+ * What an effect acts on, named EXPLICITLY (R3): a reaction's via resolves it
+ * ({@link targetsOfVia}), a Wait names it (`then.target`, else its subject).
+ * The effect never derives it from the move that fired it, so the same
+ * effect serves both.
+ */
+export interface EffectTarget {
+  subjectType: TransitionSubjectType;
+  subjectId: string;
+}
+
+/**
+ * The targets a via names for this move, for the explicit-target effects.
+ * Only `subject` (the thing that moved) is theirs: the other vias belong to
+ * the effects that walk them (`outcome_ref`, `slot_stage`, `run_session`,
+ * `relation`), so an explicit-target effect behind one of them has no
+ * target. Pure.
+ */
+export function targetsOfVia(
+  t: Pick<AnyTransitionPayload, "subjectType" | "subjectId">,
+  via: ReactionDeclaration["via"]
+): EffectTarget[] {
+  return via.link === "subject" && t.subjectId
+    ? [{ subjectType: t.subjectType, subjectId: t.subjectId }]
+    : [];
+}
+
+/** The parameters of one explicit-target effect, read off its `do`. */
+export type EffectParams<K extends ReactionEffectKey> = Omit<
+  Extract<ReactionDo, { effect: K }>,
+  "effect"
+>;
+
+/**
+ * An explicit-target effect: what it would write for ONE target (read only;
+ * `null` = nothing to do there), and how one write is applied through the
+ * target's door. {@link targetedReactionEffect} makes it a reaction's
+ * effect; the Waits evaluator calls the same plan and apply for a Wait's
+ * `then` (registered through the Waits seam).
+ */
+export interface TargetedEffect<K extends ReactionEffectKey> {
+  key: K;
+  planFor(
+    target: EffectTarget,
+    params: EffectParams<K>,
+    source: { reaction: ReactionDeclaration; transition: AnyTransitionPayload }
+  ): Promise<PlannedWrite | null>;
+  apply: ReactionEffect["apply"];
+  propose?: ReactionEffect["propose"];
+}
+
+/**
+ * A reaction's effect from an explicit-target one: the via names the
+ * targets, each is planned on its own. A rule whose `do` is another effect,
+ * or whose via names no target, plans nothing (logged by nobody: an empty
+ * plan is "nothing to do").
+ */
+export function targetedReactionEffect<K extends ReactionEffectKey>(
+  e: TargetedEffect<K>
+): ReactionEffect {
+  return {
+    key: e.key,
+    async plan(t, reaction) {
+      if (reaction.do.effect !== e.key) return [];
+      // The rule's own parameters: its `do` without the effect's name.
+      const params: Record<string, unknown> = { ...reaction.do };
+      delete params.effect;
+      const writes: PlannedWrite[] = [];
+      for (const target of targetsOfVia(t, reaction.via)) {
+        const w = await e.planFor(
+          target,
+          params as unknown as EffectParams<K>,
+          {
+            reaction,
+            transition: t,
+          }
+        );
+        if (w) writes.push(w);
+      }
+      return writes;
+    },
+    apply: e.apply,
+    ...(e.propose ? { propose: e.propose } : {}),
+  };
 }
 
 const effects = new Map<ReactionEffectKey, ReactionEffect>();

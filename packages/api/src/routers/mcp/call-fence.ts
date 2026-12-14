@@ -22,12 +22,19 @@
  *     rows passes its read door (R1). The name is the CANONICAL one: the door
  *     resolves an old name before the fence (`canonicalToolName`).
  *
- * An unknown tool name is refused by neither: the SDK's own error names it.
+ *  3. The run fence (0510, `services/focus-sessions/run-fence.ts`): a worker's
+ *     run that was REPLACED (a newer run, a hand-off, the session closed) is
+ *     refused every WRITE tool, with words that tell it to stop
+ *     ({@link runFenceRefusal}); `synap_wait_for_answer` answers
+ *     `{superseded: true}` at once. Reads pass. Only a request that names its
+ *     run (`X-Synap-Session` + `X-Synap-Process`) is read at all.
+ *
+ * An unknown tool name is refused by none: the SDK's own error names it.
  * `resources/read` gets the same fence (`resourceReadRefusal`): it was never
  * fenced at all.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { KeyGrant } from "@synap/database";
 import {
   GRANT_DOOR_UNSUPPORTED,
@@ -36,6 +43,12 @@ import {
   mcpToolRefusal,
 } from "../../access/grant-door-fence.js";
 import { toolDefinition } from "./define-tool.js";
+import {
+  readRequestRunFence,
+  runSupersededBody,
+  type RunFence,
+} from "../../services/focus-sessions/run-fence.js";
+import { toolError } from "./tool-errors.js";
 
 /** Who is calling, as the HTTP door resolved the key (`resolveKeyIdentity`). */
 export interface McpCallPrincipal {
@@ -116,4 +129,33 @@ export function resourceReadRefusal(
 ): string | null {
   if (!principal || !isFencedGrant(principal.grant)) return null;
   return uri.startsWith("ui://") ? null : GRANT_DOOR_UNSUPPORTED;
+}
+
+/** The wait that answers a replaced run `{superseded: true}` instead of an error. */
+const RUN_FENCE_WAIT_TOOL = "synap_wait_for_answer";
+
+/**
+ * Refusal 3: THIS request's run was replaced, and the tool writes. The reply
+ * the call gets instead of running, or `null` when it may run (a read, an
+ * unknown tool, a request that names no run, a run that still holds its
+ * session). A failed fence read THROWS: a write is never let through on it.
+ */
+export async function runFenceRefusal(
+  toolName: string,
+  toolDefs: ReadonlyArray<Pick<Tool, "name" | "annotations">>,
+  readFence: () => Promise<RunFence | null> = () => readRequestRunFence()
+): Promise<CallToolResult | null> {
+  const tool = toolDefs.find((t) => t.name === toolName);
+  if (!tool || tool.annotations?.readOnlyHint === true) return null;
+  const fence = await readFence();
+  if (!fence) return null;
+  const body = runSupersededBody(fence);
+  if (toolName === RUN_FENCE_WAIT_TOOL) {
+    return {
+      content: [
+        { type: "text", text: JSON.stringify({ superseded: true, ...body }) },
+      ],
+    };
+  }
+  return toolError(body.message);
 }

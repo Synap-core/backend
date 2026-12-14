@@ -2419,7 +2419,7 @@ export function resolveCaptureDoorLabel(
  * so it names what the person can do ("Needs the file"), not a failure.
  * `title_only` says what Build will use, not what is missing.
  */
-export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
+const IMPORT_STATUS_ROWS = {
   // Phase
   collecting: "Collecting",
   curating: "Curating",
@@ -2441,7 +2441,7 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   failed: "Failed",
   proposed: "Waiting for your review",
   needs_a_home: "Needs a home",
-  waiting: "Not built yet",
+  waiting: "Not created yet",
   skipped: "Skipped",
   created: "Created",
   // Why an item of a run failed or was skipped (its `reason`).
@@ -2457,16 +2457,35 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   withdrawn: "Withdrawn",
   expired: "Expired",
   reverted: "Reverted",
-  // A re-import's changed item.
+  // A re-import's changed item, and one it found missing.
   updated: "Updated",
-};
+  not_applied: "Not applied",
+  missing: "Missing from the source",
+  // How an import handled a folder (`corpusMap` handling, the run's folders).
+  "folder-note": "Folder note",
+  tag: "Tag",
+} as const;
 
+/** The import state rows, exactly typed: the keys of `importStatus.*`. */
+export type ImportStatusLabelRows = typeof IMPORT_STATUS_ROWS;
+
+export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> =
+  IMPORT_STATUS_ROWS;
+
+/**
+ * An import state's word, in `locale` (else the ambient catalog locale),
+ * through `importStatus.<token>`; an unknown token humanizes, never leaks.
+ */
 export function resolveImportStatusLabel(
-  status: string | null | undefined
+  status: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!status) return "";
+  const token = status.trim().toLowerCase();
+  if (!Object.hasOwn(IMPORT_STATUS_ROWS, token)) return humanizeToken(status);
   return (
-    IMPORT_STATUS_LABELS[status.trim().toLowerCase()] ?? humanizeToken(status)
+    translatedWord(`importStatus.${token}`, catalogLocaleOf(locale)) ??
+    IMPORT_STATUS_ROWS[token as keyof ImportStatusLabelRows]
   );
 }
 
@@ -2698,10 +2717,12 @@ export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
  * process and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
  * by the stored field: a playbook stage's `goal`, `runner`, `tools` (with its
  * `requires`), `expectedOutputs`, `subjectStatus` and `onApproved`; an
- * automation flow node's `expression` and `cases`. A step's GATE has its own
+ * automation flow node's `expression`, `cases` and the fields that say what
+ * it does. A step's GATE has its own
  * words (`trackStepGateLabel`, `@synap-core/types/units`).
  */
 export const STEP_FIELD_LABELS = {
+  name: "Name",
   goal: "Instruction",
   runner: "Worked by",
   tools: "Uses",
@@ -2710,6 +2731,35 @@ export const STEP_FIELD_LABELS = {
   onApproved: "Once approved",
   expression: "Looks at",
   cases: "Branches",
+  // What an automation step DOES (founder, 14 Dec 2026): the fields of its
+  // flow node (`@synap-core/types/automations` `AutomationNode` `data`).
+  outputType: "Does",
+  profileSlug: "Kind",
+  entityId: "Record",
+  title: "Title",
+  dedupeBy: "Matched by",
+  properties: "Sets",
+  filter: "Where",
+  limit: "At most",
+  when: "If",
+  ifTrue: "Then",
+  ifFalse: "Otherwise",
+  checks: "Requires",
+  duration: "Waits",
+  prompt: "Prompt",
+  inputMapping: "Inputs",
+  paramsMapping: "Parameters",
+  payloadMapping: "Passes on",
+  playbookId: "Runs",
+  automationId: "Starts",
+  verbId: "Action",
+  skillId: "Skill",
+  method: "Method",
+  url: "Calls",
+  headers: "Headers",
+  body: "Body",
+  mode: "Mode",
+  goalOverride: "Goal",
 } as const satisfies Readonly<Record<string, string>>;
 
 /** The step field rows, exactly typed: the keys of the `stepField.*` catalog. */
@@ -4943,6 +4993,7 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
   agentRunsOn: AGENT_RUNS_ON_LABELS,
+  importStatuses: IMPORT_STATUS_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

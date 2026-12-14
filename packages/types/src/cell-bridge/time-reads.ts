@@ -34,8 +34,9 @@ function listOf(value: unknown, what: string): unknown[] {
  *    `narrowedDays` for one session or named event types, `namedDays` for at
  *    most `namedMax` named subjects of named subject types (the subject index
  *    is then probed on its leading column).
- *  - `dated` (`entities.window`): `wideDays` for a space or a project,
- *    `narrowedDays` reserved for a read narrowed to named kinds or things.
+ *  - `dated` (`entities.window`, a kind's board and flow `windowDays`):
+ *    `wideDays` for a space or a project, `narrowedDays` for a read narrowed
+ *    to one kind or named things.
  *  - `priorSettledRunDays`: how far before its cursor the change feed looks
  *    for an earlier settled run of the same key (decision 7d2c2899).
  *
@@ -112,6 +113,35 @@ export function happenedWindowMaxDays(scope: HappenedWindowScope): number {
   if (named > 0 || scope.sessionId || scope.types) return caps.narrowedDays;
   return caps.wideDays;
 }
+
+/**
+ * How a read of what happened reaches a wider window than `maxDays` (the cap
+ * {@link happenedWindowMaxDays} gave it), in the door's own parameter names:
+ * `narrowed` widens a month to a quarter, `named` to a year. Undefined when
+ * nothing widens it (it already reads a year).
+ */
+export function happenedWiderWith(
+  maxDays: number,
+  names: { narrowed: string; named: string }
+): string | undefined {
+  const caps = TIME_READ_CAPS.happened;
+  const named = `${names.named} (up to ${caps.namedDays} days)`;
+  if (maxDays === caps.wideDays) {
+    return `name ${names.narrowed} (up to ${caps.narrowedDays} days) or ${named}`;
+  }
+  if (maxDays === caps.narrowedDays) return `name ${named}`;
+  return undefined;
+}
+
+/**
+ * THE refusal of a time read past its cap, on every time door: the cap, and
+ * how to read more, consecutive windows or (`widerWith`, from the door) the
+ * narrower scope whose cap is wider.
+ */
+export function timeCapRefusal(maxDays: number, widerWith?: string): string {
+  return `This read spans at most ${maxDays} days for its scope: ask for consecutive windows (the end of one is the start of the next)${widerWith ? `, or ${widerWith}` : ""}.`;
+}
+
 /** The rows one `events.window` page carries by default. */
 export const EVENTS_WINDOW_DEFAULT_LIMIT = 100;
 /** The most rows one `events.window` page carries. */
@@ -131,12 +161,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * Why a window `[from, to)` cannot be read, or null when it can: both ends
  * are instants, `from` is before `to`, and it spans at most `maxDays` days
  * (default {@link TIME_READ_MAX_DAYS}; an `events.window` read passes
- * {@link happenedWindowMaxDays} of its scope).
+ * {@link happenedWindowMaxDays} of its scope). Past the cap it says
+ * {@link timeCapRefusal}, with `widerWith` when the door has a narrower scope.
  */
 export function timeWindowProblem(
   from: Date,
   to: Date,
-  maxDays: number = TIME_READ_MAX_DAYS
+  maxDays: number = TIME_READ_MAX_DAYS,
+  widerWith?: string
 ): string | null {
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) {
     return "A window needs `from` and `to`, two ISO-8601 instants.";
@@ -145,7 +177,7 @@ export function timeWindowProblem(
     return "A window's `from` must be before its `to` (`to` is exclusive).";
   }
   if (to.getTime() - from.getTime() > maxDays * DAY_MS) {
-    return `A window of this scope spans at most ${maxDays} days; ask for consecutive windows (to of one = from of the next), or name fewer things for a wider one.`;
+    return timeCapRefusal(maxDays, widerWith);
   }
   return null;
 }

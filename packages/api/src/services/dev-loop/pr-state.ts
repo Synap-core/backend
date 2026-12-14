@@ -51,7 +51,14 @@ import {
   type PullRequestStateFacts,
 } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
-import { db, events } from "@synap/database";
+import {
+  db,
+  DEV_SHA_KEY_LENGTH,
+  devPrKeyOf,
+  devRunPrKeyOf,
+  devSha7Of,
+  events,
+} from "@synap/database";
 import type { LiveBuildMeasure, RunningBuild } from "@synap-core/types";
 import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
 
@@ -170,8 +177,11 @@ export function prFactsSinceFor(
     : prFactsSinceUnanchored(now);
 }
 
-/** Shas are matched on their first 7 characters in SQL, exactly in the fold. */
-const SHORT = 7;
+/**
+ * Shas are matched on their first 7 characters in SQL, exactly in the fold:
+ * the length the sha index (0522, `devSha7Of`) is built on.
+ */
+const SHORT = DEV_SHA_KEY_LENGTH;
 
 function shortSha(sha: unknown): string | null {
   return typeof sha === "string" && sha.length >= SHORT
@@ -212,7 +222,8 @@ const FACT_SELECT = {
 
 /** The PR facts (`dev.pr_*`, `dev.merge_queued`) of these PRs, under `visible`. */
 async function readPullRequestFactRows(
-  refs: readonly PullRequestRef[],
+  /** The asked PRs' keys (`pullRequestKey`): the index key, verbatim. */
+  keys: readonly string[],
   visible: SQL,
   database: typeof db,
   since: Date
@@ -227,16 +238,14 @@ async function readPullRequestFactRows(
         // ONE key per row matched against the asked keys, not one OR arm per
         // PR: with N PRs the arms re-read the row's JSON 2N times (work-release
         // asks ~60). Same match: lowercased repo and number, NULL matches none
-        // (a repo name cannot hold `#`).
-        inArray(
-          sql`${repoOf} || '#' || (${events.data}->>'number')`,
-          refs.map((r) => `${r.repo.toLowerCase()}#${r.number}`)
-        ),
+        // (a repo name cannot hold `#`). The key is `idx_events_dev_pr_key`'s
+        // expression (0522): the read probes the asked PRs' rows, never every
+        // fact of these types (finding 274f6225).
+        inArray(devPrKeyOf(events.data), [...keys]),
         visible
       )
     );
 }
-const shaOf = sql<string>`lower(left(${events.data}->>'sha', ${SHORT}))`;
 
 /** One read running now: the PRs it asks, its bound, and its answer. */
 interface RunningRead {
@@ -327,7 +336,7 @@ async function readStates(
   const visible = eventVisibleWhere(reader);
 
   const prRows = await readPullRequestFactRows(
-    [...unique.values()],
+    [...unique.keys()],
     visible,
     database,
     since
@@ -336,9 +345,6 @@ async function readStates(
 
   const repos = [
     ...new Set([...unique.values()].map((r) => r.repo.toLowerCase())),
-  ];
-  const numbers = [
-    ...new Set([...unique.values()].map((r) => String(r.number))),
   ];
   const headShas = new Set<string>();
   const mergeShas = new Set<string>();
@@ -358,20 +364,31 @@ async function readStates(
   }
   const merged = mergedRepos.size > 0;
 
-  const ciMatch: SQL[] = [inArray(sql<string>`${events.data}->>'pr'`, numbers)];
-  if (headShas.size > 0) ciMatch.push(inArray(shaOf, [...headShas]));
+  // A run of an asked PR: it names the PR (repo and number, the key of
+  // `idx_events_dev_run_pr_key`), or it ran on the PR's head sha in its repo
+  // (`idx_events_dev_sha7`). Each arm probes its index (0522); the fold
+  // keeps the same runs (same repo, and the PR's number or a head sha).
+  const ciMatch: SQL[] = [
+    inArray(devRunPrKeyOf(events.data), [...unique.keys()]),
+  ];
+  if (headShas.size > 0) {
+    ciMatch.push(
+      and(
+        inArray(repoOf, repos),
+        inArray(devSha7Of(events.data), [...headShas])
+      )!
+    );
+  }
   const followUps: SQL[] = [
-    and(
-      inArray(events.type, CI_TYPES),
-      inArray(repoOf, repos),
-      or(...ciMatch)
-    )!,
+    and(inArray(events.type, CI_TYPES), or(...ciMatch))!,
   ];
   if (merged) {
     const deployMatch: SQL[] = [
       and(inArray(repoOf, repos), sql`${events.data}->>'builtAt' is not null`)!,
     ];
-    if (mergeShas.size > 0) deployMatch.push(inArray(shaOf, [...mergeShas]));
+    if (mergeShas.size > 0) {
+      deployMatch.push(inArray(devSha7Of(events.data), [...mergeShas]));
+    }
     followUps.push(
       and(
         sql`${events.type} = ${DEV_LOOP_EVENT_TYPES.deployed}`,
@@ -537,7 +554,7 @@ export async function pullRequestsInDeploy(
   // A deploy carries merges made before it: the PRs' facts are read over the
   // unanchored lookback before the deploy (no session start anchors them).
   const prRows = await readPullRequestFactRows(
-    [...unique.values()],
+    [...unique.keys()],
     eventVisibleWhere(reader),
     database,
     prFactsSinceUnanchored(new Date(deploy.timestamp))

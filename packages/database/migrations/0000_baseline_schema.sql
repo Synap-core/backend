@@ -527,6 +527,18 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
 CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
   ON "events" ("type", "timestamp");
 
+-- The dev facts by the keys the PR-state read matches (migration 0522): a
+-- PR's facts, its CI runs (by PR, by head sha) and its merge's deploys.
+CREATE INDEX IF NOT EXISTS "idx_events_dev_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'number')), "timestamp")
+  WHERE ("data"->>'number') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_run_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'pr')), "timestamp")
+  WHERE ("data"->>'pr') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_sha7"
+  ON "events" ((lower(left("data"->>'sha', 7))), "timestamp")
+  WHERE ("data"->>'sha') IS NOT NULL;
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (
@@ -6207,7 +6219,8 @@ END $$;
 -- session × client conversation holding its change-feed wait). Telemetry,
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
--- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher).
+-- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
+-- + 0510 (run fence: epoch, fenced at / by).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6229,6 +6242,9 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "exit_code"          text,
   "verdict"            text,
   "launched_by"        text,
+  "run_epoch"          integer,
+  "fenced_at"          timestamptz,
+  "fenced_by"          text,
   "first_seen_at"   timestamptz NOT NULL DEFAULT now(),
   "last_seen_at"    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("session_id", "client_key", "process_key")
@@ -6238,6 +6254,8 @@ CREATE INDEX IF NOT EXISTS "idx_session_runners_session_seen"
   ON "session_runners" ("session_id", "last_seen_at");
 CREATE INDEX IF NOT EXISTS "idx_session_runners_client"
   ON "session_runners" ("client_key", "process_key");
+CREATE INDEX IF NOT EXISTS "idx_session_runners_process"
+  ON "session_runners" ("process_key");
 
 -- 0352: proposal apply runs — one row per background attempt at applying a
 -- LARGE approved proposal (progress, counts, outcome). Read through its

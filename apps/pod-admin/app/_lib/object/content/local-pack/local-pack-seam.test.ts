@@ -11,6 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
+import { setPodAddress } from "../../../../../lib/pod-address";
 import { objectRendererState } from "../use-object-renderer";
 import {
   forgetHostModuleDownloads,
@@ -153,6 +154,7 @@ describe("modules: a local frame's come from the local pack", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     fetchSpy.mockClear();
+    delete process.env.POD_PUBLIC_URL;
   });
 
   it("the local fetcher reads them; the pod's module door is never asked", async () => {
@@ -178,6 +180,9 @@ describe("modules: a local frame's come from the local pack", () => {
   });
 
   it("with no local fetcher, the pod's module door", async () => {
+    // The console knows its pod before any child mounts (`app/providers.tsx`).
+    process.env.POD_PUBLIC_URL = "https://pod.example.test";
+    setPodAddress("https://pod.example.test");
     const sha = "b".repeat(64);
     startHostModuleDownloads(
       {

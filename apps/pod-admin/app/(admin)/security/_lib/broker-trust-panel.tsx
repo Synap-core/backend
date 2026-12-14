@@ -19,7 +19,7 @@ import {
   humanizeToken,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { POD_URL } from "../../../../lib/trpc";
+import { podUrl } from "../../../../lib/pod-address";
 import { StatusPill, type StatusKind } from "../../components/status-pill";
 import {
   BROKER_TRUST_QUERY_KEY,
@@ -49,7 +49,7 @@ export function BrokerTrustPanel({
 }) {
   const query = useQuery({
     queryKey: BROKER_TRUST_QUERY_KEY,
-    queryFn: () => fetchBrokerTrust(POD_URL),
+    queryFn: () => fetchBrokerTrust(podUrl()),
     staleTime: 60_000,
     retry: false,
   });

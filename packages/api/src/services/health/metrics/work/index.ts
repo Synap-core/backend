@@ -7,6 +7,7 @@
 import type { MetricDefinition } from "../types.js";
 import { closedProperlyMetric } from "./closed-properly.js";
 import { filedIntoGoalMetric } from "./filed-into-goal.js";
+import { holdsWithoutWaitMetric } from "./holds-without-wait.js";
 import { linkUseMetric } from "./link-use.js";
 import { onPlaybookMetric } from "./on-playbook.js";
 import { owedToPersonMetric } from "./owed-to-person.js";
@@ -21,4 +22,5 @@ export const WORK_METRICS: readonly MetricDefinition[] = [
   owedToPersonMetric,
   filedIntoGoalMetric,
   linkUseMetric,
+  holdsWithoutWaitMetric,
 ];

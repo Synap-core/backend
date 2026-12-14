@@ -40,6 +40,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.time_in_stage`           | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
+| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; hold-resume stays on until it is 0     |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
 | `reactions.chain_depth`        | reaction chains stopped for going too deep                                           | a "You do this": the person decides which link stops chaining              |

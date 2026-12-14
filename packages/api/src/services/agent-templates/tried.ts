@@ -8,7 +8,7 @@
  * already held is not written again, so the first success keeps its time.
  */
 
-import { and, db, eq, lte, drizzleSql } from "@synap/database";
+import { and, db, eq, isNull, lte, drizzleSql } from "@synap/database";
 import {
   agentTemplates,
   focusSessions,
@@ -28,7 +28,8 @@ const logger = createLogger({ module: "agent-templates-tried" });
  * ledger itself holds as `ended` + `done` counts, and only when it is THIS
  * key's own row on a session of `personId` that has the agent on its roster:
  * a request that merely says "done" about a session that is not its person's
- * stamps nothing. Only when the template did not change since the run started
+ * stamps nothing, nor does a run that was replaced (fenced, 0510). Only when
+ * the template did not change since the run started
  * (`updated_at` not after the row's `first_seen_at`): a run on an older wake
  * never proves a newer one. Uses THE template seam (`resolveAgentTemplate`).
  * Returns whether a row was stamped. Never throws: a run's end report must
@@ -54,6 +55,8 @@ export async function stampTemplateTriedOnRunEnd(p: {
           eq(sessionRunners.agentUserId, p.agentUserId),
           eq(sessionRunners.state, "ended"),
           eq(sessionRunners.verdict, "done"),
+          // A replaced run's `done` proves nothing (0510, the run fence).
+          isNull(sessionRunners.fencedAt),
           eq(focusSessions.userId, p.personId),
           drizzleSql`${p.agentUserId} = ANY(${focusSessions.agentIds})`
         )

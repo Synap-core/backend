@@ -38,10 +38,13 @@
 #      the same shipped default; TS_TUNE_MEMORY reads POSTGRES_TUNE_MEMORY; and
 #      NO_TS_TUNE is not set (it would drop the sizing in silence).
 #   H. the postgres command sets no parameter but PG_COMMAND_PARAMS
-#      (max_connections, shared_preload_libraries): a `-c` there
+#      (max_connections, shared_preload_libraries, and
+#      pg_stat_statements.track_planning: a statistic, no memory and no plan
+#      change, so it may reach every pod on its next update): a `-c` there
 #      changes every RUNNING pod on its next update, while sizing must change
 #      a pod only at initdb or through `synap tune-postgres` (the opt-in).
 #      A new `-c` is a decision: add it to PG_COMMAND_PARAMS with its reason.
+#   J. the postgres command sets pg_stat_statements.track_planning=on.
 #   I. the postgres command preloads `pg_stat_statements` (without it no pod
 #      can say which query costs: a read of the view fails) AND keeps
 #      `timescaledb`, since `-c shared_preload_libraries` replaces the list the
@@ -172,7 +175,7 @@ for i, c in enumerate(cmd):
 #   max_connections — the pools' worst case must fit (D);
 #   shared_preload_libraries — pg_stat_statements on every pod (I); it sizes
 #     nothing (its shared memory is fixed, pg_stat_statements.max 5000).
-PG_COMMAND_PARAMS = {"max_connections", "shared_preload_libraries"}
+PG_COMMAND_PARAMS = {"max_connections", "shared_preload_libraries", "pg_stat_statements.track_planning"}
 raw_env = pg.get("environment") or {}
 raw_cmd = pg.get("command") or []
 raw_cmd = raw_cmd if isinstance(raw_cmd, list) else str(raw_cmd).split()
@@ -197,6 +200,11 @@ if "pg_stat_statements" not in libs:
     fails.append(f"I: postgres command does not preload pg_stat_statements (-c shared_preload_libraries={','.join(libs) or '<absent>'}): a read of pg_stat_statements fails, no pod can say which query costs")
 if preload and "timescaledb" not in libs:
     fails.append(f"I: postgres command sets -c shared_preload_libraries={','.join(libs)} without timescaledb: it replaces the image's list, and TimescaleDB would not load")
+
+# J. planning time is counted (plan D6): without it, a statement's planning
+#    appears in no pg_stat_statements total.
+if "pg_stat_statements.track_planning=on" not in [c for i, c in enumerate(cmd) if i > 0 and cmd[i - 1] == "-c"]:
+    fails.append("J: postgres command does not set -c pg_stat_statements.track_planning=on: planning time stays invisible in pg_stat_statements")
 
 total = sum(n for _, _, n in rows)
 print(f"  budget (shipped defaults) vs postgres max_connections={pg_max}:")

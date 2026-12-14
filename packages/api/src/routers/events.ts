@@ -23,6 +23,8 @@ import {
   encodeEventsWindowCursor,
   happenedDefaultSince,
   happenedWindowMaxDays,
+  happenedWiderWith,
+  TIME_READ_CAPS,
   timeWindowProblem,
   type EventsWindowAnswer,
 } from "@synap-core/types/cell-bridge";
@@ -238,7 +240,11 @@ async function readVisibleEvents(
   const userId = requireUserId(ctx.userId);
   const read = await getEventRepository().searchEvents({
     ...filters,
-    visibleWhere: eventVisibleWhereFor(ctx),
+    // One session asked: the floor checks that session once (finding 0e616b68).
+    visibleWhere: eventVisibleWhereFor(
+      ctx,
+      filters.sessionId ? { sessionId: filters.sessionId } : {}
+    ),
   });
   const events = await omitUnreadableSessionEvents(read, {
     userId,
@@ -619,14 +625,19 @@ export const eventsRouter = router({
       // The cap scales with how narrow the read is (THE time caps,
       // `TIME_READ_CAPS.happened`): a month wide, a quarter for one session
       // or named types, a year for named subjects of named types.
+      const maxDays = happenedWindowMaxDays({
+        subjectIds: input.subjectIds?.length,
+        subjectTypes: Boolean(input.subjectTypes?.length),
+        sessionId: Boolean(input.sessionId),
+        types: Boolean(input.types?.length),
+      });
       const problem = timeWindowProblem(
         input.from,
         input.to,
-        happenedWindowMaxDays({
-          subjectIds: input.subjectIds?.length,
-          subjectTypes: Boolean(input.subjectTypes?.length),
-          sessionId: Boolean(input.sessionId),
-          types: Boolean(input.types?.length),
+        maxDays,
+        happenedWiderWith(maxDays, {
+          narrowed: "a sessionId or event types",
+          named: `at most ${TIME_READ_CAPS.happened.namedMax} subjectIds with their subjectTypes`,
         })
       );
       if (problem)

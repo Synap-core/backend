@@ -586,6 +586,50 @@ export function untilProblem(
 }
 
 /**
+ * A STORED `until` THE RULE REFUSES, re-spelled so it passes (W-off-c), or
+ * null when no safe re-spelling exists. For a hold recorded before a rule
+ * tightened, or by a path that skipped it: its Waits are made from the
+ * repaired `until` (`holdWaitInputs`, @synap/database), the transition log
+ * itself is never rewritten. Each repair keeps what the hold waits for:
+ *  - `moves` and `to` trimmed; an empty `to` dropped;
+ *  - a `to` where none applies (a wait on the person or a proposal, a
+ *    `date:` ref, a fact that takes none: `main:`, `ai:`) dropped;
+ *  - a fact's `to` in another case lowercased, when the lowercase is one the
+ *    fact accepts.
+ * A `moves` that names nothing, or a fact's `to` it does not accept, has no
+ * repair. An `until` the rule already accepts is returned as it is. Pure.
+ */
+export function repairHoldUntil(
+  until: HoldUntil | null | undefined,
+  opts: Pick<UntilProblemOptions, "dateRef"> = {}
+): HoldUntil | null {
+  if (!until) return null;
+  const valid = (u: HoldUntil) =>
+    untilProblem(u, { dateRef: opts.dateRef, shapeOnly: true }) === null;
+  if (valid(until)) return until;
+  if (!("moves" in until)) return null;
+  const moves = until.moves.trim();
+  const rawTo = typeof until.to === "string" ? until.to.trim() : undefined;
+  let to: string | undefined = rawTo ? rawTo : undefined;
+  if (opts.dateRef && moves.startsWith(UNTIL_DATE_PREFIX)) {
+    to = undefined;
+  } else {
+    const target = classifyUntilMoves(moves);
+    if (!target) return null;
+    if (target.kind === "wait") to = undefined;
+    if (target.kind === "fact" && to !== undefined) {
+      const accepted: readonly string[] = HOLD_DEV_TO[target.ref.kind];
+      if (accepted.length === 0) to = undefined;
+      else if (!accepted.includes(to) && accepted.includes(to.toLowerCase())) {
+        to = to.toLowerCase();
+      }
+    }
+  }
+  const repaired: HoldUntil = to === undefined ? { moves } : { moves, to };
+  return valid(repaired) ? repaired : null;
+}
+
+/**
  * What is wrong with a hold a mover gave, or null. `until.date` and
  * `reviewBy` must lie ahead (a passed date would resume or nag at once);
  * `until` is judged by THE one rule ({@link untilProblem}).

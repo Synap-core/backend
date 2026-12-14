@@ -50,6 +50,7 @@ export {
   UNTIL_DATE_PREFIX,
   classifyUntilMoves,
   parseUntilDate,
+  repairHoldUntil,
   untilMovesRef,
   untilProblem,
   type UntilProblemOptions,

@@ -500,13 +500,20 @@ async function listAutomationRuns(
 }
 
 /**
- * A playbook's runs as `playbook_runs` rows. NOT LISTED HERE, on purpose: a
- * session a door minted FOLLOWING a playbook by id with no `playbook_runs`
- * row, the import door's runs of the pod's Import playbook
- * (`services/import/import-playbook.ts`, intake waves 3+6). Those runs are
- * sessions (`focus_sessions.playbook_id`), which the process read counts
- * (`services/playbooks/process-read.ts`), so the two numbers differ for that
- * playbook: this ledger counts dispatched runs, not every session that follows it.
+ * A playbook's runs, newest first: ONE definition, "a run of playbook P is a
+ * session that follows P as a run". Two halves, each one bounded query, run
+ * together, merged and cut to `limit`, then ONE work-clock read:
+ *   1. its `playbook_runs` rows (a dispatched run, a followed session: the
+ *      ledger row is written with the session, `followPlaybook`);
+ *   2. a RUN session bound to P (`focus_sessions.playbook_id`) with NO
+ *      `playbook_runs` row: a door minted it following P by id, as the import
+ *      door does with the pod's Import playbook
+ *      (`services/import/import-playbook.ts`, intake waves 3+6). Listed under
+ *      its session id. Before, such a run was in NEITHER ledger (the session
+ *      ledger lists only `work` sessions), while the process read counted it
+ *      open or done (`services/playbooks/process-read.ts`).
+ * NOT here: the per-playbook GROUP aggregates (`groupPlaybookRuns`: counts,
+ * durations, failures) stay over `playbook_runs` only.
  */
 async function listPlaybookRuns(
   userId: string,
@@ -517,6 +524,152 @@ async function listPlaybookRuns(
   exactRunId?: string,
   roster = false
 ): Promise<UnifiedRun[]> {
+  const [ledger, sessionBound] = await Promise.all([
+    playbookLedgerRunRows(
+      userId,
+      flowId,
+      scope,
+      limit,
+      status,
+      exactRunId,
+      roster
+    ),
+    playbookSessionBoundRunRows(
+      userId,
+      flowId,
+      scope,
+      limit,
+      status,
+      exactRunId,
+      roster
+    ),
+  ]);
+  return withPlaybookRunClock(
+    [...ledger, ...sessionBound]
+      .sort((a, b) => byStartedAtDesc(a.run, b.run))
+      .slice(0, limit)
+  );
+}
+
+/** A playbook run before its work clock is read, with the session it reads it from. */
+interface PlaybookRunRow {
+  run: UnifiedRun;
+  sessionId: string | null;
+  sessionUpdatedAt: Date | null;
+}
+
+/** Fill each run's `lastActivityAt` from ONE batched work-clock read. */
+async function withPlaybookRunClock(
+  rows: readonly PlaybookRunRow[]
+): Promise<UnifiedRun[]> {
+  const lastActivityOf = await sessionLastActivity(
+    rows.map((r) => ({ id: r.sessionId, updatedAt: r.sessionUpdatedAt }))
+  );
+  return rows.map((r) => ({
+    ...r.run,
+    lastActivityAt: lastActivityOf(r.sessionId),
+  }));
+}
+
+/** Half 2 of {@link listPlaybookRuns}: a run session bound to the playbook with no ledger row. */
+// SESSION-KIND-LENS-EXEMPT: a ledger half returning UnifiedRun rows, narrowed by the shared `sessionKindWhere("run")`.
+async function playbookSessionBoundRunRows(
+  userId: string,
+  flowId: string | undefined,
+  scope: LedgerScope,
+  limit: number,
+  status?: RunStatus,
+  exactRunId?: string,
+  roster = false
+): Promise<PlaybookRunRow[]> {
+  const statusValues = status ? sessionStatusesReadingAs(status) : null;
+  if (statusValues && statusValues.length === 0) return [];
+  const rows = await db
+    .select({
+      id: focusSessions.id,
+      playbookId: focusSessions.playbookId,
+      flowName: playbooks.name,
+      status: focusSessions.status,
+      startedAt: focusSessions.startedAt,
+      closedAt: focusSessions.closedAt,
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      subjectEntityId: focusSessions.subjectEntityId,
+      channelId: focusSessions.channelId,
+      sessionUpdatedAt: focusSessions.updatedAt,
+    })
+    .from(focusSessions)
+    .innerJoin(playbooks, eq(playbooks.id, focusSessions.playbookId))
+    .where(
+      and(
+        // The ONE session read rule (decision D1), as the session ledger.
+        sessionReadableWhere({ userId, roster }),
+        // A run session: a `work` session that follows a playbook is the
+        // session ledger's (and carries a ledger row), never listed twice.
+        sessionKindWhere("run"),
+        ne(focusSessions.status, "scheduled"),
+        // An automation's session is its automation run (that ledger).
+        drizzleSql`NOT (${focusSessions.metadata} ? 'automationRunId' OR ${focusSessions.metadata} ? 'automationId')`,
+        drizzleSql`NOT EXISTS (
+          SELECT 1 FROM playbook_runs pr WHERE pr.session_id = ${focusSessions.id}
+        )`,
+        exactRunId ? eq(focusSessions.id, exactRunId) : undefined,
+        flowId ? eq(focusSessions.playbookId, flowId) : undefined,
+        scope.workspaceId
+          ? eq(focusSessions.workspaceId, scope.workspaceId)
+          : undefined,
+        scope.projectId
+          ? eq(focusSessions.projectId, scope.projectId)
+          : undefined,
+        scope.subjectEntityId
+          ? eq(focusSessions.subjectEntityId, scope.subjectEntityId)
+          : undefined,
+        statusValues ? inArray(focusSessions.status, statusValues) : undefined,
+        startedBeforeWhere(focusSessions.startedAt, scope)
+      )
+    )
+    .orderBy(desc(focusSessions.startedAt))
+    .limit(limit);
+
+  return rows.map((r) => ({
+    sessionId: r.id,
+    sessionUpdatedAt: r.sessionUpdatedAt,
+    run: {
+      id: r.id,
+      flowType: "playbook" as const,
+      flowId: r.playbookId ?? null,
+      flowName: r.flowName ?? "Playbook",
+      status: runStatusOfSession(r.status),
+      startedAt: r.startedAt,
+      completedAt: r.closedAt ?? null,
+      lastActivityAt: null,
+      workspaceId: r.workspaceId ?? null,
+      projectId: r.projectId ?? null,
+      subjectEntityId: r.subjectEntityId ?? null,
+      channelId: r.channelId ?? null,
+      correlationId: null,
+      replayOf: null,
+      summary: null,
+      error: null,
+      stopReason: null,
+      triggeredBy: null,
+      stepsCompleted: null,
+      stepsFailed: null,
+      definitionVersion: null,
+    },
+  }));
+}
+
+/** Half 1 of {@link listPlaybookRuns}: the `playbook_runs` ledger. */
+async function playbookLedgerRunRows(
+  userId: string,
+  flowId: string | undefined,
+  scope: LedgerScope,
+  limit: number,
+  status?: RunStatus,
+  exactRunId?: string,
+  roster = false
+): Promise<PlaybookRunRow[]> {
   const statusValues = status ? playbookRunStatusesReadingAs(status) : null;
   if (statusValues && statusValues.length === 0) return [];
   const rows = await db
@@ -593,31 +746,32 @@ async function listPlaybookRuns(
     .orderBy(desc(playbookRuns.startedAt))
     .limit(limit);
 
-  const lastActivityOf = await sessionLastActivity(
-    rows.map((r) => ({ id: r.sessionId, updatedAt: r.sessionUpdatedAt }))
-  );
   return rows.map((r) => ({
-    id: r.id,
-    flowType: "playbook" as const,
-    flowId: r.playbookId,
-    flowName: r.flowName ?? "Playbook",
-    status: runStatusOfPlaybookRun(r.status),
-    startedAt: r.startedAt,
-    completedAt: r.completedAt ?? null,
-    lastActivityAt: lastActivityOf(r.sessionId),
-    workspaceId: r.workspaceId ?? null,
-    projectId: r.projectId ?? null,
-    subjectEntityId: r.subjectEntityId ?? null,
-    channelId: r.channelId ?? null,
-    correlationId: null,
-    replayOf: r.replayOf ?? null,
-    summary: r.summary ?? null,
-    error: r.error ?? null,
-    stopReason: r.stopReason ?? null,
-    triggeredBy: null,
-    stepsCompleted: null,
-    stepsFailed: null,
-    definitionVersion: r.definitionVersion ?? null,
+    sessionId: r.sessionId,
+    sessionUpdatedAt: r.sessionUpdatedAt,
+    run: {
+      id: r.id,
+      flowType: "playbook" as const,
+      flowId: r.playbookId,
+      flowName: r.flowName ?? "Playbook",
+      status: runStatusOfPlaybookRun(r.status),
+      startedAt: r.startedAt,
+      completedAt: r.completedAt ?? null,
+      lastActivityAt: null,
+      workspaceId: r.workspaceId ?? null,
+      projectId: r.projectId ?? null,
+      subjectEntityId: r.subjectEntityId ?? null,
+      channelId: r.channelId ?? null,
+      correlationId: null,
+      replayOf: r.replayOf ?? null,
+      summary: r.summary ?? null,
+      error: r.error ?? null,
+      stopReason: r.stopReason ?? null,
+      triggeredBy: null,
+      stepsCompleted: null,
+      stepsFailed: null,
+      definitionVersion: r.definitionVersion ?? null,
+    },
   }));
 }
 
@@ -2818,19 +2972,50 @@ async function getRunDetail(
   // session-activity read the session pages use, bookended by the run's own
   // lifecycle marker. (Until 2026-10-04 this returned the marker ALONE, so
   // run-detail's spine was empty for exactly the runs agents do.)
+  // A playbook run is a ledger row, else a run session bound to the playbook
+  // with no ledger row (listed under its session id, `listPlaybookRuns`).
+  const ledgerRows =
+    flowType === "playbook"
+      ? await playbookLedgerRunRows(
+          userId,
+          undefined,
+          {},
+          1,
+          undefined,
+          id,
+          roster
+        )
+      : [];
+  const sessionBound =
+    flowType === "playbook" && ledgerRows.length === 0
+      ? await withPlaybookRunClock(
+          await playbookSessionBoundRunRows(
+            userId,
+            undefined,
+            {},
+            1,
+            undefined,
+            id,
+            roster
+          )
+        )
+      : [];
   const [run] =
     flowType === "playbook"
-      ? await listPlaybookRuns(userId, undefined, {}, 1, undefined, id, roster)
+      ? ledgerRows.length > 0
+        ? await withPlaybookRunClock(ledgerRows)
+        : sessionBound
       : await listSessionRuns(userId, {}, 1, undefined, id, roster);
   if (!run) return null;
-  // Playbook runs get the rich per-kind footprint: produced / proposals / agents
-  // / session card. Session runs (no playbook_run row) ARE their session.
+  // Ledger runs get the rich per-kind footprint: produced / proposals / agents
+  // / session card. Session runs, and a session bound to a playbook with no
+  // ledger row, ARE their session.
   const playbookDetail =
-    flowType === "playbook"
+    ledgerRows.length > 0
       ? await loadPlaybookRunDetail(userId, run.id, roster)
       : null;
   const activitySessionId =
-    flowType === "playbook" ? (playbookDetail?.session?.id ?? null) : run.id;
+    ledgerRows.length > 0 ? (playbookDetail?.session?.id ?? null) : run.id;
   const sessionActivity = activitySessionId
     ? await loadSessionActivity({ userId, roster }, activitySessionId)
     : null;

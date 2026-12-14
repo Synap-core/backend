@@ -61,13 +61,16 @@ import type { ComputerBelongsTo } from "@synap-core/types/computers";
 import { computerWakerOf, wakesAgentsOf } from "./computer-waker.js";
 import { cliMinimumVersion } from "./cli-minimum.js";
 import type { ComputerWaker } from "./agent-dispatch/agent-wake.js";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { machineName } from "./machine-name.js";
 import {
   agentTypeName,
   MACHINE_KEY_TTL_MAX_DAYS,
   MACHINE_KEY_TTL_MIN_DAYS,
   resolveMachineKeyTtlDays,
 } from "./machine-connect.js";
+
+/** THE computer name rule lives in a leaf module (`machine-name.ts`). */
+export { machineName };
 
 /**
  * A key due within this many days reads "expiring". Mirrors the CLI's
@@ -718,27 +721,6 @@ async function loadMachineViews(
       return { view, ownerId: m.createdByUserId };
     })
   );
-}
-
-/**
- * A computer's display name: the name a person gave it ("devbox"), else its
- * hostname, else the noun. The ONE rule — the Computers roster and the
- * hand-off roster (`readAgentsForHandoff`) and an agent's host link
- * (`loadMachineNames`) all read it.
- */
-export function machineName(row: {
-  name: string | null;
-  agentMetadata: unknown;
-}): string {
-  const meta = (row.agentMetadata ?? {}) as AgentMetadata;
-  const hostname =
-    typeof meta.hostname === "string" ? meta.hostname.trim() : "";
-  return row.name?.trim() || hostname || resolveMachineFallbackName();
-}
-
-/** A computer row with no name and no hostname (never expected): its noun. */
-function resolveMachineFallbackName(): string {
-  return resolveObjectNoun("machine");
 }
 
 /**

@@ -38,7 +38,6 @@ const messagesRead = {
 let bounceAsked = false;
 
 vi.mock("../../../lib/trpc", () => ({
-  POD_URL: "",
   trpc: {
     chat: {
       getChannel: { useQuery: () => ({ ...channelRead, refetch: () => {} }) },

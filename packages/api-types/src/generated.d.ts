@@ -15857,6 +15857,32 @@ export interface PackageUpdateField {
 	/** `both` text fields only: the two edits touch the same lines. */
 	overlap?: boolean;
 }
+/**
+ * Something on the pod that calls a capability action an update removes or
+ * whose arguments it changes: an automation (a capability node naming it) or
+ * a playbook (its tools, or a stage's).
+ */
+export interface CapabilityActionBreak {
+	/** The action (the verb's name). */
+	action: string;
+	change: "arguments" | "removed";
+	usedBy: Array<{
+		id: string;
+		kind: "automation" | "playbook";
+		name: string;
+	}>;
+}
+/**
+ * A capability update said as actions (`comparedBy: "package"` has no field
+ * rows): the catalog's actions against the pod's live ones. `breaking` lists
+ * only the removed or re-argued actions something on the pod uses.
+ */
+export interface CapabilityActionChanges {
+	added: string[];
+	changed: string[];
+	removed: string[];
+	breaking: CapabilityActionBreak[];
+}
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
 	slug: string;
@@ -15868,6 +15894,17 @@ export interface PackageUpdatePlan {
 	latestVersion: string | null;
 	/** The catalog's change notes since the installed version, when it has any. */
 	notes?: string[];
+	/**
+	 * Capability only: its actions added, changed and removed, and what on the
+	 * pod uses one that may break; `{unread}` when they could not be compared
+	 * (never read as "nothing changes"). Absent for every other kind.
+	 */
+	actions?: ({
+		state: "read";
+	} & CapabilityActionChanges) | {
+		reason: string;
+		state: "unread";
+	};
 	rows: Array<{
 		fields: PackageUpdateField[];
 		name: string;
@@ -21249,6 +21286,11 @@ declare const osPostInstallSchema: z.ZodObject<{
 	url: z.ZodOptional<z.ZodString>;
 }, z.core.$strict>;
 export type PostInstall = z.infer<typeof osPostInstallSchema>;
+declare const TOOL_AUTH_METHOD_ACTS: readonly [
+	"bot",
+	"person"
+];
+export type ToolAuthMethodActs = (typeof TOOL_AUTH_METHOD_ACTS)[number];
 export type CapabilityCardStatus = "available" | "connected" | "draft" | "needs_connection" | "partial" | "ready" | "unavailable";
 export interface CapabilityCardConnection {
 	required: boolean;
@@ -28190,6 +28232,12 @@ export interface SessionRunner {
 	agentUserId: string | null;
 	/** The computer hosting the agent (`users.id` of a `machine` agent user). */
 	machineUserId: string | null;
+	/**
+	 * Where it runs, as a person reads it: its computer's name, else the host
+	 * its process named (`computerOf`, the run fence's one reading); null =
+	 * unknown. Absent on a row not built by the loader.
+	 */
+	computer?: string | null;
 	/** The OS process holding the wait (`<host>:<pid>:<startedAtMs>`); '' when its client named none. */
 	processId: string;
 	/** That process's host and start time, as it named itself. */
@@ -28223,6 +28271,23 @@ export interface SessionRunner {
 	 */
 	exitCode?: string | null;
 	verdict?: string | null;
+	/**
+	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
+	 * claim order; `null` = not a worker's run. Absent on a row not built by
+	 * the loader.
+	 */
+	epoch?: number | null;
+	/**
+	 * The run was REPLACED (0510): when, by what (`fenced_by`: the newer run's
+	 * process key, `handoff` or `closed`) and the epoch of the run that took
+	 * over (`null` = not a newer run, or not among the rows read). Absent = it
+	 * was not replaced. A fenced runner reads `ended` and not live.
+	 */
+	fenced?: {
+		at: string;
+		by: string;
+		epoch: number | null;
+	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -28293,6 +28358,20 @@ export interface HolderRunner {
 	 */
 	exitCode: string | null;
 	verdict: string | null;
+	/**
+	 * This run TOOK OVER from an earlier run of the session that was replaced
+	 * by its claim (0510, the run fence): its own epoch, and where the replaced
+	 * run ran and when it was last heard from. Absent = it replaced no run.
+	 */
+	tookOver?: {
+		epoch: number | null;
+		from: {
+			/** Its computer's name, else the host it named (`computerOf`); null = unknown. */
+			computer: string | null;
+			/** When the replaced run last called the pod. */
+			lastSeenAt: string;
+		};
+	};
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
@@ -29502,6 +29581,13 @@ export interface StartHere {
 		countIsLowerBound: boolean;
 		items: Array<{
 			goal: string | null;
+			/**
+			 * When THIS agent was last put on the session's roster (ISO, pod
+			 * clock): the add that put it there (a hand-off, `addAgentId`, a
+			 * roster set that brought it), else the session's start. A roster
+			 * patch that keeps it never moves it. Absent on an older pod.
+			 */
+			handedAt?: string;
 			id: string;
 			/** With `resume`: its last activity (ISO); null when unmeasured. */
 			quietSince?: string | null;
@@ -31104,8 +31190,17 @@ export interface ReactionWhen {
  * The relation arm carries the roll-ups a link declares.
  */
 export type ReactionVia = 
-/** An approved proposal → every outcome (slot) whose own `ref` names its target. */
+/**
+ * The thing that moved IS the target: the effect acts on it (resumes it,
+ * notifies its owner, starts a run about it). The explicit-target effects
+ * (R3: `notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`)
+ * resolve their target this way; a Wait names its own (`then.target`).
+ */
 {
+	link: "subject";
+}
+/** An approved proposal → every outcome (slot) whose own `ref` names its target. */
+ | {
 	link: "outcome_ref";
 }
 /** A run → the session it drives. */
@@ -31156,6 +31251,45 @@ export type ReactionDo =
  | {
 	effect: "roll_up";
 	to?: string;
+}
+/**
+ * Tell the target's owner (the one notification door,
+ * `NotificationService.create`). `notification` names a registry type
+ * whose notice the api builds from the target's rows (`registerReactionNotice`),
+ * never from the move's payload. It moves nothing.
+ */
+ | {
+	effect: "notify";
+	notification: string;
+}
+/** Resume the target's pause through its own door (`resumeHeldThing`). */
+ | {
+	effect: "resume";
+}
+/**
+ * Close the target question (a slot): retired `resolved`, with the move as
+ * its receipt, through the one slot door (`close-ask.ts`). No answer is
+ * written.
+ */
+ | {
+	effect: "close_ask";
+}
+/**
+ * Run this automation's steps about the target, through the one starter
+ * (`fireAutomationRun`): the matcher's claim, daily cap and caused-runs
+ * guard apply. It moves nothing itself.
+ */
+ | {
+	automationId: string;
+	effect: "run_flow";
+}
+/**
+ * Start this playbook on the target thing through the one run door
+ * (`runPlaybook`), at most one live run per thing. It moves nothing itself.
+ */
+ | {
+	effect: "start_playbook";
+	playbookId: string;
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -39279,6 +39413,43 @@ export interface MarketInstallSummary {
 	notices: string[];
 	params: MarketInstallParam[];
 }
+/** One way to connect the tool, as the Connect step shows it. */
+export interface MarketConnectWay {
+	key: string;
+	/** The author's name for it ("Synap's GitHub App"); null for a plain tool. */
+	label: string | null;
+	/** provider: an account signed in through the pod's broker; vault: a key. */
+	kind: "provider" | "vault";
+	/** kind provider: the broker's provider key (`github`). */
+	provider: string | null;
+	/** Who acts once connected: the service's bot (an App) or the person. */
+	acts: ToolAuthMethodActs | null;
+	/** What it adds beyond the actions (e.g. `events`). */
+	gives: string[];
+	/** Only a pod admin connects it (one connection for the whole pod). */
+	podWide: boolean;
+	/** The actions it unlocks; empty for a plain tool (every action). */
+	verbs: string[];
+}
+export interface MarketConnect {
+	/** Most preferred first: `ways[0]` is the recommended way. */
+	ways: MarketConnectWay[];
+	recommended: string;
+	/**
+	 * true: one of the ways is already connected (`connectedWay`); false: none
+	 * is; null: the person's connections could not be read ("could not tell"
+	 * is not "not connected").
+	 */
+	connected: boolean | null;
+	connectedWay: string | null;
+}
+/** Something only a pod admin can set up before the recommended way can connect. */
+export interface MarketSetupNeed {
+	/** no_broker: the pod has no connection service; not_offered: its service does not offer this provider. */
+	need: "no_broker" | "not_offered";
+	provider: string;
+	who: "admin";
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -39332,6 +39503,14 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 		connectors: boolean;
 		network: boolean;
 	};
+	/**
+	 * A capability that needs an account: its ways to connect (the recommended
+	 * first) and whether one is connected, so the page connects BEFORE it
+	 * installs. Null for a package that needs none.
+	 */
+	connect: MarketConnect | null;
+	/** What only a pod admin can set up before the recommended way connects. */
+	setup: MarketSetupNeed[];
 }
 export type StandaloneKind = "agent" | "automation" | "skill" | "view";
 export interface DetachResult {
@@ -63686,6 +63865,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						target: "subject_document_section";
 					} | undefined;
 				}[] | undefined;
+				expectedVersion?: number | undefined;
 				goalTemplate?: string | undefined;
 				guidance?: {
 					[x: string]: unknown;

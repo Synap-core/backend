@@ -19,7 +19,7 @@
  * sources, in its srcdoc or over the module door, as before.
  */
 
-import { POD_URL } from "../../../../lib/trpc";
+import { podUrl as readPodUrl } from "../../../../lib/pod-address";
 import { looksTransient } from "./draw-failure";
 
 /** How many times a transient failure of a read is tried again by itself. */
@@ -156,11 +156,11 @@ async function downloadOnce(
  * One module's source by its sha256: the download already pending or done
  * for it, else a new one (a failed one is asked anew). With the reader's own
  * session (`credentials: "include"`, as every tRPC call this console makes to
- * `POD_URL`).
+ * `podUrl()`).
  */
 export function fetchHostModule(
   sha256: string,
-  podUrl: string = POD_URL,
+  podUrl: string = readPodUrl(),
   fetchImpl: typeof fetch = fetch
 ): Promise<string> {
   const url = hostModuleUrl(podUrl, sha256);

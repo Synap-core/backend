@@ -59,6 +59,8 @@ import {
   and,
   eq,
   ChannelMemberKind,
+  fenceSessionRuns,
+  markHandedAtSql,
   retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
@@ -136,7 +138,12 @@ export async function attachSessionAgent(
     const next = [...current, trimmed];
     await tx
       .update(focusSessions)
-      .set({ agentIds: next, updatedAt: new Date() })
+      // Its hand time moves with the add, and only then (`handedAt`).
+      .set({
+        agentIds: next,
+        updatedAt: new Date(),
+        metadata: markHandedAtSql([trimmed]),
+      })
       .where(eq(focusSessions.id, sessionId));
 
     return { status: "attached", agentIds: next, added: true };
@@ -162,7 +169,9 @@ export type DetachSessionAgentResult =
  * never the wholesale replace. The agent stays a member of the session's
  * room (its history is kept; a mention still reaches it); what it loses is
  * the hand-off: a worker or waker no longer finds the session as handed to
- * it. Not a governance gate, like the append door: the caller decides.
+ * it. Its worker runs on the session are fenced (0510, `fenceSessionRuns`):
+ * a run of it still going, or a laptop that wakes later, can no longer write
+ * here. Not a governance gate, like the append door: the caller decides.
  */
 export async function detachSessionAgent(params: {
   sessionId: string;
@@ -190,6 +199,13 @@ export async function detachSessionAgent(params: {
       .update(focusSessions)
       .set({ agentIds: next, updatedAt: new Date() })
       .where(eq(focusSessions.id, sessionId));
+    // Its worker runs on the session are replaced (0510): a laptop that wakes
+    // later cannot write to work handed off it.
+    await fenceSessionRuns(tx, {
+      sessionIds: [sessionId],
+      agentUserIds: [trimmed],
+      by: "handoff",
+    });
     return { status: "detached", agentIds: next, removed: true } as const;
   });
 }

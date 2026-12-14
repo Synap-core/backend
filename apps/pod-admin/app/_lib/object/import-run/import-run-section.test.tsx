@@ -5,12 +5,16 @@
  * session that is not an import draws nothing; an import with nothing brought
  * in EXPLAINs; a run draws its reconcile line (no zero part), its groups in
  * the order that puts what needs the person first, the items waiting for
- * review as ONE door to Review, each row a door with its reason in vocabulary
- * words, lists capped with "Show all N", what needs a home, a re-import's
- * changes and its folders behind a disclosure.
+ * review as ONE door to Review (none when the header leads with it), each row
+ * a door with its reason in vocabulary words, lists capped with "Show all N"
+ * (named for a reader that hears it alone), what never reached the pod apart
+ * from Failed, what needs a home, a re-import's changes and its folders
+ * behind a disclosure; a French page has no English mark; the read is polled
+ * only when the page says the run still moves.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const SESSION = "6f1c2c1e-0000-4000-8000-000000000001";
 const P = "6f1c2c1e-0000-4000-8000-0000000000aa";
@@ -21,14 +25,16 @@ const h = vi.hoisted(() => ({
   error: null as unknown,
   isLoading: false,
   asked: [] as unknown[],
+  options: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     focusSessions: {
       importRun: {
-        useQuery: (input: unknown) => {
+        useQuery: (input: unknown, options: unknown) => {
           h.asked.push(input);
+          h.options.push(options);
           return {
             data: h.data,
             error: h.error,
@@ -133,21 +139,32 @@ const run = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const draw = () =>
-  renderToStaticMarkup(<ImportRunSection sessionId={SESSION} />);
+const draw = (
+  props: { refetchMs?: number | false; reviewInHeader?: boolean } = {}
+) => renderToStaticMarkup(<ImportRunSection sessionId={SESSION} {...props} />);
 
 beforeEach(() => {
   h.data = undefined;
   h.error = null;
   h.isLoading = false;
   h.asked = [];
+  h.options = [];
 });
+afterEach(() => setAmbientCatalogLocale("en"));
 
 describe("ImportRunSection — states", () => {
   it("reads the run's one door", () => {
     h.data = run();
     draw();
     expect(h.asked[0]).toEqual({ sessionId: SESSION });
+  });
+
+  it("is read again only while the page says the run still moves", () => {
+    h.data = run();
+    draw();
+    expect(h.options[0]).toMatchObject({ refetchInterval: false });
+    draw({ refetchMs: 15_000 });
+    expect(h.options[1]).toMatchObject({ refetchInterval: 15_000 });
   });
 
   it("holds its place with a skeleton while the read is in flight", () => {
@@ -204,13 +221,25 @@ describe("ImportRunSection — a run", () => {
     expect(html).toContain("20 items in the source");
     expect(html).toContain("16 brought in");
     expect(html).toContain("2 unchanged since the last import");
-    expect(html).toMatch(
-      /class="text-status-stale">[^<]*2 never reached the pod/
-    );
+    expect(html).not.toContain("more than the source listed");
     expect(html).not.toContain("more than the source listed");
     expect(html).not.toContain("need a home");
     // No header count that could disagree with the line ("99+" vs 214).
     expect(html).not.toContain("99+");
+  });
+
+  it("says what never reached the pod on its own line, with what to do, apart from Failed", () => {
+    h.data = run();
+    const html = draw();
+    expect(html).toContain("2 never reached the pod.");
+    expect(html).toContain("Run the same import again: only these are sent.");
+    // Not a part of the reconcile line, and not drawn in Failed's tone.
+    expect(html).not.toMatch(/ · 2 never reached the pod/);
+    expect(html).toMatch(
+      /text-status-stale"><svg[\s\S]*?<\/svg><span>2 never reached the pod\./
+    );
+    h.data = run({ counts: counts({ unaccounted: null }) });
+    expect(draw()).not.toContain("never reached the pod");
   });
 
   it("puts what needs the person first, and omits an empty group", () => {
@@ -225,7 +254,7 @@ describe("ImportRunSection — a run", () => {
     expect(at("Waiting for your review")).toBeLessThan(at(">Needs a home<"));
     expect(at(">Needs a home<")).toBeLessThan(at("Skipped"));
     expect(at("Skipped")).toBeLessThan(at("Created"));
-    expect(html).not.toContain("Not built yet");
+    expect(html).not.toContain("Not created yet");
   });
 
   it("places every status the door answers (a new one fails here)", () => {
@@ -237,10 +266,20 @@ describe("ImportRunSection — a run", () => {
   it("the items waiting for review are ONE door to Review, not a row each", () => {
     h.data = run();
     const html = draw();
-    expect(html).toContain("2 items waiting for your review");
+    // The mark carries the count; no sentence repeats it.
+    expect(html).not.toContain("2 items waiting for your review");
     expect(html).toContain(`href="/review?session=${SESSION}"`);
+    expect(html).toContain("Review them");
     expect(html).not.toContain("Note 3");
     expect(html).not.toContain("Note 4");
+  });
+
+  it("draws no second door to Review when the header leads with it", () => {
+    h.data = run();
+    const html = draw({ reviewInHeader: true });
+    expect(html).toContain("Waiting for your review");
+    expect(html).not.toContain("Review them");
+    expect(html).not.toContain(`href="/review?session=${SESSION}"`);
   });
 
   it("each row is a door with its reason in vocabulary words and what to do", () => {
@@ -253,7 +292,7 @@ describe("ImportRunSection — a run", () => {
     expect(html).toContain("Rejected");
   });
 
-  it("names a gone source once, by its reason", () => {
+  it("names a gone source for what it is, never by a repeated reason", () => {
     h.data = run({
       items: {
         ...run().items,
@@ -269,7 +308,8 @@ describe("ImportRunSection — a run", () => {
       },
     });
     const html = draw();
-    expect(html.match(/No longer in the pod/g)).toHaveLength(1);
+    expect(html.match(/An item whose source was removed/g)).toHaveLength(1);
+    expect(html).not.toContain("No longer in the pod");
   });
 
   it("hides a path that only repeats the title", () => {
@@ -285,6 +325,8 @@ describe("ImportRunSection — a run", () => {
     const html = draw();
     expect(html.match(/Note 1[1-5]/g)).toHaveLength(5);
     expect(html).toContain("Show all 12");
+    // Read alone (a screen reader's list of buttons), it names its list.
+    expect(html).toContain('aria-label="Show all 12: Created"');
   });
 
   it("folds the unread-file count into Failed", () => {
@@ -305,9 +347,9 @@ describe("ImportRunSection — a run", () => {
         changed: 2,
         updated: 1,
         conflicts: 1,
-        moved: 0,
-        deletedInPod: 0,
-        missing: 0,
+        moved: 3,
+        deletedInPod: 1,
+        missing: 1,
         unchanged: 2,
         rows: {
           changed: [
@@ -325,8 +367,15 @@ describe("ImportRunSection — a run", () => {
               conflicts: 0,
               applied: true,
             },
+            {
+              path: "c.md",
+              entityId: id(78),
+              title: "C note",
+              conflicts: 0,
+              applied: false,
+            },
           ],
-          missing: [],
+          missing: [{ path: "gone.md", entityId: id(79), title: "Gone" }],
         },
       },
       folders: {
@@ -343,13 +392,44 @@ describe("ImportRunSection — a run", () => {
     expect(html).toContain("The pod found no space to put these in.");
     expect(html).toContain("Inbox/x.md");
     expect(html).toContain("Changed since the last import");
-    expect(html).toContain("2 changed · 1 conflict");
-    expect(html).not.toContain("0 moved");
+    expect(html).toContain(
+      "2 changed · 1 conflict · 1 missing from the source"
+    );
+    // No row lists them on this door: not counted either.
+    expect(html).not.toContain("3 moved");
+    expect(html).not.toContain("deleted in the pod");
     expect(html).toContain(`/open/entity/${ENT}`);
-    expect(html).toContain("open it and choose what to keep");
+    // No screen offers a choice: say what was done.
+    expect(html).toContain("your pod version was kept");
+    expect(html).not.toContain("choose what to keep");
     expect(html).toContain("Updated");
+    expect(html).toContain("Not applied");
+    expect(html).toContain("Missing from the source");
+    expect(html).toContain(
+      "Kept in your pod. Delete it if you removed the file on purpose."
+    );
     expect(html).toContain("How its 2 folders were handled");
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("folder note;");
+  });
+});
+
+describe("ImportRunSection — in French", () => {
+  it("draws no English mark on a French page", () => {
+    setAmbientCatalogLocale("fr");
+    h.data = run({
+      needsAHome: { count: 1, paths: ["Inbox/x.md"] },
+      counts: counts({ needsAHome: 1 }),
+    });
+    const html = draw();
+    expect(html).toContain("Attend votre examen");
+    expect(html).toContain("Échec");
+    expect(html).toContain("À ranger");
+    expect(html).toContain("Les examiner");
+    expect(html).toContain("16 reçus");
+    expect(html).not.toContain("Waiting for your review");
+    expect(html).not.toContain(">Created<");
+    expect(html).not.toContain(">Failed<");
+    expect(html).not.toContain("sans espace");
   });
 });

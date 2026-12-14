@@ -52,6 +52,8 @@ export * from "./settings-form.js";
 export * from "./computer-files.js";
 // How a capability's tools authenticate (credentialRef rule, authBinding, scopes).
 export * from "./auth.js";
+// How a capability presents itself before install (promise, outcomes, first run).
+export * from "./presentation.js";
 
 /** Every key this leaf adds to a capability definition. */
 export const CAPABILITY_COMPUTER_KEYS = [

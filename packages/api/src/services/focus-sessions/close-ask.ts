@@ -33,7 +33,11 @@ import { isUuid } from "@synap-core/types/property-render";
 import { isOwedByYouIn } from "@synap-core/types/units";
 import { isLocale, type Locale } from "@synap-core/types/i18n";
 import { ASK_LAPSE_DAYS } from "@synap-core/types/ask/envelope";
-import { askClosedRoomLine, askLapsedRoomLine } from "@synap-core/types/ask";
+import {
+  askClosedRoomLine,
+  askLapsedRoomLine,
+  type AskResolvedBy,
+} from "@synap-core/types/ask";
 import { parseWaitUntil } from "@synap-core/types/waits";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type {
@@ -64,6 +68,33 @@ export async function closeAskOnWait(
   executor: unknown,
   input: AskCloseInput
 ): Promise<AskCloseResult> {
+  return closeAsk(executor, {
+    ...input,
+    ownerUserId: input.wait.userId,
+    lineKey: input.wait.id,
+  });
+}
+
+/**
+ * What closes a question, whoever closes it: a question's Wait
+ * ({@link closeAskOnWait}) or a rule's `close_ask` effect (R3,
+ * `reactions/close-ask-effect.ts`). `ownerUserId` is the person the close
+ * acts for (its facts are read under them); `lineKey` makes its room line
+ * once (the Wait's id, or the rule's move).
+ */
+export type CloseAskInput = Omit<AskCloseInput, "wait" | "close"> & {
+  /** As a Wait's, but the receipt names a Wait only when one closed it. */
+  close:
+    { reason: "resolved"; resolvedBy: AskResolvedBy } | { reason: "lapsed" };
+  ownerUserId: string;
+  lineKey: string;
+};
+
+/** Retire the question, through the one slot door (see the header). */
+export async function closeAsk(
+  executor: unknown,
+  input: CloseAskInput
+): Promise<AskCloseResult> {
   const at = input.now.toISOString();
   let closed: ExpectedOutput | null = null;
   const wrote = await updateExpectedOutputsLocked(
@@ -87,7 +118,7 @@ export async function closeAskOnWait(
       return current.map((o, j) => (j === i ? stamped : o));
     },
     {
-      actor: { kind: "system", userId: input.wait.userId },
+      actor: { kind: "system", userId: input.ownerUserId },
       reason:
         input.close.reason === "resolved"
           ? "Closed on its own: what it waited on happened."
@@ -211,7 +242,7 @@ export function questionWords(
 
 /** One room line per close (see the header). Best-effort: never throws. */
 async function tellRoomOfClose(
-  input: AskCloseInput,
+  input: CloseAskInput,
   question: ExpectedOutput
 ): Promise<void> {
   try {
@@ -231,7 +262,7 @@ async function tellRoomOfClose(
     if (input.close.reason === "resolved") {
       const name = await nameOfAwaited(
         input.close.resolvedBy.ref,
-        input.wait.userId
+        input.ownerUserId
       );
       line = askClosedRoomLine(label, input.close.resolvedBy, {
         locale: words.locale,
@@ -250,10 +281,10 @@ async function tellRoomOfClose(
     if (!line) return;
     // Lazy: the playbook module sits above this one.
     const { roomLine } = await import("../playbooks/stage-child.js");
-    await roomLine(session, line, `ask-closed:${input.wait.id}`);
+    await roomLine(session, line, `ask-closed:${input.lineKey}`);
   } catch (err) {
     logger.warn(
-      { err, sessionId: input.sessionId, waitId: input.wait.id },
+      { err, sessionId: input.sessionId, closeKey: input.lineKey },
       "question closed: room line failed (the question is closed)"
     );
   }
