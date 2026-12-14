@@ -319,6 +319,22 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "routers/proposals/executors/skill.ts",
       "routers/proposals/executors/workspace.ts",
     ]);
+    // A marketplace install turns its actions on (founder 13 Dec 2026, card
+    // tools-on-by-default on session 97983dfa): ONE file decides which rows
+    // and says the install was the presence; a person's mode is derived from
+    // the server context at ONE door, an approved agent install's (reads) at
+    // its two approval executors, and nobody writes `all` by hand.
+    expect(holders('presenceChecked: "marketInstall",')).toEqual([
+      "services/capabilities/enable-on-install.ts",
+    ]);
+    expect(holders("enableOnInstall: installEnableMode(ctx),")).toEqual([
+      "routers/marketplace.ts",
+    ]);
+    expect(holders('enableOnInstall: "reads",')).toEqual([
+      "routers/proposals/executors/capability.ts",
+      "services/installations/request-installation.ts",
+    ]);
+    expect(holders('enableOnInstall: "all"')).toEqual([]);
   });
 
   // ── W3 slice 3: sensitive ACTIONS (founder decision 1, 4 Nov) ──────────────

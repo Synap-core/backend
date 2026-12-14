@@ -1552,6 +1552,11 @@ export async function createCapabilityFromDefinition(
     // the instruction text in (security review 2026-07-12 — the same
     // prompt-injection hole insertSkillGoverned closed for the URL/import
     // doors). Trusted system seeds (ensure-synap-core) post-approve explicitly.
+    // The marketplace install path is the one exception, decided AFTER this
+    // applier and never here (founder 13 Dec 2026, card tools-on-by-default on
+    // session 97983dfa): a person's own Install click turns the non-code rows
+    // on, a person's approval of an agent's install turns its reads on
+    // (`enable-on-install.ts`). Every other door keeps this default.
     if (result.status === "created" && (s.kind ?? "code") === "instruction") {
       await db
         .update(skillsTable)

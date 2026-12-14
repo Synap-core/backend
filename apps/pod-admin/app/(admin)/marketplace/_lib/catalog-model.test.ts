@@ -164,13 +164,71 @@ describe("describeInstall", () => {
     ).toBe("Added 1 view. Updated 2 views.");
   });
 
-  it("a capability re-install says nothing new was added", () => {
+  // The pod's real capability result: `created` is the applier's ledger (an
+  // object, never a boolean) and `connection` the installed card's own. The
+  // old test fed `created: false`, a shape the pod never sends, so "Installed."
+  // with a healthy tone passed for a tool that could not run (founder dogfood,
+  // 13 Dec 2026).
+  const capability = (connection: unknown, status = "created") => ({
+    status: "installed" as const,
+    result: {
+      kind: "capability",
+      key: "github",
+      created: { container: { id: "c-1", status }, tools: [] },
+      webhooks: [],
+      ...(connection === undefined ? {} : { connection }),
+    },
+  });
+
+  it("a tool whose account is not connected is never healthy", () => {
+    const s = describeInstall(capability({ required: true, state: "missing" }));
+    expect(s.tone).toBe("stale");
+    expect(s.sentence).toBe("Installed. Not connected yet.");
+    expect(s.connection).toEqual({ required: true, state: "missing" });
+  });
+
+  it("reads healthy only when connected, or when it needs no connection", () => {
     expect(
-      describeInstall({
-        status: "installed",
-        result: { kind: "capability", key: "gmail", created: false },
-      }).sentence
-    ).toBe("Already installed — nothing new was added.");
+      describeInstall(capability({ required: true, state: "connected" }))
+    ).toMatchObject({ tone: "healthy", sentence: "Installed." });
+    expect(
+      describeInstall(capability({ required: false, state: null }))
+    ).toMatchObject({
+      tone: "healthy",
+      connection: { required: false, state: null },
+    });
+  });
+
+  it("says an expired, unavailable or unchecked connection", () => {
+    expect(
+      describeInstall(capability({ required: true, state: "expired" }))
+    ).toMatchObject({
+      tone: "stale",
+      sentence: "Installed. Needs you to reconnect.",
+    });
+    const unavailable = capability({ required: true, state: "unavailable" });
+    expect(describeInstall(unavailable).tone).toBe("stale");
+    expect(
+      describeInstall(capability({ required: true, state: "unverified" }))
+    ).toMatchObject({
+      tone: "stale",
+      sentence: "Installed. Could not check the connection.",
+    });
+  });
+
+  it("claims nothing when the pod reports no connection", () => {
+    const s = describeInstall(capability(undefined));
+    expect(s.tone).toBe("stale");
+    expect(s.connection).toBeNull();
+    expect(s.sentence).toMatch(/Could not check the connection/);
+  });
+
+  it("a tool already there says it was brought up to date, off the ledger", () => {
+    expect(
+      describeInstall(
+        capability({ required: true, state: "connected" }, "reused")
+      ).sentence
+    ).toBe("Already on your pod — the install brought it up to date.");
   });
 });
 
