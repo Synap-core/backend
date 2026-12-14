@@ -50,6 +50,8 @@ export function askedOf(text) {
   let repo = null;
   let ref = null;
   for (const raw of text.split("\n")) {
+    // ANSI escapes in a gate summary line: the control character is the point of this regex.
+    // eslint-disable-next-line no-control-regex
     const s = raw.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
     const h = s.match(/^== (\S+)\s+repo=(\S+) ref=(\S+)/);
     if (h) {
