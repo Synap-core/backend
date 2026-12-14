@@ -167,9 +167,10 @@ describe("preflight --ci: a red is reported, never an exit", () => {
   };
   // Every registered sibling pinned: the registry has a row for each.
   const APP = { dir: "synap-app", repo: "Synap-core/app-bases" };
+  const CLI = { dir: "synap-cli", repo: "Synap-core/synap-cli" };
 
   it("a green check: red=false", () => {
-    const r = cli([CP, APP]);
+    const r = cli([CP, APP, CLI]);
     expect(r.out).toContain("PASS");
     expect(r.outputs).toContain("red=false");
     expect(r.code).toBe(0);
@@ -177,7 +178,12 @@ describe("preflight --ci: a red is reported, never an exit", () => {
 
   it("a red check: red=true, named, and the CI step still exits 0", () => {
     // A pinned sibling with no registry row.
-    const r = cli([CP, APP, { dir: "browser", repo: "Synap-core/browser" }]);
+    const r = cli([
+      CP,
+      APP,
+      CLI,
+      { dir: "browser", repo: "Synap-core/browser" },
+    ]);
     expect(r.out).toContain("FAIL");
     expect(r.out).toContain("::error title=Preflight sibling-registry::");
     expect(r.outputs).toContain("red=true");
