@@ -1240,6 +1240,47 @@ describe("W-seam: an effect registered from outside fires for any origin", () =>
         state: "superseded",
         outcome_code: "fixture_moved",
       });
+      // Terminal: the safety net and a redelivery never try it again.
+      const sweepMinute = new Date();
+      sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
+      await handleWaits({}, sweepMinute);
+      await drain(sweepMinute);
+      expect(
+        await evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).toBe("ended");
+      expect(fx.calls).toHaveLength(1);
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
+  it("a handler that throws (a transient fault) rolls the fire back and leaves the Wait waiting, to be tried again", async () => {
+    let fail = true;
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", {
+      async apply(tx, input) {
+        if (fail) throw new Error("connection reset");
+        return fx.handler.apply(tx, input);
+      },
+    });
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+      });
+      await closeThing(thing);
+      await expect(
+        evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).rejects.toThrow("connection reset");
+      expect(await waitRow(id)).toMatchObject({ state: "waiting" });
+      fail = false;
+      expect(
+        await evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).toBe("fired");
+      expect(fx.calls[0]).toMatchObject({
+        target: { subjectType: "focus_session", subjectId: subject },
+      });
     } finally {
       registerWaitEffect("move_status", null);
     }

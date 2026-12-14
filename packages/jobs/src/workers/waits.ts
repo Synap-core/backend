@@ -509,6 +509,11 @@ export interface WaitEffectInput {
   wait: WaitRecord;
   /** The effect to run: the Wait's `then` (a fire) or its `onLapse` (a lapse). */
   effect: WaitEffect;
+  /**
+   * What the effect acts on, resolved once by the evaluator: the effect's
+   * explicit `target` (R3), else the Wait's own subject.
+   */
+  target: { subjectType: string; subjectId: string };
   phase: "fire" | "lapse";
   /** What met it (a fire); null on a lapse. */
   met: WaitMet | null;
@@ -522,11 +527,18 @@ export interface WaitEffectInput {
 }
 
 export type WaitEffectResult =
-  /** Written through its door; `afterCommit` runs once the fire committed. */
+  /**
+   * Written through its door. `afterCommit` runs once the fire committed:
+   * BEST EFFORT, AT MOST ONCE (a crash between the commit and it loses it,
+   * and nothing runs it again). Anything durable belongs inside `apply`;
+   * `afterCommit` is for a delivery or a notice whose loss is acceptable.
+   */
   | { status: "applied"; afterCommit?: () => Promise<void> }
   /**
-   * The door's compare-and-set found its target moved first: nothing written,
-   * the Wait ends `superseded` with `outcomeCode` (default `moved_first`).
+   * The effect will NEVER apply to this Wait: its target moved first, is
+   * gone, or its door refused it. Nothing written; the Wait ends
+   * `superseded` with `outcomeCode` (default `moved_first`), terminal: it is
+   * not tried again.
    */
   | { status: "lost"; outcomeCode?: string };
 
@@ -534,8 +546,15 @@ export type WaitEffectResult =
  * ONE effect of the Wait grammar (`WAIT_EFFECT_KINDS`), through ONE existing
  * door. `apply` writes IN the executor it is handed (the evaluator's
  * transaction, which then fires or lapses the Wait), so the effect and the
- * Wait's end commit together; it never commits on its own, and what must
- * happen only after the commit (a delivery, a notice) is its `afterCommit`.
+ * Wait's end commit together; it never commits on its own.
+ *
+ * THE RULE OF ITS ANSWER: a target that is gone, moved, or refused by its
+ * door is an ANSWER, `{ status: "lost", outcomeCode }` (the Wait ends,
+ * terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a lost
+ * connection, a timeout): a throw rolls the fire back and leaves the Wait
+ * waiting, so the job's retry and the 10-minute safety net try it again,
+ * forever. A handler that throws for a permanent refusal is a Wait that never
+ * ends.
  */
 export interface WaitEffectHandler {
   /**
@@ -770,6 +789,10 @@ export async function evaluateWait(
       const done = await handler.apply(tx, {
         wait,
         effect,
+        target: effect.target ?? {
+          subjectType: wait.subjectType,
+          subjectId: wait.subjectId,
+        },
         phase: met ? "fire" : "lapse",
         met,
         hold,
