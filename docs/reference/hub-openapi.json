@@ -7350,6 +7350,29 @@
           "revokedAt"
         ]
       },
+      "CliOutdated": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string", "enum": ["cli_outdated"] },
+          "error": { "type": "string" },
+          "minimum": { "type": "string" },
+          "current": { "type": "string" },
+          "computer": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": ["string", "null"] },
+              "autoUpdate": { "type": "boolean" },
+              "trustedFolders": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "required": ["id", "name", "autoUpdate", "trustedFolders"]
+          }
+        },
+        "required": ["code", "error", "minimum", "current", "computer"]
+      },
       "DesignCatalog": {
         "type": "object",
         "properties": {
@@ -7638,29 +7661,6 @@
           "agents",
           "unreadable"
         ]
-      },
-      "CliOutdated": {
-        "type": "object",
-        "properties": {
-          "code": { "type": "string", "enum": ["cli_outdated"] },
-          "error": { "type": "string" },
-          "minimum": { "type": "string" },
-          "current": { "type": "string" },
-          "computer": {
-            "type": ["object", "null"],
-            "properties": {
-              "id": { "type": "string" },
-              "name": { "type": ["string", "null"] },
-              "autoUpdate": { "type": "boolean" },
-              "trustedFolders": {
-                "type": "array",
-                "items": { "type": "string" }
-              }
-            },
-            "required": ["id", "name", "autoUpdate", "trustedFolders"]
-          }
-        },
-        "required": ["code", "error", "minimum", "current", "computer"]
       },
       "DeviceReportAck": {
         "type": "object",
