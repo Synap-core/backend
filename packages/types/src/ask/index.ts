@@ -1809,6 +1809,7 @@ export {
   askClosedLine,
   askClosedRoomLine,
   askLapsedRoomLine,
+  askNotAskedAgainRoomLine,
   askNotAskedLine,
   type AskClosedReceipt,
   stripAskVerbPrefix,
