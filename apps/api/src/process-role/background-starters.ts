@@ -916,6 +916,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.
         registerReactionEffect(api.rollUpReactionEffect);
+        // The explicit-target effects (R3): a rule acts on the thing that
+        // moved through that thing's own door: tell its owner (the
+        // notification door), resume its pause, close it as a question
+        // (the close a question's Wait uses), run an automation's steps on
+        // it (the matcher's run door), start a playbook on it (the run
+        // door).
+        registerReactionEffect(api.notifyReactionEffect);
+        registerReactionEffect(api.resumeReactionEffect);
+        registerReactionEffect(api.closeAskReactionEffect);
+        registerReactionEffect(api.runFlowReactionEffect);
+        registerReactionEffect(api.startPlaybookReactionEffect);
         registerReactionSource(api.relationReactionSource);
         registerReactionStateSource(() => api.reactionEnabledStates());
         // The status watcher (W6): late, approaching, stuck and

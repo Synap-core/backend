@@ -83,7 +83,9 @@ const WRITERS: Writer[] = [
   },
   ...[0, 1, 2].map((): Writer => ({
     machine: "automationRun",
-    file: `${AR}/workers/automation-trigger-matcher.ts`,
+    // The run-creation door the matcher and a rule's `run_flow` fire
+    // through: a run it opened loses its claim, its daily cap or P5.
+    file: `${AR}/utils/automation-fire.ts`,
     from: ["running"],
     to: ["skipped"],
   })),
