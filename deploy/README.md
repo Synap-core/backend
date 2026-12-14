@@ -345,6 +345,10 @@ follow it:
   `state/update-policy.json` (`auto`, `channel`, `window`, `pinned`) wins over
   the pod setting key by key; nothing in the pod writes it, and
   `synap units install --enable-auto-update` writes `auto: true` into it.
+  From the operator's file heal only ever turns the timer **off**
+  (`"auto": false`); its `"auto": true` never turns it on (enable it yourself:
+  `--enable-auto-update`, or `systemctl enable --now synap-update.timer`).
+  `pinned` may be `true` or `"true"`.
   Channel order: operator `channel`, the pod's channel (when chosen),
   `SYNAP_UPDATE_CHANNEL` in `.env`, `stable`.
 - **The Control Plane** reads it (`GET /api/provision/status` → `updates`) and,
@@ -369,6 +373,40 @@ the Control Plane. A bare `synap update` typed by a person keeps
 ### Upgrade notes
 
 What changes for an operator when a pod updates past a release. Newest first.
+
+#### The host follows the pod's update setting (2026-12)
+
+- **Heal moves `synap-update.timer`.** Each heal tick (every 2 min) turns the
+  timer on or off from the pod's **explicit** update setting (the owner chose
+  it in the pod, `state/update-setting/updates.json` with `explicit: true`),
+  and turns it **off** when the operator's `state/update-policy.json` says
+  `"auto": false`. A pod whose owner never chose keeps its timer as
+  installed.
+- **A host set up with `--enable-auto-update` before this release is turned
+  off** when the pod's owner explicitly chose auto off: that older install
+  enabled the timer but wrote nothing into `update-policy.json`, so the pod's
+  choice decides. From this release `--enable-auto-update` also writes
+  `"auto": true` there, and the operator's file then wins over the pod's
+  setting (heal leaves the timer on, the nightly run goes ahead).
+- **The operator's file can no longer turn the timer on.** `"auto": true` in
+  `update-policy.json` (as in the example policy in the `synap` script's
+  header) does nothing on its own, as before the pod setting: a timer you
+  disabled with `systemctl disable synap-update.timer` stays off. Heal turns
+  it on only from the pod's explicit setting, and only when the operator's
+  file sets no `auto` of its own (an operator `auto` always decides first).
+- **`"pinned": "true"` pins again.** The string form was briefly read as not
+  pinned by the first release of the pod setting; both `true` and `"true"`
+  stop the nightly run.
+- **A pod managed by the Control Plane:** the host follows the pod's own
+  setting only. The Control Plane's fleet freeze (`pinned`) and its canary do
+  **not** reach the host: a CP-managed pod whose owner explicitly chose auto
+  on updates itself nightly from its timer even while the Control Plane holds
+  the fleet or canaries a release. This is a known gap, pending a founder
+  decision.
+- **To opt out on a host:** `sudo systemctl mask synap-update.timer` (heal
+  never touches a masked timer), or `{"auto": false}` in
+  `state/update-policy.json` (heal turns the timer off and the nightly run does
+  nothing). `synap doctor`'s `units` line says who decided.
 
 #### Pod Console (2026-10)
 

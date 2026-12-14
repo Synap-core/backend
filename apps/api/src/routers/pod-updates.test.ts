@@ -169,9 +169,29 @@ describe("PUT /settings → the host's setting file (founder, 11 Dec 2026)", () 
     expect(body.host).toEqual({ read: "absent" });
   });
 
-  it("a refused PUT writes no host file", async () => {
-    const { app, order } = harness({ admin: false });
-    await app.request("/settings", put({ auto: false }));
-    expect(order).toEqual([]);
-  });
+  // A negative guard: each way a PUT is refused (not an admin, a malformed
+  // body, a settings read that failed) answers its status and touches neither
+  // the DB nor the host file. Its positive twin is the first test of this
+  // block (an accepted PUT writes ["db", "host"] through the same harness),
+  // so a harness that never records a host write cannot pass both.
+  it.each([
+    ["a non-admin", { admin: false }, { auto: false }, 403],
+    ["a malformed body", { admin: true }, { auto: "no" }, 400],
+    [
+      "a failed settings read",
+      { admin: true, readFails: true },
+      { auto: false },
+      503,
+    ],
+  ] as const)(
+    "a refused PUT (%s) writes no host file",
+    async (_why, opts, body, status) => {
+      const { app, order, hostWrites, writes } = harness(opts);
+      const res = await app.request("/settings", put(body));
+      expect(res.status).toBe(status);
+      expect(order).toEqual([]);
+      expect(hostWrites).toEqual([]);
+      expect(writes).toEqual([]);
+    }
+  );
 });
