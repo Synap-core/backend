@@ -235,7 +235,11 @@ function AreaRows({
         ) : null}
         <ul className="flex flex-col divide-y divide-foreground/[0.05]">
           {view.rows.map((row) => (
-            <AreaRow key={row.area} row={row} />
+            <AreaRow
+              key={row.area}
+              row={row}
+              alarm={alarmsOnFull(reading.holder.kind)}
+            />
           ))}
         </ul>
         {never.length > 0 ? (
