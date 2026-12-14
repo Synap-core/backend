@@ -469,7 +469,7 @@ describe("what an automation step does (founder, 14 Dec 2026: the panel drew no 
     ).toEqual(["profileSlug"]);
   });
 
-  it("a number or a yes/no is a setting, whatever its field is called", () => {
+  it("a yes/no, and a count of tokens, is a setting whatever its field is called", () => {
     expect(
       automationStepFacts("capability", { maxTokens: 2000, useToken: true })
     ).toEqual([
@@ -578,6 +578,332 @@ describe("what an automation step does (founder, 14 Dec 2026: the panel drew no 
         }
       );
     });
+  });
+});
+
+/**
+ * Every shape a node can hold a credential in, each masked whatever its field
+ * is called. All values are made up. Each row is red with the masking of
+ * backend #1919 (by field name, five value prefixes, a URL's sign-in part and
+ * query under `url` only): the negative control of this table.
+ */
+describe("a secret is never drawn, whatever shape or field holds it", () => {
+  const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXBhcnQ";
+  const GOOGLE = "AIzaSyFAKEfakeFAKEfake0123456789abcde";
+  const GITHUB = "ghp_FAKEfakeFAKEfakeFAKEfake0123";
+  const SK = "sk-fake-0123456789abcdefghij";
+  const SLACK = "xoxb-0000000000-fakefakefake";
+  type Shape = [
+    name: string,
+    type: string,
+    data: Record<string, unknown>,
+    secrets: string[],
+    plain: string[],
+  ];
+  const SHAPES: Shape[] = [
+    [
+      "(a) a token in a URL path: a Slack incoming webhook",
+      "fetch",
+      { url: "https://hooks.slack.com/services/T0/B0/XXXX" },
+      ["T0/B0/XXXX", "XXXX"],
+      ["hooks.slack.com/services/"],
+    ],
+    [
+      "(a) a token in a URL path: a Telegram bot",
+      "fetch",
+      {
+        url: "https://api.telegram.org/bot123456:AAHfakeTelegramTokenabcDEF123/sendMessage",
+      },
+      ["123456:AAH", "AAHfakeTelegramTokenabcDEF123"],
+      ["api.telegram.org", "sendMessage"],
+    ],
+    [
+      "(a) a token in a URL path: a Discord webhook",
+      "fetch",
+      {
+        url: "https://discord.com/api/webhooks/112233445566778899/abcDEFdiscordTail_42",
+      },
+      ["112233445566778899", "abcDEFdiscordTail_42"],
+      ["discord.com/api/webhooks/"],
+    ],
+    [
+      "(a) a token in a URL path: a long generated segment",
+      "fetch",
+      {
+        url: "https://api.example.com/v1/run/9f8e7d6c5b4a39281706f5e4d3c2b1a0/start",
+      },
+      ["9f8e7d6c5b4a39281706f5e4d3c2b1a0"],
+      ["api.example.com/v1/run/", "/start"],
+    ],
+    [
+      "(b) a fetch body that is a JSON string",
+      "fetch",
+      { body: '{"api_key":"abc-short","name":"Ada Lovelace"}' },
+      ["abc-short"],
+      ["Ada Lovelace"],
+    ],
+    [
+      "(b) a JSON string body, nested, a number included",
+      "fetch",
+      {
+        body: '{"auth":{"pin":4821337,"password":"pw-nested-1"},"city":"Paris"}',
+      },
+      ["4821337", "pw-nested-1"],
+      ["Paris"],
+    ],
+    [
+      "(b) a JSON-like body a template keeps from parsing",
+      "fetch",
+      { body: '{"token": "tmpl-tok-1", "id": {{trigger.id}}}' },
+      ["tmpl-tok-1"],
+      ["trigger.id"],
+    ],
+    [
+      "(b) a form-encoded body",
+      "fetch",
+      { body: "a=1&token=form-tok-123&grant_type=refresh" },
+      ["form-tok-123"],
+      ["a=1", "grant_type=refresh"],
+    ],
+    [
+      "(c) query names off the list: key, sig, code",
+      "fetch",
+      {
+        url: `https://maps.example.com/api?key=${GOOGLE}&sig=sig-val-1&code=oauth-code-1&page=3`,
+      },
+      [GOOGLE, "sig-val-1", "oauth-code-1"],
+      ["maps.example.com/api", "page=3"],
+    ],
+    [
+      "(c) a signed URL",
+      "fetch",
+      {
+        url: "https://bucket.s3.amazonaws.com/reports/file.pdf?X-Amz-Signature=deadbeef0011&X-Amz-Credential=AKIAFAKE%2F2026&Expires=1700000000",
+      },
+      ["deadbeef0011", "AKIAFAKE", "1700000000"],
+      ["reports/file.pdf"],
+    ],
+    [
+      "(d) an Authorization line inside a prompt",
+      "command",
+      {
+        promptOverride: `Call the API with Authorization: Bearer ${JWT} and report the status.`,
+      },
+      [JWT, "eyJhbGciOiJIUzI1NiJ9"],
+      ["Call the API with", "and report the status"],
+    ],
+    [
+      "(d) a Basic credential and a bare JWT inside a body",
+      "fetch",
+      {
+        body: `curl -H 'Authorization: Basic dXNlcjpodW50ZXIy' then send ${JWT} along`,
+      },
+      ["dXNlcjpodW50ZXIy", JWT],
+      ["then send"],
+    ],
+    [
+      "(d) a Bearer credential in the middle of a text",
+      "teleport",
+      { note: "use Bearer live-abc123def456ghi789 for this call" },
+      ["live-abc123def456ghi789"],
+      ["for this call"],
+    ],
+    [
+      "(d) tokens that say what they are, with no label",
+      "command",
+      {
+        promptOverride: `Keys: ${GOOGLE}, ${SLACK}, ${GITHUB}, ${SK}. Use them.`,
+      },
+      [GOOGLE, SLACK, GITHUB, SK],
+      ["Use them"],
+    ],
+    [
+      "(d) a private key block",
+      "fetch",
+      {
+        body: "-----BEGIN RSA PRIVATE KEY-----\nMIIEfakePrivateKeyBody0123\n-----END RSA PRIVATE KEY-----\nthen sign",
+      },
+      ["MIIEfakePrivateKeyBody0123"],
+      ["then sign"],
+    ],
+    [
+      "(e) a URL under a field not called url",
+      "capability",
+      {
+        verbId: "http.post",
+        inputMapping: {
+          endpoint:
+            "https://svc:pw-in-endpoint@host.example/x?access_token=tok-in-endpoint",
+          repo: "Synap-core/backend",
+        },
+      },
+      ["pw-in-endpoint", "tok-in-endpoint"],
+      ["host.example/x", "Synap-core/backend"],
+    ],
+    [
+      "(e) a URL inside a text",
+      "command",
+      {
+        promptOverride:
+          "Post to https://hooks.slack.com/services/T0AAA/B0BBB/XXXXtail when done",
+      },
+      ["T0AAA", "B0BBB", "XXXXtail"],
+      ["Post to", "when done"],
+    ],
+    [
+      "(e) a connection string",
+      "teleport",
+      { databaseUrl: "postgres://app:dsn-pass-77@db.internal:5432/app" },
+      ["dsn-pass-77"],
+      ["db.internal:5432/app"],
+    ],
+    [
+      "(f) a number under a field named after a secret",
+      "capability",
+      {
+        verbId: "http.post",
+        otp: 991177,
+        inputMapping: { pin: 482193, password: 12345678, retries: 3 },
+      },
+      ["991177", "482193", "12345678"],
+      ["Retries"],
+    ],
+    [
+      "a webhook write: its URL, its headers, its secret",
+      "output",
+      {
+        outputType: "webhook",
+        config: {
+          url: "https://example.com/in?secret=whsec-q-1",
+          headers: { "X-Signature": "hdr-sig-1" },
+          secret: "conf-secret-1",
+          body: { event: "created" },
+        },
+      },
+      ["whsec-q-1", "hdr-sig-1", "conf-secret-1"],
+      ["example.com/in", "created"],
+    ],
+    [
+      "a cookie, as a field and as a line of a text",
+      "fetch",
+      {
+        cookie: "sid=cookie-field-1",
+        body: "GET /me\nCookie: sid=cookie-in-text-1; theme=dark\nAccept: json",
+      },
+      ["cookie-field-1", "cookie-in-text-1"],
+      ["GET /me", "Accept: json"],
+    ],
+    [
+      "a signing secret inside a group",
+      "teleport",
+      { webhook: { signingSecret: "sign-sec-1", path: "/incoming" } },
+      ["sign-sec-1"],
+      ["/incoming"],
+    ],
+    [
+      "a key in a mapping, a body or a query is a credential",
+      "capability",
+      {
+        verbId: "maps.geocode",
+        inputMapping: { key: "map-key-1", q: "Paris" },
+      },
+      ["map-key-1"],
+      ["Paris"],
+    ],
+    [
+      "the step's name, what it looks at and its branches",
+      "switch",
+      {
+        label: `Deploy with ${GITHUB}`,
+        expression: `{{trigger.key}} == "${SK}"`,
+        cases: [
+          { value: SLACK, label: "Bearer case-abc123def456ghi789" },
+          { value: "open", label: "Open" },
+        ],
+      },
+      [GITHUB, SK, SLACK, "case-abc123def456ghi789"],
+      ["Deploy with", "trigger.key", "Open"],
+    ],
+    [
+      "a long generated value under a harmless name",
+      "teleport",
+      { note: "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c", city: "Paris" },
+      ["9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c"],
+      ["Paris"],
+    ],
+    [
+      "a flag that names a credential, and what it is given",
+      "teleport",
+      {
+        args: [
+          "--region",
+          "eu",
+          "--token",
+          "tok-after-flag-1",
+          "--password=pw-flag-eq-1",
+        ],
+      },
+      ["tok-after-flag-1", "pw-flag-eq-1"],
+      ["--region", "eu"],
+    ],
+    [
+      "a guard's sentence",
+      "guard",
+      { checks: [{ path: "a", message: `Token ${SK} is missing` }] },
+      [SK],
+      ["is missing"],
+    ],
+  ];
+
+  it.each(SHAPES)("%s", (_name, type, data, secrets, plain) => {
+    const nodes = [{ id: "n", type, data }];
+    const all = JSON.stringify(
+      automationStepDetail({ nodes }, { type: "step", id: "n" })
+    );
+    // The scan can see what it hunts: every secret IS in the stored node.
+    const stored = JSON.stringify(nodes);
+    for (const secret of secrets) expect(stored, secret).toContain(secret);
+    for (const secret of secrets) expect(all, secret).not.toContain(secret);
+    // Not "hide everything": what is no secret in the same node is drawn.
+    for (const said of plain) expect(all, said).toContain(said);
+  });
+
+  it("a number under a secret's name is set, not shown; a count of tokens is drawn", () => {
+    expect(
+      automationStepFacts("capability", { pin: 4821, maxTokens: 2000 })
+    ).toEqual([
+      { field: "pin", value: { kind: "hidden" } },
+      { field: "maxTokens", value: { kind: "text", text: "2000", mono: true } },
+    ]);
+  });
+
+  it("what holds no secret is drawn as stored", () => {
+    const HARMLESS = {
+      note: "Summarise the ticket with a basic understanding of the customer and list next steps.",
+      entityId: "0b9d5c1e-6a3f-4e2b-9c7d-1f2e3a4b5c6d",
+      outputKey: "pull-request",
+      slug: "ship-a-change-deployed",
+      at: "2026-12-14T09:19:14.592Z",
+      owner: "ada@example.com",
+      file: "packages/jobs/src/workers/steps/fetch.ts",
+      link: "https://api.example.com/items/{{trigger.id}}/notes?page=2&limit=50",
+      // A claim's own name (`key` beside `namespace`), not a credential.
+      key: "invoice:{{trigger.id}}",
+      mapping: "{{steps.fetch_1.body.items}}",
+      model: "claude-sonnet-4-5-20250929",
+      body: '{"ok":true,"items":[1,2]}',
+      form: "a=1&b=two",
+    };
+    const facts = automationStepFacts("teleport", HARMLESS);
+    expect(
+      Object.fromEntries(
+        facts.map((f) => [
+          f.field,
+          f.value.kind === "text" ? f.value.text : f.value,
+        ])
+      )
+    ).toEqual(HARMLESS);
+    expect(JSON.stringify(facts)).not.toContain(HIDDEN_MARK);
   });
 });
 
