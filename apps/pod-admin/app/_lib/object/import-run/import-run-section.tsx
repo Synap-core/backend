@@ -205,6 +205,12 @@ function ImportRunBody({
           {t("items.structureFailed", { n: counts.structureFailed })}
         </p>
       )}
+      {/* Imported as plain notes: only what the AI would draw out is missing. */}
+      {!!counts.notStructured && (
+        <p className="text-[12.5px] text-status-stale">
+          {t("items.notStructured", { n: counts.notStructured })}
+        </p>
+      )}
       {(view.truncated.items || view.truncated.proposals) && (
         <p className="text-[12.5px] text-status-stale">
           {t("items.truncated")}

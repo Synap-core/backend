@@ -34618,6 +34618,8 @@ export type ImportQualityReport = {
 		 */
 		degradedToNote?: number;
 		filesFailed?: number;
+		/** Files imported as their own note only: the model gave no answer. */
+		filesNotStructured?: number;
 		filesProcessed?: number;
 		linkedExisting: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
@@ -37054,6 +37056,11 @@ export interface ImportRunCounts {
 	surplus: number | null;
 	/** Files the newest analyze says it could not read (not per item). */
 	structureFailed: number | null;
+	/**
+	 * Files the newest analyze imported as their own note only: the model gave
+	 * no answer, so nothing was drawn out of them (not per item).
+	 */
+	notStructured: number | null;
 }
 export interface ImportRunReimport {
 	changed: number;

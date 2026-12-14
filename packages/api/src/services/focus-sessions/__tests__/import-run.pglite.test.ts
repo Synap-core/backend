@@ -170,7 +170,9 @@ describe("readImportRun", () => {
     );
     const p = await proposal(run, "pending", {
       sourceDocumentIds: [a, b, c],
-      quality: { counts: { filesProcessed: 6, filesFailed: 1 } },
+      quality: {
+        counts: { filesProcessed: 6, filesFailed: 1, filesNotStructured: 2 },
+      },
       corpusMap: {
         folders: 1,
         folderNotes: 0,
@@ -194,6 +196,7 @@ describe("readImportRun", () => {
       unaccounted: 2,
       surplus: 0,
       structureFailed: 1,
+      notStructured: 2,
     });
     expect(view.items.proposed.rows.map((r) => r.id)).toEqual([a, b]);
     expect(view.items.proposed.rows[0]).toMatchObject({

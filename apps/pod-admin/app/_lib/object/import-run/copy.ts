@@ -36,6 +36,8 @@ export const en = {
     "{n, plural, one {# more than the source listed} other {# more than the source listed}}",
   "items.structureFailed":
     "{n, plural, one {# file couldn’t be read} other {# files couldn’t be read}}",
+  "items.notStructured":
+    "{n, plural, one {# file imported as a plain note: nothing was drawn out of it} other {# files imported as plain notes: nothing was drawn out of them}}",
   "items.truncated":
     "A very large run: these counts cover only the part the pod could read at once.",
   "items.failedWhat":
@@ -96,6 +98,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# de plus que la source} other {# de plus que la source}}",
   "items.structureFailed":
     "{n, plural, one {# fichier n’a pas pu être lu} other {# fichiers n’ont pas pu être lus}}",
+  "items.notStructured":
+    "{n, plural, one {# fichier importé comme simple note : rien n’en a été tiré} other {# fichiers importés comme simples notes : rien n’en a été tiré}}",
   "items.truncated":
     "Un très gros import : ces chiffres ne couvrent que la part que le pod a pu lire d’un coup.",
   "items.failedWhat":

@@ -3,6 +3,30 @@ import { buildImportQualityReport } from "../quality-report.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 
 describe("buildImportQualityReport", () => {
+  it("names the files imported as plain notes and counts them apart from failures", () => {
+    const q = buildImportQualityReport({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "Long",
+        },
+      ],
+      stats: {
+        itemsProcessed: 1,
+        itemsFailed: 0,
+        notStructured: ["Eco/Long.md"],
+      },
+    });
+    const f = q.findings.find((x) => x.id === "not-structured");
+    expect(f?.severity).toBe("warn");
+    expect(f?.message).toContain("Eco/Long.md");
+    expect(q.counts.filesNotStructured).toBe(1);
+    expect(q.counts.filesFailed).toBe(0);
+    expect(q.findings.some((x) => x.id === "structure-failures")).toBe(false);
+  });
+
   it("scores empty graph as blocker", () => {
     const q = buildImportQualityReport({ operations: [] });
     expect(q.score).toBeLessThan(20);

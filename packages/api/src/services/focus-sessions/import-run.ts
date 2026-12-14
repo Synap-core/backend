@@ -205,6 +205,7 @@ export async function readImportRun(args: {
         >`${proposals.data} #>> '{importBuild,groupKey}'`,
         filesProcessed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesProcessed}'`,
         filesFailed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesFailed}'`,
+        filesNotStructured: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesNotStructured}'`,
         reimportFiles: drizzleSql<unknown>`${proposals.data} #> '{reimport,files}'`,
         reimportUnchanged: drizzleSql<unknown>`${proposals.data} #> '{reimport,unchanged}'`,
         reimportDeletedInPod: drizzleSql<unknown>`${proposals.data} #> '{reimport,deletedInPod}'`,

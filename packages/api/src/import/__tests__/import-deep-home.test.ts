@@ -243,3 +243,125 @@ describe("deepStructureImportItems multi-home stamping", () => {
     expect(result.stats.homesByWorkspace).toEqual({ podWide: 1 });
   });
 });
+
+describe("deepStructureImportItems: a named run space, a failed note, same-title notes", () => {
+  const routesToB: StructureCapableClient = {
+    async structure() {
+      return {
+        entities: [
+          {
+            tempId: "t1",
+            profileSlug: "note",
+            title: "Extracted",
+            confidence: 1,
+          },
+        ],
+        relations: [],
+        targetWorkspaceId: WS_B,
+      };
+    },
+  };
+
+  it("a run that names its space reads neither the model's space nor the folder's", async () => {
+    const result = await deepStructureImportItems(
+      [
+        item({ title: "x", body: "one", path: ["Alpha Home"] }),
+        item({ title: "y", body: "two", path: [], homeWorkspaceId: WS_LONG }),
+      ],
+      routesToB,
+      {
+        validSlugs: new Set(["note"]),
+        availableWorkspaces: available,
+        runWorkspaceId: WS_A,
+      },
+      { logger: { warn: () => {} } }
+    );
+    const creates = result.operations.filter((o) => o.op === "create_entity");
+    // Item x: no home of its own, so the run's space applies (no pin).
+    const src0 = creates.find((o) => o.ref === "src0");
+    expect(src0?.op === "create_entity" && src0.targetWorkspaceId).toBeFalsy();
+    // Item y names its own home (--home-map): that still wins.
+    const src1 = creates.find((o) => o.ref === "src1");
+    expect(src1?.op === "create_entity" && src1.targetWorkspaceId).toBe(
+      WS_LONG
+    );
+    expect(result.stats.homesByWorkspace[WS_B]).toBeUndefined();
+  });
+
+  it("a note the model could not structure is still imported as itself, and named", async () => {
+    const client: StructureCapableClient = {
+      async structure({ text }) {
+        if (text.includes("LONG")) return null; // timeout, twice
+        return {
+          entities: [
+            { tempId: "t1", profileSlug: "note", title: "Atom", confidence: 1 },
+          ],
+          relations: [],
+        };
+      },
+    };
+    const result = await deepStructureImportItems(
+      [
+        item({ title: "Short", body: "short body" }),
+        item({
+          title: "Long",
+          body: "LONG body kept whole",
+          path: ["Eco"],
+          tags: ["Cours"],
+          sourceFile: "Eco/Long.md",
+        }),
+        item({ title: "Empty", body: "  " }),
+      ],
+      client,
+      { validSlugs: new Set(["note"]) },
+      { logger: { warn: () => {} } }
+    );
+    const long = result.operations.find(
+      (o) => o.op === "create_entity" && o.ref === "src1"
+    );
+    expect(long?.op).toBe("create_entity");
+    if (long?.op === "create_entity") {
+      expect(long.title).toBe("Long");
+      expect(long.content).toBe("LONG body kept whole");
+      expect(long.properties).toEqual({ folder: "Eco", tags: ["Cours"] });
+    }
+    expect(result.stats.itemsFailed).toBe(0);
+    expect(result.stats.itemsProcessed).toBe(2);
+    expect(result.stats.notStructured).toEqual(["Eco/Long.md"]);
+    expect(result.stats.sourceDocCount).toBe(2);
+  });
+
+  it("a note's links start at that note, not at another note with the same title", async () => {
+    const client: StructureCapableClient = {
+      async structure() {
+        return { entities: [], relations: [] };
+      },
+    };
+    const result = await deepStructureImportItems(
+      [
+        item({
+          title: "IA",
+          body: "first IA links to Target",
+          path: ["Writings"],
+          links: [{ targetName: "Target" }],
+        }),
+        item({ title: "IA", body: "second IA", path: ["Info"] }),
+        item({ title: "Target", body: "the target" }),
+      ],
+      client,
+      { validSlugs: new Set(["note"]) },
+      { logger: { warn: () => {} } }
+    );
+    const refs = result.operations.filter(
+      (o) => o.op === "create_relation" && o.type === "references"
+    );
+    expect(refs).toEqual([
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "src0",
+        targetRef: "src2",
+      },
+    ]);
+  });
+});

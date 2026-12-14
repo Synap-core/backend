@@ -740,6 +740,7 @@ export class ImportOrchestrator {
             availableProfiles,
             validSlugs,
             availableWorkspaces,
+            runWorkspaceId: workspaceId,
             resolveExisting: makeGraphResolver(searchService, {
               userId,
               workspaceId: wsId,
@@ -1666,6 +1667,7 @@ export class ImportOrchestrator {
     let sourceDocCount = 0;
     let itemsProcessed = 0;
     let itemsFailed = 0;
+    const notStructured: string[] = [];
     let wikilinkLinksResolved = 0;
     let wikilinkLinksUnresolved = 0;
     const homesByWorkspace: Record<string, number> = {};
@@ -1692,6 +1694,7 @@ export class ImportOrchestrator {
           availableProfiles,
           validSlugs,
           availableWorkspaces,
+          runWorkspaceId: workspaceId,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
           validateEntity,
@@ -1747,6 +1750,7 @@ export class ImportOrchestrator {
       sourceDocCount += deep.stats.sourceDocCount;
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
+      notStructured.push(...deep.stats.notStructured);
       wikilinkLinksResolved += deep.stats.wikilinkLinksResolved;
       wikilinkLinksUnresolved += deep.stats.wikilinkLinksUnresolved;
       for (const [t, n] of Object.entries(deep.stats.byType))
@@ -1830,6 +1834,7 @@ export class ImportOrchestrator {
     const stats = {
       itemsProcessed,
       itemsFailed,
+      notStructured,
       entityCount,
       relationCount,
       duplicatesMerged,

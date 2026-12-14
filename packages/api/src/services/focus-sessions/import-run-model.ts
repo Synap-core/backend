@@ -95,6 +95,8 @@ export interface ImportRunProposalRow {
   /** `data.quality.counts` `filesProcessed` / `filesFailed`. */
   filesProcessed: unknown;
   filesFailed: unknown;
+  /** `data.quality.counts.filesNotStructured` (absent on older proposals). */
+  filesNotStructured?: unknown;
   /** `data.reimport` `files` / `unchanged` / `deletedInPod` (wave 2). */
   reimportFiles: unknown;
   reimportUnchanged: unknown;
@@ -172,6 +174,11 @@ export interface ImportRunCounts {
   surplus: number | null;
   /** Files the newest analyze says it could not read (not per item). */
   structureFailed: number | null;
+  /**
+   * Files the newest analyze imported as their own note only: the model gave
+   * no answer, so nothing was drawn out of them (not per item).
+   */
+  notStructured: number | null;
 }
 
 export interface ImportRunReimport {
@@ -603,6 +610,7 @@ export function deriveImportRun(args: {
       unaccounted: gap === null ? null : Math.max(gap, 0),
       surplus: gap === null ? null : Math.max(-gap, 0),
       structureFailed: analyze ? num(analyze.filesFailed) : null,
+      notStructured: analyze ? num(analyze.filesNotStructured) : null,
     },
     overviewRows: IMPORT_RUN_OVERVIEW_ROWS,
     items,
