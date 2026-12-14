@@ -43,6 +43,7 @@ import {
   eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
+  CHAT_MESSAGES_FRAME_MAX_LIMIT,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -1248,6 +1249,37 @@ export async function runFrameReadOp(
         workspaceId,
         projectId: null,
         trackId: goalParam(op, p),
+      });
+    }
+    // A CHANNEL and its messages (frame contract 34): the procedures the
+    // room's own page reads, as the viewer (the channel visibility rule
+    // floors both), unlensed: one channel by its id. The answers are the
+    // procedures' own, so the room (`RoomView`) runs in a frame on its own
+    // hooks; a page is capped at `CHAT_MESSAGES_FRAME_MAX_LIMIT`.
+    case "chat.channel": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).getChannel({
+        channelId: required(op, "a channelId", str(p.channelId)),
+        includeContext: bool(p.includeContext) ?? false,
+        includeBranches: false,
+      });
+    }
+    case "chat.messages": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).getMessages(
+        defined({
+          threadId: required(op, "a channelId", str(p.channelId)),
+          cursor: str(p.cursor),
+          limit:
+            int(p.limit, 1, CHAT_MESSAGES_FRAME_MAX_LIMIT) ??
+            CHAT_MESSAGES_FRAME_MAX_LIMIT,
+        })
+      );
+    }
+    case "chat.members": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listRoomMembers({
+        channelId: required(op, "a channelId", str(p.channelId)),
       });
     }
     default: {

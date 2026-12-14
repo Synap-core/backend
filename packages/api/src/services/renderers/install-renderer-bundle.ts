@@ -97,11 +97,12 @@ import {
   type RendererBundleHostModules,
 } from "@synap-core/types/renderables";
 import {
+  CELL_BRIDGE_LIVE_OP_NAMES,
   CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
   CELL_PRESENTATION_CONFIG_KEY,
-  FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
+  isCellBridgeLiveOp,
   isCellBridgePersonWriteOp,
   isCellBridgeReadOp,
   parseDeclaredWrites,
@@ -355,14 +356,14 @@ async function installTimed(
   const roomCells = def.cells
     .filter((cell) =>
       (writesByKey.get(cell.key) ?? []).some(
-        (w) => w.op === FRAME_ROOM_OP || isCellBridgePersonWriteOp(w.op)
+        (w) => isCellBridgeLiveOp(w.op) || isCellBridgePersonWriteOp(w.op)
       )
     )
     .map((cell) => cell.key);
   if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Only a renderer bundle from Synap may join a document's live room or act for the person (${FRAME_ROOM_OP}, ${[...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      message: `Only a renderer bundle from Synap may join a document's live room, send in a channel or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
     });
   }

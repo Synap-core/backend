@@ -11,7 +11,8 @@ import {
   RENDERER_BUNDLE_MAX_CHANGES,
   RENDERER_BUNDLE_CHANGE_SUMMARY_MAX,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
-  RENDERER_BUNDLE_MAX_TOTAL_BYTES,
+  RENDERER_BUNDLE_MAX_PACK_BYTES,
+  RENDERER_BUNDLE_MAX_VIEW_BYTES,
   RENDERER_HOST_MODULES_READ_MAX,
   kitLayersImportedBy,
   readRendererBundleChanges,
@@ -322,26 +323,72 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(viaLayer)).toEqual(["hostModules.kit:editor"]);
   });
 
-  it("the bundle's code is at most 16 MB in all, whatever its layer count", () => {
-    expect(RENDERER_BUNDLE_MAX_TOTAL_BYTES).toBe(16 * 1024 * 1024);
-    const d = layered();
-    // Five layers under the 4 MB module ceiling, together past 16 MB.
+  // Five layers of 3.5 MB: under the 4 MB module ceiling, past 16 MB together.
+  const bigLayers = (d: RendererBundleDefinition) => {
     for (const l of ["a", "b", "c", "d", "e"]) {
       d.hostModules[`kit:${l}`] = mod(
         `export const ${l.toUpperCase()} = 1;//${"x".repeat(3_500_000)}`
       );
       d.kitLayerExports![l] = [l.toUpperCase()];
     }
-    expect(validateRendererBundleDefinition(d)).toEqual([
-      {
-        path: "hostModules",
-        message: "The bundle's code is larger than 16 MB in all.",
-      },
-    ]);
-    delete d.hostModules["kit:e"];
-    delete d.kitLayerExports!.e;
+  };
+
+  it("a frame embeds at most 16 MB of code: its cell, the kit and every layer it reaches", () => {
+    expect(RENDERER_BUNDLE_MAX_VIEW_BYTES).toBe(16 * 1024 * 1024);
+    const d = layered();
+    bigLayers(d);
+    // The editor layer imports all five: the document frame embeds them.
+    d.hostModules["kit:editor"] = mod(
+      `import { A } from "@synap/kit/a";\nimport { B } from "@synap/kit/b";\nimport { C } from "@synap/kit/c";\nimport { D } from "@synap/kit/d";\nimport { E } from "@synap/kit/e";\n${d.hostModules["kit:editor"]!.source}`
+    );
+    const problems = validateRendererBundleDefinition(d);
+    expect(problems.map((p) => p.path)).toEqual(["cells[2]"]);
+    expect(problems[0]!.message).toMatch(
+      /^The document frame embeds \d+ bytes of code, more than 16 MB\.$/
+    );
+    // One layer fewer through the editor: the frame is under 16 MB, and the
+    // fifth layer is still in the pack, fetched on demand.
+    d.hostModules["kit:editor"] = mod(
+      d.hostModules["kit:editor"]!.source.replace(
+        'import { E } from "@synap/kit/e";\n',
+        ""
+      )
+    );
     expect(validateRendererBundleDefinition(d)).toEqual([]);
   });
+
+  it("a pack past 16 MB is admitted when its layers come on demand (no frame embeds them)", () => {
+    const d = layered();
+    bigLayers(d);
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+  });
+
+  it("a pack carries at most 256 MB of code in all, on-demand layers and every cell included", () => {
+    expect(RENDERER_BUNDLE_MAX_PACK_BYTES).toBe(256 * 1024 * 1024);
+    // One 2 MB cell source (3 UTF-8 bytes a character), shared by every cell:
+    // 128 of them stay under 256 MB with the rest of the pack, 129 do not.
+    const code = `export default function P() { return null; }\n//${"€".repeat(699_000)}`;
+    const withPadded = (n: number) => {
+      const d = bundle();
+      for (let i = 0; i < n; i += 1)
+        d.cells.push({
+          key: `pad-${i}`,
+          name: `Pad ${i}`,
+          code,
+          sha256: SHA,
+          contentKind: "entity-card",
+          kitImports: [],
+        });
+      return d;
+    };
+    expect(validateRendererBundleDefinition(withPadded(128))).toEqual([]);
+    expect(validateRendererBundleDefinition(withPadded(129))).toEqual([
+      {
+        path: "hostModules",
+        message: "The pack's code is larger than 256 MB in all.",
+      },
+    ]);
+  }, 60_000);
 
   it("a layer only NAMING another kit module (a string, a comment) needs nothing more", () => {
     const d = layered();

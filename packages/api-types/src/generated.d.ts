@@ -7943,6 +7943,18 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "chat.channel": readonly [
+		"channelId",
+		"includeContext"
+	];
+	readonly "chat.members": readonly [
+		"channelId"
+	];
+	readonly "chat.messages": readonly [
+		"channelId",
+		"cursor",
+		"limit"
+	];
 	readonly "commands.list": readonly [
 		"limit"
 	];
