@@ -5652,6 +5652,10 @@ CREATE INDEX IF NOT EXISTS "renderer_pack_choices_bundle_idx"
 -- learned from the control plane. Mirrors 0449.
 ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "content_hash" text;
 
+-- The part of the bundle the pod runs (0524): 'public' for the public part,
+-- NULL for the full bundle. Mirrors 0524.
+ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "part" text;
+
 CREATE TABLE IF NOT EXISTS "renderer_bundle_versions" (
   "slug"         text        NOT NULL,
   "version"      text        NOT NULL,
