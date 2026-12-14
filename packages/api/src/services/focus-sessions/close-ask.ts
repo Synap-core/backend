@@ -107,7 +107,7 @@ export async function closeAskOnWait(
 }
 
 /** The owner's language and time zone, for the line. */
-async function ownerWords(
+export async function ownerWords(
   userId: string
 ): Promise<{ locale: Locale; timeZone: string | null }> {
   const [row] = await db
@@ -127,7 +127,7 @@ async function ownerWords(
  * label, a session by its title. Read under the Wait's owner: a thing of
  * another person's is never named.
  */
-async function nameOfAwaited(
+export async function nameOfAwaited(
   ref: string,
   ownerId: string
 ): Promise<string | null> {

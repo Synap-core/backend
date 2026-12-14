@@ -176,5 +176,11 @@
  *      fingerprint }` by the icon picker cell (founder, 10 Dec 2026). A
  *      bundle built for 31 sends them; a pod on 30 would deny them, so it
  *      holds the bundle.
+ *      filter as the list does. A stat card counts through it, never by the
+ *      length of a capped page.
+ *  32  the links leaving some things: `relations.from` (`sourceIds`, a list
+ *      param answered as one page of edges, `type`, `limit`, `offset`; lean
+ *      through `relationsFromAnswer`), what a graph view's frame reads to
+ *      draw the relations among its rows
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 31;
+export const CELL_BRIDGE_CONTRACT_VERSION = 32;

@@ -240,6 +240,10 @@ export {
   mapSelectionMeta,
   mergeEngineMaps,
   parseMapSelection,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
+  type RelationsFromAnswer,
+  type RelationsFromEdge,
   type DataKindsAnswer,
   type DataKindsKind,
   type DataKindsLink,
@@ -479,6 +483,13 @@ export {
   type CellModuleFrameInput,
   type CellModuleFrameKit,
 } from "./module-frame.js";
+export {
+  CELL_PRESENTATIONS,
+  CELL_PRESENTATION_CONFIG_KEY,
+  cellPresentation,
+  parseCellPresentation,
+  type CellPresentation,
+} from "./cell-presentation.js";
 export {
   CELL_FRAME_INPUTS,
   CELL_FRAME_INPUTS_CONFIG_KEY,

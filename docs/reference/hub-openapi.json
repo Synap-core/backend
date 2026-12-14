@@ -52744,6 +52744,23 @@
                       },
                       { "type": "null" }
                     ]
+                  },
+                  "resolvesWhen": {
+                    "type": ["object", "null"],
+                    "properties": {
+                      "moves": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 600
+                      },
+                      "to": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": ["moves"],
+                    "additionalProperties": false
                   }
                 },
                 "required": ["expectedLabel", "blockedReason"]

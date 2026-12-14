@@ -649,6 +649,28 @@ describe("a cell's declared inputs (frame contract v9, the proposed input)", () 
   });
 });
 
+describe("a cell's declared presentation (control or content)", () => {
+  const withPresentation = (presentation: unknown) => {
+    const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
+    d.cells[0]!.presentation = presentation;
+    return d;
+  };
+
+  it("a cell may declare control or content, or declare nothing", () => {
+    expect(paths(withPresentation("control"))).toEqual([]);
+    expect(paths(withPresentation("content"))).toEqual([]);
+    expect(paths(bundle())).toEqual([]);
+  });
+
+  it("refuses an unknown presentation", () => {
+    for (const presentation of ["card", "", 1, null, ["control"]]) {
+      expect(paths(withPresentation(presentation))).toEqual([
+        "cells[0].presentation",
+      ]);
+    }
+  });
+});
+
 describe("the command bar default (contract 22, a host slot)", () => {
   const withBar = (contentKind: string) => {
     const d = bundle();

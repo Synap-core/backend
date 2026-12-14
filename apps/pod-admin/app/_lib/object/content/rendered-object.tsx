@@ -57,6 +57,7 @@ import {
   MAP_HOST_SELECTS,
   cellDeclaresInput,
   cellMayAct,
+  cellPresentation,
   type CellFrameProposed,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
@@ -346,7 +347,6 @@ export function CellByKey({
   title,
   fill,
   bare,
-  chrome,
   fallback,
   footer,
   subject = "cell",
@@ -372,13 +372,6 @@ export function CellByKey({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
-  /**
-   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
-   * no Full size row, and the skeleton in the frame's own first height. Pod
-   * admin places it; the cell is the whole UI. Default `"card"` is every
-   * other cell's look (ring unless `bare`, Full size row).
-   */
-  chrome?: "card" | "none";
   fallback: ReactNode;
   /** Under the cell when it runs (the object's own door). */
   footer?: ReactNode;
@@ -416,6 +409,12 @@ export function CellByKey({
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
+  // How the cell is presented is the CELL's declaration (`presentation`,
+  // `cellPresentation`), read once here: a control is shown directly (no
+  // ring, no Full size row, the skeleton in the frame's own first height);
+  // a content cell wears the card. A call site only places (fill, fit,
+  // initialHeight), never picks the chrome.
+  const chrome = cellPresentation(query.data) === "control" ? "none" : "card";
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
   // A local cell with writes on joins the room under its OWN key, never the
   // installed cell's (`roomCellKey`); with writes off it declares none.

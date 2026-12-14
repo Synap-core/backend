@@ -316,7 +316,10 @@ async function tick(now: Date): Promise<{ sent: number }> {
 // ── One Wait ──────────────────────────────────────────────────────────────
 
 /** What one Wait's `until` names, read for THE evaluator (`WaitFacts`). */
-async function readWaitFacts(wait: WaitRecord, now: Date): Promise<WaitFacts> {
+async function readWaitFacts(
+  wait: Pick<WaitRecord, "id" | "userId" | "untilRef" | "untilTo" | "since">,
+  now: Date
+): Promise<WaitFacts> {
   const target = parseWaitUntil({
     moves: wait.untilRef,
     ...(wait.untilTo != null ? { to: wait.untilTo } : {}),
@@ -806,7 +809,7 @@ async function lastEndingMove(
  * the session's end), else the proposal's `reviewed_at`. Unknown → null.
  */
 async function askFactOf(
-  wait: WaitRecord,
+  wait: Pick<WaitRecord, "untilRef">,
   met: WaitMet,
   facts: WaitFacts,
   sourceEventId: string | null
@@ -868,6 +871,45 @@ async function askFactOf(
       };
     }
   }
+}
+
+/** An `until` that already happened, as a question door reads it. */
+export interface UntilMetNow {
+  /** Which rule said so. */
+  by: WaitMet["by"];
+  /** Where the awaited thing landed, in one word, when the rule names one. */
+  to?: string;
+  /** The recorded fact (an `events` / transition id) that met it, else null. */
+  eventId: string | null;
+  /** When it happened, when the fact says so (else null). */
+  at: Date | null;
+}
+
+/**
+ * Has this `until` already happened for its owner? THE question doors' birth
+ * judgement (plan b4e8769a A7, birth policy): the SAME read
+ * ({@link readWaitFacts}), the SAME rule (`waitMet`) and the SAME receipt
+ * ({@link askFactOf}) a question's Wait gets on its first evaluation, run
+ * BEFORE the question is filed, so a question whose fact is already there is
+ * never put in front of the person. `since` is when the question would
+ * become theirs (now). Null while it has not happened.
+ */
+export async function untilMetNow(
+  input: {
+    userId: string;
+    untilRef: string;
+    untilTo: string | null;
+    since: Date;
+  },
+  now: Date = new Date()
+): Promise<UntilMetNow | null> {
+  const wait = { id: "birth", ...input };
+  const facts = await readWaitFacts(wait, now);
+  const met = waitMet(wait, facts);
+  if (!met) return null;
+  const fact = await askFactOf(wait, met, facts, null);
+  const to = metTo(met, facts);
+  return { by: met.by, ...(to ? { to } : {}), ...fact };
 }
 
 /**

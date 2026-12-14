@@ -59,10 +59,15 @@ import {
   expectedOutputWireSchema,
   mergeSessionMetadataSql,
   sanitizeDeclaredOutputs,
+  stampAskLife,
   withEvidenceVerdict,
   type CompleteOutputOutcome,
   type RetireOutputOutcome,
 } from "../../../services/focus-sessions/update-session.js";
+import {
+  AskResolvedBySchema,
+  AskResolvesWhenSchema,
+} from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
@@ -1848,6 +1853,18 @@ async function applyProposedOutputMutations(
       ? innerData.retireOutput
       : undefined;
 
+  // The question lives the door vetted when it filed the patch: stamped
+  // after the merge, as on the direct path (`stampAskLife`). Parsed, never
+  // cast: a malformed one stamps nothing.
+  const askLife = z
+    .array(
+      z.object({
+        label: z.string().min(1),
+        resolvesWhen: AskResolvesWhenSchema,
+        resolvedBy: AskResolvedBySchema.optional(),
+      })
+    )
+    .safeParse(innerData.askLife);
   const patch = {
     ...(expectedOutputs.success
       ? { expectedOutputs: expectedOutputs.data }
@@ -1865,7 +1882,9 @@ async function applyProposedOutputMutations(
     const applied = applyOutputMutations(current, patch, opts);
     report = applied.completeOutput;
     retired = applied.retireOutput;
-    return applied.outputs;
+    return askLife.success
+      ? stampAskLife(applied.outputs, askLife.data)
+      : applied.outputs;
   });
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
