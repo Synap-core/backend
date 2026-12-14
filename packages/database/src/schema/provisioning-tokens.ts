@@ -10,19 +10,14 @@
 
 import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
-export const provisioningTokens = pgTable(
-  "provisioning_tokens",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    tokenHash: text("token_hash").notNull().unique(), // SHA256 hash of token
-    usedAt: timestamp("used_at", { mode: "date", withTimezone: true }),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
-      .defaultNow()
-      .notNull(),
-  },
-  (table) => ({
-  })
-);
+export const provisioningTokens = pgTable("provisioning_tokens", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(), // SHA256 hash of token
+  usedAt: timestamp("used_at", { mode: "date", withTimezone: true }),
+  createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
 
 export type ProvisioningToken = typeof provisioningTokens.$inferSelect;
 export type NewProvisioningToken = typeof provisioningTokens.$inferInsert;
