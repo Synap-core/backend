@@ -167,7 +167,8 @@ export type OweExecutor = Parameters<typeof insertEventOutbox>[0];
 export function owedEventType(
   fact: Pick<OwedFact, "subjectType" | "action" | "type">
 ): string {
-  return fact.type ?? `${fact.subjectType}.${fact.action}.completed`;
+  // NEGCTL: the explicit type is ignored.
+  return `${fact.subjectType}.${fact.action}.completed`;
 }
 
 const CATALOGUED: ReadonlySet<string> = new Set(
