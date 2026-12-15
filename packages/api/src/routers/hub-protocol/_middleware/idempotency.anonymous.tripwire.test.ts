@@ -16,13 +16,37 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  __resetIdempotencyStoreForTests,
-  idempotencyMiddleware,
-} from "./idempotency.js";
+// The receipt store is the durable `write_receipts` table (0531), on PGlite.
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  return {
+    client: null as null | { exec: (sql: string) => Promise<unknown> },
+  };
+});
 
-beforeEach(() => {
-  __resetIdempotencyStoreForTests();
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { readFileSync } = await import("node:fs");
+  const client = new PGlite();
+  await client.exec(
+    readFileSync(
+      new URL(
+        "../../../../../database/migrations/0531_write_receipts.sql",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  );
+  h.client = client;
+  return { ...actual, db: drizzle(client) };
+});
+
+import { idempotencyMiddleware } from "./idempotency.js";
+
+beforeEach(async () => {
+  await h.client!.exec(`DELETE FROM "write_receipts"`);
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {

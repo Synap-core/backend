@@ -111,6 +111,7 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "sync-push-files",
   "sync-push-supplementary",
   "whiteboard-autosave",
+  "write-receipts-retention",
 ]);
 
 export const SCHEDULED_ONLY_POLLING_SECONDS = 10;
