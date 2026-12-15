@@ -348,7 +348,8 @@ export async function dropDependencyEdge(input: {
 }): Promise<{ removed: number }> {
   const actor = { ...input.attribution, userId: input.userId };
   const written = await commitLinkWrite((tx) =>
-    RELEASED_LINK_TYPES.has(input.edge.linkType)
+    // NEGCTL: every dependency drop deletes again.
+    false
       ? releaseLinks(
           tx,
           { edge: input.edge },
