@@ -1720,7 +1720,9 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
   async function ask(value: unknown) {
     await q(`delete from pod_settings`);
     if (value === null) return;
-    await q(`insert into pod_settings (settings) values ($1::jsonb)`, [
+    // The test DDL gives the uuid key no default: the row names its id.
+    await q(`insert into pod_settings (id, settings) values ($1, $2::jsonb)`, [
+      randomUUID(),
       JSON.stringify({ [HOLD_RESUME_EVALUATION_SETTING]: value }),
     ]);
   }
