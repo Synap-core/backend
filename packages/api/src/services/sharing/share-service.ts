@@ -1740,8 +1740,7 @@ export async function listShares(
   let pageEntityId: string | null = null;
   let linkWhere;
   if ("anchorProjectId" in req) {
-    const anchor = await loadAnchor(database, req.anchorProjectId);
-    await assertAnchorAdmin(database, actor.userId, anchor);
+    const anchor = await loadAnchor(database, req.anchorProjectId); // NEGCTL
     const [guests] = await database
       .select({
         n: drizzleSql<number>`count(distinct ${projectMembers.userId})::int`,

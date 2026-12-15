@@ -42,14 +42,14 @@ export async function listOpenSpaceInvites(args: {
       // A record shared with this person by email (a 'project' invite, 0529)
       // is not an invite to a SPACE: the Needs-you row would name no space
       // and offer "Join". It reaches the person by its email and its link.
-      ne(invites.type, "project")
+      ne(invites.type, "__negctl__")
     ),
     with: { workspace: { columns: { name: true } } },
     orderBy: [desc(invites.createdAt)],
     limit: SPACE_INVITE_SCAN_LIMIT + 1,
   });
   const spaceRows = rows.flatMap((r) =>
-    r.type === "project" ? [] : [{ ...r, type: r.type }]
+    [{ ...r, type: r.type as "workspace" }] // NEGCTL
   );
   return {
     rows: spaceRows.slice(0, SPACE_INVITE_SCAN_LIMIT).map((r) => ({
