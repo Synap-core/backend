@@ -50,7 +50,6 @@ import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type { SQL } from "drizzle-orm";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
 
 const logger = createLogger({ module: "links-door" });
 
@@ -210,6 +209,11 @@ async function oweLinkFacts(
     );
   }
   const afterCommit = async () => {
+    // Loaded here, not at the top: the log helper pulls in `@synap/jobs` (every
+    // worker module), and this door is imported by ~40 modules whose tests
+    // mock `@synap/database` whole. Only a committed write pays for it.
+    const { recordDomainMutation } =
+      await import("../../utils/domain-mutation.js");
     for (let i = 0; i < written.length; i++) {
       const { row, data } = written[i]!;
       const o = owed[i]!;
