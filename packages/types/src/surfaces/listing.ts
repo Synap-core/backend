@@ -69,6 +69,7 @@ export const OPENABLE_ANCHOR_KINDS = [
   "track",
   "playbook",
   "session",
+  "document",
 ] as const satisfies readonly AnchorKind[];
 export type OpenableAnchorKind = (typeof OPENABLE_ANCHOR_KINDS)[number];
 

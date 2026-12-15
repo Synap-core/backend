@@ -984,7 +984,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": {
@@ -3328,7 +3329,8 @@
               "project",
               "track",
               "playbook",
-              "session"
+              "session",
+              "document"
             ],
             "description": "The anchor's kind (profile = a kind of record, by id or slug; track = a goal)."
           },
@@ -3688,7 +3690,8 @@
                   "view",
                   "automation",
                   "run",
-                  "home"
+                  "home",
+                  "document"
                 ]
               },
               "id": {
@@ -3766,7 +3769,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": {
@@ -3833,7 +3837,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": {
@@ -8081,7 +8086,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": {

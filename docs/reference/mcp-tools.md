@@ -928,11 +928,11 @@ What a whiteboard holds, in ONE read — read-only. `scene.shapes`: each shape's
 
 Find every Surface an object carries before you make one: its kind's renderers (renders), surfaces attached to it, its body document, views pinned to it, its home or start page, session outputs and Sites. Pass the anchor {kind: entity|profile|workspace|project|track|playbook|session, id}. Each row: body (view, document, html, bento, whiteboard, cell, site, app), relation, title and an open link. A store that could not be read is listed under `unavailable`: that is not "nothing there". Read-only.
 
-| Parameter     | Type   | Required | Description                                                                                                                                                         |
-| ------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`        | enum   | yes      | The anchor's kind (profile = a kind of record, by id or slug; track = a goal). One of: `entity`, `profile`, `workspace`, `project`, `track`, `playbook`, `session`. |
-| `id`          | string | yes      | The anchor's id (a profile also by its slug).                                                                                                                       |
-| `workspaceId` | string | no       | Optional space to narrow to. Omit for everything you can see.                                                                                                       |
+| Parameter     | Type   | Required | Description                                                                                                                                                                     |
+| ------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`        | enum   | yes      | The anchor's kind (profile = a kind of record, by id or slug; track = a goal). One of: `entity`, `profile`, `workspace`, `project`, `track`, `playbook`, `session`, `document`. |
+| `id`          | string | yes      | The anchor's id (a profile also by its slug).                                                                                                                                   |
+| `workspaceId` | string | no       | Optional space to narrow to. Omit for everything you can see.                                                                                                                   |
 
 ## synap_inspect_surface
 

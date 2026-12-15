@@ -1941,7 +1941,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": { "type": "string" }
@@ -5615,7 +5616,8 @@
             "project",
             "track",
             "playbook",
-            "session"
+            "session",
+            "document"
           ]
         },
         {
@@ -5643,7 +5645,8 @@
               "project",
               "track",
               "playbook",
-              "session"
+              "session",
+              "document"
             ],
             "description": "The anchor's kind (profile = a kind of record, by id or slug; track = a goal)."
           },
@@ -6371,7 +6374,8 @@
                   "view",
                   "automation",
                   "run",
-                  "home"
+                  "home",
+                  "document"
                 ]
               },
               "id": { "type": "string" },
@@ -6495,7 +6499,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": { "type": "string" }
@@ -6609,7 +6614,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": { "type": "string" }
@@ -12470,7 +12476,8 @@
                   "project",
                   "track",
                   "playbook",
-                  "session"
+                  "session",
+                  "document"
                 ]
               },
               "id": { "type": "string" }

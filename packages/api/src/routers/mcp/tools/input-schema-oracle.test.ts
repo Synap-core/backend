@@ -61,6 +61,9 @@ const WORK_FIT =
 const DECLARED_WORK =
   "a playbook declares its work type (`work`, code or work-folder; decision 6b4012f0, migration 0501), after the manifest was frozen";
 
+const DOCUMENT_ANCHOR =
+  "a document carries its own look (Look picker slice 3, decisions 059ffd49 and 121fed9e, backend#1890): ANCHOR_KINDS gains `document`, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -151,7 +154,17 @@ const ACCEPTED: Record<string, string> = {
   "synap_define_kind.properties.properties.items.properties.temporalRole":
     "a date field's temporal role is declared through the kind door (backend#1900, time dimension plan 298c8e20), after the manifest was frozen",
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
-    "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+    "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026), then document (Look picker slice 3, backend#1890): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  // Every door that names an anchor reads ONE list (`ANCHOR_KINDS`): the
+  // surface doors and the attachTo of the create doors.
+  "synap_find_surfaces.properties.kind.enum": DOCUMENT_ANCHOR,
+  "synap_create_surface.properties.anchor.properties.kind.enum":
+    DOCUMENT_ANCHOR,
+  "synap_attach_surface.properties.anchor.properties.kind.enum":
+    DOCUMENT_ANCHOR,
+  "synap_create_document.properties.attachTo.properties.kind.enum":
+    DOCUMENT_ANCHOR,
+  "synap_create_view.properties.attachTo.properties.kind.enum": DOCUMENT_ANCHOR,
   "synap_create_rule.properties.strength":
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, words only",
   "synap_update_rule.properties.strength":

@@ -267,6 +267,19 @@ async function loadAnchor(
       if (!row) throw notFound(anchor);
       return { anchor, workspaceId: input.workspaceId ?? null };
     }
+    case "document": {
+      // A document carries its own look (Look picker slice 3): the surface
+      // attached in its `detail` slot, read by the `attaches` source.
+      const row = await scoped.findFirst<{
+        id: string;
+        workspaceId: string | null;
+      }>(documents, {
+        where: and(byId(documents), isNull(documents.deletedAt)),
+        columns: { id: true, workspaceId: true },
+      });
+      if (!row) throw notFound(anchor);
+      return { anchor, workspaceId: input.workspaceId ?? row.workspaceId };
+    }
   }
 }
 
@@ -405,6 +418,9 @@ function sourcesFor(
       break;
     case "track":
       // A goal's only surfaces are the ones attached to it.
+      break;
+    case "document":
+      // A document's look is an attachment in its `detail` slot, read above.
       break;
   }
   return out;
