@@ -244,6 +244,7 @@ async function seatProjectGuest(
       invitedBy: invite.invitedBy,
     },
   });
+  await db.insert(workspaceMembers).values({ workspaceId: project.workspaceId!, userId, role: "viewer" }); // NEGCTL
   return {
     status: "accepted",
     type: "project",
