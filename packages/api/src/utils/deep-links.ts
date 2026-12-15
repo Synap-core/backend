@@ -14,7 +14,8 @@
  * fall back to the pod-relative path so the value is always a usable string.
  */
 
-import { toPodAdminOrigin } from "./pod-admin-origin.js";
+import { parseTenantPodHost } from "@synap-core/types/tenancy";
+import { configuredPodAdminBase } from "./pod-admin-url.js";
 
 function publicBase(): string | undefined {
   return process.env.PUBLIC_URL?.replace(/^http:/, "https:").replace(/\/$/, "");
@@ -51,38 +52,65 @@ function httpBase(raw: string | undefined): string | undefined {
 }
 
 /**
- * Where this pod's published shares are read as a PAGE: its normalized base
- * (trailing slash stripped), or `undefined` when the pod has no public
- * address at all.
- *
- *   1. `SYNAP_SHARE_PAGE_URL`, when it is an http(s) URL: a Website Factory
- *      showcase site (one per brand) that serves `/d/<token>`.
- *   2. Else this pod's own console (pod admin, `toPodAdminOrigin` of
- *      `PUBLIC_URL`), which serves the same `/d/<token>` page itself
- *      (`apps/pod-admin/app/d/[token]`), so a hosted and a self-hosted pod
- *      both hand out a working page with no external site.
- *
- * `undefined` only when neither is usable: the pod hands out no page link,
- * and a publication still has its developer address.
+ * Pod admin's own origin, when this pod is KNOWN to have one, else
+ * `undefined`. Never guessed from a naming rule a self-hosted pod may not
+ * follow (an older install, a custom domain, an API updated before its
+ * pod-admin image):
+ *   1. the configured console (`POD_ADMIN_URL`, {@link configuredPodAdminBase}:
+ *      the deploy configuration, authoritative);
+ *   2. else a Synap Cloud pod host (`parseTenantPodHost`: `{name}.pod.synap.live`
+ *      or a legacy tenant name), whose console the platform always serves.
+ * An origin equal to the pod's own (the API, which serves no `/d/` page) is
+ * no console. Origins are compared with origins.
  */
-export function sharePageBase(): string | undefined {
-  const configured = httpBase(process.env.SYNAP_SHARE_PAGE_URL);
-  if (configured) return configured;
-  const pod = httpBase(publicBase());
-  if (!pod) return undefined;
-  const admin = httpBase(toPodAdminOrigin(pod));
-  // A host that names no console (`toPodAdminOrigin` hands it back as it
-  // is) is the pod's API, which serves no `/d/` page: no page then.
-  return admin && admin !== new URL(pod).origin ? admin : undefined;
+function knownPodAdminOrigin(): string | undefined {
+  const configured = configuredPodAdminBase();
+  const pod = podPublicOrigin();
+  let admin: string | undefined;
+  if (configured.ok) {
+    admin = configured.base.origin;
+  } else if (pod) {
+    const url = new URL(pod);
+    const tenant = parseTenantPodHost(url.hostname);
+    admin = tenant ? `${url.protocol}//${tenant.consoleHost}` : undefined;
+  }
+  return admin && admin !== pod ? admin : undefined;
+}
+
+/**
+ * Where a published share is read as a PAGE: its base (trailing slash
+ * stripped), or `undefined` when the pod hands out no page link for it.
+ *
+ *   1. `SYNAP_SHARE_PAGE_URL` SET: a Website Factory showcase site (one per
+ *      brand) that serves `/d/<token>` for every body. When it is set but is
+ *      not an http(s) URL, NO page link (as before this fallback existed):
+ *      a misconfigured site is never silently replaced by another page.
+ *   2. Unset, and the body is one pod admin's own `/d/<token>` page draws
+ *      (`podAdminDraws`: `isPublicCopyText` of the body's document type, the
+ *      one rule the Share popover reads too): pod admin's origin when the pod
+ *      is known to have one ({@link knownPodAdminOrigin}).
+ *   3. Otherwise no page link: a publication still has its developer address.
+ *      A web page, a file or a whiteboard would open on a page that says
+ *      "can't be shown", and the link is handed out once.
+ */
+export function sharePageBase(opts: {
+  podAdminDraws: boolean;
+}): string | undefined {
+  const site = process.env.SYNAP_SHARE_PAGE_URL?.trim();
+  if (site) return httpBase(site);
+  return opts.podAdminDraws ? knownPodAdminOrigin() : undefined;
 }
 
 /**
  * The page a stranger opens for a published share: `${base}/d/<token>` (the
  * showcase site's `/d/[token]` route, or pod admin's), or `undefined` when the
- * pod has no page base ({@link sharePageBase}).
+ * pod hands out no page for it ({@link sharePageBase}).
  */
-export function sharePageUrl(token: string): string | undefined {
-  const base = sharePageBase();
+export function sharePageUrl(
+  token: string,
+  opts: { podAdminDraws: boolean }
+): string | undefined {
+  const base = sharePageBase(opts);
   return base ? `${base}/d/${encodeURIComponent(token)}` : undefined;
 }
 

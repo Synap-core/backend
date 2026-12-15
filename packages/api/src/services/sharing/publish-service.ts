@@ -85,6 +85,7 @@ import {
 import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
 import { isFramePage } from "../surfaces/frame-read.js";
+import { isPublicCopyText } from "@synap-core/types/documents";
 import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
@@ -186,10 +187,17 @@ async function loadRecord(
   }
   if (!row) {
     throw req.resourceType === "entity"
-      ? notFound("Entity")
-      : badRequest(
-          "This document has no owning entity, so it cannot be published (a document follows its entity; only an HTML page is published as itself)."
-        );
+      ? new TRPCError({
+          code: "NOT_FOUND",
+          message: "Entity not found",
+          cause: new PublishRecordRefused("not_found"),
+        })
+      : new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This document has no owning entity, so it cannot be published (a document follows its entity; only an HTML page is published as itself).",
+          cause: new PublishRecordRefused("no_owner"),
+        });
   }
   return {
     kind: "entity",
@@ -222,6 +230,20 @@ export class PublishPolicyDenied extends Error {
 }
 
 /**
+ * Why {@link planPublish} refused a record before any policy was read: it
+ * does not exist (`not_found`), it is a document no entity owns and not an
+ * HTML page (`no_owner`), or it is pod-wide, so no space's policy covers it
+ * (`pod_wide`). Carried as the refusal's cause, so a surface can say which
+ * and the one next step (`public-copy.ts`). Never sent to a client.
+ */
+export class PublishRecordRefused extends Error {
+  constructor(readonly reason: "not_found" | "no_owner" | "pod_wide") {
+    super(`The record cannot be published: ${reason}.`);
+    this.name = "PublishRecordRefused";
+  }
+}
+
+/**
  * Validate + authorize a publish for `userId` (the human it is for). Reads
  * LOADED rows only. Re-run verbatim by the approval executor on the proposal's
  * subject, so a policy tightened while a proposal waited still refuses.
@@ -233,9 +255,11 @@ export async function planPublish(
 ): Promise<PublishPlan> {
   const record = await loadRecord(database, req);
   if (!record.workspaceId) {
-    throw badRequest(
-      "A pod-wide record has no workspace policy to publish it under."
-    );
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "A pod-wide record has no workspace policy to publish it under.",
+      cause: new PublishRecordRefused("pod_wide"),
+    });
   }
   await assertWorkspaceWrite(database, userId, {
     workspaceId: record.workspaceId,
@@ -582,7 +606,14 @@ export async function applyPublish(
     },
   });
 
-  const pageUrl = minted ? sharePageUrl(minted) : undefined;
+  // The page link: a showcase site's for every body; pod admin's own only
+  // for a body its page draws (a text document), never one it would show
+  // as "can't be shown here" (the link is handed out once).
+  const pageUrl = minted
+    ? sharePageUrl(minted, {
+        podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
+      })
+    : undefined;
   return {
     status,
     shareId,
@@ -605,18 +636,41 @@ export async function applyPublish(
   };
 }
 
-/** Is this document an HTML page (what a published page is made of)? */
-async function isPageDocument(
+/** The record's body document (its type and mime type), or null. */
+async function bodyDocument(
   database: Db,
   documentId: string | null
-): Promise<boolean> {
-  if (!documentId) return false;
+): Promise<{ type: string; mimeType: string | null } | null> {
+  if (!documentId) return null;
   const [doc] = await database
     .select({ type: documents.type, mimeType: documents.mimeType })
     .from(documents)
     .where(eq(documents.id, documentId))
     .limit(1);
+  return doc ?? null;
+}
+
+/** Is this document an HTML page (what a published page is made of)? */
+async function isPageDocument(
+  database: Db,
+  documentId: string | null
+): Promise<boolean> {
+  const doc = await bodyDocument(database, documentId);
   return !!doc && isFramePage(doc);
+}
+
+/**
+ * Does pod admin's own public copy page draw this record's body? The ONE
+ * rule (`isPublicCopyText`, `@synap-core/types/documents`) the Share popover
+ * reads too: only then is pod admin's page handed out as the copy's link
+ * (`sharePageUrl`).
+ */
+export async function podAdminDrawsBody(
+  database: Db,
+  documentId: string | null
+): Promise<boolean> {
+  const doc = await bodyDocument(database, documentId);
+  return !!doc && isPublicCopyText(doc.type);
 }
 
 /**

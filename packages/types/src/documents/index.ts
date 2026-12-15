@@ -21,6 +21,9 @@ export {
 // A document on the person's rail: the `doc:<id>` pin key (P4, Q5/Q6).
 export { documentRailPinKey } from "./rail-pin.js";
 
+// Which documents pod admin's public copy page draws (Share › Public copy).
+export { isPublicCopyText } from "./public-copy.js";
+
 // Document rows, declared in ./rows.js; @synap/database proves its inferred
 // rows equal (packages/database/src/wire-parity/documents.ts). The Zod schemas
 // live with the drizzle tables in @synap/database, not in this package.

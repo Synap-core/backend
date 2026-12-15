@@ -55,6 +55,7 @@ import {
 } from "@synap/database";
 import {
   entities,
+  documents,
   views,
   projects,
   relations,
@@ -71,6 +72,7 @@ import { auditLog } from "../../utils/audit-log.js";
 import { generateShareToken, hashToken } from "../../utils/share-token.js";
 import { VISIBLE_TO } from "../../utils/project-scope.js";
 import { sharePageBase } from "../../utils/deep-links.js";
+import { isPublicCopyText } from "@synap-core/types/documents";
 import { assertAnchorAdmin } from "./anchor-admin.js";
 import { isPublicationLive } from "./publication-live.js";
 import {
@@ -295,6 +297,24 @@ async function loadTarget(
     workspaceId: row.workspaceId,
     ownerId: row.userId,
   };
+}
+
+/**
+ * Does pod admin's public copy page draw this entity's body (a text
+ * document, `isPublicCopyText`)? What decides whether its page is handed out
+ * as a publication's link when no showcase site is set (`sharePageBase`).
+ */
+async function entityBodyDrawn(
+  database: Db,
+  entityId: string
+): Promise<boolean> {
+  const [row] = await database
+    .select({ type: documents.type })
+    .from(entities)
+    .innerJoin(documents, eq(documents.id, entities.documentId))
+    .where(eq(entities.id, entityId))
+    .limit(1);
+  return isPublicCopyText(row?.type);
 }
 
 async function loadAnchor(
@@ -1260,8 +1280,10 @@ export interface ShareListing {
   guestCount: number | null;
   /**
    * Does this pod hand out a page people read a publication on
-   * (`SYNAP_SHARE_PAGE_URL`)? False = a publication has only its developer
-   * address, so a surface must not promise a page.
+   * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
+   * record whose body pod admin's page draws, pod admin's own `/d/` page)?
+   * False = a publication has only its developer address, so a surface must
+   * not promise a page.
    */
   publicPage: boolean;
   /** True when any list hit {@link LIST_SHARES_CAP}. */
@@ -1300,6 +1322,9 @@ export async function listShares(
   }> = [];
 
   let guestCount: number | null = null;
+  // The record a resource listing is about, when it is an entity: whether a
+  // page link is handed out for it depends on its body (`publicPage`).
+  let pageEntityId: string | null = null;
   let linkWhere;
   if ("anchorProjectId" in req) {
     const anchor = await loadAnchor(database, req.anchorProjectId);
@@ -1355,6 +1380,7 @@ export async function listShares(
       workspaceId: target.workspaceId,
       ownerId: target.ownerId,
     });
+    if (target.kind === "entity") pageEntityId = target.id;
     if (target.kind === "entity") {
       const edges = await database
         .select({ targetEntityId: relations.targetEntityId })
@@ -1463,7 +1489,11 @@ export async function listShares(
     links: rows.map(({ tokenHash, ...r }) => ({ ...r, hasToken: !!tokenHash })),
     publications,
     guestCount,
-    publicPage: sharePageBase() !== undefined,
+    publicPage:
+      sharePageBase({ podAdminDraws: false }) !== undefined ||
+      (pageEntityId !== null &&
+        sharePageBase({ podAdminDraws: true }) !== undefined &&
+        (await entityBodyDrawn(database, pageEntityId))),
     truncated:
       exposures.length >= cap ||
       rows.length >= cap ||

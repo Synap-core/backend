@@ -20,7 +20,9 @@
  * to itself), so an HTML page's own publication is found too. A copy published
  * before the policy was tightened stays live (tightening never retracts), so
  * `policy_denies` still reports it. A refusal reports no publication: the same
- * write floor as `listShares`. A failed read throws, never a calm answer.
+ * write floor as `listShares`, after the same attribution floor as
+ * `publishResource`; it says why (`refusal`). A failed read throws, never a
+ * calm answer.
  *
  * Never a token, its hash, a snapshot value or the share's id.
  */
@@ -31,9 +33,11 @@ import { resourceShares } from "@synap/database/schema";
 import {
   planPublish,
   PublishPolicyDenied,
+  PublishRecordRefused,
   type PublishRequest,
 } from "./publish-service.js";
 import {
+  attributedShareCaller,
   isHumanSession,
   isShareRefusal,
   ownsWorkspace,
@@ -49,9 +53,26 @@ export const PUBLIC_COPY_AVAILABILITY = [
 ] as const;
 export type PublicCopyAvailability = (typeof PUBLIC_COPY_AVAILABILITY)[number];
 
+/**
+ * Why a copy is `refused`, so a surface says which and its one next step:
+ * the record is gone (`not_found`), a document no entity owns (`no_owner`),
+ * a pod-wide record no space's policy covers (`pod_wide`), or this caller may
+ * not publish it (`not_allowed`: no write right, or a key the share doors
+ * refuse).
+ */
+export const PUBLIC_COPY_REFUSALS = [
+  "not_found",
+  "no_owner",
+  "pod_wide",
+  "not_allowed",
+] as const;
+export type PublicCopyRefusal = (typeof PUBLIC_COPY_REFUSALS)[number];
+
 export interface PublicCopyStatus {
   /** May this person publish (or update) a copy of the record now? */
   availability: PublicCopyAvailability;
+  /** `refused` only: why. Null for every other availability. */
+  refusal: PublicCopyRefusal | null;
   /** The space whose policy decides; null when refused. */
   workspaceId: string | null;
   /**
@@ -76,18 +97,27 @@ export interface PublicCopyStatus {
   } | null;
 }
 
-const REFUSED: PublicCopyStatus = {
+const refused = (refusal: PublicCopyRefusal): PublicCopyStatus => ({
   availability: "refused",
+  refusal,
   workspaceId: null,
   canAllowInSpace: false,
   publicPagesOn: null,
   publication: null,
-};
+});
 
 export async function publicCopyStatus(
   actor: ShareActor,
   req: PublishRequest
 ): Promise<PublicCopyStatus> {
+  // The attribution floor `publishResource` runs first: a key the share
+  // doors refuse reads `refused`, so the status and the publish agree.
+  try {
+    attributedShareCaller(actor, "Publishing needs an attributed caller.");
+  } catch (err) {
+    if (isShareRefusal(err)) return refused("not_allowed");
+    throw err;
+  }
   const database = await getDb();
   let availability: PublicCopyAvailability;
   let record: PublishPolicyDenied["record"];
@@ -105,7 +135,13 @@ export async function publicCopyStatus(
       err instanceof TRPCError && err.cause instanceof PublishPolicyDenied
         ? err.cause
         : null;
-    if (!denied) return REFUSED;
+    if (!denied) {
+      return refused(
+        err instanceof TRPCError && err.cause instanceof PublishRecordRefused
+          ? err.cause.reason
+          : "not_allowed"
+      );
+    }
     availability = "policy_denies";
     record = denied.record;
   }
@@ -144,6 +180,7 @@ export async function publicCopyStatus(
   const row = rows[0];
   return {
     availability,
+    refusal: null,
     workspaceId: record.workspaceId,
     canAllowInSpace: owns,
     publicPagesOn,

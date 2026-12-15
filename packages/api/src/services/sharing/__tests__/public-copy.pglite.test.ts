@@ -24,7 +24,13 @@
  *   - a policy tightened later keeps the live copy live (`policy_denies`
  *     with the publication still live: "it stays readable, can't be updated");
  *   - revoked, expired and never-minted tokens answer the SAME 404, byte for
- *     byte, and a revoked copy is no longer the record's publication.
+ *     byte, and a revoked copy is no longer the record's publication;
+ *   - `refused` says why (missing, no owning entity, pod-wide, not allowed),
+ *     and a key the share doors refuse reads `refused` as its publish is
+ *     refused (the status runs publish's attribution floor);
+ *   - a body pod admin's page does not draw (a file) gets no console link,
+ *     and the listing's `publicPage` follows the body;
+ *   - a body too long to parse is served as written, its ids still redacted.
  *
  * What this cannot see: the console's rendering (pod admin's own tests), the
  * production gate's proposal insert, object-storage checkpoints.
@@ -84,6 +90,19 @@ const ENT = randomUUID(); // the record whose body is D
 const D = randomUUID(); // the document shared from its Share button
 const V = randomUUID(); // D's checkpoint
 const MENTIONED = randomUUID(); // a record the body embeds
+const ENT_PDF = randomUUID(); // a record whose body is a file
+const D_PDF = randomUUID();
+const ORPHAN = randomUUID(); // a text document no entity owns
+const POD_WIDE = randomUUID(); // a record in no space
+const ENT_BIG = randomUUID(); // a record whose body is too long to parse
+const D_BIG = randomUUID();
+const BIG_BODY = [
+  `:::synap-entity{id="${MENTIONED}"}`,
+  "The figures we agreed on.",
+  ":::",
+  "",
+  "x".repeat(1_000_001),
+].join("\n");
 
 const BODY = [
   "# Offer",
@@ -215,6 +234,24 @@ beforeAll(async () => {
     `insert into entities (id, user_id, workspace_id, title, properties) values ($1,$2,$3,'Private figures','{}'::jsonb)`,
     [MENTIONED, A, W]
   );
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type, mime_type, current_version, content_revision) values
+       ($1,$4,$5,'Scan','pdf','application/pdf',1,1),
+       ($2,$4,$5,'Loose note','markdown','text/markdown',1,1),
+       ($3,$4,$5,'Long notes','markdown','text/markdown',1,1)`,
+    [D_PDF, ORPHAN, D_BIG, A, W]
+  );
+  await q(
+    `insert into document_versions (id, document_id, version, content, author, author_id) values ($1,$2,1,$3,'human',$4)`,
+    [randomUUID(), D_BIG, BIG_BODY, A]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, title, document_id, properties) values
+       ($1,$3,$4,'Scan',$2,'{}'::jsonb),
+       ($5,$3,$4,'Long notes',$6,'{}'::jsonb),
+       ($7,$3,null,'Pod-wide note',null,'{}'::jsonb)`,
+    [ENT_PDF, D_PDF, A, W, ENT_BIG, D_BIG, POD_WIDE]
+  );
 }, 120_000);
 
 afterAll(() => {
@@ -256,6 +293,7 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
     const owner = await person(A).publicCopy(DOC);
     expect(owner).toEqual({
       availability: "policy_denies",
+      refusal: null,
       workspaceId: W,
       canAllowInSpace: true,
       publicPagesOn: true,
@@ -276,6 +314,7 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
   it("a stranger to the space is refused, and learns nothing about a copy", async () => {
     expect(await person(R).publicCopy(DOC)).toEqual({
       availability: "refused",
+      refusal: "not_allowed",
       workspaceId: null,
       canAllowInSpace: false,
       publicPagesOn: null,
@@ -387,5 +426,73 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
     expect((await person(A).publicCopy(DOC)).publication).toMatchObject({
       live: false,
     });
+  });
+
+  it("`refused` says why: a missing record, a document no entity owns, a pod-wide record", async () => {
+    const ask = (resourceType: "entity" | "document", resourceId: string) =>
+      person(A).publicCopy({ resourceType, resourceId });
+    expect(await ask("entity", randomUUID())).toMatchObject({
+      availability: "refused",
+      refusal: "not_found",
+      publication: null,
+    });
+    expect((await ask("document", ORPHAN)).refusal).toBe("no_owner");
+    expect((await ask("entity", POD_WIDE)).refusal).toBe("pod_wide");
+    expect((await ask("document", D)).refusal).toBeNull();
+  });
+
+  it("a key the share doors refuse reads `refused`, as its publish is refused (one floor)", async () => {
+    const bareKey = sharesRouter.createCaller({
+      authenticated: true,
+      userId: A,
+      keyType: "user_pat",
+      workspaceId: null,
+    } as never);
+    expect(await bareKey.publicCopy(DOC)).toMatchObject({
+      availability: "refused",
+      refusal: "not_allowed",
+      publication: null,
+    });
+    await expect(bareKey.publish(DOC)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("a body the console's page does not draw (a file) gets no console link; a text body does; the listing says the same", async () => {
+    const pdf = await person(A).publish({
+      resourceType: "document",
+      resourceId: D_PDF,
+    });
+    if (pdf.status === "proposed") throw new Error("unreachable");
+    expect(pdf.token).toEqual(expect.any(String));
+    expect(pdf).not.toHaveProperty("pageUrl");
+    expect(
+      (
+        await person(A).listShares({
+          resourceType: "entity",
+          resourceId: ENT_PDF,
+        })
+      ).publicPage
+    ).toBe(false);
+    expect(
+      (await person(A).listShares({ resourceType: "entity", resourceId: ENT }))
+        .publicPage
+    ).toBe(true);
+  });
+
+  it("a body too long to read as markdown is served as written (its embed directive raw), every id still redacted", async () => {
+    const big = await person(A).publish({
+      resourceType: "document",
+      resourceId: D_BIG,
+    });
+    if (big.status === "proposed") throw new Error("unreachable");
+    const read = await readPublic(big.token!);
+    expect(read.status).toBe(200);
+    const body = JSON.parse(read.text);
+    expect(body.body.format).toBe("markdown");
+    expect(body.body.content.length).toBeGreaterThan(1_000_000);
+    expect(body.body.content).toContain(":::synap-entity");
+    expect(read.text).not.toContain(MENTIONED);
+    expect(read.text).not.toMatch(UUID);
   });
 });

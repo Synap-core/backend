@@ -33060,9 +33060,18 @@ declare const PUBLIC_COPY_AVAILABILITY: readonly [
 	"refused"
 ];
 export type PublicCopyAvailability = (typeof PUBLIC_COPY_AVAILABILITY)[number];
+declare const PUBLIC_COPY_REFUSALS: readonly [
+	"not_found",
+	"no_owner",
+	"pod_wide",
+	"not_allowed"
+];
+export type PublicCopyRefusal = (typeof PUBLIC_COPY_REFUSALS)[number];
 export interface PublicCopyStatus {
 	/** May this person publish (or update) a copy of the record now? */
 	availability: PublicCopyAvailability;
+	/** `refused` only: why. Null for every other availability. */
+	refusal: PublicCopyRefusal | null;
 	/** The space whose policy decides; null when refused. */
 	workspaceId: string | null;
 	/**
