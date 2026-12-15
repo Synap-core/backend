@@ -3008,6 +3008,22 @@ export interface AgentTemplateRef {
 	 * the official template's when built in; `null` = it declares none.
 	 */
 	run: AgentTemplateRun | null;
+	/**
+	 * One of Synap's own templates (`agent_templates.official`, 0526: installed
+	 * from the official source AND published by the official vendor) whose
+	 * wake is still the catalog's (equal to the update baseline's): a local
+	 * edit of the wake, or "Keep mine" over a catalog update, serves false
+	 * until it equals the baseline again; an Undo of an applied wake update
+	 * serves false until the catalog's wake is applied again. A row installed
+	 * before 0526 serves false until the catalog pass settles it, and a
+	 * definition a person supplied is never official. Built in
+	 * (`version: null`) runs the official template's own wake, so true. A
+	 * computer's worker re-pins a changed wake of an official template (its
+	 * update the person applied on the pod) without asking at a terminal;
+	 * anything else still asks. Absent (an older pod) = not known to be
+	 * official: ask.
+	 */
+	official?: boolean;
 }
 /** What a person can choose: Synap AI, or one of their agents. */
 export type RunChoice = {
@@ -4336,6 +4352,18 @@ export interface ObjectNext {
 	 */
 	moveTo?: string;
 }
+declare const PROMOTE_TO_BODY_REFUSALS: readonly [
+	"not_body_property",
+	"empty_value",
+	"body_exists",
+	"agent_caller"
+];
+export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
+declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
+	"edited_since",
+	"not_promoted"
+];
+export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
 /**
  * The kind of object on one end of a relation edge.
  *
@@ -12538,18 +12566,6 @@ export interface GuidelineValue {
 	text: string;
 	posture?: "auto" | "propose";
 }
-declare const PROMOTE_TO_BODY_REFUSALS: readonly [
-	"not_body_property",
-	"empty_value",
-	"body_exists",
-	"agent_caller"
-];
-export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
-declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
-	"edited_since",
-	"not_promoted"
-];
-export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
 /**
  * Field errors of a refused input: dotted input path (`items.0.title`) →
  * the messages for that field; `""` is the input as a whole.
