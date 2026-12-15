@@ -1096,7 +1096,11 @@ describe("the relay door", () => {
   });
 
   it("WITHDRAW by slot, with no room question, keeps its note on the record", async () => {
+    // The fact carries the session's space, as every slot fact does (a fact
+    // with none never reaches the automation matcher).
+    const space = randomUUID();
     const { sessionId } = await seed({
+      workspaceId: space,
       outputs: [
         {
           kind: "document",
@@ -1123,6 +1127,11 @@ describe("the relay door", () => {
       (e) => e.type === FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE
     );
     expect(withdrawn).toHaveLength(1);
+    expect(
+      h.effects.find(
+        (e) => e.type === FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE
+      )?.workspaceId
+    ).toBe(space);
     expect(withdrawn[0]!.data).toMatchObject({
       sessionId,
       expectedLabel: LABEL,
