@@ -45,6 +45,7 @@ import {
   and,
   db,
   desc,
+  drizzleSql,
   entities,
   eq,
   focusSessions,
@@ -398,6 +399,11 @@ export async function readStatusOf(
         profileId: entities.profileId,
         workspaceId: entities.workspaceId,
         createdAt: entities.createdAt,
+        // Its property keys, for a rule about a thing that carries one
+        // (`status-reactions.ts`, `when.carries`): keys only, never values.
+        propertyKeys: drizzleSql<
+          string[]
+        >`array(select jsonb_object_keys(coalesce(${entities.properties}, '{}'::jsonb)))`,
       })
       .from(entities)
       .where(and(inArray(entities.id, ids), thingStatusFloor(userId))),
@@ -1154,6 +1160,7 @@ export async function readStatusOf(
             id: t.id,
             type: "entity" as const,
             profileId: t.profileId ?? null,
+            propertyKeys: t.propertyKeys ?? [],
           })),
           ...goals.map((g) => ({ id: g.id, type: "goal" as const })),
           ...sessions.map((x) => ({ id: x.id, type: "session" as const })),

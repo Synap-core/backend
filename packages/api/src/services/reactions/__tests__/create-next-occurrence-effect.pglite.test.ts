@@ -130,6 +130,8 @@ import {
   resetReactionEffectsForTests,
 } from "@synap/jobs/utils/reaction-effects.js";
 import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
+import { readStatusReactions } from "../../status/status-reactions.js";
+import { readStatusOf } from "../../status/status-read.js";
 
 const MIGRATION_0523 = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -313,5 +315,33 @@ describe("a repeating thing closed makes its next one (built-in rule)", () => {
     expect(out.applied).toBe(1);
     expect(await nextItems(id)).toHaveLength(1);
     expect(await logCodes()).toEqual(["applied"]);
+  });
+});
+
+describe("the status panel lists the rule only on a thing that carries a repeat", () => {
+  it("by the thing's property keys (`when.carries`)", async () => {
+    const read = await readStatusReactions(OWNER, [
+      { id: "with", type: "entity", propertyKeys: ["dueDate", "repeat"] },
+      { id: "without", type: "entity", propertyKeys: ["dueDate"] },
+    ]);
+    const ids = (id: string) => (read.get(id) ?? []).map((r) => r.ruleId);
+    expect(ids("with")).toContain(REPEAT_NEXT_REACTION_ID);
+    expect(ids("without")).not.toContain(REPEAT_NEXT_REACTION_ID);
+  });
+
+  it("through statusOf, which reads the keys off the row", async () => {
+    const repeating = await task({});
+    const plain = await task({ repeat: null });
+    const out = await readStatusOf(OWNER, [repeating, plain], {
+      include: ["reactions"],
+    });
+    const ruleIds = (id: string) => {
+      const a = out.find((x) => x.id === id) as
+        { reactions?: unknown } | undefined;
+      const list = Array.isArray(a?.reactions) ? a.reactions : [];
+      return (list as Array<{ ruleId: string }>).map((r) => r.ruleId);
+    };
+    expect(ruleIds(repeating)).toContain(REPEAT_NEXT_REACTION_ID);
+    expect(ruleIds(plain)).not.toContain(REPEAT_NEXT_REACTION_ID);
   });
 });

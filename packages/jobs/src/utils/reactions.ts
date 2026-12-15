@@ -45,6 +45,7 @@ import {
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
+import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
 
 /**
  * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
@@ -75,6 +76,14 @@ export interface ReactionWhen {
    * INTO done or lost from an open one, never between two closed options.
    */
   notFromCategory?: readonly LifecycleCategory[];
+  /**
+   * Things only: the rule is about a thing that CARRIES this property (a
+   * `repeat`). NOT a move filter: a move's payload holds no properties, so
+   * the matcher cannot read it; the effect's plan reads it on the row, and a
+   * reader that holds the row (the status panel) lists the rule only on a
+   * thing that carries it.
+   */
+  carries?: string;
 }
 
 /**
@@ -315,6 +324,8 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
       category: ["done", "lost"],
       ownLifecycle: true,
       notFromCategory: ["done", "lost"],
+      // The effect re-reads it (`create-next-occurrence-effect.ts`).
+      carries: REPEAT_PROPERTY,
     },
     via: { link: "subject" },
     do: { effect: "create_next_occurrence" },

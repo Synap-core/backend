@@ -34,6 +34,11 @@ export interface ReactionSubject {
   /** A thing: its kind's slug and profile id (what a declared rule names). */
   profileSlug?: string | null;
   profileId?: string | null;
+  /**
+   * A thing: the property keys it carries, for a rule whose WHEN names one
+   * (`when.carries`). Absent: it carries none.
+   */
+  propertyKeys?: readonly string[];
 }
 
 const SUBJECT_TYPE: Record<StatusOfAnswerType, TransitionSubjectType> = {
@@ -75,6 +80,9 @@ export function ruleFiresOn(
   s: ReactionSubject
 ): boolean {
   if (r.when.subjectType !== SUBJECT_TYPE[s.type]) return false;
+  if (r.when.carries && !s.propertyKeys?.includes(r.when.carries)) {
+    return false;
+  }
   const kinds = r.when.profileSlug;
   return !kinds?.length || (!!s.profileSlug && kinds.includes(s.profileSlug));
 }

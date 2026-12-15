@@ -76,9 +76,11 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
         ? r.declaredOn.source
         : r.declaredOn.target
       : null;
-  const subject = child
-    ? article(child.name.toLowerCase())
-    : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType);
+  const subject =
+    (child
+      ? article(child.name.toLowerCase())
+      : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType)) +
+    (r.when.carries ? ` with a ${r.when.carries}` : "");
   const to = [...(r.when.to ?? []), ...(r.when.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
   );
