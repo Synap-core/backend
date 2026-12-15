@@ -1927,7 +1927,6 @@
                   "maxLength": 200
                 },
                 "subjectKey": {
-                  "description": "With an ask: '<namespace>:<what>' naming its subject, no spaces.",
                   "type": "string",
                   "maxLength": 200,
                   "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
@@ -2321,7 +2320,6 @@
                   "maxLength": 200
                 },
                 "subjectKey": {
-                  "description": "With an ask: '<namespace>:<what>' naming its subject, no spaces.",
                   "type": "string",
                   "maxLength": 200,
                   "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
@@ -3108,7 +3106,6 @@
             "maxLength": 200
           },
           "subjectKey": {
-            "description": "'<namespace>:<what>' naming its subject, no spaces.",
             "type": "string",
             "maxLength": 200,
             "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"

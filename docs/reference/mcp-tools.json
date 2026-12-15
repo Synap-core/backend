@@ -3615,7 +3615,6 @@
                   "maxLength": 200
                 },
                 "subjectKey": {
-                  "description": "With an ask: '<namespace>:<what>' naming its subject, no spaces.",
                   "type": "string",
                   "maxLength": 200,
                   "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
@@ -4183,7 +4182,6 @@
                   "maxLength": 200
                 },
                 "subjectKey": {
-                  "description": "With an ask: '<namespace>:<what>' naming its subject, no spaces.",
                   "type": "string",
                   "maxLength": 200,
                   "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
@@ -5128,12 +5126,7 @@
           "required": false,
           "description": "ONE line: what moves once they answer ('the EU launch deploy')."
         },
-        {
-          "name": "subjectKey",
-          "type": "string",
-          "required": false,
-          "description": "'<namespace>:<what>' naming its subject, no spaces."
-        },
+        { "name": "subjectKey", "type": "string", "required": false },
         {
           "name": "blockedReason",
           "type": "enum",
@@ -5286,7 +5279,6 @@
             "maxLength": 200
           },
           "subjectKey": {
-            "description": "'<namespace>:<what>' naming its subject, no spaces.",
             "type": "string",
             "maxLength": 200,
             "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
