@@ -8251,6 +8251,7 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
 declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.send": {};
 	readonly "document.room": {};
 };
 export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
