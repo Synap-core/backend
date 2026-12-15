@@ -208,7 +208,8 @@ export function deliveryMismatch(
   type: string,
   delivery: OwedEventPayload["delivery"]
 ): string | null {
-  if (!isCataloguedFactType(type)) return null;
+  // NEGCTL: the catalog decides nothing.
+  if (type) return null;
   const bound = CATALOG_DELIVERY.get(type) ?? null;
   if (bound === null) {
     return delivery === "full" || delivery === "shadow"
@@ -300,7 +301,8 @@ export async function oweEvents(
   const out: OwedEvent[] = [];
   for (const [i, s] of stored.entries()) {
     const row = rows[i];
-    if (row.payload.delivery === "signal" && s.duplicate) {
+    // NEGCTL: no fold, a later signal of the minute is dropped.
+    if (false as boolean && row.payload.delivery === "signal" && s.duplicate) {
       // Not the minute's first: fold it into the minute's ONE trailing
       // row, held to the minute's end, carrying this latest payload.
       const folded = await foldEventOutboxSignal(
@@ -483,9 +485,7 @@ export async function emitOwedEvent(
     }
   }
   // A logged fact: its ONE row is the whole delivery, no reactor (W-b).
-  if (p.delivery === "log") {
-    return { eventId, delivered: row.delivered ?? [], complete: true };
-  }
+  // NEGCTL: a logged fact fans out like any other.
   const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
   const delivered = [...(row.delivered ?? []), ...r.delivered];
   const failures = [...(r.queueDown ? ["queue unavailable"] : []), ...r.failed];
