@@ -611,7 +611,7 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
     );
   });
 
-  it("a skill, an automation or a playbook, even in CRM for a `*` pinned to CRM: it would run as the person (founder default, 14 Dec 2026)", async () => {
+  it("a skill, an automation or a new playbook, even in CRM for a `*` pinned to CRM: it would run as the person (decision 15d8816a)", async () => {
     const out = await expectRefused(
       "crmStar",
       {
@@ -638,7 +638,6 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
       "create_automation",
       "update_automation",
       "create_playbook",
-      "update_playbook",
       "update_skill",
     ])
       await expect(
@@ -649,6 +648,115 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
         ),
         op
       ).rejects.toMatchObject({ code: "FORBIDDEN", step: { op } });
+  });
+
+  // Review 8a3cf0d7: the plan and the direct doors read ONE rule for these
+  // six acts (the gate's rung 0, `FENCED_KEY_NEVER_FILES`). Rules out a fork
+  // in either direction: a plan filing what the door refuses, or refusing
+  // the playbook step edit the CRM and Content Studio make through the door.
+  it("files a skill, automation or playbook step exactly when its direct door would (one rule, six acts)", async () => {
+    const pbCrm = randomUUID();
+    const pbBrand = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, workspace_id, name, goal_template) values ($1, $3, $4, 'Follow up', 'Follow up'), ($2, $3, $5, 'Brand review', 'Brand review')`,
+      [pbCrm, pbBrand, OWNER, CRM, BRAND]
+    );
+    const grant = {
+      scopes: [
+        {
+          permissions: [
+            "skill.create",
+            "skill.update",
+            "automation.create",
+            "automation.update",
+            "playbook.create",
+            "playbook.update",
+          ],
+          workspaceIds: [CRM],
+        },
+      ],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    const { grantWriteDenial } =
+      await import("../../../utils/grant-write-check.js");
+    const acts = [
+      {
+        op: "create_skill",
+        subjectType: "skill",
+        action: "create",
+        where: CRM,
+      },
+      {
+        op: "update_skill",
+        subjectType: "skill",
+        action: "update",
+        where: CRM,
+        skillId: randomUUID(),
+      },
+      {
+        op: "create_automation",
+        subjectType: "automation",
+        action: "create",
+        where: CRM,
+      },
+      {
+        op: "update_automation",
+        subjectType: "automation",
+        action: "update",
+        where: CRM,
+        automationId: randomUUID(),
+      },
+      {
+        op: "create_playbook",
+        subjectType: "playbook",
+        action: "create",
+        where: CRM,
+      },
+      {
+        op: "update_playbook",
+        subjectType: "playbook",
+        action: "update",
+        where: CRM,
+        playbookId: pbCrm,
+      },
+      {
+        op: "update_playbook",
+        subjectType: "playbook",
+        action: "update",
+        where: BRAND,
+        playbookId: pbBrand,
+      },
+    ] as const;
+    const verdicts: string[] = [];
+    for (const { subjectType, action, where, ...step } of acts) {
+      const door =
+        (await grantWriteDenial(
+          { subjectType, action, workspaceId: where },
+          grant as never
+        )) === null;
+      const plan = await fenceCaptureGraphOperations(
+        [{ ...step, ref: "x", patch: { name: "Renamed" } } as never],
+        { workspaceId: CRM, bindingCount: 0 },
+        grant
+      ).then(
+        () => true,
+        () => false
+      );
+      expect(plan, `${step.op} in ${where === CRM ? "CRM" : "BRAND"}`).toBe(
+        door
+      );
+      verdicts.push(`${step.op}:${plan ? "files" : "refused"}`);
+    }
+    // And the rule itself: only a playbook's change, where the key may write.
+    expect(verdicts).toEqual([
+      "create_skill:refused",
+      "update_skill:refused",
+      "create_automation:refused",
+      "update_automation:refused",
+      "create_playbook:refused",
+      "update_playbook:files",
+      "update_playbook:refused",
+    ]);
   });
 
   it("a session the key's grant does not allow, in CRM", async () => {

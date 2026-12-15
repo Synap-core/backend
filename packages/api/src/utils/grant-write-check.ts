@@ -72,6 +72,7 @@ import {
 } from "@synap/governance-policy/grants";
 import { covers, placeBeyondPodWideReads } from "@synap-core/types/grants";
 import { noteAccessRefusal } from "../services/access-requests/refusals.js";
+import { isFencedGrant } from "../access/grant-door-fence.js";
 
 export interface GrantWriteInput {
   subjectType: string;
@@ -414,6 +415,56 @@ export async function grantDeniedKey(
 }
 
 /**
+ * What a key limited to spaces may never file, whatever its grant holds
+ * (decision 15d8816a): a skill, an automation or a playbook. Its
+ * instructions, flow or stages run later AS the person, and what they do is
+ * not checked against the key's spaces. Keyed by the grant grammar's subject;
+ * the capture plan refuses the same steps in the same words, a playbook's
+ * change included (`fenceCaptureGraphOperations`).
+ */
+export const FENCED_KEY_NEVER_FILES = {
+  skill:
+    "A key limited to spaces cannot file a skill: an agent would follow it as you, beyond those spaces.",
+  automation:
+    "A key limited to spaces cannot file an automation: it would run as you, beyond those spaces.",
+  playbook:
+    "A key limited to spaces cannot file a playbook: its steps would run as you, beyond those spaces.",
+} as const;
+
+/**
+ * The acts that FILE one ({@link FENCED_KEY_NEVER_FILES}): a create, or a
+ * change of a skill or an automation. A change of a playbook stays with the
+ * grant: a pod app edits a step of a playbook in its own space with the
+ * `playbook.update` the person gave it by name (site-crm, site-content-studio
+ * "edit a step of one of your processes"), and a new playbook is refused.
+ */
+const FILING_ACTIONS: Readonly<
+  Record<keyof typeof FENCED_KEY_NEVER_FILES, ReadonlySet<string>>
+> = {
+  skill: new Set(["create", "update"]),
+  automation: new Set(["create", "update"]),
+  playbook: new Set(["create"]),
+};
+
+/**
+ * The refusal of a fenced key filing a skill, an automation or a playbook
+ * ({@link FENCED_KEY_NEVER_FILES}), on every door that passes the gate's rung
+ * 0; null otherwise. Before the grant's own patterns and its named
+ * permissions: no pattern a fenced key holds lets it through.
+ */
+function fencedFilingDenial(
+  input: GrantWriteInput,
+  grant: KeyGrant
+): { key: string; message: string } | null {
+  if (!isFencedGrant(grant)) return null;
+  const { subject, action } = grantRequestKey(input.subjectType, input.action);
+  if (!Object.hasOwn(FENCED_KEY_NEVER_FILES, subject)) return null;
+  const kind = subject as keyof typeof FENCED_KEY_NEVER_FILES;
+  if (!FILING_ACTIONS[kind].has(action)) return null;
+  return { key: `${subject}.${action}`, message: FENCED_KEY_NEVER_FILES[kind] };
+}
+
+/**
  * null when the write may proceed (no grant, or the grant permits it); a
  * denial reason otherwise. `grant` defaults to the request's ambient grant.
  */
@@ -422,6 +473,15 @@ export async function grantWriteDenial(
   grant: KeyGrant | undefined = getRequestGrant()
 ): Promise<string | null> {
   if (!grant) return null;
+  // Never widenable, so no access request is filed for it.
+  const fenced = fencedFilingDenial(input, grant);
+  if (fenced) {
+    recordGrantDenial(fenced.message, fenced.key, {
+      workspaceId: input.workspaceId ?? null,
+      clientId: grant.clientId ?? null,
+    });
+    return fenced.message;
+  }
   const denied = await grantDeniedKey(input, grant);
   if (!denied) return null;
   const message = `This key's grant does not allow "${denied.key}"${

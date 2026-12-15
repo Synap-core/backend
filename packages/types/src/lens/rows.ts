@@ -433,7 +433,8 @@ export function proposalFateLine(
 /**
  * The "If you ignore it" sentence: what silence DOES, where
  * {@link proposalFateLine} names where the item stands. Review later says
- * the row is out of the count and ends unanswered; `objectWork` still waiting
+ * the row is out of the count and ends unanswered (or only that it is out of
+ * the count, when nothing ends it); `objectWork` still waiting
  * says it leaves the count after the Review later clock and then ends
  * (`proposalClass` is the display row's, the class the fate rule reads), a
  * message to send outside says only that it ends (it never leaves the count),
@@ -451,16 +452,21 @@ export function proposalFateConsequence(
     now?: number;
   } = {}
 ): string {
-  if (fate.kind === "review_later") return FATE_COPY.reviewLaterIfIgnored;
-  if (
-    fate.kind === "until_decided" &&
+  // It ends when the server stamped its end (the end clock,
+  // `unansweredEndsAt`), or, from a door that stamps none, when its class ages.
+  const ends =
+    (fate.kind === "review_later" || fate.kind === "until_decided") &&
     (fate.endsAt != null ||
       agesOutUnanswered({
         proposalClass: opts.proposalClass,
         proposalType: opts.proposalType,
         waits: opts.waits,
-      }))
-  ) {
+      }));
+  if (fate.kind === "review_later")
+    return ends
+      ? FATE_COPY.reviewLaterIfIgnored
+      : FATE_COPY.reviewLaterKeptIfIgnored;
+  if (fate.kind === "until_decided" && ends) {
     return isOutboundSendProposal(opts.proposalType)
       ? FATE_COPY.endsIfIgnored
       : FATE_COPY.leavesCountIfIgnored;
