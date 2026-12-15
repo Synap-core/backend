@@ -2571,7 +2571,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
--- `tried_at`: 0496. `home`: 0512.
+-- `tried_at`: 0496. `home`: 0512. `official`: 0526.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2581,6 +2581,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "aliases"      jsonb   NOT NULL DEFAULT '[]',
   "worker"       boolean NOT NULL DEFAULT false,
   "tried"        boolean NOT NULL DEFAULT false,
+  "official"     boolean,
   "detect"       jsonb,
   "wake"         jsonb,
   "practices"    jsonb   NOT NULL DEFAULT '{"skills":[]}',

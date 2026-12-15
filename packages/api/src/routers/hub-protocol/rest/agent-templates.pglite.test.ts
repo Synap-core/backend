@@ -124,14 +124,15 @@ async function template(
   slug: string,
   over: {
     tried?: boolean;
+    official?: boolean;
     triedHash?: string | null;
     mcp?: unknown;
     home?: unknown;
   } = {}
 ) {
   await q(
-    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata, home)
-     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb,$11::jsonb)`,
+    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata, home, official)
+     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb,$11::jsonb,$12)`,
     [
       randomUUID(),
       slug,
@@ -152,6 +153,7 @@ async function template(
         },
       }),
       over.home === undefined ? null : JSON.stringify(over.home),
+      over.official ?? false,
     ]
   );
 }
@@ -209,7 +211,7 @@ beforeAll(async () => {
     run: RUN as never,
   });
   // Catalog-tried (official), never run here.
-  await template("claude-code", { tried: true, home: HOME });
+  await template("claude-code", { tried: true, home: HOME, official: true });
   // Not tried by the catalog, proved on this pod with THIS wake and run.
   await template("hermes", { triedHash: proved, mcp: MCP });
   // A third-party template proved by a run of an OLDER wake or run.
@@ -254,6 +256,7 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
         "run",
         "wake",
         "timeoutSeconds",
+        "official",
       ].sort()
     );
     expect(bySlug.get("hermes")).toMatchObject({
@@ -279,6 +282,23 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
       hermes: true,
       "acme/codex": false,
     });
+  });
+
+  it("serves whether each is Synap's own (0526): a worker re-pins only an official template's changed wake", async () => {
+    const body = (await (await get("computer", "/agent-templates")).json()) as {
+      templates: Lean[];
+    };
+    expect(
+      Object.fromEntries(body.templates.map((t) => [t.slug, t.official]))
+    ).toEqual({
+      "claude-code": true,
+      hermes: false,
+      "acme/codex": false,
+    });
+    const one = (await (
+      await get("computer", "/agent-templates/claude-code")
+    ).json()) as { template: Lean };
+    expect(one.template.official).toBe(true);
   });
 
   it("answers the person's own key too", async () => {

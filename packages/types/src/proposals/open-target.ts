@@ -22,7 +22,8 @@
  *   - any other create still waiting, a create refused (no object, nor ever
  *     one), a create with no readable target id; a delete or removal (the
  *     object is going away; no door files a document delete for review);
- *   - a capture graph (many objects at once);
+ *   - a capture graph (many objects at once), or an item pack (N records
+ *     reviewed item by item; its target is the pack's own id, no object);
  *   - a failed or stopped approval, a withdrawn or expired request (the
  *     request page owns their next step);
  *   - a target no object page draws a change on (outside-world actions, tool
@@ -31,7 +32,7 @@
  */
 
 import { resolveProposalAction } from "./action.js";
-import { isProposalGraph } from "./landed.js";
+import { isItemPackProposal, isProposalGraph } from "./landed.js";
 import { isLikelyUUID } from "./proposal-utils.js";
 import { normalizeObjectKind } from "../vocabulary/object-kinds.js";
 
@@ -151,7 +152,7 @@ export function proposalOpenTarget(
 ): ProposalOpenTarget | null {
   if (details) return null;
   if (!OPENS_ON_OBJECT.has(p.status)) return null;
-  if (isProposalGraph(p)) return null;
+  if (isProposalGraph(p) || isItemPackProposal(p)) return null;
   const action = resolveProposalAction({
     proposalType: p.proposalType ?? "",
     data: p.data,

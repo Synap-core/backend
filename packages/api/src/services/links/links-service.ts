@@ -41,6 +41,7 @@ import {
   or,
   inArray,
   links,
+  liveLinkWhere,
   LINK_UNIQUE_EDGE_CONFLICT,
   playbookAutomations,
 } from "@synap/database";
@@ -474,6 +475,9 @@ export async function createLink(
       toId: input.toId,
       linkType: input.linkType,
       metadata: input.metadata ?? {},
+      // Written, never left to the column default: what is live is what
+      // `liveLinkWhere` reads (links plan L4).
+      state: "active" as const,
     })
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning();
@@ -505,6 +509,7 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
         toId: input.toId,
         linkType: input.linkType,
         metadata: input.metadata ?? {},
+        state: "active" as const,
       }))
     )
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
@@ -517,6 +522,9 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
  * Return EVERY edge touching (type, id) on either end — the one query that
  * powers a detail page's related panel + the capability graph:
  *   WHERE (from_type, from_id) = (type, id) OR (to_type, to_id) = (type, id)
+ *
+ * LIVE only (`liveLinkWhere`, links plan L4): a released or voided link is
+ * not related any more; its history is `readEdgeViews({ history: true })`.
  *
  * SCOPED: results are restricted to edges the user may see —
  * `userVisibleWhere(links.workspaceId, userId)` = pod-wide (workspaceId NULL)
@@ -539,7 +547,10 @@ export async function getLinksFor(
         or(
           and(eq(links.fromType, type), eq(links.fromId, id)),
           and(eq(links.toType, type), eq(links.toId, id))
-        )
+        ),
+        // What is linked NOW (links plan L4): a released or voided link is
+        // history, read through `readEdgeViews({ history: true })`.
+        liveLinkWhere()
       )
     );
 
@@ -624,7 +635,9 @@ export async function getCapabilityMemberParts(
       and(
         eq(links.toType, "capability"),
         inArray(links.toId, capabilityIds),
-        eq(links.linkType, "member_of")
+        eq(links.linkType, "member_of"),
+        // A part that left the container is not one of its parts now.
+        liveLinkWhere()
       )
     );
   // Dedup by kind+id so a part shared by two granted containers (or a duplicate

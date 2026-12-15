@@ -59,6 +59,7 @@ import {
   TrackRepository,
   and,
   applyStatusMove,
+  claimWait,
   readPodAiAvailability,
   db,
   desc,
@@ -653,6 +654,12 @@ export async function handleHoldResume(
 ): Promise<{ resumed: number; skipped: number }> {
   const moved = data.awaiting;
   const devFact = data.devFact ? parseHoldDevRef(data.devFact) : null;
+  // The job's clock, read at each claim: `now` moved on by the time this job
+  // has run. A sweep that grades several gates (seconds per judge call) never
+  // takes a claim already run out, which would let a Wait's own job grade
+  // the same gate in parallel (review of #1952).
+  const startedMs = Date.now();
+  const clock = () => new Date(now.getTime() + (Date.now() - startedMs));
   let held: Array<{
     h: CurrentHold;
     reason: string;
@@ -770,7 +777,46 @@ export async function handleHoldResume(
       // A check gate's own hold is never un-paused here: only its check
       // passing releases it (a stale session's included: it is left as is).
       if (isCheckGateHold(h)) {
-        const graded = await regradeAiHeldGate(h);
+        // ONE runner (W-off-a): the hold's Wait grades it too
+        // (`regrade_gate`), so the judge runs only for whoever claims that
+        // Wait; another claim still running leaves it to its holder. The
+        // claim holds until the AI service's cache could have caught up (the
+        // retry's delay), counted from the claim itself. A hold with no Wait
+        // (none bound yet) is graded as before.
+        if (h.hold.waitId) {
+          const claimAt = clock();
+          const claim = await claimWait(
+            db,
+            {
+              id: h.hold.waitId,
+              until: new Date(claimAt.getTime() + AI_HOLD_RETRY_AFTER_S * 1000),
+            },
+            claimAt
+          );
+          if (claim.status === "leased") continue;
+          // The Wait ended after this job listed the hold (it passed, the
+          // gate was re-held, or a door ended it): the listed hold may be
+          // stale. Grade only when that very hold still stands; else the
+          // judge (a paid call) would grade whatever gate the session is at
+          // now (review of #1952).
+          if (claim.status !== "claimed") {
+            const [still] = await listHolds(
+              db,
+              {
+                subjects: [
+                  {
+                    subjectType: h.subjectType,
+                    subjectId: h.subjectId,
+                    facetId: h.facetId,
+                  },
+                ],
+              },
+              claimAt
+            );
+            if (still?.transitionId !== h.transitionId) continue;
+          }
+        }
+        const graded = await regradeCheckGateHold(h);
         if (graded === "passed") resumed++;
         if (graded === "held" && ai) aiStillHeld = true;
         continue;
@@ -843,7 +889,13 @@ function isCheckGateHold(h: CurrentHold): boolean {
   return isCheckGateHoldOf(h.subjectType, h.hold);
 }
 
-async function regradeAiHeldGate(
+/**
+ * Grade a check gate's hold again through the api's slot (above): THE call
+ * hold-resume and a check gate's Wait (`regrade_gate`, workers/waits.ts)
+ * share. Each claims the hold's Wait first (`claimWait`), so the dual-run
+ * runs the judge once.
+ */
+export async function regradeCheckGateHold(
   h: CurrentHold
 ): Promise<"not_gate" | "passed" | "held"> {
   if (!aiHeldGateRegrader) {

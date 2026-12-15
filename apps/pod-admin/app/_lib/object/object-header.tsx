@@ -17,7 +17,7 @@
  */
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { ProfileIdentityInput } from "@synap-core/types/vocabulary";
 import {
@@ -100,6 +100,14 @@ export interface ObjectHeaderProps {
   provenance?: ReactNode;
 }
 
+/** The browser tab's title for an object page: its name, or null when it has none. */
+export function documentTitleOf(
+  title: string | null | undefined
+): string | null {
+  const name = title?.trim();
+  return name ? name : null;
+}
+
 export function ObjectHeader({
   kind,
   profile,
@@ -116,6 +124,13 @@ export function ObjectHeader({
 }: ObjectHeaderProps) {
   const Icon = kindIcon(kind, profile);
   const nounLine = noun ?? kindLabel(kind);
+  // The tab and the route announcer say the object's name, never its kind
+  // alone ("Entity"): WCAG 2.4.2 (review 0d30741a). The server's title is
+  // the kind until the object is read.
+  const tabTitle = documentTitleOf(title);
+  useEffect(() => {
+    if (tabTitle) document.title = tabTitle;
+  }, [tabTitle]);
   return (
     <header className="flex flex-col gap-3">
       {breadcrumb && breadcrumb.length > 0 && (

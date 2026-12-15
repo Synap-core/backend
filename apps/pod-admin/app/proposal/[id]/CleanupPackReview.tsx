@@ -18,6 +18,9 @@
  *             its reason, being undone, undone, left out); an applied item
  *             whose action has an undo offers Undo (`proposals.revertItem`).
  *
+ * An update pack (`entity/update_pack`, `update-pack-model.ts`) is drawn by
+ * the same rows: each item's change as its why, Apply or Leave out.
+ *
  * A pack with no readable item is a failed read, never an empty one.
  */
 
@@ -35,7 +38,6 @@ import { kindIcon, kindLabel } from "../../_lib/object/kind-icon";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import {
-  PACK_ITEM_DECISIONS,
   PACK_ROWS_SHOWN,
   decisionWrite,
   rowOutcomeState,
@@ -115,10 +117,12 @@ function Facts({ row, t }: { row: CleanupPackRow; t: T }) {
  */
 function DecisionMenu({
   proposalId,
+  review,
   row,
   t,
 }: {
   proposalId: string;
+  review: Review;
   row: CleanupPackRow;
   t: T;
 }) {
@@ -180,7 +184,7 @@ function DecisionMenu({
           selectedKeys={new Set([row.decision])}
           onAction={(key) => choose(String(key) as PackItemDecision)}
         >
-          {PACK_ITEM_DECISIONS.map((d) => (
+          {review.decisions.map((d) => (
             <DropdownItem
               key={d}
               description={t(DECISION_WORDS[d].hint)}
@@ -283,7 +287,12 @@ function PackRow({
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <Subject row={row} />
         {review.decidable ? (
-          <DecisionMenu proposalId={proposalId} row={row} t={t} />
+          <DecisionMenu
+            proposalId={proposalId}
+            review={review}
+            row={row}
+            t={t}
+          />
         ) : review.applied || row.outcome ? (
           /* A failed approval may still have applied some items: what the
              pod recorded is said; Undo only on an applied pack. */

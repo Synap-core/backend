@@ -27,6 +27,8 @@ export const en = {
   "decideThere.text":
     "This change needs a choice that only its request page offers: which existing record it means, or the values it runs with.",
   "decideThere.door": "Decide on the request page",
+  // Decided here, but the request could not be read again to draw its line.
+  "decided.unread": "Decided. This page couldn’t show it yet: reload it.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -50,6 +52,8 @@ export const fr: Catalog<typeof en> = {
   "decideThere.text":
     "Cette modification demande un choix que seule sa page de demande propose : l’enregistrement existant qu’elle désigne, ou les valeurs avec lesquelles elle s’exécute.",
   "decideThere.door": "Décider sur la page de la demande",
+  "decided.unread":
+    "C’est décidé. Cette page n’a pas encore pu l’afficher : rechargez-la.",
 };
 
 export const PROPOSED_CHANGES_CATALOGS = { en, fr };

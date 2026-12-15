@@ -133,7 +133,11 @@ export interface WaitRecord {
   /** The `until` ref in its one spelling (`waitUntilOf`). */
   untilRef: string;
   untilTo: string | null;
-  /** When a `date:` Wait comes due; null for every other ref. */
+  /**
+   * When the minute tick sends it: a `date:` Wait's due time; for any Wait,
+   * a claim's or a deferred re-check's time (an effect that runs outside a
+   * transaction); else null.
+   */
   untilAt: Date | null;
   then: WaitEffect;
   lapsesAt: Date | null;

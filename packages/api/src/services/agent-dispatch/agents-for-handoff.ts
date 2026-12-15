@@ -358,6 +358,7 @@ function deriveAgentRow(
         version: resolved.version,
         wake: resolved.wake,
         run: resolved.run,
+        official: resolved.official,
       }
     : null;
   const paused = r.pausedAt != null;

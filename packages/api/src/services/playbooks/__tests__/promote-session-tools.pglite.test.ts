@@ -89,6 +89,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
   );
+  // The real column default (0495): the hand-built DDL emits none, and a
+  // live read (`liveLinkWhere`, links plan L4) skips a link with no state.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Studio',$2,'{}'::jsonb)`,
