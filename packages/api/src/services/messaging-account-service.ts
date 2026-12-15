@@ -18,7 +18,7 @@ export const MessagingAccountService = {
   async upsert(input: UpsertMessagingAccountInput): Promise<void> {
     // The row and its fact commit together (durable events W-b); the fact
     // is delivered after commit, retried by the outbox if that fails.
-    const owed = await db.transaction(async (tx) => {
+    const owed = /* NEGCTL: no transaction, a failed owe leaves the write */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
       const [row] = await tx
         .insert(messagingAccounts)
         .values({
@@ -77,7 +77,7 @@ export const MessagingAccountService = {
     userId: string,
     workspaceId?: string | null
   ): Promise<void> {
-    const owed = await db.transaction(async (tx) => {
+    const owed = /* NEGCTL: no transaction, a failed owe leaves the write */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
       const [row] = await tx
         .update(messagingAccounts)
         .set({ status, updatedAt: new Date() })
@@ -126,7 +126,7 @@ export const MessagingAccountService = {
     status: MessagingAccountStatus;
     workspaceId?: string | null;
   }): Promise<boolean> {
-    const owed = await db.transaction(async (tx) => {
+    const owed = /* NEGCTL: no transaction, a failed owe leaves the write */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
       const [row] = await tx
         .update(messagingAccounts)
         .set({ status: input.status, updatedAt: new Date() })

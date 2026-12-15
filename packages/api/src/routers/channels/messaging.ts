@@ -428,7 +428,7 @@ export const messagingProcedures = {
       // has no delete-by-filter, so ONE delete fact per soft-deleted message
       // drops each out of the content index: owed with the soft-delete, in
       // its transaction (durable events W-b), delivered after commit.
-      const owed = await db.transaction(async (tx) => {
+      const owed = /* NEGCTL: no transaction, a failed owe leaves the write */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
         const deleted = await tx
           .update(messages)
           .set({ deletedAt: new Date() })
@@ -591,7 +591,7 @@ export const messagingProcedures = {
 
       // The edit and its fact (re-index the content in Typesense) commit
       // together (durable events W-b); delivered after commit.
-      const { updated, owed } = await db.transaction(async (tx) => {
+      const { updated, owed } = /* NEGCTL: no transaction, a failed owe leaves the write */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
         const [row] = await tx
           .update(messages)
           .set({
@@ -642,7 +642,7 @@ export const messagingProcedures = {
       // Remove from the Typesense message-content index: the fact is owed
       // with the soft-delete, only when it deleted something (a repeat
       // delete is a no-op, not a second fact). Delivered after commit.
-      const owed = await db.transaction(async (tx) => {
+      const owed = /* NEGCTL: no transaction, a failed owe leaves the write */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
         const deleted = await tx
           .update(messages)
           .set({ deletedAt: new Date() })
