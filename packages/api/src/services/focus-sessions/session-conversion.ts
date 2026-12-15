@@ -45,7 +45,9 @@ import { safeRevert } from "../reversibility/safe-revert.js";
 import { mergeSessionMetadata } from "./session-metadata.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
+  FOCUS_SESSION_PROMOTE_ACTION,
   FOCUS_SESSION_REVERT_ACTION,
+  FOCUS_SESSION_SPAWN_PROJECT_ACTION,
 } from "./lifecycle-events.js";
 
 /** The kinds a session can be converted INTO. */
@@ -120,12 +122,12 @@ export async function recordConversion(params: {
   userId: string;
   /**
    * The conversion's event (`focus_session.spawned_project` /
-   * `focus_session.promoted`): OWED in the stamp's transaction
-   * (durable-events E2, FULL) and delivered after commit, its history row
-   * first, then every reactor. `data` sees the receipt (the rename).
+   * `focus_session.promoted_playbook`, its verb named by `kind`): OWED in the
+   * stamp's transaction (durable-events E2, FULL) and delivered after commit,
+   * its history row first, then every reactor. `data` sees the receipt (the
+   * rename).
    */
   event: {
-    action: string;
     agentUserId?: string | null;
     source: string;
     data: (receipt: {
@@ -158,7 +160,10 @@ export async function recordConversion(params: {
       .where(eq(focusSessions.id, session.id));
     return oweEvent(tx, {
       subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      action: event.action,
+      action:
+        kind === "project"
+          ? FOCUS_SESSION_SPAWN_PROJECT_ACTION
+          : FOCUS_SESSION_PROMOTE_ACTION,
       subjectId: session.id,
       userId,
       workspaceId: session.workspaceId ?? null,
