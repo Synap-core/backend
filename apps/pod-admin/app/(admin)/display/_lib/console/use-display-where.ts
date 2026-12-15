@@ -45,8 +45,8 @@ export function useDisplayWhere(): DisplayWhereRead {
   const spaceIds = census.data?.projectSpaceIds;
   const { refetch } = census;
   const projectSpaces: ProjectSpaces = useMemo(
-    () => (project.isError ? "failed" : spaceIds ? [...spaceIds] : "loading"),
-    [project.isError, spaceIds]
+    () => (census.isError ? "failed" : spaceIds ? [...spaceIds] : "loading"),
+    [census.isError, spaceIds]
   );
   return useMemo(
     () => ({
