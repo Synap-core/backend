@@ -64,6 +64,10 @@ import {
   proposalRequester,
   type ProposalPrincipalView,
 } from "@synap-core/types/proposals";
+import {
+  fateEndsAt,
+  type ProposalFate,
+} from "@synap-core/types/proposals/fate";
 
 export type ReviewGroup = "access" | "changes" | "asks";
 
@@ -167,6 +171,8 @@ export interface ProposalFacts {
   data?: unknown;
   /** The request payload (`request.data`), where an entity proposal names its kind. */
   requestData?: unknown;
+  /** Its fate on silence, as the pod stamps it: when it ends unanswered. */
+  fate?: ProposalFate | null;
 }
 
 /** What the row's one verb opens. */
@@ -311,6 +317,12 @@ export function isRemoval(
   return typeof data?.verbId === "string" && action(data.verbId);
 }
 
+/** The earliest of these end times (ISO), or null when none ends. */
+function firstEnd(ends: readonly (string | null)[]): string | null {
+  const known = ends.filter((e): e is string => !!e).sort();
+  return known[0] ?? null;
+}
+
 function iso(at: string | Date | null | undefined): string | null {
   if (!at) return null;
   const d = at instanceof Date ? at : new Date(at);
@@ -378,7 +390,12 @@ function proposalRow(
     who: (sample && proposalRequester(sample)) || sample?.agentName || null,
     where: sample?.workspaceName || s.source?.label || null,
     reason: null,
-    expiresAt: null,
+    // The pod's ONE end time (the fate's `endsAt`): the first member to end.
+    expiresAt: firstEnd(
+      (members ?? (sampleId ? [sampleId] : [])).map((id) =>
+        fateEndsAt(facts.get(id)?.fate)
+      )
+    ),
     detail: sampleId ? { kind: "proposal", proposalId: sampleId } : null,
     // One request (never a cluster: its members may be about other objects).
     objectHref:
@@ -499,7 +516,8 @@ export function reviewRows(
           ? proposalRow(s, group, facts)
           : askRow(s, lens);
     const occurredAt = iso(s.occurredAt);
-    const expiresAt = proposalExpiresAt(occurredAt, s.lifetimeHours);
+    const expiresAt =
+      proposalExpiresAt(occurredAt, s.lifetimeHours) ?? shape.expiresAt;
     const expired = proposalLapsed(expiresAt, now);
     return {
       ...shape,

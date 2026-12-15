@@ -62,6 +62,8 @@ import {
   classifyProposal,
   proposalLifetimeHours,
 } from "./proposal-class.js";
+import { objectWorkProposalSql } from "./proposal-fate.js";
+import { resolveProposalWaits } from "./proposal-waits.js";
 
 const MIN_LIFETIME_MS =
   Math.min(
@@ -500,11 +502,6 @@ export function selectUnansweredIds(
   return out;
 }
 
-/** The newest Later on a request, as SQL (any reader's). */
-const lastSetAsideUntilSql = drizzleSql<
-  Date | string | null
->`(SELECT max(${proposalSnoozes.snoozedUntil}) FROM ${proposalSnoozes} WHERE ${proposalSnoozes.proposalId} = ${proposals.id})`;
-
 /**
  * The line its job's room gets: what ended, why, and what to do. A pod
  * notice (role system); the filing AI reads it in its room, the person sees
@@ -556,67 +553,114 @@ async function tellRoomsOfUnanswered(
   }
 }
 
+/** How many candidates one page of the unanswered sweep reads. */
+export const UNANSWERED_PAGE = 500;
+
 /**
  * Expire the pending requests that ended unanswered ({@link
- * selectUnansweredIds}). Bounded: only pending rows filed before the limit,
- * gates and guests' submissions left out in SQL, and no payload read (the
- * verb, the last revision's time and the newest Later are projected). The write re-asserts `pending`
- * and that nobody set it aside since the read, so a person's Later or
- * decision in between always wins. Returns the ids it moved.
+ * selectUnansweredIds}). Bounded: pages of {@link UNANSWERED_PAGE} pending
+ * rows filed before the limit, oldest first (keyset on filing time and id,
+ * the 0490 index), with the class filter in SQL (`objectWork` only, gates and
+ * guests' submissions left out), the newest Later joined once per page, and
+ * no payload read (the verb, the slot keys a waiting job reads, the last
+ * revision's time). A request something waits on (a slot a job owes, a
+ * paused run; `resolveProposalWaits`) is never ended (founder default, 14 Dec
+ * 2026). The write re-asserts `pending`, that nobody set it aside since the
+ * read, and that the row did not change since the read (a revision or a
+ * decision in between always wins). Returns the ids it moved.
  */
 export async function expireUnansweredRequests(
   now: Date = new Date()
 ): Promise<string[]> {
   const cutoff = new Date(now.getTime() - UNANSWERED_REQUEST_ENDS_AFTER_MS);
-  const candidates = await db
+  const later = db
     .select({
-      id: proposals.id,
-      proposalType: proposals.proposalType,
-      targetType: proposals.targetType,
-      createdAt: proposals.createdAt,
-      verbId: drizzleSql<string | null>`${proposals.data} ->> 'verbId'`,
-      lastRevisedAt: drizzleSql<
-        string | null
-      >`${proposals.revisionHistory} -> -1 ->> 'at'`,
-      lastSetAsideUntil: lastSetAsideUntilSql,
+      proposalId: proposalSnoozes.proposalId,
+      until: drizzleSql<
+        Date | string | null
+      >`max(${proposalSnoozes.snoozedUntil})`.as("until"),
     })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.status, ProposalStatus.PENDING),
-        lt(proposals.createdAt, cutoff),
-        notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
-        drizzleSql`NOT ${isGuestSubmissionSql}`
-      )
-    );
-  const ids = selectUnansweredIds(candidates, now);
-  if (ids.length === 0) return [];
-  const CHUNK = 500;
+    .from(proposalSnoozes)
+    .groupBy(proposalSnoozes.proposalId)
+    .as("later");
   const ended: Array<{
     id: string;
     sessionId: string | null;
     sourceFile: unknown;
   }> = [];
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const batch = ids.slice(i, i + CHUNK);
-    const rows = await transitionProposal(db, {
-      to: ProposalStatus.EXPIRED,
-      set: { ...endedByNoPersonSet(), updatedAt: now },
-      ended: { reason: "lapsed" },
-      from: [ProposalStatus.PENDING],
-      where: and(
-        inArray(proposals.id, batch),
-        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposalSnoozes}
-          WHERE ${proposalSnoozes.proposalId} = ${proposals.id}
-            AND ${proposalSnoozes.snoozedUntil} > ${cutoff})`
-      ),
-    }).returning({
-      id: proposals.id,
-      sessionId: proposals.sessionId,
-      // Only the staged-file key the blob discard reads, never the payload.
-      sourceFile: drizzleSql<unknown>`${proposals.data} -> 'sourceFile'`,
-    });
-    ended.push(...rows);
+  let after: { createdAt: Date | string; id: string } | null = null;
+  for (;;) {
+    const page = await db
+      .select({
+        id: proposals.id,
+        proposalType: proposals.proposalType,
+        targetType: proposals.targetType,
+        createdAt: proposals.createdAt,
+        sessionId: proposals.sessionId,
+        status: proposals.status,
+        updatedAt: drizzleSql<string>`coalesce(${proposals.updatedAt}::text, '')`,
+        verbId: drizzleSql<string | null>`${proposals.data} ->> 'verbId'`,
+        // Only the keys a waiting job's slot is matched on, never the payload.
+        data: drizzleSql<unknown>`jsonb_build_object('expectedKey', ${proposals.data} -> 'expectedKey', 'expectedLabel', ${proposals.data} -> 'expectedLabel')`,
+        lastRevisedAt: drizzleSql<
+          string | null
+        >`${proposals.revisionHistory} -> -1 ->> 'at'`,
+        lastSetAsideUntil: later.until,
+      })
+      .from(proposals)
+      .leftJoin(later, eq(later.proposalId, proposals.id))
+      .where(
+        and(
+          eq(proposals.status, ProposalStatus.PENDING),
+          lt(proposals.createdAt, cutoff),
+          notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
+          objectWorkProposalSql(),
+          drizzleSql`NOT ${isGuestSubmissionSql}`,
+          after
+            ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`
+            : undefined
+        )
+      )
+      .orderBy(proposals.createdAt, proposals.id)
+      .limit(UNANSWERED_PAGE);
+    if (page.length === 0) break;
+    const last = page[page.length - 1]!;
+    after = { createdAt: last.createdAt, id: last.id };
+    const due = new Set(selectUnansweredIds(page, now));
+    const rows = page.filter((r) => due.has(r.id));
+    if (rows.length > 0) {
+      const waits = await resolveProposalWaits(rows, "pod");
+      const ending = rows.filter((r) => !waits.get(r.id)?.waits);
+      if (ending.length > 0) {
+        const moved = await transitionProposal(db, {
+          to: ProposalStatus.EXPIRED,
+          set: { ...endedByNoPersonSet(), updatedAt: now },
+          ended: { reason: "lapsed" },
+          from: [ProposalStatus.PENDING],
+          where: and(
+            inArray(
+              proposals.id,
+              ending.map((r) => r.id)
+            ),
+            // Unchanged since the read: a revision restarts its clock.
+            drizzleSql`(${proposals.id}::text || '|' || coalesce(${proposals.updatedAt}::text, '')) IN (${drizzleSql.join(
+              ending.map((r) => drizzleSql`${`${r.id}|${r.updatedAt}`}`),
+              drizzleSql`, `
+            )})`,
+            drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposalSnoozes}
+              WHERE ${proposalSnoozes.proposalId} = ${proposals.id}
+                AND ${proposalSnoozes.snoozedUntil} > ${cutoff})`
+          ),
+        }).returning({
+          id: proposals.id,
+          sessionId: proposals.sessionId,
+          // Only the staged-file key the blob discard reads, never the payload.
+          sourceFile: drizzleSql<unknown>`${proposals.data} -> 'sourceFile'`,
+        });
+        ended.push(...moved);
+      }
+    }
+    if (page.length < UNANSWERED_PAGE) break;
   }
   if (ended.length === 0) return [];
   const moved = ended.map((r) => r.id);

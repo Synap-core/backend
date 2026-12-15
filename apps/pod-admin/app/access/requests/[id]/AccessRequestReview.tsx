@@ -56,6 +56,8 @@ import { useHolderAccess } from "../../../_lib/access/access-summary";
 import { AccessRequestVerbs } from "../../../_lib/access/request-verbs";
 import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
+  allowAnswerOf,
+  allowPendingProposalId,
   requestView,
   type AccessRequestLike,
   type DoorSentence,
@@ -135,9 +137,11 @@ export function AccessRequestReview({
     title: string;
     detail?: string;
   } | null>(null);
-  // Allow answered `proposed`: nothing has changed yet.
+  // Allow answered `proposed`: nothing has changed yet, or (keyChanged) the
+  // key has it and its agent's limit waits.
   const [proposed, setProposed] = useState<{
     proposalId: string | null;
+    keyChanged: boolean;
   } | null>(null);
   const [editing, setEditing] = useState(false);
   // "Show all N": the rest of the change, opened in place.
@@ -179,11 +183,14 @@ export function AccessRequestReview({
       ...(args.raiseComputer ? { raiseComputer: true } : {}),
     });
     if (out.status === "proposed")
-      setProposed({ proposalId: out.change?.proposalId ?? null });
+      setProposed({
+        proposalId: allowPendingProposalId(out),
+        keyChanged: allowAnswerOf(out) === "partly",
+      });
     refresh();
     return {
       status: out.status === "proposed" ? "proposed" : "applied",
-      proposalId: out.change?.proposalId ?? null,
+      proposalId: allowPendingProposalId(out),
       rewiden: out.change?.rewiden ?? null,
     };
   }
@@ -404,7 +411,9 @@ export function AccessRequestReview({
                 className="flex flex-wrap items-center gap-x-3 gap-y-2"
               >
                 <p className="text-[12.5px] text-foreground">
-                  {t("access.request.proposed")}
+                  {proposed.keyChanged && data
+                    ? t("access.request.partly", { key: data.key.name })
+                    : t("access.request.proposed")}
                 </p>
                 {proposed.proposalId ? (
                   <Button

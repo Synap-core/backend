@@ -403,17 +403,32 @@ export function requestView(
 
 // ─── What Allow answered ─────────────────────────────────────────────────
 
-export type AllowAnswer = "allowed" | "already" | "proposed";
+/**
+ * "partly": the key has it now, and its agent's limit waits for an approval
+ * (never "nothing has changed" when the key's grant already widened).
+ */
+export type AllowAnswer = "allowed" | "already" | "proposed" | "partly";
 
 /** The pod's answer to Allow, as the person reads it. */
 export function allowAnswerOf(result: {
   readonly status: "applied" | "already" | "proposed";
+  readonly keyChanged?: boolean;
 }): AllowAnswer {
   return result.status === "applied"
     ? "allowed"
     : result.status === "already"
       ? "already"
-      : "proposed";
+      : result.keyChanged
+        ? "partly"
+        : "proposed";
+}
+
+/** The approval an Allow's answer waits on, the door the person follows. */
+export function allowPendingProposalId(result: {
+  readonly pendingProposalId?: string | null;
+  readonly change?: { readonly proposalId?: string | null } | null;
+}): string | null {
+  return result.pendingProposalId ?? result.change?.proposalId ?? null;
 }
 
 /**

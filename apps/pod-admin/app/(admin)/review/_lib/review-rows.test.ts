@@ -227,6 +227,32 @@ describe("reviewRows", () => {
     });
   });
 
+  it("a change that ends unanswered says when: the pod's end time, the first member's", () => {
+    const two = cluster("c8", { proposalIds: ["c8-p1", "c8-p2"], count: 2 });
+    const [row] = reviewRows(
+      [two],
+      new Map([
+        facts("c8-p1", {
+          fate: { kind: "until_decided", endsAt: "2026-10-26T10:00:00.000Z" },
+        }),
+        facts("c8-p2", {
+          fate: { kind: "until_decided", endsAt: "2026-10-24T10:00:00.000Z" },
+        }),
+      ]),
+      Date.parse("2026-10-13T10:00:00.000Z")
+    );
+    expect(row).toMatchObject({
+      expiresAt: "2026-10-24T10:00:00.000Z",
+      expired: false,
+    });
+    // A gate (no end time) still waits with none.
+    const [gate] = reviewRows(
+      [cluster("c7")],
+      new Map([facts("c7-p1", { fate: { kind: "until_decided" } })])
+    );
+    expect(gate!.expiresAt).toBeNull();
+  });
+
   it("a change the viewer may approve: names who and where, approves inline, batches", () => {
     const [row] = reviewRows([cluster("c1")], new Map([facts("c1-p1")]));
     expect(row).toMatchObject({
