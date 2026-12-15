@@ -35,7 +35,21 @@ const h = vi.hoisted(() => ({
   },
   bulk: vi.fn(),
   // The AI path's model call: one note, nothing drawn out of it.
-  structure: vi.fn(async () => ({ entities: [], relations: [] })),
+  structure: vi.fn(
+    async (): Promise<{
+      entities: Array<{
+        tempId: string;
+        profileSlug: string;
+        title: string;
+        confidence: number;
+      }>;
+      relations: Array<{
+        sourceTempId: string;
+        targetTempId: string;
+        relationType: string;
+      }>;
+    }> => ({ entities: [], relations: [] })
+  ),
   // The AI path's client resolution: a test makes it fail once.
   resolveIS: vi.fn(),
 }));
