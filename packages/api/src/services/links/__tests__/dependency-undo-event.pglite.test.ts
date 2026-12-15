@@ -79,9 +79,12 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await client.exec(ddlFor(t));
   await client.query(
-    `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
-     values ($1,null,'entity',$3,'entity',$4,'blocked_by','{}',$5, now()),
-            ($2,null,'entity',$3,'tool',$4,'about','{}',$5, now())`,
+    // `state` said: the hand-built DDL carries no column default (the real
+    // column is NOT NULL DEFAULT 'active'), and the door's undo removes ACTIVE
+    // rows only (a released row is history).
+    `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at, state)
+     values ($1,null,'entity',$3,'entity',$4,'blocked_by','{}',$5, now(), 'active'),
+            ($2,null,'entity',$3,'tool',$4,'about','{}',$5, now(), 'active')`,
     [DEP, OTHER_LINK, A, B, USER]
   );
 });
