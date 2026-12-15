@@ -26,7 +26,6 @@ import {
   or,
   and,
   isNull,
-  isNotNull,
   eq,
   inArray,
   gt,
@@ -65,7 +64,11 @@ import {
   declaredReadRunsUnasked,
   readCallSendsBody,
 } from "./capability-drift.js";
-import { verbType } from "./capability-catalog.js";
+import {
+  verbType,
+  loadProviderConnections,
+  deriveProviderConnection,
+} from "./capability-catalog.js";
 import {
   toolNotMethodRowWhere,
   toolNotRetiredWhere,
@@ -916,11 +919,11 @@ export interface ListCapabilitiesOptions {
  * The two are not interchangeable and the difference decides two things, both
  * of which were wrong when they were treated as one:
  *
- *  - what "connected" MEANS. A brokered provider is connected iff a live secret
- *    row carries an `accountHint` (the broker's connection id). A vault-backed
- *    provider has no broker account — `accountHint` is NULL by construction — so
- *    requiring it made every pasted-key provider read "not connected" while its
- *    key sat in the vault.
+ *  - what "connected" MEANS. A brokered provider is connected iff the broker
+ *    lists a live connection for it (`loadProviderConnections`). A vault-backed
+ *    provider has no broker account, so judging it by one made every pasted-key
+ *    provider read "not connected" while its key sat in the vault: its stored
+ *    secret IS the connection.
  *  - what its provider id IS. Apply-time remapping rewrites `vault://stripe`
  *    into `vault://<uuid>`, which names no service a connector could match; the
  *    tool's own name is the provider. A `nango://` ref survives intact, so its
@@ -935,10 +938,10 @@ export function isVaultCredentialRef(ref: string | null | undefined): boolean {
 
 /**
  * Split PROVIDER tool ids by how their credential is held, because the two
- * halves need DIFFERENT proof of "connected" (see `markConnected`): a brokered
- * connection must point at an account (`accountHint`), a stored vault secret IS
- * the connection. One query over both sets with one predicate is precisely the
- * defect this split fixes — a vault tool can never satisfy `accountHint`.
+ * halves need DIFFERENT proof of "connected" (see `listCapabilities`): a
+ * brokered connection is one the broker lists live, a stored vault secret IS
+ * the connection. One check over both sets is precisely the defect this split
+ * fixes — a vault tool has no broker account.
  *
  * Pure, so the branch that sends each half to the right query is testable
  * without a database.
@@ -1170,18 +1173,23 @@ export async function listCapabilities(
     }
   }
 
-  // Last-known connection state for PROVIDER tools, so an agent can tell
-  // "connected" from "needs connection". Batched, no live probe — freshness is
-  // owned by Wave-5's disconnect self-heal + lazy reconciler; authoritative live
-  // state is behind the connectors door.
+  // Connection state for PROVIDER tools, so an agent can tell "connected" from
+  // "needs connection".
   //
   // A provider authenticates one of TWO ways, and the difference decides both
   // what its `provider` id is and what "connected" MEANS:
   //
   //   BROKER  `credentialRef` is `nango://<provider>` — an OAuth account the
-  //           broker holds. Connected iff a live secret row carries an
-  //           `accountHint`, which selects 1-of-N Nango connections
-  //           (schema/secrets-vault.ts:169).
+  //           broker holds. Connected iff the broker LISTS a live connection
+  //           for that provider for this person: `loadProviderConnections`,
+  //           the ONE read the catalog card, the `connectors.providers` doors
+  //           and dispatch (`resolveNangoCall`) answer from. It once read the
+  //           persisted pointer rows (`secrets.accountHint`) instead, a second
+  //           source that can lack a live connection (a "synthetic" one, see
+  //           capability-connections.ts): an agent was told github was not
+  //           connected while the broker listed it and its verbs ran (finding
+  //           f904dfc1). A broker fault is carried as `unverified`, never read
+  //           as "not connected".
   //   VAULT   `credentialRef` was rewritten to `vault://<id>` at apply time — a
   //           key the person pasted, stored server-side (Stripe). There is no
   //           broker account, so `accountHint` is NULL BY CONSTRUCTION; requiring
@@ -1192,10 +1200,7 @@ export async function listCapabilities(
   // rewrites `vault://stripe` to `vault://<uuid>`, so the id names nothing a
   // connector could match — the tool's own name is the provider.
   const connectedProviderToolIds = new Set<string>();
-  const markConnected = async (
-    ids: string[],
-    requireBrokerAccount: boolean
-  ): Promise<void> => {
+  const markVaultConnected = async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return;
     const rows = await db
       .selectDistinct({ toolId: links.fromId })
@@ -1217,17 +1222,30 @@ export async function listCapabilities(
           eq(links.linkType, "member_of"),
           inArray(links.fromId, ids),
           eq(secrets.userId, ctx.userId),
-          isNull(secrets.deletedAt),
-          // A brokered connection must name the account it points at; a stored
-          // vault secret IS the connection, so its row alone is the proof.
-          requireBrokerAccount ? isNotNull(secrets.accountHint) : undefined
+          isNull(secrets.deletedAt)
         )
       );
     for (const r of rows) connectedProviderToolIds.add(r.toolId);
   };
   const { brokered, vault } = partitionProvidersByCredential(toolRows);
-  await markConnected(brokered, true);
-  await markConnected(vault, false);
+  // Read the broker only when a brokered provider is listed; both reads run
+  // together.
+  const brokeredIds = new Set(brokered);
+  const [brokerConnections] = await Promise.all([
+    brokered.length > 0 ? loadProviderConnections(ctx.userId) : null,
+    markVaultConnected(vault),
+  ]);
+  if (brokerConnections) {
+    for (const row of toolRows) {
+      if (!brokeredIds.has(row.id)) continue;
+      const { connected } = deriveProviderConnection(
+        brokerConnections.providerConn,
+        providerIdForTool(row)
+      );
+      if (connected) connectedProviderToolIds.add(row.id);
+    }
+  }
+  const brokerFault = brokerConnections?.providerConnFault ?? null;
 
   // Which capability container each brick belongs to — ONE batched `links`
   // fan-out over the ids already loaded above. Derived per read, never stored:
@@ -1344,6 +1362,13 @@ export async function listCapabilities(
             required: true,
             connected: connectedProviderToolIds.has(row.id),
             provider: providerIdForTool(row),
+            // The broker could not be read: `connected: false` is then only
+            // "not seen", never "not connected".
+            ...(brokerFault &&
+            brokeredIds.has(row.id) &&
+            !connectedProviderToolIds.has(row.id)
+              ? { unverified: brokerFault }
+              : {}),
           },
         }
       : {}),
@@ -1554,7 +1579,13 @@ export interface SectionedCapabilities {
     governance: "auto" | "propose" | "none";
     /** Operator approval of the tool row (any same-named copy approved). */
     enabled: boolean;
-    connection?: { required: boolean; connected: boolean; provider: string };
+    connection?: {
+      required: boolean;
+      connected: boolean;
+      provider: string;
+      /** Set when the broker could not be read (see `Capability.connection`). */
+      unverified?: { reason: string; message: string };
+    };
     /** Verb rows incl. the declarative subset's `responseShape` (what it returns). */
     verbs: SectionVerb[];
     /**
@@ -1865,6 +1896,9 @@ export function sectionCapabilities(
             kind: "provider",
             provider: row.connection.provider,
             state: row.connection.connected ? "connected" : "missing",
+            ...(row.connection.unverified
+              ? { unverified: row.connection.unverified }
+              : {}),
           }
         : undefined,
       // "Needs enable" = the execute door would REFUSE (`not_approved`): the
