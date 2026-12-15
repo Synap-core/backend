@@ -50,6 +50,17 @@
  * text marked where it applies, one line saying who asked, the bar on the
  * page; no request frame around it, no Read · Source switch (the source
  * would be the document as it is, not as the change leaves it).
+ *
+ * NOT CREATED YET (founder, 15 Dec 2026: a pending create opens on the object
+ * page): a waiting create of a document opens here, on the id its filer
+ * reserved (`proposalOpenTarget`), before any row exists. With no document
+ * under the id and a create of it waiting, the page is that document not
+ * created yet: its proposed name, a "Not created yet" mark, and the request
+ * drawn in place of the body (the proposed document, read-only, through the
+ * request's own body and its one bar, decided whole). Approved here, the
+ * document is read again and the page becomes it, the decided line above.
+ * Refused here, the line says so and the document stays absent. While the
+ * reads that say which are answering, the page waits: no "not found" flashes.
  */
 
 import { useState } from "react";
@@ -86,7 +97,13 @@ import { OpenFailure, OpenLoading, OpenObject, openWidth } from "../open-shell";
 import {
   ProposedChangesDoor,
   useProposedChanges,
+  type ProposedChanges,
 } from "../../_lib/object/proposed/proposed-changes";
+import {
+  proposedDocumentTitle,
+  uncreatedDocument,
+  type PendingChange,
+} from "../../_lib/object/proposed/proposed-changes-model";
 import { BounceView } from "./bounce-view";
 import { openT } from "../copy";
 import { readerLayout } from "../reader-model";
@@ -113,7 +130,43 @@ export function DocumentView({
     { documentId: id, format: "raw" },
     { retry: false }
   );
-  const workspaceId = query.data?.document.workspaceId ?? null;
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
+  // No document under this id: a create of it may be waiting (its filer
+  // reserved the id). The request the page names and the list no longer
+  // holds (decided here, or by `?change=`) is read for that only: the same
+  // cache entry its decided line reads.
+  const missing = query.error?.data?.code === "NOT_FOUND";
+  const namedId = proposed.justDecidedId ?? proposed.decidedChangeId;
+  const named = trpc.proposals.get.useQuery(
+    { proposalId: namedId ?? "" },
+    { enabled: missing && namedId !== null }
+  );
+  const uncreated = uncreatedDocument({
+    documentId: id,
+    missing,
+    documentFetching: query.isFetching,
+    waiting:
+      proposed.read.status === "ok"
+        ? { status: "ok", items: proposed.read.items }
+        : { status: proposed.read.status },
+    named:
+      !missing || namedId === null
+        ? { status: "off" }
+        : named.isLoading
+          ? { status: "loading" }
+          : {
+              status: "ok",
+              change: (named.data ?? null) as unknown as
+                (PendingChange & { status?: unknown }) | null,
+            },
+  });
+  const workspaceId =
+    query.data?.document.workspaceId ??
+    (uncreated.kind === "uncreated"
+      ? (uncreated.change.workspaceId ?? null)
+      : null);
   // The one space-name door a member holds too (same as the named card).
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: Boolean(workspaceId),
@@ -127,13 +180,27 @@ export function DocumentView({
     documentType: query.data?.document.type ?? "",
   };
   const editorDraws = useDrawsCell(editorSubject, workspaceId);
-  const proposed = useProposedChanges(id, {
-    onLanded: () => void query.refetch(),
-  });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode>("read");
 
-  if (query.isLoading) return <OpenLoading label="Loading document…" />;
+  if (query.isLoading || uncreated.kind === "loading")
+    return <OpenLoading label="Loading document…" />;
+  if (uncreated.kind === "uncreated") {
+    return (
+      <UncreatedDocumentPage
+        id={id}
+        change={uncreated.change}
+        waiting={uncreated.waiting}
+        proposed={proposed}
+        spaceName={
+          workspaceId
+            ? (spaces.data ?? []).find((row) => row.id === workspaceId)?.name
+            : undefined
+        }
+        breadcrumb={breadcrumb}
+      />
+    );
+  }
   const content = documentContent(query.error, query.data);
   const media =
     content.kind === "file" ? documentFileMedia(id, content.mimeType) : null;
@@ -302,6 +369,67 @@ export function DocumentView({
         {showing === "source" && source && (
           <DocumentSourceBody prepared={source} />
         )}
+      </ProposedChangesDoor>
+    </OpenObject>
+  );
+}
+
+/**
+ * A document not created yet: the one a waiting create would write under this
+ * id (`uncreatedDocument`). Its proposed name and a mark that says it, then
+ * the request in place of the body (the proposed document, read-only, and its
+ * one bar: decided whole); "Show as it is now" says the document does not
+ * exist yet. Decided without being applied (refused, undone), the request's
+ * decided line and one sentence: the document was not created. No Share, no
+ * time door, no renderer switch: there is no document to share, version or
+ * draw yet.
+ */
+function UncreatedDocumentPage({
+  id,
+  change,
+  waiting,
+  proposed,
+  spaceName,
+  breadcrumb,
+}: {
+  id: string;
+  change: PendingChange;
+  waiting: boolean;
+  proposed: ProposedChanges;
+  spaceName?: string;
+  breadcrumb?: ObjectCrumb[];
+}) {
+  const t = openT();
+  const title = proposedDocumentTitle(change) ?? t("document.untitled");
+  return (
+    <OpenObject
+      width={openWidth({ header: { kind: "document" } })}
+      // The proposed document reads at the reader's measure, as an edit does.
+      reader={readerLayout("document", { drawn: true, page: false })}
+      header={{
+        kind: "document",
+        title,
+        breadcrumb,
+        // Said in words, never by a colour alone.
+        status: {
+          kind: "unknown",
+          label: waiting
+            ? t("document.notCreated.mark")
+            : t("document.notCreated.markDecided"),
+        },
+      }}
+      facts={spaceName ? [{ label: "Space", value: spaceName }] : []}
+      advanced={{ ids: [{ label: "Document id", value: id }] }}
+    >
+      <ProposedChangesDoor changes={proposed}>
+        <p
+          data-document-not-created={waiting ? "waiting" : "decided"}
+          className="text-[13.5px] text-foreground/75"
+        >
+          {waiting
+            ? t("document.notCreated.waiting")
+            : t("document.notCreated.decided")}
+        </p>
       </ProposedChangesDoor>
     </OpenObject>
   );
