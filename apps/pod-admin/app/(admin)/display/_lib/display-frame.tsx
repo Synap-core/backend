@@ -15,10 +15,11 @@
  * Opened inside a space or a project (`?scope=`, its sidebar's links), every
  * place lists that scope's items and every count is the scope's
  * (`useDisplayWhere`, the one rule); every link keeps the scope, except
- * Renderers, which is the pod's by nature and says so. From `lg` it is FIXED beside the scrolling
- * place (founder, 7 Dec 2026): sticky, at most the window's height, and it
- * scrolls on its own when it is taller. Under `lg` it stacks above the place
- * and the sections are a row.
+ * Renderers, which is the pod's by nature and says so.
+ *
+ * From `lg` it is FIXED beside the scrolling place (founder, 7 Dec 2026):
+ * sticky, at most the window's height, and it scrolls on its own when it is
+ * taller. Under `lg` it stacks above the place and the sections are a row.
  *
  * An ITEM (a look, a cell, a page: `displayItemOf`) is its own full page
  * (founder, 7 Dec 2026): the frame then draws no header, no attention row
