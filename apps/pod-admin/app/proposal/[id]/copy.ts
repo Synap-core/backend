@@ -307,7 +307,7 @@ export const en = {
   "record.otherItem": "Another item (not named here)",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.text": "This change can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
   "live.changed": "What changed",

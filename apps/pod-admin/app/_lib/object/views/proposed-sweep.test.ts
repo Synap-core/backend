@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
 import {
+  requestReading,
   runSweep,
   sweepMarkOf,
   sweepPlan,
@@ -17,6 +18,7 @@ const row = (id: string, over: Partial<SweepRow> = {}): SweepRow => ({
   id,
   proposalType: "create",
   targetType: "document",
+  targetName: `Doc ${id}`,
   data: {},
   createdAt: "2026-12-04T10:00:00.000Z",
   viewerCanReview: true,
@@ -106,6 +108,27 @@ describe("sweepPlan — what one press takes", () => {
     });
     expect(plan.upFrontIds).toEqual(["delete"]);
     expect(sent[0]!.upFrontIds).toEqual(["delete"]);
+  });
+
+  // Review 8a3cf0d7 must-fix 1: a request titled only "Update" was approved
+  // from a list, its change unseen.
+  it("never sweeps a request whose title names nothing: it is decided where it is drawn", () => {
+    const unnamed = row("update", {
+      proposalType: "update",
+      targetType: "entity",
+      targetName: null,
+      data: { data: { properties: { session: "c70a1d86" } } },
+      request: { data: { properties: { session: "c70a1d86" } } },
+    });
+    const named = { ...unnamed, id: "named", targetName: "backend#1950" };
+    expect(requestReading(unnamed)).toMatchObject({ named: false });
+    expect(requestReading(named)).toMatchObject({ named: true });
+    expect(requestReading(named).heading).toContain("backend#1950");
+    const plan = sweepPlan([unnamed, named], null);
+    expect(plan.sweep.map((r) => r.id)).toEqual(["named"]);
+    expect(plan.apart.map((a) => [a.row.id, a.reason])).toEqual([
+      ["update", "unnamed"],
+    ]);
   });
 
   it("orders structure first and binds each id to the revision the page rendered", () => {
