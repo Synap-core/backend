@@ -308,4 +308,40 @@ describe("domain events through the one webhook door", () => {
     expect(calls().map((c) => c[0])).toEqual([A_URL]);
     expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: ASKED });
   });
+
+  // Decision 1539f6d5 (founder, 14 Dec): the person's ANSWER and their
+  // correction are opt-in too. A legacy catch-all that used to receive them
+  // stops receiving them: deliberate, the person's words never leave the pod
+  // unless a subscription asked for them by name.
+  it.each([
+    ["slot_answered", { expectedLabel: "Stripe key", answer: "the live one" }],
+    ["relay_corrected", { expectedLabel: "Stripe key", said: "not that" }],
+  ])(
+    "OPT-IN ONLY: %s reaches a subscription that lists it, never a catch-all (decision 1539f6d5)",
+    async (action, data) => {
+      const TYPE = `focus_session.${action}.completed`;
+      expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(TYPE)).toBe(true);
+      const fact = {
+        subjectType: "focus_session",
+        action,
+        subjectId: SUBJECT,
+        userId: "user-a",
+        workspaceId: "ws-1",
+        data,
+        eventId: EVENT_ROW,
+      };
+      h.subs[0]!.eventTypes = [];
+      await emitAndDrain(fact);
+      expect(calls()).toEqual([]);
+      // Non-vacuity: the same catch-all still receives an ordinary fact.
+      await emitAndDrain(EVENT);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+
+      h.fetch.mockClear();
+      h.subs[0]!.eventTypes = [TYPE];
+      await emitAndDrain(fact);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+      expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: TYPE });
+    }
+  );
 });

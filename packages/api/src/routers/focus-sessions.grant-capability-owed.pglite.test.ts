@@ -34,9 +34,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const schema = await import("@synap/database/schema");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
+  const pglite = drizzle(client, { schema });
   return {
     ...actual,
-    db: drizzle(client, { schema }),
+    db: pglite,
+    // The grant's session edge is written through `getDb()` (links-service).
+    getDb: async () => pglite,
     getParentSessionId: async () => null,
     getParentSessionIds: async () => new Map(),
   };

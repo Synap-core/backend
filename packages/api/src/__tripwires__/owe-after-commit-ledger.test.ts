@@ -81,7 +81,7 @@ function postCommitOwes(): Map<string, number> {
     for (const file of sourceFiles(root)) {
       const rel = relative(REPO, file).split("\\").join("/");
       if (rel === DEFINITION) continue;
-      const code = stripComments(readFileSync(file, "utf8"));
+      const code = stripComments(readFileSync(file, "utf8"), "ts");
       const n = code.match(POST_COMMIT_OWE)?.length ?? 0;
       if (n > 0) found.set(rel, n);
     }

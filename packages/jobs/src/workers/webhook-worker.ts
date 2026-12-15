@@ -71,7 +71,10 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { getBoss, WEBHOOK_OPT_IN_ONLY_TYPES } from "@synap/events";
+import { getBoss } from "@synap/events";
+// The catalog subpath, not the door: the opt-in set is catalog data, so a
+// test that stubs `@synap/events` (its boss) still gets the real match rule.
+import { WEBHOOK_OPT_IN_ONLY_TYPES } from "@synap/events/event-types";
 import { safePublicFetch } from "@synap/shared-utils";
 
 const logger = createLogger({ module: "webhook-worker" });
