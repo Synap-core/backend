@@ -50,7 +50,6 @@ import {
   recordConversion,
   type ConversionReceipt,
 } from "./session-conversion.js";
-import { FOCUS_SESSION_SPAWN_PROJECT_ACTION } from "./lifecycle-events.js";
 
 const logger = createLogger({ module: "focus-sessions/spawn-project" });
 
@@ -195,7 +194,6 @@ export async function spawnProjectFromSession(
     createdName: created.name,
     userId: input.userId,
     event: {
-      action: FOCUS_SESSION_SPAWN_PROJECT_ACTION,
       agentUserId: input.agentUserId ?? null,
       source: input.agentUserId ? "intelligence" : "api",
       data: (r) => ({

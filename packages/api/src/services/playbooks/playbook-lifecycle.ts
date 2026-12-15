@@ -124,7 +124,6 @@ import {
   recordConversion,
   type ConversionReceipt,
 } from "../focus-sessions/session-conversion.js";
-import { FOCUS_SESSION_PROMOTE_ACTION } from "../focus-sessions/lifecycle-events.js";
 
 const logger = createLogger({ module: "playbook-lifecycle" });
 
@@ -1155,7 +1154,6 @@ export async function promoteSessionToPlaybook(
     createdName: playbook.name,
     userId: input.userId,
     event: {
-      action: FOCUS_SESSION_PROMOTE_ACTION,
       agentUserId: input.agentUserId ?? null,
       source: input.agentUserId ? "intelligence" : "api",
       data: (r) => ({
