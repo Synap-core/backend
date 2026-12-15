@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 179,
+  "eventCount": 180,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3433,6 +3433,25 @@
       "domain": "Access",
       "description": "A satellite read or wrote through the Hub Protocol.",
       "subject": { "type": "accessLogs", "id": "the hub request" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "INVITE_CREATED",
+      "type": "invite.create.completed",
+      "label": "Invitation created",
+      "domain": "Members",
+      "description": "An invitation was sent.",
+      "subject": { "type": "invite", "id": "the invitation" },
       "source": "pod",
       "class": "fact",
       "reach": "log",

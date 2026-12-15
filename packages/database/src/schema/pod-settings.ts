@@ -372,7 +372,26 @@ export interface PresenceSensitivitySetting {
   changedAt: string;
 }
 
+/**
+ * Who handed this pod over, and when (founder, 15 Dec 2026, "Change the
+ * owner"): the old owner, now an admin who manages the pod for its owner.
+ * Written ONLY by `handOverPodOwnership` (services/pod-ownership-handover.ts),
+ * in the transaction that moves the ownership; read by "end managed service"
+ * (Lane D2) and pod admin's People page. Absent = never handed over.
+ */
+export interface PodManagedMark {
+  /** The old owner, now a pod admin. */
+  userId: string;
+  /** ISO time of the hand-over. */
+  since: string;
+  /** The owner it was handed to. */
+  ownerUserId: string;
+  /** The ownership invite that carried it. */
+  inviteId: string | null;
+}
+
 export interface PodSettingsBlob {
+  managedBy?: PodManagedMark;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;

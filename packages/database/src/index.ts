@@ -43,6 +43,7 @@ export * from "./services/user-provisioning.js";
 export * from "./services/pod-user-access.js";
 export * from "./services/identity-keepers.js";
 export * from "./services/pod-invite-scope.js";
+export * from "./services/pod-ownership-handover.js";
 export * from "./services/capture-routing.js";
 export * from "./services/workspace-resolution-service.js";
 export * from "./services/project-resolution-service.js";
