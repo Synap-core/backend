@@ -49,7 +49,7 @@ describe("changeRunSpans: each run of changed blocks is one change", () => {
       { start: 1, end: 2 },
       { start: 3, end: 5 },
     ]);
-    expect(changeRunSpans([{ op: "same", text: "a" }])).toEqual([]);
+    expect(changeRunSpans(lines.slice(0, 1))).toEqual([]);
   });
 });
 
