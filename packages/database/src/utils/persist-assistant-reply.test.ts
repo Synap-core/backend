@@ -5,30 +5,38 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 let capturedInsert: Record<string, unknown> | null = null;
 let updateCalled = false;
 
-vi.mock("../client-pg.js", () => ({
-  db: {
-    insert: () => ({
-      values: (v: Record<string, unknown>) => {
-        capturedInsert = v;
+const fakeTx = {
+  insert: () => ({
+    values: (v: Record<string, unknown>) => {
+      capturedInsert = v;
+      return Promise.resolve();
+    },
+  }),
+  update: () => ({
+    set: () => ({
+      where: () => {
+        updateCalled = true;
         return Promise.resolve();
       },
     }),
-    update: () => ({
-      set: () => ({
-        where: () => {
-          updateCalled = true;
-          return Promise.resolve();
-        },
-      }),
-    }),
+  }),
+};
+vi.mock("../client-pg.js", () => ({
+  db: {
+    // The reply, the channel bump and the owed fact: ONE transaction (W-b).
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(fakeTx),
   },
 }));
 
-// Mock the keystone fact-write so these tests assert on the call, not a live
-// eventRepository/DB append.
-const emitMessageEventMock = vi.fn().mockResolvedValue(undefined);
+// Mock the keystone fact door so these tests assert on the calls, not a live
+// outbox/DB write.
+const OWED = { door: "outbox", owed: "owed-1" };
+const oweMessageEventMock = vi.fn().mockResolvedValue(OWED);
+const dispatchMessageEventMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("./emit-message-event.js", () => ({
-  emitMessageEvent: (...args: unknown[]) => emitMessageEventMock(...args),
+  oweMessageEvent: (...args: unknown[]) => oweMessageEventMock(...args),
+  dispatchMessageEvent: (...args: unknown[]) =>
+    dispatchMessageEventMock(...args),
 }));
 
 const { persistAssistantReply } = await import("./persist-assistant-reply.js");
@@ -37,7 +45,8 @@ const { computeMessageHash } = await import("./message-hash.js");
 beforeEach(() => {
   capturedInsert = null;
   updateCalled = false;
-  emitMessageEventMock.mockClear();
+  oweMessageEventMock.mockClear();
+  dispatchMessageEventMock.mockClear();
 });
 
 describe("persistAssistantReply", () => {
@@ -59,9 +68,11 @@ describe("persistAssistantReply", () => {
     expect(capturedInsert!.hash).toBe(r.hash);
     expect(capturedInsert!.metadata).toEqual({ a: 1 });
     expect(updateCalled).toBe(true); // channels.updatedAt bumped
-    // Keystone fact write: emitted on every reply this writer produces.
-    expect(emitMessageEventMock).toHaveBeenCalledTimes(1);
-    expect(emitMessageEventMock).toHaveBeenCalledWith(
+    // Keystone fact: owed in the reply's transaction on every reply this
+    // writer produces, then dispatched after commit.
+    expect(oweMessageEventMock).toHaveBeenCalledTimes(1);
+    expect(oweMessageEventMock).toHaveBeenCalledWith(
+      fakeTx,
       expect.objectContaining({
         type: "message.sent",
         userId: "u",
@@ -70,6 +81,7 @@ describe("persistAssistantReply", () => {
         data: expect.objectContaining({ authorType: "ai_agent" }),
       })
     );
+    expect(dispatchMessageEventMock).toHaveBeenCalledWith(OWED);
   });
 
   it("uses an explicit previousHash override (discord inbound-hash path)", async () => {

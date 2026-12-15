@@ -50,7 +50,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
-  return { ...actual, db, getDb: async () => db };
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    // The message fact (W-b) is not what this file pins.
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
+  };
 });
 vi.mock("@synap/events", () => ({
   emitSideEffects: (p: unknown) => h.emitSideEffects(p),
@@ -72,9 +79,6 @@ vi.mock("../../connectors/index.js", () => ({
 }));
 vi.mock("../channels/channel-origin.js", () => ({
   recordChannelOrigin: vi.fn(),
-}));
-vi.mock("../../utils/emit-message-observation.js", () => ({
-  emitMessageObservation: vi.fn(),
 }));
 vi.mock("../intake/record-structure-intake.js", () => ({
   stageCaptureSources: vi.fn(),
