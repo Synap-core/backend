@@ -12,8 +12,9 @@
  * `type` and `attached` narrow that set, never widen it. Display opened in a
  * space or a project (founder, 15 Dec 2026): `projectId` lists what lives in
  * the project's spaces the viewer reads (the rule Data and Engine read a
- * project with), `layoutCounts` follow the place asked, and `projects.get`
- * names the same spaces (`spaceIds`) for the lists the page filters itself.
+ * project with), `layoutCounts` follow the place asked, and the answer
+ * names those spaces (`projectSpaceIds`) for the lists the page filters
+ * itself.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -54,7 +55,6 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { viewsRouter } from "./views.js";
 import { documentsRouter } from "./documents.js";
-import { projectsRouter } from "./projects.js";
 
 const ADMIN = "pod-admin-1";
 const MEMBER = "member-1";
@@ -191,6 +191,7 @@ const caller = (userId: string) => ({
 
 type ViewsPage = {
   items: Array<Record<string, unknown> & { id: string }>;
+  projectSpaceIds: string[] | null;
   total: number;
   typeCounts: Array<{ type: string; count: number }>;
   layoutCounts: Array<{ type: string; render: unknown; count: number }>;
@@ -437,15 +438,15 @@ describe("Display opened in a project: views, pages and the project's spaces", (
     P.outsidePage = await document("Outside page", "html", W_OUTSIDE);
   });
 
-  it("projects.get names the project's spaces the viewer reads, its home first", async () => {
-    const got = (await projectsRouter
-      .createCaller({
-        authenticated: true,
-        userId: ADMIN,
-        workspaceId: null,
-      } as never)
-      .get({ id: PROJECT })) as { spaceIds: string[] };
-    expect(got.spaceIds).toEqual([W_MINE, W_OPS]);
+  it("views.adminList { projectId } names the project's spaces the viewer reads, its home first", async () => {
+    const page = await listViews({ projectId: PROJECT, limit: 1 });
+    expect(page.projectSpaceIds).toEqual([W_MINE, W_OPS]);
+    // No project asked: none named.
+    expect((await listViews({ limit: 1 })).projectSpaceIds).toBeNull();
+    expect(
+      (await listViews({ workspaceId: W_OPS, projectId: PROJECT }))
+        .projectSpaceIds
+    ).toBeNull();
   });
 
   it("views.adminList { projectId } lists the views of those spaces only", async () => {

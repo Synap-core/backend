@@ -3,8 +3,10 @@
 /**
  * Where Display's items live, as the current page reads it
  * (`display-where.ts` says the rule). Under a Suspense boundary
- * (`useSearchParams`). A project's spaces come from `projects.get`, the read
- * the project's sidebar already made (same input: one cached answer).
+ * (`useSearchParams`). A project's spaces come from the project's views
+ * census (`projectSpaceIds`), the read the sidebar's count already makes
+ * (same input: one cached answer), so the lists the page filters itself keep
+ * exactly the spaces the pod read.
  */
 import type { SpaceNavScope } from "@synap-core/types/space-nav";
 import { useMemo } from "react";
@@ -13,6 +15,7 @@ import {
   displayScopeOf,
   displayWhere,
   scopeWhere,
+  viewsCensusInput,
   type DisplayWhere,
   type ProjectSpaces,
 } from "./display-where";
@@ -35,12 +38,12 @@ export function useDisplayWhere(): DisplayWhereRead {
   const { query, space } = useConsoleQuery();
   const scope = useMemo(() => displayScopeOf(query), [query]);
   const projectId = scope?.kind === "project" ? scope.id : "";
-  const project = trpc.projects.get.useQuery(
-    { id: projectId },
-    { enabled: projectId !== "", retry: false, staleTime: 30_000 }
+  const census = trpc.views.adminList.useQuery(
+    viewsCensusInput({ kind: "project", id: projectId, spaces: "loading" }),
+    { enabled: projectId !== "", staleTime: 60_000 }
   );
-  const spaceIds = project.data?.spaceIds;
-  const { refetch } = project;
+  const spaceIds = census.data?.projectSpaceIds;
+  const { refetch } = census;
   const projectSpaces: ProjectSpaces = useMemo(
     () => (project.isError ? "failed" : spaceIds ? [...spaceIds] : "loading"),
     [project.isError, spaceIds]

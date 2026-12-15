@@ -76,5 +76,8 @@ export function useKeptFilters(): Record<string, string> {
 export function useScopeOnly(): Record<string, string> {
   const { query } = useConsoleQuery();
   const scope = query[SCOPE_PARAM];
-  return useMemo(() => (scope ? { [SCOPE_PARAM]: scope } : {}), [scope]);
+  return useMemo<Record<string, string>>(
+    () => (scope ? { [SCOPE_PARAM]: scope } : {}),
+    [scope]
+  );
 }

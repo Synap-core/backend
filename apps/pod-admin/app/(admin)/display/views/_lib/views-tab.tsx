@@ -48,12 +48,12 @@ import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill } from "../../../components/status-pill";
-import { whereInput } from "../../_lib/console/display-where";
+import { viewsCensusInput, whereInput } from "../../_lib/console/display-where";
 import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
-import { useUndrawnViews, viewsCensusInput } from "./use-views-attention";
+import { useUndrawnViews } from "./use-views-attention";
 import {
   DRAWN_PARAM,
   drawsViewHere,

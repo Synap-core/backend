@@ -12,10 +12,7 @@ import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import type { AttentionItem } from "../../_lib/attention";
-import {
-  whereInput,
-  type DisplayWhere,
-} from "../../_lib/console/display-where";
+import { viewsCensusInput } from "../../_lib/console/display-where";
 import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { CATALOGS } from "./copy";
 import {
@@ -23,14 +20,6 @@ import {
   viewsAttention,
   type UndrawnRead,
 } from "./views-model";
-
-/**
- * The census of a scope (`limit: 1`: only its total and counts are read):
- * ONE input, so the tab, the strip and the sidebar's count share its answer.
- */
-export function viewsCensusInput(scoped: DisplayWhere) {
-  return { limit: 1, ...whereInput(scoped) };
-}
 
 /** The scope's census and the renderers. */
 export function useUndrawnViews(): UndrawnRead & { retry: () => void } {

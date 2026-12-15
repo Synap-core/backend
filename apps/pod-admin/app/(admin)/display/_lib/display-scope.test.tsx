@@ -86,6 +86,8 @@ const h = vi.hoisted(() => {
     failing,
     trpc: node([]),
     search: "",
+    /** The project's census has not answered yet. */
+    projectUnread: false,
   };
 });
 
@@ -130,11 +132,14 @@ const VIEWS_BY_PLACE: Record<string, number> = { [A]: 3, [P]: 7, pod: 20 };
 function viewsAnswer(input: unknown) {
   const i = (input ?? {}) as { workspaceId?: string; projectId?: string };
   const n = VIEWS_BY_PLACE[i.workspaceId ?? i.projectId ?? "pod"] ?? 0;
+  if (i.projectId && h.projectUnread) return undefined;
   return {
     items: [],
     total: n,
     typeCounts: [{ type: "whiteboard", count: n }],
     layoutCounts: [{ type: "whiteboard", render: null, count: n }],
+    // The project's spaces the pod read (the census names them).
+    projectSpaceIds: i.projectId === P ? [A, B] : null,
   };
 }
 
@@ -143,11 +148,7 @@ beforeEach(() => {
   h.failing.clear();
   for (const k of Object.keys(h.answers)) delete h.answers[k];
   h.search = "";
-  answer("projects.get", (input: unknown) =>
-    (input as { id: string }).id === P
-      ? { project: { name: "Launch" }, spaceIds: [A, B] }
-      : undefined
-  );
+  h.projectUnread = false;
   answer("views.adminList", viewsAnswer);
   answer("renderers.status", { installed: [] });
   answer("documents.adminListPages", (input: unknown) => ({
@@ -296,12 +297,12 @@ describe("Looks and Cells keep what lives in the scope", () => {
   });
 
   it("a project whose spaces are not read yet lists nothing and says it is loading; a failed read says so", () => {
-    answer("projects.get", undefined);
+    h.projectUnread = true;
     h.search = `scope=project:${P}`;
     const reading = probe(useCells);
     expect(reading.shown).toEqual([]);
     expect(reading.whereState).toBe("loading");
-    h.failing.add("projects.get");
+    h.failing.add("views.adminList");
     const failed = probe(useKindLooks);
     expect(failed.shown).toEqual([]);
     expect(failed.whereState).toBe("failed");
@@ -346,7 +347,7 @@ describe("the sidebar's counts follow the scope", () => {
   });
 
   it("a project whose spaces are not read keeps the cells count loading, never 0", () => {
-    answer("projects.get", undefined);
+    h.projectUnread = true;
     h.search = `scope=project:${P}`;
     expect(counts().blocks).toEqual({ state: "loading" });
   });

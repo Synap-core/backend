@@ -51,10 +51,13 @@ vi.mock("../../../../lib/trpc", () => ({
         }),
       },
     },
-    projects: {
-      get: {
+    views: {
+      // A project's census names its spaces (`projectSpaceIds`).
+      adminList: {
         useQuery: () => ({
-          data: h.projectSpaces ? { spaceIds: h.projectSpaces } : undefined,
+          data: h.projectSpaces
+            ? { projectSpaceIds: h.projectSpaces }
+            : undefined,
           isError: false,
           refetch: () => {},
         }),

@@ -402,23 +402,19 @@ export async function listWorkspacesUsedByProjects(
 export async function listProjectSpaceIds(
   db: Awaited<ReturnType<typeof getDb>>,
   project: { id: string; workspaceId: string | null },
-  userId: string,
-  /**
-   * The spaces it uses as `listWorkspacesUsedByProjects` already read them
-   * for the same viewer (a caller that has them saves the read).
-   */
-  usedIds?: readonly string[]
+  userId: string
 ): Promise<string[]> {
   const home = project.workspaceId;
   const [used, visibleHome] = await Promise.all([
-    usedIds
-      ? Promise.resolve(usedIds)
-      : listWorkspacesUsedByProjects(db, [project.id], userId).then(
-          (m) => m.get(project.id) ?? []
-        ),
+    listWorkspacesUsedByProjects(db, [project.id], userId),
     home ? hydrateUsedWorkspaces(db, [home], userId) : Promise.resolve([]),
   ]);
-  return [...new Set([...visibleHome.map((w) => w.id), ...used])];
+  return [
+    ...new Set([
+      ...visibleHome.map((w) => w.id),
+      ...(used.get(project.id) ?? []),
+    ]),
+  ];
 }
 
 /**

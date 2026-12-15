@@ -52,8 +52,9 @@ vi.mock("../../../../../lib/trpc", () => ({
     },
     surfaces: { usageHealth: answered({ usage: [] }) },
     workspaces: { adminListAll: answered([]) },
-    // Display opened in a project reads its spaces here (none in this file).
-    projects: { get: answered(undefined) },
+    // Display opened in a project reads its spaces from the views census
+    // (no project in this file).
+    views: { adminList: answered(undefined) },
     preferences: {
       getViewModes: { useQuery: () => ({ data: h.modes }) },
       updateViewMode: { useMutation: () => ({ mutate: vi.fn() }) },

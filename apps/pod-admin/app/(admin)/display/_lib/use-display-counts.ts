@@ -10,7 +10,7 @@
  * read of one row, for its total.
  */
 import { trpc } from "../../../../lib/trpc";
-import { whereInput } from "./console/display-where";
+import { viewsCensusInput, whereInput } from "./console/display-where";
 import { useDisplayWhere } from "./console/use-display-where";
 import {
   chosenLookCount,
@@ -19,7 +19,6 @@ import {
 } from "./display-counts";
 import type { DisplayTabKey } from "./display-tabs";
 import { useKindLookRows } from "./kind-looks/use-kind-looks";
-import { viewsCensusInput } from "../views/_lib/use-views-attention";
 
 export function useDisplayCounts(): Record<DisplayTabKey, CountRead> {
   const { scoped } = useDisplayWhere();

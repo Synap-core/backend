@@ -67,7 +67,8 @@ export const viewsAdminListInput = z.object({
   workspaceId: z.string().uuid().nullable().optional(),
   /**
    * One project: the views of its spaces, read as Data and Engine read a
-   * project (`projectLensSpaceIds`). Ignored when `workspaceId` is given.
+   * project (`projectLensSpaceIds`); the answer names those spaces
+   * (`projectSpaceIds`). Ignored when `workspaceId` is given.
    */
   projectId: z.string().uuid().optional(),
   /**
@@ -89,11 +90,13 @@ export const viewsAdminList = podAdminProcedure
     // Where the views live: one space, the pod-wide ones, or a project's
     // spaces. It narrows the page AND the layout counts.
     let place: SQL | undefined;
+    let projectSpaceIds: string[] | null = null;
     if (input.workspaceId === null) place = isNull(views.workspaceId);
     else if (input.workspaceId)
       place = eq(views.workspaceId, input.workspaceId);
     else if (input.projectId) {
       const spaces = await projectLensSpaceIds(ctx, input.projectId);
+      projectSpaceIds = spaces;
       place =
         spaces.length === 0
           ? drizzleSql`false`
@@ -156,6 +159,9 @@ export const viewsAdminList = podAdminProcedure
     return {
       items: items.map((row) => ({ ...row, render: row.render ?? null })),
       total: Number(totalRow?.count ?? 0),
+      // The spaces a `projectId` was read in (null when none was asked):
+      // the lists the page filters itself (Looks, Cells) keep the same ones.
+      projectSpaceIds,
       typeCounts: [...typeCounts].map(([type, count]) => ({ type, count })),
       layoutCounts: layoutCounts.map((c) => ({
         type: c.type,

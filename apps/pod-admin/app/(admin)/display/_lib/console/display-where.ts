@@ -16,9 +16,10 @@
  *   - in a space, the items of that space (the chip is not offered: the
  *     scope IS the space);
  *   - in a project, the items of its spaces, the spaces a project lens reads
- *     (`projects.get` `spaceIds`, the rule Data and Engine read a project
- *     with); the chip narrows to ONE of those spaces, and a chip naming
- *     another space (a stale link) is no filter;
+ *     (the rule Data and Engine read a project with; the views census of
+ *     the project names them, `projectSpaceIds`); the chip narrows to ONE of
+ *     those spaces, and a chip naming another space (a stale link) is no
+ *     filter;
  *   - on the whole pod, the chip as it always was (nothing = everything).
  *
  * A door is asked with `whereInput` (the pod narrows before the page); a list
@@ -102,6 +103,16 @@ export function whereInput(where: DisplayWhere): {
     case "project":
       return { projectId: where.id };
   }
+}
+
+/**
+ * The views census of a place (`views.adminList`, `limit: 1`: its total, its
+ * counts and, for a project, the spaces it read). ONE input, so the Views
+ * place, its "not drawn here" line, the sidebar's count and a project's
+ * spaces share one answer.
+ */
+export function viewsCensusInput(where: DisplayWhere) {
+  return { limit: 1, ...whereInput(where) };
 }
 
 /** Whether the project's spaces are still being read, or failed: no answer yet. */

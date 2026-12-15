@@ -67256,7 +67256,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rootHealth?: ProjectRootHealth | {
 					readonly status: "unavailable";
 				} | undefined;
-				spaceIds: string[];
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -74429,6 +74428,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					render: {} | null;
 					type: string;
 				}[];
+				projectSpaceIds: string[] | null;
 				total: number;
 				typeCounts: {
 					count: number;
