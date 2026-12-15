@@ -791,12 +791,16 @@ export const STAGE_CHILD_SETTLE_RETRY_S = 300;
 export const settleStageChildWaitEffect: WaitEffectOutside = {
   origins: [STAGE_CHILD_WAIT_ORIGIN],
   leaseSeconds: STAGE_CHILD_SETTLE_RETRY_S,
-  // The settle MOVES (it resumes the parent and advances its step), so the
-  // chain guard applies, as the reactions' rule has it for a move (R4's
-  // `hearsUnchained` lets a rule hear a chained fact for its ACTS only; a
-  // move stays capped): a child whose end came at the depth cap ends this
-  // Wait `chain_depth`, a guard that is said, never a silent loop.
-  moves: true,
+  // NOT under the chain guard (lead decision on #2004). The depth cap stops
+  // a RULE's reactions from looping; this settle is the system finishing a
+  // structure the playbook declared, not a rule reacting. Under the guard, a
+  // child closed deep in a causal chain would end this Wait `chain_depth`
+  // and its step would never settle: the run stuck, which the close reactor
+  // it replaces never did. The loop is bounded without it: each settle moves
+  // the run along its finite list of declared steps, and a new child needs
+  // a new step. (Threading the cause into the parent's advance, so the
+  // chain is recorded across the settle, is a follow-up.)
+  moves: false,
   async run({ effect }) {
     const childSessionId = effect.params?.childSessionId;
     if (typeof childSessionId !== "string") {

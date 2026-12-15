@@ -119,6 +119,7 @@ import {
   settleStageChildWaitEffect,
 } from "../services/playbooks/stage-child.js";
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 
 const USER = randomUUID();
 const WS = randomUUID();
@@ -535,6 +536,38 @@ describe("the child's end settles the step through its Wait (W5a)", () => {
     expect((await stepRow(sessionId, "render")).status).toBe("done");
     expect((await session(sessionId)).current_stage).toBe("publish");
     delete (globalThis as Record<string, unknown>).__synap_pg_boss__;
+  });
+
+  it("a child closed at the chain's depth cap still settles its step (the settle is no rule's reaction: review of #2004)", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    const cause = {
+      by: "reaction" as const,
+      reactionId: "r",
+      transitionId: `t-deep-${childId}`,
+      chainId: `deep-${childId}`,
+      depth: MAX_AUTOMATION_CHAIN_DEPTH,
+    };
+    const { status } = await session(childId);
+    await database.setSessionStatus(database.db, {
+      sessionId: childId,
+      from: status as never,
+      to: "closed",
+      actor: { kind: "system", userId: USER },
+      cause,
+    });
+    await endChild(childId, "closed");
+    expect(
+      await evaluateWait({
+        waitId: wait!.id,
+        eventId: null,
+        cause,
+        why: "event",
+      })
+    ).toBe("fired");
+    expect((await stepRow(sessionId, "render")).status).toBe("done");
+    expect((await session(sessionId)).current_stage).toBe("publish");
   });
 
   it("a child that ended with no Wait (between the deploy and the backfill): the backfill binds one, judged at once, and the step settles (review of #2004)", async () => {
