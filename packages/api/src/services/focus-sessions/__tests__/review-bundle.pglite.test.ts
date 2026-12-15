@@ -7,8 +7,10 @@
  * `done`, and two declared outputs: a CODE output (a pull request the
  * session recorded) and a POD-DATA output (a client brief, checked by one
  * criterion the person grades). Proposals claim the brief by key, by label
- * (an older proposal with no key), and decoys claim another output, carry
- * another key under the same label, or sit on another session.
+ * (an older proposal with no key) and by label behind a STALE key (a key no
+ * slot has: the approval's rule falls back to the label); decoys name another
+ * output by key under the brief's label (the key wins), or sit on another
+ * session. A held-writes pack checks the proposal-name projection.
  * Everything runs on PGlite through the real readers.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -71,7 +73,9 @@ vi.mock("../room-messages.js", async (importOriginal) => {
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { db, focusSessions, eq } from "@synap/database";
+import { db, focusSessions, eq, proposals } from "@synap/database";
+import { extractProposalName } from "../../proposals/fingerprint.js";
+import { proposalNameDataSql } from "../../proposals/proposal-name-sql.js";
 import { REVIEW_ROOM_LAST, readSessionReviewBundle } from "../review-bundle.js";
 
 const OWNER = "user-owner";
@@ -102,7 +106,8 @@ const P = {
   pendingByKey: randomUUID(),
   approvedByLabel: randomUUID(),
   otherOutput: randomUUID(),
-  otherKeySameLabel: randomUUID(),
+  staleKeyByLabel: randomUUID(),
+  heldPack: randomUUID(),
   otherSession: randomUUID(),
 };
 
@@ -223,24 +228,29 @@ beforeAll(async () => {
     { expectedLabel: "  client BRIEF ", data: { title: "Client brief v1" } },
     50
   );
-  // Decoys: another output, another key under the brief's label, another session.
+  // A stale key (no slot has it) with the brief's label: the label names it.
+  await proposal(
+    P.staleKeyByLabel,
+    MINE,
+    "pending",
+    {
+      expectedKey: "not-a-slot",
+      expectedLabel: "Client brief",
+      data: { title: "Client brief v3" },
+    },
+    3
+  );
+  // Decoys: the PR's key under the brief's label (the key wins), another session.
   await proposal(
     P.otherOutput,
     MINE,
     "pending",
-    { expectedKey: "pr-backend-42", data: { title: "Something else" } },
-    4
-  );
-  await proposal(
-    P.otherKeySameLabel,
-    MINE,
-    "pending",
     {
-      expectedKey: "not-the-brief",
+      expectedKey: "pr-backend-42",
       expectedLabel: "Client brief",
-      data: { title: "Decoy" },
+      data: { title: "Something else" },
     },
-    3
+    4
   );
   await proposal(
     P.otherSession,
@@ -248,6 +258,41 @@ beforeAll(async () => {
     "pending",
     { expectedKey: "brief", data: { title: "Elsewhere" } },
     2
+  );
+  // An agent's held-writes pack: named from its own fields, not a payload.
+  await proposal(
+    P.heldPack,
+    ELSEWHERE,
+    "pending",
+    {
+      day: "2026-12-15",
+      agentUserId: "agent-1",
+      agentName: "Claude Code",
+      deferredWrites: [
+        {
+          ref: "w1",
+          action: "create",
+          subjectType: "entity",
+          data: { title: "A note" },
+        },
+      ],
+    },
+    1
+  );
+  // A flat payload (no nested `data`) and an envelope `targetName`.
+  await proposal(
+    randomUUID(),
+    ELSEWHERE,
+    "pending",
+    { name: "Flat name", label: "ignored" },
+    1
+  );
+  await proposal(
+    randomUUID(),
+    ELSEWHERE,
+    "pending",
+    { targetName: "The target", data: { title: "Not this" } },
+    1
   );
 });
 
@@ -305,20 +350,25 @@ describe("review bundle of one output", () => {
       reviewKind: "pod_data",
     });
     expect(b.changed.workUnits).toEqual({ status: "ok", total: 0, items: [] });
-    // By key, then by label (no key); never another output, another key
-    // under the same label, or another session.
+    // By key, by label (no key), by label behind a stale key; never the PR's
+    // key under the brief's label, nor another session. Pending first, newest
+    // first within.
     if (b.changed.proposals.status !== "ok") throw new Error("proposals");
-    expect(b.changed.proposals.total).toBe(2);
+    expect(b.changed.proposals.total).toBe(3);
+    expect(b.changed.proposals.truncated).toBe(false);
     expect(b.changed.proposals.items.map((p) => p.id)).toEqual([
+      P.staleKeyByLabel,
       P.pendingByKey,
       P.approvedByLabel,
     ]);
-    // What Approve does: the pending one, its title imperative and named.
+    // What Approve does: the pending ones, titles imperative and named.
     if (b.decision.pending.status !== "ok") throw new Error("pending");
-    expect(b.decision.pending.total).toBe(1);
-    expect(b.decision.pending.items).toHaveLength(1);
-    expect(b.decision.pending.items[0]!.id).toBe(P.pendingByKey);
-    expect(b.decision.pending.items[0]!.title).toContain("Client brief v2");
+    expect(b.decision.pending.total).toBe(2);
+    expect(b.decision.pending.items.map((p) => p.id)).toEqual([
+      P.staleKeyByLabel,
+      P.pendingByKey,
+    ]);
+    expect(b.decision.pending.items[1]!.title).toContain("Client brief v2");
     // The criterion that checks it, and the grade owed on it.
     if (b.checks.criteria.status !== "ok") throw new Error("criteria");
     expect(b.checks.criteria.items.map((c) => c.key)).toEqual([
@@ -328,13 +378,35 @@ describe("review bundle of one output", () => {
     expect(b.decision.owed.items.map((i) => i.key)).toEqual(["check-brief"]);
   });
 
-  it("an output the session does not declare has no bundle", async () => {
-    expect(
-      await readSessionReviewBundle(await rowOf(MINE), "nope", {
-        userId: OWNER,
-        database: db,
+  it("an output the session does not declare, or an input slot, has no bundle", async () => {
+    for (const key of ["nope", "check-brief"]) {
+      expect(
+        await readSessionReviewBundle(await rowOf(MINE), key, {
+          userId: OWNER,
+          database: db,
+        })
+      ).toBeNull();
+    }
+  });
+
+  it("the proposal-name projection reads the same name as the whole payload", async () => {
+    const rows = await db
+      .select({
+        id: proposals.id,
+        data: proposals.data,
+        nameData: proposalNameDataSql(),
       })
-    ).toBeNull();
+      .from(proposals);
+    expect(rows.length).toBeGreaterThanOrEqual(8);
+    for (const r of rows) {
+      expect({ id: r.id, name: extractProposalName(r.nameData) }).toEqual({
+        id: r.id,
+        name: extractProposalName(r.data),
+      });
+    }
+    // Not vacuous: the pack is named from its own fields.
+    const pack = rows.find((r) => r.id === P.heldPack)!;
+    expect(extractProposalName(pack.nameData)).toContain("Claude Code");
   });
 
   it("a failed room read is said unavailable; the other sections still answer", async () => {

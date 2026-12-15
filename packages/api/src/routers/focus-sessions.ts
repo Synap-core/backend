@@ -1809,7 +1809,8 @@ export const focusSessionsRouter = router({
    * checks, how the run went and the decision left to the person, in one
    * read: the "Review a result" page. A composition of the readers `get`
    * uses, under the same read floor. A session the viewer cannot read, or an
-   * output key it does not declare, is NOT_FOUND; a section that failed is
+   * output key it does not declare as an outcome (an input slot is not one),
+   * is NOT_FOUND; a section that failed is
    * `unavailable` inside the bundle, never an error of the whole read.
    */
   reviewBundle: protectedProcedure

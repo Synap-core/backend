@@ -19,8 +19,9 @@
  * + `withPullRequestStates`, `readSessionDevboxJobs`, `loadSessionRunners`,
  * `readSessionRoom`, `readLastCompletion`). The one read of its own is the
  * proposals that claim the output: the claim proposals already carry
- * (`data.expectedKey`, else `data.expectedLabel`, written by governance,
- * `permission-check.ts`), filtered in SQL, bounded, under the session's id.
+ * (`data.expectedKey` / `data.expectedLabel`, written by governance,
+ * `permission-check.ts`), matched by THE rule an approval uses
+ * (`findClaimedSlotIndex`), never a SQL copy of it.
  *
  * Every read runs at once (`Promise.all`); a section that fails is
  * `{status:'unavailable', reason}`, never an empty one, and never takes the
@@ -30,26 +31,28 @@
 
 import {
   and,
-  asc,
-  count,
+  db,
   desc,
+  asc,
+  drizzleSql,
   eq,
   focusSessions,
+  inArray,
   or,
   proposals,
-  db,
-  drizzleSql,
-  type SQL,
+  isNotNull,
 } from "@synap/database";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
-import type {
-  OutcomeCriterion,
-  SessionInput,
-  SessionOutcome,
+import {
+  outcomeSlotKeys,
+  type OutcomeCriterion,
+  type SessionInput,
+  type SessionOutcome,
 } from "@synap-core/types/units";
 import { createLogger } from "@synap-core/core";
 import type { SessionReader } from "../../access/session-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
 import {
   readLastCompletion,
   sessionSlots,
@@ -59,7 +62,6 @@ import {
   type PacketSection,
   type PacketWorkUnitItem,
 } from "./continuation-packet.js";
-import { normalizeExpectedLabel } from "./expected-label.js";
 import { readSessionRoom, type PacketRoomMessage } from "./room-messages.js";
 import { readSessionOutcomesSection } from "./session-outputs.js";
 import {
@@ -67,16 +69,20 @@ import {
   type PacketDevboxJobsSection,
 } from "./session-notify.js";
 import { loadSessionRunners } from "./session-runners.js";
-import { deriveSlotKeys } from "./slot-keys.js";
+import { findClaimedSlotIndex } from "./slot-keys.js";
 
 const logger = createLogger({ module: "review-bundle" });
 
-/** At most this many proposals claiming the output are listed (`total` is exact). */
+/** At most this many proposals claiming the output are listed (`total` counts all). */
 export const REVIEW_PROPOSALS_MAX = 10;
+/**
+ * At most this many of the session's claim-bearing proposals are read
+ * (newest first) to find the ones of the output; past it `truncated` is true
+ * and the totals count only those read.
+ */
+export const REVIEW_CLAIMS_READ = 500;
 /** The room's newest lines the bundle carries. */
 export const REVIEW_ROOM_LAST = 5;
-/** The runners read to find the newest run (a session has a handful). */
-const REVIEW_RUNNERS_READ = 20;
 
 type Database = typeof db;
 type SessionRow = typeof focusSessions.$inferSelect;
@@ -95,6 +101,14 @@ export interface ReviewProposalItem {
   createdAt: string | null;
   reviewedAt: string | null;
 }
+
+/** Proposals of the output: `total` counts every match, `items` the first ones. */
+export type ReviewProposalsSection = ReviewSection<{
+  total: number;
+  /** More claim-bearing proposals than {@link REVIEW_CLAIMS_READ}: totals are a floor. */
+  truncated: boolean;
+  items: ReviewProposalItem[];
+}>;
 
 /** The newest run of the session, as its runner said. */
 export interface ReviewRunItem {
@@ -135,7 +149,7 @@ export interface SessionReviewBundle {
     /** The records produced for it (the outcome's evidence). */
     records: ReviewSection<{ items: SessionOutcome["evidence"] }>;
     /** Every proposal that claims it, pending first, newest first. */
-    proposals: PacketSection<ReviewProposalItem>;
+    proposals: ReviewProposalsSection;
   };
   checks: {
     /** The criteria that check this output, each with its current verdict. */
@@ -144,19 +158,20 @@ export interface SessionReviewBundle {
     devboxJobs: PacketDevboxJobsSection;
   };
   run: {
-    latest: ReviewSection<{ run: ReviewRunItem | null; total: number }>;
+    /** The newest runner; `run: null` = none ever attached. */
+    latest: ReviewSection<{ run: ReviewRunItem | null }>;
     /** The session's completion record; null = never completed. */
     completion: ContinuationPacket["lastCompletion"];
     room: ReviewSection<{
       channelId: string | null;
-      /** Newest first. */
+      /** Newest first, at most {@link REVIEW_ROOM_LAST}. */
       last: PacketRoomMessage[];
       hasMore: boolean;
     }>;
   };
   decision: {
     /** The pending proposals that claim the output (their titles say what Approve does). */
-    pending: PacketSection<ReviewProposalItem>;
+    pending: ReviewProposalsSection;
     /** Grades and inputs owed to the person on this output. */
     owed: ReviewSection<{ items: SessionInput[] }>;
   };
@@ -180,92 +195,106 @@ function unavailable(
 }
 
 /**
- * The part of `proposals.data` a proposal's NAME is read from
- * (`extractProposalName`): the envelope's `targetName`, and `title`, `name`,
- * `displayName` and `label` of its payload (the nested `data` object when
- * there is one, else the envelope itself), in the same shape.
- */
-const NAME_KEYS = ["title", "name", "displayName", "label"] as const;
-const nameKeysOf = (from: SQL) =>
-  drizzleSql.join(
-    NAME_KEYS.map((k) => drizzleSql`${k}::text, ${from}->${k}::text`),
-    drizzleSql`, `
-  );
-const proposalNameDataSql = drizzleSql<unknown>`(case when jsonb_typeof(${proposals.data}->'data') = 'object'
-  then jsonb_build_object('data', jsonb_build_object(${nameKeysOf(drizzleSql`${proposals.data}->'data'`)}))
-  else jsonb_build_object(${nameKeysOf(drizzleSql`${proposals.data}`)})
-  end) || jsonb_build_object('targetName', ${proposals.data}->'targetName')`;
-
-/**
- * The proposals of the session that CLAIM the output: by its key
- * (`data.expectedKey`), else, for a proposal that carries no key, by its
- * declared label (`data.expectedLabel`, trim + casefold — the one label
- * comparison, `normalizeExpectedLabel`). Pending first, then newest. Two
- * bounded queries (the counts by status, the first rows). THROWS on a
- * failed read.
+ * The proposals of the session that CLAIM the slot at `index` of `slots`
+ * (the row's raw `expected_outputs`): a proposal claims the slot its
+ * `data.expectedKey` / `data.expectedLabel` resolve to under THE rule an
+ * approval stamps by (`findClaimedSlotIndex`: key first, then label, then a
+ * label that is a key), so a stale key falls back to the label exactly as
+ * there. Reads the claim fields of the session's claim-bearing proposals
+ * (bounded, {@link REVIEW_CLAIMS_READ}), then the name fields of the first
+ * {@link REVIEW_PROPOSALS_MAX} matches only. Pending first, then newest.
+ * THROWS on a failed read.
  */
 export async function readOutputProposals(
   database: Database,
   sessionId: string,
-  claim: { key: string; label: string }
-): Promise<{ total: number; pending: number; items: ReviewProposalItem[] }> {
-  const label = normalizeExpectedLabel(claim.label) ?? "";
-  const where = and(
-    eq(proposals.sessionId, sessionId),
-    or(
-      drizzleSql`${proposals.data}->>'expectedKey' = ${claim.key}`,
+  slots: readonly unknown[],
+  index: number
+): Promise<{
+  total: number;
+  pending: number;
+  truncated: boolean;
+  items: ReviewProposalItem[];
+}> {
+  const expectedKey = drizzleSql<
+    string | null
+  >`${proposals.data}->>'expectedKey'`;
+  const expectedLabel = drizzleSql<
+    string | null
+  >`${proposals.data}->>'expectedLabel'`;
+  const claims = await database
+    .select({
+      id: proposals.id,
+      status: proposals.status,
+      proposalType: proposals.proposalType,
+      targetType: proposals.targetType,
+      createdAt: proposals.createdAt,
+      reviewedAt: proposals.reviewedAt,
+      expectedKey,
+      expectedLabel,
+    })
+    .from(proposals)
+    .where(
       and(
-        drizzleSql`${proposals.data}->>'expectedKey' is null`,
-        drizzleSql`lower(btrim(${proposals.data}->>'expectedLabel')) = ${label}`
+        eq(proposals.sessionId, sessionId),
+        or(isNotNull(expectedKey), isNotNull(expectedLabel))
       )
     )
+    .orderBy(desc(proposals.createdAt), asc(proposals.id))
+    .limit(REVIEW_CLAIMS_READ);
+  const matched = claims.filter(
+    (c) =>
+      findClaimedSlotIndex(slots, {
+        key: c.expectedKey,
+        label: c.expectedLabel,
+      }) === index
   );
-  const isPending = drizzleSql`(${proposals.status} = 'pending')`;
-  const [byStatus, rows] = await Promise.all([
-    database
-      .select({ status: proposals.status, n: count() })
-      .from(proposals)
-      .where(where)
-      .groupBy(proposals.status),
-    database
-      .select({
-        id: proposals.id,
-        proposalType: proposals.proposalType,
-        targetType: proposals.targetType,
-        // Only the keys `extractProposalName` reads, never the whole payload
-        // (rule read-performance, `proposal-data-whole`).
-        nameData: proposalNameDataSql,
-        status: proposals.status,
-        createdAt: proposals.createdAt,
-        reviewedAt: proposals.reviewedAt,
-      })
-      .from(proposals)
-      .where(where)
-      .orderBy(desc(isPending), desc(proposals.createdAt), asc(proposals.id))
-      .limit(REVIEW_PROPOSALS_MAX),
-  ]);
+  const isPending = (c: { status: unknown }) => String(c.status) === "pending";
+  // Pending first; the read order (newest first) is kept within each.
+  const ordered = [
+    ...matched.filter(isPending),
+    ...matched.filter((c) => !isPending(c)),
+  ];
+  const top = ordered.slice(0, REVIEW_PROPOSALS_MAX);
+  const names =
+    top.length === 0
+      ? []
+      : await database
+          .select({ id: proposals.id, nameData: proposalNameDataSql() })
+          .from(proposals)
+          .where(
+            inArray(
+              proposals.id,
+              top.map((c) => c.id)
+            )
+          );
+  const nameOf = new Map(
+    names.map((n) => [n.id, extractProposalName(n.nameData) ?? null])
+  );
   return {
-    total: byStatus.reduce((n, r) => n + Number(r.n), 0),
-    pending: Number(byStatus.find((r) => r.status === "pending")?.n ?? 0),
-    items: rows.map((r) => ({
-      id: r.id,
+    total: matched.length,
+    pending: matched.filter(isPending).length,
+    truncated: claims.length >= REVIEW_CLAIMS_READ,
+    items: top.map((c) => ({
+      id: c.id,
       title: buildObjectActionTitle({
-        action: r.proposalType,
-        objectKind: r.targetType,
-        objectName: extractProposalName(r.nameData) ?? null,
+        action: c.proposalType,
+        objectKind: c.targetType,
+        objectName: nameOf.get(c.id) ?? null,
         mood: "imperative",
       }),
-      proposalType: r.proposalType,
-      status: String(r.status),
-      createdAt: iso(r.createdAt),
-      reviewedAt: iso(r.reviewedAt),
+      proposalType: c.proposalType,
+      status: String(c.status),
+      createdAt: iso(c.createdAt),
+      reviewedAt: iso(c.reviewedAt),
     })),
   };
 }
 
 /**
  * The review bundle of the output `outputKey` of `row`. `null` when the
- * session declares no output with that key (the door answers not found).
+ * session declares no OUTCOME with that key (a param or criterion slot is an
+ * input, not a result: `outcomeSlotKeys`); the door answers not found.
  */
 export async function readSessionReviewBundle(
   row: SessionRow,
@@ -275,15 +304,20 @@ export async function readSessionReviewBundle(
   const database = ctx.database ?? db;
   const reader: SessionReader = { userId: ctx.userId, roster: ctx.roster };
 
-  // The output, from the row alone: its declared slot by key.
-  const all = sessionSlots(row);
-  const index = deriveSlotKeys(all).indexOf(outputKey);
-  const slot = index === -1 ? undefined : all[index];
-  if (!slot) return null;
-  const claim = { key: outputKey, label: slot.label };
+  // The output, from the row alone: the outcome slot with that key.
+  const raw: readonly unknown[] = Array.isArray(row.expectedOutputs)
+    ? row.expectedOutputs
+    : [];
+  const found = outcomeSlotKeys(raw).find((o) => o.key === outputKey);
+  if (!found) return null;
+  const slot = raw[found.index] as { label?: unknown; kind?: unknown };
+  const label = typeof slot.label === "string" ? slot.label : outputKey;
+  const kind = typeof slot.kind === "string" ? slot.kind : "output";
 
   // Its work unit (pure over the row): a PR or branch makes it a code output.
-  const unitsOfSession = workUnitsSection(all, { uncapped: true });
+  const unitsOfSession = workUnitsSection(sessionSlots(row), {
+    uncapped: true,
+  });
   const ownItems =
     unitsOfSession.status === "ok"
       ? unitsOfSession.items.filter((u) => u.key === outputKey)
@@ -308,7 +342,7 @@ export async function readSessionReviewBundle(
       withPullRequestStates(ownUnits, reader, database, {
         sessionsCreatedAt: [row.createdAt],
       }),
-      readOutputProposals(database, row.id, claim)
+      readOutputProposals(database, row.id, raw, found.index)
         .then((r) => ({ status: "ok" as const, ...r }))
         .catch(
           unavailable(
@@ -326,25 +360,28 @@ export async function readSessionReviewBundle(
             "This session's devbox jobs could not be read."
           )
         ),
-      loadSessionRunners(row.id, { database, limit: REVIEW_RUNNERS_READ })
-        .then((rs): SessionReviewBundle["run"]["latest"] => ({
-          status: "ok",
-          total: rs.length,
-          run: rs[0]
-            ? {
-                harness: rs[0].harness,
-                agentUserId: rs[0].agentUserId,
-                computer: rs[0].computer ?? null,
-                model: rs[0].model,
-                provider: rs[0].provider,
-                state: rs[0].state,
-                live: rs[0].live,
-                verdict: rs[0].verdict ?? null,
-                exitCode: rs[0].exitCode ?? null,
-                lastSeenAt: rs[0].lastSeenAt,
-              }
-            : null,
-        }))
+      // The newest runner only: most recently seen first.
+      loadSessionRunners(row.id, { database, limit: 1 })
+        .then((rs): SessionReviewBundle["run"]["latest"] => {
+          const r = rs[0];
+          return {
+            status: "ok",
+            run: r
+              ? {
+                  harness: r.harness,
+                  agentUserId: r.agentUserId,
+                  computer: r.computer ?? null,
+                  model: r.model,
+                  provider: r.provider,
+                  state: r.state,
+                  live: r.live,
+                  verdict: r.verdict ?? null,
+                  exitCode: r.exitCode ?? null,
+                  lastSeenAt: r.lastSeenAt,
+                }
+              : null,
+          };
+        })
         .catch(
           unavailable(
             row.id,
@@ -356,6 +393,7 @@ export async function readSessionReviewBundle(
         channelId: row.channelId ?? null,
         sessionUserId: row.userId,
         viewerId: ctx.userId,
+        limit: REVIEW_ROOM_LAST,
       }).catch(
         unavailable(
           row.id,
@@ -379,8 +417,8 @@ export async function readSessionReviewBundle(
     sessionId: row.id,
     output: {
       key: outputKey,
-      label: slot.label,
-      kind: slot.kind,
+      label,
+      kind,
       reviewKind,
       outcome:
         outcomes.status === "ok" ? { status: "ok", outcome } : outcomesFailed,
@@ -396,6 +434,7 @@ export async function readSessionReviewBundle(
           ? {
               status: "ok",
               total: proposalsRead.total,
+              truncated: proposalsRead.truncated,
               items: proposalsRead.items,
             }
           : proposalsRead,
@@ -415,8 +454,8 @@ export async function readSessionReviewBundle(
           ? {
               status: "ok",
               channelId: room.channelId,
-              last: room.items.slice(0, REVIEW_ROOM_LAST),
-              hasMore: room.hasMore || room.items.length > REVIEW_ROOM_LAST,
+              last: room.items,
+              hasMore: room.hasMore,
             }
           : room,
     },
@@ -426,6 +465,7 @@ export async function readSessionReviewBundle(
           ? {
               status: "ok",
               total: proposalsRead.pending,
+              truncated: proposalsRead.truncated,
               items: proposalsRead.items.filter((p) => p.status === "pending"),
             }
           : proposalsRead,

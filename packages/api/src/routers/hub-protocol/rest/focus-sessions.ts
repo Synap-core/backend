@@ -3557,13 +3557,6 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     }
   });
 
-  /**
-   * POST /focus-sessions/:id/complete
-   *
-   * Lifecycle close via completeFocusSession (same service as MCP
-   * synap_complete_session). Returns the proposal pack (pendingProposals,
-   * counts, warnings). Does not reimplement close — leave complete-run alone.
-   */
   registerOpenApi(app, {
     method: "get",
     path: "/focus-sessions/:id/review",
@@ -3583,7 +3576,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "proposals that claim it (each title says what approving it does) and " +
       "the grades owed on it. A section that failed is `{status: " +
       "'unavailable', reason}`, never empty. 404 when the session is not " +
-      "readable or declares no output with that key.",
+      "readable or declares no output with that key (an input slot, a " +
+      "playbook param or a criterion's grade, is not one); 400 without " +
+      "`outputKey`.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       query: z.object({ outputKey: z.string().min(1).max(200) }),
@@ -3675,6 +3670,13 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     }
   });
 
+  /**
+   * POST /focus-sessions/:id/complete
+   *
+   * Lifecycle close via completeFocusSession (same service as MCP
+   * synap_complete_session). Returns the proposal pack (pendingProposals,
+   * counts, warnings). Does not reimplement close — leave complete-run alone.
+   */
   /**
    * GET /focus-sessions/:id/evaluations — criteria, verdict, the CURRENT
    * evaluation per criterion, and the full append-only `history`.
