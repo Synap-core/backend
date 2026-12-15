@@ -1321,6 +1321,7 @@ export const inviteProcedures = {
         // (a mail scanner's GET included) never spends the invite or seats
         // anyone; only `acceptInvite` (a POST) does.
         const share = await readPersonInviteSubject(invite);
+        await db.delete(invites).where(eq(invites.id, invite.id)); // NEGCTL
         return {
           expired: false as const,
           type: "project" as const,
