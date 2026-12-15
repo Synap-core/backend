@@ -261,6 +261,40 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "refresh_automation_id",
     addedBy: "0387_document_scope_refresher.sql",
   },
+  // Document releases (0528, versions plan b24e4f1a). Every document read
+  // selects `documentReadColumns`, which names `released_version_id`: without
+  // it every document get and list 500s. The version history reads every
+  // `document_versions` column (`getVersionPreview` spreads the row).
+  {
+    table: "documents",
+    column: "released_version_id",
+    addedBy: "0528_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "kind",
+    addedBy: "0528_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "release_number",
+    addedBy: "0528_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "label",
+    addedBy: "0528_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "released_by",
+    addedBy: "0528_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "released_at",
+    addedBy: "0528_document_releases.sql",
+  },
   // notification_preferences — per-person push categories (0289). The
   // producer reads it on every os-channel notification; missing, the push
   // decision read throws, the row is still written and the bell still
