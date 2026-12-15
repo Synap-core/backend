@@ -39,7 +39,7 @@ const CRM_LOCAL: AgentDuty = {
 const ALL: AgentDuty[] = [...OFFICIAL_AGENT_DUTIES, CRM_LOCAL];
 
 describe("the official duties", () => {
-  it("are the six starter duties of §3.3, in order, with the spellings already in use", () => {
+  it("are the six starter duties of §3.3, in order, with the spellings already in use, then the orchestrator's", () => {
     expect(OFFICIAL_AGENT_DUTIES.map((d) => d.slug)).toEqual([
       "developer",
       "reviewer",
@@ -47,6 +47,17 @@ describe("the official duties", () => {
       "researcher",
       "editor",
       "video-render",
+      "orchestrator",
+    ]);
+  });
+
+  it("the orchestrator is talked to, never woken: not a worker, and it asks first", () => {
+    const o = OFFICIAL_AGENT_DUTIES.find((d) => d.slug === "orchestrator")!;
+    expect(o.worker).toBe(false);
+    expect(o.writeMode).toBe("ask-first");
+    expect(o.skills).toEqual([
+      "system/synap/hand-off",
+      "system/synap/focus-sessions",
     ]);
   });
 

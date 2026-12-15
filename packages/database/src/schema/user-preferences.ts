@@ -90,6 +90,15 @@ export const userPreferences = pgTable("user_preferences", {
     withTimezone: true,
   }),
 
+  /**
+   * The agent that orchestrates this person's work (0529, founder decisions
+   * of 15 Dec 2026): any agent they own, one at a time. Null = Synap AI (the
+   * person's personal agent). Written only by the person-only door
+   * (`agentUsers.setOrchestrator`); an agent never appoints it. A dangling id
+   * (the agent was removed) reads as null.
+   */
+  orchestratorAgentId: text("orchestrator_agent_id"),
+
   // Timestamps
   updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
     .defaultNow()

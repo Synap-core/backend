@@ -24,7 +24,11 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
-import { OFFICIAL_AGENT_DUTIES } from "@synap-core/types/agents";
+import { OFFICIAL_AGENT_DUTIES as CATALOG } from "@synap-core/types/agents";
+
+// The catalog as 0506 knew it: the orchestrator's duty came later (0529,
+// `migrations-0529.pglite.test.ts`).
+const OFFICIAL_AGENT_DUTIES = CATALOG.filter((d) => d.slug !== "orchestrator");
 import { agentPersonalities, personalities } from "./schema/personalities.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 

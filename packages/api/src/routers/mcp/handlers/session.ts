@@ -68,7 +68,10 @@ import {
   relaySessionAnswer,
   RelaySessionAnswerInputSchema,
 } from "../../../services/focus-sessions/session-answer.js";
-import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
+import {
+  leanRoster,
+  readAgentsForHandoff,
+} from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { WORK_GRAPH_MAX_WINDOW_HOURS } from "../../../services/focus-sessions/work-graph-window.js";
 import {
   fitWorkGraphReply,
@@ -1124,6 +1127,18 @@ export const sessionHandlers = {
     const roster = await readAgentsForHandoff(userId, {
       callerAgentUserId: agentUserId,
     });
+    // Lean: what choosing who takes work needs, the same rows projected
+    // (`leanRoster`); no devices (their own read and grant).
+    if (ctx.args.detail === "lean") {
+      const lean = leanRoster(roster);
+      const { page, paging } = pageSlice(
+        lean.agents,
+        ctx.args,
+        LIST_PAGE_DEFAULT,
+        LIST_PAGE_MAX
+      );
+      return ok({ ...lean, agents: page, ...paging });
+    }
     const { page, paging } = pageSlice(
       roster.agents,
       ctx.args,
