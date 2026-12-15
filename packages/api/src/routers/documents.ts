@@ -31,6 +31,7 @@ import {
   isNull,
   documents,
   documentReadColumns,
+  documentVersionPreReleaseColumns,
   documentVersions,
   documentSessions,
   normalizeDocumentType,
@@ -609,9 +610,12 @@ export const documentsRouter = router({
       // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
       // Spread: the output type stays the row's plain shape in the generated
       // API types (the named `DocumentRow` alias would drag the whole drizzle
-      // table type into them).
+      // table type into them). The release pointer (0528) stays out until
+      // versions slice 2 exposes releases on purpose: dependents `satisfies`
+      // this answer (synap-app's sample world).
+      const { releasedVersionId: _releasedVersionId, ...readable } = document;
       return {
-        document: { ...document },
+        document: readable,
         content,
         canEdit,
         editReason,
@@ -953,6 +957,7 @@ export const documentsRouter = router({
     .query(async ({ input, ctx }) => {
       const version = await db.query.documentVersions.findFirst({
         where: eq(documentVersions.id, input.versionId),
+        columns: documentVersionPreReleaseColumns,
       });
 
       if (!version) {
@@ -1093,7 +1098,10 @@ export const documentsRouter = router({
       const { items, pagination } = buildPaginatedResponse(docs, input);
 
       return {
-        documents: items,
+        // The release pointer (0528) stays out, as in `get`.
+        documents: items.map(
+          ({ releasedVersionId: _releasedVersionId, ...doc }) => doc
+        ),
         total: items.length,
         pagination,
       };

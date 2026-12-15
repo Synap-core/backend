@@ -281,6 +281,22 @@ export const documentReadColumns = (() => {
 })();
 
 /**
+ * The release fields (0528) left out of a version read that answers a tRPC
+ * client: `db.query.documentVersions.findMany({ columns:
+ * documentVersionPreReleaseColumns })`. Versions slice 2 exposes releases on
+ * purpose; until then the version answers keep the shape dependents were
+ * built against (synap-app's sample world `satisfies` them). The document
+ * reads likewise drop `releasedVersionId` before answering.
+ */
+export const documentVersionPreReleaseColumns = {
+  kind: false,
+  releaseNumber: false,
+  label: false,
+  releasedBy: false,
+  releasedAt: false,
+} as const;
+
+/**
  * @internal For monorepo usage - enables schema composition in API layer
  */
 export const insertDocumentSchema = createInsertSchema(documents);
