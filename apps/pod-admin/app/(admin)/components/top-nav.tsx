@@ -7,7 +7,8 @@
  *              to Home) · pod hostname
  *   • Center — ⌘K Search trigger — opens the global SearchModal palette
  *   • Right  — user avatar menu (personal pages — Security, My connections,
- *              My devices, My vault — account links, sign out)
+ *              My devices, My vault — the pod owner's "Show pod operations"
+ *              switch, account links, sign out)
  *
  * Only global controls live here. Page freshness ("last checked · Check
  * again") belongs to the page it describes — Home's status line.
@@ -43,7 +44,8 @@ import { useSecurityNudge } from "./recovery-codes-nudge";
 import { nudgeMarks } from "../../_lib/presence/ways-in/ways-in-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
-import { useConsoleRole } from "./side-nav-role";
+import { useConsoleRole, useOwnerOperations } from "./side-nav-role";
+import { OperationsSwitch } from "./operations-switch";
 import { SynapLockup } from "../../_lib/brand/synap-mark";
 import { navHref } from "../../../lib/console-nav";
 
@@ -86,6 +88,8 @@ export function TopNav({
   onOpenNav,
 }: TopNavProps) {
   const role = useConsoleRole();
+  // The pod owner's own switch; null for anyone else.
+  const operations = useOwnerOperations();
   const t = useT(CATALOGS);
   const initials = (operatorEmail ?? "?").charAt(0).toUpperCase();
   // A persistent ⚠ until the security nudge's ask is met: a first or second
@@ -203,10 +207,15 @@ export function TopNav({
                     {operatorEmail}
                   </p>
                   <p className="text-[11px] text-foreground/65">
-                    {role === "admin" ? t("role.admin") : t("role.member")}
+                    {operations
+                      ? t("role.owner")
+                      : role === "admin"
+                        ? t("role.admin")
+                        : t("role.member")}
                   </p>
                 </div>
               )}
+              {operations && <OperationsSwitch choice={operations} />}
               <div className="h-px bg-foreground/[0.05]" />
 
               {/* A pod owner sitting in their pod's console could not reach

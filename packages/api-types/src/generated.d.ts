@@ -6265,6 +6265,16 @@ export interface UIPreferences {
 	 * the onboarding step offers the choice once.
 	 */
 	review?: ReviewPreferences;
+	/**
+	 * The person's own console choice (founder, 15 Dec 2026, managed pods
+	 * U1/U2): `showOperations` on shows the pod owner the admin console. Read
+	 * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
+	 */
+	console?: ConsoleViewPreferences;
+}
+/** `uiPreferences.console`: the person's own "Show pod operations" choice. */
+export interface ConsoleViewPreferences {
+	showOperations?: boolean;
 }
 export interface GraphPreferences {
 	forceSettings?: {
@@ -33087,6 +33097,41 @@ export type ExternalApp = {
 } | Extract<YourApp, {
 	kind: "website";
 }>;
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
+export interface ConsoleView {
+	/** `owner` / `admin` of the pod-admin space, or null. */
+	podRole: PodAdminRoleName | null;
+	/** The person's own choice (meaningful for an owner only). */
+	showOperations: boolean;
+	/** The console they are shown. */
+	view: ConsoleAudience;
+}
 export type PublishResult = {
 	proposalId: string;
 	status: "proposed";
@@ -64649,6 +64694,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		consoleView: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: ConsoleView;
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -64772,6 +64822,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		setShowOperations: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				showOperations: boolean;
+			};
+			meta: object;
+			output: ConsoleView;
+		}>;
 		unpinSurface: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				includeDocuments?: boolean | undefined;
@@ -64835,6 +64892,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				uiPreferences?: {
 					animations?: boolean | undefined;
 					compactMode?: boolean | undefined;
+					console?: {
+						showOperations?: boolean | undefined;
+					} | undefined;
 					defaultView?: "grid" | "list" | "timeline" | undefined;
 					entityOpenMode?: "floating" | "modal" | "side" | undefined;
 					fontSize?: string | undefined;

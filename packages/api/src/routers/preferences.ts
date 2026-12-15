@@ -23,6 +23,10 @@ import {
 import { externalApps, yourApps } from "../services/preferences/your-apps.js";
 import { eq } from "@synap/database";
 import { readConnectedPodApps } from "../services/preferences/connected-pod-apps.js";
+import {
+  readConsoleView,
+  writeShowOperations,
+} from "../services/preferences/console-view.js";
 import type { Context } from "../context.js";
 import { workspacesRouter } from "./workspaces.js";
 import { entitiesRouter } from "./entities.js";
@@ -600,6 +604,31 @@ export const preferencesRouter = router({
           set: { uiPreferences: nextUi, updatedAt: new Date() },
         });
       return { documentPage: input };
+    }),
+
+  /**
+   * Which console the caller is shown (founder, 15 Dec 2026, managed pods
+   * U1): `{ podRole, showOperations, view }`. An admin always gets `admin`;
+   * the owner gets `member` until their own "Show pod operations" choice is
+   * on. Pod admin's proxy reads it on the server to pick the console; it
+   * shapes what is OFFERED, never what is allowed (every procedure still
+   * checks `isPodAdmin`). The caller's own row and role only.
+   */
+  consoleView: protectedProcedure.query(({ ctx }) =>
+    readConsoleView(ctx.userId)
+  ),
+
+  /**
+   * Save the caller's own "Show pod operations" choice
+   * (`uiPreferences.console`), MERGED like `updateReview`. Anyone may save
+   * it; only an owner's changes what they see (`consoleViewFor`). Returns the
+   * view it now gives.
+   */
+  setShowOperations: protectedProcedure
+    .input(z.object({ showOperations: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      await writeShowOperations(ctx.userId, input.showOperations);
+      return readConsoleView(ctx.userId);
     }),
 
   // ============================================================================
