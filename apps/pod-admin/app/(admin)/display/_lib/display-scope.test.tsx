@@ -26,8 +26,13 @@ const h = vi.hoisted(() => {
   const calls: { path: string; input: unknown }[] = [];
   const answers: Record<string, unknown> = {};
   const failing = new Set<string>();
-  const result = (path: string, input: unknown) => {
-    calls.push({ path, input });
+  const result = (
+    path: string,
+    input: unknown,
+    opts?: { enabled?: boolean }
+  ) => {
+    // A disabled query asks the pod nothing: not a read.
+    if (opts?.enabled !== false) calls.push({ path, input });
     const a = answers[path];
     const data =
       typeof a === "function" ? (a as (i: unknown) => unknown)(input) : a;
@@ -53,7 +58,8 @@ const h = vi.hoisted(() => {
         if (typeof key === "symbol" || key === "then") return undefined;
         const p = path.join(".");
         if (key === "useQuery" || key === "useInfiniteQuery")
-          return (input: unknown) => result(p, input);
+          return (input: unknown, opts?: { enabled?: boolean }) =>
+            result(p, input, opts);
         if (key === "useMutation")
           return () => ({
             mutate: () => {},

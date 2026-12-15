@@ -78,6 +78,7 @@ function CellsInner() {
     customFailed: cells.custom.isError,
     usageFailed: cells.usage.read === "failed",
     origin: cells.origin,
+    whereFailed: cells.whereState === "failed",
   });
 
   const chips = (
@@ -106,10 +107,10 @@ function CellsInner() {
         hint={t("cells.hint")}
         count={shown.length}
         loading={cells.custom.isLoading || cells.whereState === "loading"}
-        isError={failures.listError || cells.whereState === "failed"}
+        isError={failures.listError}
         onRetry={() => {
           if (cells.whereState === "failed") cells.retryWhere();
-          if (failures.listError) void cells.custom.refetch();
+          if (cells.custom.isError) void cells.custom.refetch();
         }}
         errorMessage={
           cells.whereState === "failed"

@@ -466,13 +466,13 @@ describe("Display opened in a project: views, pages and the project's spaces", (
   });
 
   it("layoutCounts follow the place asked: a space's, a project's, the pod's", async () => {
-    const counts = async (input: Record<string, unknown>) =>
-      Object.fromEntries(
-        (await listViews({ limit: 1, ...input })).layoutCounts.map((c) => [
-          c.type,
-          c.count,
-        ])
-      );
+    // Per layout, summed over bound renderers (the board has one).
+    const counts = async (input: Record<string, unknown>) => {
+      const out: Record<string, number> = {};
+      for (const c of (await listViews({ limit: 1, ...input })).layoutCounts)
+        out[c.type] = (out[c.type] ?? 0) + c.count;
+      return out;
+    };
     expect(await counts({ projectId: PROJECT })).toEqual({
       table: 1,
       kanban: 1,
