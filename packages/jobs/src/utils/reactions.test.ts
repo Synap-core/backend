@@ -18,6 +18,7 @@ import {
   decideReactionWrites,
   declaredSubjectTypes,
   factReactionMatches,
+  isFactWhen,
   isReactableFactType,
   isReactionEnabled,
   listenedFactTypes,
@@ -171,9 +172,18 @@ describe("the built-in rules", () => {
   });
 
   it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
-    expect(
-      [...new Set(BUILT_IN_REACTIONS.map((r) => r.when.subjectType))].sort()
-    ).toEqual(["entity", "focus_session", "playbook_run", "proposal", "slot"]);
+    // A fact rule (R4) has no subjectType: a built-in that became one shows
+    // here as `fact:<types>`, never silently drops out of the list.
+    const heard = BUILT_IN_REACTIONS.map((r) =>
+      isFactWhen(r.when) ? `fact:${r.when.type.join(",")}` : r.when.subjectType
+    );
+    expect([...new Set(heard)].sort()).toEqual([
+      "entity",
+      "focus_session",
+      "playbook_run",
+      "proposal",
+      "slot",
+    ]);
   });
 });
 
