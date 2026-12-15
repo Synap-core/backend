@@ -35,6 +35,10 @@
  *                  direct. Agent: always a proposal (same ADMIN-floored door).
  *   - unpublish    take it off again (back to draft, same URL on republish).
  *                  Direct for everyone; never un-revokes.
+ *   - publicCopy   the record's public copy as the Share popover reads it
+ *                  (`services/sharing/public-copy.ts`): may this person
+ *                  publish one, is one live and since when, may they allow
+ *                  public copies in the space. Never a token.
  *   - revokePublication  kill a record's public url for good: revoked
  *                  + frozen by the 0276 trigger; publishing again mints a NEW
  *                  url. Direct for everyone, agents included.
@@ -75,6 +79,7 @@ import {
   SHARE_KINDS,
 } from "../services/sharing/exposure-policy.js";
 import { registerShareExecutors } from "../services/sharing/share-executors.js";
+import { publicCopyStatus } from "../services/sharing/public-copy.js";
 import {
   configureSite,
   publishSite,
@@ -218,6 +223,10 @@ export const sharesRouter = router({
     .mutation(({ input, ctx }) =>
       unpublishResource(shareActorFromCtx(ctx), input)
     ),
+
+  publicCopy: protectedProcedure
+    .input(z.object({ resourceType: Kind, resourceId: Uuid }))
+    .query(({ input, ctx }) => publicCopyStatus(shareActorFromCtx(ctx), input)),
 
   revokePublication: protectedProcedure
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))

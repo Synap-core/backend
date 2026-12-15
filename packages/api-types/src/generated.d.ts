@@ -32486,8 +32486,10 @@ export interface ShareListing {
 	guestCount: number | null;
 	/**
 	 * Does this pod hand out a page people read a publication on
-	 * (`SYNAP_SHARE_PAGE_URL`)? False = a publication has only its developer
-	 * address, so a surface must not promise a page.
+	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
+	 * record whose body pod admin's page draws, pod admin's own `/d/` page)?
+	 * False = a publication has only its developer address, so a surface must
+	 * not promise a page.
 	 */
 	publicPage: boolean;
 	/** True when any list hit {@link LIST_SHARES_CAP}. */
@@ -33172,6 +33174,47 @@ export type PublishResult = {
 	token?: string;
 	tokenPrefix: string | null;
 };
+declare const PUBLIC_COPY_AVAILABILITY: readonly [
+	"allowed",
+	"policy_denies",
+	"refused"
+];
+export type PublicCopyAvailability = (typeof PUBLIC_COPY_AVAILABILITY)[number];
+declare const PUBLIC_COPY_REFUSALS: readonly [
+	"not_found",
+	"no_owner",
+	"pod_wide",
+	"not_allowed"
+];
+export type PublicCopyRefusal = (typeof PUBLIC_COPY_REFUSALS)[number];
+export interface PublicCopyStatus {
+	/** May this person publish (or update) a copy of the record now? */
+	availability: PublicCopyAvailability;
+	/** `refused` only: why. Null for every other availability. */
+	refusal: PublicCopyRefusal | null;
+	/** The space whose policy decides; null when refused. */
+	workspaceId: string | null;
+	/**
+	 * `policy_denies` only: may this person allow public copies in that space
+	 * (its owner, signed in)? False for every other availability.
+	 */
+	canAllowInSpace: boolean;
+	/**
+	 * Do this space's public pages answer at all? A live copy in a space whose
+	 * public pages are off reads as "unavailable" to everyone. Null when
+	 * refused.
+	 */
+	publicPagesOn: boolean | null;
+	/** The record's standalone publication, or null (none, or refused). */
+	publication: {
+		/** False after an agent's approved publish, until the owner mints the link. */
+		hasToken: boolean;
+		/** Served on the public web right now (the one derivation). */
+		live: boolean;
+		/** When the copy now served was taken. */
+		publishedAt: Date | null;
+	} | null;
+}
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
 		pageSize: z.ZodDefault<z.ZodNumber>;
@@ -69950,6 +69993,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				affectsExistingShares: false;
 				note: "Existing shares, links and published pages stay as they are. This only limits what can be shared from now on; stop or unpublish them one by one to take them back.";
 			}>;
+		}>;
+		publicCopy: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				resourceId: string;
+				resourceType: "document" | "entity" | "project" | "view";
+			};
+			meta: object;
+			output: PublicCopyStatus;
 		}>;
 		publish: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
