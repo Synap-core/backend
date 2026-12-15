@@ -96,6 +96,7 @@ describe("the proxy on /d/<token>", () => {
       // A header the gate may set one day: dropped by its prefix, never by
       // a hand list.
       "x-pod-admin-scope": "everything",
+      accept: "text/html",
     });
     expect(res.headers.get(`x-middleware-request-${PUBLIC_PAGE_HEADER}`)).toBe(
       PUBLIC_PAGE_COPY
@@ -104,7 +105,8 @@ describe("the proxy on /d/<token>", () => {
       res.headers.get("x-middleware-override-headers") ?? ""
     ).split(",");
     expect(overridden).toContain(PUBLIC_PAGE_HEADER);
-    expect(overridden.length).toBeGreaterThan(1);
+    // The rest of the request is handed on (the scan sees real headers).
+    expect(overridden).toContain("accept");
     expect(
       overridden.filter(
         (n) => n.startsWith("x-pod-") && n !== PUBLIC_PAGE_HEADER
