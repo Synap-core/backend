@@ -269,7 +269,10 @@ function docCreate(status = "pending", targetId = ids.DOC) {
     authorName: "Claude-code",
     agentActorName: "Claude-code",
     principal: { kind: "delegated", name: "Grace Hopper" },
-    revertable: status === "approved",
+    // The pod's answer (`revertableForRow`): a waiting document create is
+    // predicted undoable (its row is written under `targetId`), so Approve
+    // applies in one press; a refused one has nothing to undo.
+    revertable: status === "pending" || status === "approved",
     targetType: "document",
     targetId,
     targetName: TITLE,
