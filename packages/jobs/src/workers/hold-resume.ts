@@ -94,6 +94,7 @@ import {
   registerReactor,
   type Reactor,
 } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { settleParentAutomationRunFromChild } from "../utils/automation-parent-settle.js";
 import { wakeWaits } from "./waits-wake.js";
 import { createLogger } from "@synap-core/core";
@@ -1208,6 +1209,10 @@ export async function resumeHeldThing(
     case "track": {
       // The goal's door emits its own receipt once its transaction ends: in a
       // Wait's fire that is before the outer commit (said in workers/waits.ts).
+      // The fact's id and time, shared by that receipt (the repository's
+      // echo) and the owed fact below: the delivery adopts the echo as the
+      // fact's ONE `events` row instead of appending a second (as #1967).
+      const statusFact = { id: randomUUID(), at: new Date() };
       const row = await new TrackRepository(
         tx,
         new EventRepository(sql)
@@ -1222,7 +1227,8 @@ export async function resumeHeldThing(
           reason,
           ...(cause ? { cause } : {}),
         },
-        h.userId
+        h.userId,
+        statusFact
       );
       if (!row) return none;
       // The goal loop reads a goal's status moves off this fact. Owed IN the
@@ -1231,6 +1237,8 @@ export async function resumeHeldThing(
       // then delivered once the move committed: its `events` row, then every
       // reactor, once (a lost dispatch is the sweeper's).
       const owed = await oweEvent(tx, {
+        id: statusFact.id,
+        at: statusFact.at,
         subjectType: "track",
         action: "update",
         subjectId: row.id,

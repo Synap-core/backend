@@ -7,15 +7,16 @@
  *
  *  - the resume owes ONE `track.update.completed` IN its move's transaction
  *    (`delivery: "full"`), delivered once the move committed: a reactor sees
- *    it ONCE, carrying the fact's id as a durable `eventId`, and ONE `events`
- *    row stands under that id;
+ *    it ONCE, carrying the fact's id as a durable `eventId`, and the resume
+ *    leaves ONE `events` row of that type for the goal: the goal door's echo
+ *    (REAL `EventRepository`), appended under the fact's id and adopted by
+ *    the delivery (the receipt, as #1967), never a second;
  *  - a crash after the commit and before the dispatch is delivered by the
  *    sweep, once, and a second sweep delivers nothing more.
  *
  * The counting reactor stands for every reactor (the goal loop reads a
- * goal's status moves off this fact). Negative control: the older
- * `emitSideEffects` back in `resumeHeldThing`'s goal case, and nothing is
- * owed (the sweep never delivers it).
+ * goal's status moves off this fact). Negative control: the receipt not
+ * handed to the goal door, so the echo and the delivery write two rows.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -64,24 +65,25 @@ vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const db = await h.init();
-  const EventRepository = actual.EventRepository as new (
+  const RealEventRepository = actual.EventRepository as new (
     sql: unknown
-  ) => unknown;
+  ) => object;
+  const onThisPglite = {
+    unsafe: async (text: string, params: unknown[]) =>
+      (await h.client!.query(text, params)).rows,
+  };
   return {
     ...actual,
     db,
     getDb: async () => db,
-    // The REAL repository on this PGlite: the owed fact's ONE `events` row
-    // is appended through it, as on a pod.
-    eventRepository: new EventRepository({
-      unsafe: async (text: string, params: unknown[]) =>
-        (await h.client!.query(text, params)).rows,
-    }),
-    // The goal door's own receipt (`new EventRepository(sql)`, a pod's
-    // postgres): not under test, logged nowhere here.
-    EventRepository: class {
-      async append() {
-        return {};
+    // The REAL repository on this PGlite, on both sides: the owed delivery's
+    // append (`eventRepository`, owed-events.ts) ...
+    eventRepository: new RealEventRepository(onThisPglite),
+    // ... and the goal door's own receipt (`new EventRepository(sql)`, the
+    // repository echo, track-repository.ts), whatever `sql` it is handed.
+    EventRepository: class extends RealEventRepository {
+      constructor() {
+        super(onThisPglite);
       }
     },
   };
@@ -96,7 +98,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   };
 });
 
-import { db, TrackRepository } from "@synap/database";
+import { db, EventRepository, TrackRepository } from "@synap/database";
 import { dispatchDueOwedEvents, registerReactor } from "@synap/events";
 import { handleHoldResume } from "@synap/jobs/workers/hold-resume.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -160,9 +162,10 @@ async function heldGoal(): Promise<string> {
      values ($1, $2, $3, 'g', 'active', '{}'::jsonb)`,
     [trackId, projectId, USER]
   );
-  await new TrackRepository(db, {
-    append: async () => ({}),
-  } as never).transitionStatus(
+  await new TrackRepository(
+    db,
+    new EventRepository(undefined as never)
+  ).transitionStatus(
     trackId,
     {
       from: "active",
@@ -202,6 +205,16 @@ async function owedOf(id: string) {
   ).rows;
 }
 
+/** Every `track.update.completed` row of this goal (the echo's and any other). */
+async function goalUpdateRows(id: string): Promise<string[]> {
+  return (
+    await q<{ id: string }>(
+      `select id from events where type = $1 and subject_id = $2`,
+      [TYPE, id]
+    )
+  ).rows.map((r) => r.id);
+}
+
 async function eventRows(factId: string): Promise<number> {
   const r = await q<{ n: number }>(
     `select count(*)::int as n from events where id = $1 and type = $2`,
@@ -216,6 +229,8 @@ describe("a goal resumed from its hold owes its track.update once, through the o
   it("inline: owed in the move's transaction, FULL, one delivery, one events row, the outbox row delivered", async () => {
     const id = await heldGoal();
     expect(await statusOf(id)).toBe("paused");
+    // The pause's own receipt (its echo, owed by nobody here).
+    const beforeResume = await goalUpdateRows(id);
 
     expect((await handleHoldResume({}, AFTER())).resumed).toBe(1);
     expect(await statusOf(id)).toBe("active");
@@ -229,6 +244,19 @@ describe("a goal resumed from its hold owes its track.update once, through the o
     expect(await eventRows(fact!.id)).toBe(1);
     expect(fact!.emitted).toBe(true);
     expect(fact!.delivered).toContain(COUNTER);
+    // ONE `track.update.completed` row for the resume: the repository's echo,
+    // under the fact's id, adopted by the delivery (never a second row).
+    const afterResume = await goalUpdateRows(id);
+    expect(afterResume.filter((r) => !beforeResume.includes(r))).toEqual([
+      fact!.id,
+    ]);
+    const [adopted] = (
+      await q<{ event_id: string | null }>(
+        `select event_id from event_outbox where id = $1`,
+        [fact!.id]
+      )
+    ).rows;
+    expect(adopted?.event_id).toBe(fact!.id);
 
     // Resumed once: a second run and a sweep deliver nothing more.
     expect((await handleHoldResume({}, AFTER())).resumed).toBe(0);
@@ -243,6 +271,7 @@ describe("a goal resumed from its hold owes its track.update once, through the o
 
   it("a crash after the commit is delivered by the sweep, once", async () => {
     const id = await heldGoal();
+    const beforeResume = await goalUpdateRows(id);
     h.crash = true;
     expect((await handleHoldResume({}, AFTER())).resumed).toBe(1);
     h.crash = false;
@@ -252,7 +281,9 @@ describe("a goal resumed from its hold owes its track.update once, through the o
     expect(owed).toBeDefined();
     expect(owed!.emitted).toBe(false);
     expect(seen.get(id)).toBeUndefined();
-    expect(await eventRows(owed!.id)).toBe(0);
+    // The echo is in (the goal door appends it once the move is written),
+    // under the fact's id: the sweep's delivery adopts it.
+    expect(await eventRows(owed!.id)).toBe(1);
 
     // Past the sweep grace (the inline dispatch's window).
     await q(
@@ -266,5 +297,9 @@ describe("a goal resumed from its hold owes its track.update once, through the o
     expect(delivered!.emitted).toBe(true);
     expect(seen.get(id)).toEqual([{ eventId: owed!.id, durable: true }]);
     expect(await eventRows(owed!.id)).toBe(1);
+    const afterResume = await goalUpdateRows(id);
+    expect(afterResume.filter((r) => !beforeResume.includes(r))).toEqual([
+      owed!.id,
+    ]);
   });
 });

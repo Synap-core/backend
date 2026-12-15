@@ -273,6 +273,10 @@ describe("the hourly sweep (until.date)", () => {
       subjectId: trackId,
       data: { trackId, projectId, fromStatus: "paused", toStatus: "active" },
       delivery: "full",
+      // The fact's id and time, the ones the goal door's echo was appended
+      // under (its receipt): the delivery adopts that row.
+      id: expect.any(String),
+      at: expect.any(Date),
     });
     expect(h.dispatched).toContain(`owed-${h.owed.length}`);
     expect(h.emitted).not.toContainEqual(
