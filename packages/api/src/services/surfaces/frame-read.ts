@@ -324,6 +324,7 @@ export class FrameReadError extends Error {
       | typeof FRAME_READ_RATE_LIMITED
       | typeof FRAME_READ_REVIEW_SAMPLE_ONLY
       | typeof FRAME_READ_PERSON_ONLY
+      | typeof FRAME_READ_SYNAP_ONLY
       | "FRAME_READ_UNKNOWN_OP"
       | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
       | typeof FRAME_PROJECT_NOT_IN_SPACE
