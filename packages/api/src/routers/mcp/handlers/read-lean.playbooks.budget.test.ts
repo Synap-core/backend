@@ -119,6 +119,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { buildHandlers } from "./build.js";
 import type { McpToolContext } from "./shared.js";
+import { REPLY_CAP_CHARS } from "../reply-cap-budget.js";
+import { decodeDefinitionCursor } from "../../../utils/keyset-cursor.js";
 
 const BUDGET_CHARS = 8_000;
 
@@ -165,12 +167,24 @@ describe("synap_list_playbooks — the default call is a digest", () => {
     expect(body.note).toMatch(/playbookId/);
   });
 
-  it("non-vacuity: detail:'full' is over the budget and carries the heavy fields", async () => {
+  it("non-vacuity: detail:'full' is far larger than the digest, is fitted under the cap, and resumes at the first omitted row", async () => {
+    const lean = await call({});
     const { text, body } = await call({ detail: "full" });
-    expect(text.length).toBeGreaterThan(BUDGET_CHARS * 4);
-    expect(
-      (body.playbooks as Array<Record<string, unknown>>)[0]
-    ).toHaveProperty("stages");
+    const shown = body.playbooks as Array<Record<string, unknown>>;
+    // The untrimmed full page is what the budget guards against: many times
+    // the digest, and over the reply cap.
+    const untrimmed = JSON.stringify(playbooks).length;
+    expect(untrimmed).toBeGreaterThan(BUDGET_CHARS * 4);
+    expect(untrimmed).toBeGreaterThan(lean.text.length * 8);
+    // The full reply is fitted under the cap (it used to overshoot it), carries
+    // the heavy fields, and leaves nothing behind: the rows it cut are read on
+    // from the cursor, which sits on the last row shown.
+    expect(text.length).toBeLessThanOrEqual(REPLY_CAP_CHARS);
+    expect(shown[0]).toHaveProperty("stages");
+    expect(shown.length).toBeLessThan(playbooks.length);
+    expect(decodeDefinitionCursor(body.nextCursor as string).id).toBe(
+      playbooks[shown.length - 1]!.id
+    );
   });
 
   it("playbookId reads ONE playbook in full, through the get door", async () => {
