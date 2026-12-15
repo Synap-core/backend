@@ -4336,6 +4336,23 @@ export interface ObjectNext {
 	 */
 	moveTo?: string;
 }
+declare const PROMOTE_TO_BODY_REFUSALS: readonly [
+	"not_body_property",
+	"empty_value",
+	"body_exists",
+	"agent_caller"
+];
+export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
+declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
+	"edited_since",
+	"not_promoted"
+];
+export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
+/**
+ * What a `document_versions` row is (0528): a draft, or a release a person
+ * promoted. NULL on the row means a draft (every row written before 0528).
+ */
+export type DocumentVersionKind = "draft" | "release";
 /**
  * The kind of object on one end of a relation edge.
  *
@@ -12538,18 +12555,6 @@ export interface GuidelineValue {
 	text: string;
 	posture?: "auto" | "propose";
 }
-declare const PROMOTE_TO_BODY_REFUSALS: readonly [
-	"not_body_property",
-	"empty_value",
-	"body_exists",
-	"agent_caller"
-];
-export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
-declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
-	"edited_since",
-	"not_promoted"
-];
-export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
 /**
  * Field errors of a refused input: dotted input path (`items.0.title`) →
  * the messages for that field; `""` is the input as a whole.
@@ -49616,6 +49621,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					metadata: unknown;
 					mimeType: string | null;
 					refreshAutomationId: string | null;
+					releasedVersionId: string | null;
 					scope: LensScope | null;
 					size: number;
 					sourceProposalId: string | null;
@@ -49684,8 +49690,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				createdAt: Date;
 				documentId: string;
 				id: string;
+				kind: DocumentVersionKind | null;
+				label: string | null;
 				message: string | null;
 				mimeType: string | null;
+				releaseNumber: number | null;
+				releasedAt: Date | null;
+				releasedBy: string | null;
 				size: number;
 				storageKey: string | null;
 				storageUrl: string | null;
@@ -49715,6 +49726,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					metadata: unknown;
 					mimeType: string | null;
 					refreshAutomationId: string | null;
+					releasedVersionId: string | null;
 					scope: LensScope | null;
 					size: number;
 					sourceProposalId: string | null;
@@ -74950,8 +74962,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdAt: Date;
 					documentId: string;
 					id: string;
+					kind: DocumentVersionKind | null;
+					label: string | null;
 					message: string | null;
 					mimeType: string | null;
+					releaseNumber: number | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
 					size: number;
 					storageKey: string | null;
 					storageUrl: string | null;
@@ -74978,8 +74995,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdAt: Date;
 					documentId: string;
 					id: string;
+					kind: DocumentVersionKind | null;
+					label: string | null;
 					message: string | null;
 					mimeType: string | null;
+					releaseNumber: number | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
 					size: number;
 					storageKey: string | null;
 					storageUrl: string | null;
