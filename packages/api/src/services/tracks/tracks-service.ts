@@ -2118,8 +2118,8 @@ export async function applyTrackStatus(
           }
         : {}),
     },
-    userId,
-    statusFact
+    userId
+    // NEGCTL: no echo receipt: the delivery appends a second row.
   );
   if (!updated) {
     throw new TRPCError({
