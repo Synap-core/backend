@@ -826,7 +826,6 @@ describe("roomCards: result", () => {
             status: "done",
             ref: { url: unit.url },
             deliveredAt: "2026-11-18T11:00:00Z",
-            reviewBundle: { checks: 3 },
           }),
         ],
         workUnits: items(unit),
@@ -849,7 +848,6 @@ describe("roomCards: result", () => {
             prLabel: "Checks passing",
           },
           review: { sessionId: SID, outputKey: "pull-request" },
-          reviewBundle: { checks: 3 },
         },
       },
     ]);

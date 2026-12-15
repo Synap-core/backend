@@ -507,8 +507,6 @@ export interface RoomOutputFacts extends RoomSlot {
   ref?: unknown;
   /** ISO: when it was delivered, when the read knows; orders the card. */
   deliveredAt?: string | null;
-  /** The review bundle summary, when the read carries one (lane L8). Opaque here. */
-  reviewBundle?: unknown;
 }
 
 /** A recorded work unit (`PacketWorkUnitItem`): a PR or branch outcome. */
@@ -597,10 +595,12 @@ export interface RoomResultCard {
     /** The PR state's word (`prState.label`), when recorded. */
     prLabel: string | null;
   } | null;
-  /** Where its review bundle is read (`detail:'review'`); `null` = no key to name it. */
+  /**
+   * The input of its review bundle read (tRPC `focusSessions.reviewBundle`,
+   * Hub `GET /focus-sessions/:id/review?outputKey=`): the bundle is read when
+   * the card opens, never carried here. `null` = no key to name it.
+   */
   review: { sessionId: string; outputKey: string } | null;
-  /** The review bundle summary the read carried (lane L8); opaque here. */
-  reviewBundle: unknown;
 }
 
 /** Any other pending proposal filed on the session. */
@@ -913,7 +913,6 @@ function resultOf(
         }
       : null,
     review: key ? { sessionId, outputKey: key } : null,
-    reviewBundle: slot.reviewBundle ?? null,
   };
 }
 
