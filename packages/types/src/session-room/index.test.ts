@@ -4,7 +4,10 @@
  * reverted in turn, see the PR).
  */
 import { describe, expect, it } from "vitest";
+import { askCardSlotOf, askCardView } from "../ask/card.js";
+import type { ProposalReviewGraph } from "../proposals/index.js";
 import { deliverableOwedBy } from "../units/index.js";
+import { projectSessionOutcomes } from "../units/outcome.js";
 import {
   agentLineOf,
   deliveryOf,
@@ -456,61 +459,41 @@ describe("deliveryOf", () => {
 const SID = "s-orch";
 
 /** A plan proposal's review graph: s1 and s2 are children of SID, s2 waits on s1. */
-const planGraph = (over: Record<string, unknown> = {}) => ({
-  isPlan: true,
-  sessions: [
-    {
-      ref: "s2",
-      title: null,
-      displayTitle: "Write the tests",
-      goal: "Write the tests",
-      agentId: "a2",
-      agentName: "Codex",
-      role: { slug: "reviewer", label: "Reviewer" },
-    },
-    {
-      ref: "s1",
-      title: "Build the door",
-      displayTitle: "Build the door",
-      goal: "Build the door",
-      agent: { id: "a1", name: "Claude Code" },
-      role: "builder",
-    },
-  ],
-  links: [
-    {
-      type: "spawned_from",
-      fromRef: "s1",
-      toSessionId: SID,
-      fromLabel: "",
-      toLabel: "",
-      itemRef: "l1",
-    },
-    {
-      type: "spawned_from",
-      fromRef: "s2",
-      toSessionId: SID,
-      fromLabel: "",
-      toLabel: "",
-      itemRef: "l2",
-    },
-    {
-      type: "blocked_by",
-      fromRef: "s2",
-      toRef: "s1",
-      fromLabel: "",
-      toLabel: "",
-      itemRef: "l3",
-    },
-  ],
-  ...over,
-});
+const planGraph = (over: Record<string, unknown> = {}) =>
+  ({
+    entities: [],
+    relations: [],
+    entityCount: 0,
+    relationCount: 0,
+    facetCount: 0,
+    isPlan: true,
+    sessions: [
+      {
+        ref: "s2",
+        title: null,
+        displayTitle: "Write the tests",
+        goal: "Write the tests for the door",
+      },
+      {
+        ref: "$op1",
+        title: "Build the door",
+        displayTitle: "Build the door",
+        goal: "Build the door",
+      },
+    ],
+    links: [
+      { type: "spawned_from", fromRef: "$op1", toSessionId: SID },
+      { type: "spawned_from", fromRef: "s2", toSessionId: SID },
+      { type: "blocked_by", fromRef: "s2", toRef: "$op1" },
+    ],
+    ...over,
+  }) as unknown as ProposalReviewGraph;
 
 const kinds = (cards: { items: RoomCardItem[] }) =>
   cards.items.map((i) => i.kind);
 
 describe("roomCards: plan", () => {
-  it("a pending proposal that creates children of this session is a plan, steps in run order with agent and role", () => {
+  it("a pending proposal that creates children of this session is a plan, steps in run order, titled by displayTitle", () => {
     const cards = roomCards(
       {
         sessionId: SID,
@@ -533,21 +516,17 @@ describe("roomCards: plan", () => {
         title: "Start 2 sessions",
         steps: [
           {
-            ref: "s1",
+            ref: "$op1",
             title: "Build the door",
             goal: "Build the door",
-            agent: { id: "a1", name: "Claude Code" },
-            role: { slug: "builder", label: null },
             after: [],
             order: 1,
           },
           {
             ref: "s2",
             title: "Write the tests",
-            goal: "Write the tests",
-            agent: { id: "a2", name: "Codex" },
-            role: { slug: "reviewer", label: "Reviewer" },
-            after: ["s1"],
+            goal: "Write the tests for the door",
+            after: ["$op1"],
             order: 2,
           },
         ],
@@ -556,11 +535,11 @@ describe("roomCards: plan", () => {
     expect(cards.unavailable).toEqual([]);
   });
 
-  it("a step nested under another step of the plan belongs to it; no agent named = null", () => {
+  it("a step nested under another step of the plan belongs to it", () => {
     const graph = planGraph({
       sessions: [
-        { ref: "s1", displayTitle: "Root", goal: "Root" },
-        { ref: "s3", displayTitle: "Nested", goal: "Nested" },
+        { ref: "s1", title: null, displayTitle: "Root", goal: "Root" },
+        { ref: "s3", title: null, displayTitle: "Nested", goal: "Nested" },
       ],
       links: [
         { type: "spawned_from", fromRef: "s1", toSessionId: SID },
@@ -571,20 +550,17 @@ describe("roomCards: plan", () => {
       { sessionId: SID, proposals: [{ id: "p1", graph }] },
       NOW
     ).items;
-    expect(item).toMatchObject({ kind: "plan" });
     if (item?.kind !== "plan") throw new Error("not a plan");
-    expect(
-      item.plan.steps.map((s) => [s.ref, s.agent, s.role, s.order])
-    ).toEqual([
-      ["s1", null, null, 1],
-      ["s3", null, null, 1],
+    expect(item.plan.steps.map((s) => [s.ref, s.title, s.order])).toEqual([
+      ["s1", "Root", 1],
+      ["s3", "Nested", 1],
     ]);
   });
 
   it("sessions that are not children of THIS session make no plan: a proposal card", () => {
     const graph = planGraph({
       links: [
-        { type: "spawned_from", fromRef: "s1", toSessionId: "someone-else" },
+        { type: "spawned_from", fromRef: "s2", toSessionId: "someone-else" },
       ],
     });
     const cards = roomCards(
@@ -597,10 +573,10 @@ describe("roomCards: plan", () => {
   it("a wait cycle between steps does not loop", () => {
     const graph = planGraph({
       links: [
-        { type: "spawned_from", fromRef: "s1", toSessionId: SID },
+        { type: "spawned_from", fromRef: "$op1", toSessionId: SID },
         { type: "spawned_from", fromRef: "s2", toSessionId: SID },
-        { type: "blocked_by", fromRef: "s2", toRef: "s1" },
-        { type: "blocked_by", fromRef: "s1", toRef: "s2" },
+        { type: "blocked_by", fromRef: "s2", toRef: "$op1" },
+        { type: "blocked_by", fromRef: "$op1", toRef: "s2" },
       ],
     });
     const [item] = roomCards(
@@ -657,6 +633,13 @@ describe("roomCards: child", () => {
       state: "ended",
     });
     const now = runner({ firstSeenAt: ago(600_000), state: "busy" });
+    // A choose whose prompt differs from its label: the card's heading is
+    // askCardView's (the label, prefix stripped), never the prompt.
+    const asked = open({
+      label: "Decide: which port",
+      why: "The door needs one",
+      ask: { mode: "choose", prompt: "Which port should it use?" },
+    });
     const cards = roomCards(
       {
         sessionId: SID,
@@ -676,17 +659,14 @@ describe("roomCards: child", () => {
             },
           }),
           runners: items(old, now),
-          handedRole: { a1: { slug: "builder", label: "Builder" } },
+          handedRole: { a1: "builder" },
           lastMessage: {
             text: "Tests pass",
             at: ago(60_000),
             author: "Claude Code",
           },
           slots: [
-            open({
-              label: "Which port?",
-              ask: { mode: "choose", prompt: "Which port should it use?" },
-            }),
+            asked,
             open({ label: "Second" }),
             open({
               label: "Answered",
@@ -698,6 +678,11 @@ describe("roomCards: child", () => {
       },
       NOW
     );
+    const askSlot = askCardSlotOf(
+      asked as unknown as Parameters<typeof askCardSlotOf>[0]
+    );
+    const heading = askCardView(askSlot, { now: NOW }).heading;
+    expect(heading).not.toBe("Which port should it use?");
     expect(cards.items).toEqual([
       {
         kind: "child",
@@ -713,18 +698,14 @@ describe("roomCards: child", () => {
             computer: "MacBook",
             since: now.stateSince,
           },
-          role: { slug: "builder", label: "Builder" },
+          role: { slug: "builder", label: null },
           computer: "MacBook",
           lastLine: {
             text: "Tests pass",
             at: ago(60_000),
             author: "Claude Code",
           },
-          question: {
-            label: "Which port?",
-            prompt: "Which port should it use?",
-            owedSince: "2026-11-17T14:10:00.000Z",
-          },
+          question: { slot: askSlot, heading },
           openQuestions: 2,
           run: { n: 2, of: 2 },
           tookOverFrom: { computer: "devbox", lastSeenAt: ago(3_600_000) },
@@ -796,38 +777,58 @@ describe("roomCards: child", () => {
   });
 });
 
-describe("roomCards: result", () => {
-  const slot = (over: Record<string, unknown>) => ({
+describe("roomCards: result (from projectSessionOutcomes)", () => {
+  const outcomesOf = (
+    expectedOutputs: unknown[],
+    criteria: Parameters<typeof projectSessionOutcomes>[0]["criteria"] = [],
+    evaluations: Parameters<
+      typeof projectSessionOutcomes
+    >[0]["evaluations"] = []
+  ) =>
+    projectSessionOutcomes({
+      expectedOutputs,
+      criteria,
+      evaluations,
+      sessionTerminal: false,
+    }).outcomes;
+  const pr = {
     key: "pull-request",
     label: "Backend PR",
     kind: "pull_request",
     status: "pending",
-    ...over,
-  });
+  };
   const unit = {
     key: "pull-request",
     label: "backend#482",
     url: "https://github.com/o/r/pull/482",
     state: "claimed",
-    prState: {
-      status: "ok",
-      label: "Checks passing",
-      state: "open",
-      checks: "passed",
-    },
+    prState: { status: "ok", label: "Checks passing", state: "open" },
   };
+  const checked = [
+    {
+      key: "tests-pass",
+      statement: "Tests pass",
+      check: { kind: "judge" as const },
+      outputKey: "pull-request",
+    },
+  ];
 
-  it("a done output is a met result with its PR and its review pointer", () => {
+  it("an outcome its required check proved is a met result, timed by that verdict, with its PR and its review pointer", () => {
     const cards = roomCards(
       {
         sessionId: SID,
-        outputs: [
-          slot({
-            status: "done",
-            ref: { url: unit.url },
-            deliveredAt: "2026-11-18T11:00:00Z",
-          }),
-        ],
+        outcomes: outcomesOf(
+          [{ ...pr, status: "done", satisfiedByEvidence: { kind: "pr" } }],
+          checked,
+          [
+            {
+              criterionKey: "tests-pass",
+              verdict: "pass",
+              evaluatorKind: "judge",
+              createdAt: "2026-11-18T11:00:00.000Z",
+            },
+          ]
+        ),
         workUnits: items(unit),
       },
       NOW
@@ -835,13 +836,14 @@ describe("roomCards: result", () => {
     expect(cards.items).toEqual([
       {
         kind: "result",
-        at: "2026-11-18T11:00:00Z",
+        at: "2026-11-18T11:00:00.000Z",
         result: {
           key: "pull-request",
           label: "Backend PR",
           kind: "pull_request",
+          owner: "agent",
           state: "met",
-          ref: { url: unit.url },
+          metBy: "verdict",
           workUnit: {
             url: unit.url,
             label: "backend#482",
@@ -853,40 +855,96 @@ describe("roomCards: result", () => {
     ]);
   });
 
-  it("a claimed output is a claimed result; with no key it has no review pointer; a unit matches by url", () => {
+  it("a claimed outcome is a claimed result, untimed, with no metBy", () => {
+    const cards = roomCards(
+      { sessionId: SID, outcomes: outcomesOf([{ ...pr, claimedDone: true }]) },
+      NOW
+    );
+    expect(cards.items).toEqual([
+      {
+        kind: "result",
+        at: "",
+        result: expect.objectContaining({
+          state: "claimed",
+          metBy: null,
+          workUnit: null,
+        }),
+      },
+    ]);
+  });
+
+  it("the person's own deliverable, attested, is a result too", () => {
     const cards = roomCards(
       {
         sessionId: SID,
-        outputs: [
-          slot({ key: undefined, claimedDone: true, ref: { url: unit.url } }),
-        ],
-        workUnits: [unit],
+        outcomes: outcomesOf([
+          {
+            key: "api-key",
+            label: "API key minted",
+            kind: "action",
+            owner: "human",
+            status: "done",
+            attestedBy: "u1",
+            attestedAt: "2026-11-18T09:00:00Z",
+          },
+        ]),
       },
       NOW
     );
     expect(cards.items[0]).toMatchObject({
       kind: "result",
-      at: "",
-      result: {
-        state: "claimed",
-        key: null,
-        review: null,
-        workUnit: { label: "backend#482" },
-      },
+      result: { owner: "human", state: "met", metBy: "attestation" },
     });
   });
 
-  it("not a result: still owed, the person's, a grade slot, retired, or unlabelled", () => {
+  it("not a result: still owed, retired, a failing required check, met by the person's answer, a criterion alone", () => {
     const cards = roomCards(
       {
         sessionId: SID,
-        outputs: [
-          slot({}),
-          slot({ status: "done", owner: "human" }),
-          slot({ status: "done", kind: "criterion" }),
-          slot({ status: "done", criterionKey: "c1" }),
-          slot({ status: "done", retiredAt: "2026-11-18T00:00:00Z" }),
-          slot({ status: "done", label: " " }),
+        outcomes: [
+          ...outcomesOf([pr]),
+          ...outcomesOf([
+            { ...pr, status: "done", retiredAt: "2026-11-18T00:00:00Z" },
+          ]),
+          ...outcomesOf([{ ...pr, status: "done" }], checked, [
+            {
+              criterionKey: "tests-pass",
+              verdict: "fail",
+              evaluatorKind: "judge",
+              createdAt: "2026-11-18T11:00:00.000Z",
+            },
+          ]),
+          ...outcomesOf([
+            {
+              key: "pick",
+              label: "Pick a plan",
+              kind: "decision",
+              decisionId: "d-1",
+              answer: {
+                text: "B",
+                answeredAt: "2026-11-18T10:00:00Z",
+                askSnapshot: { mode: "choose" },
+              },
+            },
+          ]),
+          ...outcomesOf(
+            [],
+            [
+              {
+                key: "lint",
+                statement: "Lint passes",
+                check: { kind: "judge" as const },
+              },
+            ],
+            [
+              {
+                criterionKey: "lint",
+                verdict: "pass",
+                evaluatorKind: "judge",
+                createdAt: "2026-11-18T11:00:00.000Z",
+              },
+            ]
+          ),
         ],
       },
       NOW
@@ -896,13 +954,21 @@ describe("roomCards: result", () => {
 });
 
 describe("roomCards: sections", () => {
+  const done = () =>
+    projectSessionOutcomes({
+      expectedOutputs: [
+        { key: "k", label: "Out", kind: "document", status: "done" },
+      ],
+      sessionTerminal: false,
+    }).outcomes;
+
   it("a failed section is listed in unavailable and draws no card; an absent one is not a failure", () => {
     const cards = roomCards(
       {
         sessionId: SID,
         proposals: { status: "unavailable", reason: "proposals read failed" },
         children: "garbage" as unknown as [],
-        outputs: [slot({ status: "done" })],
+        outcomes: done(),
       },
       NOW
     );
@@ -922,22 +988,12 @@ describe("roomCards: sections", () => {
           { id: "p1", graph: planGraph() },
         ],
         children: [{ id: "c1" }],
-        outputs: [slot({ status: "done" })],
+        outcomes: done(),
       },
       NOW
     );
     expect(kinds(cards)).toEqual(["plan", "child", "result", "proposal"]);
   });
-
-  function slot(over: Record<string, unknown>) {
-    return {
-      key: "k",
-      label: "Out",
-      kind: "document",
-      status: "pending",
-      ...over,
-    };
-  }
 });
 
 describe("handedRoleOf", () => {
@@ -947,11 +1003,8 @@ describe("handedRoleOf", () => {
       label: null,
     });
     expect(
-      handedRoleOf({ a1: { slug: "reviewer", name: "Reviewer" } }, "a1")
-    ).toEqual({
-      slug: "reviewer",
-      label: "Reviewer",
-    });
+      handedRoleOf({ a1: { slug: "reviewer", label: "Reviewer" } }, "a1")
+    ).toEqual({ slug: "reviewer", label: "Reviewer" });
     expect(handedRoleOf({ a1: "builder" }, "a2")).toBeNull();
     expect(handedRoleOf({ a1: "builder" }, null)).toBeNull();
     expect(handedRoleOf(null, "a1")).toBeNull();

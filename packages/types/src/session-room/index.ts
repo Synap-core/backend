@@ -9,11 +9,14 @@
  *
  * A model, not a widget: the kit (shadcn, every generated app) and the
  * browser (spatial-ui) each render it, so no surface forks the rule. Pure:
- * no I/O, no clock (`now` is a parameter). Its one import is the runner live
- * window, from the runner-state leaf (itself import-free at run time), so the
- * room and the pod read ONE number: a copy of this file carries that leaf
- * with it.
+ * no I/O, no clock (`now` is a parameter). It imports the runner live window
+ * (the runner-state leaf), so the room and the pod read ONE number, and the
+ * one derivation of each thing a card shows: the ask card (`askCardView`)
+ * and the session's outcomes (`SessionOutcome`, from `projectSessionOutcomes`).
  */
+import { askCardSlotOf, askCardView, type AskCardSlot } from "../ask/card.js";
+import type { ProposalReviewGraph } from "../proposals/index.js";
+import type { SessionOutcome } from "../units/outcome.js";
 import { RUNNER_LIVE_WINDOW_SECONDS } from "../units/runner-state.js";
 
 /** A slot as the pod ships it on focus_sessions.expectedOutputs (only the fields the room reads). */
@@ -439,7 +442,7 @@ export function deliveryOf(
  * item above (`roomQuestions`): this section adds none.
  *
  * Inputs are the session read shapes (continuation packet sections, the
- * SessionHolder, `expected_outputs`, a proposal's review graph), read
+ * SessionHolder, the session's outcomes, a proposal's review graph), read
  * defensively: unknown in, typed out. A section that failed to read is
  * reported in `unavailable`, never folded into "no cards".
  * ───────────────────────────────────────────────────────────────────────── */
@@ -471,8 +474,8 @@ export interface RoomProposalFacts {
   createdAt?: string | null;
   /** Absent = pending (the packet lists pending ones only); any other word = decided. */
   status?: string | null;
-  /** `ProposalReviewGraph` (`@synap-core/types/proposals`): a plan's sessions and links. */
-  graph?: unknown;
+  /** Its review graph: a plan's sessions and the links between them. */
+  graph?: ProposalReviewGraph | null;
 }
 
 /** A child session (`PacketChildItem`, plus what the room read adds per child). */
@@ -487,7 +490,7 @@ export interface RoomChildFacts {
   holder?: unknown;
   /** Its session_runners (bare list or section): live state and run count. */
   runners?: unknown;
-  /** Its `metadata.handedRole` (`{[agentUserId]: slug | {slug, label}}`). */
+  /** Its `metadata.handedRole` (`{[agentUserId]: slug}`, lane L1). */
   handedRole?: unknown;
   /** Its room's newest message. */
   lastMessage?: {
@@ -497,16 +500,6 @@ export interface RoomChildFacts {
   } | null;
   /** Its declared outputs (`expected_outputs`): its open question comes from them. */
   slots?: RoomSection<RoomSlot> | null;
-}
-
-/** A declared output as the room reads it: a `RoomSlot` plus what a result needs. */
-export interface RoomOutputFacts extends RoomSlot {
-  /** The agent says it made it; unverified until stamped `done`. */
-  claimedDone?: boolean | null;
-  /** Where it lives: `{kind, id}` or `{url}`. */
-  ref?: unknown;
-  /** ISO: when it was delivered, when the read knows; orders the card. */
-  deliveredAt?: string | null;
 }
 
 /** A recorded work unit (`PacketWorkUnitItem`): a PR or branch outcome. */
@@ -526,21 +519,23 @@ export interface RoomFacts {
   proposals?: RoomSection<RoomProposalFacts>;
   /** Its children (`children`), each with holder, runners, last line, slots. */
   children?: RoomSection<RoomChildFacts>;
-  /** Its declared outputs (`expected_outputs`). */
-  outputs?: RoomSection<RoomOutputFacts>;
+  /** Its outcomes, as `projectSessionOutcomes` made them (`outcomes.outcomes`). */
+  outcomes?: RoomSection<SessionOutcome>;
   /** Its recorded work units (`workUnits`). */
   workUnits?: RoomSection<RoomWorkUnitFacts>;
 }
 
-/** One step of a plan: a child session the plan will create. */
+/**
+ * One step of a plan: a child session the plan will create. The agent and
+ * role it is handed to come with lane L6 (the plan op names them); until the
+ * review graph carries them, the card shows none.
+ */
 export interface RoomPlanStep {
-  /** The step's handle inside the plan. */
+  /** The step's handle inside the plan: a key, never shown. */
   ref: string;
+  /** `displayTitle`, computed by the pod (`resolveSessionTitle`). */
   title: string;
-  goal: string | null;
-  /** The agent it is handed to; `null` = none named. */
-  agent: { id: string; name: string | null } | null;
-  role: RoomRole | null;
+  goal: string;
   /** Refs of the plan steps it waits on. */
   after: string[];
   /** Run order: 1 starts first; steps with the same number run side by side. */
@@ -567,8 +562,12 @@ export interface RoomChildCard {
   /** Its agent's computer; `null` = none known. */
   computer: string | null;
   lastLine: { text: string; at: string | null; author: string | null } | null;
-  /** Its first open question for the person (`isOpenQuestion`); `null` = none. */
-  question: { label: string; prompt: string; owedSince: string | null } | null;
+  /**
+   * Its first open question for the person (`isOpenQuestion`): the slot, for
+   * the ask card, and its heading, from `askCardView` (never re-derived).
+   * `null` = none open, or its slots unread (see `openQuestions`).
+   */
+  question: { slot: AskCardSlot; heading: string } | null;
   /**
    * How many questions it has open for the person; `null` = its slots were
    * not read or failed to read (unknown, never "none").
@@ -580,14 +579,17 @@ export interface RoomChildCard {
   tookOverFrom: { computer: string | null; lastSeenAt: string } | null;
 }
 
-/** A result the session made: an output delivered or claimed. */
+/** A result the session made: an outcome met, or claimed and waiting on its check. */
 export interface RoomResultCard {
-  key: string | null;
+  /** The outcome's key (`deriveSlotKeys`). */
+  key: string;
   label: string;
-  kind: string | null;
-  /** `met` = stamped done; `claimed` = the agent says so, not checked yet. */
+  kind: string;
+  owner: "agent" | "human";
+  /** `met` = delivered or proven; `claimed` = the agent says so, not checked yet. */
   state: "met" | "claimed";
-  ref: { kind: string; id: string } | { url: string } | null;
+  /** Which door met it; `null` while claimed. */
+  metBy: SessionOutcome["metBy"];
   /** The recorded work unit of the same key (a PR), when there is one. */
   workUnit: {
     url: string | null;
@@ -598,9 +600,9 @@ export interface RoomResultCard {
   /**
    * The input of its review bundle read (tRPC `focusSessions.reviewBundle`,
    * Hub `GET /focus-sessions/:id/review?outputKey=`): the bundle is read when
-   * the card opens, never carried here. `null` = no key to name it.
+   * the card opens, never carried here.
    */
-  review: { sessionId: string; outputKey: string } | null;
+  review: { sessionId: string; outputKey: string };
 }
 
 /** Any other pending proposal filed on the session. */
@@ -658,8 +660,8 @@ function roleOf(v: unknown): RoomRole | null {
 
 /**
  * The role `handedRole` (`focus_sessions.metadata.handedRole`, lane L1) gives
- * an agent: `{[agentUserId]: slug | {slug, label}}`. `null` = no role handed,
- * or no agent to look up.
+ * an agent: `{[agentUserId]: slug}` (a `{slug, label}` value, as the roster
+ * ships it, reads too). `null` = no role handed, or no agent to look up.
  */
 export function handedRoleOf(
   handedRole: unknown,
@@ -682,28 +684,30 @@ function planOf(
   proposal: RoomProposalFacts,
   sessionId: string
 ): RoomPlanCard | null {
-  const g = obj(proposal.graph);
-  if (!g || !Array.isArray(g.sessions)) return null;
-  const sessions = g.sessions
-    .map(obj)
-    .filter((s): s is Obj => !!s && !!str(s.ref));
+  const graph: ProposalReviewGraph | null = obj(proposal.graph)
+    ? proposal.graph!
+    : null;
+  if (!graph || !Array.isArray(graph.sessions)) return null;
+  const sessions = graph.sessions.filter(
+    (s) => !!s && typeof s.ref === "string" && s.ref !== ""
+  );
   if (sessions.length === 0) return null;
-  const refs = new Set(sessions.map((s) => s.ref as string));
-  const links = (Array.isArray(g.links) ? g.links : [])
-    .map(obj)
-    .filter((l): l is Obj => !!l);
+  const refs = new Set(sessions.map((s) => s.ref));
+  const links = (Array.isArray(graph.links) ? graph.links : []).filter(
+    (l) => !!l && typeof l === "object"
+  );
 
   const parentRef = new Map<string, string>();
   const childOfThis = new Set<string>();
   const after = new Map<string, string[]>();
   for (const l of links) {
-    const from = str(l.fromRef);
+    const from = l.fromRef;
     if (!from || !refs.has(from)) continue;
-    const toRef = str(l.toRef);
+    const toRef = l.toRef;
     if (l.type === "spawned_from") {
       if (toRef && refs.has(toRef) && toRef !== from) {
         if (!parentRef.has(from)) parentRef.set(from, toRef);
-      } else if (str(l.toSessionId) === sessionId) {
+      } else if (l.toSessionId === sessionId) {
         childOfThis.add(from);
       }
     } else if (
@@ -730,9 +734,9 @@ function planOf(
     }
     return false;
   };
-  const inPlan = sessions.filter((s) => reaches(s.ref as string));
+  const inPlan = sessions.filter((s) => reaches(s.ref));
   if (inPlan.length === 0) return null;
-  const planRefs = new Set(inPlan.map((s) => s.ref as string));
+  const planRefs = new Set(inPlan.map((s) => s.ref));
 
   // Run order: 1 + the latest step it waits on; a wait cycle stops counting.
   const orderOf = new Map<string, number>();
@@ -751,36 +755,16 @@ function planOf(
     return n;
   };
 
-  const steps = inPlan.map((s, index) => {
-    const ref = s.ref as string;
-    const agentObj = obj(s.agent);
-    const agentId = str(s.agentId) ?? (agentObj ? str(agentObj.id) : null);
-    const goal = str(s.goal);
-    return {
-      index,
-      step: {
-        ref,
-        title:
-          str(s.displayTitle) ??
-          str(s.title) ??
-          (goal ? goal.split("\n")[0]! : ref),
-        goal,
-        agent: agentId
-          ? {
-              id: agentId,
-              name: str(s.agentName) ?? (agentObj ? str(agentObj.name) : null),
-            }
-          : null,
-        role:
-          roleOf(s.role) ??
-          (str(s.roleSlug)
-            ? { slug: str(s.roleSlug)!, label: str(s.roleLabel) }
-            : null),
-        after: (after.get(ref) ?? []).filter((r) => planRefs.has(r)),
-        order: order(ref),
-      } satisfies RoomPlanStep,
-    };
-  });
+  const steps = inPlan.map((s, index) => ({
+    index,
+    step: {
+      ref: s.ref,
+      title: s.displayTitle,
+      goal: s.goal,
+      after: (after.get(s.ref) ?? []).filter((r) => planRefs.has(r)),
+      order: order(s.ref),
+    } satisfies RoomPlanStep,
+  }));
   steps.sort((a, b) => a.step.order - b.step.order || a.index - b.index);
   return {
     proposalId: proposal.id,
@@ -824,11 +808,13 @@ function childCard(child: RoomChildFacts, now: Date): RoomChildCard {
 
   const slots = readSection<RoomSlot>(child.slots ?? undefined);
   const slotItems = slots && "items" in slots ? slots.items : null;
-  const slotsRead = slotItems !== null;
   const questions = slotItems
     ? roomQuestions(slotItems).filter((q) => q.state === "open")
     : [];
   const first = questions[0]?.slot ?? null;
+  const askSlot = first
+    ? askCardSlotOf(first as unknown as Parameters<typeof askCardSlotOf>[0])
+    : null;
 
   const last = child.lastMessage ?? null;
   const lastText = last ? str(last.text) : null;
@@ -844,14 +830,10 @@ function childCard(child: RoomChildFacts, now: Date): RoomChildCard {
     lastLine: lastText
       ? { text: lastText, at: str(last!.at), author: str(last!.author) }
       : null,
-    question: first
-      ? {
-          label: first.label,
-          prompt: str(first.ask?.prompt) ?? str(first.why) ?? first.label,
-          owedSince: str(first.owedSince),
-        }
+    question: askSlot
+      ? { slot: askSlot, heading: askCardView(askSlot, { now }).heading }
       : null,
-    openQuestions: slotsRead ? questions.length : null,
+    openQuestions: slotItems ? questions.length : null,
     run: runCount(child.runners, now),
     tookOverFrom: fromSeen
       ? { computer: str(from!.computer), lastSeenAt: fromSeen }
@@ -859,52 +841,38 @@ function childCard(child: RoomChildFacts, now: Date): RoomChildCard {
   };
 }
 
-function refOf(v: unknown): RoomResultCard["ref"] {
-  const r = obj(v);
-  if (!r) return null;
-  const url = str(r.url);
-  if (url) return { url };
-  const kind = str(r.kind);
-  const id = str(r.id);
-  return kind && id ? { kind, id } : null;
-}
-
 /**
- * A result: a declared output the session's agent made (stamped `done`) or
- * says it made (`claimedDone`). Not a result: the person's slots (those are
- * questions), grade slots, retired or optional-and-unmade ones.
+ * A result: an outcome of a declared slot (not a criterion's own outcome)
+ * that is met, or claimed and waiting on its check (`needs_review`), read
+ * from `projectSessionOutcomes`: never re-derived from raw slots. Not a
+ * result: retired ones, one met by the person's answer (the `question` item
+ * draws it, answered), one still owed or whose check failed.
  */
 function resultOf(
-  slot: RoomOutputFacts,
+  outcome: SessionOutcome,
   sessionId: string,
   units: readonly RoomWorkUnitFacts[]
 ): RoomResultCard | null {
-  if (!slot || typeof slot !== "object" || !labelled(slot)) return null;
-  if (slot.owner === "human") return null;
-  if (slot.kind === "criterion" || str(slot.criterionKey)) return null;
-  if (slot.retiredAt != null) return null;
-  const state =
-    slot.status === "done"
-      ? "met"
-      : slot.claimedDone === true
-        ? "claimed"
-        : null;
+  if (!outcome || typeof outcome !== "object") return null;
+  const key = str(outcome.key);
+  if (!key || outcome.source === "criterion" || outcome.retired) return null;
+  if (outcome.metBy === "answer") return null;
+  const state = outcome.met
+    ? "met"
+    : outcome.state?.state === "needs_review"
+      ? "claimed"
+      : null;
   if (!state) return null;
 
-  const key = str(slot.key);
-  const ref = refOf(slot.ref);
-  const url = ref && "url" in ref ? ref.url : null;
-  const unit =
-    units.find((u) => !!key && str(u?.key) === key) ??
-    units.find((u) => !!url && str(u?.url) === url) ??
-    null;
+  const unit = units.find((u) => str(u?.key) === key) ?? null;
   const pr = obj(unit?.prState);
   return {
     key,
-    label: slot.label,
-    kind: str(slot.kind),
+    label: outcome.label,
+    kind: outcome.kind,
+    owner: outcome.owner,
     state,
-    ref,
+    metBy: outcome.met ? outcome.metBy : null,
     workUnit: unit
       ? {
           url: str(unit.url),
@@ -912,22 +880,23 @@ function resultOf(
           prLabel: pr && pr.status === "ok" ? str(pr.label) : null,
         }
       : null,
-    review: key ? { sessionId, outputKey: key } : null,
+    review: { sessionId, outputKey: key },
   };
 }
 
 /**
  * The room's cards, from the session's state. ONE derivation, pure:
  *  - plan: a pending proposal whose review graph creates children of this
- *    session; its steps in run order, each with its agent and role;
+ *    session; its steps in run order;
  *  - child: each child session, with who works it (`agentLineOf`), its role
  *    (`handedRoleOf`), its computer, its last line, its first open question
- *    (`isOpenQuestion`), its run n of m and the run it took over from;
- *  - result: each output delivered or claimed, with its PR and the pointer
- *    to its review bundle;
+ *    (`isOpenQuestion`, headed by `askCardView`), its run n of m and the run
+ *    it took over from;
+ *  - result: each outcome met or claimed, with its PR and the pointer to its
+ *    review bundle;
  *  - proposal: every other pending proposal filed on the session.
  * Decided proposals draw no card. A section that failed to read draws none
- * and is listed in `unavailable`.
+ * and is listed in `unavailable`. Cards a read gives no time are drawn last.
  */
 export function roomCards(facts: RoomFacts, now: Date): RoomCards {
   const items: RoomCardItem[] = [];
@@ -946,7 +915,7 @@ export function roomCards(facts: RoomFacts, now: Date): RoomCards {
     (p) => !!str(p.id) && isPending(p)
   );
   const children = read<RoomChildFacts>("children").filter((c) => !!str(c.id));
-  const outputs = read<RoomOutputFacts>("outputs");
+  const outcomes = read<SessionOutcome>("outcomes");
   const units = read<RoomWorkUnitFacts>("workUnits");
 
   const others: RoomCardItem[] = [];
@@ -973,10 +942,12 @@ export function roomCards(facts: RoomFacts, now: Date): RoomCards {
       child: childCard(c, now),
     });
   }
-  for (const o of outputs) {
+  for (const o of outcomes) {
     const result = resultOf(o, facts.sessionId, units);
-    if (result)
-      items.push({ kind: "result", at: timeOr(o.deliveredAt), result });
+    // The time of the verdict that proved or checked it; else drawn last.
+    if (result) {
+      items.push({ kind: "result", at: timeOr(o.verdict?.at), result });
+    }
   }
   items.push(...others);
   return { items, unavailable };
