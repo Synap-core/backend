@@ -5,8 +5,9 @@
  *
  * Two WHENs call it, nothing else writes a next item:
  *   - closed:   the item moved into a `done` or `lost` category (the
- *               `repeat-next` transition reactor, api, via the
- *               `REPEAT_NEXT_QUEUE` job);
+ *               built-in reaction `builtin:closed-repeat-makes-next`, its
+ *               `create_next_occurrence` effect, api; jobs already queued on
+ *               `REPEAT_NEXT_QUEUE` before it are drained by that worker);
  *   - past_due: the item is still open after its due day in its owner's zone
  *               (the hourly `REPEAT_PAST_DUE_SCAN_QUEUE` sweep, jobs).
  *
