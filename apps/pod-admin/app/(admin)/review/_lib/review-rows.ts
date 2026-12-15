@@ -50,6 +50,7 @@ import {
   type ReviewPackage,
 } from "@synap-core/types/proposals/review-package";
 import { openIn, type Exit } from "../../../../lib/open-in";
+import { navHref } from "../../../../lib/console-nav";
 import {
   proposalExpiresAt,
   proposalLapsed,
@@ -155,6 +156,8 @@ export interface ProposalFacts {
   targetType: string;
   /** The object it is about, when it names one. */
   targetId?: string | null;
+  /** The changed entity's own kind, as the pod read it: never "Entity". */
+  targetProfileSlug?: string | null;
   viewerCanReview: boolean;
   appName?: string | null;
   agentName?: string | null;
@@ -163,6 +166,8 @@ export interface ProposalFacts {
   agentActorName?: string | null;
   principal?: ProposalPrincipalView | null;
   actorKind?: string | null;
+  /** Read only to leave out "for <the reader>" (`proposalRequester`). */
+  subjectUserId?: string | null;
   workspaceName?: string | null;
   data?: unknown;
   /** The request payload (`request.data`), where an entity proposal names its kind. */
@@ -271,6 +276,27 @@ export interface ReviewRow {
  * (or its sampled proposal); for any other row, its target's id. Read through
  * here, never by slicing `ids` at a call site.
  */
+/**
+ * Where a row opens OUTSIDE Review (Home's Needs you): the object a request
+ * is about, the change drawn there (`objectHref`, `proposalOpenPath`); else
+ * one request's own page, which lands on its object when it has one; else
+ * the row in Review. Never Review for a request that opens on its object
+ * (review 0d30741a).
+ */
+export function rowOpenHref(
+  row: Pick<ReviewRow, "objectHref" | "detail" | "key">
+): string {
+  if (row.objectHref) return row.objectHref;
+  if (row.detail?.kind === "proposal") {
+    return openIn({
+      kind: "object",
+      objectKind: "proposal",
+      id: row.detail.proposalId,
+    }).href;
+  }
+  return navHref("review", { focus: row.key });
+}
+
 export function reviewRowMembers(row: Pick<ReviewRow, "ids">): string[] {
   return row.ids.slice(1);
 }
@@ -357,7 +383,8 @@ type RowShape = Omit<
 function proposalRow(
   s: ReviewSignal,
   group: ReviewGroup,
-  facts: ReadonlyMap<string, ProposalFacts>
+  facts: ReadonlyMap<string, ProposalFacts>,
+  viewerUserId: string | null
 ): RowShape {
   const sampleId = s.target?.kind === "proposal" ? s.target.id : null;
   const sample = sampleId ? facts.get(sampleId) : undefined;
@@ -375,7 +402,10 @@ function proposalRow(
       ? proposalSubjectKind(sample, sample.requestData ?? sample.data) ||
         "proposal"
       : "proposal",
-    who: (sample && proposalRequester(sample)) || sample?.agentName || null,
+    who:
+      (sample && proposalRequester(sample, { viewerUserId })) ||
+      sample?.agentName ||
+      null,
     where: sample?.workspaceName || s.source?.label || null,
     reason: null,
     expiresAt: null,
@@ -468,7 +498,9 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
 export function reviewRows(
   signals: readonly ReviewSignal[],
   facts: ReadonlyMap<string, ProposalFacts>,
-  now: number = Date.now()
+  now: number = Date.now(),
+  /** The reader's user id: an agent acting for them is named alone. */
+  viewerUserId: string | null = null
 ): ReviewRow[] {
   const later = reviewLaterIds(signals);
   return signals.map((s) => {
@@ -496,7 +528,7 @@ export function reviewRows(
       s.kind === "access-request"
         ? accessRow(s)
         : s.kind === "proposal-cluster"
-          ? proposalRow(s, group, facts)
+          ? proposalRow(s, group, facts, viewerUserId)
           : askRow(s, lens);
     const occurredAt = iso(s.occurredAt);
     const expiresAt = proposalExpiresAt(occurredAt, s.lifetimeHours);

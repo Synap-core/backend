@@ -104,6 +104,16 @@ function TextValue({
   );
 }
 
+/** Another object the pod did not name: said, never a bare id. */
+function UnnamedValue() {
+  const t = proposalPageT();
+  return (
+    <span data-record-unnamed="" className="text-foreground/75">
+      {t("record.otherItem")}
+    </span>
+  );
+}
+
 export function Value({
   value,
   title,
@@ -153,6 +163,8 @@ export function Value({
         </Pill>
       );
     }
+    case "unnamed":
+      return <UnnamedValue />;
     case "changes":
       return (
         <span className="flex w-full min-w-0 flex-col">

@@ -14,6 +14,13 @@ import { createElement } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
+/* The signed-in reader (`lib/viewer-id`): a request whose `reviewedBy` is
+   this id was decided by the reader, and reads "you". */
+const VIEWER_ID = "e4180000-0000-4000-8000-00000000a11e";
+vi.mock("../../../lib/viewer-id", () => ({
+  useViewerId: () => "e4180000-0000-4000-8000-00000000a11e",
+}));
+
 vi.mock("../../(admin)/components/side-nav-role", () => ({
   useConsoleRole: () => "admin",
 }));
@@ -299,6 +306,7 @@ function ownerUpdate(status: string, extra: Record<string, unknown> = {}) {
     authorName: "Claude-code",
     agentActorName: "Claude-code",
     approverName: "Grace Hopper",
+    reviewedBy: VIEWER_ID,
     principal: { kind: "delegated", name: "Grace Hopper" },
     revertable: true,
     data: { data: payload, changeType: "update", targetType: "entity" },
