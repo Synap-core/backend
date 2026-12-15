@@ -507,19 +507,27 @@ describe("the role a handed run's agent wears (role)", () => {
   it.each([
     ["a role that does not exist", "ghost-role"],
     ["another person's own role", "their-role"],
-  ])("%s is refused (UNKNOWN_ROLE) before the gate; nothing starts", async (_l, role) => {
-    const err = await asPerson()
-      .run({ playbookId: PLAYBOOK, handToAgentId: AGENT, role })
-      .then(
-        () => null,
-        (e: unknown) => e as { code?: string; message?: string; cause?: { reasonCode?: string } }
-      );
-    expect(err?.code).toBe("BAD_REQUEST");
-    expect(err?.message).toContain("UNKNOWN_ROLE");
-    expect(err?.cause?.reasonCode).toBe("UNKNOWN_ROLE");
-    expect(h.gate).toEqual([]);
-    expect(await sessions()).toEqual([]);
-  });
+  ])(
+    "%s is refused (UNKNOWN_ROLE) before the gate; nothing starts",
+    async (_l, role) => {
+      const err = await asPerson()
+        .run({ playbookId: PLAYBOOK, handToAgentId: AGENT, role })
+        .then(
+          () => null,
+          (e: unknown) =>
+            e as {
+              code?: string;
+              message?: string;
+              cause?: { reasonCode?: string };
+            }
+        );
+      expect(err?.code).toBe("BAD_REQUEST");
+      expect(err?.message).toContain("UNKNOWN_ROLE");
+      expect(err?.cause?.reasonCode).toBe("UNKNOWN_ROLE");
+      expect(h.gate).toEqual([]);
+      expect(await sessions()).toEqual([]);
+    }
+  );
 
   it("a role with no agent to wear it is refused; nothing starts", async () => {
     await expect(

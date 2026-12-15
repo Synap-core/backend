@@ -138,8 +138,7 @@ const row = async (id: string) =>
   ).rows[0]!;
 const rolesOf = async (id: string) =>
   ((await row(id)).metadata ?? {}).handedRole as
-    | Record<string, string>
-    | undefined;
+    Record<string, string> | undefined;
 
 async function seedSession(agentIds: string[] = [AGENT]): Promise<string> {
   const id = randomUUID();

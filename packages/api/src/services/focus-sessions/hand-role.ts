@@ -73,7 +73,11 @@ export async function resolveHandRole(
   const [row] = await wearablePersonalityRows(ownerUserId, { slugs: [slug] });
   return row
     ? { ok: true, slug: row.slug }
-    : { ok: false, code: UNKNOWN_ROLE_CODE, message: unknownRoleSentence(slug) };
+    : {
+        ok: false,
+        code: UNKNOWN_ROLE_CODE,
+        message: unknownRoleSentence(slug),
+      };
 }
 
 /** {@link resolveHandRole}, refused as a tRPC BAD_REQUEST carrying `UNKNOWN_ROLE`. */

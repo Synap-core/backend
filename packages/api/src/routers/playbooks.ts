@@ -3503,7 +3503,8 @@ export const playbooksRouter = router({
             message: ROLE_WITHOUT_HAND_SENTENCE,
           });
         }
-        input.role = (await assertHandRole(ctx.userId, input.role)) ?? undefined;
+        input.role =
+          (await assertHandRole(ctx.userId, input.role)) ?? undefined;
       }
 
       const database = await getDb();
@@ -3893,9 +3894,7 @@ export const playbooksRouter = router({
           : {}),
         ...(input.agentType ? { agentType: input.agentType } : {}),
         ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
-        ...(input.handToAgentId && input.role
-          ? { handRole: input.role }
-          : {}),
+        ...(input.handToAgentId && input.role ? { handRole: input.role } : {}),
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),
