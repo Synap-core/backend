@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Button, Tab, Tabs } from "@heroui/react";
 import { ContentBody } from "./content-block";
 import {
-  changeRuns,
+  changeRunSpans,
   foldUnchanged,
   lineCounts,
   lineDiff,
@@ -226,7 +226,7 @@ function unfold<T>(
 
 /**
  * What a host draws after each change (a run of changed blocks,
- * `changeRuns`), by the change's position: the per-change decision of a
+ * `changeRunSpans`), by the change's position: the per-change decision of a
  * document edit. The rendered readings only; Lines reads the source.
  */
 export type ChangeAside = (change: number) => ReactNode;
@@ -249,7 +249,7 @@ function ChangesReading({
   const lastOf = useMemo(
     () =>
       aside
-        ? new Map(changeRuns(lines).map((run, k) => [run.end - 1, k]))
+        ? new Map(changeRunSpans(lines).map((run, k) => [run.end - 1, k]))
         : null,
     [lines, aside]
   );

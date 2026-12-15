@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  changeRuns,
+  changeRunSpans,
   documentChanges,
   textChanges,
   type ChangeLine,
@@ -36,7 +36,7 @@ const applyAll = (before: string, hunks: readonly DocumentHunk[]) =>
     hunks.map((h) => ({ op: "replace_text" as const, old: h.old, new: h.new }))
   );
 
-describe("changeRuns: each run of changed blocks is one change", () => {
+describe("changeRunSpans: each run of changed blocks is one change", () => {
   it("groups adjacent changes, splits on an unchanged block", () => {
     const lines: ChangeLine[] = [
       { op: "same", text: "a" },
@@ -45,11 +45,11 @@ describe("changeRuns: each run of changed blocks is one change", () => {
       { op: "change", before: "d", after: "D" },
       { op: "del", text: "e" },
     ];
-    expect(changeRuns(lines)).toEqual([
+    expect(changeRunSpans(lines)).toEqual([
       { start: 1, end: 2 },
       { start: 3, end: 5 },
     ]);
-    expect(changeRuns([{ op: "same", text: "a" }])).toEqual([]);
+    expect(changeRunSpans([{ op: "same", text: "a" }])).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@
  *
  * The inline view (`InlineDocument`) draws the whole document with the
  * request's changes placed in it (`place-regions.ts`). Each run of changed
- * blocks it draws (`changeRuns`) is a HUNK the reader can approve or reject
+ * blocks it draws (`changeRunSpans`) is a HUNK the reader can approve or reject
  * on its own. The pod applies a document request ATOMICALLY (`approve`
  * ignores `dispositions` for documents), so the decisions reach it the way
  * synap-app's document review already does (`planDocumentDecisions` in
@@ -34,9 +34,9 @@
  */
 
 import {
-  changeRuns,
+  changeRunSpans,
   type ChangeLine,
-  type ChangeRun,
+  type ChangeRunSpan,
   type DocumentChange,
   type TextChange,
 } from "../../_lib/object/content/document-changes-model";
@@ -49,7 +49,7 @@ export interface DocumentHunk {
   /** Stable while the request and the document are unchanged. */
   id: string;
   /** The run of `whole.lines` the view draws it as. */
-  run: ChangeRun;
+  run: ChangeRunSpan;
   /** Text that occurs exactly once in the document now. */
   old: string;
   /** What replaces it. */
@@ -170,7 +170,7 @@ const MAX_CONTEXT = 6;
  * than once, grows over the unchanged blocks around it until it is unique.
  */
 function hunkEdit(
-  run: ChangeRun,
+  run: ChangeRunSpan,
   lines: readonly ChangeLine[],
   placed: readonly PlacedLine[],
   before: string,
@@ -242,7 +242,7 @@ export function documentHunks(whole: TextChange): DocumentHunk[] | null {
   const placed = placeLines(lines, before, after);
   if (!placed) return null;
   const hunks: DocumentHunk[] = [];
-  for (const [k, run] of changeRuns(lines).entries()) {
+  for (const [k, run] of changeRunSpans(lines).entries()) {
     const edit = hunkEdit(run, lines, placed, before, after);
     if (!edit) return null;
     hunks.push({ id: `hunk-${k}`, run, ...edit });

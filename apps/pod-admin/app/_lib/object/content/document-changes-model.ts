@@ -78,30 +78,16 @@ export function hasChanges(lines: readonly ChangeLine[]): boolean {
   return lines.some((l) => l.op !== "same");
 }
 
-/** One run of changed blocks with no unchanged block between them: `[start, end)`. */
-export interface ChangeRun {
-  start: number;
-  end: number;
-}
-
 /**
  * The changes a reader decides one by one: each maximal run of changed
- * blocks. The view draws its per-change controls after each run, and the
- * planner (`document-hunks-model.ts`) turns the same runs into edits, so the
- * two count the same changes.
+ * blocks, by position. One model, in `@synap-core/types`: the view draws its
+ * per-change controls after each run, and the planner (`document-hunks-model.ts`)
+ * turns the same runs into edits, so the two count the same changes.
  */
-export function changeRuns(lines: readonly ChangeLine[]): ChangeRun[] {
-  const runs: ChangeRun[] = [];
-  let start = -1;
-  lines.forEach((line, i) => {
-    if (line.op === "same") {
-      if (start !== -1) runs.push({ start, end: i });
-      start = -1;
-    } else if (start === -1) start = i;
-  });
-  if (start !== -1) runs.push({ start, end: lines.length });
-  return runs;
-}
+export {
+  changeRunSpans,
+  type ChangeRunSpan,
+} from "@synap-core/types/proposals/readings";
 
 /** One text's rewrite, block by block, the unchanged blocks kept in place. */
 export function textChanges(before: string, after: string): ChangeLine[] {

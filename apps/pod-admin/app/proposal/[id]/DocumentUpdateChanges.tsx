@@ -49,7 +49,7 @@ import {
 import { frameT } from "../../_lib/object/content/frame-copy";
 import { TextDiff } from "../../_lib/object/content/document-changes";
 import {
-  changeRuns,
+  changeRunSpans,
   documentChanges,
   type DocumentChange,
 } from "../../_lib/object/content/document-changes-model";
@@ -350,7 +350,7 @@ export function InlineDocument({
   );
   const drift = actionable && placed.drifted.length > 0;
   // The changes drawn are the changes decided: the same runs, counted once.
-  const runs = useMemo(() => changeRuns(placed.whole.lines), [placed]);
+  const runs = useMemo(() => changeRunSpans(placed.whole.lines), [placed]);
   const review =
     hunks !== null && !applied && runs.length === hunks.hunks.length
       ? hunks
