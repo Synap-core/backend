@@ -82,6 +82,7 @@ import {
   setRunStatus,
   setSessionStatus,
   sql,
+  waitingResumeWaitsOf,
   type CurrentHold,
 } from "@synap/database";
 import {
@@ -921,11 +922,20 @@ export async function handleHoldResume(
       ...(things.status === "fulfilled" ? things.value : []),
     ];
   }
+  // A hold that carries no `waitId` (recorded before W2 and backfilled, or
+  // bound late) may still be served by a Wait: found by the evaluator's own
+  // match, one indexed read for all of them.
+  const servedBy = await waitingResumeWaitsOf(
+    db,
+    held.filter(({ h }) => !h.hold.waitId).map(({ h }) => h)
+  );
+  const waitOf = (h: CurrentHold): string | null =>
+    h.hold.waitId ?? servedBy.get(h.transitionId)?.id ?? null;
   if (evaluationOff) {
-    // A hold with no Wait (its bind was refused or failed) has nothing else
-    // to resume it: hold-resume keeps it until the next reading turns the
-    // switch back on.
-    held = held.filter(({ h }) => !h.hold.waitId);
+    // A hold with NO live Wait (its bind was refused or failed, or it lost
+    // it) has nothing else to resume it: hold-resume keeps it until the next
+    // reading turns the switch back on. Every other hold is its Wait's.
+    held = held.filter(({ h }) => waitOf(h) == null);
   }
   const woken = Boolean(moved || data.devFact || data.waits || data.pausedOn);
   let resumed = 0;
@@ -940,14 +950,16 @@ export async function handleHoldResume(
         // (`regrade_gate`), so the judge runs only for whoever claims that
         // Wait; another claim still running leaves it to its holder. The
         // claim holds until the AI service's cache could have caught up (the
-        // retry's delay), counted from the claim itself. A hold with no Wait
-        // (none bound yet) is graded as before.
-        if (h.hold.waitId) {
+        // retry's delay), counted from the claim itself. The Wait is the
+        // hold's `waitId`, or the one found for a hold that carries none; a
+        // hold with no Wait at all is graded as before.
+        const waitId = waitOf(h);
+        if (waitId) {
           const claimAt = clock();
           const claim = await claimWait(
             db,
             {
-              id: h.hold.waitId,
+              id: waitId,
               until: new Date(claimAt.getTime() + AI_HOLD_RETRY_AFTER_S * 1000),
             },
             claimAt

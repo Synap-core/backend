@@ -2010,4 +2010,53 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     expect(await statusOf(bound)).toBe("paused");
     expect(await resumeWaitOf(bound)).toMatchObject({ state: "waiting" });
   });
+
+  it("a hold recorded before W2 (no waitId) but served by a backfilled Wait is its Wait's: switched off, hold-resume neither grades nor resumes it; switched on, it claims that Wait before grading (review of #1953)", async () => {
+    const graded: string[] = [];
+    registerAiHeldGateRegrader(async (held) => {
+      graded.push(held.sessionId);
+      return "held";
+    });
+    registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+    h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
+    try {
+      /** As a pod whose hold predates W2: the Wait stands (backfilled), the hold names none. */
+      const preW2 = async (id: string) => {
+        await q(
+          `update lifecycle_transition_outbox
+              set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId')
+            where transition->>'subjectId' = $1`,
+          [id]
+        );
+        expect((await movesOf(id)).at(-1)!.hold!.waitId).toBeUndefined();
+        expect(await resumeWaitOf(id)).toMatchObject({ state: "waiting" });
+      };
+      const gateOn = await session();
+      await pause(gateOn, { moves: "ai:available" }, { ref: "check:review" });
+      await preW2(gateOn);
+      const dated = await session();
+      await pause(dated, { date: at(30_000) });
+      await preW2(dated);
+
+      // Switched on (the dual-run): hold-resume claims the found Wait, so
+      // the Wait, woken by the same fact, does not grade again.
+      await handleHoldResume({ devFact: "ai:available" });
+      expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
+      await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
+      expect(await drain()).toContain("deferred");
+      expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
+
+      // Switched off: both are their Waits'; hold-resume touches neither.
+      process.env[HOLD_RESUME_EVALUATION_ENV] = "off";
+      resetHoldResumeSwitchForTests();
+      await cleanWeek();
+      const later = new Date(Date.now() + (AI_HOLD_RETRY_AFTER_S + 60) * 1000);
+      await handleHoldResume({ devFact: "ai:available" }, later);
+      await handleHoldResume({}, later);
+      expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
+      expect(await statusOf(dated)).toBe("paused");
+    } finally {
+      registerWaitEffect("regrade_gate", null);
+    }
+  });
 });
