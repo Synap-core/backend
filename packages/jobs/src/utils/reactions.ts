@@ -44,6 +44,7 @@ import {
 } from "@synap-core/types/lifecycle";
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
 
 /**
  * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
@@ -187,6 +188,14 @@ export interface ReactionDeclaration {
 }
 
 /**
+ * A session that ENDED while its work stood: every done or lost status but
+ * `cancelled` (cancelling ends the obligation, so it is never news).
+ */
+const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
+  (s) => s !== "cancelled"
+);
+
+/**
  * The pod's built-in rules: defaults 3 (an outcome is met wherever it was
  * filed) and 4 (a run that stops early goes to Needs you). A roll-up (default
  * 1) is declared on a link, not built in.
@@ -253,7 +262,26 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     source: "built_in",
     enabled: true,
   },
+  {
+    // R5d: was the `session-criteria-unmet-notify` reactor on the close
+    // door's event. The notice re-derives the verdict from the session's
+    // rows (api `session-criteria-unmet-notice.ts`) and says nothing when
+    // every required criterion is met; `cancelled` is not in WHEN on
+    // purpose (cancelling ends the obligation).
+    id: "builtin:ended-with-criteria-unmet-told",
+    title: "A session that ends with required criteria unmet tells you",
+    when: { subjectType: "focus_session", to: ENDED_NOT_CANCELLED },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "session.closed.criteria_unmet" },
+    order: 50,
+    source: "built_in",
+    enabled: true,
+  },
 ];
+
+/** Pod rule: an ended session with required criteria unmet tells its owner. */
+export const CRITERIA_UNMET_REACTION_ID =
+  "builtin:ended-with-criteria-unmet-told";
 
 /** A step's own advance is fired by a grade too (not a transition). */
 export const STAGE_MET_REACTION_ID = "builtin:stage-met-advances";
