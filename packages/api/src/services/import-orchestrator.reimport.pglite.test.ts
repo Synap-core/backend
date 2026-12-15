@@ -444,30 +444,40 @@ describe("a folder imported again on the AI path (the vault default, founder 14 
       aiStructure: true,
     }) as Promise<Analyzed>;
 
-  it("a changed file is planned as an update of its note (it used to be listed, never applied)", async () => {
+  it("a changed file updates its note (it used to be listed, never applied)", async () => {
     const first = await large([
       { path: "ai/x.md", content: "Xray v1" },
       { path: "ai/y.md", content: "Yankee v1" },
     ]);
     expect(first.reimport).toMatchObject({ files: 2, new: 2 });
     await apply(first.proposalId!);
+    const x = await byTitle("x");
 
     const second = await large([
       { path: "ai/x.md", content: "Xray v2" },
       { path: "ai/y.md", content: "Yankee v1" },
     ]);
-    expect(second.reimport).toMatchObject({ changed: 1, unchanged: 1, new: 0 });
-    // The file's change is planned field by field (it used to be listed with
-    // no fields: "import it again without aiStructure to update it"). Its body
-    // lives in a document whose content this harness cannot read back, so it
-    // is planned as `body_pending` here; on a pod it is the update itself.
-    const row = second.reimport!.rows.changed.find(
-      (r) => r.path === "ai/x.md"
-    )!;
-    expect(row.fields.map((f) => f.field)).toContain("body");
-    expect(row.fields.find((f) => f.field === "body")?.after).toContain(
-      "Xray v2"
-    );
+    expect(second.reimport).toMatchObject({
+      changed: 1,
+      updated: 1,
+      unchanged: 1,
+      new: 0,
+    });
+    expect(
+      second.reimport!.rows.changed.find((r) => r.path === "ai/x.md")
+    ).toMatchObject({ applied: true });
+    await apply(second.proposalId!);
+    const x2 = await byTitle("x");
+    expect(x2.id).toBe(x.id);
+    expect(x2.properties.content).toBe("Xray v2");
+
+    // The same files again: nothing to file.
+    const third = await large([
+      { path: "ai/x.md", content: "Xray v2" },
+      { path: "ai/y.md", content: "Yankee v1" },
+    ]);
+    expect(third.proposalId).toBeNull();
+    expect(third.reimport).toMatchObject({ unchanged: 2, changed: 0 });
   }, 120_000);
 
   it("with no AI to read with, the run is read without it and says so", async () => {
