@@ -692,14 +692,24 @@ export interface HoldResumeSwitch {
  * (`null`) or any reading above 0 keeps it ON. So it cannot take before the
  * rule is met, however early it is asked, and a hold that loses its Wait
  * afterwards turns it back on by itself (its next reading is not 0). While
- * off, only the Waits resume holds; hold-resume's queue, sweep and wakes
- * stay, idle, until a later PR retires them.
+ * off, the Waits resume every hold bound to one; hold-resume still resumes a
+ * hold that has NO Wait (`hold.waitId` null: a bind refused or failed), so a
+ * hold that loses its Wait after the switch is never stranded until the next
+ * daily reading turns it back on. Its queue, sweep and wakes stay until a
+ * later PR retires them.
  */
+/** `HOLD_RESUME_EVALUATION=off`, in any case ("OFF" too), spaces trimmed. */
+export function holdResumeOffAsked(
+  env: Record<string, string | undefined>
+): boolean {
+  return env[HOLD_RESUME_EVALUATION_ENV]?.trim().toLowerCase() === "off";
+}
+
 export async function holdResumeSwitch(
   now: Date = new Date(),
   env: Record<string, string | undefined> = process.env
 ): Promise<HoldResumeSwitch> {
-  if (env[HOLD_RESUME_EVALUATION_ENV] !== "off") {
+  if (!holdResumeOffAsked(env)) {
     return { off: false, reason: "the switch-off was not asked" };
   }
   const since = new Date(
@@ -766,7 +776,7 @@ async function cachedHoldResumeSwitch(now: Date): Promise<HoldResumeSwitch> {
   if (switchCache && switchCache.until > Date.now()) return switchCache.value;
   const value = await holdResumeSwitch(now);
   switchCache = { until: Date.now() + SWITCH_CACHE_MS, value };
-  if (process.env[HOLD_RESUME_EVALUATION_ENV] === "off") {
+  if (holdResumeOffAsked(process.env)) {
     if (value.off) {
       logger.info(
         { reason: value.reason },
@@ -792,10 +802,9 @@ export async function handleHoldResume(
   now: Date = new Date()
 ): Promise<{ resumed: number; skipped: number }> {
   // W-off: once switched off (and only once its rule is met), the Waits
-  // alone resume holds; this job does nothing.
-  if ((await cachedHoldResumeSwitch(now)).off) {
-    return { resumed: 0, skipped: 0 };
-  }
+  // resume every hold bound to one; this job resumes only the holds that
+  // have NO Wait (below), so none is stranded.
+  const evaluationOff = (await cachedHoldResumeSwitch(now)).off;
   const moved = data.awaiting;
   const devFact = data.devFact ? parseHoldDevRef(data.devFact) : null;
   // The job's clock, read at each claim: `now` moved on by the time this job
@@ -911,6 +920,12 @@ export async function handleHoldResume(
       ),
       ...(things.status === "fulfilled" ? things.value : []),
     ];
+  }
+  if (evaluationOff) {
+    // A hold with no Wait (its bind was refused or failed) has nothing else
+    // to resume it: hold-resume keeps it until the next reading turns the
+    // switch back on.
+    held = held.filter(({ h }) => !h.hold.waitId);
   }
   const woken = Boolean(moved || data.devFact || data.waits || data.pausedOn);
   let resumed = 0;

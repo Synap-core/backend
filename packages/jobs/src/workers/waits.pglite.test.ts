@@ -1962,4 +1962,52 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
       "wait.superseded",
     ]);
   });
+
+  it("the switch is asked in any case: OFF, Off and off (spaces trimmed) all ask it; anything else does not", async () => {
+    await cleanWeek();
+    for (const v of ["OFF", "Off", " off "]) {
+      expect(
+        (
+          await holdResumeSwitch(new Date(), {
+            [HOLD_RESUME_EVALUATION_ENV]: v,
+          })
+        ).off
+      ).toBe(true);
+    }
+    for (const v of ["", "no", "of", "0"]) {
+      expect(
+        (
+          await holdResumeSwitch(new Date(), {
+            [HOLD_RESUME_EVALUATION_ENV]: v,
+          })
+        ).off
+      ).toBe(false);
+    }
+  });
+
+  it("switched off, a hold with NO Wait (its bind refused or failed) still resumes through hold-resume, never stranded; a hold with its Wait is left to the Wait", async () => {
+    process.env[HOLD_RESUME_EVALUATION_ENV] = "OFF";
+    await cleanWeek();
+    expect((await holdResumeSwitch()).off).toBe(true);
+    const unbound = await session();
+    await pause(unbound, { date: at(30_000) });
+    // As a hold that lost its Wait after the switch: no Wait, no waitId.
+    await q(`delete from waits where subject_id = $1`, [unbound]);
+    await q(
+      `update lifecycle_transition_outbox
+          set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId')
+        where transition->>'subjectId' = $1`,
+      [unbound]
+    );
+    expect((await movesOf(unbound)).at(-1)!.hold!.waitId).toBeUndefined();
+    const bound = await session();
+    await pause(bound, { date: at(30_000) });
+    expect(await resumeWaitOf(bound)).toMatchObject({ state: "waiting" });
+
+    await handleHoldResume({}, new Date(Date.now() + 60_000));
+    expect(await statusOf(unbound)).toBe("active");
+    // The bound one is the Wait's: hold-resume left it.
+    expect(await statusOf(bound)).toBe("paused");
+    expect(await resumeWaitOf(bound)).toMatchObject({ state: "waiting" });
+  });
 });
