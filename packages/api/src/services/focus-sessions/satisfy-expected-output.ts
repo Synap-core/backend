@@ -79,7 +79,6 @@ import {
   oweSlotTransitions,
 } from "@synap/database";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
-import { createLogger } from "@synap-core/core";
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import {
   askFingerprint,
