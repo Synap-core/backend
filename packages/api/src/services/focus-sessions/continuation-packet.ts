@@ -52,6 +52,7 @@ import {
   focusSessions,
   projects,
   links,
+  liveLinkWhere,
   messages,
   users,
   and,
@@ -1509,6 +1510,8 @@ async function readInboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.toId, sessionId),
     sessionReadableWhere(reader)
@@ -1593,6 +1596,8 @@ async function readOutboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.fromId, sessionId),
     sessionReadableWhere(reader)

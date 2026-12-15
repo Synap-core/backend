@@ -111,6 +111,8 @@ interface UnitBlockerInput {
   sessionId?: string | null;
   /** Set by an approval replay: the write is already the person's decision. */
   approvedProposalId?: string | null;
+  /** A removal: why each edge stops holding, kept on the released row (L5). */
+  reason?: string;
   door: string;
 }
 
@@ -167,6 +169,7 @@ async function perId<R>(
         agentUserId: input.agentUserId ?? null,
         approvedProposalId: input.approvedProposalId ?? null,
         sessionId: input.sessionId ?? null,
+        ...(input.reason ? { reason: input.reason } : {}),
         door: input.door,
       });
       out.push({ ...key, ...(applied(r) ?? notApplied(r)) });

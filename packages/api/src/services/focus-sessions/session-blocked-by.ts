@@ -53,11 +53,13 @@ import {
   or,
   focusSessions,
   links,
+  liveLinkWhere,
 } from "@synap/database";
 import { DEPENDENCY_LINK_TYPE } from "@synap-core/types/connections";
 import {
   closesDependencyCycle,
-  deleteDependencyEdge,
+  dropDependencyEdge,
+  DROPPED_WITHOUT_REASON,
   governedRemoveDependencyLink,
   insertDependencyEdge,
   readDependencyState,
@@ -77,6 +79,8 @@ export interface BlockerEdgeInput {
   userId: string;
   /** Event-spine attribution for the `link.*.completed` emit. */
   attribution?: LinkAttribution;
+  /** A removal: why it stops holding, kept on the released edge (L5). */
+  reason?: string;
 }
 
 export type BlockerEdgeResult =
@@ -341,7 +345,10 @@ export async function addCreateTimeBlockers(input: {
   return reports;
 }
 
-/** Remove the `blocked_by` edge. Reports whether an edge was actually there. */
+/**
+ * Drop the `blocked_by` edge: RELEASED with `reason` (L5), the row kept with
+ * who, when and why. Reports whether an edge was actually holding.
+ */
 export async function removeSessionBlocker(
   input: BlockerEdgeInput
 ): Promise<RemoveBlockerResult> {
@@ -353,7 +360,7 @@ export async function removeSessionBlocker(
   )
     return { removed: false, reason: "not_found" };
 
-  const { removed } = await deleteDependencyEdge({
+  const { removed } = await dropDependencyEdge({
     edge: {
       fromType: "session",
       fromId: input.sessionId,
@@ -362,6 +369,7 @@ export async function removeSessionBlocker(
       linkType: DEPENDENCY_LINK_TYPE,
     },
     userId: input.userId,
+    reason: input.reason ?? DROPPED_WITHOUT_REASON,
     attribution: input.attribution,
   });
 
@@ -400,6 +408,8 @@ export async function removeSessionBlockers(input: {
   blockerSessionIds: readonly string[];
   userId: string;
   agentUserId?: string | null;
+  /** Why they stop holding (kept on each released edge, L5). */
+  reason?: string;
 }): Promise<BlockerRemovalReport[]> {
   const reports: BlockerRemovalReport[] = [];
   for (const blockerSessionId of [...new Set(input.blockerSessionIds)]) {
@@ -423,6 +433,7 @@ export async function removeSessionBlockers(input: {
         userId: input.userId,
         agentUserId: input.agentUserId,
         sessionId: input.sessionId,
+        ...(input.reason ? { reason: input.reason } : {}),
         door: "removeSessionBlockers",
       });
       switch (result.status) {
@@ -499,6 +510,7 @@ export async function getSessionEdges(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.fromType, "session"),
         eq(links.toType, "session"),
         eq(links.linkType, "blocked_by"),
@@ -589,6 +601,7 @@ export async function replacedBlockerDependents(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.fromType, "session"),
         eq(links.fromId, sessionId),
         eq(links.toType, "session"),
