@@ -117,6 +117,8 @@ export const TRANSITION_EVENT_TYPES = {
   playbook_run: "playbook_run.transition.completed",
   proposal: "proposal.transition.completed",
   slot: "slot.transition.completed",
+  // A link's release or void (links plan L3): the types reactions use.
+  link: "link.transition.completed",
 } as const satisfies Record<TransitionSubjectType, string>;
 
 export const LIFECYCLE_TRANSITION_EVENT_TYPE = TRANSITION_EVENT_TYPES.entity;
