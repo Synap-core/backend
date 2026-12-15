@@ -90,18 +90,11 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
-import {
-  dispatchOwed,
-  emitSideEffects,
-  oweEvent,
-  type OwedEvent,
-} from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
-import { logEvent } from "../../lib/event-helpers.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_CLOSED_EVENT_TYPE,
 } from "./close-event.js";
 import {
   isTerminalSessionStatus,
@@ -862,9 +855,8 @@ export async function completeFocusSession(
   // on the pool from inside it would hold the row lock for a second
   // connection (and, on a one-connection database, wait on itself).
   const closeVerdict = (await loadSessionEvaluationSummary(session)).verdict;
-  let closeEventData: CloseEventData | undefined;
   let closeOwed: OwedEvent | undefined;
-  const [updated] = await db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     // Every exit may retire a slot now, so every exit reads the array under
     // the lock it writes it with.
     const [locked] = await tx
@@ -952,52 +944,39 @@ export async function completeFocusSession(
       });
     }
     // THE CLOSE EVENT is OWED here, in the close's own transaction
-    // (durable-events plan E2, shadow): it commits iff the close does, and
-    // the sweeper delivers it if the dispatch after commit is lost. Its data
-    // is the close as it now stands, with the grade read before the
-    // transaction (the close changes neither the criteria nor their
-    // evaluations).
+    // (durable-events plan E2, FULL delivery): it commits iff the close does.
+    // The one owed fact is BOTH halves: its delivery appends the ONE `events`
+    // history row (through the shared repository, so its hooks run) and only
+    // then fans out to every reactor; the sweeper delivers it if the dispatch
+    // after commit is lost. Its data is the close as it now stands, with the
+    // grade read before the transaction (the close changes neither the
+    // criteria nor their evaluations).
     const closed = rows[0];
-    if (closed) {
-      closeEventData = closeEventDataOf(closed, {
+    // No row moved (the session is gone): nothing is closed, so nothing
+    // above commits either (its questions stay open) and no fact is owed.
+    if (!closed) {
+      throw new Error(
+        `Focus session ${sessionId} was not closed: no row moved`
+      );
+    }
+    closeOwed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_CLOSE_ACTION,
+      subjectId: closed.id,
+      userId: params.userId,
+      workspaceId: closed.workspaceId,
+      sessionId: closed.id,
+      agentUserId: params.agentUserId ?? null,
+      source: params.agentUserId ? "intelligence" : "api",
+      data: closeEventDataOf(closed, {
         userId: params.userId,
         summary,
         verdict: closeVerdict,
         closedNotDone,
-      });
-      closeOwed = await oweEvent(tx, {
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        action: FOCUS_SESSION_CLOSE_ACTION,
-        subjectId: closed.id,
-        userId: params.userId,
-        workspaceId: closed.workspaceId,
-        sessionId: closed.id,
-        agentUserId: params.agentUserId ?? null,
-        source: params.agentUserId ? "intelligence" : "api",
-        data: closeEventData,
-        delivery: "shadow",
-      });
-      // The history row commits iff the close does (as the answer's does):
-      // the owed fact's ONE `events` row, its id and time, so its delivery
-      // appends nothing more and a sweep can never write it first.
-      await logEvent(
-        params.userId,
-        FOCUS_SESSION_CLOSED_EVENT_TYPE,
-        closeEventData,
-        {
-          subjectId: closed.id,
-          subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-          source: params.agentUserId ? "intelligence" : "api",
-          ...(params.agentUserId
-            ? { metadata: { agentUserId: params.agentUserId } }
-            : {}),
-          id: closeOwed.id,
-          timestamp: closeOwed.at,
-        },
-        tx
-      );
-    }
-    return rows;
+      }),
+      delivery: "full",
+    });
+    return closed;
   });
 
   // A successful close drops this subject from that playbook's pin list.
@@ -1189,55 +1168,11 @@ export async function completeFocusSession(
   }
 
   // ── THE CLOSE EVENT ────────────────────────────────────────────────────────
-  // Closing a session is a fact about the work, and until now it left no trace
-  // anyone could react to or read back: no automation could fire on it, the
-  // unblock reactor had nothing to listen for, and the Why spine had no row.
-  //
-  // BOTH halves are required and they are not substitutes. `emitSideEffects` is
-  // the TRANSIENT reactor hop (pg-boss): it reaches the automation trigger
-  // matcher and the webhook fan-out, and it is gone the moment it is handled.
-  // `logEvent` is the PERSISTED history row on the events spine — the only half
-  // a later reader (session history, the Why pane) can ever see. Emitting only
-  // the first is the integration-continent defect: live firing with no history.
-  const eventData =
-    closeEventData ??
-    closeEventDataOf(updated, {
-      userId: params.userId,
-      summary,
-      verdict,
-      closedNotDone,
-    });
-
-  // The history row was written in the close's transaction, beside the owed
-  // fact. A close that wrote no row owed nothing: it logs here, as before.
-  if (!closeOwed) {
-    await logEvent(params.userId, FOCUS_SESSION_CLOSED_EVENT_TYPE, eventData, {
-      subjectId: updated.id,
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      source: params.agentUserId ? "intelligence" : "api",
-      ...(params.agentUserId
-        ? { metadata: { agentUserId: params.agentUserId } }
-        : {}),
-    });
-  }
-
-  // `emitSideEffects` composes `${subjectType}.${action}.completed`, which is
-  // exactly FOCUS_SESSION_CLOSED_EVENT_TYPE — the constants are the SAME two
-  // halves, so the emitted type and the persisted type can never diverge.
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_CLOSE_ACTION,
-    subjectId: updated.id,
-    userId: params.userId,
-    workspaceId: updated.workspaceId,
-    sessionId: updated.id,
-    data: eventData,
-    // The owed fact's id: the matcher fires a rule once per close, whichever
-    // of this emit and the owed delivery arrives first.
-    ...(closeOwed ? { eventId: closeOwed.id, durable: true } : {}),
-  });
-  // Shadow (plan E2): the owed delivery reaches the automation matcher only;
-  // never throws, and the sweeper retries what it misses.
+  // Owed in the close's transaction above (FULL delivery): delivered now,
+  // after commit. One fact, both halves: the persisted `events` row (the Why
+  // spine, session history, Hub SSE) is appended FIRST, then the reactors
+  // (the automation matcher, the unblock reactor, webhooks...), each once.
+  // Never throws; what fails stays owed and the sweeper retries it.
   if (closeOwed) await dispatchOwed(closeOwed);
 
   return {

@@ -304,6 +304,16 @@ export const LinkPayload = z.object({
   fromId: id,
   toType: z.string(),
   toId: id,
+  /** On a delete: why (`LINK_DELETE_REASONS`, the link door). */
+  reason: z.string().optional(),
+});
+
+/** A link let go (released) or found never true (voided): who and why. */
+export const LinkEndedPayload = LinkPayload.extend({
+  reason: z.string(),
+  releasedBy: z.string(),
+  /** The link that takes its place, when one does. */
+  replacedBy: id.optional(),
 });
 
 // ── Documents, views, workspaces ────────────────────────────────────────────

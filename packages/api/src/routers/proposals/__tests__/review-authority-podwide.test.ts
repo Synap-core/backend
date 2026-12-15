@@ -191,3 +191,57 @@ describe("workspace-scoped review is unchanged (same ladder as approve)", () => 
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
+
+describe("a pod admin decides a member's SPACE proposal (G1, single-proposal path)", () => {
+  const spaceProposal = {
+    workspaceId: "ws-1",
+    data: { sourceId: OWNER },
+    targetType: "entity",
+    targetId: null,
+    sessionId: null,
+    projectId: null,
+  };
+
+  it.each(["reject", "reopen"] as const)(
+    "admits a pod admin with no seat in the space to %s",
+    async (action) => {
+      workspacesRow.push({ settings: {} });
+      podAdmin = true;
+      await expect(
+        assertCanReviewProposal({
+          proposal: spaceProposal,
+          userId: STRANGER,
+          action,
+          roster: true,
+        })
+      ).resolves.toBeUndefined();
+    }
+  );
+
+  it("admits a pod admin who is only a viewer of the space to approve", async () => {
+    workspacesRow.push({ settings: {} });
+    membership = { role: "viewer" };
+    podAdmin = true;
+    await expect(
+      computeCanReviewApproval({
+        proposal: spaceProposal,
+        userId: STRANGER,
+        purpose: "approve",
+        roster: true,
+      })
+    ).resolves.toMatchObject({ allowed: true, reason: "admin" });
+  });
+
+  it("CONTROL: the same viewer without the pod-admin role is refused", async () => {
+    workspacesRow.push({ settings: {} });
+    membership = { role: "viewer" };
+    await expect(
+      computeCanReviewApproval({
+        proposal: spaceProposal,
+        userId: STRANGER,
+        purpose: "approve",
+        roster: true,
+      })
+    ).resolves.toMatchObject({ allowed: false });
+  });
+});

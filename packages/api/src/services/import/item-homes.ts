@@ -22,10 +22,12 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  and,
   eq,
   getRequestGrant,
   inArray,
   isFullAccessGrant,
+  isNull,
   membershipHolderIds,
   resolveKindWritePin,
   workspaceMembers,
@@ -92,8 +94,15 @@ export async function reachableImportWorkspaces(
       workspaceMembers,
       eq(workspaceMembers.workspaceId, workspaces.id)
     )
-    // An agent's membership is its person's (agents hold no seat).
-    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
+    // An agent's membership is its person's (agents hold no seat). An
+    // archived space is no home: never offered to the AI, never matched by a
+    // folder, never named by an item (decision 1bf8e858).
+    .where(
+      and(
+        inArray(workspaceMembers.userId, membershipHolderIds(userId)),
+        isNull(workspaces.archivedAt)
+      )
+    );
   // The person and their agent can both hold a row for one space: once each.
   const seen = new Set<string>();
   return rows
@@ -322,6 +331,15 @@ export async function placeImportItems(input: {
     refs: input.refs,
     reachable: input.runWorkspaceId ? null : input.reachable,
   });
+  // A record drawn out of a note (the note `references` it) is named by that
+  // note's file: a refusal lists the files a person can give a home to, not
+  // the records the AI made of them.
+  for (const op of input.operations) {
+    if (op.op !== "create_relation" || op.type !== "references") continue;
+    const from = labelByRef.get(op.sourceRef);
+    if (from && !labelByRef.has(op.targetRef))
+      labelByRef.set(op.targetRef, from);
+  }
   const homeOf = (op: { ref?: string }) =>
     op.ref ? homeByRef.get(op.ref) : undefined;
   await pinWorkspaceKindsToHomes(

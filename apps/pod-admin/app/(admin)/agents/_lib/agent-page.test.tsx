@@ -7,7 +7,7 @@
  * the id in the address, framed in the console (crumb back to Agents), with
  * its computer, its keys and its owner as doors.
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const h = vi.hoisted(() => ({
@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   answers: new Map<string, unknown>(),
   /** Reads that failed (lane W3: a failure is never "none"). */
   failed: new Set<string>(),
+  /** The page's `?tab=` (Runs on when empty). */
+  tab: "" as string,
 }));
 
 /** Every `trpc.<path>.useQuery` answers from `h.answers`, settled. */
@@ -50,7 +52,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ id: h.id }),
   useRouter: () => ({ replace() {}, push() {} }),
   usePathname: () => `/agents/${h.id}`,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(h.tab ? { tab: h.tab } : {}),
 }));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
@@ -62,10 +64,15 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
 import AgentPage from "../[id]/page";
 import { AgentMoveTaken } from "../../../_lib/object/views/agent-move";
 import { OFFICIAL_AGENT_DUTIES } from "@synap-core/types/agents";
+import { ACCESS_AREAS } from "@synap-core/types/grants";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
 const COMPUTER = "33333333-3333-4333-8333-333333333333";
 const OTHER = "55555555-5555-4555-8555-555555555555";
+
+beforeEach(() => {
+  h.tab = "";
+});
 
 function answer() {
   h.answers.set("users.me", { id: "44444444-4444-4444-8444-444444444444" });
@@ -133,27 +140,31 @@ describe("/agents/[id] — the agent's page in the console", () => {
 
   // L8 (focus wave 4 Nov): pause existed in the API (`agentUsers.setPaused`)
   // and on the desktop, but pod admin, which runs the agents, had no door.
-  it("pauses an agent its viewer may manage, and says when it is paused", () => {
+  // L8 → 11 Dec 2026: Pause / Resume sit in the header (who it is and its
+  // state); the state is a word only when it is the exception (Paused).
+  it("pauses an agent its viewer may manage, from the header, and says when it is paused", () => {
     answer();
     const rows = h.answers.get("agentUsers.list") as Array<
       Record<string, unknown>
     >;
     rows[0] = { ...rows[0], pausedAt: null, viewerCanDisconnect: true };
-    let page = text(renderToStaticMarkup(<AgentPage />));
-    // Rules out (review S6): a "Paused" heading over an agent that is not
-    // paused, and engine words a person cannot act on.
-    expect(page).toContain("Pausing it stops new work until you resume it.");
-    expect(page).not.toMatch(/Not paused|refused when named|keys keep working/);
-    expect(page).toMatch(/\bPause\b/);
+    let html = renderToStaticMarkup(<AgentPage />);
+    let head = text(html.slice(0, html.indexOf("</header>")));
+    expect(head).toMatch(/\bPause\b/);
+    // Not paused: no "Paused" word anywhere, and no engine words.
+    expect(text(html)).not.toMatch(
+      /\bPaused\b|refused when named|keys keep working/
+    );
 
     rows[0] = {
       ...rows[0],
       pausedAt: "2026-11-05T09:00:00Z",
       viewerCanDisconnect: true,
     };
-    page = text(renderToStaticMarkup(<AgentPage />));
-    expect(page).toContain("Paused: it takes no work.");
-    expect(page).toMatch(/\bResume\b/);
+    html = renderToStaticMarkup(<AgentPage />);
+    head = text(html.slice(0, html.indexOf("</header>")));
+    expect(head).toContain("Paused");
+    expect(head).toMatch(/\bResume\b/);
   });
 
   it("shows the pause to a viewer who may not change it, with no button", () => {
@@ -167,7 +178,7 @@ describe("/agents/[id] — the agent's page in the console", () => {
       viewerCanDisconnect: false,
     };
     const page = text(renderToStaticMarkup(<AgentPage />));
-    expect(page).toContain("Only its owner or a pod admin can pause it.");
+    expect(page).toContain("Paused");
     expect(page).not.toMatch(/\bResume\b/);
   });
 });
@@ -181,7 +192,9 @@ describe("/agents/[id] — Move to a computer", () => {
     h.answers.set("users.me", { id: OWNER });
   };
 
-  it("its owner sees where it runs and the computers it can move to", () => {
+  // UX review round 3 (11 Dec 2026): the computer is said ONCE (its fact);
+  // moving it is one step away, behind Runs on's Move.
+  it("its owner sees where it runs once, and the computers it can move to", () => {
     asOwner();
     h.answers.set("agentUsers.moveTargets", {
       current: { id: COMPUTER, name: "Build box" },
@@ -189,8 +202,11 @@ describe("/agents/[id] — Move to a computer", () => {
     });
     const html = renderToStaticMarkup(<AgentPage />);
     expect(html).toContain('data-testid="agent-move"');
-    expect(text(html)).toContain("Runs on Build box.");
-    expect(text(html)).toContain("Move to a computer");
+    expect(html).toContain("data-agent-move-door");
+    const body = text(html.slice(html.indexOf("</header>")));
+    expect(body.match(/Build box/g)?.length).toBe(1);
+    expect(body).not.toContain("Runs on Build box.");
+    expect(body).toContain("Move to a computer");
   });
 
   it("a failed read says so with a retry, never 'runs on no computer'", () => {
@@ -205,6 +221,13 @@ describe("/agents/[id] — Move to a computer", () => {
   it("is offered to a pod admin who does not own it (the console is pod-admin only)", () => {
     answer();
     h.failed.clear();
+    // On no computer: the move door is open and says so (on one, its fact
+    // names the computer and the door stays closed).
+    const list = h.answers.get("agentUsers.list") as Array<{ id: string }>;
+    h.answers.set(
+      "agentUsers.list",
+      list.map((r) => (r.id === h.id ? { ...r, hostComputer: null } : r))
+    );
     h.answers.set("agentUsers.moveTargets", {
       current: null,
       computers: [{ id: COMPUTER, name: "Build box" }],
@@ -289,9 +312,25 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     ...over,
   });
 
-  it("lists its own approvals, each a door to its tool and to Approvals", () => {
+  // UX review r2 (14 Dec 2026): read here, their home is Permissions ›
+  // Exceptions. Where (or what) and the shared verdict; no row repeats the
+  // agent, its origin or a Take back; one door, filtered to this agent.
+  it("reads its exceptions: its posture where it differs, then its own approvals, one door", () => {
     answer();
     h.failed.clear();
+    h.answers.set("agentUsers.governance", {
+      writeMode: "ask-first",
+      line: "Every change asks you first.",
+      effective: null,
+      askFirst: true,
+      postures: {
+        pod: "ask-first",
+        spaces: [
+          { workspaceId: "w-brand", name: "Brand", posture: "ask-first" },
+        ],
+      },
+      podDefaultEnabled: true,
+    });
     h.answers.set("governanceRules.listAll", {
       rules: [
         approval({}),
@@ -316,27 +355,57 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
       },
     ]);
     h.answers.set("capabilities.compositions", []);
+    h.tab = "may";
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(text(html)).toContain("What it may do");
+    h.answers.delete("agentUsers.governance");
+    const page = text(html.slice(html.indexOf("</header>")));
+    expect(page).toContain("Exceptions");
     expect(html).toContain("data-agent-approvals");
+    // Its posture: Everywhere, then the space of its own, each Asks first.
+    expect(html).toContain('data-row-id="pod"');
+    expect(html).toContain('data-row-id="space:w-brand"');
+    expect(page).toMatch(/Everywhere Its writes Asks first/);
+    expect(page).toMatch(/Brand Its writes Asks first/);
+    // Its own approval: the action and its verdict, opening its line there.
     expect(html).toContain('data-row-id="rule-1"');
+    expect(html).toContain(
+      `data-row-href="/approvals?agent=${h.id}&amp;focus=rule-1"`
+    );
+    expect(page).toContain("(Apify)");
+    expect(page).toContain("Goes ahead");
+    expect(page).not.toContain("apify_run_actor");
     expect(html).not.toContain('data-row-id="rule-other"');
-    // Its posture's rows are the posture control, never listed twice.
+    // The posture's mirror rows are its posture rows above, never twice.
     expect(html).not.toContain('data-row-id="rule-posture"');
-    expect(html).toContain(`href="/open/capability/${TOOL}"`);
-    expect(html).toContain(`href="/approvals?agent=${h.id}&amp;focus=rule-1"`);
-    expect(text(html)).toContain("(Apify)");
-    expect(text(html)).not.toContain("apify_run_actor");
+    // Read-only: no Take back, no tool door, no "who ·" or "From:" on a row.
+    expect(page).not.toMatch(/Take back|Its tool|Build worker ·|From:/);
+    expect(page).not.toContain("Pod-wide");
+    expect(page).not.toContain("Normal");
+    expect(page).not.toContain("pod default in Settings");
+    // ONE door: Permissions › Exceptions, filtered to this agent.
+    expect(
+      // A door's href (never a row's data-row-href).
+      html.match(new RegExp(` href="/approvals\\?agent=${h.id}"`, "g"))?.length
+    ).toBe(1);
+    expect(page).toContain("Permissions › Exceptions");
+    // Its posture's home is this page (lead, 14 Dec 2026): ONE quiet Change,
+    // on the Everywhere row; an approval's way back is in its ⋯ menu.
+    expect(html.match(/data-agent-writes-change/g)?.length).toBe(1);
+    expect(html).toMatch(
+      /data-row-id="pod"[^]*?data-agent-writes-change[^]*?data-row-id="space:w-brand"/
+    );
+    expect(html).toMatch(/data-row-id="rule-1"[^]*?aria-label="More for /);
   });
 
   it("a failed read says so with a retry, never 'no approval'", () => {
     answer();
     h.failed.clear();
     h.failed.add("governanceRules.listAll");
+    h.tab = "may";
     const html = renderToStaticMarkup(<AgentPage />);
     expect(html).toContain("data-approvals-failed");
-    expect(text(html)).toContain("Its approvals couldn’t be read.");
-    expect(text(html)).not.toContain("No approval of its own");
+    expect(text(html)).toContain("Couldn’t load its exceptions.");
+    expect(text(html)).not.toContain("No exception");
     h.failed.clear();
   });
 });
@@ -355,7 +424,7 @@ describe("/agents/[id] — What it can do", () => {
     clippedBy: null,
   });
 
-  it("says what its own allows and which computer holds it, as a door", () => {
+  it("says which computer caps it, as a door, and what its own allows in the tooltip", () => {
     answer();
     h.answers.set("access.forHolder", {
       holder: { kind: "agent", id: h.id, name: "Build worker" },
@@ -391,17 +460,103 @@ describe("/agents/[id] — What it can do", () => {
       mayChange: true,
       changeDoor: "editor",
     });
+    h.tab = "may";
     const html = renderToStaticMarkup(<AgentPage />);
     h.answers.delete("access.forHolder");
     expect(text(html)).toContain("What it can do");
-    expect(text(html)).toContain("its own allows See · held by");
+    expect(text(html)).toContain("Capped by Build box");
+    expect(html).toContain("Its own allows See");
     expect(html).toContain(`href="/devices/${COMPUTER}"`);
-    expect(text(html)).toContain("Build box’s limit");
-    expect(text(html)).toContain("key: Build worker@Build box");
-    expect(html).toContain(`href="/keys?focus=k-1"`);
-    expect(text(html)).toContain(
-      "Can’t touch: Content, Work, Activity, Schema and Secrets"
-    );
+    // Its own key is every row's default source: never a "key: …" chip.
+    expect(text(html)).not.toContain("key: Build worker@Build box");
+    // UX review r3: every area on the shared scale, Secrets as None, never
+    // folded into "Can't touch"; then what it may never do, as the verdict.
+    expect(text(html)).not.toContain("Can’t touch");
+    for (const area of [
+      "records",
+      "content",
+      "work",
+      "activity",
+      "schema",
+      "agents",
+      "secrets",
+    ])
+      expect(html).toContain(`data-area="${area}"`);
+    expect(html).toMatch(/data-area="secrets" data-level="none"/);
+    expect(html).toContain("data-never");
+    expect(text(html)).toContain("Delete or approve");
+  });
+});
+
+// UX review r3 (13 Dec 2026): May do said its role twice ("Role", then
+// "What it can do" with the same line and Change). Now ONE card: the role,
+// its Change, every area on the shared scale and what it may never do.
+describe("/agents/[id] — May do: the role said once", () => {
+  it("heads the areas with its role, with Change on it, never a second card", () => {
+    answer();
+    h.failed.clear();
+    h.answers.set("grantRoles.list", []);
+    h.answers.set("grantRoles.holders", {
+      canManage: true,
+      scope: "pod",
+      roles: [
+        {
+          roleId: "full-access",
+          stored: false,
+          match: "value",
+          holders: [{ kind: "agent", id: h.id, name: null }],
+        },
+      ],
+    });
+    const full = (area: string) => ({
+      area,
+      level: "full",
+      partial: false,
+      places: [{ kind: "unbounded" }],
+      source: null,
+      clippedBy: null,
+    });
+    h.answers.set("access.forHolder", {
+      holder: { kind: "agent", id: h.id, name: "Build worker" },
+      state: "full",
+      sentence: "Everything.",
+      // Arrives out of order: the rows still follow ACCESS_AREAS.
+      areas: [
+        "records",
+        "content",
+        "activity",
+        "work",
+        "agents",
+        "schema",
+        "secrets",
+      ].map(full),
+      where: { anywhere: true, spaces: [], projectIds: [] },
+      lines: [],
+      ceiling: null,
+      hosted: null,
+      mayChange: true,
+      changeDoor: "editor",
+    });
+    h.tab = "may";
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      const body = text(html.slice(html.indexOf("</header>")));
+      expect(html).toContain("data-agent-role");
+      expect(body).toContain("Role");
+      expect(body).not.toContain("What it can do");
+      expect(body.match(/Full access/g)?.length).toBe(1);
+      expect(body.match(/\bChange\b/g)?.length).toBe(1);
+      expect(html).toContain('href="/permissions/roles/full-access"');
+      // Full everywhere: nothing it may never do.
+      expect(html).not.toContain("data-never");
+      // The ONE area order, the one Permissions draws (review r3, 14 Dec).
+      const rows = [...html.matchAll(/data-area="(\w+)"/g)];
+      expect(rows.map((m) => m[1])).toEqual(ACCESS_AREAS.map((a) => a.id));
+    } finally {
+      h.answers.delete("access.forHolder");
+      h.answers.delete("grantRoles.list");
+      h.answers.delete("grantRoles.holders");
+    }
   });
 });
 
@@ -454,10 +609,8 @@ describe("/agents/[id] — an agent that can't start", () => {
       expect(html).toContain(`href="/devices/${COMPUTER}#start-agents"`);
       // The fix is not a fact any more, and never a bare <code> there.
       expect(html).not.toContain("bg-content2 px-1.5 py-0.5 font-mono");
-      // The fix comes before what it is doing now (what drives it first).
-      expect(page.indexOf("To start it")).toBeLessThan(
-        page.indexOf("Scorecard")
-      );
+      // The fix comes before the tabs (what drives it first).
+      expect(page.indexOf("To start it")).toBeLessThan(page.indexOf("Runs on"));
     } finally {
       h.answers.delete("agentUsers.roster");
       h.answers.delete("machines.list");
@@ -476,9 +629,9 @@ describe("/agents/[id] — an agent that can't start", () => {
     }
   });
 
-  // Review of #1808: the fix section offers the act, in place, only to a
-  // viewer who can do it.
-  it("paused: Resume it right here, for a viewer who may; none for one who may not", () => {
+  // Review of #1808: the act is offered only to a viewer who can do it; since
+  // 11 Dec 2026 a paused agent's Resume is the header's primary, once.
+  it("paused: Resume from the header, for a viewer who may; none for one who may not", () => {
     answer();
     wake("paused");
     try {
@@ -487,12 +640,18 @@ describe("/agents/[id] — an agent that can't start", () => {
       )[0]!;
       mine.viewerCanDisconnect = true;
       mine.pausedAt = "2026-12-01T00:00:00.000Z";
-      let page = text(renderToStaticMarkup(<AgentPage />));
+      let html = renderToStaticMarkup(<AgentPage />);
+      let page = text(html);
       expect(page).toContain("To start it");
-      expect(page).toContain("Resume Build worker");
+      expect(text(header(html))).toMatch(/\bResume\b/);
+      // Once: the fix section does not offer a second Resume.
+      expect(page).not.toContain("Resume Build worker");
       mine.viewerCanDisconnect = false;
-      page = text(renderToStaticMarkup(<AgentPage />));
+      html = renderToStaticMarkup(<AgentPage />);
+      page = text(html);
       expect(page).toContain("To start it");
+      // The fix still says what resumes it; no button does it for them.
+      expect(text(header(html))).not.toMatch(/\bResume\b/);
       expect(page).not.toContain("Resume Build worker");
     } finally {
       h.answers.delete("agentUsers.roster");

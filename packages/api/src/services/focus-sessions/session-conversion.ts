@@ -216,6 +216,7 @@ export async function revertConversion(params: {
     mode: "all_or_nothing",
     sessionId: session.id,
     subjectEntityId: session.subjectEntityId ?? null,
+    actor: { userId: params.userId, sessionId: session.id },
     alsoInTransaction: async (tx) => {
       // Drop the lineage edge — the conversion did not happen.
       await tx

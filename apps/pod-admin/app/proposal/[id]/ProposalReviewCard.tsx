@@ -96,6 +96,8 @@ import {
 import type { Locale } from "@synap-core/types/i18n";
 import { proposalPageT, type OutcomeKey } from "./copy";
 import { DeferredWritesList } from "./DeferredWritesList";
+import { CleanupPackReview } from "./CleanupPackReview";
+import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
 import {
@@ -758,14 +760,24 @@ export function ProposalReviewBody({
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
-  const deferredWrites = appConnect
-    ? null
-    : (deriveDeferredWritesReview(p.data) ??
-      deriveDeferredWritesReview(payload));
+  /* A cleanup pack (pod health): each item reviewed on its own, its
+     decision written through the pod's per-item doors, its outcome and Undo
+     once applied (`CleanupPackReview`). The pack's own Approve / Reject stay
+     the decision bar's. */
+  const cleanupPack =
+    !appConnect && isCleanupPack(p)
+      ? deriveCleanupPackReview({ status, data: p.data }, new Date())
+      : null;
+  const deferredWrites =
+    appConnect || cleanupPack
+      ? null
+      : (deriveDeferredWritesReview(p.data) ??
+        deriveDeferredWritesReview(payload));
+  // An item list (held writes, a cleanup pack) IS the change.
+  const itemList = !!deferredWrites || !!cleanupPack;
   // A document edit carries its own before / after: the reviewer reads the
   // change, not the request's JSON.
-  const docChanges =
-    appConnect || deferredWrites ? null : documentChanges(payload);
+  const docChanges = appConnect || itemList ? null : documentChanges(payload);
   const action = resolveProposalAction({
     proposalType: p.proposalType,
     data: p.data,
@@ -809,21 +821,21 @@ export function ProposalReviewBody({
     ? (p.review as { graph?: ProposalReviewGraph }).graph
     : undefined;
   const graphItems =
-    reviewGraph && !appConnect && !docChanges && !deferredWrites
+    reviewGraph && !appConnect && !docChanges && !itemList
       ? compositeItems(reviewGraph, payload, defs.definitionsFor)
       : [];
   /* A request to turn skills on: each skill drawn whole (its code or
      instructions, what it can reach), never only the names the payload
      carries. */
   const turnsOn =
-    !graph && !appConnect && !docChanges && !deferredWrites
+    !graph && !appConnect && !docChanges && !itemList
       ? (p.review as { turnsOn?: ProposalTurnsOn }).turnsOn
       : undefined;
   /* A tool run: the call it makes, every argument with its value — never the
      generic diff, which read it as "Untitled · Tool" and its arguments'
      names only (proposal 4b5e040e). */
   const toolRun =
-    !graph && !appConnect && !docChanges && !deferredWrites && !turnsOn
+    !graph && !appConnect && !docChanges && !itemList && !turnsOn
       ? reviewToolRun(p.review)
       : null;
   // The text changes made on a tool run's card, not yet sent.
@@ -859,7 +871,7 @@ export function ProposalReviewBody({
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || deferredWrites || toolRun || move || outbound
+    appConnect || docChanges || itemList || toolRun || move || outbound
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1357,7 +1369,7 @@ export function ProposalReviewBody({
     !!sessionUpdate ||
     !!stagesAfter ||
     !!appConnect ||
-    !!deferredWrites ||
+    itemList ||
     !!docChanges ||
     !!move ||
     !!toolRun ||
@@ -1394,6 +1406,8 @@ export function ProposalReviewBody({
             {pt("review.keyAfterApprove")}
           </p>
         </Section>
+      ) : cleanupPack ? (
+        <CleanupPackReview proposalId={p.id} review={cleanupPack} />
       ) : deferredWrites ? (
         <DeferredWritesList review={deferredWrites} />
       ) : docChanges ? (

@@ -5,11 +5,11 @@
  * Rows, each ruling out a wrong outcome:
  *  - each of `notification:new`, `proposal:reviewed`, `focus_session:updated`
  *    refreshes `signals.count`, `signals.list` and `proposals.list` once
- *    (rules out "one of the three is missed", the browser's frozen-badge
+ *    (rules out "one of the four is missed", the browser's frozen-badge
  *    defect); another event refreshes nothing;
  *  - a burst folds into one leading and one trailing refresh a second
  *    (rules out "a refresh per push" and "the last push is dropped");
- *  - a push while one of the three reads is in flight waits for it, then
+ *  - a push while one of the four reads is in flight waits for it, then
  *    refreshes once (rules out the restart-mid-read storm, finding 4d658ace);
  *  - a reconnect refreshes, the first connect does not;
  *  - every connect asks a FRESH presence ticket (`auth` is a function) and
@@ -60,15 +60,21 @@ class FakeSocket implements AttentionSocket {
 function caches() {
   const count = vi.fn();
   const list = vi.fn();
+  const byProject = vi.fn();
   const proposals = vi.fn();
   const bag: AttentionCaches = {
-    signals: { count: { invalidate: count }, list: { invalidate: list } },
+    signals: {
+      count: { invalidate: count },
+      list: { invalidate: list },
+      countByProject: { invalidate: byProject },
+    },
     proposals: { list: { invalidate: proposals } },
   };
-  /** How many times each of the three reads was refreshed. */
+  /** How many times each of the four reads was refreshed. */
   const refreshed = () => [
     count.mock.calls.length,
     list.mock.calls.length,
+    byProject.mock.calls.length,
     proposals.mock.calls.length,
   ];
   return { bag, refreshed };
@@ -117,13 +123,13 @@ describe("startAttentionLive", () => {
   });
 
   it.each(ATTENTION_EVENTS)(
-    "%s refreshes the three needs-you reads once",
+    "%s refreshes the four needs-you reads once",
     async (event) => {
       const { socket, refreshed } = await start();
       socket.emit(event, { any: "payload" });
-      expect(refreshed()).toEqual([1, 1, 1]);
+      expect(refreshed()).toEqual([1, 1, 1, 1]);
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(refreshed()).toEqual([1, 1, 1]);
+      expect(refreshed()).toEqual([1, 1, 1, 1]);
     }
   );
 
@@ -131,23 +137,23 @@ describe("startAttentionLive", () => {
     const { socket, refreshed } = await start();
     socket.emit("chat:message", {});
     socket.emit("presence:init", {});
-    expect(refreshed()).toEqual([0, 0, 0]);
+    expect(refreshed()).toEqual([0, 0, 0, 0]);
   });
 
   it("a burst folds into one leading and one trailing refresh a window", async () => {
     const { socket, refreshed } = await start();
     for (let i = 0; i < 5; i++) socket.emit("notification:new", {});
     socket.emit("focus_session:updated", {});
-    expect(refreshed()).toEqual([1, 1, 1]);
+    expect(refreshed()).toEqual([1, 1, 1, 1]);
     await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS - 1);
-    expect(refreshed()).toEqual([1, 1, 1]);
+    expect(refreshed()).toEqual([1, 1, 1, 1]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(refreshed()).toEqual([2, 2, 2]);
+    expect(refreshed()).toEqual([2, 2, 2, 2]);
     await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS * 2);
-    expect(refreshed()).toEqual([2, 2, 2]);
+    expect(refreshed()).toEqual([2, 2, 2, 2]);
     // A later push, after the window: at once again.
     socket.emit("proposal:reviewed", {});
-    expect(refreshed()).toEqual([3, 3, 3]);
+    expect(refreshed()).toEqual([3, 3, 3, 3]);
   });
 
   it("a push while a read is in flight waits for it, then refreshes once", async () => {
@@ -163,19 +169,19 @@ describe("startAttentionLive", () => {
     });
     await vi.advanceTimersByTimeAsync(0);
     socket.emit("notification:new", {});
-    expect(c.refreshed()).toEqual([1, 1, 1]);
+    expect(c.refreshed()).toEqual([1, 1, 1, 1]);
     reading = true; // the refresh started the reads, slower than a window
     socket.emit("focus_session:updated", {});
     // Still reading when the window ends, twice: the refresh keeps waiting.
     await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS * 2);
-    expect(c.refreshed()).toEqual([1, 1, 1]);
+    expect(c.refreshed()).toEqual([1, 1, 1, 1]);
     reading = false;
     await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_WINDOW_MS);
-    expect(c.refreshed()).toEqual([2, 2, 2]);
+    expect(c.refreshed()).toEqual([2, 2, 2, 2]);
     stop();
   });
 
-  it("the in-flight check names the three reads it refreshes", () => {
+  it("the in-flight check names the four reads it refreshes", () => {
     const { bag } = caches();
     expect(
       ATTENTION_READ_PATHS.map(
@@ -184,17 +190,17 @@ describe("startAttentionLive", () => {
             router
           ]?.[proc]
       )
-    ).toEqual(["object", "object", "object"]);
-    expect(ATTENTION_READ_PATHS).toHaveLength(3);
+    ).toEqual(["object", "object", "object", "object"]);
+    expect(ATTENTION_READ_PATHS).toHaveLength(4);
   });
 
   it("a reconnect refreshes; the first connect does not", async () => {
     const { socket, refreshed } = await start();
     socket.emit("connect");
-    expect(refreshed()).toEqual([0, 0, 0]);
+    expect(refreshed()).toEqual([0, 0, 0, 0]);
     socket.emit("disconnect", "transport close");
     socket.emit("connect");
-    expect(refreshed()).toEqual([1, 1, 1]);
+    expect(refreshed()).toEqual([1, 1, 1, 1]);
   });
 
   it("every connect asks a fresh ticket and hands { userId, token }", async () => {
@@ -330,7 +336,7 @@ describe("startAttentionLive", () => {
     expect(handshakes).toEqual([{ userId: "person-1", token: "synap_pt_1" }]);
     // Back: what changed meanwhile is refreshed once.
     socket.emit("connect");
-    expect(refreshed()).toEqual([1, 1, 1]);
+    expect(refreshed()).toEqual([1, 1, 1, 1]);
     // The next max age: another fresh ticket, never the spent one.
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     socket.emit("disconnect", "io server disconnect");
@@ -369,6 +375,6 @@ describe("startAttentionLive", () => {
     expect(socket.disconnect).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(5_000);
     socket.emit("notification:new", {});
-    expect(refreshed()).toEqual([1, 1, 1]);
+    expect(refreshed()).toEqual([1, 1, 1, 1]);
   });
 });

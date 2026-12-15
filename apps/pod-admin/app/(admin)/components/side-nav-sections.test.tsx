@@ -1,7 +1,8 @@
 /**
  * The side nav draws sections (decision 8ec6b558): the groups' words, each
  * section's row, and the list of the section you are in, open on first
- * paint, its page marked current. A member gets their own rows only.
+ * paint, its page marked current. A member gets their work and their team
+ * only (founder, 15 Dec 2026).
  *
  * Not covered: the arrow's click and the browser's remembered lists (no
  * browser here); `useOpenSections` reads and writes `NAV_OPEN_KEY` once
@@ -59,7 +60,7 @@ describe("the side nav's sections", () => {
       "/status",
       "/safety",
       "/members",
-      "/access",
+      "/permissions",
       "/tools",
       "/intelligence",
       "/updates",
@@ -72,7 +73,7 @@ describe("the side nav's sections", () => {
   it("opens the list of the section you are in, its page current and its row not", () => {
     const html = draw("admin", "/approvals");
     expect(link(html, "/approvals")).toContain('aria-current="page"');
-    expect(link(html, "/access")).not.toContain("aria-current");
+    expect(link(html, "/permissions")).not.toContain("aria-current");
     // The arrow of Permissions says its list is open; Safety's is closed.
     expect(html).toMatch(
       /aria-expanded="true" aria-controls="nav-list-permissions"/
@@ -97,24 +98,28 @@ describe("the side nav's sections", () => {
     expect(requests?.[0]).toContain(">3<");
   });
 
-  it("gives a member their own rows and the pages whose reads are floored, only", () => {
+  it("gives a member only what they act on: their work and their team (founder, 15 Dec 2026)", () => {
     const html = draw("member", "/home");
-    expect(link(html, "/my-devices")).not.toBeNull();
-    expect(link(html, "/my-connections")).not.toBeNull();
-    // Each section leads a member to the first page it opens to them (Lanes
-    // C and M); the sections' own pages stay admin pages.
     for (const href of [
+      "/home",
+      "/review",
       "/workspaces",
       "/projects",
-      "/processes",
-      "/tools",
-      "/rules",
       "/members",
-      "/marketplace",
     ]) {
       expect(link(html, href), href).not.toBeNull();
     }
+    // Engine, Tools, Know-how, Marketplace and the network are the pod
+    // runner's; the member's own Apps and Devices are in the account menu.
     for (const href of [
+      "/my-devices",
+      "/my-connections",
+      "/processes",
+      "/automations",
+      "/tools",
+      "/knowhow/skills",
+      "/knowhow/rules",
+      "/marketplace",
       "/status",
       "/safety",
       "/updates",
@@ -126,11 +131,20 @@ describe("the side nav's sections", () => {
       "/intelligence",
       "/engine",
       "/knowhow",
+      "/permissions",
+      "/permissions/roles",
       "/access",
       "/approvals",
       "/agents",
     ]) {
       expect(link(html, href), href).toBeNull();
+    }
+    for (const key of [
+      "nav.group.pod",
+      "nav.group.network",
+      "nav.group.running",
+    ] as const) {
+      expect(html, key).not.toContain(en[key]);
     }
   });
 
@@ -144,11 +158,6 @@ describe("the side nav's sections", () => {
     const html = draw("admin", "/history");
     expect(link(html, "/review")).toContain('aria-current="page"');
     expect(link(html, "/history"), "History has no row").toBeNull();
-  });
-
-  it("marks a member's own Devices row current on their devices page", () => {
-    const html = draw("member", "/my-devices");
-    expect(link(html, "/my-devices")).toContain('aria-current="page"');
   });
 });
 

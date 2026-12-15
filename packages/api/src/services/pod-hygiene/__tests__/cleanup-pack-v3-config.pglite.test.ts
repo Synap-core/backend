@@ -211,6 +211,8 @@ import {
   automationRuns,
 } from "@synap/database";
 import {
+  CLEANUP_ACTION_HUMAN_APPROVAL_ONLY,
+  CLEANUP_PACK_ACTIONS,
   cleanupItemQualifier,
   stableItemRef,
   type CleanupActionParams,
@@ -1013,6 +1015,21 @@ describe("widen_auto_approve", () => {
       { id: request.id, userId: A, reason: "cleanup_pack" },
     ]);
     expect((await row(request.id)).status).toBe("withdrawn");
+  });
+
+  it("every registered handler's humanApprovalOnly is the row the review surfaces mark from", () => {
+    // Pod admin's pack review marks an item "only your approval applies it"
+    // from `CLEANUP_ACTION_HUMAN_APPROVAL_ONLY`; the executor refuses from
+    // the handler's flag. One must never say what the other does not.
+    // An action with no handler is applied by the executor itself, which
+    // refuses nothing on that ground: its row must say false.
+    for (const action of CLEANUP_PACK_ACTIONS) {
+      const handler = getCleanupAction(action);
+      expect([action, handler?.humanApprovalOnly === true]).toEqual([
+        action,
+        CLEANUP_ACTION_HUMAN_APPROVAL_ONLY[action],
+      ]);
+    }
   });
 
   it("only a person's approval applies it: an auto-approved pack or an agent approver files no request", async () => {

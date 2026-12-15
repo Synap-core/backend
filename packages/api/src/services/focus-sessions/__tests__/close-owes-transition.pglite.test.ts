@@ -5,10 +5,11 @@
  * with the actor the close names, and the `focus_session.closed` event still
  * emitted beside it (its reactors read it).
  *
- * And THE CLOSE EVENT IS OWED (durable-events plan E2, shadow): one
- * `event_outbox` row per close, in the close's transaction; the logged
- * history row takes its id and time, the older emit carries its id as a
- * durable `eventId`, and the owed delivery is dispatched after commit.
+ * And THE CLOSE EVENT IS OWED (durable-events plan E2, FULL delivery): one
+ * `event_outbox` row per close, in the close's transaction, dispatched after
+ * commit. It is the ONLY form of the event: no separate history row, no
+ * older fire-and-forget emit (its delivery writes the row and reaches every
+ * reactor; `session-facts-delivered-once.pglite.test.ts` runs it for real).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -155,9 +156,10 @@ const owed = async (id: string) =>
       [id]
     )
   ).rows.map((r) => r.transition);
+/** `focus_session.closed` deliveries: the owed facts dispatched. */
 const closedEmits = (): number =>
-  closeEmits.filter(
-    (e) => e.subjectType === "focus_session" && e.action === "closed"
+  (e2.dispatched as Array<{ type?: string }>).filter(
+    (o) => o.type === "focus_session.closed.completed"
   ).length;
 
 describe("the close door owes the session's transition", () => {
@@ -246,9 +248,11 @@ const owedFacts = async (id: string) =>
     )
   ).rows;
 
-describe("the close event is owed (durable events E2, shadow)", () => {
-  it("one owed row per close; the log row, the older emit and the dispatch all name it", async () => {
+describe("the close event is owed (durable events E2, FULL)", () => {
+  it("one owed row per close, FULL, dispatched; no other log row or emit", async () => {
     const id = await session();
+    const logged = e2.logged.length;
+    const emitted = closeEmits.length;
     await completeFocusSession({ sessionId: id, userId: USER });
 
     const facts = await owedFacts(id);
@@ -261,7 +265,7 @@ describe("the close event is owed (durable events E2, shadow)", () => {
         subjectType: "focus_session",
         subjectId: id,
         action: "closed",
-        delivery: "shadow",
+        delivery: "full",
         data: expect.objectContaining({
           sessionId: id,
           status: "closed",
@@ -270,31 +274,24 @@ describe("the close event is owed (durable events E2, shadow)", () => {
       }),
     });
 
-    // The history row IS the fact's events row: its id and its time.
-    const log = e2.logged.filter(
-      (l) =>
-        l.type === "focus_session.closed.completed" &&
-        l.options.subjectId === id
-    );
-    expect(log).toHaveLength(1);
-    expect(log[0].options.id).toBe(fact.id);
-    // Written in the close's own transaction: a sweep can never write it
-    // first, and a close never commits without it.
-    expect(log[0].inTransaction).toBe(true);
-    expect(new Date(log[0].options.timestamp as Date).getTime()).toBe(
-      new Date(fact.created_at).getTime()
-    );
-
-    // The older emit carries the fact's id, durable (the matcher's key).
-    const emit = closeEmits.filter(
-      (e) => e.action === "closed" && e.eventId === fact.id
-    );
-    expect(emit).toHaveLength(1);
-    expect(emit[0].durable).toBe(true);
-
-    // And the owed delivery went out after commit.
+    // The owed delivery went out after commit...
     expect(e2.dispatched).toContainEqual(
       expect.objectContaining({ id: fact.id })
     );
+    // ...and it is the only form of the event: its delivery appends the
+    // history row and reaches every reactor, so the door neither logs the
+    // close nor emits it beside it.
+    expect(
+      e2.logged
+        .slice(logged)
+        .filter((l) => l.type === "focus_session.closed.completed")
+    ).toEqual([]);
+    expect(
+      closeEmits
+        .slice(emitted)
+        .filter(
+          (e) => e.subjectType === "focus_session" && e.action === "closed"
+        )
+    ).toEqual([]);
   });
 });

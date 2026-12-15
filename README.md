@@ -1,6 +1,6 @@
 # Synap pod
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: FSL-1.1-ALv2](https://img.shields.io/badge/license-FSL--1.1--ALv2-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Synap-core/backend)](https://github.com/Synap-core/backend/releases/latest)
 
 <!-- FOUNDER: no CI badge on purpose. GitHub's ci.yml badge for main counts a cancelled run as failing, and on 2026-11-26 it read "CI - failing" after a cancelled run, with the runs before it green. Add one only if main's CI badge stays green. -->
@@ -13,10 +13,10 @@ A Synap pod is a personal data server with a governed agent runtime on it. It
 stores your records in your own PostgreSQL database, lets AI agents work on
 them under rules you set, and records every change on an append-only event
 chain. This repository is the pod: its API, workers, realtime server, operator
-console, and the files and CLI that deploy and operate it. It is open source
-(Apache-2.0) and self-hostable. The
-SDK and contract packages (`@synap-core/sdk`, types, API types, markdown core, hub
-protocol and REST client) remain MIT.
+console, and the files and CLI that deploy and operate it. It is
+source-available under the Functional Source License (FSL-1.1-ALv2) and
+self-hostable: you may use it for anything except offering a competing product,
+and each release becomes Apache-2.0 two years after it ships.
 
 - **You own the data.** A pod is a PostgreSQL database you can export with
   `pg_dump`, self-host, or have hosted for you.
@@ -202,6 +202,20 @@ described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-[Apache License 2.0](LICENSE). The SDK and contract packages
-(`@synap-core/types`, `api-types`, `markdown-core`, `hub-protocol`,
-`hub-rest-client`) are MIT, each with its own `LICENSE` file.
+[Functional Source License, Version 1.1, ALv2 Future License](LICENSE)
+(FSL-1.1-ALv2), licensed by Architech SAS, for the whole repository except the
+client SDK and contract packages.
+
+The client SDK and contract packages are under the MIT License, each with its own
+`LICENSE` file: `@synap-core/types`, `@synap-core/api-types`,
+`@synap-core/markdown-core`, `@synap-core/hub-protocol` and
+`@synap-core/hub-rest-client`. Versions released before 14 December 2026 keep the
+license they were released under.
+
+You may use, copy, modify and redistribute Synap for any purpose except a
+competing use: making it available to others in a commercial product or service
+that substitutes for it or offers substantially similar functionality. Internal
+use, self-hosting, non-commercial education and research, and professional
+services for someone who uses Synap are permitted. Each release also becomes
+available under the Apache License 2.0 on the second anniversary of the date it
+was made available.

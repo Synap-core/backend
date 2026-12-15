@@ -74,8 +74,14 @@ vi.mock("../../capabilities/execute-capability.js", () => ({
 
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  // The session facts are OWED and delivered by the outbox (durable-events
+  // E2, FULL): captured at the real door, in the shape their fan-out has.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      h.emitted.push(f);
+    }),
     emitSideEffects: async (e: Record<string, unknown>) => {
       h.emitted.push(e);
     },

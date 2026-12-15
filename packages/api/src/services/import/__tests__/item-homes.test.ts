@@ -14,6 +14,7 @@ import type { ImportItem } from "../../../import/import-items.js";
 import {
   itemHomesByRef,
   keyWritableSpaceIds,
+  placeImportItems,
   reachableImportWorkspaces,
   refuseCorpusPlacementAtEnqueue,
   withStagingHomes,
@@ -300,5 +301,48 @@ describe("withStagingHomes", () => {
       { path: "Sales/b.md", content: "b", workspaceId: SALES },
       { path: "c.md", content: "c" },
     ]);
+  });
+});
+
+describe("placeImportItems: a record drawn out of a note is named by its file", () => {
+  it("labels the records a note references with the note's file", async () => {
+    const note: ImportItem = {
+      title: "Daily",
+      path: ["1. Daily"],
+      metadata: {},
+      body: "lists",
+      links: [],
+      labels: [],
+      sourceFile: "1. Daily/2023-05-31.md",
+    };
+    const { labelByRef } = await placeImportItems({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "2023-05-31",
+        },
+        {
+          op: "create_entity",
+          ref: "e0",
+          profileSlug: "note",
+          title: "Book reading list",
+        },
+        {
+          op: "create_relation",
+          type: "references",
+          sourceRef: "src0",
+          targetRef: "e0",
+        },
+      ],
+      items: [note],
+      refs: ["src0"],
+      runWorkspaceId: null,
+      reachable: [],
+      getEntityScope: async () => "pod",
+    });
+    expect(labelByRef.get("e0")).toBe("1. Daily/2023-05-31.md");
+    expect(labelByRef.get("src0")).toBe("1. Daily/2023-05-31.md");
   });
 });

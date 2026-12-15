@@ -16,7 +16,7 @@ import {
   integer,
   jsonb,
   timestamp,
-  index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export interface AiProviderModelEntry {
@@ -35,7 +35,7 @@ export const aiProviders = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
 
     /** IS-internal provider id (e.g. "openrouter", "anthropic", "qwen-local") */
-    providerId: text("provider_id").notNull().unique(),
+    providerId: text("provider_id").notNull(),
 
     /** Display name */
     name: text("name").notNull(),
@@ -78,7 +78,9 @@ export const aiProviders = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("ai_providers_provider_id_idx").on(t.providerId)]
+  // The database holds ONE unique index of this name (0044); the schema used to
+  // declare the column `.unique()` AND a plain index, i.e. two on one column.
+  (t) => [uniqueIndex("ai_providers_provider_id_idx").on(t.providerId)]
 );
 
 export type AiProvider = typeof aiProviders.$inferSelect;

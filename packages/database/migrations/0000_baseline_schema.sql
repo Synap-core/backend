@@ -1624,8 +1624,6 @@ ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "external_username" t
 ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "channel_connections_channel_user_idx"
-  ON "channel_connections" ("channel", "channel_user_id");
 
 CREATE INDEX IF NOT EXISTS "channel_connections_user_idx"
   ON "channel_connections" ("user_id");
@@ -1651,8 +1649,6 @@ ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "expires_at" timestam
 ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "used_at" timestamp with time zone;
 ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "channel_link_tokens_token_idx"
-  ON "channel_link_tokens" ("token");
 
 CREATE INDEX IF NOT EXISTS "channel_link_tokens_user_idx"
   ON "channel_link_tokens" ("user_id");
@@ -1803,8 +1799,6 @@ ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "compaction_model" text;
 ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "compacted_states_channel_version_idx"
-  ON "compacted_states" ("channel_id", "version");
 
 -- Add FK from sessions → compacted_states (after both tables exist)
 DO $$ BEGIN
@@ -2507,7 +2501,7 @@ ALTER TABLE "agents" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time z
 
 CREATE INDEX IF NOT EXISTS "agents_created_by_idx" ON "agents" ("created_by");
 CREATE INDEX IF NOT EXISTS "agents_user_id_idx"    ON "agents" ("user_id");
-CREATE INDEX IF NOT EXISTS "agents_active_idx"     ON "agents" ("active");
+CREATE INDEX IF NOT EXISTS "idx_agents_active"      ON "agents" ("active");
 
 -- NOTE: no FK from channels.assigned_agent_id -> agents.id here, deliberately.
 -- This baseline declares `agents.id` as TEXT while src/schema/agents.ts declares
@@ -3064,8 +3058,6 @@ ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "token_hash" text;
 ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "used_at" timestamp with time zone;
 ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "idx_provisioning_tokens_token_hash"
-  ON "provisioning_tokens" ("token_hash");
 
 -- ─── 39. secrets vault tables ────────────────────────────────────────────────
 
@@ -3454,8 +3446,6 @@ ALTER TABLE "admin_invitations" ADD COLUMN IF NOT EXISTS "created_at" timestamp 
 CREATE INDEX IF NOT EXISTS "idx_admin_invitations_email"
   ON "admin_invitations" ("email");
 
-CREATE INDEX IF NOT EXISTS "idx_admin_invitations_token_hash"
-  ON "admin_invitations" ("token_hash");
 
 -- ─── 43. enrichments (entity_enrichments, entity_relationships, reasoning_traces) ──
 
@@ -5651,6 +5641,10 @@ CREATE INDEX IF NOT EXISTS "renderer_pack_choices_bundle_idx"
 -- definitions kept for Undo (current + N-1) and what the after-sync pass
 -- learned from the control plane. Mirrors 0449.
 ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "content_hash" text;
+
+-- The part of the bundle the pod runs (0524): 'public' for the public part,
+-- NULL for the full bundle. Mirrors 0524.
+ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "part" text;
 
 CREATE TABLE IF NOT EXISTS "renderer_bundle_versions" (
   "slug"         text        NOT NULL,

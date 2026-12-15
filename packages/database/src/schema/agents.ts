@@ -55,7 +55,7 @@ export const agents = pgTable(
   },
   (table) => {
     return {
-      agentsServiceSlugUnique: uniqueIndex("idx_agents_service_slug").on(
+      agentsServiceSlugUnique: uniqueIndex("agents_service_slug_unique").on(
         table.intelligenceServiceId,
         table.slug
       ),

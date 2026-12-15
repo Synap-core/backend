@@ -27,23 +27,20 @@ import {
   useBeginMcpConnect,
   useConnectIntegration,
 } from "../_lib/presence/use-sensitive-actions";
+import { useT } from "../../lib/i18n/locale-provider";
+import { en, fr } from "./copy";
 
+const CATALOGS = { en, fr };
+type ConnectKey = keyof typeof en;
+
+/** Each app's name and one plain line (managed pods U6: no protocol words). */
 const INTEGRATION_INFO: Record<
   IntegrationKind,
-  { label: string; description: string }
+  { label: ConnectKey; description: ConnectKey }
 > = {
-  raycast: {
-    label: "Raycast",
-    description: "Quick-launcher and AI tools on macOS",
-  },
-  cli: {
-    label: "Synap CLI",
-    description: "Command-line and scripting access",
-  },
-  custom: {
-    label: "Custom integration",
-    description: "Generic Hub Protocol access",
-  },
+  raycast: { label: "app.raycast", description: "app.raycast.description" },
+  cli: { label: "app.cli", description: "app.cli.description" },
+  custom: { label: "app.custom", description: "app.custom.description" },
 };
 
 type Step =
@@ -51,7 +48,14 @@ type Step =
   | { kind: "generating" }
   | { kind: "redirecting"; apiKey: string }
   | { kind: "done"; apiKey: string; podUrl: string; workspaceId: string | null }
-  | { kind: "error"; message: string; flowId: string | null };
+  | {
+      kind: "error";
+      /** The plain sentence a person reads. */
+      message: string;
+      /** A developer detail under it (the pod's own words, as is). */
+      detail?: string;
+      flowId: string | null;
+    };
 
 interface ConnectFormProps {
   /** The pod this key would be minted on. Anchors the page against phishing. */
@@ -81,17 +85,18 @@ export function ConnectForm({
   // one-time code and hand ONLY the code to the CP callback — the claude-web agent
   // key is minted server-to-server at redeem, never delivered through the browser.
   const isMcpConnect = agentType === "claude-web";
+  const t = useT(CATALOGS);
 
   const info = INTEGRATION_INFO[integration];
   // The Synap account names the client it connects (W5: each client gets its
   // own agent on this pod); a Control Plane before W5 names none, and that
   // connection was always claude.ai.
-  const connectLabel = isMcpConnect ? (clientName ?? "Claude") : info.label;
+  const connectLabel = isMcpConnect ? (clientName ?? "Claude") : t(info.label);
   const connectDescription = isMcpConnect
     ? clientName
-      ? `Let ${clientName} reach this pod's tools through your Synap account. It gets its own agent on this pod, which you can revoke on its own.`
-      : "Let Claude (claude.ai) reach this pod's tools over MCP"
-    : info.description;
+      ? t("client.description", { client: clientName })
+      : t("claude.description")
+    : t(info.description);
 
   const hasRedirect = redirectUri.length > 0;
   // A plaintext KEY goes only to the default targets (Raycast, the desktop app,
@@ -119,11 +124,12 @@ export function ConnectForm({
     if (hasRedirect && !redirectIsAllowed) {
       setStep({
         kind: "error",
-        message:
-          `Invalid redirect_uri (${redirectUri}) — not in this pod's allowlist. ` +
-          `Allowed prefixes: ${allowedPrefixes.join(", ")}. ` +
-          `For a control-plane (CP-MCP) callback, set CONNECT_ALLOWED_HTTPS_ORIGINS ` +
-          `on the pod-admin deployment to the CP origin and restart.`,
+        message: t("failed.refusedAddress"),
+        // For whoever runs the pod: what to change (a developer detail).
+        detail:
+          `redirect_uri ${redirectUri} is not in this pod's allowlist ` +
+          `(${allowedPrefixes.join(", ")}). For a control-plane callback, set ` +
+          `CONNECT_ALLOWED_HTTPS_ORIGINS on the pod-admin deployment and restart.`,
         flowId: null,
       });
     }
@@ -170,7 +176,7 @@ export function ConnectForm({
         flowId: extractFlowId(err.message),
       });
       addToast({
-        title: "Couldn't mint integration key",
+        title: t("failed.title", { label: connectLabel }),
         description: err.message,
         color: "danger",
       });
@@ -184,9 +190,9 @@ export function ConnectForm({
       if (!hasRedirect || !redirectIsAllowed) {
         setStep({
           kind: "error",
-          message:
-            "This MCP connection has no valid callback URL to return to. " +
-            "Make sure the control plane is in the pod's CONNECT_ALLOWED_HTTPS_ORIGINS.",
+          message: t("failed.noReturn"),
+          detail:
+            "No valid callback URL: the control plane must be in the pod's CONNECT_ALLOWED_HTTPS_ORIGINS.",
           flowId: null,
         });
         return;
@@ -199,7 +205,8 @@ export function ConnectForm({
       } catch {
         setStep({
           kind: "error",
-          message: "Invalid redirect_uri.",
+          message: t("failed.refusedAddress"),
+          detail: "Invalid redirect_uri.",
           flowId: null,
         });
         return;
@@ -216,7 +223,7 @@ export function ConnectForm({
         flowId: extractFlowId(err.message),
       });
       addToast({
-        title: "Couldn't authorize MCP connection",
+        title: t("failed.title", { label: connectLabel }),
         description: err.message,
         color: "danger",
       });
@@ -252,12 +259,12 @@ export function ConnectForm({
     try {
       await navigator.clipboard.writeText(step.apiKey);
       setCopied(true);
-      addToast({ title: "Key copied to clipboard", color: "success" });
+      addToast({ title: t("copy.toast"), color: "success" });
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      addToast({ title: "Couldn't copy — select manually", color: "danger" });
+      addToast({ title: t("copy.failed"), color: "danger" });
     }
-  }, [step]);
+  }, [step, t]);
 
   return (
     // `sm`: one decision — mint this key, or don't. There is no object to read.
@@ -276,10 +283,10 @@ export function ConnectForm({
         </span>
         <div className="flex flex-col gap-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-foreground/65">
-            Data pod
+            {t("eyebrow")}
           </p>
           <h1 className="font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
-            Connect {connectLabel}
+            {t("title", { label: connectLabel })}
           </h1>
           <p className="text-[13px] leading-relaxed text-foreground/65">
             {connectDescription}
@@ -307,9 +314,7 @@ export function ConnectForm({
         {step.kind === "generating" && (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <Spinner size="md" color="primary" />
-            <p className="text-[13px] text-foreground/65">
-              Minting integration key…
-            </p>
+            <p className="text-[13px] text-foreground/65">{t("connecting")}</p>
           </div>
         )}
 
@@ -328,10 +333,10 @@ export function ConnectForm({
             </span>
             <div className="flex flex-col gap-1">
               <p className="text-[14px] font-medium text-foreground">
-                Key created
+                {t("connected.title")}
               </p>
               <p className="text-[12.5px] text-foreground/65">
-                Opening {connectLabel}…
+                {t("connected.opening", { label: connectLabel })}
               </p>
             </div>
           </div>
@@ -350,6 +355,7 @@ export function ConnectForm({
         {step.kind === "error" && (
           <ErrorStep
             message={step.message}
+            detail={step.detail}
             flowId={step.flowId}
             onRetry={() => setStep({ kind: "idle" })}
           />
@@ -386,32 +392,22 @@ function IdleStep({
   onGenerate,
   disabled,
 }: IdleStepProps) {
+  const t = useT(CATALOGS);
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] leading-relaxed text-foreground/65">
-        {isMcpConnect ? (
-          <>
-            This authorizes{" "}
-            <span className="font-medium text-foreground">{label}</span> to
-            reach this pod over MCP. No key is shown or copied — it is delivered
-            securely to the control plane.
-          </>
-        ) : (
-          <>
-            This mints a Hub Protocol API key scoped for{" "}
-            <span className="font-medium text-foreground">{label}</span> and{" "}
-            {redirectUri && redirectIsAllowed
-              ? "delivers it directly to the integration — no copy-paste."
-              : "shows it once here for you to copy."}
-          </>
-        )}
+        {isMcpConnect
+          ? t("idle.client", { label })
+          : redirectUri && redirectIsAllowed
+            ? t("idle.direct", { label })
+            : t("idle.copy", { label })}
       </p>
 
       {existingCount > 0 && (
         <InlineNotice
           tone="warning"
           icon={<KeyRound className="h-3.5 w-3.5" />}
-          message={`You already have ${existingCount} active ${label} key${existingCount > 1 ? "s" : ""}. Pick a strategy below.`}
+          message={t("existing.notice", { n: existingCount, label })}
         />
       )}
 
@@ -424,7 +420,7 @@ function IdleStep({
             color={strategy === "create_new" ? "primary" : "default"}
             onPress={() => onStrategy("create_new")}
           >
-            Add new key
+            {t("existing.add")}
           </Button>
           <Button
             size="sm"
@@ -433,7 +429,7 @@ function IdleStep({
             color={strategy === "replace_existing" ? "primary" : "default"}
             onPress={() => onStrategy("replace_existing")}
           >
-            Replace existing
+            {t("existing.replace")}
           </Button>
         </div>
       )}
@@ -447,14 +443,14 @@ function IdleStep({
           "
         >
           <p className="mb-1 text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
-            Will deliver to
+            {t("deliver.title")}
           </p>
           <p className="break-all font-mono text-[12px] text-foreground/85">
             {redirectUri}
           </p>
           {!redirectIsAllowed && (
             <p className="mt-2 text-[12px] text-danger">
-              Not in the redirect allowlist — generation is disabled.
+              {t("deliver.refused")}
             </p>
           )}
         </div>
@@ -469,7 +465,7 @@ function IdleStep({
         startContent={<KeyRound className="h-3.5 w-3.5" />}
         className="font-medium"
       >
-        {isMcpConnect ? "Allow" : "Generate & connect"}
+        {t("connect")}
       </Button>
     </div>
   );
@@ -490,13 +486,14 @@ function DoneStep({
   copied,
   onCopy,
 }: DoneStepProps) {
+  const t = useT(CATALOGS);
   return (
     <div className="flex flex-col gap-4">
       <InlineNotice
         tone="warning"
         icon={<AlertTriangle className="h-3.5 w-3.5" />}
-        title="Save this key now"
-        message="It is shown once and cannot be retrieved later."
+        title={t("copy.title")}
+        message={t("copy.hint")}
       />
 
       <pre
@@ -524,17 +521,17 @@ function DoneStep({
           )
         }
       >
-        {copied ? "Copied" : "Copy key"}
+        {copied ? t("copy.done") : t("copy.button")}
       </Button>
 
       <div className="flex flex-col gap-1 text-[12px] text-foreground/65">
-        <p>
-          <span className="text-foreground/65">Pod: </span>
+        <p className="flex gap-1">
+          <span className="text-foreground/65">{t("done.address")}</span>
           <code className="font-mono text-foreground/75">{podUrl}</code>
         </p>
         {workspaceId && (
-          <p>
-            <span className="text-foreground/65">Workspace: </span>
+          <p className="flex gap-1">
+            <span className="text-foreground/65">{t("done.space")}</span>
             <code className="font-mono text-foreground/75">{workspaceId}</code>
           </p>
         )}
@@ -545,11 +542,13 @@ function DoneStep({
 
 interface ErrorStepProps {
   message: string;
+  detail?: string;
   flowId: string | null;
   onRetry: () => void;
 }
 
-function ErrorStep({ message, flowId, onRetry }: ErrorStepProps) {
+function ErrorStep({ message, detail, flowId, onRetry }: ErrorStepProps) {
+  const t = useT(CATALOGS);
   return (
     <div className="flex flex-col gap-4">
       <div
@@ -566,12 +565,17 @@ function ErrorStep({ message, flowId, onRetry }: ErrorStepProps) {
         />
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium text-foreground">
-            Connection failed
+            {t("failed.headline")}
           </p>
           <p className="mt-0.5 text-[12.5px] text-foreground/65">{message}</p>
+          {detail && (
+            <p className="mt-1 break-words font-mono text-[11px] text-foreground/65">
+              {detail}
+            </p>
+          )}
           {flowId && (
             <p className="mt-1 font-mono text-[11px] text-foreground/65">
-              Flow ID: {flowId}
+              {t("failed.reference", { id: flowId })}
             </p>
           )}
         </div>
@@ -585,7 +589,7 @@ function ErrorStep({ message, flowId, onRetry }: ErrorStepProps) {
           onPress={onRetry}
           className="font-medium"
         >
-          Try again
+          {t("failed.retry")}
         </Button>
         {flowId && (
           <Button
@@ -596,7 +600,7 @@ function ErrorStep({ message, flowId, onRetry }: ErrorStepProps) {
             size="sm"
             endContent={<ExternalLink className="h-3 w-3" />}
           >
-            Open flow trace
+            {t("failed.trace")}
           </Button>
         )}
       </div>

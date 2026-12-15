@@ -114,8 +114,16 @@ vi.mock("../../../services/tracks/tracks-service.js", async (orig) => {
   };
 });
 
+// THE link door owes each edge's fact in its transaction (`event_outbox`,
+// built below); the after-commit dispatch is captured, not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  eventOutbox,
   focusSessions,
   links,
   proposals,
@@ -182,7 +190,14 @@ async function call(
 
 beforeAll(async () => {
   // `projects` / `project_tracks`: the door reads a goal end's home space.
-  for (const t of [focusSessions, links, proposals, projects, projectTracks]) {
+  for (const t of [
+    eventOutbox,
+    focusSessions,
+    links,
+    proposals,
+    projects,
+    projectTracks,
+  ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
   // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.

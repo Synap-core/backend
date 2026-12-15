@@ -86,6 +86,8 @@ vi.mock("../domain-event-bridge.js", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
+  // THE link door's owed delivery: not run (owed-events.test.ts is its suite).
+  dispatchOwed: async () => 0,
 }));
 // Visibility has its own suite; here an endpoint is visible iff its row
 // exists (a goal or a decision the door must not find stays "not found").
@@ -202,6 +204,11 @@ beforeAll(async () => {
   }
   await h.client!.exec(
     `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
+  );
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
   );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human')`,

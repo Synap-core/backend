@@ -267,3 +267,21 @@ describe("key templates", () => {
     for (const r of GRANT_PRESETS) expect(r.uses, r.id).toBeUndefined();
   });
 });
+
+describe("matchGrantRole — the role a list equals, by value", () => {
+  it("matches the same permissions stored in any order", async () => {
+    const { matchGrantRole, GRANT_PRESETS, AI_READ_PROPOSE_ROLE_ID } =
+      await import("./presets.js");
+    const standard = GRANT_PRESETS.find(
+      (r) => r.id === AI_READ_PROPOSE_ROLE_ID
+    )!;
+    const reversed = [...standard.grant.permissions].reverse();
+    expect(matchGrantRole({ permissions: reversed })?.id).toBe(
+      AI_READ_PROPOSE_ROLE_ID
+    );
+    // CONTROL: one permission fewer is no longer that role.
+    expect(matchGrantRole({ permissions: reversed.slice(1) })?.id).not.toBe(
+      AI_READ_PROPOSE_ROLE_ID
+    );
+  });
+});

@@ -111,6 +111,7 @@ import { nextRowKey } from "./ask-detail";
 import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { en, fr } from "./copy";
 import {
   batchApproveReceipt,
@@ -156,6 +157,7 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
 
 function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const t = useT(CATALOGS);
+  const role = useConsoleRole();
   const title = t("title");
   const searchParams = useSearchParams();
   const replaceParams = useReplaceParams();
@@ -466,6 +468,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // setup): the requests show at once in the default layout, and a person
   // who never chose sees one quiet line to choose another, or keep it.
   const offerLayout = showReviewOnboarding({
+    role,
     prefsLoaded: !reviewPrefs.isLoading,
     prefsFailed: reviewPrefs.isError,
     hasSavedChoice: reviewPrefs.saved !== null,

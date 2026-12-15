@@ -687,11 +687,8 @@ export function AutomationStepPanel({
           {detail.branches.length > 0 && (
             <Field field="cases">
               <span className="flex flex-col items-start gap-2">
-                {detail.branches.map((b) => (
-                  <span
-                    key={b.value}
-                    className="flex flex-wrap items-center gap-1.5"
-                  >
+                {detail.branches.map((b, i) => (
+                  <span key={i} className="flex flex-wrap items-center gap-1.5">
                     <Chip mono>{b.value}</Chip>
                     {b.label !== b.value ? <span>{b.label}</span> : null}
                   </span>

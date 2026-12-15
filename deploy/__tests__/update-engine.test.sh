@@ -1387,12 +1387,33 @@ unattended; rc=$?
 [ "$rc" = 0 ] && fetched fast && ! fetched stable && [ "$(cur_id)" = "$R2" ] \
   && ok "podsetting: the pod's channel fast (chosen by its owner) is what the nightly run fetches" || { bad "podfast: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
 
-setup podopstable r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+# stable offers the release the pod runs (a noop), fast a newer one: the exit
+# code and the record show which channel the run really followed.
+setup podopstable r1; publish "$R1" 0011_old.sql; publish "$R2" 0012_new.sql; channel_pub stable "$R1"; channel_pub fast "$R2"
 op_policy '{"channel": "stable", "window": "00:00-00:00"}'
 pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
 unattended; rc=$?
-fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
-  && ok "podsetting: the operator's channel stable wins over the pod's fast" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null)"; show; }
+[ "$rc" = 0 ] && fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
+  && [ "$(last status)" = noop ] && [ "$(last to)" = "$R1" ] && [ "$(last reason)" = "already on release $R1" ] \
+  && ok "podsetting: the operator's channel stable wins over the pod's fast (exit 0, recorded noop on $R1)" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# The operator's `pinned`: before the resolver `jq -r .pinned` = true took the
+# boolean AND the string "true"; both still stop the nightly run (fail
+# closed). The string "false" does not pin (the control: the run goes ahead).
+for p in 'bool|true' 'str|"true"'; do
+  setup "podpin-${p%%|*}" r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+  op_policy "{\"pinned\": ${p#*|}, \"window\": \"00:00-00:00\"}"
+  pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+  unattended; rc=$?
+  [ "$rc" = 0 ] && ! fetched_any && grep -q "this pod is pinned" "$S/out" && [ "$(cur_id)" = "$R1" ] \
+    && ok "pinned: \"pinned\": ${p#*|} stops the nightly run (nothing fetched, exit 0)" || { bad "podpin-${p%%|*}: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+done
+setup podpin-strfalse r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"pinned": "false", "window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && [ "$(cur_id)" = "$R2" ] && ! grep -q "this pod is pinned" "$S/out" \
+  && ok "pinned: \"pinned\": \"false\" does not pin (the run installs $R2)" || { bad "podpin-strfalse: rc=$rc current=$(cur_id)"; show; }
 
 setup podbadchan r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
 op_policy '{"window": "00:00-00:00"}'
@@ -1411,6 +1432,31 @@ unattended; rc=$?
 [ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any \
   && ok "podsetting: a symlinked setting file is invalid (root never follows it), recorded with the fixed reason" || { bad "podsymlink: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 [ -z "$(leaks CANARY-7731)" ] && ok "podsetting: the symlink target's content appears nowhere" || bad "podsymlink: canary leaked into: $(leaks CANARY-7731 | tr '\n' ' ')"
+
+# The race: the file is a regular, valid one when the reader tests it, and the
+# backend (which owns the folder) swaps in a symlink before the read opens it.
+# A `timeout` wrapper plays the swap: the reader's read runs through
+# _res_timeout, after its tests. The read must not follow the link
+# (O_NOFOLLOW): the run stops on the fixed reason, the target never read.
+setup podrace r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"stable","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+printf '%s\n' '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"x","canary":"CANARY-5519-RACE"}' > "$S/race-target.json"
+mkdir -p "$S/racebin"
+cat > "$S/racebin/timeout" <<R
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in *update-setting/updates.json) p="\${a#if=}"; rm -f "\$p"; ln -s "$S/race-target.json" "\$p"; echo swapped >> "$S/race-swaps" ;; esac
+done
+while [[ "\${1:-}" == -* ]]; do shift; done; shift; exec "\$@"
+R
+chmod +x "$S/racebin/timeout"
+: > "$FAKE/curl_urls"; PATH="$S/racebin:$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ -s "$S/race-swaps" ] && [ -L "$DEPLOY/state/update-setting/updates.json" ] \
+  && ok "podrace: the swap happened between the reader's tests and its read (precondition)" || bad "podrace: the wrapper never saw the read (no swap): the case proves nothing"
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any && [ "$(cur_id)" = "$R1" ] \
+  && ok "podrace: a symlink swapped in after the tests is not followed (O_NOFOLLOW read): fixed reason, nothing fetched" || { bad "podrace: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+[ -z "$(leaks CANARY-5519)" ] && ok "podrace: the swapped-in target's content appears nowhere" || bad "podrace: canary leaked into: $(leaks CANARY-5519 | tr '\n' ' ')"
 
 setup podbig r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
 op_policy '{"window": "00:00-00:00"}'

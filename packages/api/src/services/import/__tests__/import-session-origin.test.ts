@@ -78,3 +78,44 @@ describe("resolveImportSession forwards the acting agent", () => {
     });
   });
 });
+
+describe("an import inside a work session is that work's own child run", () => {
+  beforeEach(async () => {
+    ensureIntakeSessionMock.mockReset();
+    ensureIntakeSessionMock.mockResolvedValue({
+      status: "minted",
+      sessionId: "run-1",
+      reused: false,
+    });
+    const { resolveVerifiedSessionId } =
+      await import("../../../routers/hub-protocol/_middleware/session.js");
+    vi.mocked(resolveVerifiedSessionId).mockResolvedValue("work-1");
+  });
+
+  it("a work session is the parent of a minted run (it used to BE the run)", async () => {
+    const res = await resolveImportSession(
+      ctxWith({ agentUserId: "agent-9" }),
+      { ...baseInput, sessionId: "work-1" },
+      null,
+      { isImportRun: async () => false }
+    );
+    expect(res).toMatchObject({ sessionId: "run-1", sessionSource: "minted" });
+    expect(ensureIntakeSessionMock.mock.calls[0]![0]).toMatchObject({
+      parentSessionId: "work-1",
+    });
+  });
+
+  it("an import run passed back (a re-run, a curate Build) is still the run", async () => {
+    const res = await resolveImportSession(
+      ctxWith({}),
+      { ...baseInput, sessionId: "work-1" },
+      null,
+      { isImportRun: async () => true }
+    );
+    expect(res).toMatchObject({
+      sessionId: "work-1",
+      sessionSource: "provided",
+    });
+    expect(ensureIntakeSessionMock).not.toHaveBeenCalled();
+  });
+});

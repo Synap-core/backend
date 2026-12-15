@@ -11,8 +11,9 @@
  *   1. the pill          — the pod's search, typed here (`home-pill.tsx`);
  *   2. Projects          — ONE row that scrolls sideways, the projects that
  *                          need the person first; `projects.adminList` (a
- *                          member's twin: `projects.cards`) and ONE
- *                          `signals.countByProject` for the newest 50;
+ *                          member never draws this page: `home/page.tsx`)
+ *                          and ONE `signals.countByProject` for the cards
+ *                          the row draws (`PROJECT_COUNT_WINDOW`);
  *   3. Needs you         — the first requests, Review's own read
  *                          (`signals.list`, lens needs-you) and rows
  *                          (`reviewRows`), each a door into Requests;
@@ -25,9 +26,8 @@
  * section owns its reads and says its own failure with Retry: one failed
  * read never blanks another section, and is never drawn as "none".
  *
- * Pillar health is NOT on the cards yet: it costs one read per project today
- * (`projects.get({ include: ["pillars"] })`), and a row never asks once per
- * card. It joins the cards with a batch read.
+ * Pillar health is on the cards from the list read itself (`rootHealth` of
+ * `projects.adminList`): a row never asks once per card.
  */
 
 import { Button } from "@heroui/react";
@@ -136,17 +136,10 @@ function SectionHead({
 function ProjectsSection() {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const role: NavAudience = useConsoleRole();
-  const isAdmin = role === "admin";
-  // The Projects page's own reads (same input, same freshness: one cache).
-  const adminQuery = trpc.projects.adminList.useQuery(undefined, {
+  // The Projects page's own read (same input, same freshness: one cache).
+  const query = trpc.projects.adminList.useQuery(undefined, {
     staleTime: 30_000,
-    enabled: isAdmin,
   });
-  const memberQuery = trpc.projects.cards.useQuery(undefined, {
-    staleTime: 30_000,
-    enabled: !isAdmin,
-  });
-  const query = isAdmin ? adminQuery : memberQuery;
   const projects = (query.data ?? []) as readonly ProjectCardLike[];
   // ONE count read for the projects the row chooses among, never one per card.
   const ids = rowCandidates(projects).map((p) => p.id);

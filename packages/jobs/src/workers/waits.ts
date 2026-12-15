@@ -23,6 +23,11 @@
  *      own status door (`resumeHeldThing`, shared with hold-resume). When the
  *      effect's compare-and-set loses (someone moved it first) the Wait ends
  *      `superseded`; when the Wait already ended, the move is rolled back.
+ *      The effect is found by its kind (`then.kind` on a fire, `onLapse.kind`
+ *      on a lapse) for ANY origin: built in (`resume`, `notify`) or
+ *      registered at boot by the lane that owns its door
+ *      ({@link registerWaitEffect}, W-seam). Unregistered: the Wait stays
+ *      waiting, logged `effect_unavailable` (fail-closed).
  *
  * A QUESTION'S WAIT (plan b4e8769a A7, origin `ask`, bound by every slot
  * door, `@synap/database` `ask-waits.ts`) takes the same path with its own
@@ -55,7 +60,7 @@
  * that loses to hold-resume ends `superseded` (`left_pause`). A CHECK GATE's
  * Wait (`regrade_gate`) does not act during the dual-run: a re-grade runs the
  * AI judge, which a second run would repeat (not harmless like a resume); it
- * stays hold-resume's until the next PR turns hold-resume's evaluation off.
+ * stays hold-resume's (`left_to_hold_resume`) until its effect is registered.
  *
  * Known limits, said: a goal's resume emits its own receipt when its door's
  * transaction ends, which inside a fire is before the outer commit (a rolled
@@ -98,6 +103,8 @@ import {
   isLapseOnlyAskWait,
   readAskWaitSession,
   type AskWaitSlot,
+  type CurrentHold,
+  type WaitsExecutor,
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { createLogger } from "@synap-core/core";
@@ -106,6 +113,8 @@ import { isUuid } from "@synap-core/types/property-render";
 import {
   parseWaitUntil,
   waitMet,
+  type WaitEffect,
+  type WaitEffectKind,
   type WaitFacts,
   type WaitMet,
   type WaitRecord,
@@ -478,8 +487,8 @@ async function sourceOf(
 }
 
 class EffectLost extends Error {
-  constructor() {
-    super("the held thing moved first");
+  constructor(readonly outcomeCode?: string) {
+    super("the effect's target moved first");
   }
 }
 class HoldChanged extends Error {
@@ -491,6 +500,142 @@ class WaitEndedMeanwhile extends Error {
   constructor(readonly state: string) {
     super(`the Wait already ended (${state})`);
   }
+}
+
+// ── THE EFFECTS a Wait runs (W-seam) ──────────────────────────────────────
+
+/** What an effect is handed, inside the fire's (or the lapse's) transaction. */
+export interface WaitEffectInput {
+  wait: WaitRecord;
+  /** The effect to run: the Wait's `then` (a fire) or its `onLapse` (a lapse). */
+  effect: WaitEffect;
+  /**
+   * What the effect acts on, resolved once by the evaluator: the effect's
+   * explicit `target` (R3), else the Wait's own subject.
+   */
+  target: { subjectType: string; subjectId: string };
+  phase: "fire" | "lapse";
+  /** What met it (a fire); null on a lapse. */
+  met: WaitMet | null;
+  /** A hold's Wait: the hold that stands, re-read under the subject's lock. */
+  hold: CurrentHold | null;
+  /** The fire's cause (`by: "wait"`, one link deeper); null on a lapse. */
+  cause: TransitionCause | null;
+  /** The recorded fact that met it, when one names it (an `events` id). */
+  settledEventId: string | null;
+  now: Date;
+}
+
+export type WaitEffectResult =
+  /**
+   * Written through its door. `afterCommit` runs once the fire committed:
+   * BEST EFFORT, AT MOST ONCE (a crash between the commit and it loses it,
+   * and nothing runs it again). Anything durable belongs inside `apply`;
+   * `afterCommit` is for a delivery or a notice whose loss is acceptable.
+   */
+  | { status: "applied"; afterCommit?: () => Promise<void> }
+  /**
+   * The effect will NEVER apply to this Wait: its target moved first, is
+   * gone, or its door refused it. Nothing written; the Wait ends
+   * `superseded` with `outcomeCode` (default `moved_first`), terminal: it is
+   * not tried again.
+   */
+  | { status: "lost"; outcomeCode?: string };
+
+/**
+ * ONE effect of the Wait grammar (`WAIT_EFFECT_KINDS`), through ONE existing
+ * door. `apply` writes IN the executor it is handed (the evaluator's
+ * transaction, which then fires or lapses the Wait), so the effect and the
+ * Wait's end commit together; it never commits on its own.
+ *
+ * THE RULE OF ITS ANSWER: a target that is gone, moved, or refused by its
+ * door is an ANSWER, `{ status: "lost", outcomeCode }` (the Wait ends,
+ * terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a lost
+ * connection, a timeout): a throw rolls the fire back and leaves the Wait
+ * waiting, so the job's retry and the 10-minute safety net try it again,
+ * forever. A handler that throws for a permanent refusal is a Wait that never
+ * ends.
+ */
+export interface WaitEffectHandler {
+  /**
+   * False for an effect that moves nothing (a notice): R2's chain guard does
+   * not apply to it. Default true.
+   */
+  moves?: boolean;
+  /**
+   * The origins (the door that made the Wait) it serves; absent = any. A Wait
+   * of another origin finds no handler (`effect_unavailable`).
+   */
+  origins?: readonly string[];
+  apply(
+    executor: WaitsExecutor,
+    input: WaitEffectInput
+  ): Promise<WaitEffectResult>;
+}
+
+/**
+ * THE BUILT-INS, which every process has: a hold's `resume` (the held thing's
+ * own status door, shared with hold-resume) and `notify` (its durable
+ * `wait.fired` / `wait.lapsed` row IS the signal: the status watcher raises
+ * the review off the hold, the owner reads the lapse).
+ */
+const BUILT_IN_EFFECTS: ReadonlyMap<WaitEffectKind, WaitEffectHandler> =
+  new Map<WaitEffectKind, WaitEffectHandler>([
+    [
+      "resume",
+      {
+        origins: [HOLD_WAIT_ORIGIN],
+        async apply(tx, { wait, met, hold, cause }) {
+          if (!hold) return { status: "lost", outcomeCode: "left_pause" };
+          const done = await resumeHeldThing(
+            tx as Parameters<typeof resumeHeldThing>[0],
+            hold,
+            met ? resumeReason(wait, met) : "Its wait lapsed.",
+            { cause, ended: met ? endedOf(wait, met) : undefined }
+          );
+          return done.moved
+            ? { status: "applied", afterCommit: done.afterCommit }
+            : { status: "lost" };
+        },
+      },
+    ],
+    ["notify", { moves: false, apply: async () => ({ status: "applied" }) }],
+  ]);
+
+const registeredEffects = new Map<WaitEffectKind, WaitEffectHandler>();
+
+/**
+ * THE SEAM (W-seam): fill one effect kind's slot. The evaluator dispatches a
+ * met Wait by its `then.kind` (a lapsed one by its `onLapse.kind`) for ANY
+ * origin, so a lane adds an effect in ITS OWN file and registers it at boot
+ * (apps/api's background starters, the `registerReactionEffect` pattern),
+ * never by editing this file. Unfilled, the Wait stays waiting, logged
+ * `effect_unavailable`: fail-closed, never a guess. `null` empties the slot.
+ * The built-ins (`resume`, `notify`) cannot be replaced.
+ *
+ * A question's Wait (`close_ask`) keeps its own slot (`registerAskCloser`):
+ * it is judged against the session's slot under the session's lock, and its
+ * closer takes that slot, not a generic input.
+ */
+export function registerWaitEffect(
+  kind: WaitEffectKind,
+  handler: WaitEffectHandler | null
+): void {
+  if (BUILT_IN_EFFECTS.has(kind)) {
+    throw new Error(`registerWaitEffect: "${kind}" is a built-in effect.`);
+  }
+  if (handler) registeredEffects.set(kind, handler);
+  else registeredEffects.delete(kind);
+}
+
+/** The handler a Wait of this origin runs for this kind, or null. */
+export function waitEffectFor(
+  kind: WaitEffectKind,
+  origin: string
+): WaitEffectHandler | null {
+  const handler = BUILT_IN_EFFECTS.get(kind) ?? registeredEffects.get(kind);
+  if (!handler) return null;
+  return !handler.origins || handler.origins.includes(origin) ? handler : null;
 }
 
 /**
@@ -537,125 +682,145 @@ export async function evaluateWait(
   if (wait.origin === ASK_WAIT_ORIGIN) {
     return evaluateAskWait(wait, input, now, hooks, log);
   }
-  // Only a hold and a question make Waits so far: another door's Wait has no
-  // effect here yet, and is never judged against a hold it does not describe.
-  if (wait.origin !== HOLD_WAIT_ORIGIN) {
-    return log("effect_unavailable", { origin: wait.origin });
-  }
-  // A hold's Wait is judged against the subject's CURRENT hold first.
-  const current = await currentHoldOf(db, wait);
-  const stands = holdStillWaits(current, wait);
-  if (stands === "gone") {
-    const r = await supersedeWait(
-      db,
-      { id: wait.id, outcomeCode: "left_pause" },
-      now
-    );
-    return log(r.status === "settled" ? "superseded" : "ended");
-  }
-  if (stands === "replaced") {
-    const r = await cancelWait(
-      db,
-      { id: wait.id, outcomeCode: "hold_replaced" },
-      now
-    );
-    return log(r.status === "settled" ? "cancelled" : "ended");
+  // A hold's Wait is judged against the subject's CURRENT hold first; any
+  // other door's Wait is judged by its effect (W-seam: the effect's own
+  // compare-and-set says whether its target moved first).
+  const current: CurrentHold | null =
+    wait.origin === HOLD_WAIT_ORIGIN ? await currentHoldOf(db, wait) : null;
+  if (wait.origin === HOLD_WAIT_ORIGIN) {
+    const stands = holdStillWaits(current, wait);
+    if (stands === "gone") {
+      const r = await supersedeWait(
+        db,
+        { id: wait.id, outcomeCode: "left_pause" },
+        now
+      );
+      return log(r.status === "settled" ? "superseded" : "ended");
+    }
+    if (stands === "replaced") {
+      const r = await cancelWait(
+        db,
+        { id: wait.id, outcomeCode: "hold_replaced" },
+        now
+      );
+      return log(r.status === "settled" ? "cancelled" : "ended");
+    }
   }
 
   const met = waitMet(wait, await readWaitFacts(wait, now));
-  if (!met) {
-    if (
-      input.why === "lapse" &&
-      wait.lapsesAt &&
-      wait.lapsesAt.getTime() <= now.getTime()
-    ) {
-      // A resume Wait's safety lapse: `onLapse` is the "still waiting" signal
-      // (`notify`), and its durable `wait.lapsed` row is that notice to the
-      // owner. Only the Wait ends: the pause and its hold stand.
-      const r = await lapseWait(db, { id: wait.id }, now);
-      return log(r.status === "settled" ? "lapsed" : "ended");
+  const lapsing =
+    !met &&
+    input.why === "lapse" &&
+    wait.lapsesAt != null &&
+    wait.lapsesAt.getTime() <= now.getTime();
+  if (!met && !lapsing) return log("waiting");
+
+  // A lapse with no `onLapse`: only the Wait ends (its durable `wait.lapsed`
+  // row is the notice). A hold's resume Wait lapses through its `notify`.
+  const effect = met ? wait.then : wait.onLapse;
+  if (!effect) {
+    const r = await lapseWait(db, { id: wait.id }, now);
+    return log(r.status === "settled" ? "lapsed" : "ended");
+  }
+  const handler = waitEffectFor(effect.kind, wait.origin);
+  if (!handler) {
+    // The dual-run: a check gate's re-grade stays hold-resume's until its
+    // effect is registered (see header). Anything else unregistered is left
+    // waiting: fail-closed, never a guess.
+    return log(
+      effect.kind === "regrade_gate" && wait.origin === HOLD_WAIT_ORIGIN
+        ? "left_to_hold_resume"
+        : "effect_unavailable",
+      {
+        effect: effect.kind,
+        origin: wait.origin,
+        phase: met ? "fire" : "lapse",
+      }
+    );
+  }
+
+  // R2's guard (an effect that moves something): the chain this fact belongs
+  // to may make one more link. The chain is the job's (a fact's own fan-out),
+  // else the one the fact that met it recorded (a birth check or the safety
+  // net carry none: a thing's move still names its chain), so no path
+  // evaluates a capped chain from 0. A lapse is the clock's: no chain.
+  let cause: TransitionCause | null = null;
+  let settledEventId: string | null = null;
+  if (met) {
+    const source = await sourceOf(input, met);
+    if (handler.moves !== false && !chainAllowsNextLink(source.cause)) {
+      // TERMINAL (lead decision, 10 Dec 2026): a Wait the cap stopped never
+      // fires later through another path. Its durable `wait.superseded` row,
+      // with code `chain_depth`, is the owner's notice.
+      const r = await supersedeWait(
+        db,
+        { id: wait.id, outcomeCode: "chain_depth" },
+        now
+      );
+      return log(r.status === "settled" ? "chain_depth" : "ended", {
+        depth: nextLinkDepth(source.cause),
+        chainId: source.cause?.chainId ?? null,
+      });
     }
-    return log("waiting");
+    cause = waitFireCause(wait, source.eventId, source.cause);
+    settledEventId = settledEventIdOf(met, source.eventId);
   }
-
-  if (wait.then.kind === "notify") {
-    // The review Wait: its durable `wait.fired` row is the review signal
-    // (the status watcher raises the same review off the hold). It moves
-    // nothing, so no chain guard applies.
-    const r = await fireWait(
-      db,
-      { id: wait.id, settledEventId: settledEventIdOf(met, input.eventId) },
-      now
-    );
-    return log(r.status === "settled" ? "fired" : "ended", {
-      signal: wait.then.params?.signal ?? null,
-    });
-  }
-  if (wait.then.kind === "regrade_gate") {
-    // The dual-run: a check gate's re-grade stays hold-resume's (see header).
-    return log("left_to_hold_resume");
-  }
-  if (wait.then.kind !== "resume" || !current) {
-    return log("effect_unavailable", { effect: wait.then.kind });
-  }
-
-  // R2's guard: the chain this fact belongs to may make one more link. The
-  // chain is the job's (a fact's own fan-out), else the one the fact that met
-  // it recorded (a birth check or the safety net carry none: a thing's move
-  // still names its chain), so no path evaluates a capped chain from 0.
-  const source = await sourceOf(input, met);
-  if (!chainAllowsNextLink(source.cause)) {
-    // TERMINAL (lead decision, 10 Dec 2026): a Wait the cap stopped never
-    // fires later through another path. Its durable `wait.superseded` row,
-    // with code `chain_depth`, is the owner's notice.
-    const r = await supersedeWait(
-      db,
-      { id: wait.id, outcomeCode: "chain_depth" },
-      now
-    );
-    return log(r.status === "settled" ? "chain_depth" : "ended", {
-      depth: nextLinkDepth(source.cause),
-      chainId: source.cause?.chainId ?? null,
-    });
-  }
-  const cause = waitFireCause(wait, source.eventId, source.cause);
-  const settledEventId = settledEventIdOf(met, source.eventId);
 
   await hooks.beforeFire?.();
   let afterCommit: (() => Promise<void>) | null = null;
   try {
     await db.transaction(async (tx) => {
-      // The subject's own row first (the lock order every pause door takes,
-      // then the Wait's): under it, the hold that stands is read AGAIN. The
-      // resume's compare-and-set compares the STATUS only, so a thing resumed
-      // and paused again since the read above (on another hold, maybe an
-      // open-ended one) would otherwise be un-paused by this old Wait.
-      await lockHeldSubject(tx, current);
-      const standing = await currentHoldOf(tx, wait);
-      if (standing?.transitionId !== current.transitionId) {
-        throw new HoldChanged(holdStillWaits(standing, wait));
+      let hold: CurrentHold | null = null;
+      if (current) {
+        // The subject's own row first (the lock order every pause door
+        // takes, then the Wait's): under it, the hold that stands is read
+        // AGAIN. The resume's compare-and-set compares the STATUS only, so a
+        // thing resumed and paused again since the read above (on another
+        // hold, maybe an open-ended one) would otherwise be un-paused by this
+        // old Wait.
+        await lockHeldSubject(tx, current);
+        hold = await currentHoldOf(tx, wait);
+        if (hold?.transitionId !== current.transitionId) {
+          throw new HoldChanged(holdStillWaits(hold, wait));
+        }
       }
-      const done = await resumeHeldThing(tx, current, resumeReason(wait, met), {
+      // The effect through its door first (it takes its subject's lock), then
+      // the Wait's compare-and-set: both commit, or neither.
+      const done = await handler.apply(tx, {
+        wait,
+        effect,
+        target: effect.target ?? {
+          subjectType: wait.subjectType,
+          subjectId: wait.subjectId,
+        },
+        phase: met ? "fire" : "lapse",
+        met,
+        hold,
         cause,
-        ended: endedOf(wait, met),
+        settledEventId,
+        now,
       });
-      if (!done.moved) throw new EffectLost();
-      const fired = await fireWait(tx, { id: wait.id, settledEventId }, now);
-      if (fired.status !== "settled") {
+      if (done.status === "lost") throw new EffectLost(done.outcomeCode);
+      const ended = met
+        ? await fireWait(tx, { id: wait.id, settledEventId }, now)
+        : await lapseWait(tx, { id: wait.id }, now);
+      if (ended.status !== "settled") {
         throw new WaitEndedMeanwhile(
-          fired.status === "conflict" ? fired.state : fired.status
+          ended.status === "conflict" ? ended.state : ended.status
         );
       }
-      afterCommit = done.afterCommit;
+      afterCommit = done.afterCommit ?? null;
     });
   } catch (err) {
     if (err instanceof EffectLost) {
       const r = await supersedeWait(
         db,
-        { id: wait.id, outcomeCode: "moved_first" },
+        { id: wait.id, outcomeCode: err.outcomeCode ?? "moved_first" },
         now
       );
-      return log(r.status === "settled" ? "superseded" : "ended");
+      return log(r.status === "settled" ? "superseded" : "ended", {
+        effect: effect.kind,
+      });
     }
     if (err instanceof WaitEndedMeanwhile) {
       return log("ended", { state: err.state });
@@ -687,7 +852,16 @@ export async function evaluateWait(
     throw err;
   }
   await (afterCommit as (() => Promise<void>) | null)?.();
-  return log("fired", { by: met.by, depth: cause.depth });
+  return met
+    ? log("fired", {
+        by: met.by,
+        effect: effect.kind,
+        ...(handler.moves !== false ? { depth: cause?.depth ?? null } : {}),
+        ...(effect.kind === "notify"
+          ? { signal: effect.params?.signal ?? null }
+          : {}),
+      })
+    : log("lapsed", { effect: effect.kind });
 }
 
 // ── A question's Wait (plan b4e8769a A7) ──────────────────────────────────
