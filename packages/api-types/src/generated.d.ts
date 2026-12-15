@@ -34701,6 +34701,8 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/** Empty files: nothing to import, skipped and named. */
+		filesEmpty?: number;
 		filesFailed?: number;
 		/** Files imported as their own note only: the model gave no answer. */
 		filesNotStructured?: number;
@@ -37139,6 +37141,8 @@ export interface ImportRunCounts {
 	 * signal): linked to it, not staged again.
 	 */
 	alreadyInPod: number | null;
+	/** Empty files: nothing to import, skipped (named in the run's findings). */
+	emptySkipped: number | null;
 	/** The source held more than the pod accounts for: never reached the pod. */
 	unaccounted: number | null;
 	/** The pod holds more than the newest analyze recorded. */

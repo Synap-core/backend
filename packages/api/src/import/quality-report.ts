@@ -30,6 +30,8 @@ export type ImportQualityReport = {
     filesFailed?: number;
     /** Files imported as their own note only: the model gave no answer. */
     filesNotStructured?: number;
+    /** Empty files: nothing to import, skipped and named. */
+    filesEmpty?: number;
     createEntities: number;
     createRelations: number;
     containers: number;
@@ -349,6 +351,9 @@ export function buildImportQualityReport(
       filesFailed,
       ...(notStructured !== undefined
         ? { filesNotStructured: notStructured.length }
+        : {}),
+      ...(emptySkipped !== undefined
+        ? { filesEmpty: emptySkipped.length }
         : {}),
       createEntities: creates.length,
       createRelations: relations.length,

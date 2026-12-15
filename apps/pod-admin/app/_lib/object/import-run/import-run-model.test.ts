@@ -153,6 +153,24 @@ describe("reconcileParts", () => {
       ["alreadyInPod", 4],
     ]);
   });
+
+  it("says the empty files apart (they reached the pod)", () => {
+    const counts = {
+      source: 66,
+      staged: 62,
+      alreadyInPod: null,
+      emptySkipped: 4,
+      unchanged: null,
+      needsAHome: null,
+      unaccounted: 0,
+      surplus: 0,
+    } as unknown as RunCounts;
+    expect(reconcileParts(counts).map((p) => [p.key, p.n])).toEqual([
+      ["source", 66],
+      ["staged", 62],
+      ["emptySkipped", 4],
+    ]);
+  });
 });
 
 describe("the Import playbook's stage keys", () => {
