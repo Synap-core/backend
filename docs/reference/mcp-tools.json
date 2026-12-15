@@ -3615,6 +3615,11 @@
                   "type": "string",
                   "maxLength": 200
                 },
+                "subjectKey": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
+                },
                 "ref": {
                   "description": "WHERE it lives (evidence for a claimed deliverable): {\"kind\":\"entity|document|view|cell|automation|playbook\",\"id\":\"<uuid>\"} of something you can see, or {\"url\":\"https://...\"}.",
                   "oneOf": [
@@ -4176,6 +4181,11 @@
                   "description": "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning.",
                   "type": "string",
                   "maxLength": 200
+                },
+                "subjectKey": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
                 },
                 "ref": {
                   "description": "WHERE it lives (evidence for a claimed deliverable): {\"kind\":\"entity|document|view|cell|automation|playbook\",\"id\":\"<uuid>\"} of something you can see, or {\"url\":\"https://...\"}.",
@@ -5117,6 +5127,7 @@
           "required": false,
           "description": "ONE line: what moves once they answer ('the EU launch deploy')."
         },
+        { "name": "subjectKey", "type": "string", "required": false },
         {
           "name": "blockedReason",
           "type": "enum",
@@ -5267,6 +5278,11 @@
             "description": "ONE line: what moves once they answer ('the EU launch deploy').",
             "type": "string",
             "maxLength": 200
+          },
+          "subjectKey": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
           },
           "blockedReason": {
             "description": "What kind of thing unblocks you. Default from the ask: decision (confirm/choose/form), physical (act, a file), credential (a secret or a connection).",

@@ -89,6 +89,8 @@ export const AskSlotWireFieldsSchema = z.object({
   onLapse: AskOnLapseSchema.optional(),
   resolvedBy: AskResolvedBySchema.optional(),
   mergedInto: AskMergedIntoSchema.optional(),
+  /** RECEIPT: filed parked (A4 check 3), never an asker's. */
+  parkedAt: z.string().min(1).max(40).optional(),
 });
 
 // ─── Refusals ───────────────────────────────────────────────────────────────

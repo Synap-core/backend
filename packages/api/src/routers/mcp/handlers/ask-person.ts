@@ -259,6 +259,7 @@ export const askPersonHandlers = {
         : {}),
       ...(args.why !== undefined ? { why: args.why } : {}),
       ...(args.unblocks !== undefined ? { unblocks: args.unblocks } : {}),
+      ...(args.subjectKey !== undefined ? { subjectKey: args.subjectKey } : {}),
       ...(args.ref !== undefined ? { ref: args.ref } : {}),
       ask: rawAsk,
     });
@@ -436,6 +437,40 @@ export const askPersonHandlers = {
         question,
         resolvesWhen: life.resolvesWhen,
         message: life.line,
+      });
+    }
+
+    // THE CHECKS BEFORE FILING (A4) may have answered it from the pod, or
+    // filed it parked: said as its own status, with its own next step, never
+    // "asked … wait for the answer" (review of #1941, item 5).
+    const stored = (
+      Array.isArray(result.session?.expectedOutputs)
+        ? (result.session.expectedOutputs as ExpectedOutput[])
+        : []
+    ).find(
+      (o) => o?.label?.trim().toLowerCase() === question.trim().toLowerCase()
+    );
+    if (stored?.retiredReason === "answered_elsewhere") {
+      const from = stored.resolvedBy?.ref ?? null;
+      return ok({
+        status: "not_asked",
+        sessionId,
+        filedOn,
+        question,
+        answeredFrom: from,
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: `Do not wait: the pod already knew (${from ?? "on file"}). Read it there and go on; ask again only if what you need differs.`,
+      });
+    }
+    if (stored?.parkedAt && !stored.retiredAt) {
+      return ok({
+        status: "parked",
+        sessionId,
+        filedOn,
+        question,
+        ...(stored.resolvesWhen ? { resolvesWhen: stored.resolvesWhen } : {}),
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: `Filed parked: the person gets no card or push. It closes by itself when ${stored.resolvesWhen?.moves ?? "its fact"} happens, or comes back to you at its lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) still returns an answer if one lands.`,
       });
     }
 

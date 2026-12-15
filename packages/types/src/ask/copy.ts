@@ -145,6 +145,17 @@ export const en = {
   // A question nobody answered in time went back to the agent (the lapse).
   "ask.lapsed.room":
     "“{question}” went back to the agent: nobody answered it in {days} days.",
+  // A question the person had already answered (same subject, asked the same
+  // way, within 30 days; plan §11.4 A4): never asked again, and said in the
+  // room so they can answer anew.
+  "ask.notAskedAgain.room":
+    "Not asked again: “{question}”. You answered this on {date}: {answer}",
+  // A form whose every field was already on file (A4 check 2): not asked;
+  // the values said, so the person can correct one an agent wrote.
+  "ask.notAskedOnFile.room":
+    "Not asked: “{question}”. Already on file: {values}",
+  "ask.onFile.byAgent": "{label}: {value} (written by an agent)",
+  "ask.onFile.value": "{label}: {value}",
   "ask.closedBy.request":
     "{named, select, yes {the request “{name}”} other {the request it waited on}} {to, select, approved {was approved} rejected {was refused} expired {expired} withdrawn {was withdrawn} other {was settled}} at {time}",
   "ask.closedBy.pr":
@@ -277,6 +288,12 @@ export const fr: Catalog<typeof en> = {
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
+  "ask.notAskedAgain.room":
+    "Pas reposée : « {question} ». Vous y avez répondu le {date} : {answer}",
+  "ask.notAskedOnFile.room":
+    "Pas posée : « {question} ». Déjà enregistré : {values}",
+  "ask.onFile.byAgent": "{label} : {value} (écrit par un agent)",
+  "ask.onFile.value": "{label} : {value}",
   "ask.closedBy.request":
     "{named, select, yes {la demande « {name} »} other {la demande attendue}} {to, select, approved {a été acceptée} rejected {a été refusée} expired {a expiré} withdrawn {a été retirée} other {a été réglée}} à {time}",
   "ask.closedBy.pr":

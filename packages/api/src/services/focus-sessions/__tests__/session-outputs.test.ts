@@ -574,6 +574,7 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
       sessionId: "99999999-9999-4999-8999-999999999999",
       key: "stripe-account",
     },
+    parkedAt: "2026-09-02T09:00:00.000Z",
   };
 
   it("carries EVERY declared field onto the matched output", () => {

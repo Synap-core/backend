@@ -95,6 +95,7 @@ export const outcomeDeclarationSchema = z
     why: z.string().max(500).optional(),
     // The same wire shapes the slot doors parse — one schema per field.
     unblocks: expectedOutputWireSchema.shape.unblocks,
+    subjectKey: expectedOutputWireSchema.shape.subjectKey,
     ref: expectedOutputWireSchema.shape.ref,
     ask: expectedOutputWireSchema.shape.ask,
     blocks: expectedOutputWireSchema.shape.blocks,
@@ -177,6 +178,7 @@ function slotOf(o: OutcomeDeclaration): ExpectedOutput {
     ...(o.blockedReason ? { blockedReason: o.blockedReason } : {}),
     ...(o.why ? { why: o.why } : {}),
     ...(o.unblocks ? { unblocks: o.unblocks } : {}),
+    ...(o.subjectKey ? { subjectKey: o.subjectKey } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.ask ? { ask: o.ask } : {}),
     ...(o.blocks ? { blocks: o.blocks } : {}),
