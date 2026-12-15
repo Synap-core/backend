@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * `/open/channel/:id` — one conversation, read-only: its latest messages
- * (`RoomMessages`, the transcript a session's room panel draws too).
- * Replying is not offered here.
+ * `/open/channel/:id` — one conversation, where the person talks: its room
+ * (`ChannelRoom`, the bundle's `room` cell, which reads the messages and
+ * sends as the person through the host), or the read-only transcript
+ * (`RoomMessages`) where the pod has no room cell.
  *
  * Read doors: `chat.getChannel` and `chat.getMessages`, both through
  * the canonical channel-visibility gate (`channelVisibilityWhere` /
@@ -23,7 +24,7 @@ import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 import { OPEN_FRAME } from "../open-shell";
-import { RoomMessages } from "../../_lib/object/room-messages";
+import { ChannelRoom } from "./channel-room";
 import { BounceView } from "./bounce-view";
 import { Pill } from "../../_lib/object/provenance-chips";
 import { kindIcon } from "../../_lib/object/kind-icon";
@@ -80,7 +81,11 @@ export function ChannelView({
     children: (
       <>
         <LinkedObject linked={channel.data?.linkedObject} />
-        <RoomMessages channelId={id} enabled={Boolean(channel.data)} />
+        <ChannelRoom
+          channelId={id}
+          workspaceId={row.workspaceId ?? null}
+          title={row.title?.trim() || "Untitled conversation"}
+        />
       </>
     ),
   });

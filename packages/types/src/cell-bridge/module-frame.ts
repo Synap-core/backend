@@ -30,6 +30,7 @@ import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.
 import {
   importsBaseKit,
   kitLayersImportedBy,
+  kitModulesEmbeddedBy,
 } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import type { CellFrameProposed } from "./proposed-input.js";
@@ -280,23 +281,11 @@ export function cellModuleFrameKit(
   modules:
     Pick<Partial<CellFrameHostModules>, "kit" | "kitLayers"> | null | undefined
 ): CellModuleFrameKit {
-  let kit = cellModuleNeedsKit(code);
-  const layers = new Set(cellModuleKitLayers(code));
-  for (;;) {
-    const before = `${kit} ${layers.size}`;
-    const sources = [
-      ...(kit && typeof modules?.kit === "string" ? [modules.kit] : []),
-      ...[...layers].map(
-        (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer) ?? ""
-      ),
-    ];
-    for (const source of sources) {
-      if (cellModuleNeedsKit(source)) kit = true;
-      for (const layer of kitLayersImportedBy(source)) layers.add(layer);
-    }
-    if (`${kit} ${layers.size}` === before)
-      return { kit, layers: [...layers].sort() };
-  }
+  return kitModulesEmbeddedBy(
+    code,
+    typeof modules?.kit === "string" ? modules.kit : undefined,
+    (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer)
+  );
 }
 
 /**

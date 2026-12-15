@@ -1043,6 +1043,34 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([{ op: "document.room" }, { op: "act" }]);
   });
 
+  it("a channel's send (chat.send, frame contract 34) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.1.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // From Synap: stored on the cell, where the host reads it
+    // (`cellMaySendChat`) before it relays the frame's turns.
+    await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "chat.send" }]);
+  });
+
   it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {
     const err = await installRendererBundle(
       layered([{ op: "document.room" }, { op: "drop_pod" }]),

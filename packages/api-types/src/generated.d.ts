@@ -7953,6 +7953,18 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "chat.channel": readonly [
+		"channelId",
+		"includeContext"
+	];
+	readonly "chat.members": readonly [
+		"channelId"
+	];
+	readonly "chat.messages": readonly [
+		"channelId",
+		"cursor",
+		"limit"
+	];
 	readonly "commands.list": readonly [
 		"limit"
 	];
@@ -8249,6 +8261,7 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
 declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.send": {};
 	readonly "document.room": {};
 };
 export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;

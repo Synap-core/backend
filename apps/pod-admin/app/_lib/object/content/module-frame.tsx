@@ -115,6 +115,7 @@ import {
   type FrameAnchor,
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
+import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
 
 /** What the frame IS: the pod resolves a write's trust from it. */
@@ -926,6 +927,7 @@ export function ModuleFrame({
   notDrawn,
   failedContent,
   room,
+  turn,
   acts = false,
   proposed,
   review,
@@ -981,6 +983,13 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The channel this frame may send in (its cell declares `chat.send` and
+   * the page shows a channel, `turnTargetFor`): the host sends as the person
+   * and relays the turn, never the frame. Absent: the frame's turn messages
+   * go unanswered.
+   */
+  turn?: FrameTurnTarget | null;
   /**
    * The frame may send a block's action (`act`): its installed cell declares
    * it (`cellMayAct`). Default false: every `act` is denied.
@@ -1133,6 +1142,16 @@ export function ModuleFrame({
   filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
   roomGateRef.current = liveRoom.gate;
+  // The page's channel, where the frame's messages are sent as the person
+  // (`use-frame-turn`).
+  const liveTurn = useFrameTurn({
+    target: readOnly || review ? null : (turn ?? null),
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run,
+  });
+  const turnGateRef = useRef(liveTurn.gate);
+  turnGateRef.current = liveTurn.gate;
   useEffect(() => {
     if (!live) return;
     const frameIdentity = { typeKey, viewId, entityId, profileSlug };
@@ -1195,14 +1214,12 @@ export function ModuleFrame({
       // room, to the bridge (which answers no room message).
       const frame = frameRef.current?.contentWindow ?? null;
       const gate = roomGateRef.current;
-      if (
-        gate &&
-        frame &&
-        event.source === frame &&
-        event.origin === "null" &&
-        gate.receive(event.data)
-      )
-        return;
+      const fromFrame =
+        !!frame && event.source === frame && event.origin === "null";
+      if (gate && fromFrame && gate.receive(event.data)) return;
+      // A turn message from this frame goes to its turn relay, the same way.
+      const turnGate = turnGateRef.current;
+      if (turnGate && fromFrame && turnGate.receive(event.data)) return;
       void host(event);
     };
     window.addEventListener("message", onMessage);
@@ -1300,6 +1317,19 @@ export function ModuleFrame({
         failedContent={failedContent}
         door={refusedAction}
         onRetry={contextFailed.retry}
+      />
+    );
+  }
+  if (liveTurn.end) {
+    // The frame broke the turn contract: said, with Retry (a new run).
+    return (
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped", message: liveTurn.end.violation }}
+        subject={subject}
+        failedContent={failedContent}
+        door={refusedAction}
+        onRetry={again}
       />
     );
   }
