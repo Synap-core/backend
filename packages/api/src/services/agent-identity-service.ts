@@ -521,7 +521,7 @@ export async function insertServiceAgentUser(opts: {
   hostUserId?: string | null;
   /** The OS user on that computer (0395). NULL = no seat. */
   hostSeat?: string | null;
-  /** The agent's job slug (0395). NULL = the engine's plain agent. */
+  /** The agent's default role (0395; not its identity since 0530). NULL = none. */
   agentRole?: string | null;
 }): Promise<{ agentUserId: string; email: string }> {
   const { creatorId, agentType, label } = opts;
@@ -567,17 +567,23 @@ export async function insertServiceAgentUser(opts: {
 
 /**
  * Find-or-create a non-personal (service) agent user for **(creatorId, agentType)**
- * — singleton per **(createdByUserId, agentType)** on ONE computer, ONE seat and
- * ONE job: with `hostUserId` it is "Claude Code on devbox", a distinct
- * principal from the same type with no computer (`host_user_id IS NULL`, every
- * agent before 0320); with `hostSeat` it is that OS user's, and with
- * `agentRole` it is that job's ("CRM worker · Claude Code on devbox"), each a
- * distinct principal from the NULL seat / NULL role one (0395, plan 31470fd5 D1).
+ * — singleton per **(createdByUserId, agentType)** on ONE computer and ONE
+ * seat: with `hostUserId` it is "Claude Code on devbox", a distinct principal
+ * from the same type with no computer (`host_user_id IS NULL`, every agent
+ * before 0320); with `hostSeat` it is that OS user's, a distinct principal
+ * from the NULL seat one (0395, plan 31470fd5 D1).
+ *
+ * ONE AGENT PER PROGRAM PER COMPUTER (0530): `agentRole` is NOT part of the
+ * identity. The agent found (or made) WEARS it (`wearAgentRole`): a new
+ * agent takes it as its default (with its skills), a found one with no
+ * default too, and a found one with another default can also be it. Before
+ * 0530 a role made a second agent in the same place.
  *
  * Shared by `createNamedAgent` and `provisionSurfaceAgentKey` so both doors share
  * one insert shape and the same race recovery against
- * `idx_users_service_agent_identity_unique` (migration 0395, which replaced
- * 0320's `idx_users_service_agent_creator_type_host_unique`, itself 0228's
+ * `idx_users_service_agent_place_unique` (migration 0530, which replaced
+ * 0395's `idx_users_service_agent_identity_unique`, itself after 0320's
+ * `idx_users_service_agent_creator_type_host_unique` and 0228's
  * `idx_users_service_agent_creator_type_unique`). Concurrent inserts re-select
  * the winning (oldest) singleton.
  *
@@ -610,8 +616,9 @@ export async function findOrCreateServiceAgentUser(opts: {
    */
   hostSeat?: string | null;
   /**
-   * The agent's job slug (0395). Part of the identity: omitted/null is the
-   * engine's plain agent, unchanged.
+   * A role the agent wears (0530: never part of the identity): a NEW agent's
+   * default; for a found one, its default when it has none, else one it can
+   * also be (`wearAgentRole`). Omitted/null: nothing is worn.
    */
   agentRole?: string | null;
   logger?: ProvisionLogger;
@@ -626,9 +633,23 @@ export async function findOrCreateServiceAgentUser(opts: {
     eq(users.createdByUserId, creatorId),
     eq(users.isPersonalAgent, false),
     hostUserId ? eq(users.hostUserId, hostUserId) : isNull(users.hostUserId),
-    hostSeat ? eq(users.hostSeat, hostSeat) : isNull(users.hostSeat),
-    agentRole ? eq(users.agentRole, agentRole) : isNull(users.agentRole)
+    hostSeat ? eq(users.hostSeat, hostSeat) : isNull(users.hostSeat)
   );
+  // The role asked is WORN by the agent found (0530); a new one is made with it.
+  const wear = async (agentUserId: string) => {
+    if (!agentRole) return;
+    const { wearAgentRole } =
+      await import("./personalities/agent-personalities.js");
+    const worn = await wearAgentRole({
+      agentUserId,
+      ownerUserId: creatorId,
+      role: agentRole,
+    });
+    logger?.info(
+      { agentUserId, agentRole, worn },
+      "findOrCreateServiceAgentUser: the agent wears the role asked"
+    );
+  };
 
   // Deterministic: if a race produced more than one row for this pair, reuse the
   // OLDEST so the singleton is stable across calls.
@@ -655,13 +676,14 @@ export async function findOrCreateServiceAgentUser(opts: {
       { agentUserId: existing.id, agentType, createdByUserId: creatorId },
       "findOrCreateServiceAgentUser: reusing existing agent user for creator×type"
     );
+    await wear(existing.id);
     return { agentUserId: existing.id, email: existing.email };
   }
 
   // Adoption moves an agent made before computers onto its only computer —
-  // into the seat-less, role-less identity only (0395): a seat's or a job's
-  // agent is always its own new principal.
-  if (hostUserId && !hostSeat && !agentRole) {
+  // into the seat-less identity only (0395): a seat's agent is always its own
+  // new principal. Whatever its role (0530): it then wears the one asked.
+  if (hostUserId && !hostSeat) {
     const adopted = await adoptComputerlessAgent({
       creatorId,
       agentType,
@@ -672,6 +694,7 @@ export async function findOrCreateServiceAgentUser(opts: {
         { agentUserId: adopted.agentUserId, agentType, hostUserId },
         "findOrCreateServiceAgentUser: adopted the creator's computer-less agent onto its only computer"
       );
+      await wear(adopted.agentUserId);
       return adopted;
     }
   }
@@ -691,6 +714,16 @@ export async function findOrCreateServiceAgentUser(opts: {
       { agentUserId, agentType, createdByUserId: creatorId },
       "findOrCreateServiceAgentUser: created agent user for creator×type"
     );
+    // A new agent's role is its default: its skills ride with it (the
+    // door checked the role first; one its person cannot wear brings none).
+    if (agentRole) {
+      const { listAgentDuties, syncAgentDutyPractices } =
+        await import("./agent-duties.js");
+      const duty = (await listAgentDuties(db, { ownerUserId: creatorId })).find(
+        (d) => d.slug === agentRole
+      );
+      if (duty) await syncAgentDutyPractices(db, agentUserId, duty);
+    }
     // No posture is applied here: a new agent follows the POD default
     // ("reversible writes act", founder 2026-09-28 — the reversible-default
     // rule). A stricter named posture is an explicit operator choice
@@ -709,6 +742,7 @@ export async function findOrCreateServiceAgentUser(opts: {
       { agentUserId: raced.id, agentType, createdByUserId: creatorId },
       "findOrCreateServiceAgentUser: lost provision race — reusing existing agent user"
     );
+    await wear(raced.id);
     return { agentUserId: raced.id, email: raced.email };
   }
 }
@@ -745,11 +779,10 @@ async function adoptComputerlessAgent(opts: {
     .limit(2);
   if (computers.length !== 1 || computers[0]!.id !== opts.hostUserId)
     return null;
-  // Into the seat-less, role-less identity only (0395).
+  // Into the seat-less identity only (0395), whatever its role (0530).
   const [candidate] = await computerlessAgentsOf({
     creatorId: opts.creatorId,
     agentTypes: [opts.agentType],
-    role: null,
   });
   if (!candidate) return null;
   const moved = await moveAgentToComputer({
@@ -1089,8 +1122,8 @@ export interface ProvisionSurfaceAgentKeyOpts {
    */
   hostSeat?: string | null;
   /**
-   * The agent's job (0395, "crm-worker"): part of the identity. Omitted/null:
-   * the engine's plain agent. A NEW agent is named `agentLabel`.
+   * A role the agent wears ("crm-worker"; 0530: never part of the identity,
+   * see `findOrCreateServiceAgentUser`). A NEW agent is named `agentLabel`.
    */
   agentRole?: string | null;
   /** Provenance of a NEW agent user (`users.created_via`). Default "cli". */

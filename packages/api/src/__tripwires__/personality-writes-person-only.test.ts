@@ -23,7 +23,15 @@
  *      agent's proposal);
  *   5. what an agent can also be (`agent_personalities`) is written by ONE
  *      file (`services/personalities/agent-personalities.ts`), whose write
- *      functions are called only from the person's door.
+ *      functions are called only from the person's door;
+ *   6. ONE AGENT PER PROGRAM PER COMPUTER (0530): a role asked when an agent
+ *      is found or made is WORN by it (`wearAgentRole`) instead of making a
+ *      second agent. Only the identity door calls it
+ *      (`services/agent-identity-service.ts`, `findOrCreateServiceAgentUser`),
+ *      whose role-carrying callers already set the agent's DEFAULT before
+ *      0530 (a new agent's `agent_role`): the person's click, an approval,
+ *      or the request a person's computer files for their approval. It only
+ *      links a personality the person can already wear; it writes no text.
  *
  * If this fails because an AI write door is being added: route it through
  * `checkPermissionOrPropose` with gate doors, their executors and a shared
@@ -42,6 +50,7 @@ const DOOR = "routers/personalities.ts";
 const DUTY_DOOR = "services/agent-duties.ts";
 const DUTY_APPROVAL = "routers/proposals/executors/agent-duty.ts";
 const AGENT_WRITER = "services/personalities/agent-personalities.ts";
+const IDENTITY_DOOR = "services/agent-identity-service.ts";
 
 function sourceFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -116,6 +125,15 @@ describe("tripwire: personalities are written by a person only", () => {
       .map((f) => f.rel)
       .sort();
     expect(callers).toEqual([DOOR]);
+  });
+
+  it("a role is worn at find-or-create only through the identity door (0530)", () => {
+    const callers = files
+      .filter((f) => f.rel !== AGENT_WRITER)
+      .filter((f) => /\bwearAgentRole\b/.test(f.text))
+      .map((f) => f.rel)
+      .sort();
+    expect(callers).toEqual([IDENTITY_DOOR]);
   });
 
   it("no personalities procedure is key-reachable, and the Hub does not mount it", () => {

@@ -92,11 +92,7 @@ import {
   resolveAgentWriteMode,
   type AgentWriteMode,
 } from "@synap-core/types/agents";
-import {
-  listAgentDuties,
-  resolveAgentDutyForTrpc,
-  syncAgentDutyPractices,
-} from "./agent-duties.js";
+import { resolveAgentDutyForTrpc } from "./agent-duties.js";
 import {
   DEVICE_IN_USE_WINDOW_MS,
   DEVICE_MAX_AGENTS,
@@ -306,8 +302,10 @@ export async function createDeviceRequest(
 }
 
 /**
- * The rows a request asks for: the CLI's `rows` (engine + job), deduped by
- * (engine, job), else one plain row per engine of `agents` (an older CLI).
+ * The rows a request asks for: the CLI's `rows` (engine + job), else one
+ * plain row per engine of `agents` (an older CLI). ONE row per engine (0530:
+ * one agent per program per computer): a second row of an engine names the
+ * same agent, so the first row's job is kept and the others are dropped.
  */
 function normalizeRows(
   rows: readonly DeviceRequestedRow[] | null | undefined,
@@ -324,9 +322,8 @@ function normalizeRows(
   }> = [];
   for (const r of source) {
     const role = r.role ?? null;
-    const key = rowKey(r.agentType, role);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(r.agentType)) continue;
+    seen.add(r.agentType);
     out.push({
       agentType: r.agentType,
       role,
@@ -584,10 +581,10 @@ type MovableAgent = {
 };
 
 /**
- * Per row, the person's OLDEST agent of that engine and job that runs on no
- * computer (`computerlessAgentsOf`, the move door's own finder): what the
- * device flow moves onto the computer instead of adding a second agent.
- * Each agent answers one row at most.
+ * Per row, the person's OLDEST agent of that engine that runs on no computer,
+ * whatever its job (`computerlessAgentsOf`, the move door's own finder; 0530):
+ * what the device flow moves onto the computer instead of adding a second
+ * agent. Each agent answers one row at most.
  */
 async function movableAgentsFor(
   personId: string,
@@ -605,10 +602,7 @@ async function movableAgentsFor(
   const out: MovableAgent[] = [];
   for (const r of rows) {
     const hit = candidates.find(
-      (c) =>
-        !taken.has(c.id) &&
-        c.agentType === r.agentType &&
-        (c.role ?? null) === (r.role ?? null)
+      (c) => !taken.has(c.id) && c.agentType === r.agentType
     );
     if (!hit) continue;
     taken.add(hit.id);
@@ -841,7 +835,7 @@ async function resolveAgentActions(args: {
     }
     if (a.action === "move") {
       // Only the person's agent of this engine on NO computer moves here;
-      // none named: the oldest one of the row's engine and job.
+      // none named: the oldest one of the row's engine, whatever its job.
       const { computerlessAgentsOf } = await import("./agent-move.js");
       const candidates = await computerlessAgentsOf({
         creatorId: args.personId,
@@ -849,7 +843,7 @@ async function resolveAgentActions(args: {
       });
       const target = a.agentId
         ? candidates.find((c) => c.id === a.agentId)
-        : candidates.find((c) => (c.role ?? null) === (a.role ?? null));
+        : candidates[0];
       if (!target)
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -874,13 +868,15 @@ async function resolveAgentActions(args: {
       ? await resolveAgentDutyForTrpc({ role: a.role })
       : null;
     const role = duty?.slug ?? null;
-    const key = rowKey(a.agentType, role);
-    if (addKeys.has(key))
+    // One agent per program per computer (0530): a second add of the engine
+    // would be the same agent, whatever its duty.
+    if (addKeys.has(a.agentType))
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "The same agent is added twice. Give each a different duty.",
+        message:
+          "The same agent is added twice. One agent per program on a computer: give it its other duties on its page.",
       });
-    addKeys.add(key);
+    addKeys.add(a.agentType);
     out.push({
       agentType: a.agentType,
       role,
@@ -1519,18 +1515,20 @@ async function mintForApprovedRequest(
               approverId,
               row,
               agentType: action.agentType,
-              role: action.role,
             }),
             role: action.role,
             agentId: null,
           };
+    // The duty the row asked: the agent found or made wears it (0530); a
+    // reconnected or moved agent with none asked keeps its own.
+    const role = action.role ?? target.role;
     const engine = agentTypeName(action.agentType);
     // A duty never names the agent (founder, 30 Nov 2026): it shows beside
     // it (`shown`, "Reviewer · Claude Code on devbox").
     const label = engine;
     const shown = agentInComputerName({
       agentType: action.agentType,
-      role: target.role,
+      role,
       roleLabel: action.roleLabel,
       hostName: computerName,
       seat: target.seat,
@@ -1542,7 +1540,7 @@ async function mintForApprovedRequest(
       linkedUserId: approverId,
       hostUserId: machineId,
       hostSeat: target.seat,
-      agentRole: target.role,
+      agentRole: role,
       createdVia: "device",
       agentLabel: label,
       ensureRegistryRow: true,
@@ -1574,18 +1572,14 @@ async function mintForApprovedRequest(
       throw new Error("Agent key provisioning returned no fresh key");
     if (provisioned.registration.outcome !== "CONNECTED_VERIFIED")
       throw new Error(`Agent key for ${action.agentType} failed verification`);
-    // An added agent's duty brings its skills (its `duty` preset).
-    if (kind === "add" && target.role) {
-      const duty =
-        (await listAgentDuties()).find((d) => d.slug === target.role) ?? null;
-      await syncAgentDutyPractices(db, provisioned.agentUserId, duty);
-    }
+    // An added agent's duty brought its skills (its `duty` preset) at the
+    // identity door (`findOrCreateServiceAgentUser`), which wears it.
     agents.push({
       agentType: action.agentType,
       agentUserId: provisioned.agentUserId,
       name: label,
       displayName: shown,
-      role: target.role,
+      role,
       seat: target.seat,
       // The wire keeps two words: a moved agent is an existing agent with a
       // new key, which is what "reconnected" tells the CLI.
@@ -1675,7 +1669,6 @@ async function seatForAdd(args: {
   approverId: string;
   row: DeviceAuthRequest;
   agentType: string;
-  role: string | null;
 }): Promise<string | null> {
   if (args.row.seat) return args.row.seat;
   const [taken] = await db
@@ -1687,8 +1680,7 @@ async function seatForAdd(args: {
         eq(users.hostUserId, args.machineId),
         eq(users.createdByUserId, args.approverId),
         eq(users.agentType, args.agentType),
-        isNull(users.hostSeat),
-        args.role ? eq(users.agentRole, args.role) : isNull(users.agentRole)
+        isNull(users.hostSeat)
       )
     )
     .limit(1);
@@ -1699,7 +1691,7 @@ async function seatForAdd(args: {
  * The ONE agent a reconnect re-keys: hosted by this computer, the person's,
  * of the row's engine. A seat-less (or unnamed) agent is claimed by the
  * asking seat (0395 §8: the person chose it, on evidence), unless that seat
- * already has its own agent for this job.
+ * already has its own agent of this engine.
  */
 async function reconnectTarget(args: {
   machineId: string;
@@ -1731,7 +1723,7 @@ async function reconnectTarget(args: {
         .returning({ seat: users.hostSeat });
       seat = claimed?.seat ?? seat;
     } catch {
-      // The seat already has this job's agent: keep this one as it was.
+      // The seat already has its agent of this engine: keep this one as it was.
     }
   }
   return { seat, role: agent.role, agentId: agent.id };

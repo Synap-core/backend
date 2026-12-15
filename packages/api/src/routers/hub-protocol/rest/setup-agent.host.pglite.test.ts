@@ -27,7 +27,11 @@
  *   - d812debd: an agent's FIRST key lists its template's tool surface
  *     (`toolProfile` + `toolGroups`) when the connect asks for none; an
  *     explicit `toolProfile` wins; a type whose template names none starts
- *     on `entry`, nothing unlocked.
+ *     on `entry`, nothing unlocked;
+ *   - 0530 (`synap agents add --as`): one agent per program per computer. A
+ *     computer's key asking for the engine with a role, idempotent, on the
+ *     instance whose key already works, mints nothing: the SAME agent wears
+ *     the role (its default when it has none, else one it can also be).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 
@@ -93,6 +97,7 @@ import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerDeviceRoutes } from "./device.js";
 import { registerSetupRoutes } from "./setup.js";
 import { registerUsersRoutes } from "./users.js";
+import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 
 const ONE = "human-one-computer";
 const TWO = "human-two-computers";
@@ -555,5 +560,89 @@ describe("d812debd: a template's tool surface is its agents' first key's", () =>
       expect(k.tool_profile).toBe("entry");
       expect(groups(k.tool_groups) ?? []).toEqual([]);
     }
+  });
+});
+
+describe("0530: `synap agents add --as` on a computer whose engine already works", () => {
+  const FIVE = "human-one-agent-per-program";
+  const ask = (bearer: string, body: Record<string, unknown>) =>
+    app().request("/setup/agent", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${bearer}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const roles = async (agentUserId: string) => {
+    const [row] = await q<{ agent_role: string | null }>(
+      `select agent_role from users where id = $1`,
+      [agentUserId]
+    );
+    const also = await q<{ slug: string }>(
+      `select p.slug from agent_personalities ap join personalities p on p.id = ap.personality_id
+        where ap.agent_user_id = $1 order by p.slug`,
+      [agentUserId]
+    );
+    return { default: row!.agent_role, also: also.map((a) => a.slug) };
+  };
+
+  beforeAll(async () => {
+    await h.client!.exec(officialAgentDutiesSeedSql());
+    await q(
+      `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
+       values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
+      [FIVE]
+    );
+  });
+
+  it("mints nothing: the SAME agent wears the role, its default first, then one it can also be", async () => {
+    const box = await connectComputer(FIVE, "one-agent-box", ["codex"]);
+    const codex = box.agents[0]!;
+    const instance = { agentType: "codex", instanceId: "inst-codex" };
+    // The engine's key this OS user already holds for that instance.
+    await q(`update api_keys set instance_id = $2 where id = $1`, [
+      codex.keyId,
+      instance.instanceId,
+    ]);
+    const before = await liveKeysOf(codex.agentUserId);
+    expect(before).toHaveLength(1);
+
+    const first = await ask(box.computer.apiKey, {
+      ...instance,
+      role: "reviewer",
+      idempotent: true,
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({
+      agentUserId: codex.agentUserId,
+      alreadyValid: true,
+    });
+    expect(await roles(codex.agentUserId)).toEqual({
+      default: "reviewer",
+      also: [],
+    });
+
+    const second = await ask(box.computer.apiKey, {
+      ...instance,
+      role: "crm-worker",
+      idempotent: true,
+    });
+    expect(await second.json()).toMatchObject({
+      agentUserId: codex.agentUserId,
+      alreadyValid: true,
+    });
+    expect(await roles(codex.agentUserId)).toEqual({
+      default: "reviewer",
+      also: ["crm-worker"],
+    });
+    // Nothing minted, nothing revoked, no second agent of the engine here.
+    expect(await liveKeysOf(codex.agentUserId)).toEqual(before);
+    expect(
+      await q(
+        `select id from users where host_user_id = $1 and agent_type = 'codex'`,
+        [box.computer.id]
+      )
+    ).toEqual([{ id: codex.agentUserId }]);
   });
 });

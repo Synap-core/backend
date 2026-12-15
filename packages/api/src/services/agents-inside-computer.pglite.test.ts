@@ -1,7 +1,8 @@
 /**
  * Agents inside a computer (0395, plan "Computer once, agents inside" rev 3,
  * pod document 31470fd5 §10 tests 1-5) through the REAL device door on
- * PGlite, with 0395's unique index applied from the migration file.
+ * PGlite, with 0530's unique index (0395's without the role) applied from
+ * the migration file.
  *
  * The 2 Nov incident, pinned: OS user `agent` ran `synap init` on devbox; the
  * page pre-selected "Reconnect devbox" by hostname and approving it revoked
@@ -10,8 +11,9 @@
  *   1. no-cross-rekey — a second seat asking for the same engine is offered
  *      "add", and approving it leaves the running agent's key AND the other
  *      seat's computer key live; the new agent has its own key;
- *   2. two jobs, one engine, one seat coexist; a concurrent insert resolves
- *      to one row per job;
+ *   2. two jobs, one engine, one seat: ONE agent wears them (0530: one agent
+ *      per program per computer); a concurrent find-or-create of two jobs
+ *      resolves to one row, its default one job, the other one it can also be;
  *   3. two seats, same engine, no job coexist;
  *   4. reconnecting ONE agent leaves its siblings' keys and the other seats'
  *      computer keys untouched, and keeps its permission (D6);
@@ -86,7 +88,7 @@ const HUMAN = "human-seats";
 const here = dirname(fileURLToPath(import.meta.url));
 const MIGRATION = join(
   here,
-  "../../../database/migrations/0395_agents_inside_a_computer.sql"
+  "../../../database/migrations/0530_one_agent_per_program_per_computer.sql"
 );
 
 const BASIC =
@@ -212,15 +214,11 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
-  // 0395's identity index, as the migration writes it (absent on a branch
-  // without the migration: the identity tests then fail on their asserts).
-  if (existsSync(MIGRATION)) {
-    const sql = readFileSync(MIGRATION, "utf8");
-    const index = sql.match(
-      /CREATE UNIQUE INDEX IF NOT EXISTS idx_users_service_agent_identity_unique[\s\S]*?;/
-    );
-    if (index) await h.client!.exec(index[0]);
-  }
+  // The agent place index (0530: person, engine, computer, seat; 0395's
+  // identity index without the role), as the migration writes it (absent on
+  // a branch without the migration: the identity tests then fail).
+  if (existsSync(MIGRATION))
+    await h.client!.exec(readFileSync(MIGRATION, "utf8"));
   // The duty catalog (0469): the official duties, and the dev worker's
   // value as 0469 backfills it (a pod-local duty, same slug).
   await h.client!.exec(officialAgentDutiesSeedSql());
@@ -294,7 +292,7 @@ describe("1. no-cross-rekey: a second OS user adds its own agent", () => {
 });
 
 describe("2. two jobs, one engine, one seat", () => {
-  it("the CRM worker and the dev worker are two agents with their own keys", async () => {
+  it("one agent per program per computer: a second job of the engine names the same agent (0530)", async () => {
     const res = await start("devbox-2", {
       seat: "antoine",
       seatId: "seat-antoine-devbox-2-0000",
@@ -313,29 +311,87 @@ describe("2. two jobs, one engine, one seat", () => {
       ],
     });
     const req = await read(res.user_code);
-    expect(req.rows?.map((r) => r.key)).toEqual([
-      "claude-code:crm-worker",
-      "claude-code:dev-worker",
-    ]);
+    // One row per engine: the first row's job is kept.
+    expect(req.rows?.map((r) => r.key)).toEqual(["claude-code:crm-worker"]);
     await approvePageDefaults(res, null);
     const body = await collect(res.device_code);
     // A duty never names the agent (30 Nov 2026): it shows beside it, in
     // the catalog's words (the official `crm-worker` is "CRM keeper").
     expect(body.agents.map((a) => [a.role, a.name])).toEqual([
       ["crm-worker", "Claude Code"],
-      ["dev-worker", "Claude Code"],
     ]);
     expect(body.agents.map((a) => a.displayName)).toEqual([
       "CRM keeper · Claude Code on devbox-2",
-      "Dev worker · Claude Code on devbox-2",
     ]);
-    const [crm, dev] = body.agents;
-    expect(crm!.agentUserId).not.toBe(dev!.agentUserId);
+    const [crm] = body.agents;
     expect(await liveKeysOf(crm!.agentUserId)).toHaveLength(1);
-    expect(await liveKeysOf(dev!.agentUserId)).toHaveLength(1);
+    const [row] = await q<{ agent_role: string | null }>(
+      `select agent_role from users where id = $1`,
+      [crm!.agentUserId]
+    );
+    expect(row!.agent_role).toBe("crm-worker");
   });
 
-  it("a concurrent insert of one job resolves to one row per job", async () => {
+  it("the same seat asking for another job reconnects the SAME agent, which wears it", async () => {
+    const [machine] = await q<{ id: string }>(
+      `select id from users where agent_type = 'machine' and agent_metadata->>'hostname' = 'devbox-2'`
+    );
+    const [cc] = await q<{ id: string }>(
+      `select id from users where host_user_id = $1 and agent_type = 'claude-code'`,
+      [machine!.id]
+    );
+    const res = await start("devbox-2", {
+      seat: "antoine",
+      seatId: "seat-antoine-devbox-2-0000",
+      agents: [],
+      rows: [
+        {
+          agentType: "claude-code",
+          role: "dev-worker",
+          roleLabel: "Dev worker",
+        },
+      ],
+    });
+    const req = await read(res.user_code);
+    expect(req.reusableComputers[0]!.recommended).toEqual([
+      {
+        rowKey: "claude-code:dev-worker",
+        action: "reconnect",
+        agentId: cc!.id,
+        reason: "this-seat",
+      },
+    ]);
+    await approvePageDefaults(res, machine!.id);
+    const body = await collect(res.device_code);
+    // The CLI saves it under the job it asked for.
+    expect(body.agents).toEqual([
+      expect.objectContaining({
+        agentUserId: cc!.id,
+        role: "dev-worker",
+        action: "reconnected",
+      }),
+    ]);
+    const [row] = await q<{ agent_role: string | null }>(
+      `select agent_role from users where id = $1`,
+      [cc!.id]
+    );
+    expect(row!.agent_role).toBe("crm-worker");
+    expect(
+      await q<{ slug: string }>(
+        `select p.slug from agent_personalities ap join personalities p on p.id = ap.personality_id
+          where ap.agent_user_id = $1`,
+        [cc!.id]
+      )
+    ).toEqual([{ slug: "dev-worker" }]);
+    expect(
+      await q(
+        `select id from users where host_user_id = $1 and agent_type = 'claude-code'`,
+        [machine!.id]
+      )
+    ).toHaveLength(1);
+  });
+
+  it("a concurrent find-or-create of two jobs resolves to ONE agent wearing both", async () => {
     const [machine] = await q<{ id: string }>(
       `select id from users where agent_type = 'machine' and agent_metadata->>'hostname' = 'devbox-2'`
     );
@@ -354,17 +410,21 @@ describe("2. two jobs, one engine, one seat", () => {
       one("dev-worker"),
       one("dev-worker"),
     ]);
-    expect(got[0]!.agentUserId).toBe(got[1]!.agentUserId);
-    expect(got[2]!.agentUserId).toBe(got[3]!.agentUserId);
-    expect(got[0]!.agentUserId).not.toBe(got[2]!.agentUserId);
-    const rows = await q<{ agent_role: string; n: number }>(
-      `select agent_role, count(*)::int n from users
-        where host_user_id = $1 and agent_type = 'codex' group by agent_role order by agent_role`,
+    expect(new Set(got.map((g) => g.agentUserId)).size).toBe(1);
+    const rows = await q<{ id: string; agent_role: string | null }>(
+      `select id, agent_role from users where host_user_id = $1 and agent_type = 'codex'`,
       [machine!.id]
     );
-    expect(rows).toEqual([
-      { agent_role: "crm-worker", n: 1 },
-      { agent_role: "dev-worker", n: 1 },
+    expect(rows).toHaveLength(1);
+    const also = await q<{ slug: string }>(
+      `select p.slug from agent_personalities ap join personalities p on p.id = ap.personality_id
+        where ap.agent_user_id = $1`,
+      [rows[0]!.id]
+    );
+    // Its default is one job, the other one it can also be (never listed twice).
+    expect([rows[0]!.agent_role, ...also.map((a) => a.slug)].sort()).toEqual([
+      "crm-worker",
+      "dev-worker",
     ]);
   });
 });
@@ -403,7 +463,8 @@ describe("3. two seats, same engine, no job", () => {
 
 describe("4. reconnect one agent", () => {
   it("re-keys only the agent ticked; its sibling, the other seat and its permission are kept", async () => {
-    // Seat antoine: CRM worker X and dev worker Y. Seat agent: its own key.
+    // Seat antoine: Claude Code as CRM worker X and Codex as dev worker Y
+    // (one agent per program per computer, 0530). Seat agent: its own key.
     const first = await start("devbox-4", {
       seat: "antoine",
       seatId: "seat-antoine-devbox-4-0000",
@@ -415,7 +476,7 @@ describe("4. reconnect one agent", () => {
           roleLabel: "CRM worker",
         },
         {
-          agentType: "claude-code",
+          agentType: "codex",
           role: "dev-worker",
           roleLabel: "Dev worker",
         },

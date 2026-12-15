@@ -3,14 +3,19 @@
  * default (or none) plus several it CAN ALSO BE, by request or when a
  * playbook step names one (`runner: { role: <slug> }`).
  *
- *  - The DEFAULT is `users.agent_role`: the default personality's slug. It
- *    stays on the agent because it is part of the agent's identity (0395's
- *    unique index: person, engine, computer, seat, role); it is set through
- *    the ONE door that checks that identity, `setAgentJob` (agent-job.ts),
- *    which also attaches its skills as the agent's `duty` preset.
+ *  - The DEFAULT is `users.agent_role`: the default personality's slug. Since
+ *    0530 it is NOT part of the agent's identity (one agent per person,
+ *    program, computer and seat: a role is something the agent wears). A
+ *    person sets it through `setAgentJob` (agent-job.ts), which also attaches
+ *    its skills as the agent's `duty` preset.
  *  - What it CAN ALSO BE is `agent_personalities`; this file is its ONE
  *    writer (tripwire `personality-writes-person-only`). The default is never
  *    listed there a second time.
+ *  - A role asked when the agent is found or made (connect, `synap agents
+ *    add --as`, pod admin's add, the device flow) is WORN by the agent those
+ *    doors find (`wearAgentRole`, called only by the identity door
+ *    `findOrCreateServiceAgentUser`): its default when it has none, else one
+ *    it can also be. Before 0530 those doors made a second agent instead.
  *
  * Which personalities an agent may hold: the ones its PERSON can wear (the
  * pod-wide ones and that person's own), read through
@@ -40,6 +45,7 @@ import { scopedDb, type AccessContext } from "../../access/index.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { setAgentJob } from "../agent-job.js";
+import { agentDutyOfRow, syncAgentDutyPractices } from "../agent-duties.js";
 import {
   getPersonality,
   toPersonalityView,
@@ -275,6 +281,106 @@ export async function removeAgentPersonality(input: {
     status,
     agent: (await readAgentPersonalities(input.callerId, agent.id))!,
   };
+}
+
+/** What wearing a role did to the agent (`wearAgentRole`). */
+export type WornAgentRole =
+  /** It had no default: the role is its default now (with its skills). */
+  | "default"
+  /** It had another default: it can also be this role now. */
+  | "also"
+  /** It already wore it (its default, or one it can also be). */
+  | "already"
+  /** No personality its person can wear has this slug: nothing changed. */
+  | "not_wearable";
+
+/**
+ * The agent `agentUserId` (of `ownerUserId`) wears `role`, asked by a door
+ * that found or made it for a role (0530: one agent per program per
+ * computer, the role is worn, never a second agent). Its default when it has
+ * none (the same writes as `setAgentJob`: the slug and its skills as the
+ * `duty` preset), else one it can also be. Never replaces a default. The
+ * door's own check of the role ran before (`resolveAgentDuty`); a slug its
+ * person cannot wear changes nothing (`not_wearable`).
+ *
+ * Called ONLY by the identity door (`findOrCreateServiceAgentUser`), whose
+ * callers carry the person's decision: the person's own click, an approval,
+ * or the request a person's computer files for their approval (tripwire
+ * `personality-writes-person-only`).
+ */
+export async function wearAgentRole(input: {
+  agentUserId: string;
+  ownerUserId: string;
+  role: string;
+}): Promise<WornAgentRole> {
+  const agent = await loadAgent(input.agentUserId);
+  if (!agent || agent.createdByUserId !== input.ownerUserId)
+    return "not_wearable";
+  if (agent.agentRole === input.role) return "already";
+  const [row] = await wearablePersonalityRows(input.ownerUserId, {
+    slugs: [input.role],
+  });
+  if (!row) return "not_wearable";
+
+  if (!agent.agentRole) {
+    // Only over no default (compare-and-set): a default set meanwhile wins,
+    // and this role is then one it can also be.
+    const set = await db.transaction(async (tx) => {
+      const updated = await tx
+        .update(users)
+        .set({ agentRole: row.slug, updatedAt: new Date() })
+        .where(and(eq(users.id, agent.id), isNull(users.agentRole)))
+        .returning({ id: users.id });
+      if (updated.length === 0) return false;
+      await syncAgentDutyPractices(tx, agent.id, agentDutyOfRow(row));
+      // Never listed twice: the default leaves "can also be".
+      await tx
+        .delete(agentPersonalities)
+        .where(
+          and(
+            eq(agentPersonalities.agentUserId, agent.id),
+            eq(agentPersonalities.personalityId, row.id)
+          )
+        );
+      return true;
+    });
+    if (set) {
+      void auditLog({
+        subjectType: "agent_user",
+        action: "update",
+        phase: "completed",
+        subjectId: agent.id,
+        userId: input.ownerUserId,
+        workspaceId: null,
+        data: {
+          kind: "agent_job",
+          via: "find_or_create",
+          before: { role: null },
+          after: { role: row.slug },
+        },
+      });
+      return "default";
+    }
+    const [now] = await db
+      .select({ agentRole: users.agentRole })
+      .from(users)
+      .where(eq(users.id, agent.id))
+      .limit(1);
+    if (now?.agentRole === row.slug) return "already";
+  }
+
+  const inserted = await db
+    .insert(agentPersonalities)
+    .values({
+      agentUserId: agent.id,
+      personalityId: row.id,
+      addedByUserId: input.ownerUserId,
+    })
+    .onConflictDoNothing()
+    .returning({ id: agentPersonalities.personalityId });
+  if (inserted.length === 0) return "already";
+  audit(input.ownerUserId, agent.id, "add", row);
+  return "also";
 }
 
 function audit(

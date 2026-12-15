@@ -1,0 +1,142 @@
+/**
+ * REAL-POSTGRES (PGlite) test for migration 0530 — one agent per program per
+ * computer (orchestration round, lane L5): the role leaves the agent identity
+ * index.
+ *
+ * Pinned: on a pod at 0395 with no role-only duplicates, the migration runs
+ * twice, drops 0395's (person, program, computer, seat, role) index and builds
+ * the (person, program, computer, seat) one; afterwards a second agent of the
+ * same program in the same place is refused whatever its role, while another
+ * OS user, another computer and computers themselves stay free. On a pod with
+ * role-only duplicates it refuses, names each group and its agents, and
+ * changes nothing.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (f: string) =>
+  readFileSync(resolve(HERE, "../migrations", f), "utf8");
+const M0530 = read("0530_one_agent_per_program_per_computer.sql");
+const M0395_INDEX = read("0395_agents_inside_a_computer.sql").match(
+  /CREATE UNIQUE INDEX IF NOT EXISTS idx_users_service_agent_identity_unique[\s\S]*?;/
+)![0];
+const BASELINE = read("0000_baseline_schema.sql");
+const USERS_BLOCK = BASELINE.slice(
+  BASELINE.indexOf("-- ─── 1. users"),
+  BASELINE.indexOf("-- ─── 2. workspaces")
+);
+
+const indexes = async (pg: PGlite) =>
+  (
+    await pg.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes WHERE tablename = 'users'`
+    )
+  ).rows.map((r) => r.indexname);
+
+/** A pod at 0395: the person, devbox, and Claude Code + Codex on it. */
+async function podAt0395(): Promise<PGlite> {
+  const pg = new PGlite();
+  await pg.exec(USERS_BLOCK);
+  await pg.exec(M0395_INDEX);
+  await pg.exec(`
+    INSERT INTO users (id, email, user_type, agent_type, created_by_user_id, host_user_id, host_seat, agent_role) VALUES
+      ('p', 'p@x', 'human', NULL, NULL, NULL, NULL, NULL),
+      ('m-devbox', 'm@x', 'agent', 'machine', 'p', NULL, NULL, NULL),
+      ('a-cc', 'a1@x', 'agent', 'claude-code', 'p', 'm-devbox', 'antoine', NULL),
+      ('a-crm', 'a2@x', 'agent', 'claude-code', 'p', 'm-devbox', 'agent', 'crm-worker'),
+      ('a-codex', 'a3@x', 'agent', 'codex', 'p', 'm-devbox', 'antoine', 'reviewer');
+  `);
+  return pg;
+}
+
+const insertAgent = (
+  pg: PGlite,
+  id: string,
+  opts: { seat?: string | null; role?: string | null; host?: string | null }
+) =>
+  pg.query(
+    `INSERT INTO users (id, email, user_type, agent_type, created_by_user_id, host_user_id, host_seat, agent_role)
+     VALUES ($1, $1 || '@x', 'agent', 'claude-code', 'p', $2, $3, $4)`,
+    [
+      id,
+      opts.host === undefined ? "m-devbox" : opts.host,
+      opts.seat ?? null,
+      opts.role ?? null,
+    ]
+  );
+
+describe("migration 0530 — one agent per program per computer", () => {
+  it("swaps the identity index for the place index, twice", async () => {
+    const pg = await podAt0395();
+    await pg.exec(M0530);
+    await pg.exec(M0530);
+    const idx = await indexes(pg);
+    expect(idx).toContain("idx_users_service_agent_place_unique");
+    expect(idx).not.toContain("idx_users_service_agent_identity_unique");
+    // Nothing moved: the roles are still each agent's default.
+    const { rows } = await pg.query<{ id: string; agent_role: string | null }>(
+      `SELECT id, agent_role FROM users WHERE agent_role IS NOT NULL ORDER BY id`
+    );
+    expect(rows).toEqual([
+      { id: "a-codex", agent_role: "reviewer" },
+      { id: "a-crm", agent_role: "crm-worker" },
+    ]);
+    await pg.close();
+  });
+
+  it("afterwards a role no longer makes a second agent in the same place", async () => {
+    const pg = await podAt0395();
+    // Before 0530: another role on the same computer and OS user is another agent.
+    await insertAgent(pg, "a-before", { seat: "antoine", role: "dev-worker" });
+    await pg.exec(`DELETE FROM users WHERE id = 'a-before'`);
+    await pg.exec(M0530);
+    await expect(
+      insertAgent(pg, "a-dev", { seat: "antoine", role: "dev-worker" })
+    ).rejects.toThrow(/idx_users_service_agent_place_unique/);
+    await expect(
+      insertAgent(pg, "a-plain", { seat: "agent", role: null })
+    ).rejects.toThrow(/idx_users_service_agent_place_unique/);
+    // Another OS user, another computer (or none) and a computer stay free.
+    await insertAgent(pg, "a-other-seat", { seat: "ops", role: "crm-worker" });
+    await insertAgent(pg, "a-nohost", { host: null });
+    await expect(insertAgent(pg, "a-nohost-2", { host: null })).rejects.toThrow(
+      /idx_users_service_agent_place_unique/
+    );
+    await pg.exec(
+      `INSERT INTO users (id, email, user_type, agent_type, created_by_user_id) VALUES ('m-2', 'm2@x', 'agent', 'machine', 'p')`
+    );
+    await pg.close();
+  });
+
+  it("refuses on a pod with role-only duplicates, naming them, and changes nothing", async () => {
+    const pg = await podAt0395();
+    // Two jobs of Claude Code for the same OS user: allowed by 0395.
+    await insertAgent(pg, "a-dev", { seat: "agent", role: "dev-worker" });
+    await insertAgent(pg, "a-nohost-1", { host: null, role: "crm-worker" });
+    await insertAgent(pg, "a-nohost-2", { host: null, role: null });
+    let message = "";
+    try {
+      await pg.exec(M0530);
+    } catch (err) {
+      message = String((err as Error).message);
+    }
+    expect(message).toMatch(/^0530: 2 place\(s\)/);
+    expect(message).toContain(
+      "program claude-code, computer m-devbox, OS user agent: agents a-crm (role crm-worker), a-dev (role dev-worker)"
+    );
+    expect(message).toContain(
+      "computer none, OS user none: agents a-nohost-1 (role crm-worker), a-nohost-2 (no role)"
+    );
+    // Codex and the plain Claude Code of another OS user are not named.
+    expect(message).not.toContain("a-codex");
+    expect(message).not.toContain("a-cc ");
+    const idx = await indexes(pg);
+    expect(idx).toContain("idx_users_service_agent_identity_unique");
+    expect(idx).not.toContain("idx_users_service_agent_place_unique");
+    await pg.close();
+  });
+});

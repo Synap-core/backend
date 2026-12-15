@@ -38,7 +38,6 @@ import {
 import {
   UnknownAgentDutyError,
   resolveAgentDuty,
-  syncAgentDutyPractices,
 } from "../../../services/agent-duties.js";
 
 import {
@@ -791,12 +790,14 @@ export function registerSetupRoutes(app: HubHono): void {
     // 0395 — the agent's DUTY, optional (0469, 30 Nov 2026): `role` a slug
     // of the pod's duty catalog ("crm-worker"); `roleLabel` the name an
     // older CLI sent beside the slug it derived from free text ("CRM
-    // keeper" → `crm-keeper`), matched against the duties' names. Part of
-    // the agent's identity: the same engine with another duty on the same
-    // computer and seat is another agent, with its own key, permissions and
-    // history. Omitted: the engine's plain agent, as before. A value the pod
-    // does not list is REFUSED with the list (D5): nothing is created from
-    // free text.
+    // keeper" → `crm-keeper`), matched against the duties' names. NOT part
+    // of the agent's identity (0530: one agent per program per computer):
+    // the engine's agent on this computer and seat WEARS it (its default when
+    // it has none, else one it can also be; `findOrCreateServiceAgentUser`).
+    // `synap agents add --as` on a computer whose engine already has its key
+    // asks with `idempotent`, so the role is worn and no key is minted.
+    // Omitted: nothing is worn. A value the pod does not list is REFUSED
+    // with the list (D5): nothing is created from free text.
     const askedRole: string | null =
       typeof body.role === "string" && body.role.trim()
         ? body.role.trim()
@@ -1352,10 +1353,9 @@ export function registerSetupRoutes(app: HubHono): void {
       });
 
       const agentUserId = provisioned.agentUserId;
-      // Its duty's skills ride with it (its `duty` preset); a preset is no
-      // grant, so it is attached at filing like the template's practices.
-      if (duty && !provisioned.alreadyValid)
-        await syncAgentDutyPractices(db, agentUserId, duty);
+      // A duty's skills rode with it at the identity door when it became the
+      // agent's default (its `duty` preset; a preset is no grant, so it is
+      // attached at filing like the template's practices).
 
       if (provisioned.alreadyValid) {
         return c.json({

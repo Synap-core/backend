@@ -5,8 +5,9 @@
  *   1. CLICK (a signed-in person, proof of presence: `machines.addAgent`).
  *      The click IS the approval. The pod makes the agent on that computer
  *      (the ONE identity door, `findOrCreateServiceAgentUser`, resolved by
- *      person × program × computer × seat × duty, so a second click finds the
- *      same agent), sets its posture, links its template, and queues ONE
+ *      person × program × computer × seat, so a second click finds the same
+ *      agent; a duty asked is worn by it, 0530), sets its posture, links its
+ *      template, and queues ONE
  *      `agent_add` host job for the computer. A second click while that job
  *      is open returns it (`uq_host_jobs_one_open_agent_add`).
  *   2. LEASE (the computer's host runner, `jobKinds: ["agent_add"]`): the
@@ -62,10 +63,7 @@ import {
   findOrCreateServiceAgentUser,
   provisionSurfaceAgentKey,
 } from "./agent-identity-service.js";
-import {
-  resolveAgentDutyForTrpc,
-  syncAgentDutyPractices,
-} from "./agent-duties.js";
+import { resolveAgentDutyForTrpc } from "./agent-duties.js";
 import { linkAgentToTemplate } from "./agent-templates/link.js";
 import { loadTemplateToolSurface } from "./agent-templates/installed.js";
 import {
@@ -155,16 +153,16 @@ async function hostRunnerSeat(machine: {
 }
 
 /**
- * The person's agent of this program on this computer, seat and duty: the
- * identity the one key door resolves (`findOrCreateServiceAgentUser`, oldest
- * first), read without creating anything. Null: none.
+ * The person's agent of this program on this computer and seat: the identity
+ * the one key door resolves (`findOrCreateServiceAgentUser`, oldest first),
+ * read without creating anything. Whatever its role (0530: one agent per
+ * program per computer). Null: none.
  */
 async function agentOnComputer(q: {
   personId: string;
   agentType: string;
   machineId: string;
   seat: string | null;
-  role: string | null;
 }): Promise<{ id: string; templateSlug: string | null } | null> {
   const [row] = await db
     .select({ id: users.id, templateSlug: users.agentTemplateSlug })
@@ -176,8 +174,7 @@ async function agentOnComputer(q: {
         eq(users.createdByUserId, q.personId),
         eq(users.isPersonalAgent, false),
         eq(users.hostUserId, q.machineId),
-        q.seat ? eq(users.hostSeat, q.seat) : isNull(users.hostSeat),
-        q.role ? eq(users.agentRole, q.role) : isNull(users.agentRole)
+        q.seat ? eq(users.hostSeat, q.seat) : isNull(users.hostSeat)
       )
     )
     .orderBy(asc(users.createdAt))
@@ -185,11 +182,10 @@ async function agentOnComputer(q: {
   return row ?? null;
 }
 
-/** The person's agent of this program and duty on NO computer, if any. */
+/** The person's agent of this program on NO computer, if any (any role). */
 async function computerlessAgent(q: {
   personId: string;
   agentType: string;
-  role: string | null;
 }): Promise<string | null> {
   const [row] = await db
     .select({ id: users.id })
@@ -200,8 +196,7 @@ async function computerlessAgent(q: {
         eq(users.agentType, q.agentType),
         eq(users.createdByUserId, q.personId),
         eq(users.isPersonalAgent, false),
-        isNull(users.hostUserId),
-        q.role ? eq(users.agentRole, q.role) : isNull(users.agentRole)
+        isNull(users.hostUserId)
       )
     )
     .limit(1);
@@ -308,8 +303,28 @@ export async function addAgentToComputer(args: {
     agentType,
     machineId: machine.id,
     seat,
-    role,
   };
+  // The SAME identity the key door resolves at collect (same metadata), so
+  // the agent made here is the one its key is minted for. An agent already
+  // here is found again and WEARS the duty asked (0530: one agent per program
+  // per computer); a new one takes it as its default, with its skills.
+  const identityDoor = async () =>
+    (
+      await findOrCreateServiceAgentUser({
+        creatorId: args.personId,
+        agentType,
+        label: resolveServiceName(agentType),
+        metadata: {
+          description: `${shown} — added from pod admin`,
+          capabilities: aiDefaultCapabilities(),
+        },
+        createdVia: "ui",
+        hostUserId: machine.id,
+        hostSeat: seat,
+        agentRole: role,
+        logger,
+      })
+    ).agentUserId;
 
   const existing = await agentOnComputer(identity);
   if (existing) {
@@ -331,6 +346,8 @@ export async function addAgentToComputer(args: {
     if (waiting) {
       if (waiting.templateSlug !== template.slug)
         throw otherTemplate(shown, waiting.templateSlug);
+      // The agent waiting for its key wears the duty this click asks.
+      if (role) await identityDoor();
       return {
         status: "queued",
         jobId: waiting.id,
@@ -340,11 +357,15 @@ export async function addAgentToComputer(args: {
         alreadyQueued: true,
       };
     }
+    // One agent per program per computer (0530): a duty is worn by the
+    // agent already working here, given on its page, never a second agent.
     if (await hasLiveKey(existing.id))
       throw refused(
         "CONFLICT",
         "already_here",
-        `${shown} is already on this computer.`
+        duty
+          ? `${resolveServiceName(agentType)} is already on ${machine.name ?? "this computer"}. Give it the ${duty.label} duty on its page instead of adding a second one.`
+          : `${shown} is already on this computer.`
       );
   } else if (await computerlessAgent(identity)) {
     throw refused(
@@ -354,27 +375,10 @@ export async function addAgentToComputer(args: {
     );
   }
 
-  // The SAME identity the key door resolves at collect (same metadata), so
-  // the agent made here is the one its key is minted for. No computer-less
-  // agent exists (refused above), so nothing is adopted here.
-  const agentUserId =
-    existing?.id ??
-    (
-      await findOrCreateServiceAgentUser({
-        creatorId: args.personId,
-        agentType,
-        label: resolveServiceName(agentType),
-        metadata: {
-          description: `${shown} — added from pod admin`,
-          capabilities: aiDefaultCapabilities(),
-        },
-        createdVia: "ui",
-        hostUserId: machine.id,
-        hostSeat: seat,
-        agentRole: role,
-        logger,
-      })
-    ).agentUserId;
+  // No computer-less agent exists (refused above), so nothing is adopted.
+  const agentUserId = await identityDoor();
+  if (existing && agentUserId !== existing.id)
+    throw new Error("agent_add: the identity door found another agent");
 
   // Posture FIRST, before any key exists (the device door's rule): the mode
   // the person chose, else ask-first for an agent nobody configured yet.
@@ -383,7 +387,6 @@ export async function addAgentToComputer(args: {
     args.personId,
     args.writeMode ?? null
   );
-  if (duty) await syncAgentDutyPractices(db, agentUserId, duty);
   // The click is the approval: the template applies now (never a second step).
   await linkAgentToTemplate(agentUserId, template.slug);
 
@@ -477,7 +480,7 @@ async function dutyLabelOf(
  * The collect: the computer holding the running `agent_add` job takes the
  * agent's key, ONCE. Claimed first (`claimAgentAddKey`); then the agent the
  * click made must still be there, as it was (this person's, on this
- * computer, seat and duty), or nothing is minted (`AGENT_CHANGED`: a removed
+ * computer and seat), or nothing is minted (`AGENT_CHANGED`: a removed
  * agent never comes back through the find-or-create door). Then minted by
  * the ONE key door as the device flow mints an added agent's: live at once,
  * its grant clipped to the computer's, the agent's earlier keys replaced; its
@@ -501,7 +504,6 @@ export async function collectAgentAddKey(input: {
     agentType: spec.agentType,
     machineId: job.machineUserId,
     seat: spec.seat,
-    role: spec.role,
   });
   if (!agent || agent.id !== spec.agentUserId)
     return { ok: false, code: "AGENT_CHANGED" };

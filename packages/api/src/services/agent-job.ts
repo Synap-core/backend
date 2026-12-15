@@ -13,11 +13,12 @@
  * are separate"); renaming is its own action (`agentUsers.update`). The
  * duty's skills ride with it as the agent's `duty` preset.
  *
- * Person-only (the router refuses every key) and owner-only. Refuses a
- * combination another agent already holds (the identity is one per person,
- * engine, computer, seat and role: 0395's unique index), and a seat change on
- * an agent that already has one (moving a duty to another OS user is a new
- * agent: it is a new place). Audited.
+ * Person-only (the router refuses every key) and owner-only. The duty is
+ * never part of the identity (0530: one agent per person, engine, computer
+ * and seat), so a duty change never collides; a seat given to an agent made
+ * before seats is refused when another agent already holds that place, and a
+ * seat change on an agent that already has one is refused (another OS user
+ * is a new agent: it is a new place). Audited.
  */
 import { TRPCError } from "@trpc/server";
 import { and, db, eq, ne, isNull } from "@synap/database";
@@ -107,8 +108,8 @@ export async function setAgentJob(
     seat = askedSeat;
   }
 
-  // The identity it would take must be free (0395's unique index, checked
-  // first so the refusal names the holder).
+  // The place it would take must be free (0530's unique index, checked
+  // first so the refusal names the holder). The duty is not in it.
   const [holder] = await db
     .select({ id: users.id, name: users.name })
     .from(users)
@@ -122,8 +123,7 @@ export async function setAgentJob(
         agent.hostUserId
           ? eq(users.hostUserId, agent.hostUserId)
           : isNull(users.hostUserId),
-        seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat),
-        role ? eq(users.agentRole, role) : isNull(users.agentRole)
+        seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat)
       )
     )
     .limit(1);
@@ -170,7 +170,7 @@ function taken(holderName: string | null): never {
   throw new TRPCError({
     code: "CONFLICT",
     message: holderName
-      ? `${holderName} already has this duty on this computer for this OS user.`
-      : "Another agent already has this duty on this computer for this OS user.",
+      ? `${holderName} already runs on this computer for this OS user.`
+      : "Another agent already runs on this computer for this OS user.",
   });
 }

@@ -90,14 +90,23 @@ describe("recommendRowAction — by evidence", () => {
       })
     ).toMatchObject({ action: "add", reason: "other-seat" });
   });
-  it("a job is its own agent: the CRM worker never matches the dev worker", () => {
-    const crm = [agent({ role: "crm-worker", liveKeyLastUsedAt: null })];
+  it("a job never picks the agent (0530): the dev worker row reconnects the CRM worker's agent", () => {
+    const crm = [
+      agent({ seat: "agent", role: "crm-worker", liveKeyLastUsedAt: null }),
+    ];
     expect(
       rec({
         row: { agentType: "claude-code", role: "dev-worker" },
         agents: crm,
       })
-    ).toEqual({ action: "add", agentId: null, reason: "new" });
+    ).toEqual({ action: "reconnect", agentId: "a-crm", reason: "this-seat" });
+    // An idle seat-less agent with another job is reconnected too.
+    expect(
+      rec({
+        row: { agentType: "claude-code", role: "dev-worker" },
+        agents: [agent({ role: "crm-worker", liveKeyLastUsedAt: null })],
+      })
+    ).toEqual({ action: "reconnect", agentId: "a-crm", reason: "idle" });
   });
 });
 

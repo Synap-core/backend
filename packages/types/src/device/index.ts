@@ -418,13 +418,14 @@ export function agentInUse(a: EvidenceAgent, now: number): boolean {
 
 /**
  * THE default for one row on a known computer (D5: by evidence, never by
- * hostname). In order:
- *   1. this OS user's own agent (same seat, engine, job) → reconnect it;
+ * hostname). The row's job never picks the agent (0530: one agent per
+ * program per computer; the agent found wears the job). In order:
+ *   1. this OS user's own agent (same seat, engine) → reconnect it;
  *   2. an agent made before seats (or by an older CLI) whose NEWEST key this
  *      seat holds → reconnect (and claim) it;
  *   3. such an agent whose key has not been used for 24 h → reconnect it;
- *   4. otherwise, when the person has an agent of this engine and job that
- *      runs on NO computer (`movable`) and nothing on this computer holds its
+ *   4. otherwise, when the person has an agent of this engine that runs on
+ *      NO computer (`movable`) and nothing on this computer holds its
  *      place → MOVE it here: the same agent, never a second one (founder,
  *      29 Nov 2026: no more duplicate agents);
  *   5. otherwise → add a new agent: an agent in use, or another OS user's,
@@ -465,10 +466,7 @@ function recommendOnComputer(input: {
   agents: readonly EvidenceAgent[];
   now: number;
 }): Omit<DeviceRowRecommendation, "rowKey"> {
-  const role = input.row.role ?? null;
-  const same = input.agents.filter(
-    (a) => a.agentType === input.row.agentType && (a.role ?? null) === role
-  );
+  const same = input.agents.filter((a) => a.agentType === input.row.agentType);
   if (input.seat) {
     const own = same.find((a) => a.seat === input.seat);
     if (own)
