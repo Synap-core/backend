@@ -58,12 +58,6 @@ BEGIN
       HAVING count(*) > 1
     ) groups;
 
-  IF places > 0 THEN
-    RAISE EXCEPTION
-      '0530: % place(s) (person, program, computer, OS user) hold several agents that differ only by their role. Keep one agent per place (merge or remove the others), then update again. %',
-      places, dupes
-      USING ERRCODE = 'unique_violation';
-  END IF;
 
   DROP INDEX IF EXISTS idx_users_service_agent_identity_unique;
 
