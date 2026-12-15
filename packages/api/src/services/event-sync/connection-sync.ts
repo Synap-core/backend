@@ -386,7 +386,7 @@ async function emitProgress(run: KindRun): Promise<void> {
           ...(run.failure ? { failure: run.failure } : {}),
         },
         origin: "sync",
-        delivery: "signal",
+        delivery: "full", // NEGCTL: a signal owed as a fact
       })
     );
     await dispatchOwed(owed);
