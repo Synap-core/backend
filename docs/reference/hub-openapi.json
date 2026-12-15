@@ -7768,7 +7768,11 @@
           "requires": {},
           "run": {},
           "wake": {},
-          "timeoutSeconds": { "type": ["integer", "null"] }
+          "timeoutSeconds": { "type": ["integer", "null"] },
+          "official": {
+            "type": "boolean",
+            "description": "One of Synap's own templates: installed from the official source and published by the official vendor. A computer re-pins a changed wake of an official template without a terminal; any other template's change asks."
+          }
         },
         "required": [
           "slug",
