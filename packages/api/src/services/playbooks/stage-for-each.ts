@@ -517,6 +517,8 @@ async function startBatch(
 export async function pumpFanOut(stageRunId: string): Promise<{
   started: string[];
   finished: SettleStageChildResult | null;
+  /** The pump broke (logged): what it did stands; run it again. */
+  error?: string;
 }> {
   const started: string[] = [];
   let finished: SettleStageChildResult | null = null;
@@ -568,6 +570,11 @@ export async function pumpFanOut(stageRunId: string): Promise<{
     finished = await finishIfAllEnded(stageRunId);
   } catch (err) {
     logger.error({ err, stageRunId }, "for each: starting batches failed");
+    return {
+      started,
+      finished,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
   return { started, finished };
 }
@@ -711,7 +718,15 @@ export async function settleFanOutChild(p: {
           : {}),
       });
     });
-    if (!fanOut) return { status: "settled_already" };
+    if (!fanOut) {
+      // Settled already. A settle whose pump broke after the batch was
+      // written (its retry lands here) is pumped again: the pump is a
+      // compare-and-set, so a step that has nothing left to start or finish
+      // is left as it is.
+      const again = await pumpFanOut(stageOf.stageRunId);
+      if (again.error) return { status: "settle_failed", error: again.error };
+      return again.finished ?? { status: "settled_already" };
+    }
     if (status !== "done") {
       // A failed child does not fail the parent: it stops blocking it.
       const { removeSessionBlocker } =
@@ -726,9 +741,14 @@ export async function settleFanOutChild(p: {
     }
     // The next waiting batch takes the freed place; the step ends with the
     // last batch.
-    const { finished } = await pumpFanOut(stageOf.stageRunId);
+    const pumped = await pumpFanOut(stageOf.stageRunId);
+    // The batch is settled; the pump is judged again (see above).
+    if (pumped.error) return { status: "settle_failed", error: pumped.error };
     return (
-      finished ?? { status: "fan_out_waiting", failed: failedParts(fanOut) }
+      pumped.finished ?? {
+        status: "fan_out_waiting",
+        failed: failedParts(fanOut),
+      }
     );
   } catch (err) {
     logger.error(

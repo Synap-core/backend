@@ -51,7 +51,10 @@ import {
 import type { WaitEffectOutside } from "@synap/jobs/workers/waits.js";
 import { sessionStageRuns } from "@synap/database/schema";
 import { runWorkerOf, type RunWorker } from "../runs/run-holder.js";
-import { sessionClosedAs } from "@synap-core/types/focus-sessions";
+import {
+  sessionClosedAs,
+  TERMINAL_SESSION_STATUSES,
+} from "@synap-core/types/focus-sessions";
 import { closedNotDoneRecordedSql } from "../focus-sessions/session-closed-as.js";
 import {
   resolveStageGate,
@@ -236,15 +239,14 @@ export async function spawnStageChildRun(p: {
       error: `nothing was started (${"skipped" in started ? String(started.skipped) : "no session"}).`,
     };
   }
-  await bindStageChildSettle(stageOf, child.id, p.session);
   return { child };
 }
 
 /**
  * Bind the Wait that settles the step when this child run ENDS (W5a: the
  * one path; it replaced the close reactor). Both spawners call it: a step
- * that `uses` a playbook ({@link spawnStageChildRun}) and each batch of a
- * `forEach` step (`stage-for-each.ts`). A refused bind is logged by the door
+ * that `uses` a playbook ({@link startStageChild}, once its step row waits
+ * on the child) and each batch of a `forEach` step (`stage-for-each.ts`). A refused bind is logged by the door
  * and leaves the start as it is. Never throws.
  */
 export async function bindStageChildSettle(
@@ -400,6 +402,13 @@ export async function startStageChild(p: {
       .update(sessionStageRuns)
       .set({ status: "waiting_child", childSessionId: child.id })
       .where(eq(sessionStageRuns.id, p.stageRunId));
+    // Its end settles the step through its Wait (W5a), bound once the step
+    // waits on it: a Wait met before would find no step to settle.
+    await bindStageChildSettle(
+      { sessionId: session.id, stageRunId: p.stageRunId },
+      child.id,
+      session
+    );
     await roomLine(
       session,
       `Step ${stageName} is its own run: "${child.title ?? child.goal}". This run goes on when it is done.`,
@@ -510,12 +519,15 @@ export type SettleStageChildResult =
       failed: number[];
       toStage?: string;
     }
-  /** Settling a `forEach` child broke (logged): nothing was settled. */
+  /** Settling broke (logged): judged again; a part may be settled. */
   | { status: "settle_failed"; error: string };
 
 /**
  * A child run that works a step closed: settle the step (see the header).
- * Never throws.
+ * Never throws. A fault (a lost connection, a write that broke) is
+ * `settle_failed`, judged again, NEVER `not_a_step`: that one ends the Wait
+ * for good, and the step would never settle. A retry after the step row
+ * was settled reads `settled_already`.
  */
 export async function settleStageChild(
   childSessionId: string
@@ -527,7 +539,10 @@ export async function settleStageChild(
       { err, childSessionId },
       "stage child: settling the parent step failed"
     );
-    return { status: "not_a_step" };
+    return {
+      status: "settle_failed",
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
@@ -548,7 +563,7 @@ async function settleStageChildUnsafe(
   const stageOf = child ? readStageOf(child.metadata) : null;
   if (!child || !stageOf) return { status: "not_a_step" };
   const ended = child.status as string;
-  if (ended !== "closed" && ended !== "cancelled" && ended !== "failed") {
+  if (!(TERMINAL_SESSION_STATUSES as readonly string[]).includes(ended)) {
     return { status: "not_a_step" };
   }
   // Only a close can be a close-anyway: cancelled and failed are not done regardless.
@@ -776,6 +791,12 @@ export const STAGE_CHILD_SETTLE_RETRY_S = 300;
 export const settleStageChildWaitEffect: WaitEffectOutside = {
   origins: [STAGE_CHILD_WAIT_ORIGIN],
   leaseSeconds: STAGE_CHILD_SETTLE_RETRY_S,
+  // The settle MOVES (it resumes the parent and advances its step), so the
+  // chain guard applies, as the reactions' rule has it for a move (R4's
+  // `hearsUnchained` lets a rule hear a chained fact for its ACTS only; a
+  // move stays capped): a child whose end came at the depth cap ends this
+  // Wait `chain_depth`, a guard that is said, never a silent loop.
+  moves: true,
   async run({ effect }) {
     const childSessionId = effect.params?.childSessionId;
     if (typeof childSessionId !== "string") {

@@ -508,6 +508,57 @@ describe("the child's end settles the step through its Wait (W5a)", () => {
       { state: "superseded", outcome_code: "settled_already" },
     ]);
   });
+  it("a fault while settling is judged again, never ends the Wait: the step settles once it passes (review of #2004)", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    await moveChild(childId, "closed");
+    await endChild(childId, "closed");
+    // The retry's own job (the tick is the backstop).
+    (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+      send: async () => "job",
+    };
+    const job = { waitId: wait!.id, eventId: null, why: "event" as const };
+    const blip = vi
+      .spyOn(database.db.query.focusSessions, "findFirst")
+      .mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+    expect(await evaluateWait(job)).toBe("deferred");
+    blip.mockRestore();
+    expect(await settleWaitsOf(sessionId)).toMatchObject([
+      { state: "waiting" },
+    ]);
+    expect((await stepRow(sessionId, "render")).status).toBe("waiting_child");
+    // Past its retry delay: the settle passes, the step settles once.
+    expect(await evaluateWait(job, new Date(Date.now() + 301_000))).toBe(
+      "fired"
+    );
+    expect((await stepRow(sessionId, "render")).status).toBe("done");
+    expect((await session(sessionId)).current_stage).toBe("publish");
+    delete (globalThis as Record<string, unknown>).__synap_pg_boss__;
+  });
+
+  it("a child that ended with no Wait (between the deploy and the backfill): the backfill binds one, judged at once, and the step settles (review of #2004)", async () => {
+    const { sessionId, entered } = await startParent(PARENT_ON_FAIL);
+    const childId = entered.stageRun!.childSessionId!;
+    // Started before the deploy: no Wait was bound for it.
+    await q(
+      `delete from waits where origin = 'stage_child' and subject_id = $1`,
+      [sessionId]
+    );
+    await moveChild(childId, "cancelled");
+    const counts = await database.backfillStageChildWaits(database.db);
+    const [wait] = await settleWaitsOf(sessionId);
+    expect(wait).toMatchObject({ state: "waiting" });
+    expect(counts.endedWaitIds).toContain(wait!.id);
+    expect(
+      await evaluateWait({ waitId: wait!.id, eventId: null, why: "birth" })
+    ).toBe("fired");
+    expect((await stepRow(sessionId, "render")).status).toBe("cancelled");
+    // Settled: a second backfill finds nothing still waited on.
+    expect(
+      (await database.backfillStageChildWaits(database.db)).endedWaitIds
+    ).not.toContain(wait!.id);
+  });
 });
 
 describe("the child closes", () => {
