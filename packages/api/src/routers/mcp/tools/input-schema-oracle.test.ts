@@ -86,7 +86,21 @@ const ALIAS_INTENT_MAX =
 const RESOLVES_WHEN =
   "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
 
+const TIMELINE_RANGE =
+  "synap_get_timeline reads what happened over a range (time plan 298c8e20 slice 10, D1: no new tool); its fields carry no description to keep the tool under ~400 tokens (the range is taught in system/synap/lenses), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
+  "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
+  "synap_get_timeline.properties.pr.description": TIMELINE_RANGE,
+  "synap_get_timeline.properties.from": TIMELINE_RANGE,
+  "synap_get_timeline.properties.to": TIMELINE_RANGE,
+  "synap_get_timeline.properties.preset": TIMELINE_RANGE,
+  "synap_get_timeline.properties.workspaceId": TIMELINE_RANGE,
+  "synap_get_timeline.properties.subjectIds": TIMELINE_RANGE,
+  "synap_get_timeline.properties.subjectTypes": TIMELINE_RANGE,
+  "synap_get_timeline.properties.types": TIMELINE_RANGE,
+  "synap_get_timeline.properties.cursor": TIMELINE_RANGE,
   "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
   "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   ...Object.fromEntries(

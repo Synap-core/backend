@@ -86,71 +86,88 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     ]);
   });
 
-  it("shows a member only what they act on (founder, 15 Dec 2026, managed pods U3)", () => {
-    // A member, and a pod owner who keeps operations off (the proxy shows
-    // them the member console), see their work and their team. Engine,
-    // Tools, Know-how, Marketplace, Apps and Devices belong to whoever runs
-    // the pod: never a row of the member's menu. Their pages stay open by
-    // link (route-policy MEMBER_CONSOLE_PATHS is unchanged), and the
-    // member's own Apps and Devices are in the account menu (top-nav.tsx).
-    expect(sections("member")).toEqual([
+  it("shows an owner who keeps operations off the full member console (founder, 15 Dec 2026)", () => {
+    // Shown the member console, the admin gate kept: the full Your pod and
+    // Team groups, and Apps and Devices from Your network, each section
+    // whole and leading where an admin's does (they open every page).
+    // Sources, AI providers and Running the pod stay out.
+    const owner = navFor("member", "admin");
+    expect(
+      owner.map((g) => [g.label, g.sections.map((s) => s.section.id)])
+    ).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Team", ["people"]],
+      ["Your pod", ["data", "engine", "tools", "knowhow", "display"]],
+      ["Team", ["people", "agents", "permissions"]],
+      ["Your network", ["apps", "devices"]],
     ]);
-    const rows = navFor("member").flatMap((g) => g.sections);
-    const row = (id: string) => rows.find((s) => s.section.id === id);
-    expect(row("spaces")?.href).toBe("/workspaces");
-    expect(row("projects")?.href).toBe("/projects");
-    expect(row("people")?.href).toBe("/members");
-    expect(row("people")?.pages).toEqual([]);
-    for (const id of [
-      "engine",
-      "tools",
-      "knowhow",
-      "marketplace",
-      "apps",
-      "devices",
-      // Never a member's in the first place.
-      "agents",
-      "permissions",
-      "status",
-      "safety",
-    ]) {
-      expect(row(id), id).toBeUndefined();
-    }
-    // An admin keeps every one of those rows.
-    const adminRows = navFor("admin").flatMap((g) => g.sections);
-    for (const id of [
-      "engine",
-      "tools",
-      "knowhow",
-      "marketplace",
-      "apps",
-      "devices",
-    ]) {
+    const admin = navFor("admin").flatMap((g) => g.sections);
+    for (const view of owner.flatMap((g) => g.sections)) {
+      const same = admin.find((s) => s.section.id === view.section.id);
+      expect(view.href, view.section.id).toBe(same?.href);
       expect(
-        adminRows.some((s) => s.section.id === id),
-        id
-      ).toBe(true);
+        view.pages.map((p) => p.id),
+        view.section.id
+      ).toEqual(same?.pages.map((p) => p.id));
     }
   });
 
-  it("keeps the pages it takes out of the member's menu open to them by link", () => {
-    // Out of the menu is not out of reach: the member's own pages and the
-    // floored lists still open (route-policy decides that, never the nav).
-    for (const id of [
+  it("shows a plain member the same console with only the doors they may open", () => {
+    // No dead doors: a section is drawn when a page under it is the
+    // member's to open, and lists only those. Data, Display, Agents and
+    // Permissions hold none, so they are omitted; Apps and Devices lead to
+    // the member's own self-service pages.
+    expect(sections("member")).toEqual([
+      [null, ["home", "review"]],
+      ["Your work", ["spaces", "projects"]],
+      ["Your pod", ["engine", "tools", "knowhow"]],
+      ["Team", ["people"]],
+      ["Your network", ["apps", "devices"]],
+    ]);
+    const rows = navFor("member").flatMap((g) => g.sections);
+    const row = (id: string) => rows.find((s) => s.section.id === id);
+    expect(row("engine")?.href).toBe("/processes");
+    expect(row("engine")?.pages.map((p) => p.id)).toEqual([
       "processes",
       "automations",
-      "tools",
-      "skills",
-      "rules",
-      "marketplace",
-    ] as const) {
-      expect(navVisibleTo(navItem(id), "member"), id).toBe(true);
+    ]);
+    expect(row("tools")?.href).toBe("/tools");
+    expect(row("knowhow")?.href).toBe("/knowhow/skills");
+    // Personalities is an admin page: not listed.
+    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["skills", "rules"]);
+    expect(row("people")?.href).toBe("/members");
+    expect(row("apps")?.href).toBe("/my-connections");
+    expect(row("devices")?.href).toBe("/my-devices");
+  });
+
+  it("keeps Sources, AI providers and Running the pod out of the member console, whoever is shown it", () => {
+    for (const opens of ["member", "admin"] as const) {
+      const ids = navFor("member", opens).flatMap((g) =>
+        g.sections.map((s) => s.section.id)
+      );
+      for (const id of [
+        "sources",
+        "aiProviders",
+        "marketplace",
+        "status",
+        "safety",
+        "updates",
+      ]) {
+        expect(ids, `${opens}: ${id}`).not.toContain(id);
+      }
     }
-    expect(navSection("apps").memberHref).toBe("/my-connections");
-    expect(navSection("devices").memberHref).toBe("/my-devices");
+    // An admin keeps every one of those rows.
+    const admin = navFor("admin").flatMap((g) =>
+      g.sections.map((s) => s.section.id)
+    );
+    for (const id of ["sources", "aiProviders", "marketplace", "status"]) {
+      expect(admin, id).toContain(id);
+    }
+  });
+
+  it("keeps Marketplace open to a member by link, out of their menu", () => {
+    expect(navVisibleTo(navItem("marketplace"), "member")).toBe(true);
+    expect(navSection("marketplace").memberMenu).toBe(false);
   });
 
   it("lists, under a member's section, only the pages their role opens", () => {
@@ -619,13 +636,19 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
         .sort();
     expect(pages("member")).toEqual(
       [
+        "automations",
         "home",
         "members",
+        "processes",
         "projects",
         "review",
+        "rules",
+        "skills",
         "spaces",
-        // Engine, Tools, Know-how and Marketplace left a member's menu
-        // (founder, 15 Dec 2026, managed pods U3): fewer rows, never more.
+        "tools",
+        // Engine, Tools and Know-how came back to the member console
+        // (founder, 15 Dec 2026), pages a member already opened by link;
+        // Marketplace stays out of it.
       ].sort()
     );
     // A member's row never leads to an admin hub.

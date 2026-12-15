@@ -24,6 +24,7 @@ describe("cornerMarkWords: what the request does, in words", () => {
 });
 
 describe("decidedLineOf: who decided, and whether Undo is offered", () => {
+  const ME = "e418d146-e495-4b8a-8e8b-985f9f885431";
   const decidedBy = (name: string) => ({
     kind: "decided" as const,
     name,
@@ -34,7 +35,8 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
     const line = decidedLineOf({
       status: "approved",
       who: decidedBy("Grace Hopper"),
-      identity: "Grace Hopper",
+      viewerUserId: ME,
+      deciderUserId: ME,
       revertable: true,
     });
     expect(line).toEqual({
@@ -50,7 +52,8 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
       decidedLineOf({
         status: "approved",
         who: decidedBy("Ada"),
-        identity: "Grace Hopper",
+        viewerUserId: ME,
+        deciderUserId: "0e0403a8-7fc4-43da-8d59-b9d2d13b4dd1",
         revertable: true,
       })?.words
     ).toBe("Approved by Ada");
@@ -102,7 +105,8 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
     const base = {
       status: "approved",
       who: decidedBy("Grace Hopper"),
-      identity: "Grace Hopper",
+      viewerUserId: ME,
+      deciderUserId: ME,
     };
     expect(decidedLineOf({ ...base, revertable: false })?.undo).toBe(false);
     expect(decidedLineOf({ ...base, revertable: null })?.undo).toBe(false);
@@ -116,7 +120,8 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
       decidedLineOf({
         status: "rejected",
         who: decidedBy("Grace Hopper"),
-        identity: "Grace Hopper",
+        viewerUserId: ME,
+        deciderUserId: ME,
         revertable: true,
       })
     ).toEqual({

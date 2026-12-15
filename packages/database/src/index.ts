@@ -562,6 +562,7 @@ export {
 export {
   createNextOccurrence,
   findNextOccurrence,
+  countOpenInSeries,
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
@@ -618,14 +619,18 @@ export {
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
+  claimWait,
   createWait,
   createWaitProblem,
+  deferWait,
+  releaseWaitClaim,
   fireWait,
   lapseWait,
   settleWait,
   supersedeWait,
   waitRecordOf,
   type CreateWaitInput,
+  type ClaimWaitResult,
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,

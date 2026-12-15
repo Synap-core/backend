@@ -154,6 +154,36 @@ export interface ModuleFrameIdentity {
 }
 
 /**
+ * The host's filters as `synap:init` carries them for a frame that has no
+ * context (no anchor: the room names its channel only as `filters.channelId`).
+ * None: nothing. PURE.
+ */
+export function hostFiltersOf(identity: Pick<ModuleFrameIdentity, "filters">): {
+  filters?: Record<string, unknown>;
+} {
+  const filters = identity.filters;
+  return filters && Object.keys(filters).length > 0 ? { filters } : {};
+}
+
+/**
+ * What the running frame's host is told of its identity: what it draws and
+ * the host's filters, by value (a new but equal filter object is the same
+ * frame). PURE.
+ */
+export function moduleFrameHostIdentity(
+  identity: ModuleFrameIdentity
+): ModuleFrameIdentity {
+  const { typeKey, viewId, entityId, profileSlug } = identity;
+  return {
+    ...(typeKey ? { typeKey } : {}),
+    ...(viewId ? { viewId } : {}),
+    ...(entityId ? { entityId } : {}),
+    ...(profileSlug ? { profileSlug } : {}),
+    ...hostFiltersOf(identity),
+  };
+}
+
+/**
  * The message handler of one running module frame, wired to pod admin's
  * doors. Pure of React: the component below runs it, tests drive it with a
  * fake window and a recording client.
@@ -254,9 +284,12 @@ export function createModuleFrameHost(options: {
       ...(identity.profileSlug ? { profileSlug: identity.profileSlug } : {}),
       theme: options.theme(),
       ...(options.locale ? { locale: options.locale() } : {}),
+      // The context carries the host's filters (`withHostFilters`). A frame
+      // with no anchor has no context: its filters ride alone, or a cell
+      // that reads only them (the room's `channelId`) opens on nothing.
       ...(options.context?.value
         ? surfaceContextInitFields(options.context.value)
-        : {}),
+        : hostFiltersOf(identity)),
       ...(options.proposed ? { proposed: options.proposed } : {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
@@ -1128,7 +1161,8 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
-  const { typeKey, viewId, entityId, profileSlug } = identity;
+  // What the host is told the frame draws, its filters included, by value.
+  const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
   // The page's live room, relayed to this frame run (`use-frame-room`).
   const liveRoom = useFrameRoom({
@@ -1154,7 +1188,7 @@ export function ModuleFrame({
   turnGateRef.current = liveTurn.gate;
   useEffect(() => {
     if (!live) return;
-    const frameIdentity = { typeKey, viewId, entityId, profileSlug };
+    const frameIdentity = JSON.parse(hostIdentityKey) as ModuleFrameIdentity;
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
@@ -1231,10 +1265,7 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
-    typeKey,
-    viewId,
-    entityId,
-    profileSlug,
+    hostIdentityKey,
     live,
     run,
     frameContext,

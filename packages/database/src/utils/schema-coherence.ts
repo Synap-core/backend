@@ -3130,6 +3130,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "home",
     addedBy: "0512_agent_template_home.sql",
   },
+  // Whether a template is Synap's own (0526): the roster and the agent
+  // templates door read it, so its absence would 500 both.
+  {
+    table: "agent_templates",
+    column: "official",
+    addedBy: "0526_agent_templates_official.sql",
+  },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {
     table: "agent_duties",

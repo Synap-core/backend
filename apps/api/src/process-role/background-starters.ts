@@ -826,7 +826,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
-        const { registerAskCloser } =
+        const { registerAskCloser, registerWaitEffect, regradeGateWaitEffect } =
           await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
@@ -891,6 +891,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // ... and its Wait grades it through the same slot (W-off-a): the
+        // hold's Wait and hold-resume each claim that Wait first, so the
+        // dual-run runs the judge once. Unfilled, the Wait stays
+        // hold-resume's (`left_to_hold_resume`).
+        registerWaitEffect("regrade_gate", regradeGateWaitEffect);
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

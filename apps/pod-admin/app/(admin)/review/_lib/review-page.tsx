@@ -36,6 +36,7 @@
  * (`review-rows.ts`).
  */
 
+import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TRPCClientError } from "@trpc/client";
@@ -202,6 +203,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         proposalType: p.proposalType,
         targetType: p.targetType,
         targetId: p.targetId,
+        targetProfileSlug: (p as { targetProfileSlug?: string | null })
+          .targetProfileSlug,
         viewerCanReview: p.viewerCanReview,
         appName: p.appName,
         agentName: p.agentName,
@@ -209,6 +212,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         agentActorName: p.agentActorName,
         principal: p.principal,
         actorKind: p.actorKind,
+        subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
         requestData: p.request?.data,
@@ -217,9 +221,16 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     return map;
   }, [pending.data]);
 
+  const viewerUserId = useViewerId();
   const rows = useMemo(
-    () => reviewRows(signals.data?.page?.blocking.rows ?? [], facts),
-    [signals.data, facts]
+    () =>
+      reviewRows(
+        signals.data?.page?.blocking.rows ?? [],
+        facts,
+        Date.now(),
+        viewerUserId
+      ),
+    [signals.data, facts, viewerUserId]
   );
   // Narrowed to a session, the pod-wide count says nothing about its rows.
   const counts = reviewChipCounts(

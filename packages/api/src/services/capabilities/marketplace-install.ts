@@ -2299,7 +2299,9 @@ export async function applyMarketInstall(
           input.slug,
         definition: resolved,
         // Only Synap's own (official source AND vendor) keeps the catalog's
-        // `tried`; any other installs not tried (`install.ts`).
+        // `tried`; any other installs not tried (`install.ts`). A supplied
+        // definition (`entry` null) is not the catalog's content: false, and
+        // the official catalog pass never promotes a false row (0526).
         official: source.official && isOfficialAgentTemplate(entry),
       });
       if (res.status === "refused") {

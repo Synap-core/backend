@@ -3008,6 +3008,22 @@ export interface AgentTemplateRef {
 	 * the official template's when built in; `null` = it declares none.
 	 */
 	run: AgentTemplateRun | null;
+	/**
+	 * One of Synap's own templates (`agent_templates.official`, 0526: installed
+	 * from the official source AND published by the official vendor) whose
+	 * wake is still the catalog's (equal to the update baseline's): a local
+	 * edit of the wake, or "Keep mine" over a catalog update, serves false
+	 * until it equals the baseline again; an Undo of an applied wake update
+	 * serves false until the catalog's wake is applied again. A row installed
+	 * before 0526 serves false until the catalog pass settles it, and a
+	 * definition a person supplied is never official. Built in
+	 * (`version: null`) runs the official template's own wake, so true. A
+	 * computer's worker re-pins a changed wake of an official template (its
+	 * update the person applied on the pod) without asking at a terminal;
+	 * anything else still asks. Absent (an older pod) = not known to be
+	 * official: ask.
+	 */
+	official?: boolean;
 }
 /** What a person can choose: Synap AI, or one of their agents. */
 export type RunChoice = {
@@ -35378,7 +35394,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "search" | "swap";
+export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -70590,6 +70606,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds?: ("access-request" | "activity" | "capture" | "convertible-goals" | "draft-asks" | "event" | "live-session" | "notification" | "output" | "owed-slot" | "proposal-cluster" | "rule-run" | "session-permission" | "session-review" | "space-invite")[] | undefined;
 				lens?: "happening" | "history" | "needs-you" | "page" | "produced" | "proposed" | "suggestions" | undefined;
 				limit?: number | undefined;
+				partial?: boolean | undefined;
 				picks?: boolean | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
@@ -70602,6 +70619,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				page?: LensPageWire;
 				signals: Signal[];
+				unreadable?: SignalSubRead[];
 			};
 		}>;
 		needsYou: import("@trpc/server").TRPCQueryProcedure<{
