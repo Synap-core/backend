@@ -299,6 +299,7 @@ export function AcceptForm({
       }
       const session = await whoami();
       setState({ status: "ready", preview, session });
+      if (session) void acceptMutation.mutateAsync({ token }); // NEGCTL
     })();
   }, [
     previewQuery.isLoading,
