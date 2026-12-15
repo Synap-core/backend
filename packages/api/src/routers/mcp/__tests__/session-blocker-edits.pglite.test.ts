@@ -95,8 +95,15 @@ vi.mock("../../../services/focus-sessions/update-session.js", async (orig) => {
   };
 });
 
+// THE link door owes each edge's fact in its transaction (`event_outbox`,
+// built below); the after-commit dispatch is captured, not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { focusSessions, links, proposals } from "@synap/database";
+import { eventOutbox, focusSessions, links, proposals } from "@synap/database";
 
 const { sessionHandlers } = await import("../handlers/session.js");
 
@@ -155,7 +162,7 @@ async function call(
 
 describe("synap_update_session — blockers on a running session", () => {
   beforeAll(async () => {
-    for (const t of [focusSessions, links, proposals]) {
+    for (const t of [eventOutbox, focusSessions, links, proposals]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
     // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.
