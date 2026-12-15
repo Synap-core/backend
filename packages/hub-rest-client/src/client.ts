@@ -28,11 +28,7 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const RETRY_MAX_BACKOFF_MS = 10_000;
 const MAX_RETRY_AFTER_MS = 30_000;
 
-/**
- * Methods that mutate server state — the only ones that get an
- * `Idempotency-Key`. GET/HEAD never do: the header is meaningless (and
- * potentially harmful, if a caching layer ever keyed on it) for a read.
- */
+/** Methods that mutate server state: never re-sent once they may have landed. */
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
@@ -72,7 +68,7 @@ const OUTCOME_UNKNOWN_STATUSES = new Set([408, 502, 503, 504]);
 /**
  * Combine a caller's `AbortSignal` with this attempt's timeout signal.
  *
- * SAME PORTABILITY CLASS AS `newIdempotencyKey` ABOVE, found while fixing it —
+ * SAME PORTABILITY CLASS AS the old Idempotency-Key minting (`crypto`), found while fixing it —
  * but NOT, unlike that one, a live bug. Stated precisely so nobody cites this
  * as a fixed outage: `AbortSignal.any` is Node **20.3+** / Chrome 116+ /
  * Safari 17.4+, while this package's header claims "Node.js >= 18, browsers,
@@ -114,42 +110,6 @@ function combineAbortSignals(
     });
   }
   return controller.signal;
-}
-
-/**
- * Mint an `Idempotency-Key`.
- *
- * `crypto` is a global on Node >= 19, browsers, Deno and Bun — but NOT on
- * Node 18, and not in every embedded JS host: Raycast's extension runtime
- * threw `crypto is not defined` here, taking down every mutating call in the
- * extension. This package is zero-dependency and must stay bundler-safe for
- * browsers, so `node:crypto` is not an option; probe the global instead and
- * degrade. The key only has to be UNIQUE per request (the server dedupes on
- * it) — it is never a secret and never authenticates anything, so the
- * non-cryptographic last resort is correct rather than merely tolerable.
- */
-function newIdempotencyKey(): string {
-  const webCrypto = (globalThis as { crypto?: Partial<Crypto> }).crypto;
-  if (typeof webCrypto?.randomUUID === "function") {
-    return webCrypto.randomUUID();
-  }
-  if (typeof webCrypto?.getRandomValues === "function") {
-    const bytes = webCrypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
-    bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
-      ""
-    );
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(
-      12,
-      16
-    )}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  }
-  const rand = () =>
-    Math.floor(Math.random() * 0xffffffff)
-      .toString(16)
-      .padStart(8, "0");
-  return `${Date.now().toString(16).padStart(12, "0")}-${rand()}-${rand()}`;
 }
 
 /**
@@ -504,14 +464,12 @@ export class HubRestClient {
    * still running there ran it twice (findings 3cbfd0fa, 26aa479c). Reads keep
    * the full retry policy.
    *
-   * Mutating methods carry an `Idempotency-Key` header so a caller (or a pod
-   * with durable write receipts) can recognize a replay. The key is generated ONCE per logical call, here, before the
-   * attempt loop: every retry of THIS request reuses it (so the server's
-   * idempotency cache recognizes the replay as the same request), while the
-   * next call to `request()` gets a fresh one (so two distinct writes are
-   * never coalesced). Generating a new key per attempt instead of per call
-   * would silence the whole mechanism. A caller-supplied key passed via
-   * `extraHeaders` always wins over the generated one.
+   * The client mints no `Idempotency-Key`: a write is never re-sent once it
+   * may have reached the pod, so a key per call protected nothing and cost
+   * the pod a durable write receipt for every write. A caller that can name
+   * its write stably (an agent turn + tool call) passes its own key via
+   * `extraHeaders`; the pod's write receipts then answer a retry with the
+   * first write's result.
    */
   private async fetchWithRetry(
     method: string,
@@ -531,14 +489,6 @@ export class HubRestClient {
     const headers: Record<string, string> = extraHeaders
       ? { ...this.headers, ...extraHeaders }
       : { ...this.headers };
-    if (
-      MUTATING_METHODS.has(method.toUpperCase()) &&
-      !headers["Idempotency-Key"] &&
-      !headers["idempotency-key"]
-    ) {
-      headers["Idempotency-Key"] = newIdempotencyKey();
-    }
-
     const isWrite = MUTATING_METHODS.has(method.toUpperCase());
     const outcomeUnknown = (statusCode?: number, cause?: unknown) =>
       new HubOutcomeUnknownError({
