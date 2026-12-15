@@ -43,7 +43,7 @@ let rendererStatus: Read;
 /** Its refetch: what the room's Retry asks. */
 const statusRefetch = vi.fn();
 /** The Retry a failed room was handed (the stub below keeps it). */
-let failedRetry: (() => void) | undefined;
+const failed: { retry?: () => void } = {};
 const NO_BUNDLE: Read = {
   data: { bundle: null, installed: [] },
   error: null,
@@ -105,7 +105,7 @@ vi.mock("../../_lib/object/content/rendered-object", () => ({
     retry?: () => void;
     content?: import("react").ReactNode;
   }) => {
-    failedRetry = props.retry;
+    failed.retry = props.retry;
     return (
       <div>
         <p>
@@ -235,7 +235,7 @@ describe("where the person talks: the bundle's room cell", () => {
 
   it("a failed read of the renderer status says so, with Retry, above the transcript", () => {
     loaded();
-    failedRetry = undefined;
+    delete failed.retry;
     statusRefetch.mockClear();
     rendererStatus = {
       data: undefined,
@@ -249,7 +249,7 @@ describe("where the person talks: the bundle's room cell", () => {
     expect(html.indexOf("FAILED resolve")).toBeLessThan(
       html.indexOf('aria-label="Latest messages"')
     );
-    failedRetry?.();
+    failed.retry?.();
     expect(statusRefetch).toHaveBeenCalledTimes(1);
   });
 
