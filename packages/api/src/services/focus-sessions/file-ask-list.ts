@@ -17,6 +17,7 @@ import {
   FILE_ASK_REFUSAL_FIX,
   type FileAskRefusalCode,
 } from "@synap-core/types/ask/envelope";
+import { parseWaitUntil, type WaitTarget } from "@synap-core/types/waits";
 import {
   posedBy,
   stampAskProvenance,
@@ -104,11 +105,15 @@ export interface FileAskContext {
 }
 
 /**
- * The machine facts a parked question may wait on (check 3): a PR, a thing's
- * move, a proposal's decision. Never an answer (a person) or a date (a
- * reminder the person should see).
+ * Check 3's machine facts, read through THE until grammar (`parseWaitUntil`,
+ * tripwire `wait-until-one-grammar`): a PR, a thing (entity) or a proposal
+ * moving. Never a date, an answer or another wait on the person.
  */
-const MACHINE_FACT_REFS = ["pr:", "entity:", "proposal:"] as const;
+const isMachineFact = (t: WaitTarget | null): boolean =>
+  (t?.kind === "fact" && t.ref.kind === "pr") ||
+  // `proposal:` classifies as a wait (its decision), `entity:` as a subject.
+  (t?.kind === "wait" && t.ref.kind === "proposal") ||
+  (t?.kind === "subject" && t.subjectType === "entity");
 
 /** One stored question of the owner, where it lives. */
 export interface SubjectQuestion {
@@ -391,11 +396,12 @@ function parkOnMachineFact(
   at: string
 ): ExpectedOutput {
   if (effectiveAskStakes({ ask }) === "commitment") return slot;
-  const moves =
-    slot.resolvesWhen?.moves ??
-    context.resolvesWhenByLabel?.get(norm(slot.label))?.moves;
-  if (typeof moves !== "string") return slot;
-  if (!MACHINE_FACT_REFS.some((p) => moves.startsWith(p))) return slot;
+  const until =
+    slot.resolvesWhen?.moves != null
+      ? slot.resolvesWhen
+      : context.resolvesWhenByLabel?.get(norm(slot.label));
+  if (!until || typeof until.moves !== "string") return slot;
+  if (!isMachineFact(parseWaitUntil(until))) return slot;
   return { ...slot, parkedAt: at };
 }
 

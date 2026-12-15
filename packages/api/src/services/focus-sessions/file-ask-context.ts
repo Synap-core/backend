@@ -36,6 +36,7 @@ import {
   askNotAskedAgainRoomLine,
   askNotAskedOnFileRoomLine,
 } from "@synap-core/types/ask";
+import { isUuid } from "@synap-core/types/property-render";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
@@ -57,9 +58,6 @@ const refIdOf = (slot: ExpectedOutput): string | null =>
   slot.ref && "id" in slot.ref && typeof slot.ref.id === "string"
     ? slot.ref.id
     : null;
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function readFileAskContext(input: {
   /** The session's owner: the floor of every read. */
@@ -126,6 +124,7 @@ export async function readFileAskContext(input: {
     const since = new Date(
       context.now!.getTime() - SAME_SUBJECT_WINDOW_DAYS * 86_400_000
     );
+    // SESSION-KIND-LENS-EXEMPT: reads the owner's stored questions (id + expectedOutputs) for the checks before filing; no session row reaches a consumer.
     const rows = await db
       .select({ id: focusSessions.id, outputs: focusSessions.expectedOutputs })
       .from(focusSessions)
@@ -187,7 +186,7 @@ export async function readFileAskContext(input: {
       asks
         .filter((s) => s.ask?.mode === "confirm" || s.ask?.mode === "form")
         .map(refIdOf)
-        .filter((id): id is string => !!id && UUID_RE.test(id))
+        .filter((id): id is string => !!id && isUuid(id))
     ),
   ];
   if (ids.length > 0) {

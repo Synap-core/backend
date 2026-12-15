@@ -89,6 +89,9 @@ const RESOLVES_WHEN =
 const TIMELINE_RANGE =
   "synap_get_timeline reads what happened over a range (time plan 298c8e20 slice 10, D1: no new tool); its fields carry no description to keep the tool under ~400 tokens (the range is taught in system/synap/lenses), after the manifest was frozen";
 
+const SUBJECT_KEY =
+  "a question's subjectKey (A4, backend#1941): the subject the checks before filing compare (answered already, asked again), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
@@ -102,6 +105,11 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_timeline.properties.types": TIMELINE_RANGE,
   "synap_get_timeline.properties.cursor": TIMELINE_RANGE,
   "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
+  "synap_ask_person.properties.subjectKey": SUBJECT_KEY,
+  "synap_start_session.properties.outcomes.items.properties.subjectKey":
+    SUBJECT_KEY,
+  "synap_update_session.properties.outcomes.items.properties.subjectKey":
+    SUBJECT_KEY,
   "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   ...Object.fromEntries(
     [
