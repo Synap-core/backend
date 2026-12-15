@@ -36,18 +36,36 @@ const h = vi.hoisted(() => ({
   warn: vi.fn(),
   error: vi.fn(),
   order: null as string[] | null,
+  /** Dedupe keys already owed: an insert on one comes back `duplicate`. */
+  owedKeys: new Set<string>(),
+  folds: [] as Array<{ row: any; dueAt: Date }>,
 }));
 
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     db: {},
     insertEventOutbox: async (_tx: unknown, rows: any[]) => {
-      h.inserted.push(...rows);
-      return rows.map((r) => ({
-        id: r.id,
-        createdAt: r.createdAt,
-        duplicate: false,
-      }));
+      return rows.map((r) => {
+        if (r.dedupeKey && h.owedKeys.has(r.dedupeKey)) {
+          return {
+            id: "first-of-key",
+            createdAt: r.createdAt,
+            duplicate: true,
+          };
+        }
+        if (r.dedupeKey) h.owedKeys.add(r.dedupeKey);
+        h.inserted.push(r);
+        return { id: r.id, createdAt: r.createdAt, duplicate: false };
+      });
+    },
+    foldEventOutboxSignal: async (_tx: unknown, row: any, dueAt: Date) => {
+      const first = !h.folds.some((f) => f.row.dedupeKey === row.dedupeKey);
+      h.folds.push({ row, dueAt });
+      return {
+        id: first ? row.id : "trailing-1",
+        createdAt: row.createdAt,
+        duplicate: !first,
+      };
     },
     claimOwedEvent: async (_db: unknown, id: string) => h.rows.get(id) ?? null,
     settleOwedEvent: async (
@@ -120,6 +138,7 @@ vi.mock("../side-effects.js", () => ({
 
 import {
   AUTOMATION_MATCHER_REACTOR_ID,
+  deliveryMismatch,
   dispatchDueOwedEvents,
   dispatchOwed,
   oweEvent,
@@ -176,6 +195,8 @@ beforeEach(() => {
   h.staleNext = false;
   h.claims.length = 0;
   h.order = null;
+  h.owedKeys.clear();
+  h.folds.length = 0;
   h.warn.mockClear();
   h.error.mockClear();
 });
@@ -479,5 +500,175 @@ describe("THE ACTING CONTEXT is the row's (inline and sweep act the same)", () =
     expect(h.contexts).toEqual([
       { agent: undefined, probe: false, automationRun: false, grant: false },
     ]);
+  });
+});
+
+// ── W-b: the catalog decides the delivery; LOG and SIGNAL ────────────────────
+describe("the catalog decides the delivery (W-b)", () => {
+  const LOGGED = "focus_session.update.completed"; // reach "log"
+  const SIGNAL = "connection_sync.progress.completed"; // a projection signal
+  const FACT = "focus_session.closed.completed"; // fan-out
+
+  it("pairs each type with its one delivery", () => {
+    expect(deliveryMismatch(LOGGED, "log")).toBeNull();
+    expect(deliveryMismatch(SIGNAL, "signal")).toBeNull();
+    expect(deliveryMismatch(FACT, "full")).toBeNull();
+    expect(deliveryMismatch(FACT, "shadow")).toBeNull();
+    // A logged type owed FULL would start firing automations and webhooks.
+    expect(deliveryMismatch(LOGGED, "full")).toMatch(/reach "log"/);
+    expect(deliveryMismatch(SIGNAL, "full")).toMatch(/projection signal/);
+    expect(deliveryMismatch(FACT, "log")).toMatch(/fan-out fact/);
+    expect(deliveryMismatch(FACT, "signal")).toMatch(/fan-out fact/);
+    // Uncatalogued: not judged here (refused whole from P2b).
+    expect(deliveryMismatch("nobody.knows.completed", "log")).toBeNull();
+  });
+
+  it("refuses a mismatched owe before anything is written", async () => {
+    await expect(
+      oweEvent({} as never, {
+        subjectType: "focus_session",
+        action: "update",
+        subjectId: SESSION,
+        userId: "person-1",
+        data: {},
+        delivery: "full",
+      })
+    ).rejects.toThrow(/oweEvent refused/);
+    expect(h.inserted).toEqual([]);
+  });
+});
+
+describe("LOG delivery: the ONE events row, no reactor", () => {
+  it("appends the row and fans out nothing", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "focus_session.update.completed",
+        payload: { action: "update", delivery: "log" },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended.map((e) => e.id)).toEqual(["fact-1"]);
+    expect(h.fanned).toEqual([]);
+    expect(h.settled[0]).toMatchObject({
+      id: "fact-1",
+      eventId: "fact-1",
+      complete: true,
+    });
+  });
+
+  it("a failed append stays owed (retried), still with no fan-out", async () => {
+    h.appendError = new Error("db down");
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "focus_session.update.completed",
+        payload: { action: "update", delivery: "log" },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.fanned).toEqual([]);
+    expect(h.settled[0]).toMatchObject({ complete: false, eventId: null });
+  });
+});
+
+describe("SIGNAL delivery: merged per subject per minute, no events row", () => {
+  const CONN = "conn-1";
+  const signal = (at: Date, counts: number) =>
+    oweEvent({} as never, {
+      subjectType: "connection_sync",
+      action: "progress",
+      subjectId: CONN,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { counts },
+      at,
+      origin: "sync",
+      delivery: "signal",
+    });
+
+  it("the minute's first is its own row, in the signal lane, keyed on the minute", async () => {
+    const owed = await signal(new Date("2026-12-15T10:00:05Z"), 1);
+    expect(owed.held).toBeUndefined();
+    const minute = Math.floor(Date.parse("2026-12-15T10:00:05Z") / 60_000);
+    expect(h.inserted[0]).toMatchObject({
+      type: "connection_sync.progress.completed",
+      subjectKey: `signal:connection_sync:${CONN}`,
+      dedupeKey: `signal:connection_sync.progress.completed:${CONN}:${minute}`,
+      payload: { delivery: "signal", origin: "sync" },
+    });
+    expect(h.folds).toEqual([]);
+  });
+
+  it("every later one that minute folds into ONE trailing row, held to the minute's end, with the latest payload", async () => {
+    await signal(new Date("2026-12-15T10:00:05Z"), 1);
+    const second = await signal(new Date("2026-12-15T10:00:20Z"), 2);
+    const third = await signal(new Date("2026-12-15T10:00:50Z"), 3);
+    expect(second.held).toBe(true);
+    expect(third.held).toBe(true);
+    // Both folds target the same trailing key; the store keeps the latest.
+    const keys = new Set(h.folds.map((f) => f.row.dedupeKey));
+    expect(keys.size).toBe(1);
+    expect([...keys][0]).toMatch(/:trailing$/);
+    expect(h.folds.map((f) => f.row.payload.data.counts)).toEqual([2, 3]);
+    expect(h.folds[1]!.dueAt.toISOString()).toBe("2026-12-15T10:01:00.000Z");
+    // The next minute starts a new first row.
+    const next = await signal(new Date("2026-12-15T10:01:02Z"), 4);
+    expect(next.held).toBeUndefined();
+    expect(h.inserted).toHaveLength(2);
+  });
+
+  it("a held signal is never dispatched inline (the sweeper's, after the minute)", async () => {
+    await signal(new Date("2026-12-15T10:00:05Z"), 1);
+    const held = await signal(new Date("2026-12-15T10:00:20Z"), 2);
+    h.rows.set(held.id, stored({ id: held.id }));
+    await dispatchOwed(held);
+    expect(h.claims).toEqual([]);
+    expect(h.fanned).toEqual([]);
+  });
+
+  it("refuses a caller's dedupe key: a signal's key is its subject and minute", async () => {
+    await expect(
+      oweEvent({} as never, {
+        subjectType: "connection_sync",
+        action: "progress",
+        subjectId: CONN,
+        userId: "person-1",
+        data: {},
+        dedupeKey: "mine",
+        delivery: "signal",
+      })
+    ).rejects.toThrow(/signal's key/);
+  });
+
+  it("delivers the fan-out only, with its origin, and writes no events row", async () => {
+    h.rows.set(
+      "sig-1",
+      stored({
+        id: "sig-1",
+        type: "connection_sync.progress.completed",
+        subjectKey: `signal:connection_sync:${CONN}`,
+        payload: {
+          subjectType: "connection_sync",
+          subjectId: CONN,
+          action: "progress",
+          data: { counts: 3 },
+          delivery: "signal",
+          origin: "sync",
+        },
+      })
+    );
+    await dispatchOwed("sig-1");
+    expect(h.appended).toEqual([]);
+    expect(h.fanned).toHaveLength(1);
+    expect(h.fanned[0]!.payload).toMatchObject({
+      subjectType: "connection_sync",
+      action: "progress",
+      origin: "sync",
+      eventId: "sig-1",
+    });
+    // Every reactor: a signal is not a shadow.
+    expect(h.fanned[0]!.skip).toEqual([]);
+    expect(h.settled[0]).toMatchObject({ complete: true, eventId: null });
   });
 });

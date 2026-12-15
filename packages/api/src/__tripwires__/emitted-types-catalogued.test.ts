@@ -179,7 +179,7 @@ const GOVERNANCE_PHASES = new Set<string>(
 
 const CATALOG = OperationalEventTypes as Record<
   string,
-  { type: string; reach: string }
+  { type: string; reach: string; class?: string }
 >;
 const CATALOG_BY_TYPE = new Map(Object.values(CATALOG).map((e) => [e.type, e]));
 
@@ -368,6 +368,8 @@ interface Scan {
   unresolvedActionSubjects: Set<string>;
   /** `exemptKey` → the unresolved sites it exempted. */
   exempted: Map<string, string[]>;
+  /** type → each owe site's `delivery` literal, with where it is. */
+  owed: Map<string, Array<{ delivery: string; where: string }>>;
 }
 
 function scan(): Scan {
@@ -404,6 +406,7 @@ function scan(): Scan {
   };
 
   const exempted = new Map<string, string[]>();
+  const owed = new Map<string, Array<{ delivery: string; where: string }>>();
 
   const found = (
     door: string,
@@ -583,13 +586,18 @@ function scan(): Scan {
           subjects && actions
             ? subjects.flatMap((s) => actions.map((a) => `${s}.${a}.completed`))
             : null;
-        found(
-          "oweEvent",
-          values,
-          at(m.index!),
-          exemptionAt("oweEvent", m.index!)
-        );
-        noteWorkspace(values, keys);
+        // Its delivery: a LOGGED fact (`delivery: "log"`) reaches no reactor,
+        // so its site is a log door, not a fan-out one.
+        const delivery =
+          /^["']([a-z]+)["']$/.exec(keys?.get("delivery")?.trim() ?? "")?.[1] ??
+          "?";
+        const door = delivery === "log" ? "oweEvent(log)" : "oweEvent";
+        found(door, values, at(m.index!), exemptionAt("oweEvent", m.index!));
+        for (const t of values ?? []) {
+          if (!owed.has(t)) owed.set(t, []);
+          owed.get(t)!.push({ delivery, where: at(m.index!) });
+        }
+        if (door === "oweEvent") noteWorkspace(values, keys);
       }
     }
   });
@@ -601,6 +609,7 @@ function scan(): Scan {
     workspaced,
     unresolvedActionSubjects,
     exempted,
+    owed,
   };
 }
 
@@ -635,6 +644,13 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.closed.completed")).not.toContain("logEvent");
+    // A projection signal is owed `signal` (`connection-sync.ts`, W-b): the
+    // delivery check below reads it.
+    expect(
+      result.owed
+        .get("connection_sync.progress.completed")
+        ?.map((o) => o.delivery)
+    ).toEqual(["signal"]);
     // A ternary of literals (`messaging-account-service.ts`), owed since W-b.
     expect(at("messaging_account.reconnection_required.completed")).toContain(
       "oweEvent"
@@ -698,6 +714,33 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
       CATALOG_BY_TYPE.get(type)?.reach,
       `"${type}" is passed to emitSideEffects / recordDomainMutation, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
+  });
+
+  // THE CATALOG DECIDES THE DELIVERY (W-b, lead decision 15 Dec 2026): a
+  // `reach: "log"` type is owed `log` (its ONE events row, no reactor), a
+  // projection signal `signal` (merged per minute, no events row), a fan-out
+  // fact `full` or `shadow`. A log type owed "full" would start firing
+  // automations and webhooks; a fact owed "log" would silently stop them.
+  // The door refuses the same pairs at run time (`deliveryMismatch`).
+  const catalogDelivery = (type: string): string[] => {
+    const e = CATALOG_BY_TYPE.get(type);
+    if (e?.class === "projection-signal") return ["signal"];
+    if (e?.reach === "log") return ["log"];
+    return ["full", "shadow"];
+  };
+  it.each(
+    [...result.owed.entries()]
+      .filter(([t]) => CATALOG_BY_TYPE.has(t))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([t, sites]) => [t, sites])
+  )("%s is owed with the delivery its catalog entry binds", (type, sites) => {
+    const wrong = (sites as Array<{ delivery: string; where: string }>).filter(
+      (site) => !catalogDelivery(type as string).includes(site.delivery)
+    );
+    expect(
+      wrong,
+      `"${type}" must be owed with delivery ${catalogDelivery(type as string).join(" or ")} (its catalog entry's reach and class). Sites: ${wrong.map((w) => `${w.where} (${w.delivery})`).join(", ")}`
+    ).toEqual([]);
   });
 
   // MATCHER REACH. `automation-trigger-match` takes a workspace-scoped event, a
