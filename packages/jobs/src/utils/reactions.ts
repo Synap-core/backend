@@ -46,6 +46,10 @@ import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
 import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
+import {
+  OperationalEventTypes,
+  type EventDefinition,
+} from "@synap/events/event-types";
 
 /**
  * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
@@ -55,7 +59,9 @@ import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
 export const MAX_REACTION_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
-export interface ReactionWhen {
+export interface ReactionMoveWhen {
+  /** A move (the default: absent means a move). */
+  on?: "move";
   subjectType: TransitionSubjectType;
   /** The move lands on one of these statuses. */
   to?: readonly string[];
@@ -84,6 +90,84 @@ export interface ReactionWhen {
    * thing that carries it.
    */
   carries?: string;
+}
+
+/**
+ * WHEN (R4): a DURABLE FACT a reaction listens to: an event owed through the
+ * event outbox and delivered in full (`oweEvent`, `delivery: "full"`), by
+ * its catalog type (`<subjectType>.<action>.completed`). Only a type the
+ * catalog marks a `fact` that reaches the `fan-out` is ever matched
+ * ({@link isReactableFactType}); a logged-only type, a projection signal or
+ * an uncatalogued string matches nothing.
+ *
+ * Its rule's effect acts on the fact's subject (`via: subject`) and must be
+ * an explicit-target act or move that does not read a move's statuses (the
+ * effects with `planFact`): a fact has no `from` or `to`.
+ *
+ * Not here, on purpose: the watcher's hourly signals and "a date is reached"
+ * (the time plan replaces the watcher's dates with owner-zone date Waits, so
+ * date triggers come as Waits).
+ */
+export interface ReactionFactWhen {
+  on: "fact";
+  /** The catalog types it listens to (`proposal.created.completed`). */
+  type: readonly string[];
+}
+
+/** WHEN: a move (the default) or a durable fact (R4). */
+export type ReactionWhen = ReactionMoveWhen | ReactionFactWhen;
+
+/** Does this rule listen to a durable fact (R4)? Pure. */
+export function isFactWhen(w: ReactionWhen): w is ReactionFactWhen {
+  return w.on === "fact";
+}
+
+/**
+ * A durable fact as a rule reads it (R4): the `events` row the outbox
+ * delivered, with the chain its outbox row recorded. `transitionId` is the
+ * fact's id (the events row's): it stands where a move's transition id
+ * stands, as "what fired it" (the cause's link, the log's source), as a born
+ * receipt's own id does.
+ */
+export interface ReactionFact {
+  kind: "fact";
+  transitionId: string;
+  /** Its catalog type. */
+  type: string;
+  subjectType: string;
+  subjectId: string;
+  userId: string;
+  workspaceId: string | null;
+  sessionId: string | null;
+  agentUserId: string | null;
+  /** When it happened (the events row's timestamp, when it was owed). */
+  occurredAt: string;
+  cause?: TransitionCause;
+  data: Record<string, unknown>;
+}
+
+/** What fired a rule: a move, or a durable fact (R4). */
+export type ReactionTrigger = AnyTransitionPayload | ReactionFact;
+
+/**
+ * The fact types a rule may listen to: catalog entries that are a `fact`
+ * (never a projection signal) and reach the `fan-out` (a logged-only type
+ * reaches no reactor). Derived from the catalog, never listed.
+ */
+const REACTABLE_FACT_TYPES: ReadonlySet<string> = new Set(
+  Object.values(OperationalEventTypes as Record<string, EventDefinition>)
+    .filter((e) => e.class === "fact" && e.reach === "fan-out")
+    .map((e) => e.type)
+);
+
+/** May a rule listen to this fact type (R4)? Pure. */
+export function isReactableFactType(type: string): boolean {
+  return REACTABLE_FACT_TYPES.has(type);
+}
+
+/** Is this trigger a durable fact? Pure. */
+export function isReactionFact(t: ReactionTrigger): t is ReactionFact {
+  return (t as { kind?: unknown }).kind === "fact";
 }
 
 /**
@@ -361,6 +445,8 @@ export const OUTCOME_MET_REACTION_ID = "builtin:outcome-met-where-filed";
 export interface ReactionSource {
   id: string;
   subjectTypes: readonly TransitionSubjectType[];
+  /** The fact types its declarations listen to (R4), so the reactor queues a job only for those. */
+  factTypes?: readonly string[];
   list(): Promise<readonly ReactionDeclaration[]>;
 }
 
@@ -391,6 +477,16 @@ export function resetReactionRegistryForTests(): void {
 /** The subject types the DECLARED rules (registered sources) listen to. */
 export function declaredSubjectTypes(): ReadonlySet<TransitionSubjectType> {
   return new Set(sources.flatMap((s) => s.subjectTypes));
+}
+
+/** The fact types some rule listens to: the built-ins' and every source's (R4). */
+export function listenedFactTypes(): ReadonlySet<string> {
+  return new Set([
+    ...BUILT_IN_REACTIONS.flatMap((r) =>
+      isFactWhen(r.when) ? r.when.type : []
+    ),
+    ...sources.flatMap((s) => s.factTypes ?? []),
+  ]);
 }
 
 /**
@@ -433,25 +529,35 @@ export function reactionMatches(
     fromCategory?: LifecycleCategory | null;
   }
 ): boolean {
-  if (r.when.subjectType !== t.subjectType) return false;
-  const kinds = r.when.profileSlug;
+  if (isFactWhen(r.when)) return false;
+  const w = r.when;
+  if (w.subjectType !== t.subjectType) return false;
+  const kinds = w.profileSlug;
   if (kinds && kinds.length > 0) {
     // A kind's own lifecycle only: a role's move (its facet) is not the kind's.
     if (t.role || !t.profileSlug || !kinds.includes(t.profileSlug)) {
       return false;
     }
   }
-  if (r.when.ownLifecycle && t.role) return false;
-  if (t.fromCategory && r.when.notFromCategory?.includes(t.fromCategory)) {
+  if (w.ownLifecycle && t.role) return false;
+  if (t.fromCategory && w.notFromCategory?.includes(t.fromCategory)) {
     return false;
   }
-  const byTo = r.when.to && r.when.to.length > 0;
-  const byCategory = r.when.category && r.when.category.length > 0;
+  const byTo = w.to && w.to.length > 0;
+  const byCategory = w.category && w.category.length > 0;
   if (!byTo && !byCategory) return true;
   return Boolean(
-    (byTo && r.when.to!.includes(t.to)) ||
-    (byCategory && r.when.category!.includes(t.category))
+    (byTo && w.to!.includes(t.to)) ||
+    (byCategory && w.category!.includes(t.category))
   );
+}
+
+/** Does this rule listen to this durable fact (R4)? Pure. */
+export function factReactionMatches(
+  r: Pick<ReactionDeclaration, "when">,
+  f: Pick<ReactionFact, "type">
+): boolean {
+  return isFactWhen(r.when) && r.when.type.includes(f.type);
 }
 
 // ── The plan and the guards (pure) ────────────────────────────────────────

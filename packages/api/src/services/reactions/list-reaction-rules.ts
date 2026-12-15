@@ -19,7 +19,12 @@ import {
 import {
   listReactions,
   type ReactionDeclaration,
+  isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
+import {
+  OperationalEventTypes,
+  type EventDefinition,
+} from "@synap/events/event-types";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { readReactionRuleRows } from "./reaction-rule-rows.js";
 
@@ -68,8 +73,21 @@ function parentEnd(r: ReactionDeclaration) {
   return r.via.parent === "target" ? r.declaredOn.target : r.declaredOn.source;
 }
 
+/** A fact type's own label (the catalog's), else the type itself. */
+function factLabel(type: string): string {
+  const def = Object.values(
+    OperationalEventTypes as Record<string, EventDefinition>
+  ).find((e) => e.type === type);
+  return def?.label ?? type;
+}
+
 /** WHEN, in words. Pure. */
 export function reactionWhenWords(r: ReactionDeclaration): string {
+  // A durable fact (R4): its catalog label.
+  if (isFactWhen(r.when)) {
+    return r.when.type.map((t) => `"${factLabel(t)}" happens`).join(" or ");
+  }
+  const w = r.when;
   const child =
     r.declaredOn && r.via.link === "relation"
       ? r.via.parent === "target"
@@ -79,13 +97,13 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
   const subject =
     (child
       ? article(child.name.toLowerCase())
-      : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType)) +
-    (r.when.carries ? ` with a ${r.when.carries}` : "");
-  const to = [...(r.when.to ?? []), ...(r.when.category ?? [])].map((s) =>
+      : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
+    (w.carries ? ` with a ${w.carries}` : "");
+  const to = [...(w.to ?? []), ...(w.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
   );
-  const from = r.when.notFromCategory?.length
-    ? ` from anything but ${r.when.notFromCategory.join(" or ")}`
+  const from = w.notFromCategory?.length
+    ? ` from anything but ${w.notFromCategory.join(" or ")}`
     : "";
   return to.length > 0
     ? `${subject} moves to ${to.join(" or ")}${from}`
