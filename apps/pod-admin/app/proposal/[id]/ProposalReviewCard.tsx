@@ -67,6 +67,7 @@ import { ExitLink } from "../../../lib/exit-link";
    non-uuid workspace ref would fire a request that can only fail. */
 import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
+import { useViewerId } from "../../../lib/viewer-id";
 import { computerHref, navHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
@@ -183,6 +184,7 @@ import {
 } from "./proposal-review-model";
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
+import { EmptyChange } from "./EmptyChange";
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
@@ -679,7 +681,6 @@ function graphKindsOf(payload: unknown): string[] {
 export function ProposalReviewBody({
   proposal: p,
   sourceExits,
-  identity,
   onDecided,
   barClassName = "",
   afterDecision,
@@ -737,7 +738,10 @@ export function ProposalReviewBody({
   sourceExits: ProposalSourceExit[];
   /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
-  /** Who the reader is signed in as, when the host knows it. */
+  /**
+   * Kept for the hosts' call: who the reader is is read by user id
+   * (`useViewerId`), never this email.
+   */
   identity?: string;
   onDecided: () => void;
   barClassName?: string;
@@ -1028,14 +1032,17 @@ export function ProposalReviewBody({
       toolRun: toolRun !== null,
       stoppedOnTwins: stoppedOnTwins(run),
     });
-  // The ONE head (founder, 17 Nov 2026): who asked, for whom ("for you"
-  // when it is the reader), the session and the age, as one row of chips,
-  // each said once on the page.
+  // The ONE head: who asked, for whom (never the reader's own name), the
+  // session and the age, as one row of chips, each said once on the page.
+  const viewerId = useViewerId();
+  // An agent acting for the reader is said "for you", never "for <the
+  // reader's own name>" (review 0d30741a): by user id, never a name against
+  // an email.
   const principal = p.principal as ProposalPrincipalView | null | undefined;
   const forReader =
     principal?.kind === "delegated" &&
-    !!identity &&
-    principal.name === identity;
+    !!viewerId &&
+    (p as { subjectUserId?: string | null }).subjectUserId === viewerId;
   const parts = proposalRequesterParts(
     { ...p, agentActorName: agentName },
     { locale }
@@ -1148,7 +1155,9 @@ export function ProposalReviewBody({
             },
             locale
           ),
-          identity,
+          viewerUserId: viewerId,
+          deciderUserId:
+            (p as { reviewedBy?: string | null }).reviewedBy ?? null,
           revertable: p.revertable,
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
@@ -1159,10 +1168,9 @@ export function ProposalReviewBody({
     (p as { reviewedAt?: string | Date | null }).reviewedAt ??
     (p as { updatedAt?: string | Date | null }).updatedAt ??
     null;
-  /* Approved and landed, the request IS the object now (founder, 30 Nov
-     and 1 Dec 2026): the document or the entity, drawn live as its own page
-     draws it, its change folded under it. Pending, rejected or set aside,
-     the request stays as it was asked. */
+  /* Approved and landed, the request IS the object now: the document or the
+     entity, drawn live as its own page draws it, its change folded under it.
+     Pending, rejected or set aside, the request stays as it was asked. */
   const live: LiveObjectRef | null =
     // On the object's own page the reader is already on it (`place="object"`):
     // the decided line and the folded change, never the object inside itself.
@@ -1233,6 +1241,13 @@ export function ProposalReviewBody({
     htmlPage: htmlReplaceCandidate(payload) !== null,
     entityChange: entityFramed && action !== "create",
   });
+  /* The object's door sits on its frame while it is to decide. */
+  const aboutDoor = objectDoor ? (
+    <UpdatedDoor
+      updated={objectDoor}
+      kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+    />
+  ) : undefined;
   /* An entity's change on its frame, or bare in its own view. */
   const entityEdge = (layer: ObjectLayerOp, node: ReactNode, key?: string) =>
     inView ? (
@@ -1246,18 +1261,7 @@ export function ProposalReviewBody({
      decide (once applied, the decided line carries it). */
   const inFrame = (node: ReactNode) =>
     docLayer && !inView ? (
-      <ProposedFrame
-        state={frame}
-        layer={docLayer}
-        aside={
-          objectDoor ? (
-            <UpdatedDoor
-              updated={objectDoor}
-              kind={objectDoor.kind === "entity" ? defs.targetKind : null}
-            />
-          ) : undefined
-        }
-      >
+      <ProposedFrame state={frame} layer={docLayer} aside={aboutDoor}>
         {node}
       </ProposedFrame>
     ) : (
@@ -1332,13 +1336,6 @@ export function ProposalReviewBody({
           </ProposedDocumentRendered>
         )
       : null;
-  /* The object's door sits on its frame while it is to decide. */
-  const aboutDoor = objectDoor ? (
-    <UpdatedDoor
-      updated={objectDoor}
-      kind={objectDoor.kind === "entity" ? defs.targetKind : null}
-    />
-  ) : undefined;
 
   /* A review of a document, or one that shows text (code, prose), reads at
      a document's width; the receiver card widens on this mark. */
@@ -1566,36 +1563,44 @@ export function ProposalReviewBody({
       )}
     </>
   );
+  /* The reason's ONE mark (its sentence on press), the computer that asked
+     when the computer's pass decided, and an unchecked twin search: the same
+     marks in the request's Why and on the object's one line. */
+  const unchecked = duplicate?.check.status === "unchecked";
+  const reasonMarks =
+    (reason && !toolRun) || unchecked ? (
+      <>
+        {reason && !toolRun && (
+          <DisclosedMark
+            mark={reason}
+            icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
+            door={reasonDoor(
+              p.governanceReason,
+              p.askedBy?.governanceRule?.id ?? null,
+              role === "admin",
+              pt
+            )}
+          />
+        )}
+        {reason && !toolRun && reasonComputer && (
+          <Link
+            href={computerHref(reasonComputer.id)}
+            className="text-[length:var(--synap-text-xs)] font-medium rq-ink underline underline-offset-2"
+          >
+            {reasonComputer.name}
+          </Link>
+        )}
+        {unchecked && <DuplicateUnchecked />}
+      </>
+    ) : null;
   /* Why it needed approval: the reason's ONE mark, then the requester's own
      words, as theirs. */
   const whyView = ((reason && !toolRun) ||
     why.proposer ||
     duplicate?.check.status === "unchecked") && (
     <section aria-label={pt("review.why")} className="flex flex-col gap-3">
-      {((reason && !toolRun) || duplicate?.check.status === "unchecked") && (
-        <div className="flex flex-wrap items-center gap-2">
-          {reason && !toolRun && (
-            <DisclosedMark
-              mark={reason}
-              icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
-              door={reasonDoor(
-                p.governanceReason,
-                p.askedBy?.governanceRule?.id ?? null,
-                role === "admin",
-                pt
-              )}
-            />
-          )}
-          {reason && !toolRun && reasonComputer && (
-            <Link
-              href={computerHref(reasonComputer.id)}
-              className="text-[12.5px] font-medium rq-ink underline underline-offset-2"
-            >
-              {reasonComputer.name}
-            </Link>
-          )}
-          {duplicate?.check.status === "unchecked" && <DuplicateUnchecked />}
-        </div>
+      {reasonMarks && (
+        <div className="flex flex-wrap items-center gap-2">{reasonMarks}</div>
       )}
       {why.proposer && <RequesterNote text={why.proposer} />}
     </section>
@@ -1746,18 +1751,17 @@ export function ProposalReviewBody({
     </>
   );
 
-  /* Waiting, ON the object (rule 89d5beaa, founder 7 Dec 2026: "the link to
-     an update is a link to the view with, inside of it, the update"; audit
-     7b470540 §5): the page's body IS the change. A change the object's own
+  /* Waiting, ON the object (rule 89d5beaa; audit 7b470540 §5): the page's
+     body IS the change. A change the object's own
      view carries (`changeInViewOf`: a document's text, an entity's detail
      cell or fields) is drawn as that view; any other (a session's step, a
      skill's or a rule's text, an HTML page) keeps its own change view. Its
      metadata is ONE line above the bar (who asked, when, the reason's mark,
      the note folded), never the requester chips, a reason and note section
      or the request's story around it. A failed approval keeps its full card:
-     it says what went wrong and how to fix it. */
+     it says what went wrong and how to fix it. A change that draws nothing
+     gets no verbs (`EmptyChange`). */
   if (place === "object" && status === "pending") {
-    const unchecked = duplicate?.check.status === "unchecked";
     return (
       <div
         {...(inView ? { "data-change-in-view": inView } : {})}
@@ -1766,48 +1770,33 @@ export function ProposalReviewBody({
         {...(readsWide && !inView ? { [READS_WIDE_ATTR]: "" } : {})}
       >
         <div data-change-view="" className="flex min-w-0 flex-col gap-4">
-          {nowChange}
+          {hasChange ? (
+            nowChange
+          ) : (
+            <EmptyChange
+              proposalId={p.id}
+              changes={
+                (p.review as { changes?: readonly ProposalChangeInput[] })
+                  .changes
+              }
+            />
+          )}
         </div>
         {setupHandOver}
         <ChangeLine
           who={parts.actor?.name ?? null}
           at={headParts.at}
-          reason={
-            (reason && !toolRun) || unchecked ? (
-              <>
-                {reason && !toolRun && (
-                  <DisclosedMark
-                    mark={reason}
-                    icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
-                    door={reasonDoor(
-                      p.governanceReason,
-                      p.askedBy?.governanceRule?.id ?? null,
-                      role === "admin",
-                      pt
-                    )}
-                  />
-                )}
-                {reason && !toolRun && reasonComputer && (
-                  <Link
-                    href={computerHref(reasonComputer.id)}
-                    className="text-[12.5px] font-medium rq-ink underline underline-offset-2"
-                  >
-                    {reasonComputer.name}
-                  </Link>
-                )}
-                {unchecked && <DuplicateUnchecked />}
-              </>
-            ) : null
-          }
+          reason={reasonMarks}
           note={why.proposer ?? null}
         />
-        {footer}
+        {/* Never the verbs over a change nothing draws: it is decided on
+          the request's own page (`EmptyChange`'s door). */}
+        {hasChange && footer}
       </div>
     );
   }
 
-  /* Decided, ON the object (rule 89d5beaa, founder 7 Dec 2026; audit
-     7b470540 §5): ONE line, who decided and when, with Undo while the pod
+  /* Decided, ON the object (rule 89d5beaa; audit 7b470540 §5): ONE line, who decided and when, with Undo while the pod
      can take it back. Never "What it made" (it listed the page's own object
      with a second "Needs you"), never "Start: …" (an offer about the
      object, not the request), never the request folded under it: the
@@ -1822,6 +1811,7 @@ export function ProposalReviewBody({
           decidedAt={decidedAt}
           open={null}
           details={objectDecided === "details" ? p.id : null}
+          takeFocus={objectDecided === "line"}
           onUndone={onDecided}
         />
       </div>

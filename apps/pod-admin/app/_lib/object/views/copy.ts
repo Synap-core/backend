@@ -257,6 +257,10 @@ export const en = {
   "scorecard.waiting": "Waiting",
   "scorecard.edited": "Edited first",
   // One Approve all press over a list of requests (session page, review set).
+  // The changes asked during a piece of work, on its page.
+  "proposed.heading": "Changes asked during this work",
+  "proposed.waiting": "{n} waiting for review",
+  "proposed.showAll": "Show all {n}",
   "sweep.apart": "Needs its own review",
   "sweep.apartHint": "Not part of Approve all. Open each one to decide it.",
   "sweep.hold.not_a_proposal": "Not a request",
@@ -559,6 +563,9 @@ export const fr: Catalog<typeof en> = {
   "scorecard.refused": "Refusées",
   "scorecard.waiting": "En attente",
   "scorecard.edited": "Modifiées d’abord",
+  "proposed.heading": "Changements demandés pendant ce travail",
+  "proposed.waiting": "{n} en attente de revue",
+  "proposed.showAll": "Tout afficher ({n})",
   "sweep.apart": "À examiner une par une",
   "sweep.apartHint":
     "Hors de « Tout approuver ». Ouvrez chacune pour la décider.",

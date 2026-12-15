@@ -11,6 +11,7 @@
  * rare call that acts in one space names it per call (see the split link).
  */
 
+import { ViewerIdProvider } from "../lib/viewer-id";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { HeroUIProvider, ToastProvider } from "@heroui/react";
 import { ThemeProvider as NextThemesProvider } from "next-themes";
@@ -218,7 +219,9 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
                     isAdmin={consoleRole === "admin"}
                   >
                     <LocalPackBanner />
-                    {children}
+                    <ViewerIdProvider value={identityId}>
+                      {children}
+                    </ViewerIdProvider>
                   </LocalPackProvider>
                 </CommandBarProvider>
               </ConsoleLocaleProvider>

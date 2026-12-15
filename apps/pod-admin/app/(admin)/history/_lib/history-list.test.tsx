@@ -128,6 +128,19 @@ describe("HistoryList: a failed read is not an empty history", () => {
     expect(out).not.toContain(en.refreshFailed);
   });
 
+  // Review 0d30741a: rows were buttons (no new tab, read as "button") and
+  // named the decider twice.
+  it("each row is a link to its page, and names each person once", () => {
+    const out = draw("rows");
+    expect(out.match(/data-row-door/g)).toHaveLength(2);
+    expect(out).toContain('href="/proposal/p-1"');
+    expect(out).toContain('href="/proposal/p-2"');
+    expect(out).not.toMatch(/<button[^>]*>[^<]*<svg/);
+    const row1 =
+      out.split('data-row-id="').find((chunk) => chunk.startsWith("p-1")) ?? "";
+    expect(row1.match(/Alice/g)).toHaveLength(1);
+  });
+
   it("a failed refresh keeps the last rows and says they are the last read", () => {
     const out = draw("refresh failed");
     expect(out).toContain(en.refreshFailed);

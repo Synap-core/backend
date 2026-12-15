@@ -255,6 +255,14 @@ export const en = {
   "live.title": "As it is now",
   "live.hidden": "You can’t open this {obj}, so it isn’t shown here.",
   "live.failed": "It couldn’t be loaded.",
+  // A field the request sets to another item the pod did not name (a bare
+  // reference): the row is still drawn, so nothing is approved unseen.
+  "record.otherItem": "Another item (not named here)",
+  // On the object, a request whose change draws nothing: its rows by name,
+  // and its own page, never the verbs over an empty view.
+  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.fields": "It changes: {fields}",
+  "emptyChange.door": "See the request",
   "live.changed": "What changed",
   "live.previewNote": "The change as it was asked. It reads none of your data.",
   // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
@@ -521,6 +529,10 @@ export const fr: Catalog<typeof en> = {
   "live.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
   "live.failed": "Le chargement a échoué.",
+  "record.otherItem": "Un autre élément (non nommé ici)",
+  "emptyChange.text": "Ce changement ne peut pas être affiché ici.",
+  "emptyChange.fields": "Il modifie : {fields}",
+  "emptyChange.door": "Voir la demande",
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",

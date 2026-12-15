@@ -375,6 +375,26 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain(en["needs.showAll"]);
   });
 
+  it("a request opens on its own page (which lands on its object), with its kind as its mark", async () => {
+    pod.reads["signals.list"] = {
+      data: {
+        signals: [
+          {
+            ...signal(1),
+            kind: "proposal-cluster",
+            class: "objectWork",
+            target: { kind: "proposal", id: "p-1" },
+            proposalIds: ["p-1"],
+          },
+        ],
+      },
+    };
+    const html = await drawHome();
+    expect(html).toContain('href="/proposal/p-1"');
+    expect(html).not.toContain('href="/review?focus=sig-1"');
+    expect(html).toContain("data-row-kind=");
+  });
+
   it("says what each agent is for, where it is, what it is on and whether it is live", async () => {
     const html = await drawHome();
     expect(html).toContain("Working on: Write the brief");
