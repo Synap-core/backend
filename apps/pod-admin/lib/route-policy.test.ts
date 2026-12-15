@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   CONSOLE_OPERATIONS_HEADER,
   CONSOLE_ROLE_HEADER,
+  consoleGate,
   consoleShown,
   isBannedAdminPath,
   isMatcherExcluded,
@@ -238,6 +239,38 @@ describe("isBannedAdminPath", () => {
     "/review",
   ])("%s is allowed", (path) => {
     expect(isBannedAdminPath(path)).toBe(false);
+  });
+});
+
+describe("consoleGate: what the viewer may open, from what the proxy stamped", () => {
+  it("lets an owner who keeps operations off open admin pages while shown the member console", () => {
+    // The stamp the proxy sends that owner (consoleShown above).
+    const owner = consoleShown("admin", {
+      podRole: "owner",
+      showOperations: false,
+      view: "member",
+    });
+    expect(owner.role).toBe("member");
+    expect(consoleGate(owner.role, owner.operations)).toBe("admin");
+  });
+
+  it("opens no more than a member's pages for a plain member, whatever the view says", () => {
+    const member = consoleShown("member", {
+      podRole: "owner",
+      showOperations: false,
+      view: "member",
+    });
+    expect(consoleGate(member.role, member.operations)).toBe("member");
+  });
+
+  it("opens an admin's pages for whoever is shown the admin console", () => {
+    expect(consoleGate("admin", null)).toBe("admin");
+    expect(consoleGate("admin", "on")).toBe("admin");
+  });
+
+  it("opens a member's pages in a member preview (the role shrunk, the choice on or absent)", () => {
+    expect(consoleGate("member", "on")).toBe("member");
+    expect(consoleGate("member", null)).toBe("member");
   });
 });
 
