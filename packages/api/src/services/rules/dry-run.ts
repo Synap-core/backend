@@ -30,12 +30,12 @@
  *     inbound message reaches the matcher as
  *     `external_message.received.completed`, and an in-pod channel message as
  *     `channel_message.created.completed`.
- *   • PERSISTED history rows come from `emitMessageEvent`
+ *   • PERSISTED history rows come from `oweMessageEvent`
  *     (`@synap/database`, 12 producers) and are typed `message.received` /
  *     `message.sent` with `subjectType: "channel"`. NOTHING enqueues a trigger
- *     match for them — `setup-event-broadcasting.ts` registers four event hooks
- *     (broadcast / domainBridge / materialization / syncRealtime) and no
- *     automation hook. `emit-message-observation.ts` says so in its own header.
+ *     match for them — they are owed `delivery: "log"`, whose delivery
+ *     appends the row and reaches no reactor. `emit-message-event.ts` says so
+ *     in its own header.
  *
  * And the rule sentence grammar can only ever author the PHYSICAL string:
  * `buildEventPattern` maps `subjectCategory: "external_message"` to
@@ -118,7 +118,7 @@ const SAMPLE_LIMIT = 5;
 export const PHYSICAL_EXTERNAL_MESSAGE = "external_message.received.completed";
 export const PHYSICAL_CHANNEL_MESSAGE = "channel_message.created.completed";
 
-/** The two types `emitMessageEvent` writes into `events`. */
+/** The two types `oweMessageEvent` owes into `events`. */
 export const PERSISTED_MESSAGE_TYPES = [
   "message.received",
   "message.sent",
@@ -157,7 +157,7 @@ const str = (v: unknown): string | undefined =>
  *     which is what `send-message.ts` (user + assistant halves) and
  *     `messaging.ts` publish for an in-pod channel message.
  *
- * The projected `data` is HONEST to the stored row. `emitMessageEvent` writes
+ * The projected `data` is HONEST to the stored row. `oweMessageEvent` owes
  * only small fact fields — never the body — so `content`, `participantName` and
  * `attachments` are ABSENT here even though the live physical payload carries
  * them. A shape predicate over those fields therefore under-counts on replay,
@@ -361,7 +361,7 @@ export function describeEventType(eventType: string): string {
 
 /**
  * Fields the live physical message payload carries that a PERSISTED row does
- * not, because `emitMessageEvent` writes facts and never the message body.
+ * not, because `oweMessageEvent` owes facts and never the message body.
  * A trigger whose shape predicate reads one of these can only under-count on
  * replay, and the caller is told so.
  */

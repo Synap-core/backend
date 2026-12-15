@@ -6,6 +6,9 @@ import {
   chatTurns,
   db,
   messages,
+  oweMessageEvent,
+  type EmitMessageEventArgs,
+  type OwedMessageEvent,
 } from "@synap/database";
 
 // Re-export for call-site convenience; UUID shaping lives in a sibling module
@@ -58,6 +61,11 @@ export async function createOrGetChatTurn(input: {
  * Reserve an idempotent turn and persist its triggering user message in one
  * transaction. A retry can therefore never attach to a running turn whose
  * timeline message was lost between separate writes.
+ *
+ * `messageFact`: the message's `message.sent` / `message.received` fact,
+ * OWED in the same transaction when (and only when) this call created the
+ * turn and its message (W-b). The caller dispatches `owed` after this
+ * returns (`dispatchMessageEvent`).
  */
 export async function createOrGetChatTurnWithUserMessage(input: {
   turn: {
@@ -68,7 +76,12 @@ export async function createOrGetChatTurnWithUserMessage(input: {
     assistantMessageId: string;
   };
   userMessage: typeof messages.$inferInsert;
-}): Promise<{ turn: DurableChatTurn; created: boolean }> {
+  messageFact?: EmitMessageEventArgs;
+}): Promise<{
+  turn: DurableChatTurn;
+  created: boolean;
+  owed?: OwedMessageEvent | null;
+}> {
   return db.transaction(async (tx) => {
     const [created] = await tx
       .insert(chatTurns)
@@ -80,7 +93,10 @@ export async function createOrGetChatTurnWithUserMessage(input: {
 
     if (created) {
       await tx.insert(messages).values(input.userMessage);
-      return { turn: created, created: true };
+      const owed = input.messageFact
+        ? await oweMessageEvent(tx, input.messageFact)
+        : null;
+      return { turn: created, created: true, owed };
     }
 
     const [existing] = await tx
