@@ -284,15 +284,16 @@ export async function readSessionReviewBundle(
 
   // Its work unit (pure over the row): a PR or branch makes it a code output.
   const unitsOfSession = workUnitsSection(all, { uncapped: true });
-  const ownUnits: PacketSection<PacketWorkUnitItem> =
+  const ownItems =
     unitsOfSession.status === "ok"
-      ? (() => {
-          const items = unitsOfSession.items.filter((u) => u.key === outputKey);
-          return { status: "ok", total: items.length, items };
-        })()
-      : unitsOfSession;
-  const reviewKind =
-    ownUnits.status === "ok" && ownUnits.total > 0 ? "code" : "pod_data";
+      ? unitsOfSession.items.filter((u) => u.key === outputKey)
+      : [];
+  const ownUnits: PacketSection<PacketWorkUnitItem> = {
+    status: "ok",
+    total: ownItems.length,
+    items: ownItems,
+  };
+  const reviewKind = ownItems.length > 0 ? "code" : "pod_data";
 
   const [outcomes, workUnits, proposalsRead, devboxJobs, runners, room] =
     await Promise.all([
