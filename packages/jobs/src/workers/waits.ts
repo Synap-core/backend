@@ -98,6 +98,7 @@ import {
   cancelWait,
   claimWait,
   deferWait,
+  releaseWaitClaim,
   waitRecordOf,
   waits,
   ASK_WAIT_ORIGIN,
@@ -753,7 +754,23 @@ export async function evaluateWait(
     input.why === "lapse" &&
     wait.lapsesAt != null &&
     wait.lapsesAt.getTime() <= now.getTime();
-  if (!met && !lapsing) return log("waiting");
+  if (!met && !lapsing) {
+    // A claim that ran out on a Wait whose fact is not in (a re-grade that
+    // said "not yet", then AI went away): released, so the minute tick stops
+    // sending it every minute; its fact, or the 10-minute net, sends it.
+    if (
+      wait.untilAt != null &&
+      !wait.untilRef.startsWith("date:") &&
+      wait.untilAt.getTime() <= now.getTime()
+    ) {
+      await releaseWaitClaim(
+        db,
+        { id: wait.id, claimedUntil: wait.untilAt },
+        now
+      );
+    }
+    return log("waiting");
+  }
 
   // A lapse with no `onLapse`: only the Wait ends (its durable `wait.lapsed`
   // row is the notice). A hold's resume Wait lapses through its `notify`.

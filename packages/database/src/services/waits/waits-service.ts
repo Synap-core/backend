@@ -9,9 +9,10 @@
  *    {@link supersedeWait}: ONE compare-and-set from `waiting`
  *    ({@link settleWait}); a Wait ends once, whoever comes second gets
  *    `conflict` with the state that won, and nothing is written.
- *  - {@link claimWait} / {@link deferWait}: a waiting Wait's `until_at`
- *    moves (an effect that runs outside a transaction claims it; a "not yet"
- *    re-checks it later). It does not end: no event.
+ *  - {@link claimWait} / {@link deferWait} / {@link releaseWaitClaim}: a
+ *    waiting Wait's `until_at` moves (an effect that runs outside a
+ *    transaction claims it; a "not yet" re-checks it later; a claim that ran
+ *    out on an unmet fact is released). It does not end: no event.
  *
  * Every change appends its durable `wait.*` event (`WAIT_EVENT_TYPES`) in the
  * SAME transaction as the row: a Wait's history cannot be lost after its
@@ -375,6 +376,35 @@ export async function deferWait(
     .where(and(eq(waits.id, input.id), eq(waits.state, "waiting")))
     .returning({ id: waits.id });
   return row ? { status: "deferred" } : { status: "ended" };
+}
+
+/**
+ * A claim that ran out on a Wait that waits on a FACT (not a `date:` ref) is
+ * released: its `until_at` goes back to null, so the minute tick stops
+ * sending it every minute and the fact (or the 10-minute safety net) sends
+ * it again. Compare-and-set on the very `until_at` read (`claimedUntil`) and
+ * on `waiting`: a newer claim, or a Wait that ended, is left as it is. A
+ * `date:` Wait keeps its due time.
+ */
+export async function releaseWaitClaim(
+  db: WaitsExecutor,
+  input: { id: string; claimedUntil: Date },
+  now: Date = new Date()
+): Promise<{ status: "released" } | { status: "kept" }> {
+  const [row] = await (db as Db)
+    .update(waits)
+    .set({ untilAt: null, updatedAt: now })
+    .where(
+      and(
+        eq(waits.id, input.id),
+        eq(waits.state, "waiting"),
+        eq(waits.untilAt, input.claimedUntil),
+        sql`${waits.untilRef} NOT LIKE 'date:%'`,
+        sql`${waits.untilAt} <= ${now}`
+      )
+    )
+    .returning({ id: waits.id });
+  return row ? { status: "released" } : { status: "kept" };
 }
 
 /** How a Wait ends, as its door is told. */

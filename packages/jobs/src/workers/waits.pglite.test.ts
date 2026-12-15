@@ -1585,4 +1585,105 @@ describe("W-off-a/b: a check gate's Wait re-grades it, once, beside hold-resume"
       outcome_code: "left_pause",
     });
   });
+
+  it.each(["passes", "is re-held"] as const)(
+    "the Wait ends first while hold-resume grades another gate (it %s): hold-resume finds its listed hold stale and does not grade it (review of #1952)",
+    async (how) => {
+      const a = await gate();
+      const b = await gate();
+      const seen: { first?: string } = {};
+      grade = async (sessionId) => {
+        if (!seen.first) {
+          seen.first = sessionId;
+          // Meanwhile the OTHER gate's own Wait grades it (this gate's Wait
+          // is claimed by hold-resume: deferred).
+          await aiBack();
+          return "held";
+        }
+        if (how === "passes") {
+          await setSessionStatus(db, {
+            sessionId,
+            from: "paused",
+            to: "active",
+            actor: { kind: "system" },
+          });
+          return "passed";
+        }
+        await setSessionStatus(db, {
+          sessionId,
+          from: "paused",
+          to: "paused",
+          rehold: true,
+          actor: { kind: "system" },
+          hold: {
+            on: "thing",
+            ref: "check:review",
+            until: { date: at(DAY) },
+          },
+        });
+        return "held";
+      };
+      await handleHoldResume({ devFact: "ai:available" });
+      const other = seen.first === a.id ? b : a;
+      expect(gradesOf(seen.first!)).toBe(1);
+      // Graded once, by its Wait: hold-resume's claim found the Wait ended
+      // and the hold it listed gone, so the judge was not called again.
+      expect(gradesOf(other.id)).toBe(1);
+      expect(await waitRow(other.waitId)).toMatchObject(
+        how === "passes"
+          ? { state: "fired" }
+          : { state: "cancelled", outcome_code: "hold_replaced" }
+      );
+    }
+  );
+
+  it("a slow sweep: each claim's lease counts from the claim, not the job's start, so the Wait's own job cannot grade the same gate in parallel (review of #1952)", async () => {
+    const a = await gate();
+    const b = await gate();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const seen: { first?: string } = {};
+      grade = async (sessionId) => {
+        if (!seen.first) {
+          seen.first = sessionId;
+          // This judge call took longer than a whole lease.
+          vi.setSystemTime(Date.now() + (AI_HOLD_RETRY_AFTER_S + 30) * 1000);
+        }
+        return "held";
+      };
+      await handleHoldResume({ devFact: "ai:available" }, new Date());
+      const second = seen.first === a.id ? b : a;
+      expect(gradesOf(second.id)).toBe(1);
+      const leaseEnd = new Date(
+        (await waitRow(second.waitId)).until_at!
+      ).getTime();
+      expect(leaseEnd).toBeGreaterThanOrEqual(
+        Date.now() + (AI_HOLD_RETRY_AFTER_S - 1) * 1000
+      );
+      // The Wait's own job, right now: the second gate is still claimed.
+      await aiBack(new Date());
+      expect(gradesOf(second.id)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a claim that ran out on a Wait whose fact is no longer in is released: the minute tick stops sending it every minute (review of #1952)", async () => {
+    const { id, waitId } = await gate();
+    const now = new Date();
+    await handleHoldResume({ devFact: "ai:available" }, now);
+    expect(gradesOf(id)).toBe(1);
+    expect((await waitRow(waitId)).until_at).not.toBeNull();
+    // AI went away again; the claim ran out; the tick sends it.
+    h.latest = null;
+    const after = new Date(now.getTime() + (AI_HOLD_RETRY_AFTER_S + 1) * 1000);
+    expect(
+      await handleWaits({ waitId, eventId: null, why: "due" }, after)
+    ).toBe("waiting");
+    expect(await waitRow(waitId)).toMatchObject({
+      state: "waiting",
+      until_at: null,
+    });
+    expect(gradesOf(id)).toBe(1);
+  });
 });
