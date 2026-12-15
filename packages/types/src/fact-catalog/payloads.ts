@@ -500,7 +500,7 @@ export const ChannelMessageChangedPayload = z.object({
   channelId: id,
 });
 
-/** `message.received` / `message.sent` (`emitMessageEvent`). */
+/** `message.received` / `message.sent` (`oweMessageEvent`, delivery "log"). */
 export const MessageFactPayload = z.looseObject({
   channelId: id,
   messageId: id,

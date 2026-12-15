@@ -174,6 +174,10 @@ function scanProducers(): Producer[] {
         }
       }
       const block = src.slice(open, end + 1);
+      // A LOGGED fact (`delivery: "log"`, W-b: `message.sent` /
+      // `message.received`) appends its events row and reaches NO reactor,
+      // the matcher included: it licenses no trigger.
+      if (/\bdelivery\s*:\s*["']log["']/.test(block)) continue;
 
       const st = /subjectType\s*:\s*([^,\n]+)/.exec(block);
       if (!st) continue;

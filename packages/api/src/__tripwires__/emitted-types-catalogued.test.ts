@@ -19,12 +19,18 @@
  *     `${subjectType}.${action}.completed`;
  *   - `auditLog`, `createUnifiedEvent`: `${subjectType}.${action}.${phase}`;
  *   - `logEvent(userId, <type>, …)`: its second argument;
- *   - `createSynapEvent`, `emitMessageEvent`, `<event…>.append({ type })`,
+ *   - `createSynapEvent`, `<event…>.append({ type })`,
  *     `.insert(events).values({ type })`: their `type`;
  *   - the DURABLE door, `oweEvent(tx, fact)` / `oweEvents(tx, [fact, …])`
  *     (events `owed-events.ts`): each fact's
- *     `${subjectType}.${action}.completed`. An owed fact is delivered through
- *     the fan-out after commit, so it is a fan-out door (`oweEvent` below).
+ *     `${subjectType}.${action}.completed`, or its explicit `type` (a
+ *     catalogued type that predates the naming grammar: `message.sent`). An
+ *     owed fact is delivered through the fan-out after commit, so it is a
+ *     fan-out door (`oweEvent` below); one owed `delivery: "log"` reaches no
+ *     reactor, so it is a log door (`oweEvent(log)`). The message writers'
+ *     `oweMessageEvent` (@synap/database) is not a door of its own: its type
+ *     is the union `MessageFactType`, owed at ONE site (`MESSAGE_FACT_DOOR`,
+ *     events `owed-events.ts`), read here like any owe site.
  * A value is resolved when it is a string literal, a ternary of literals, an
  * `UPPER_CASE` constant declared anywhere scanned (`const X = "…"`, or a
  * template of such constants: `focus_session.closed.completed` is built that
@@ -129,7 +135,6 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   createUnifiedEvent: 3,
   logEvent: 1,
   createSynapEvent: 5,
-  emitMessageEvent: 1,
   "event.append": 16,
   "insert(events)": 3,
   // Every owe site names its subject and verb (a literal or a constant): the
@@ -521,7 +526,7 @@ function scan(): Scan {
       noteWorkspace(values, keys);
     }
 
-    for (const door of ["createSynapEvent", "emitMessageEvent"]) {
+    for (const door of ["createSynapEvent"]) {
       for (const m of src.matchAll(new RegExp(`\\b${door}\\(`, "g"))) {
         if (isDefinition(m.index!)) continue;
         const obj = firstObject(m.index! + door.length);
@@ -564,7 +569,8 @@ function scan(): Scan {
     // `oweEvents(tx, [{ … }, …])`, one site per fact, and its post-commit
     // form `oweAndDispatch({ … })` (the fact is its FIRST argument). A fact
     // that is not an object literal (a variable, a mapped array) is
-    // unresolved.
+    // unresolved. A fact naming its `type` outright (a catalogued type that
+    // predates the naming grammar, `MESSAGE_FACT_DOOR`) is that type.
     for (const m of src.matchAll(/\b(oweEvents?|oweAndDispatch)\(/g)) {
       if (isDefinition(m.index!)) continue;
       const open = m.index! + m[0].length - 1;
@@ -580,12 +586,20 @@ function scan(): Scan {
         const keys = fact?.startsWith("{") ? objectKeys(fact, 0) : null;
         const subjects = keys ? resolve(keys.get("subjectType")) : null;
         const actions = keys ? resolve(keys.get("action")) : null;
-        if (subjects && !actions)
+        const explicit =
+          keys && keys.has("type") ? resolve(keys.get("type")) : null;
+        if (keys?.has("type") && !explicit) {
+          // A `type` the scan cannot read: unresolved, never its grammar's.
+          found("oweEvent", null, at(m.index!));
+          continue;
+        }
+        if (!explicit && subjects && !actions)
           for (const sub of subjects) unresolvedActionSubjects.add(sub);
         const values =
-          subjects && actions
+          explicit ??
+          (subjects && actions
             ? subjects.flatMap((s) => actions.map((a) => `${s}.${a}.completed`))
-            : null;
+            : null);
         // Its delivery: a LOGGED fact (`delivery: "log"`) reaches no reactor,
         // so its site is a log door, not a fan-out one.
         const delivery =
@@ -651,6 +665,12 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
         .get("connection_sync.progress.completed")
         ?.map((o) => o.delivery)
     ).toEqual(["signal"]);
+    // An explicit `type` at the durable door, owed "log" (`MESSAGE_FACT_DOOR`,
+    // the message writers' door, W-b): a ternary of literals.
+    for (const t of ["message.received", "message.sent"]) {
+      expect(at(t)).toContain("oweEvent(log)");
+      expect(result.owed.get(t)?.map((o) => o.delivery)).toEqual(["log"]);
+    }
     // A ternary of literals (`messaging-account-service.ts`), owed since W-b.
     expect(at("messaging_account.reconnection_required.completed")).toContain(
       "oweEvent"

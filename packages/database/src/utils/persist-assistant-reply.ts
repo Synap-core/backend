@@ -10,7 +10,7 @@
  *
  * The caller MUST have already authorized `channelId` (this does a raw insert,
  * not a scoped write). It performs only the DB write (insert + `channels.updatedAt`
- * bump). It does NOT emit the realtime event (`emitChatEvent` lives in
+ * bump + the owed `message.sent` fact, one transaction). It does NOT emit the realtime event (`emitChatEvent` lives in
  * `@synap/api`) — the interactive caller broadcasts separately; headless callers
  * rely on the channel-room subscription. Returns the generated id + hashes so
  * callers can build their own downstream events (e.g. the CHAT_MESSAGE broadcast).
@@ -28,7 +28,7 @@ import {
   type MessageCategory,
   type RoutedSource,
 } from "../schema/index.js";
-import { emitMessageEvent } from "./emit-message-event.js";
+import { dispatchMessageEvent, oweMessageEvent } from "./emit-message-event.js";
 
 export interface PersistAssistantReplyParams {
   /** Preallocated by the durable chat-turn owner when this is an interactive turn. */
@@ -86,54 +86,58 @@ export async function persistAssistantReply(
   const assistantId = params.assistantId ?? randomUUID();
   const hash = computeMessageHash(assistantId, params.content, previousHash);
 
-  await db.insert(messages).values({
-    id: assistantId,
-    channelId: params.channelId,
-    role: MessageRole.ASSISTANT,
-    authorType: MessageAuthorType.AI_AGENT,
-    content: params.content,
-    userId: params.userId,
-    previousHash,
-    hash,
-    ...(params.metadata
-      ? {
-          metadata:
-            params.metadata as (typeof messages.$inferInsert)["metadata"],
-        }
-      : {}),
-    ...(params.messageCategory
-      ? { messageCategory: params.messageCategory }
-      : {}),
-    ...(params.ephemeral ? { ephemeral: true } : {}),
-    ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-    ...(params.routed
-      ? {
-          routedTeammateId: params.routed.teammateId,
-          routedSource: params.routed.source,
-        }
-      : {}),
-  });
-
-  await db
-    .update(channels)
-    .set({ updatedAt: new Date() })
-    .where(eq(channels.id, params.channelId));
-
-  // Keystone fact write: append `message.sent` to the `events` log for
-  // every agent reply this shared writer produces (interactive send-message,
-  // the a2ai-response-trigger worker, and the Discord bridge). `assistantId`
-  // is always a fresh insert (no conflict/no-op path here), so no landed-row
-  // guard is needed.
-  await emitMessageEvent({
-    type: "message.sent",
-    userId: params.userId,
-    channelId: params.channelId,
-    messageId: assistantId,
-    data: {
+  // The reply, the channel bump and its `message.sent` fact OWED in ONE
+  // transaction (W-b): the reply and its fact commit together or not at
+  // all. `assistantId` is always a fresh insert (no conflict/no-op path
+  // here), so no landed-row guard is needed. Every agent reply this shared
+  // writer produces (interactive send-message, the a2ai-response-trigger
+  // worker, and the Discord bridge) owes it.
+  const owed = await db.transaction(async (tx) => {
+    await tx.insert(messages).values({
+      id: assistantId,
+      channelId: params.channelId,
+      role: MessageRole.ASSISTANT,
       authorType: MessageAuthorType.AI_AGENT,
+      content: params.content,
+      userId: params.userId,
+      previousHash,
+      hash,
+      ...(params.metadata
+        ? {
+            metadata:
+              params.metadata as (typeof messages.$inferInsert)["metadata"],
+          }
+        : {}),
+      ...(params.messageCategory
+        ? { messageCategory: params.messageCategory }
+        : {}),
+      ...(params.ephemeral ? { ephemeral: true } : {}),
       ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-    },
+      ...(params.routed
+        ? {
+            routedTeammateId: params.routed.teammateId,
+            routedSource: params.routed.source,
+          }
+        : {}),
+    });
+
+    await tx
+      .update(channels)
+      .set({ updatedAt: new Date() })
+      .where(eq(channels.id, params.channelId));
+
+    return oweMessageEvent(tx, {
+      type: "message.sent",
+      userId: params.userId,
+      channelId: params.channelId,
+      messageId: assistantId,
+      data: {
+        authorType: MessageAuthorType.AI_AGENT,
+        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      },
+    });
   });
+  await dispatchMessageEvent(owed);
 
   return { assistantId, previousHash, hash };
 }
