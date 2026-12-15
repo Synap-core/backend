@@ -28,7 +28,11 @@ import {
   type MessageCategory,
   type RoutedSource,
 } from "../schema/index.js";
-import { dispatchMessageEvent, oweMessageEvent } from "./emit-message-event.js";
+import {
+  dispatchMessageEvent,
+  oweMessageEvent,
+  type OweWithMessage,
+} from "./emit-message-event.js";
 
 export interface PersistAssistantReplyParams {
   /** Preallocated by the durable chat-turn owner when this is an interactive turn. */
@@ -63,15 +67,20 @@ export interface PersistAssistantReplyParams {
   ephemeral?: boolean;
 }
 
-export interface PersistAssistantReplyResult {
+export interface PersistAssistantReplyResult<T = undefined> {
   assistantId: string;
   previousHash: string;
   hash: string;
+  /** What `alsoOwe` returned (absent without one). */
+  alsoOwed?: T;
 }
 
-export async function persistAssistantReply(
-  params: PersistAssistantReplyParams
-): Promise<PersistAssistantReplyResult> {
+export async function persistAssistantReply<T = undefined>(
+  params: PersistAssistantReplyParams & {
+    /** Facts the caller owes with the reply (`OweWithMessage`). */
+    alsoOwe?: OweWithMessage<T>;
+  }
+): Promise<PersistAssistantReplyResult<T>> {
   const previousHash =
     params.previousHash ??
     (params.userMessageId !== undefined && params.triggerContent !== undefined
@@ -92,7 +101,7 @@ export async function persistAssistantReply(
   // here), so no landed-row guard is needed. Every agent reply this shared
   // writer produces (interactive send-message, the a2ai-response-trigger
   // worker, and the Discord bridge) owes it.
-  const owed = await db.transaction(async (tx) => {
+  const { owed, alsoOwed } = await db.transaction(async (tx) => {
     await tx.insert(messages).values({
       id: assistantId,
       channelId: params.channelId,
@@ -126,7 +135,7 @@ export async function persistAssistantReply(
       .set({ updatedAt: new Date() })
       .where(eq(channels.id, params.channelId));
 
-    return oweMessageEvent(tx, {
+    const owed = await oweMessageEvent(tx, {
       type: "message.sent",
       userId: params.userId,
       channelId: params.channelId,
@@ -136,8 +145,12 @@ export async function persistAssistantReply(
         ...(params.sessionId ? { sessionId: params.sessionId } : {}),
       },
     });
+    const alsoOwed = params.alsoOwe
+      ? await params.alsoOwe(tx, assistantId)
+      : undefined;
+    return { owed, alsoOwed };
   });
   await dispatchMessageEvent(owed);
 
-  return { assistantId, previousHash, hash };
+  return { assistantId, previousHash, hash, alsoOwed };
 }

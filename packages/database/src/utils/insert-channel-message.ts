@@ -27,7 +27,11 @@ import {
   mirrorMessageToBoundExternal,
   type MirrorChannelRef,
 } from "./mirror-to-external.js";
-import { dispatchMessageEvent, oweMessageEvent } from "./emit-message-event.js";
+import {
+  dispatchMessageEvent,
+  oweMessageEvent,
+  type OweWithMessage,
+} from "./emit-message-event.js";
 import { withoutServerOwnedMessageMeta } from "@synap-core/types/agents";
 
 export interface InsertChannelMessageParams {
@@ -109,9 +113,12 @@ export interface InsertChannelMessageResult {
  * Insert a channel message + mirror to Discord if bound. Never throws on the
  * mirror path (a delivery failure must not fail the insert).
  */
-export async function insertChannelMessage(
-  params: InsertChannelMessageParams
-): Promise<InsertChannelMessageResult> {
+export async function insertChannelMessage<T = undefined>(
+  params: InsertChannelMessageParams & {
+    /** Facts the caller owes with a NEW row (`OweWithMessage`). */
+    alsoOwe?: OweWithMessage<T>;
+  }
+): Promise<InsertChannelMessageResult & { alsoOwed?: T }> {
   const {
     channelId,
     content,
@@ -139,89 +146,102 @@ export async function insertChannelMessage(
   // entityId unless the caller passes it: this writer doesn't load the
   // channel's contextObjectType, and that lookup would be a new query for
   // every producer post — an honest absence beats a per-write lookup.
-  const { msg, existing, owed } = await database.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(messages)
-      .values({
-        id,
-        channelId,
-        userId,
-        role,
-        authorType,
-        content,
-        hash,
-        previousHash: "",
-        ...(messageCategory ? { messageCategory } : {}),
-        ...(metadata
-          ? { metadata: metadata as (typeof messages.$inferInsert)["metadata"] }
-          : {}),
-        ...(params.direction ? { direction: params.direction } : {}),
-        ...(params.deliveryStatus
-          ? { deliveryStatus: params.deliveryStatus }
-          : {}),
-        ...(params.externalMessageId
-          ? { externalMessageId: params.externalMessageId }
-          : {}),
-        ...(params.externalSource
-          ? { externalSource: params.externalSource }
-          : {}),
-      })
-      .onConflictDoNothing()
-      .returning({ id: messages.id });
-
-    if (row) {
-      const owed = await oweMessageEvent(tx, {
-        // An inbound row (a provider message recorded here) is a received fact.
-        type:
-          params.direction === MessageDirection.INBOUND
-            ? "message.received"
-            : "message.sent",
-        userId,
-        channelId,
-        messageId: row.id,
-        workspaceId: params.workspaceId ?? null,
-        entityId: params.entityId ?? null,
-        data: {
-          authorType,
+  const { msg, existing, owed, alsoOwed } = await database.transaction(
+    async (tx) => {
+      const [row] = await tx
+        .insert(messages)
+        .values({
+          id,
+          channelId,
+          userId,
           role,
+          authorType,
+          content,
+          hash,
+          previousHash: "",
+          ...(messageCategory ? { messageCategory } : {}),
+          ...(metadata
+            ? {
+                metadata:
+                  metadata as (typeof messages.$inferInsert)["metadata"],
+              }
+            : {}),
           ...(params.direction ? { direction: params.direction } : {}),
-        },
-      });
-      return { msg: row, existing: undefined, owed };
-    }
+          ...(params.deliveryStatus
+            ? { deliveryStatus: params.deliveryStatus }
+            : {}),
+          ...(params.externalMessageId
+            ? { externalMessageId: params.externalMessageId }
+            : {}),
+          ...(params.externalSource
+            ? { externalSource: params.externalSource }
+            : {}),
+        })
+        .onConflictDoNothing()
+        .returning({ id: messages.id });
 
-    // The provider's echo of this external message landed first: one row per
-    // provider message per channel. Merge what this writer knows into that
-    // row (metadata only: the echo's content and author stay), and say so.
-    const none = { msg: undefined, existing: undefined, owed: null };
-    if (!params.externalMessageId) return none;
-    const [existing] = params.mergeMetadataOnConflict
-      ? await tx
-          .update(messages)
-          .set({
-            metadata: sql`coalesce(${messages.metadata}, '{}'::jsonb) || ${JSON.stringify(
-              metadata ?? {}
-            )}::jsonb`,
-          })
-          .where(
-            and(
-              eq(messages.channelId, channelId),
-              eq(messages.externalMessageId, params.externalMessageId)
+      if (row) {
+        const owed = await oweMessageEvent(tx, {
+          // An inbound row (a provider message recorded here) is a received fact.
+          type:
+            params.direction === MessageDirection.INBOUND
+              ? "message.received"
+              : "message.sent",
+          userId,
+          channelId,
+          messageId: row.id,
+          workspaceId: params.workspaceId ?? null,
+          entityId: params.entityId ?? null,
+          data: {
+            authorType,
+            role,
+            ...(params.direction ? { direction: params.direction } : {}),
+          },
+        });
+        const alsoOwed = params.alsoOwe
+          ? await params.alsoOwe(tx, row.id)
+          : undefined;
+        return { msg: row, existing: undefined, owed, alsoOwed };
+      }
+
+      // The provider's echo of this external message landed first: one row per
+      // provider message per channel. Merge what this writer knows into that
+      // row (metadata only: the echo's content and author stay), and say so.
+      const none = {
+        msg: undefined,
+        existing: undefined,
+        owed: null,
+        alsoOwed: undefined,
+      };
+      if (!params.externalMessageId) return none;
+      const [existing] = params.mergeMetadataOnConflict
+        ? await tx
+            .update(messages)
+            .set({
+              metadata: sql`coalesce(${messages.metadata}, '{}'::jsonb) || ${JSON.stringify(
+                metadata ?? {}
+              )}::jsonb`,
+            })
+            .where(
+              and(
+                eq(messages.channelId, channelId),
+                eq(messages.externalMessageId, params.externalMessageId)
+              )
             )
-          )
-          .returning({ id: messages.id })
-      : await tx
-          .select({ id: messages.id })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.channelId, channelId),
-              eq(messages.externalMessageId, params.externalMessageId)
+            .returning({ id: messages.id })
+        : await tx
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.channelId, channelId),
+                eq(messages.externalMessageId, params.externalMessageId)
+              )
             )
-          )
-          .limit(1);
-    return { ...none, existing };
-  });
+            .limit(1);
+      return { ...none, existing };
+    }
+  );
   await dispatchMessageEvent(owed);
 
   if (!msg && params.externalMessageId) {
@@ -255,5 +275,6 @@ export async function insertChannelMessage(
     mirrored: mirror.mirrored,
     mirrorReason: mirror.reason,
     inserted: !!msg,
+    ...(alsoOwed !== undefined ? { alsoOwed } : {}),
   };
 }

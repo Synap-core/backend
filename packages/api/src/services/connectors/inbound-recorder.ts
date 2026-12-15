@@ -50,8 +50,9 @@ import {
   isUniqueViolation,
   dispatchMessageEvent,
   oweMessageEvent,
+  type MessageFactTx,
 } from "@synap/database";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import { resolveIdentity } from "@synap/database";
 import {
   INBOUND_ATTACHMENT_QUEUE,
@@ -1058,8 +1059,108 @@ export interface RecordInboundMessageResult {
 }
 
 /**
+ * The fan-out fact of a provider message just recorded, for automations and
+ * webhooks: `external_message.sent` for the owner's own message seen through
+ * the provider (sent from their phone, or the provider's copy of a send the
+ * pod made before the executor recorded it; never `received`: an auto-reply
+ * rule must not answer our own message), else `external_message.received`
+ * (with `isReply`, `repliesToMessageId`, `lastOutboundAt` when the channel had
+ * an outbound message before it): its subject and data, read in the insert's
+ * transaction, which owes it (W-b).
+ */
+async function externalMessageFactData(
+  tx: MessageFactTx,
+  p: {
+    args: RecordInboundMessageArgs;
+    channelId: string;
+    contextObjectId: string | null;
+    contextObjectType: string | null;
+    outbound: boolean;
+    sentAt: Date;
+    preview: string;
+    /** The row just inserted (never its own "last outbound"). */
+    rowId: string;
+  }
+): Promise<{ subjectId: string; data: Record<string, unknown> }> {
+  const { args, channelId } = p;
+  // Same guard as the observation log (and the outbound one in
+  // channels/send-message.ts): an EXTERNAL channel's `contextObjectId` may
+  // name a document/view/proposal, so only label it `entityId` when it IS an
+  // entity. `deriveMessageEnvelope` and `deriveEventSubjectEntityId` both read
+  // this key as an entity id: an unguarded document id made a rule's entity
+  // filter match a non-entity.
+  const entityId =
+    p.contextObjectType === "entity" ? p.contextObjectId : undefined;
+  // The latest OUTBOUND message before this one: an inbound after it is a
+  // reply; an outbound with none before it is the first contact.
+  const lastOutbound = await tx.query.messages.findFirst({
+    where: and(
+      eq(messages.channelId, channelId),
+      eq(messages.direction, MessageDirection.OUTBOUND),
+      isNull(messages.deletedAt),
+      lte(messages.timestamp, p.sentAt),
+      ne(messages.id, p.rowId)
+    ),
+    columns: { id: true, timestamp: true },
+    orderBy: [desc(messages.timestamp), desc(messages.id)],
+  });
+  const subjectId = (p.contextObjectId ?? channelId) as string;
+  if (p.outbound) {
+    return {
+      subjectId,
+      data: {
+        entityId,
+        channelId,
+        provider: args.provider,
+        threadId: args.externalId,
+        messageId: args.messageId,
+        source: "provider",
+        first: !lastOutbound,
+        messagePreview: p.preview,
+        content: args.text.slice(0, 4000),
+      },
+    };
+  }
+  return {
+    subjectId,
+    data: {
+      entityId,
+      channelId,
+      provider: args.provider,
+      threadId: args.externalId,
+      messageId: args.messageId,
+      participantName: args.participant,
+      // A reply: the channel had an outbound message before this one.
+      ...(lastOutbound
+        ? {
+            isReply: true,
+            repliesToMessageId: lastOutbound.id,
+            lastOutboundAt: lastOutbound.timestamp.toISOString(),
+          }
+        : {}),
+      messagePreview: p.preview,
+      // Full text so automations can extract URLs/structure past the 120-char
+      // preview. Bounded to 4k: this `data` blob is persisted verbatim in
+      // automation_runs.trigger_payload (+ forwarded to webhook subscribers),
+      // so an unbounded body would bloat the run log and over-expose message
+      // text. 4k covers any real chat message (Discord caps at 2k/4k).
+      content: args.text.slice(0, 4000),
+      // Bounded attachment list (cap 4, {type,url} only) so automations and
+      // webhooks see inbound media; same defensive bounding as `content`.
+      ...(args.attachments?.length
+        ? {
+            attachments: args.attachments
+              .slice(0, 4)
+              .map((a) => ({ type: a.type, url: a.url })),
+          }
+        : {}),
+    },
+  };
+}
+
+/**
  * Resolve-or-create the EXTERNAL channel, dedup-insert the message with its
- * direction, and emit `external_message.received` (inbound; with `isReply`,
+ * direction, and owe `external_message.received` (inbound; with `isReply`,
  * `repliesToMessageId`, `lastOutboundAt` when the channel had an outbound
  * message before it) or `external_message.sent` (outbound, source
  * 'provider').
@@ -1223,7 +1324,7 @@ export async function recordInboundMessage(
     }
   }
 
-  const { inserted, owed } = await db.transaction(async (tx) => {
+  const { inserted, owed, facts } = await db.transaction(async (tx) => {
     const [inserted] = await tx
       .insert(messages)
       .values({
@@ -1276,7 +1377,7 @@ export async function recordInboundMessage(
       })
       .onConflictDoNothing()
       .returning({ id: messages.id });
-    if (!inserted) return { inserted, owed: null };
+    if (!inserted) return { inserted, owed: null, facts: [] as OwedEvent[] };
 
     // Keystone fact, owed with the insert (W-b): `message.received` (or
     // `.sent`, outbound), in the insert's own transaction, so analyzers can
@@ -1308,9 +1409,48 @@ export async function recordInboundMessage(
         threadId: args.externalId,
       },
     });
-    return { inserted, owed };
+    // The fan-out fact, owed with the row it is about (W-b). Bulk
+    // backfill/reconciliation suppresses it, so historical messages don't
+    // replay through webhook + automation-trigger reactors.
+    const facts: OwedEvent[] = [];
+    if (!args.suppressSideEffects) {
+      const { subjectId, data } = await externalMessageFactData(tx, {
+        args,
+        channelId,
+        contextObjectId,
+        contextObjectType,
+        outbound,
+        sentAt,
+        preview,
+        rowId: inserted.id,
+      });
+      facts.push(
+        outbound
+          ? await oweEvent(tx, {
+              subjectType: "external_message",
+              action: "sent",
+              subjectId,
+              userId: args.userId,
+              workspaceId: args.workspaceId,
+              data,
+              delivery: "full",
+            })
+          : await oweEvent(tx, {
+              subjectType: "external_message",
+              action: "received",
+              subjectId,
+              userId: args.userId,
+              workspaceId: args.workspaceId,
+              data,
+              delivery: "full",
+            })
+      );
+    }
+    return { inserted, owed, facts };
   });
   await dispatchMessageEvent(owed);
+  // After commit; never throws (a failed delivery stays owed for the sweeper).
+  if (facts.length) await dispatchOwed(facts);
 
   if (!inserted) {
     // Lost the race, an exact replay, or this provider message is already in
@@ -1385,36 +1525,12 @@ export async function recordInboundMessage(
   // Bulk backfill/reconciliation suppresses the fan-out so historical messages
   // don't replay through webhook + automation-trigger reactors. Everything above
   // (channel resolve + dedup insert) already ran; only the emit is skipped.
-  if (args.suppressSideEffects) {
-    return {
-      channelId,
-      contextObjectId,
-      inboundHash,
-      recorded: true,
-      messageRowId: inserted.id,
-    };
-  }
-
-  const entityId = contextObjectType === "entity" ? contextObjectId : undefined;
-  // The latest OUTBOUND message before this one: an inbound after it is a
-  // reply; an outbound with none before it is the first contact.
-  const lastOutbound = await db.query.messages.findFirst({
-    where: and(
-      eq(messages.channelId, channelId),
-      eq(messages.direction, MessageDirection.OUTBOUND),
-      isNull(messages.deletedAt),
-      lte(messages.timestamp, sentAt),
-      ne(messages.id, inserted.id)
-    ),
-    columns: { id: true, timestamp: true },
-    orderBy: [desc(messages.timestamp), desc(messages.id)],
-  });
-
-  if (outbound) {
-    // A message the person sent from the provider itself closes the drafts
-    // of this conversation it replaces (CRM Messages contract b4f8c2cd, E).
-    // The echo of a pod send never does (held-sends.ts, the echo guard).
-    // Best effort: the message is recorded whatever happens here.
+  // A message the person sent from the provider itself closes the drafts of
+  // this conversation it replaces (CRM Messages contract b4f8c2cd, E). The
+  // echo of a pod send never does (held-sends.ts, the echo guard). Skipped
+  // with the fan-out on a bulk backfill/reconciliation. Best effort: the
+  // message is recorded whatever happens here.
+  if (outbound && !args.suppressSideEffects) {
     await withdrawDraftsSentOutside({
       channelId,
       sentAt,
@@ -1427,91 +1543,7 @@ export async function recordInboundMessage(
         "outside send: the drafts it replaces could not be withdrawn"
       )
     );
-    // The owner's own message, seen through the provider (sent from their
-    // phone, or the provider's copy of a send the pod made before the
-    // executor recorded it). Never `received`: an auto-reply rule must not
-    // answer our own message.
-    await emitSideEffects({
-      subjectType: "external_message",
-      action: "sent",
-      subjectId: (contextObjectId ?? channelId) as string,
-      userId: args.userId,
-      workspaceId: args.workspaceId,
-      data: {
-        entityId,
-        channelId,
-        provider: args.provider,
-        threadId: args.externalId,
-        messageId: args.messageId,
-        source: "provider",
-        first: !lastOutbound,
-        messagePreview: preview,
-        content: args.text.slice(0, 4000),
-      },
-    }).catch((err) => {
-      logger.warn({ err, channelId }, "emitSideEffects failed (non-fatal)");
-    });
-    return {
-      channelId,
-      contextObjectId,
-      inboundHash,
-      recorded: true,
-      messageRowId: inserted.id,
-    };
   }
-
-  // Fire for ALL inbound messages (pre-linked or not). Automations with
-  // eventPattern "external_message.received.completed" match. When the channel
-  // is bound to a context entity, surface it so entity-scoped automations fire.
-  await emitSideEffects({
-    subjectType: "external_message",
-    action: "received",
-    subjectId: (contextObjectId ?? channelId) as string,
-    userId: args.userId,
-    workspaceId: args.workspaceId,
-    data: {
-      // Same guard as the observation log above (and the outbound one in
-      // channels/send-message.ts): an EXTERNAL channel's `contextObjectId` may
-      // name a document/view/proposal, so only label it `entityId` when it IS
-      // an entity. `deriveMessageEnvelope` and `deriveEventSubjectEntityId`
-      // both read this key as an entity id — an unguarded document id made a
-      // rule's entity filter match a non-entity.
-      entityId,
-      channelId,
-      provider: args.provider,
-      threadId: args.externalId,
-      messageId: args.messageId,
-      participantName: args.participant,
-      // A reply: the channel had an outbound message before this one.
-      ...(lastOutbound
-        ? {
-            isReply: true,
-            repliesToMessageId: lastOutbound.id,
-            lastOutboundAt: lastOutbound.timestamp.toISOString(),
-          }
-        : {}),
-      messagePreview: preview,
-      // Full text so automations can extract URLs/structure past the 120-char
-      // preview. Bounded to 4k: this `data` blob is persisted verbatim in
-      // automation_runs.trigger_payload (+ forwarded to webhook subscribers), so
-      // an unbounded body would bloat the run log and over-expose message text.
-      // 4k covers any real chat message (Discord caps at 2k/4k); links live early.
-      content: args.text.slice(0, 4000),
-      // Bounded attachment list (cap 4, {type,url} only) so automations/webhooks
-      // can see inbound media. Same defensive bounding as `content`: this blob is
-      // persisted verbatim in automation_runs.trigger_payload + forwarded to
-      // webhook subscribers, so it must stay small.
-      ...(args.attachments?.length
-        ? {
-            attachments: args.attachments
-              .slice(0, 4)
-              .map((a) => ({ type: a.type, url: a.url })),
-          }
-        : {}),
-    },
-  }).catch((err) => {
-    logger.warn({ err, channelId }, "emitSideEffects failed (non-fatal)");
-  });
 
   return {
     channelId,

@@ -10,6 +10,7 @@ import {
   type EmitMessageEventArgs,
   type OwedMessageEvent,
 } from "@synap/database";
+import type { OweExecutor, OwedEvent } from "@synap/events";
 
 // Re-export for call-site convenience; UUID shaping lives in a sibling module
 // so raw hash construction is not co-located with messages inserts
@@ -66,6 +67,10 @@ export async function createOrGetChatTurn(input: {
  * OWED in the same transaction when (and only when) this call created the
  * turn and its message (W-b). The caller dispatches `owed` after this
  * returns (`dispatchMessageEvent`).
+ *
+ * `alsoOwe`: the caller's fan-out facts of that message landing
+ * (`channel_message.created`), owed in the same transaction under the same
+ * rule; the caller delivers `owedFacts` after commit (`dispatchOwed`).
  */
 export async function createOrGetChatTurnWithUserMessage(input: {
   turn: {
@@ -77,10 +82,12 @@ export async function createOrGetChatTurnWithUserMessage(input: {
   };
   userMessage: typeof messages.$inferInsert;
   messageFact?: EmitMessageEventArgs;
+  alsoOwe?: (tx: OweExecutor) => Promise<OwedEvent[]>;
 }): Promise<{
   turn: DurableChatTurn;
   created: boolean;
   owed?: OwedMessageEvent | null;
+  owedFacts?: OwedEvent[];
 }> {
   return db.transaction(async (tx) => {
     const [created] = await tx
@@ -96,7 +103,8 @@ export async function createOrGetChatTurnWithUserMessage(input: {
       const owed = input.messageFact
         ? await oweMessageEvent(tx, input.messageFact)
         : null;
-      return { turn: created, created: true, owed };
+      const owedFacts = input.alsoOwe ? await input.alsoOwe(tx) : [];
+      return { turn: created, created: true, owed, owedFacts };
     }
 
     const [existing] = await tx
