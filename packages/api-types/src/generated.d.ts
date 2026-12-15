@@ -994,9 +994,12 @@ export type Ask = z.infer<typeof AskSchema>;
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
  *                        count, kept in the Review later pile `since` then,
- *                        until it ends unanswered
+ *                        until it ends unanswered at `endsAt`
  *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
- *   `until_decided`    — waits for a decision, with no deadline.
+ *   `until_decided`    — waits for a decision; `endsAt` when it ends
+ *                        unanswered then ({@link unansweredEndsAt}), absent
+ *                        when it waits with no deadline (a gate, a request
+ *                        something waits on, an access question).
  */
 export type ProposalFate = {
 	expiresAt: string;
@@ -1005,8 +1008,10 @@ export type ProposalFate = {
 } | {
 	kind: "dies_with_session";
 } | {
+	endsAt?: string;
 	kind: "until_decided";
 } | {
+	endsAt?: string;
 	kind: "review_later";
 	since: string;
 };
@@ -26995,9 +27000,17 @@ export interface AccessRequestView {
 	readonly preview: AccessRequestPreview | null;
 }
 export interface AllowAccessRequestResult {
-	/** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
+	/**
+	 * applied: every gate widened; already: nothing refused it; proposed: a
+	 * part waits for an approval (`pendingProposalId`). The key's grant may
+	 * already be widened then (`keyChanged`): say so, never "nothing changed".
+	 */
 	readonly status: "already" | "applied" | "proposed";
 	readonly change: AccessChangeResult | null;
+	/** This Allow widened the key's grant (true even while a limit waits). */
+	readonly keyChanged: boolean;
+	/** The approval the rest of it waits on; null = nothing waits. */
+	readonly pendingProposalId: string | null;
 	readonly request: AccessRequestView;
 }
 /** One line of "Refused lately". */
