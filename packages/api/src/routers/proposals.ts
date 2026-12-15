@@ -128,6 +128,11 @@ import { auditLog } from "../utils/audit-log.js";
 import { discardProposalSourceBlob } from "../utils/store-entity-source-blob.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { returnDelegatedSlot } from "../services/focus-sessions/return-delegated-slot.js";
+import {
+  setProofCovers,
+  verifyPresenceForApprovalSet,
+  type ApprovalSetProof,
+} from "../services/presence/gate.js";
 import { readProposalExpectedLabel } from "../services/focus-sessions/satisfy-expected-output.js";
 import { readProposalExpectedKey } from "../services/focus-sessions/slot-keys.js";
 import { AI_KIND } from "../lib/ai-events.js";
@@ -730,6 +735,15 @@ async function approveOneOfMany(args: {
   expectedRevision: number | undefined;
   resolution: z.infer<typeof identityResolutionByRefInput>[string] | undefined;
   presence: z.infer<typeof presenceProofSchema> | null | undefined;
+  /**
+   * The batch's ONE set proof (`presenceSet`): verified before the loop, or
+   * the refusal it got. Applied to this item only when the item is in the
+   * signed set at the revision this call binds it to.
+   */
+  presenceSet?:
+    | { proof: ApprovalSetProof }
+    | { refusal: Error; signed: readonly string[] }
+    | null;
   comment: string | undefined;
   door: string;
   /**
@@ -845,6 +859,21 @@ async function approveOneOfMany(args: {
       });
     }
 
+    // The batch's set proof (decision d3bf0b7b): an item of the signed set
+    // at the bound revision rides it; a refused set refuses its items (a
+    // tampered set is a different digest: never stretched to cover them).
+    let setProof: ApprovalSetProof | null = null;
+    if (args.presenceSet && "refusal" in args.presenceSet) {
+      if (args.presenceSet.signed.includes(proposalId)) {
+        throw args.presenceSet.refusal;
+      }
+    } else if (
+      args.presenceSet &&
+      setProofCovers(args.presenceSet.proof, proposalId, expectedRevision)
+    ) {
+      setProof = args.presenceSet.proof;
+    }
+
     // ONE door — the SAME `applyProposalApproval` single approve runs.
     //
     // One item at a time, by the caller: executors do real writes (entity
@@ -867,6 +896,7 @@ async function approveOneOfMany(args: {
       ctx,
       ...(args.background ? { background: true } : {}),
       presence: args.presence ?? null,
+      ...(setProof ? { presenceSet: setProof } : {}),
       door: args.door,
     });
     if (result.success) {
@@ -4422,6 +4452,28 @@ export const proposalsRouter = router({
         presenceByProposal: z
           .record(z.string(), presenceProofSchema)
           .optional(),
+        /**
+         * ONE proof of presence for the whole batch (founder, 15 Dec 2026,
+         * decision d3bf0b7b): the person signed a challenge naming `set`
+         * (`presence.challenge {approvalSet}`: proposal id → revision). It
+         * is verified and consumed ONCE, before any item applies, and covers
+         * an item only when that item is in `set` at the revision
+         * `expectedRevisions` binds it to. A refused set refuses every item
+         * it names; an item outside it needs its own proof.
+         */
+        presenceSet: z
+          .object({
+            proof: presenceProofSchema,
+            set: z
+              .record(z.string().uuid(), z.number().int().nonnegative())
+              .refine(
+                (m) =>
+                  Object.keys(m).length > 0 &&
+                  Object.keys(m).length <= PROPOSAL_BATCH_MAX,
+                { message: `1 to ${PROPOSAL_BATCH_MAX} proposals` }
+              ),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -4429,6 +4481,30 @@ export const proposalsRouter = router({
       // An agent caller is refused PER ITEM (first statement of the loop), so
       // the batch reports each refusal in its results.
       const userId = requireUserId(ctx.userId);
+      // The set's proof, once, before the loop: an agent caller is refused
+      // per item before any proof matters.
+      let presenceSet:
+        | { proof: ApprovalSetProof }
+        | { refusal: Error; signed: readonly string[] }
+        | null = null;
+      if (input.presenceSet) {
+        try {
+          presenceSet = {
+            proof: await verifyPresenceForApprovalSet({
+              userId,
+              set: input.presenceSet.set,
+              proof: input.presenceSet.proof,
+              door: "trpc.proposals.batchApprove",
+            }),
+          };
+        } catch (err) {
+          if (!(err instanceof Error)) throw err;
+          presenceSet = {
+            refusal: err,
+            signed: Object.keys(input.presenceSet.set),
+          };
+        }
+      }
       const results: ApproveManyItem[] = [];
       for (const proposalId of input.proposalIds) {
         results.push(
@@ -4439,6 +4515,7 @@ export const proposalsRouter = router({
             expectedRevision: input.expectedRevisions?.[proposalId],
             resolution: input.resolutions?.[proposalId],
             presence: input.presenceByProposal?.[proposalId],
+            presenceSet,
             comment: input.comment,
             door: "trpc.proposals.batchApprove",
             // "Approve all" takes an acting item too, bound to the revision

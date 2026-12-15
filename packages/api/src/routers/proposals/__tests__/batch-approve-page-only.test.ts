@@ -37,9 +37,27 @@ const ENABLE = "44444444-4444-4444-8444-444444444447";
 
 const h = vi.hoisted(() => ({
   proposals: new Map<string, Record<string, unknown>>(),
-  apply: vi.fn(async (_args: { proposal: { id: string } }) => ({
-    success: true,
-  })),
+  apply: vi.fn(
+    async (_args: { proposal: { id: string }; presenceSet?: unknown }) => ({
+      success: true,
+    })
+  ),
+  /** What the set proof's verification answers (the gate's own: presence.pglite). */
+  verifySet: vi.fn(),
+}));
+
+// The ONE set proof (decision d3bf0b7b): its verification is the gate's
+// (presence.pglite.test.ts); here, which items the batch door hands it to.
+vi.mock("../../../services/presence/gate.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/presence/gate.js")
+  >()),
+  verifyPresenceForApprovalSet: h.verifySet,
+  setProofCovers: (
+    proof: { set: Record<string, number> } | null | undefined,
+    id: string,
+    revision: number | undefined
+  ) => proof?.set[id] !== undefined && proof.set[id] === revision,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -444,5 +462,83 @@ describe("batchApprove — a capture that applied part of itself", () => {
         errorCode: "INTERNAL_SERVER_ERROR",
       },
     ]);
+  });
+});
+
+describe("batchApprove — ONE proof for the batch's sensitive items (decision d3bf0b7b)", () => {
+  const proof = {
+    kind: "device_key" as const,
+    challengeId: "11111111-1111-4111-8111-111111111199",
+    keyId: "11111111-1111-4111-8111-111111111198",
+    signature: "sig",
+  };
+  const ids = [CODE_SKILL, INSTRUCTION_SKILL, SKILL_UPDATE, ORDINARY];
+  const bound = Object.fromEntries(ids.map((id) => [id, 0]));
+  const setOf = () =>
+    Object.fromEntries(
+      h.apply.mock.calls.map(([a]) => [a.proposal.id, a.presenceSet ?? null])
+    );
+
+  it("verifies it once and hands it to each item of the signed set, at its revision", async () => {
+    const signed = {
+      [CODE_SKILL]: 0,
+      [INSTRUCTION_SKILL]: 0,
+      [SKILL_UPDATE]: 0,
+    };
+    const proved = { set: signed, subject: "approvals:x" };
+    h.verifySet.mockReset().mockResolvedValue(proved);
+    const res = results(
+      await caller.batchApprove({
+        proposalIds: ids,
+        expectedRevisions: bound,
+        presenceSet: { proof, set: signed },
+      })
+    );
+    expect(res.every((r) => r.success)).toBe(true);
+    expect(h.verifySet).toHaveBeenCalledTimes(1);
+    expect(setOf()).toEqual({
+      [CODE_SKILL]: proved,
+      [INSTRUCTION_SKILL]: proved,
+      [SKILL_UPDATE]: proved,
+      // Outside the signed set: no set proof (its own gate decides).
+      [ORDINARY]: null,
+    });
+  });
+
+  it("an item signed at another revision than the one bound here gets no set proof", async () => {
+    const signed = { [CODE_SKILL]: 3 };
+    h.verifySet.mockReset().mockResolvedValue({ set: signed, subject: "s" });
+    await caller.batchApprove({
+      proposalIds: [CODE_SKILL],
+      expectedRevisions: { [CODE_SKILL]: 0 },
+      presenceSet: { proof, set: signed },
+    });
+    expect(setOf()).toEqual({ [CODE_SKILL]: null });
+  });
+
+  it("GUARDRAIL: a refused set (tampered, spent) refuses each item it names; the rest still applies", async () => {
+    const { TRPCError } = await import("@trpc/server");
+    h.verifySet.mockReset().mockRejectedValue(
+      new TRPCError({
+        code: "FORBIDDEN",
+        message: "This proof was made for another approval.",
+        cause: { reasonCode: "PRESENCE_INVALID" },
+      })
+    );
+    const res = results(
+      await caller.batchApprove({
+        proposalIds: [CODE_SKILL, ORDINARY],
+        expectedRevisions: { [CODE_SKILL]: 0, [ORDINARY]: 0 },
+        presenceSet: { proof, set: { [CODE_SKILL]: 0 } },
+      })
+    );
+    expect(res[0]).toMatchObject({
+      proposalId: CODE_SKILL,
+      success: false,
+      errorCode: "FORBIDDEN",
+      reasonCode: "PRESENCE_INVALID",
+    });
+    expect(res[1]).toEqual({ proposalId: ORDINARY, success: true });
+    expect(applied()).toEqual([ORDINARY]);
   });
 });
