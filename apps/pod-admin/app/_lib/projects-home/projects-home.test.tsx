@@ -553,14 +553,12 @@ describe("pod administration left Home for the Status and Safety pages", () => {
     );
   });
 
-  it("a member keeps the member Home: the brief, the health checks floored on them and their cards, and no projects Home", async () => {
+  it("a member keeps the member Home: their own security, the brief and their cards; no pod health and no projects Home", async () => {
     const html = await drawHome("member");
-    expect(moved(html)).toEqual([
-      "security-nudge",
-      "morning-brief",
-      "health-band",
-    ]);
-    expect(html).toContain('data-admin="false"');
+    // No pod health band on a member's Home (founder, 15 Dec 2026, managed
+    // pods U4): running the pod is the operator's, on Status.
+    expect(moved(html)).toEqual(["security-nudge", "morning-brief"]);
+    expect(html).not.toContain("data-admin=");
     expect(html).toContain('data-member="cards"');
     expect(html).not.toContain(en["pill.placeholder"]);
     expect(html).not.toContain(en["agents.title"]);

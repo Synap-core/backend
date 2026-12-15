@@ -304,3 +304,77 @@ export function parseConsoleRole(
   // Fail toward the smaller nav: a missing header must never show admin pages.
   return value === "admin" ? "admin" : "member";
 }
+
+// ─── The console a person is shown (founder, 15 Dec 2026, managed pods U1) ──
+
+/**
+ * The request header the proxy stamps for the pod OWNER only: their own
+ * "Show pod operations" choice, `on` or `off`. Absent for everyone else (an
+ * admin always runs operations, a member never does), so the account menu
+ * offers the switch only to an owner. Like the role header, it shapes what
+ * the console offers, is never forwarded from the client, and grants nothing.
+ */
+export const CONSOLE_OPERATIONS_HEADER = "x-pod-console-operations";
+
+export type OperationsChoice = "on" | "off";
+
+export function parseOperationsChoice(
+  value: string | null | undefined
+): OperationsChoice | null {
+  return value === "on" || value === "off" ? value : null;
+}
+
+/**
+ * A cookie the console sets when the person changes their choice
+ * (`/api/console-view`). The proxy's 30 s memory of "which console?"
+ * (`gate-cache.ts`) keys on it too, so the next page asks the pod again at
+ * once. Its value is a random nonce: it never decides the answer, the pod
+ * does.
+ */
+export const CONSOLE_VIEW_COOKIE = "pod_console_view";
+
+/** The pod's answer to "which console?" (`preferences.consoleView`). */
+export interface PodConsoleView {
+  podRole: "owner" | "admin" | null;
+  showOperations: boolean;
+  view: ConsoleRole;
+}
+
+export interface ConsoleShown {
+  /** The console the nav, Home and the palette offer. */
+  role: ConsoleRole;
+  /** The owner's switch, for the account menu; null for anyone else. */
+  operations: OperationsChoice | null;
+  /** The pod answered: the proxy may remember it. */
+  settled: boolean;
+}
+
+/**
+ * What the console shows, from the role probe (the gate: may they open admin
+ * pages?) and the pod's view answer. It can only SHRINK the probe's answer:
+ * a member is a member whatever the view says, and an owner with operations
+ * off keeps the admin gate (they keep their powers and their deep links) but
+ * is shown the member console. When the view could not be read, an admin is
+ * shown what the probe said, unsettled, so the next page asks again.
+ */
+export function consoleShown(
+  gateRole: ConsoleRole,
+  answer: PodConsoleView | "unavailable" | null
+): ConsoleShown {
+  if (gateRole === "member") {
+    return { role: "member", operations: null, settled: true };
+  }
+  if (answer === null || answer === "unavailable") {
+    return { role: "admin", operations: null, settled: false };
+  }
+  return {
+    role: answer.view,
+    operations:
+      answer.podRole === "owner"
+        ? answer.showOperations
+          ? "on"
+          : "off"
+        : null,
+    settled: true,
+  };
+}
