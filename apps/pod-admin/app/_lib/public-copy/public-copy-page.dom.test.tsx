@@ -232,7 +232,8 @@ describe("misses and failures", () => {
     ]) {
       answers = [{ status: 404, body }];
       await mountPage();
-      pages.push(host.innerHTML);
+      // The copy's region (the header's mark carries a per-root id).
+      pages.push(host.querySelector("main")!.outerHTML);
       act(() => root.unmount());
       root = createRoot(host);
     }
