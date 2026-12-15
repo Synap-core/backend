@@ -63903,6 +63903,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				__editBase?: Record<string, string> | undefined;
 				activators?: {
 					cron?: string | undefined;
 					handToAgentId?: string | undefined;
@@ -71296,6 +71297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				__editBase?: Record<string, string> | undefined;
 				agentTypes?: string[] | null | undefined;
 				agentUserId?: string | undefined;
 				body?: string | undefined;
@@ -77405,6 +77407,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				__editBase?: Record<string, string> | undefined;
 				description?: string | undefined;
 				id: string;
 				name?: string | undefined;
