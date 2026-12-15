@@ -155,7 +155,14 @@ export type ReactionTrigger = AnyTransitionPayload | ReactionFact;
  * reaches no reactor). Derived from the catalog, never listed.
  */
 const REACTABLE_FACT_TYPES: ReadonlySet<string> = new Set(
-  Object.values(OperationalEventTypes as Record<string, EventDefinition>)
+  // The fields it reads only: a cast to the whole EventDefinition makes the
+  // checker compare every entry's zod payload schema.
+  Object.values(
+    OperationalEventTypes as Record<
+      string,
+      Pick<EventDefinition, "type" | "class" | "reach">
+    >
+  )
     .filter((e) => e.class === "fact" && e.reach === "fan-out")
     .map((e) => e.type)
 );

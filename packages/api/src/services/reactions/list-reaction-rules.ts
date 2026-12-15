@@ -21,10 +21,7 @@ import {
   type ReactionDeclaration,
   isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
-import {
-  OperationalEventTypes,
-  type EventDefinition,
-} from "@synap/events/event-types";
+import { readableEventType } from "../event-outbox/parked-events-signal.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { readReactionRuleRows } from "./reaction-rule-rows.js";
 
@@ -73,19 +70,15 @@ function parentEnd(r: ReactionDeclaration) {
   return r.via.parent === "target" ? r.declaredOn.target : r.declaredOn.source;
 }
 
-/** A fact type's own label (the catalog's), else the type itself. */
-function factLabel(type: string): string {
-  const def = Object.values(
-    OperationalEventTypes as Record<string, EventDefinition>
-  ).find((e) => e.type === type);
-  return def?.label ?? type;
-}
-
 /** WHEN, in words. Pure. */
 export function reactionWhenWords(r: ReactionDeclaration): string {
-  // A durable fact (R4): its catalog label.
+  // A durable fact (R4): its catalog label (THE reader of it,
+  // `readableEventType`; never a cast of the catalog to EventDefinition, whose
+  // zod payload makes the checker compare every entry's schema).
   if (isFactWhen(r.when)) {
-    return r.when.type.map((t) => `"${factLabel(t)}" happens`).join(" or ");
+    return r.when.type
+      .map((t) => `"${readableEventType(t)}" happens`)
+      .join(" or ");
   }
   const w = r.when;
   const child =
