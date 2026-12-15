@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0524 — the nine second copies of
+ * REAL-POSTGRES (PGlite) test for migration 0525 — the nine second copies of
  * an index go (finding bf230412):
  *   - with its kept twin present, each copy is dropped and the twin stays;
  *   - with the twin ABSENT, the copy stays (a pod is never left with neither);
@@ -15,7 +15,7 @@ import { PGlite } from "@electric-sql/pglite";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const M0524 = read("0524_drop_duplicate_indexes.sql");
+const M0525 = read("0525_drop_duplicate_indexes.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 /** [copy dropped, twin kept] — the table and columns only make the DDL real. */
@@ -61,23 +61,23 @@ const build = async (withTwin: boolean) => {
   return pg;
 };
 
-describe("0524 drops the second copy of an index", () => {
+describe("0525 drops the second copy of an index", () => {
   it("drops every copy and keeps every twin; a second run is a no-op", async () => {
     const pg = await build(true);
-    await pg.exec(M0524);
+    await pg.exec(M0525);
     const after = await names(pg);
     for (const [copy, twin] of PAIRS) {
       expect(after.has(copy), `${copy} dropped`).toBe(false);
       expect(after.has(twin), `${twin} kept`).toBe(true);
     }
-    await pg.exec(M0524);
+    await pg.exec(M0525);
     expect(await names(pg)).toEqual(after);
     await pg.close();
   });
 
   it("keeps a copy whose twin is absent", async () => {
     const pg = await build(false);
-    await pg.exec(M0524);
+    await pg.exec(M0525);
     const after = await names(pg);
     for (const [copy] of PAIRS) expect(after.has(copy), copy).toBe(true);
     await pg.close();

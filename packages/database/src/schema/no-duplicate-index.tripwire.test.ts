@@ -1,7 +1,7 @@
 /**
  * Tripwire — no table carries two indexes on the same columns (finding
  * bf230412: nine tables did, each paying a second write per insert for
- * nothing; migration 0524 dropped the copies).
+ * nothing; migration 0525 dropped the copies).
  *
  * DERIVED: every table exported by the schema barrel is read with
  * `getTableConfig`; its indexes, unique indexes, unique constraints and

@@ -1,4 +1,4 @@
--- 0524: drop the nine second copies of an index (finding bf230412).
+-- 0525: drop the nine second copies of an index (finding bf230412).
 --
 -- Each pair below indexes the SAME columns twice: the copy dropped here, and
 -- the copy kept (a UNIQUE constraint or unique index, or the older/declared
