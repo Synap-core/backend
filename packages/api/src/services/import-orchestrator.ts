@@ -10,12 +10,15 @@ import {
 } from "./import/item-homes.js";
 import {
   db,
+  getRequestGrant,
   resolveGraphWorkspaceFromSlugs,
   proposals,
   ProposalStatus,
   eq,
   ProfileResolutionService,
 } from "@synap/database";
+import { grantDeniedKey } from "../utils/grant-write-check.js";
+import { planFolderViews } from "../import/folder-views.js";
 import { createLogger } from "@synap-core/core";
 import {
   adaptItems,
@@ -527,6 +530,51 @@ export class ImportOrchestrator {
     return { ops, refByPath };
   }
 
+  /**
+   * A folder import's lists (`planFolderViews`): on a folder's first import
+   * of a vault source, and only when the key may create a list there (a key
+   * that may not still imports its notes, with no list). Returns `ops` with
+   * the lists appended; with `operations`, only the lists planned over them.
+   */
+  private static async withFolderViews(
+    ops: CompositeProposalOperation[],
+    args: {
+      source: string;
+      root: ImportSourceRoot | null;
+      items: ReadonlyArray<{ path: ReadonlyArray<string> }>;
+      refOfItem: (i: number) => string | undefined;
+      workspaceId: string | null;
+      operations?: ReadonlyArray<CompositeProposalOperation>;
+    }
+  ): Promise<CompositeProposalOperation[]> {
+    if (args.source !== "markdown" && args.source !== "obsidian") return ops;
+    if (args.root && args.root.known.size > 0) return ops;
+    const grant = getRequestGrant();
+    if (
+      grant &&
+      (await grantDeniedKey(
+        {
+          subjectType: "view",
+          action: "create",
+          workspaceId: args.workspaceId,
+        },
+        grant
+      ))
+    )
+      return ops;
+    const over = args.operations ?? ops;
+    if (!over.some((o) => o.op === "create_entity")) return ops;
+    return [
+      ...ops,
+      ...planFolderViews({
+        items: args.items,
+        refOfItem: args.refOfItem,
+        operations: over,
+        workspaceId: args.workspaceId,
+      }),
+    ];
+  }
+
   /** Item paths the deep path should read: new files and files with no key. */
   private static newFilesOnly<T extends Pick<ImportItem, "sourceFile">>(
     items: T[],
@@ -993,6 +1041,13 @@ export class ImportOrchestrator {
     // unchanged file, every dropped item named by its entity id.
     if (reimport)
       operations = settleReimportRelations(operations ?? [], reimport);
+    operations = await ImportOrchestrator.withFolderViews(operations ?? [], {
+      source: input.source,
+      root,
+      items,
+      refOfItem: (i) => itemRefs[i],
+      workspaceId,
+    });
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -1912,6 +1967,15 @@ export class ImportOrchestrator {
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
+    for (const view of await ImportOrchestrator.withFolderViews([], {
+      source: input.source,
+      root,
+      items,
+      refOfItem: (i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
+      workspaceId,
+      operations,
+    }))
+      operations.push(view);
     const nothingChanged =
       reimport !== null &&
       !reimport.filesSomething &&

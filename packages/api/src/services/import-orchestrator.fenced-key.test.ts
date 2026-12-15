@@ -614,6 +614,57 @@ describe("the record-level fence", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("a folder's list needs view.create where it lives, over the import's own records", async () => {
+    const withList: Parameters<typeof fenceImportGraphOperations>[0] = [
+      {
+        op: "create_entity",
+        ref: "a",
+        profileSlug: "note",
+        targetWorkspaceId: WS,
+      },
+      {
+        op: "create_entity",
+        ref: "b",
+        profileSlug: "note",
+        targetWorkspaceId: WS,
+      },
+      {
+        op: "create_view",
+        ref: "folder-view-0",
+        name: "5. Projects",
+        viewType: "list",
+        workspaceId: WS,
+        entityRefs: ["a", "b"],
+      },
+    ];
+    const one = (permissions: string[]): KeyGrant => ({
+      scopes: [
+        { permissions, workspaceIds: [WS], projectIds: null, entityIds: null },
+      ],
+      clientId: null,
+    });
+    const fenceList = (grant: KeyGrant, ops = withList) =>
+      fenceImportGraphOperations(
+        ops,
+        { workspaceId: WS, projectId: null },
+        grant
+      );
+    await expect(fenceList(one(["entity.note.create"]))).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("view.create"),
+    });
+    await expect(
+      fenceList(one(["entity.note.create", "view.create"]))
+    ).resolves.toBeUndefined();
+    // A list naming a record this import does not make is refused.
+    await expect(
+      fenceList(one(["entity.note.create", "view.create"]), [
+        withList[0]!,
+        { ...(withList[2] as object), entityRefs: ["a", "elsewhere"] } as never,
+      ])
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("an op with no space and no item home is refused, named by its label", async () => {
     await expect(
       fenceImportGraphOperations(
