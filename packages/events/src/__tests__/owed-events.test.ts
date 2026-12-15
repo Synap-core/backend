@@ -8,7 +8,9 @@
  *  - the events row is the fact's (id, owed time); a row the door already
  *    logged under that id is adopted, never a second; a failed append fans
  *    out nothing and stays owed;
- *  - a retry skips what an earlier attempt delivered; a park is said loudly.
+ *  - a retry skips what an earlier attempt delivered; a park is said loudly;
+ *  - a fact naming its type outright (`message.sent`, W-b) is owed, judged and
+ *    appended under it; the message writers' door owes through here.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
@@ -144,6 +146,7 @@ import {
   oweEvent,
   owedEventType,
 } from "../owed-events.js";
+import { oweMessageEvent } from "@synap/database";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const AT = new Date("2026-12-10T10:00:00.000Z");
@@ -569,6 +572,112 @@ describe("LOG delivery: the ONE events row, no reactor", () => {
     await dispatchOwed("fact-1");
     expect(h.fanned).toEqual([]);
     expect(h.settled[0]).toMatchObject({ complete: false, eventId: null });
+  });
+});
+
+// ── W-b: a catalogued type that predates the naming grammar ──────────────────
+describe("an explicit type (message.sent: its subject is the channel)", () => {
+  const CHANNEL = "22222222-2222-4222-8222-222222222222";
+  const MESSAGE = "33333333-3333-4333-8333-333333333333";
+
+  it("is owed under that type, never `<subjectType>.<action>.completed`", async () => {
+    const fact = {
+      type: "message.sent",
+      subjectType: "channel",
+      action: "sent",
+      subjectId: CHANNEL,
+      userId: "person-1",
+      data: { channelId: CHANNEL, messageId: MESSAGE },
+      delivery: "log" as const,
+    };
+    expect(owedEventType(fact)).toBe("message.sent");
+    const owed = await oweEvent({} as never, fact);
+    expect(owed.type).toBe("message.sent");
+    expect(h.inserted[0]).toMatchObject({
+      type: "message.sent",
+      subjectKey: `channel:${CHANNEL}`,
+      payload: { subjectType: "channel", action: "sent", delivery: "log" },
+    });
+    // Catalogued (reach "log"): not said.
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
+  it("is judged by its own catalog entry: reach log refuses full", async () => {
+    await expect(
+      oweEvent({} as never, {
+        type: "message.received",
+        subjectType: "channel",
+        action: "received",
+        subjectId: CHANNEL,
+        userId: "person-1",
+        data: {},
+        delivery: "full",
+      })
+    ).rejects.toThrow(/message\.received is catalogued reach "log"/);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it("is appended under that type, and reaches no reactor", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "message.sent",
+        subjectKey: `channel:${CHANNEL}`,
+        payload: {
+          subjectType: "channel",
+          subjectId: CHANNEL,
+          action: "sent",
+          data: { channelId: CHANNEL, messageId: MESSAGE },
+          sessionId: null,
+          delivery: "log",
+        },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(1);
+    expect(h.appended[0]).toMatchObject({
+      id: "fact-1",
+      type: "message.sent",
+      subjectType: "channel",
+      subjectId: CHANNEL,
+      data: { channelId: CHANNEL, messageId: MESSAGE },
+    });
+    expect(h.fanned).toEqual([]);
+  });
+
+  it("the message writers' door (registered at load) owes message facts here, delivery log", async () => {
+    const owed = await oweMessageEvent({} as never, {
+      type: "message.received",
+      userId: "person-1",
+      channelId: CHANNEL,
+      messageId: MESSAGE,
+      workspaceId: "ws-1",
+      entityId: "person-entity",
+      data: { authorType: "external" },
+      timestamp: AT,
+    });
+    expect(owed.door).toBe("outbox");
+    expect(h.inserted).toHaveLength(1);
+    expect(h.inserted[0]).toMatchObject({
+      type: "message.received",
+      subjectKey: `channel:${CHANNEL}`,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      createdAt: AT,
+      payload: {
+        subjectType: "channel",
+        subjectId: CHANNEL,
+        action: "received",
+        source: "api",
+        delivery: "log",
+        data: {
+          authorType: "external",
+          channelId: CHANNEL,
+          messageId: MESSAGE,
+          entityId: "person-entity",
+        },
+      },
+    });
   });
 });
 

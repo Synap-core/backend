@@ -4,8 +4,8 @@
  *
  * WHY THIS EXISTS. The same real-world message is recorded under TWO type
  * strings: the LIVE matcher is fed `external_message.received.completed` by the
- * transient pub/sub reactor, while the PERSISTED `events` row written by
- * `emitMessageEvent` is typed `message.received`. The rule sentence grammar can
+ * transient pub/sub reactor, while the PERSISTED `events` row owed by
+ * `oweMessageEvent` is typed `message.received`. The rule sentence grammar can
  * only ever author the PHYSICAL string (`buildEventPattern` maps
  * `subjectCategory: "external_message"` to `external_message.received.completed`),
  * so a replay that pushes stored rows straight through `matchPattern` returns a
@@ -66,8 +66,8 @@ function compiledTrigger(sentence: RuleSentenceValue): {
 }
 
 /**
- * A REAL inbound row as `inbound-recorder.ts` writes it through
- * `emitMessageObservation` — fact fields only, no body.
+ * A REAL inbound row as `inbound-recorder.ts` owes it through
+ * `oweMessageEvent` — fact fields only, no body.
  */
 const persistedInbound = {
   type: "message.received",

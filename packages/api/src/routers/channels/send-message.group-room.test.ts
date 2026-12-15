@@ -83,7 +83,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     agentOverridesForTurn: m.overrides,
+    // The message fact door (W-b) is not under test here.
+    oweMessageEvent: vi.fn(async () => null),
+    dispatchMessageEvent: vi.fn(async () => undefined),
     db: {
+      // The user message and its owed fact run in ONE transaction (W-b).
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       query: {
         channels: { findFirst: vi.fn(async () => m.channel) },
         focusSessions: { findFirst: vi.fn(async () => ({ id: "session-1" })) },
@@ -171,12 +178,6 @@ vi.mock(
 vi.mock("../../services/agent-dispatch/room-follow-through.js", () => ({
   wakeMentionedAgents: m.wake,
   offerRoomChoice: m.offer,
-}));
-vi.mock("../../utils/emit-message-observation.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../../utils/emit-message-observation.js")
-  >()),
-  emitMessageObservation: vi.fn(async () => undefined),
 }));
 vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
   ...(await importOriginal<
