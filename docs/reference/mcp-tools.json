@@ -8700,6 +8700,11 @@
                   "description": "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped).",
                   "type": "string"
                 },
+                "distinctFrom": {
+                  "description": "Ids this is NOT a twin of (see `warnings`).",
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "updateExisting": {
                   "description": "REFUSED here: this lane only creates or links. To patch, send `text` or call synap_update_entity.",
                   "type": "boolean"

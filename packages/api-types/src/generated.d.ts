@@ -12857,9 +12857,13 @@ export type DuplicateSubjectType = "entity" | "kind" | "playbook" | "project";
  *  - `same_identity` — a strong identity atom (email, phone, url, handle,
  *                      external id) the door could not merge onto;
  *  - `same_name`     — the same normalized name, same kind;
- *  - `similar_name`  — near-identical name tokens (projects only, today).
+ *  - `similar_name`  — near-identical name tokens (projects only, today);
+ *  - `similar_claim` — the same claim in other words: the item's text is
+ *                      close to the record's stored embedding (kinds with a
+ *                      near-twin policy only, today `finding`; api
+ *                      `services/finding-loop/policy.ts`).
  */
-export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_name";
+export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_claim" | "similar_name";
 export interface DuplicateCandidate {
 	/** A live record, or a pending proposal that would create one. */
 	ref: "proposal" | "record";
@@ -12881,6 +12885,8 @@ export interface DuplicateCandidate {
 	 * a row every list hides.
 	 */
 	sample?: true;
+	/** `similar_claim` only: the cosine similarity (0-1) that matched. */
+	similarity?: number;
 }
 export interface DuplicateCheck {
 	status: DuplicateCheckStatus;
@@ -23956,7 +23962,12 @@ export interface SubmitCaptureGraphResult {
 	 * refused (D3.2). Omitted when nothing is missing (`clear`).
 	 */
 	requiredLinks?: RequiredLinkCheck;
-	/** One sentence per missing required link (`requiredLinkWarnings`). */
+	/**
+	 * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
+	 * founder decision a74280cf), one per record an item may be the same as
+	 * (`nearTwinAdviceWarnings`, never refused), then one per missing required
+	 * link (`requiredLinkWarnings`).
+	 */
 	warnings?: string[];
 	/**
 	 * Per-coordinate PROJECT outcome — `linked` when a real pin stamped
