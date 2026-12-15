@@ -108,6 +108,13 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: vi.fn(),
+  // The message's owed fan-out fact (W-b) is not under test here.
+  oweEvent: vi.fn(async () => ({
+    id: "owed-1",
+    type: "channel_message.created.completed",
+    duplicate: false,
+  })),
+  dispatchOwed: vi.fn(async () => 0),
 }));
 vi.mock("../../utils/message-anchor.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/message-anchor.js")>()),
