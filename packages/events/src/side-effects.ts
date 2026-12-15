@@ -394,8 +394,8 @@ registerReactor(searchIndexReactor);
 registerReactor(entityEmbeddingReactor);
 registerReactor(webhookDeliveryReactor);
 registerReactor(crossThreadNotifyReactor);
-registerReactor(automationTriggerMatchReactor);
 registerReactor(hydrationSummaryReactor);
+registerReactor(automationTriggerMatchReactor); // NEGCTL: order changed
 registerReactor(sessionRecapReactor);
 registerReactor(connectionSyncApprovalReactor);
 registerReactor(documentPassagesReactor);
