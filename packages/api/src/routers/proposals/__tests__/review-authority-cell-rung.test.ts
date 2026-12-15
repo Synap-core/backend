@@ -137,6 +137,25 @@ describe("the cell rung: only an owner or admin decides a cell version going liv
         facts({ viewerIsPodAdmin: true })
       )
     ).toBe(true);
+    // A pod admin decides a space one too, whatever their seat there (G1).
+    expect(
+      decide(
+        CELL,
+        { workspaceId: "ws-1", data: {} },
+        facts({ memberRole: "viewer", viewerIsPodAdmin: true })
+      )
+    ).toBe(true);
+    expect(
+      decide(
+        CELL,
+        { workspaceId: "ws-1", data: {} },
+        facts({
+          memberRole: "owner",
+          viewerIsAgent: true,
+          viewerIsPodAdmin: true,
+        })
+      )
+    ).toBe(false);
     expect(
       decide(
         CELL,

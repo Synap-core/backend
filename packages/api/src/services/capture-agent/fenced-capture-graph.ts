@@ -524,7 +524,7 @@ export function needsAHome(items: readonly string[]): string {
   const shown = names.slice(0, 20).join(", ");
   const more = names.length > 20 ? ` and ${names.length - 20} more` : "";
   return (
-    `A key limited to spaces files each item in one of its spaces. ` +
+    `This key files each item in a space it may write in, decided now. ` +
     `${names.length} item${one ? " needs" : "s need"} a home: ${shown}${more}. ` +
     `Name a workspace, use --home-map, or give the item a workspaceId.`
   );
@@ -586,6 +586,8 @@ export function needsAHomeOf(
  *    the import's record that links it (else the import's space).
  *  - `create_relation`: `relation.create` in the space of each end and in the
  *    import's space, between records of this import, never a raw record id.
+ *  - `create_view` (a folder's list): `view.create` where it lives, listing
+ *    records of this import only.
  *
  * Unlike a capture, roles and links are allowed: an import places people and
  * companies in a space, and its identity step links those the pod already
@@ -693,6 +695,22 @@ export async function fenceImportGraphOperations(
         op.entityId,
         spaceByExisting.get(op.entityId) ?? workspaceId
       );
+      continue;
+    }
+    // A folder's list (`planFolderViews`): over records of this import only,
+    // `view.create` where it lives.
+    if (op.op === "create_view") {
+      if (
+        op.workspaceRef ||
+        op.containerRef ||
+        !(op.entityRefs ?? []).every((ref) => spaceByRef.has(ref))
+      )
+        refuse("A key limited to spaces lists records of its own import only.");
+      await deny({
+        subjectType: "view",
+        action: "create",
+        workspaceId: op.workspaceId ?? workspaceId,
+      });
       continue;
     }
     if (op.op !== "create_entity")

@@ -29,6 +29,16 @@ export type ResourcesSignal =
         since: string | null;
         value: number | null;
       }>;
+      /**
+       * The console failing page renders right now (its reading is a
+       * warning): the count and the last error's digest. Null otherwise;
+       * a console that cannot be read is not said here (the Pod health page
+       * shows it as unavailable), and is never read as "all good" either.
+       */
+      consoleRenderErrors: {
+        renderLast60s: number;
+        lastDigest: string | null;
+      } | null;
     }
   | { available: false };
 
@@ -39,11 +49,22 @@ export async function gatherResourcesSignal(params: {
   try {
     if (!(await isPodAdmin(params.userId))) return null;
     const { evaluation } = await readPodHealth();
+    const cons = evaluation.readings.find((r) => r.kind === "console");
     return {
       available: true,
       level: evaluation.level,
       hostState: evaluation.hostState,
       alerts: openResourceAlerts(evaluation),
+      consoleRenderErrors:
+        cons?.mark === "warning" && typeof cons.value === "number"
+          ? {
+              renderLast60s: cons.value,
+              lastDigest:
+                typeof cons.detail.lastDigest === "string"
+                  ? cons.detail.lastDigest
+                  : null,
+            }
+          : null,
     };
   } catch {
     return { available: false };
@@ -60,30 +81,47 @@ export function summarizeResources(signal: ResourcesSignal): HealthSection {
       detail: { available: false },
     };
   }
-  const status =
+  const levelStatus =
     signal.level === "critical"
       ? "degraded"
       : signal.level === "warning"
         ? "attention"
         : "ok";
+  const status =
+    levelStatus === "ok" && signal.consoleRenderErrors
+      ? "attention"
+      : levelStatus;
+  const consoleSentence = signal.consoleRenderErrors
+    ? `The console is failing page renders (${signal.consoleRenderErrors.renderLast60s} in the last minute${
+        signal.consoleRenderErrors.lastDigest
+          ? `, last error digest ${signal.consoleRenderErrors.lastDigest}`
+          : ""
+      })`
+    : null;
+  const headline =
+    signal.alerts.length === 0
+      ? signal.hostState === "absent"
+        ? // No host sampler yet: only the database was measured, and the
+          // headline says so rather than vouching for memory and disks.
+          "Database connections are within their limits; this pod’s host does not report memory or disks yet"
+        : "Memory, disks and database connections are within their limits"
+      : signal.alerts
+          .map((a) => describeResourceAlert(a.metric, a.level))
+          .join("; ");
   return {
     key: "resources",
     status,
-    headline:
-      signal.alerts.length === 0
-        ? signal.hostState === "absent"
-          ? // No host sampler yet: only the database was measured, and the
-            // headline says so rather than vouching for memory and disks.
-            "Database connections are within their limits; this pod’s host does not report memory or disks yet"
-          : "Memory, disks and database connections are within their limits"
-        : signal.alerts
-            .map((a) => describeResourceAlert(a.metric, a.level))
-            .join("; "),
+    headline: consoleSentence
+      ? signal.alerts.length === 0
+        ? consoleSentence
+        : `${headline}; ${consoleSentence}`
+      : headline,
     detail: {
       available: true,
       level: signal.level,
       hostState: signal.hostState,
       alerts: signal.alerts,
+      consoleRenderErrors: signal.consoleRenderErrors,
     },
   };
 }

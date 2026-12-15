@@ -3,12 +3,16 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  CONSOLE_OPERATIONS_HEADER,
+  CONSOLE_ROLE_HEADER,
+  consoleShown,
   isBannedAdminPath,
   isMatcherExcluded,
   isMemberConsolePath,
   isSelfService,
   MATCHER_EXCLUDED_PREFIXES,
   parseConsoleRole,
+  parseOperationsChoice,
   routeAccess,
 } from "./route-policy";
 
@@ -126,7 +130,8 @@ describe("member console", () => {
     "/settings/review",
     // Read-only, reads floored on the caller (decision 8ec6b558, Lane C audit).
     "/tools",
-    "/rules",
+    "/knowhow/skills",
+    "/knowhow/rules",
     // Lane M: lists floored on the caller, admin acts not drawn for them.
     "/workspaces",
     "/projects",
@@ -155,7 +160,10 @@ describe("member console", () => {
     // (Lane C and Lane M audits): their reads are pod-admin only or wider
     // than decided.
     "/tools/x",
-    "/rules/x",
+    "/rules",
+    "/knowhow/rules/x",
+    "/knowhow/skills/x",
+    "/knowhow/personalities",
     "/toolsx",
     "/projects/1",
     "/processes/1",
@@ -230,6 +238,73 @@ describe("isBannedAdminPath", () => {
     "/review",
   ])("%s is allowed", (path) => {
     expect(isBannedAdminPath(path)).toBe(false);
+  });
+});
+
+describe("consoleShown (founder, 15 Dec 2026: the owner sees the member console by default)", () => {
+  const view = (
+    podRole: "owner" | "admin" | null,
+    showOperations: boolean,
+    shown: "admin" | "member"
+  ) => ({ podRole, showOperations, view: shown });
+
+  it("shows the owner the member console, with their switch off, until they turn it on", () => {
+    expect(consoleShown("admin", view("owner", false, "member"))).toEqual({
+      role: "member",
+      operations: "off",
+      settled: true,
+    });
+    expect(consoleShown("admin", view("owner", true, "admin"))).toEqual({
+      role: "admin",
+      operations: "on",
+      settled: true,
+    });
+  });
+
+  it("always shows an admin the admin console, with no switch", () => {
+    expect(consoleShown("admin", view("admin", false, "admin"))).toEqual({
+      role: "admin",
+      operations: null,
+      settled: true,
+    });
+  });
+
+  it("never shows a member more than the gate allows, whatever the view says", () => {
+    for (const answer of [
+      view("owner", true, "admin"),
+      "unavailable",
+      null,
+    ] as const) {
+      expect(consoleShown("member", answer)).toEqual({
+        role: "member",
+        operations: null,
+        settled: true,
+      });
+    }
+  });
+
+  it("an unread view shows the probe's answer, unsettled", () => {
+    for (const answer of ["unavailable", null] as const) {
+      expect(consoleShown("admin", answer)).toEqual({
+        role: "admin",
+        operations: null,
+        settled: false,
+      });
+    }
+  });
+
+  it("parses only on or off from the operations header", () => {
+    expect(parseOperationsChoice("on")).toBe("on");
+    expect(parseOperationsChoice("off")).toBe("off");
+    expect(parseOperationsChoice(null)).toBeNull();
+    expect(parseOperationsChoice("ON")).toBeNull();
+  });
+
+  it("the proxy never forwards either header from the client", () => {
+    for (const header of ["CONSOLE_ROLE_HEADER", "CONSOLE_OPERATIONS_HEADER"]) {
+      expect(PROXY_SOURCE).toContain(`requestHeaders.delete(${header})`);
+    }
+    expect(CONSOLE_ROLE_HEADER).not.toBe(CONSOLE_OPERATIONS_HEADER);
   });
 });
 

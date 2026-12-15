@@ -77,6 +77,11 @@ beforeAll(async () => {
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
 
   await q(
     `insert into workspaces (id, name, owner_id) values ($1,'Keep',$3),($2,'Drop',$3)`,

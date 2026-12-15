@@ -37,7 +37,6 @@ import {
   entities,
   focusSessions,
   links,
-  LINK_UNIQUE_EDGE_CONFLICT,
   playbooks,
   profiles,
   projectTracks,
@@ -79,7 +78,12 @@ import {
 } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
-import { recordLinkMutation } from "../links/dependency-links.js";
+import {
+  deleteLinks,
+  insertLinks,
+  mergeLinkWrites,
+  type LinkWrite,
+} from "../links/links-service.js";
 import { linkFieldsOfDocument } from "./home-link.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 
@@ -305,11 +309,9 @@ export function attachedSurfaceOpenUrl(
 
 type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-/** A link event, emitted once the write that made it has committed. */
-type LinkEvent = Parameters<typeof recordLinkMutation>;
-
-function emit(events: LinkEvent[]): void {
-  for (const e of events) recordLinkMutation(...e);
+/** The link door's writes on one transaction: their events, once it commits. */
+async function emit(writes: LinkWrite[]): Promise<void> {
+  await mergeLinkWrites(...writes).afterCommit();
 }
 
 const anchorEdges = (anchor: SurfaceAnchor) =>
@@ -357,59 +359,46 @@ interface AttachmentWrite {
   attribution?: { agentUserId?: string | null; proposalId?: string | null };
 }
 
-/** The edge write on `tx`; its event is returned, not emitted. */
+/**
+ * The edge write on `tx`, through THE link door: its event is owed there and
+ * its after-commit returned, not run.
+ */
 async function writeAttachment(
   tx: DbOrTx,
   input: AttachmentWrite
-): Promise<{ linkId: string; inserted: boolean; events: LinkEvent[] }> {
+): Promise<{ linkId: string; inserted: boolean; write: LinkWrite | null }> {
   const metadata: AttachmentMeta = {
     position: input.meta.position ?? (await nextPosition(tx, input.anchor)),
     ...(input.meta.slot ? { slot: input.meta.slot } : {}),
     ...(input.meta.label?.trim() ? { label: input.meta.label.trim() } : {}),
   };
-  const [created] = await tx
-    .insert(links)
-    .values({
-      workspaceId: input.workspaceId,
-      fromType: input.anchor.kind,
-      fromId: input.anchor.id,
-      toType: input.surface.type,
-      toId: input.surface.id,
-      // The literal, not the constant: `links-type-ssot` finds producers by it.
-      linkType: "attaches",
-      metadata,
-      createdBy: input.createdBy,
-    })
-    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
-    .returning({ id: links.id });
+  const write = await insertLinks(
+    tx,
+    [
+      {
+        workspaceId: input.workspaceId,
+        fromType: input.anchor.kind,
+        fromId: input.anchor.id,
+        toType: input.surface.type,
+        toId: input.surface.id,
+        // The literal, not the constant: `links-type-ssot` finds producers by it.
+        linkType: "attaches",
+        metadata: { ...metadata },
+        createdBy: input.createdBy,
+      },
+    ],
+    { ...input.attribution, userId: input.createdBy }
+  );
+  const created = write.rows[0];
   if (created) {
-    return {
-      linkId: created.id,
-      inserted: true,
-      events: [
-        [
-          "create",
-          {
-            id: created.id,
-            workspaceId: input.workspaceId,
-            fromType: input.anchor.kind,
-            fromId: input.anchor.id,
-            toType: input.surface.type,
-            toId: input.surface.id,
-            linkType: ATTACHES_LINK_TYPE,
-          },
-          input.createdBy,
-          input.attribution ?? {},
-        ],
-      ],
-    };
+    return { linkId: created.id, inserted: true, write };
   }
   const [existing] = await tx
     .select({ id: links.id })
     .from(links)
     .where(edgeWhere(input.anchor, input.surface))
     .limit(1);
-  return { linkId: existing!.id, inserted: false, events: [] };
+  return { linkId: existing!.id, inserted: false, write: null };
 }
 
 /**
@@ -422,7 +411,7 @@ export async function insertAttachment(
   input: AttachmentWrite
 ): Promise<{ linkId: string; inserted: boolean }> {
   const written = await db.transaction((tx) => writeAttachment(tx, input));
-  emit(written.events);
+  await emit(written.write ? [written.write] : []);
   return { linkId: written.linkId, inserted: written.inserted };
 }
 
@@ -440,11 +429,17 @@ async function removeAttachment(
     userId: string;
     attribution?: { agentUserId?: string | null; proposalId?: string | null };
   }
-): Promise<{ removed: number; events: LinkEvent[] }> {
-  const removed = await tx
-    .delete(links)
-    .where(edgeWhere(input.anchor, input.surface))
-    .returning({ id: links.id, workspaceId: links.workspaceId });
+): Promise<{ removed: number; write: LinkWrite }> {
+  // Still a delete that says "this stopped showing here" (reason
+  // `expresses_change`): L7c turns a detach into a release.
+  const write = await deleteLinks(
+    tx,
+    { where: edgeWhere(input.anchor, input.surface)! },
+    {
+      actor: { ...input.attribution, userId: input.userId },
+      reason: "expresses_change",
+    }
+  );
   if (input.anchor.kind === "entity" && input.surface.type === "view") {
     await tx
       .update(entities)
@@ -458,30 +453,14 @@ async function removeAttachment(
         )
       );
   }
-  return {
-    removed: removed.length,
-    events: removed.map((row): LinkEvent => [
-      "delete",
-      {
-        id: row.id,
-        workspaceId: row.workspaceId,
-        fromType: input.anchor.kind,
-        fromId: input.anchor.id,
-        toType: input.surface.type,
-        toId: input.surface.id,
-        linkType: ATTACHES_LINK_TYPE,
-      },
-      input.userId,
-      input.attribution ?? {},
-    ]),
-  };
+  return { removed: write.rows.length, write };
 }
 
 async function deleteAttachment(
   input: Parameters<typeof removeAttachment>[1]
 ): Promise<number> {
   const out = await db.transaction((tx) => removeAttachment(tx, input));
-  emit(out.events);
+  await emit([out.write]);
   return out.removed;
 }
 
@@ -1171,7 +1150,7 @@ export async function replaceSlot(input: {
     await tx.execute(
       drizzleSql`select pg_advisory_xact_lock(hashtext(${replaceSlotLockKey(input.anchor)}))`
     );
-    const events: LinkEvent[] = [];
+    const writes: LinkWrite[] = [];
     let linkId: string | null = null;
     let inserted = false;
     let moved = false;
@@ -1185,7 +1164,7 @@ export async function replaceSlot(input: {
         meta: { slot: input.slot, label: input.label },
         attribution,
       });
-      events.push(...written.events);
+      if (written.write) writes.push(written.write);
       linkId = written.linkId;
       inserted = written.inserted;
       if (!written.inserted) {
@@ -1250,7 +1229,7 @@ export async function replaceSlot(input: {
         attribution,
       });
       removed += r.removed;
-      events.push(...r.events);
+      writes.push(r.write);
     }
     const replacedCells = previous
       .filter((p) => p.toType === "cell_instance")
@@ -1269,9 +1248,9 @@ export async function replaceSlot(input: {
           and not exists (select 1 from relations r
             where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
     }
-    return { linkId, removed, events, inserted, moved };
+    return { linkId, removed, writes, inserted, moved };
   });
-  emit(out.events);
+  await emit(out.writes);
   return {
     linkId: out.linkId,
     removed: out.removed,

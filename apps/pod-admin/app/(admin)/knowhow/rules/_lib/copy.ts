@@ -7,16 +7,15 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   description:
-    "The guidelines every agent is held to in their scope: always or never. An agent cannot skip one. Know-how it loads when needed is a skill, under Tools.",
+    "Always or never, every time: every agent is held to them wherever they apply.",
+  exceptionDoor: "When the pod itself must stop it: Exceptions",
   "filter.where": "Where",
-  "filter.anywhere": "Anywhere",
-  "where.pod": "Whole pod",
-  "where.user": "Only one person",
-  "where.space": "A space",
+  "filter.anywhere": "All",
   "list.title": "Every rule",
   "list.failed": "Couldn’t load the rules.",
+  "list.emptyTitle": "No rules yet",
   "list.empty":
-    "No rules yet. A rule is written by an agent you ask: “always…” or “never…”.",
+    "A rule is an always or a never every agent is held to wherever it applies.",
   "list.none": "No rule matches “{query}”.",
   "list.noneHere": "No rule applies here.",
   "list.partial":
@@ -25,21 +24,19 @@ export const en = {
   "automation.many": "{count} automations",
   "automation.failed": "Couldn’t read which rules came with an automation.",
   search: "Search rules",
-  retry: "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   description:
-    "Les consignes auxquelles chaque agent est tenu dans leur portée : toujours ou jamais. Un agent ne peut pas en sauter une. Un savoir-faire qu’il charge au besoin est une compétence, dans Outils.",
+    "Toujours ou jamais, à chaque fois : chaque agent y est tenu là où elles s’appliquent.",
+  exceptionDoor: "Quand le pod lui-même doit l’arrêter : Exceptions",
   "filter.where": "Où",
-  "filter.anywhere": "Partout",
-  "where.pod": "Tout le serveur",
-  "where.user": "Une seule personne",
-  "where.space": "Un espace",
+  "filter.anywhere": "Tous",
   "list.title": "Toutes les règles",
   "list.failed": "Impossible de charger les règles.",
+  "list.emptyTitle": "Aucune règle pour l’instant",
   "list.empty":
-    "Aucune règle pour l’instant. Une règle s’écrit par un agent à qui vous la demandez : « toujours… » ou « jamais… ».",
+    "Une règle est un toujours ou un jamais auquel chaque agent est tenu là où elle s’applique.",
   "list.none": "Aucune règle ne correspond à « {query} ».",
   "list.noneHere": "Aucune règle ne s’applique ici.",
   "list.partial":
@@ -49,5 +46,4 @@ export const fr: Catalog<typeof en> = {
   "automation.failed":
     "Impossible de lire quelles règles viennent avec une automatisation.",
   search: "Rechercher des règles",
-  retry: "Réessayer",
 };

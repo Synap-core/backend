@@ -192,7 +192,7 @@ function scanProducers(): Producer[] {
           : null;
 
       // SHORTHAND `action,` forwarded from a parameter typed as a literal
-      // union — `recordLinkMutation(action: "create" | "delete", …)` emits
+      // union — the link door's `oweLinkFacts(…, action: "create" | …)` emits
       // `link.create` and `link.delete`, and reading it as "no action" pinned
       // `link` as wildcard-only, i.e. told the picker no verb of it can fire.
       // Resolved from the NEAREST preceding `action: "a" | "b"` declaration in
@@ -336,7 +336,7 @@ describe("every offered rule subject can actually fire", () => {
   );
 
   it("resolves a SHORTHAND action forwarded from a literal-union parameter (self-check)", () => {
-    // `recordLinkMutation(action: "create" | "delete", …)` is the live sample:
+    // The link door's `oweLinkFacts(…, action: "create" | …)` is the live sample:
     // if the shorthand resolution regresses, `link` silently rejoins the
     // wildcard-only set below and the picker is told its verbs cannot fire.
     expect(emitted.has("link.create")).toBe(true);

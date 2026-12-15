@@ -147,6 +147,8 @@ describe("console nav", () => {
         "review",
         "rules",
         "settings",
+        // Know-how › Skills: Tools' own floored `skills.list` read (route-policy).
+        "skills",
         "spaces",
         "tools",
       ].sort()

@@ -38,7 +38,10 @@ import { en, fr } from "./copy";
 const CATALOGS = { en, fr };
 
 interface ResourceRowProps {
-  Icon: LucideIcon;
+  /** The type's glyph; `leading` draws the row's own mark instead. */
+  Icon?: LucideIcon;
+  /** The object's own mark in the glyph's place (an agent's `AgentMark`). */
+  leading?: ReactNode;
   /** The type's identity colour token (`objectMark(...).color`); none = quiet. */
   color?: string;
   primary: string;
@@ -62,6 +65,7 @@ interface ResourceRowProps {
 
 export function ResourceRow({
   Icon,
+  leading,
   color,
   primary,
   secondary,
@@ -93,12 +97,15 @@ export function ResourceRow({
           : "",
       ].join(" ")}
     >
-      <Icon
-        className={`h-4 w-4 shrink-0 ${color ? "" : "text-foreground/40"}`}
-        style={color ? { color } : undefined}
-        strokeWidth={2}
-        aria-hidden
-      />
+      {leading ??
+        (Icon ? (
+          <Icon
+            className={`h-4 w-4 shrink-0 ${color ? "" : "text-foreground/40"}`}
+            style={color ? { color } : undefined}
+            strokeWidth={2}
+            aria-hidden
+          />
+        ) : null)}
 
       <div className="min-w-0 flex-1 flex flex-col">
         {interactive ? (

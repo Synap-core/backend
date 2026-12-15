@@ -31,15 +31,19 @@
  *
  * Under what was typed, the bar also offers the pod's routes, the SAME ones
  * as Home's pill (`_lib/command-bar/intent-routes.tsx`, rules in
- * `routes-model.ts`): a process the words match strongly leads the list, and
- * "Start work on" and "Keep as a note" close it.
+ * `routes-model.ts`): after what was found, "Start work" (a process the
+ * words match strongly, then "Start work on") and "Keep" (a note).
  *
  * Keyboard model (a combobox: focus stays in the input, the highlighted
  * result is announced through `aria-activedescendant`):
  *   ⌘K / Ctrl+K  — toggle open
  *   ↑ / ↓        — move highlight
- *   Enter        — take the highlighted row (open it, or take its route)
- *   Esc          — close (HeroUI Modal default)
+ *   Enter        — take the highlighted row. By default that is the first
+ *                  DOOR (a found row, a process's page or ask form), never a
+ *                  row that writes (`routes-model.ts`)
+ *   ⌘/Ctrl+Enter — take the first route (Start work, else Keep)
+ *   Esc          — close (HeroUI Modal default); while dictating, cancel the
+ *                  recording; in a process's ask form, back to the list
  *
  * Empty state renders the first row of each category as the "default
  * landing" so the operator sees their pod at a glance.
@@ -100,15 +104,17 @@ import {
 } from "../../../lib/search-found";
 import { keyHref } from "../keys/_lib/key-model";
 import { trpc } from "../../../lib/trpc";
-import { useT } from "../../../lib/i18n/locale-provider";
-import { COMMAND_BAR_CATALOGS } from "../../_lib/command-bar/copy";
 import {
+  FindLine,
+  KeyHints,
   processHref,
   RouteAsk,
   RouteFileLine,
+  RouteGroupHeading,
   RouteRowView,
   RouteSaid,
   useIntentRoutes,
+  useRowHighlight,
 } from "../../_lib/command-bar/intent-routes";
 import {
   AttachControl,
@@ -123,9 +129,11 @@ import { withDictation } from "../../_lib/command-bar/voice-model";
 import {
   canTake,
   intentRows,
-  moveHighlight,
+  rowGroup,
+  startRow,
   type IntentRow,
 } from "../../_lib/command-bar/routes-model";
+import { useDebounced } from "../../_lib/picker/picker";
 import { useConsoleRole } from "./side-nav-role";
 import type { ConsoleRole } from "../../../lib/route-policy";
 
@@ -317,16 +325,13 @@ export function usePodSearch({
   // The find door: entities and every other object a person can open, found
   // by their words, SERVER-side and floored per row (a member searches them
   // too). Typing settles for a beat before the pod is asked.
-  const [settledQuery, setSettledQuery] = useState("");
-  useEffect(() => {
-    const text = query.trim();
-    if (text.length < FIND_MIN_CHARS) {
-      setSettledQuery("");
-      return;
-    }
-    const t = setTimeout(() => setSettledQuery(text), FIND_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [query]);
+  const text = query.trim();
+  const settledQuery = useDebounced(
+    text.length >= FIND_MIN_CHARS ? text : "",
+    FIND_DEBOUNCE_MS
+  );
+  /** What the find door answered is for the words typed now. */
+  const findCurrent = settledQuery === text;
   const findQuery = trpc.knowledge.find.useQuery(
     {
       query: settledQuery,
@@ -351,6 +356,36 @@ export function usePodSearch({
   const auditQuery = trpc.system.listAuditLogs.useQuery(
     { limit: 25 },
     { enabled: can("audit"), staleTime: 15_000 }
+  );
+
+  // The list reads behind the rows. One still in flight is PENDING (the rows
+  // can still change), one that failed is SAID: neither is an empty list
+  // (`data ?? []` below only shapes what a read did answer).
+  type ListRead = {
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => unknown;
+  };
+  const everyList: ReadonlyArray<readonly [SearchCategory, ListRead]> = [
+    ["workspace", wsQuery],
+    ["person", peopleQuery],
+    ["agent", agentsQuery],
+    ["computer", computersQuery],
+    ["issuer", issuersQuery],
+    ["api-key", apiKeysQuery],
+    ["proposal", proposalsQuery],
+    ["audit", auditQuery],
+  ];
+  const lists = everyList.filter(([category]) => can(category));
+  const listsPending = lists.some(([, read]) => read.isLoading);
+  const failedLists = lists.filter(([, read]) => read.isError);
+  const listsFailedKey = failedLists.map(([category]) => category).join(",");
+  const listsFailed = useMemo(
+    () =>
+      (listsFailedKey ? listsFailedKey.split(",") : []).map(
+        (c) => SEARCH_DESTINATION[c as SearchCategory].label
+      ),
+    [listsFailedKey]
   );
 
   // ─── Build flat result list ──────────────────────────────────────
@@ -502,7 +537,9 @@ export function usePodSearch({
     // Found objects — ranked and floored by the pod; this list only presents
     // them. A kind is named through the ONE vocabulary door, never the raw
     // wire token. Each opens through `/open/<id>`: the pod resolves the kind.
-    for (const catalog of FIND_CATALOGS) {
+    // Only for the words typed NOW: while typing rests, the last answer is
+    // for other words, and a row of it under Enter would open the wrong page.
+    for (const catalog of findCurrent ? FIND_CATALOGS : []) {
       const block = findQuery.data?.[catalog];
       if (!block || "error" in block) continue;
       bucket = [];
@@ -584,18 +621,24 @@ export function usePodSearch({
     issuersQuery.data,
     apiKeysQuery.data,
     findQuery.data,
+    findCurrent,
     proposalsQuery.data,
     auditQuery.data,
   ]);
 
-  // A catalog whose read failed is said, never folded into "no matches".
-  const failedFind = useMemo(() => {
+  // A catalog or a list whose read failed is said, never folded into "no
+  // matches".
+  const failedCatalogs = useMemo(() => {
     if (!findQuery.data) return [] as string[];
     return FIND_CATALOGS.filter((c) => {
       const block = findQuery.data?.[c];
       return !!block && "error" in block;
     }).map((c) => resolveObjectNounPlural(FIND_CATALOG_TOKEN[c]));
   }, [findQuery.data]);
+  const failedFind = useMemo(
+    () => [...listsFailed, ...failedCatalogs],
+    [listsFailed, failedCatalogs]
+  );
   const findFailed = findQuery.isError || failedFind.length > 0;
 
   // Group results for the visible list — order follows CATEGORY_ORDER so
@@ -622,10 +665,19 @@ export function usePodSearch({
     findErrored: findQuery.isError,
     /** Words were typed and the find door has not answered them yet. */
     searching:
-      query.trim().length >= FIND_MIN_CHARS &&
-      (settledQuery !== query.trim() || findQuery.isFetching),
+      text.length >= FIND_MIN_CHARS && (!findCurrent || findQuery.isFetching),
+    /** A list read behind the rows has not answered yet. */
+    listsPending,
+    /** The lists whose read failed, by their group's name. */
+    listsFailed,
     failedFind,
-    retryFind: () => void findQuery.refetch(),
+    /** Asks again what failed: the lists, and the find when it did. */
+    retryFind: () => {
+      for (const [, read] of failedLists) void read.refetch();
+      if (findQuery.isError || failedCatalogs.length > 0) {
+        void findQuery.refetch();
+      }
+    },
   };
 }
 
@@ -638,9 +690,7 @@ export function SearchModal({
 }: SearchModalProps) {
   const router = useRouter();
   const role = useConsoleRole();
-  const tr = useT(COMMAND_BAR_CATALOGS);
   const [query, setQuery] = useState("");
-  const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
   const optionId = (idx: number) => `${listboxId}-option-${idx}`;
@@ -648,10 +698,7 @@ export function SearchModal({
   const attach = useAttachment();
   const attached = attach.file !== null;
   const voice = useDictation({
-    onText: (said) => {
-      setQuery((q) => withDictation(q, said));
-      setActiveIdx(0);
-    },
+    onText: (said) => setQuery((q) => withDictation(q, said)),
     // Mounted closed on every page: ask about dictation once it opens.
     active: isOpen,
   });
@@ -665,7 +712,6 @@ export function SearchModal({
   useEffect(() => {
     if (isOpen) {
       setQuery(initialQuery);
-      setActiveIdx(0);
     } else {
       // Closed: the file is let go and the microphone stops; nothing that
       // was being said is sent.
@@ -693,6 +739,7 @@ export function SearchModal({
     failedFind,
     retryFind,
     searching,
+    listsPending,
     // A file has no door to a find: with one attached, nothing is searched.
   } = usePodSearch({ active: isOpen && !attached, query });
 
@@ -723,17 +770,11 @@ export function SearchModal({
     attached,
   });
   // With a file nothing is searched: only the routes can still settle.
-  const settling = (!attached && searching) || routes.settling;
-  const lead = rows[0]?.kind === "process" ? rows[0] : null;
-  const routeRows = rows.filter(
-    (r) => r.kind === "session" || r.kind === "note"
-  );
+  const settling =
+    (!attached && (searching || listsPending)) || routes.settling;
   const idxOf = (key: string) => rows.findIndex((r) => r.key === key);
-
-  // Clamp activeIdx whenever the rows change.
-  useEffect(() => {
-    if (activeIdx >= rows.length) setActiveIdx(0);
-  }, [rows.length, activeIdx]);
+  const highlight = useRowHighlight(rows, typed);
+  const activeIdx = highlight.activeIdx;
 
   function take(row: IntentRow<SearchResult> | undefined) {
     // While the bar listens or writes, nothing is taken.
@@ -750,15 +791,28 @@ export function SearchModal({
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     // A key that confirms a composition (accents, CJK) is not a command.
     if (e.nativeEvent.isComposing) return;
+    if (listening) {
+      // Esc while dictating cancels the recording; the bar stays open.
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        voice.cancel();
+      }
+      return;
+    }
     // While a process asks for its inputs the rows are not drawn: no key
     // moves or takes one.
-    if (routes.asking || listening) return;
+    if (routes.asking) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx((i) => moveHighlight(i, e.key as "ArrowDown", rows.length));
+      highlight.move(e.key);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      take(rows[activeIdx]);
+      // Enter takes the highlighted row: a door unless the person moved to
+      // a route. Cmd/Ctrl+Enter is the explicit act that starts.
+      take(
+        rows[e.metaKey || e.ctrlKey ? startRow(rows, activeIdx) : activeIdx]
+      );
     }
   }
 
@@ -775,8 +829,19 @@ export function SearchModal({
         active={idx === activeIdx}
         matchFailed={routes.matchFailed}
         onSelect={() => take(row)}
-        onHover={() => setActiveIdx(idx)}
+        onHover={() => highlight.hover(row)}
       />
+    );
+  };
+  const routeGroup = (group: "start" | "keep") => {
+    const items = rows.filter((r) => rowGroup(r) === group);
+    if (items.length === 0) return null;
+    const headingId = `${listboxId}-${group}`;
+    return (
+      <div role="group" aria-labelledby={headingId} className="px-2 pb-1">
+        <RouteGroupHeading id={headingId} group={group} />
+        {items.map(routeRow)}
+      </div>
     );
   };
 
@@ -807,8 +872,6 @@ export function SearchModal({
                 value={query}
                 onValueChange={(next) => {
                   setQuery(next);
-                  // New words, new rows: Enter takes the first again.
-                  setActiveIdx(0);
                   attach.dismiss();
                   voice.dismiss();
                 }}
@@ -842,7 +905,7 @@ export function SearchModal({
                 aria-controls={routes.asking ? undefined : listboxId}
                 aria-autocomplete="list"
                 aria-activedescendant={
-                  rows.length > 0 && !routes.asking
+                  activeIdx >= 0 && !routes.asking
                     ? optionId(activeIdx)
                     : undefined
                 }
@@ -854,7 +917,12 @@ export function SearchModal({
             </div>
 
             <InputSaid attach={attach} voice={voice} />
-            {routes.asking && <RouteAsk routes={routes} />}
+            {routes.asking && (
+              <RouteAsk
+                routes={routes}
+                onBack={() => inputRef.current?.focus()}
+              />
+            )}
             <div
               id={listboxId}
               role="listbox"
@@ -863,12 +931,16 @@ export function SearchModal({
               className="max-h-[60vh] overflow-y-auto py-2"
             >
               <>
-                {lead && <div className="px-2 pb-1">{routeRow(lead)}</div>}
                 {attached ? null : results.length === 0 ? (
-                  <SearchEmpty
-                    hasQuery={typed.length > 0}
-                    categories={reachable}
-                  />
+                  typed ? (
+                    <FindLine
+                      words={typed}
+                      settling={settling}
+                      failed={findFailed}
+                    />
+                  ) : (
+                    <SearchEmpty categories={reachable} />
+                  )
                 ) : (
                   groupedResults.map((g) => {
                     const meta = categoryMeta(g.category);
@@ -895,7 +967,7 @@ export function SearchModal({
                               result={r}
                               active={idx === activeIdx}
                               onSelect={() => take(rows[idx])}
-                              onHover={() => setActiveIdx(idx)}
+                              onHover={() => highlight.hover(rows[idx]!)}
                             />
                           );
                         })}
@@ -903,15 +975,8 @@ export function SearchModal({
                     );
                   })
                 )}
-                {routeRows.length > 0 && (
-                  <div
-                    role="group"
-                    aria-label={tr("group.startWork")}
-                    className="px-2 pb-1"
-                  >
-                    {routeRows.map(routeRow)}
-                  </div>
-                )}
+                {routeGroup("start")}
+                {routeGroup("keep")}
               </>
             </div>
 
@@ -939,11 +1004,7 @@ export function SearchModal({
             )}
 
             <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[10.5px] text-foreground/65">
-              <span>
-                <kbd className="font-mono">↑↓</kbd> navigate ·{" "}
-                <kbd className="font-mono">↵</kbd> open ·{" "}
-                <kbd className="font-mono">esc</kbd> close
-              </span>
+              <KeyHints esc="close" />
               <span className="tabular">
                 {results.length} result{results.length === 1 ? "" : "s"}
               </span>
@@ -1013,23 +1074,16 @@ export function SearchRow({
   );
 }
 
-function SearchEmpty({
-  hasQuery,
-  categories,
-}: {
-  hasQuery: boolean;
-  categories: SearchCategory[];
-}) {
+/** Nothing typed and nothing to list yet: what the bar searches. */
+function SearchEmpty({ categories }: { categories: SearchCategory[] }) {
   return (
     <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
       <p className="text-[12.5px] text-foreground/65">
-        {hasQuery ? "No matches." : "Type to search across the pod."}
+        Type to search across the pod.
       </p>
-      {!hasQuery && (
-        <p className="text-[11px] text-foreground/65">
-          {categories.map((c) => SEARCH_DESTINATION[c].label).join(" · ")}
-        </p>
-      )}
+      <p className="text-[11px] text-foreground/65">
+        {categories.map((c) => SEARCH_DESTINATION[c].label).join(" · ")}
+      </p>
     </div>
   );
 }

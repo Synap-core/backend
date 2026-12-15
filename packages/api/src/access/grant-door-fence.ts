@@ -692,6 +692,12 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // projects with their grant clauses (`countProjectsUsingMethods`).
   /^\/playbooks\/?$/,
   route("/playbooks/:id"),
+  // A corpus import's poll (rest/capture.ts): the job its caller submitted
+  // (`data.userId`, the 404 floor) and, for a scoped key, the job that key
+  // queued (`data.apiKeyId`, stamped by `/import/enqueue-corpus`). Its run
+  // progress is read owner-floored on the job's own session; the queue
+  // counts it adds are numbers only, never another job's data.
+  route("/import/corpus-job/:id"),
   /^\/brand\/kit\/?$/,
   // Read only through the grant-aware channel / session helpers
   // (utils/channel-visibility.ts, access/session-visibility.ts):

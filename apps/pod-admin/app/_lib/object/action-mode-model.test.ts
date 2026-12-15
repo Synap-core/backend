@@ -9,7 +9,7 @@ describe("actionModeChoices — how one action runs, as a tool's page offers it"
   it("offers the three modes in the pod's order, in the vocabulary's words", () => {
     const choices = actionModeChoices({ type: "read", mayRunOnItsOwn: true });
     expect(choices.map((c) => [c.mode, c.label])).toEqual([
-      ["auto", "Runs on its own"],
+      ["auto", "Goes ahead"],
       ["ask", "Asks first"],
       ["never", "Never"],
     ]);
@@ -58,9 +58,7 @@ describe("actionModeChoices — an action whose tool has its own row", () => {
       "never",
     ]);
     expect(choices[0]?.label).toBe("Same as the tool");
-    expect(choices[0]?.line).toBe(
-      "It follows the whole tool: runs on its own."
-    );
+    expect(choices[0]?.line).toBe("It follows the whole tool: goes ahead.");
   });
 
   it("no tool row: no 'as the tool' choice", () => {

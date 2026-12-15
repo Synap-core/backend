@@ -86,6 +86,8 @@ export interface ImportCorpusJobDeps {
   ) => Promise<void>;
   /** Is the queuing key still active (not revoked, not expired)? */
   keyActive?: (apiKeyId: string) => Promise<boolean>;
+  /** The run session a proposal was filed in (test seam). */
+  proposalSession?: (proposalId: string) => Promise<string | null>;
   /** Close the run session through the one close door (test seam). */
   closeRun?: (
     sessionId: string,
@@ -210,6 +212,22 @@ async function roomNotice(
     await postSessionNotice(sessionId, content, key);
   } catch (err) {
     logger.warn({ err, sessionId }, "import corpus: room notice not posted");
+  }
+}
+
+/** The run session a proposal was filed in; null when unreadable. */
+async function proposalSessionOf(proposalId: string): Promise<string | null> {
+  try {
+    const { db, proposals, eq } = await import("@synap/database");
+    const [row] = await db
+      .select({ sessionId: proposals.sessionId })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId))
+      .limit(1);
+    return row?.sessionId ?? null;
+  } catch (err) {
+    logger.warn({ err, proposalId }, "import corpus: proposal session unread");
+    return null;
   }
 }
 
@@ -414,6 +432,21 @@ export async function runImportCorpusJob(
   // happened.
   if (!res.proposalId && res.reimport && runSessionId) {
     await closeRun(runSessionId, p.userId, finishedLine(res, total));
+  }
+  // The same import already waits for review in ANOTHER run: this run filed
+  // nothing and has nothing left to do. It closes, naming that run, instead
+  // of staying at "Structure" forever (finding 69ba4898).
+  if (res.deduplicated && res.proposalId && runSessionId) {
+    const owner = await (deps.proposalSession ?? proposalSessionOf)(
+      res.proposalId
+    );
+    if (owner && owner !== runSessionId) {
+      await closeRun(
+        runSessionId,
+        p.userId,
+        `Import finished: this same import already waits for review in run ${owner}; nothing new was filed here.`
+      );
+    }
   }
   return output;
 }

@@ -142,14 +142,20 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
   },
 }));
 
-vi.mock("../../links/links-service.js", () => ({
+// PARTIAL: THE link door's own writes (a reopen's `replaces` edge) run for
+// real on this PGlite; only the actor-less `createLinks` is captured.
+vi.mock("../../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async (edges: unknown[]) => {
     h.links.push(...edges);
     return [];
   },
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
+  dispatchOwed: async () => 0,
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
@@ -160,6 +166,7 @@ import {
   focusSessions,
   playbooks,
   projects,
+  eventOutbox,
   lifecycleTransitionOutbox,
   proposals,
   workspaces,
@@ -287,6 +294,8 @@ beforeAll(async () => {
     projects,
     // A goal's status flip owes its transition here (status-flow W1).
     lifecycleTransitionOutbox,
+    // THE link door owes each link's fact here (links plan L2).
+    eventOutbox,
     podMembers,
     projectMembers,
     spaceAccess,

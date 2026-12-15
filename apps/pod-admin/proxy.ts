@@ -42,6 +42,7 @@ import {
   withoutPodHeaders,
 } from "./lib/public-copy";
 import {
+  CONSOLE_OPERATIONS_HEADER,
   CONSOLE_ROLE_HEADER,
   isMatcherExcluded,
   isMemberConsolePath,
@@ -170,14 +171,20 @@ async function gate(req: NextRequest): Promise<NextResponse> {
   const { identity } = session;
 
   // ── 2. pod_admin role ─────────────────────────────────────────────
+  // The probe's answer is the GATE (may they open admin pages?). The console
+  // they are SHOWN can be smaller: the pod owner sees the member console
+  // until they turn operations on (founder, 15 Dec 2026), yet keeps the
+  // admin gate, so a link to an operations page still opens for them.
   let role: ConsoleRole | null = null;
+  let operations: string | null = null;
   if (needsRole) {
     const answer = answers.role;
     if (answer === null || answer === "unavailable") return podUnavailable();
     if (answer === "member" && !isMemberConsolePath(path)) {
       return NextResponse.redirect(new URL("/forbidden", req.url));
     }
-    role = answer;
+    role = answers.shown?.role ?? answer;
+    operations = answers.shown?.operations ?? null;
   }
 
   // Pass identity to downstream pages via request headers — useful for
@@ -194,6 +201,10 @@ async function gate(req: NextRequest): Promise<NextResponse> {
   // proxy asked the pod.
   requestHeaders.delete(CONSOLE_ROLE_HEADER);
   if (role) requestHeaders.set(CONSOLE_ROLE_HEADER, role);
+  // The owner's own "Show pod operations" choice, for their account menu:
+  // the same never-forwarded rule.
+  requestHeaders.delete(CONSOLE_OPERATIONS_HEADER);
+  if (operations) requestHeaders.set(CONSOLE_OPERATIONS_HEADER, operations);
   // Only the proxy marks a public copy page; a gated page never carries it.
   requestHeaders.delete(PUBLIC_PAGE_HEADER);
 

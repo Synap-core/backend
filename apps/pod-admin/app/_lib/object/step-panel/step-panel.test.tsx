@@ -260,6 +260,52 @@ describe("AutomationStepPanel: what the step does (founder, 14 Dec 2026)", () =>
     expect(page).toContain("https://api.example.com/v1");
   });
 
+  it("no secret is in the markup, an attribute included, whatever field holds it", () => {
+    const SECRETS = [
+      "T0AAA/B0BBB/XXXXtail",
+      "abc-in-body",
+      "sig-val-1",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXBhcnQ",
+      "pw-in-endpoint",
+      "482193",
+      "ghp_FAKEfakeFAKEfakeFAKEfake0123",
+      "xoxb-0000000000-fakefakefake",
+    ];
+    const node = {
+      id: "call",
+      type: "fetch",
+      data: {
+        label: "Deploy with ghp_FAKEfakeFAKEfakeFAKEfake0123",
+        expression: "{{trigger.kind}}",
+        cases: [{ value: "xoxb-0000000000-fakefakefake", label: "Slack" }],
+        method: "POST",
+        url: "https://hooks.slack.com/services/T0AAA/B0BBB/XXXXtail?sig=sig-val-1&page=2",
+        body: '{"api_key":"abc-in-body","name":"Ada Lovelace"}',
+        note: "Send Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXBhcnQ then stop",
+        inputMapping: {
+          endpoint: "https://svc:pw-in-endpoint@host.example/x",
+          pin: 482193,
+        },
+      },
+    };
+    const stored = JSON.stringify(node);
+    for (const secret of SECRETS) expect(stored, secret).toContain(secret);
+    const markup = html(
+      <AutomationStepPanel
+        onClose={() => {}}
+        detail={automationStepDetail(
+          { nodes: [node] },
+          { type: "step", id: "call" }
+        )!}
+      />
+    );
+    for (const secret of SECRETS) expect(markup, secret).not.toContain(secret);
+    const page = text(markup);
+    expect(page).toContain("Ada Lovelace");
+    expect(page).toContain("page=2");
+    expect(page).toContain("then stop");
+  });
+
   it("a long text is cut with Show all in place; a group of many rows too", () => {
     const long = "word ".repeat(200).trim();
     const markup = html(

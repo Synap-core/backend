@@ -75,7 +75,9 @@ import {
 } from "@synap/database/schema";
 import {
   backfillHoldWaits,
+  createWait,
   db,
+  drizzleSql,
   holdsWithoutWaits,
   HoldRefusedError,
   setSessionStatus,
@@ -89,7 +91,9 @@ import {
   WAITS_SWEEP_MINUTE,
   evaluateWait,
   handleWaits,
+  registerWaitEffect,
   waitsReactor,
+  type WaitEffectInput,
   type WaitsJobData,
 } from "./waits.js";
 import { wakeWaits } from "./waits-wake.js";
@@ -1105,6 +1109,299 @@ describe("the minute tick reads by pages and goes on where it stopped", () => {
     } finally {
       await q(`delete from waits where origin = 'bulk'`);
       h.sent = [];
+    }
+  });
+});
+
+describe("W-seam: an effect registered from outside fires for any origin", () => {
+  /** A Wait another door makes (origin `fixture`), through the one door. */
+  async function fixtureWait(
+    subjectId: string,
+    until: { moves: string; to?: string },
+    extra: { lapsesAt?: Date; onLapse?: { kind: "move_status" } } = {}
+  ): Promise<string> {
+    const r = await createWait(db, {
+      userId: "u1",
+      subjectType: "focus_session",
+      subjectId,
+      until,
+      then: { kind: "move_status", params: { goal: "effected" } },
+      ...extra,
+      origin: "fixture",
+    });
+    if (r.status !== "created") throw new Error(`fixture wait: ${r.status}`);
+    return r.wait.id;
+  }
+  const waitRow = async (id: string) =>
+    (await q<WaitRow>(`select * from waits where id = $1`, [id])).rows[0]!;
+  const goalOf = async (id: string) =>
+    (
+      await q<{ goal: string }>(
+        `select goal from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!.goal;
+  async function closeThing(thing: string): Promise<AnyTransitionPayload> {
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    return transitions[0]!;
+  }
+
+  /**
+   * The fixture's door: writes the subject's goal IN the transaction it is
+   * handed (so a rolled-back fire leaves no write), and records each call.
+   */
+  function fixtureEffect(
+    result: "applied" | "lost" = "applied",
+    calls: WaitEffectInput[] = []
+  ) {
+    return {
+      calls,
+      handler: {
+        async apply(tx: unknown, input: WaitEffectInput) {
+          calls.push(input);
+          await (tx as typeof db).execute(
+            drizzleSql`update focus_sessions set goal = ${String(
+              input.effect.params?.goal ?? input.phase
+            )} where id = ${input.wait.subjectId}`
+          );
+          return result === "applied"
+            ? { status: "applied" as const }
+            : { status: "lost" as const, outcomeCode: "fixture_moved" };
+        },
+      },
+    };
+  }
+
+  it("a fixture Wait fires its registered effect once, in the fire's transaction, with the wait's cause", async () => {
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", fx.handler);
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+        to: "closed",
+      });
+      const closed = await closeThing(thing);
+      await deliver(closed);
+      expect(await drain()).toEqual(["fired"]);
+      expect(fx.calls).toHaveLength(1);
+      expect(fx.calls[0]).toMatchObject({
+        phase: "fire",
+        hold: null,
+        effect: { kind: "move_status" },
+        cause: { by: "wait", waitId: id, depth: 1 },
+      });
+      expect(await goalOf(subject)).toBe("effected");
+      expect(await waitRow(id)).toMatchObject({
+        state: "fired",
+        outcome_code: "met",
+      });
+      expect(await waitEvents(id)).toEqual(["wait.created", "wait.fired"]);
+      // A second delivery of the same fact: the Wait already ended.
+      await deliver(closed);
+      await drain();
+      expect(fx.calls).toHaveLength(1);
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
+  it("fail-closed: an unregistered effect leaves the Wait waiting, logged effect_unavailable", async () => {
+    const thing = await session();
+    const subject = await session();
+    const id = await fixtureWait(subject, { moves: `focus_session:${thing}` });
+    await deliver(await closeThing(thing));
+    expect(await drain()).toEqual(["effect_unavailable"]);
+    expect(await waitRow(id)).toMatchObject({ state: "waiting" });
+    expect(await goalOf(subject)).toBe("g");
+  });
+
+  it("an effect whose target moved first writes nothing and ends the Wait superseded with its code", async () => {
+    const fx = fixtureEffect("lost");
+    registerWaitEffect("move_status", fx.handler);
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+      });
+      await deliver(await closeThing(thing));
+      expect(await drain()).toEqual(["superseded"]);
+      expect(fx.calls).toHaveLength(1);
+      // The effect's write was rolled back with the fire.
+      expect(await goalOf(subject)).toBe("g");
+      expect(await waitRow(id)).toMatchObject({
+        state: "superseded",
+        outcome_code: "fixture_moved",
+      });
+      // Terminal: the safety net and a redelivery never try it again.
+      const sweepMinute = new Date();
+      sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
+      await handleWaits({}, sweepMinute);
+      await drain(sweepMinute);
+      expect(
+        await evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).toBe("ended");
+      // This Wait's own calls (the safety net also judged an earlier
+      // test's fixture Wait, which this registration now reaches).
+      expect(fx.calls.filter((c) => c.wait.id === id)).toHaveLength(1);
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
+  it("a handler that throws (a transient fault) rolls the fire back and leaves the Wait waiting, to be tried again", async () => {
+    let fail = true;
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", {
+      async apply(tx, input) {
+        if (fail) throw new Error("connection reset");
+        return fx.handler.apply(tx, input);
+      },
+    });
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+      });
+      await closeThing(thing);
+      await expect(
+        evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).rejects.toThrow("connection reset");
+      expect(await waitRow(id)).toMatchObject({ state: "waiting" });
+      fail = false;
+      expect(
+        await evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).toBe("fired");
+      expect(fx.calls[0]).toMatchObject({
+        target: { subjectType: "focus_session", subjectId: subject },
+      });
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
+  it("a lapse runs the registered onLapse effect (phase lapse, no cause) and ends the Wait lapsed", async () => {
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", fx.handler);
+    try {
+      const thing = await session();
+      const subject = await session();
+      const lapsesAt = new Date(Date.now() + DAY);
+      const id = await fixtureWait(
+        subject,
+        { moves: `focus_session:${thing}` },
+        { lapsesAt, onLapse: { kind: "move_status" } }
+      );
+      const past = offSweep(new Date(lapsesAt.getTime() + 60_000));
+      await handleWaits({}, past);
+      // Other tests' Waits may come due by then too: read this one's.
+      expect(await drain(past)).toContain("lapsed");
+      const mine = fx.calls.filter((c) => c.wait.id === id);
+      expect(mine).toHaveLength(1);
+      expect(mine[0]).toMatchObject({
+        phase: "lapse",
+        met: null,
+        cause: null,
+      });
+      expect(await goalOf(subject)).toBe("lapse");
+      expect(await waitRow(id)).toMatchObject({ state: "lapsed" });
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
+  it("R2's guard: a fact at the chain's cap ends the fixture Wait chain_depth; the effect never runs", async () => {
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", fx.handler);
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+      });
+      const { transitions } = await setSessionStatus(db, {
+        sessionId: thing,
+        from: "active",
+        to: "closed",
+        actor: { kind: "system" },
+        cause: {
+          by: "reaction",
+          reactionId: "r",
+          transitionId: "t-seam-deep",
+          chainId: "seam-deep",
+          depth: MAX_AUTOMATION_CHAIN_DEPTH,
+        },
+      });
+      await deliver(transitions[0]!);
+      expect(await drain()).toEqual(["chain_depth"]);
+      expect(fx.calls).toHaveLength(0);
+      expect(await waitRow(id)).toMatchObject({
+        state: "superseded",
+        outcome_code: "chain_depth",
+      });
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
+  it("the built-ins: a hold's resume serves no other origin, and neither built-in can be replaced", async () => {
+    expect(() => registerWaitEffect("resume", fixtureEffect().handler)).toThrow(
+      /built-in/
+    );
+    expect(() => registerWaitEffect("notify", fixtureEffect().handler)).toThrow(
+      /built-in/
+    );
+    const thing = await session();
+    const subject = await session("paused");
+    const r = await createWait(db, {
+      userId: "u1",
+      subjectType: "focus_session",
+      subjectId: subject,
+      until: { moves: `focus_session:${thing}` },
+      then: { kind: "resume" },
+      origin: "fixture",
+    });
+    if (r.status !== "created") throw new Error(r.status);
+    await deliver(await closeThing(thing));
+    expect(await drain()).toEqual(["effect_unavailable"]);
+    expect(await statusOf(subject)).toBe("paused");
+    expect(await waitRow(r.wait.id)).toMatchObject({ state: "waiting" });
+  });
+
+  it("a hold's Wait dispatches a registered kind too (a check gate's re-grade), handed the hold re-read under its lock", async () => {
+    const calls: WaitEffectInput[] = [];
+    registerWaitEffect("regrade_gate", {
+      async apply(_tx, input) {
+        calls.push(input);
+        return { status: "applied" };
+      },
+    });
+    try {
+      h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
+      const waiter = await session();
+      await pause(waiter, { moves: "ai:available" }, { ref: "check:review" });
+      const wait = await resumeWaitOf(waiter);
+      expect(wait!.then).toEqual({ kind: "regrade_gate" });
+      await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
+      // An earlier test's check gate waits on the AI too: read this one's.
+      expect(await drain()).toContain("fired");
+      const mine = calls.filter((c) => c.wait.subjectId === waiter);
+      expect(mine).toHaveLength(1);
+      expect(mine[0]!.hold).toMatchObject({
+        subjectType: "focus_session",
+        subjectId: waiter,
+      });
+      expect((await resumeWaitOf(waiter))!.state).toBe("fired");
+    } finally {
+      registerWaitEffect("regrade_gate", null);
     }
   });
 });

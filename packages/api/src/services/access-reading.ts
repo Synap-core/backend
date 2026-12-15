@@ -54,10 +54,9 @@ import {
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 import {
-  ACCESS_AREAS,
   AREA_LEVELS,
+  memberRolePermissions,
   resolveHolderAccess,
-  setAreaLevels,
   type AccessAreaId,
   type AccessSource,
   type AreaAccess,
@@ -371,8 +370,8 @@ async function memberGrants(userId: string): Promise<{
 
 /**
  * A member's grants from their pod-admin role (Full everywhere) or their
- * space roles (viewer → See, editor → Change, admin/owner → Full; every area
- * but Secrets below Full). Pure.
+ * space roles (`memberRolePermissions`: viewer → See, editor → Change,
+ * admin/owner → Full; every area but Secrets below Full). Pure.
  */
 function memberGrantsOf(
   podRole: string | null,
@@ -383,23 +382,11 @@ function memberGrantsOf(
       grants: [{ permissions: ["*"], expiresAt: null }],
       source: { kind: "role", role: podRole, id: null, name: podRole },
     };
-  const below = (level: AreaLevel) =>
-    setAreaLevels(
-      [],
-      Object.fromEntries(
-        ACCESS_AREAS.filter((a) => a.id !== "secrets").map((a) => [a.id, level])
-      )
-    );
   const grants: KeyAccessGrant[] = [];
   for (const r of rows) {
-    const permissions =
-      r.role === "owner" || r.role === "admin"
-        ? ["*"]
-        : r.role === "editor"
-          ? below("change")
-          : below("see");
     grants.push({
-      permissions,
+      // The one rule, shared with pod admin's Roles page (`member-roles.ts`).
+      permissions: memberRolePermissions(r.role),
       workspaceIds: [r.workspaceId],
       expiresAt: null,
     });

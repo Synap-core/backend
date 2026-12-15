@@ -428,6 +428,7 @@ function readingName(t: T, r: Reading): string {
     case "eventLoop":
     case "backup":
     case "search":
+    case "console":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -526,6 +527,20 @@ function readingDetail(
         });
       }
       return status === "not_ready" ? t("detail.search.notReady") : null;
+    }
+    case "console": {
+      const state = str(d.state);
+      const n = num(d.renderLast60s) ?? 0;
+      if (state === "degraded")
+        return t("detail.console.degraded", {
+          n,
+          digest: str(d.lastDigest) ?? "-",
+        });
+      if (state === "ok")
+        return n > 0
+          ? t("detail.console.okErrors", { n })
+          : t("detail.console.ok");
+      return state === "cannot_tell" ? t("detail.console.cannotTell") : null;
     }
     case "backup": {
       const status = str(d.status);

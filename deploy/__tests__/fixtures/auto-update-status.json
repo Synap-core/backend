@@ -1,0 +1,94 @@
+{
+  "timer-on": {
+    "version": 1,
+    "timer": "enabled",
+    "effective": {
+      "auto": true,
+      "channel": "stable",
+      "window": "03:00-05:00",
+      "pinned": false
+    },
+    "source": {
+      "auto": "pod",
+      "channel": "pod",
+      "window": "default",
+      "pinned": "default"
+    },
+    "operator": "absent",
+    "pod": {
+      "read": "ok",
+      "auto": true,
+      "channel": "stable",
+      "explicit": true
+    }
+  },
+  "timer-nofile-disabled": {
+    "version": 1,
+    "timer": "disabled",
+    "effective": {
+      "auto": true,
+      "channel": "stable",
+      "window": "03:00-05:00",
+      "pinned": false
+    },
+    "source": {
+      "auto": "default",
+      "channel": "default",
+      "window": "default",
+      "pinned": "default"
+    },
+    "operator": "absent",
+    "pod": {
+      "read": "absent",
+      "auto": null,
+      "channel": null,
+      "explicit": null
+    }
+  },
+  "timer-invalid": {
+    "version": 1,
+    "timer": "enabled",
+    "effective": {
+      "auto": true,
+      "channel": "stable",
+      "window": "03:00-05:00",
+      "pinned": false
+    },
+    "source": {
+      "auto": "default",
+      "channel": "default",
+      "window": "default",
+      "pinned": "default"
+    },
+    "operator": "absent",
+    "pod": {
+      "read": "invalid",
+      "auto": null,
+      "channel": null,
+      "explicit": null
+    }
+  },
+  "timer-operator": {
+    "version": 1,
+    "timer": "disabled",
+    "effective": {
+      "auto": false,
+      "channel": "stable",
+      "window": "03:00-05:00",
+      "pinned": false
+    },
+    "source": {
+      "auto": "operator",
+      "channel": "pod",
+      "window": "default",
+      "pinned": "default"
+    },
+    "operator": "ok",
+    "pod": {
+      "read": "ok",
+      "auto": true,
+      "channel": "stable",
+      "explicit": true
+    }
+  }
+}

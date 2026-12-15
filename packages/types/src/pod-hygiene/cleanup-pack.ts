@@ -173,6 +173,31 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   propose_reaction: true,
 };
 
+/**
+ * Whether only a PERSON's approval may apply an item of this action: an
+ * auto-approved pack, or one an agent approved, refuses it. The one list the
+ * review surfaces mark such an item from (pod admin's pack review), and the
+ * one the action's handler copies into `humanApprovalOnly` (a test in
+ * @synap/api pins every registered handler to this row).
+ */
+export const CLEANUP_ACTION_HUMAN_APPROVAL_ONLY: Readonly<
+  Record<CleanupPackAction, boolean>
+> = {
+  close_session: false,
+  withdraw_ask: false,
+  archive_automation: false,
+  retire_profile: false,
+  merge_entities: false,
+  merge_playbooks: false,
+  add_link: false,
+  retire_agent: false,
+  move_agent: false,
+  // A rule that lets an agent act without asking is never granted by an
+  // automatic approval.
+  widen_auto_approve: true,
+  propose_reaction: false,
+};
+
 // ── v3: params, origin, analysis ─────────────────────────────────────────────
 
 /**

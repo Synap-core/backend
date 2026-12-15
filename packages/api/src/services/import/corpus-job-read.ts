@@ -27,6 +27,8 @@ export interface CorpusJobRow {
   userId: string | null;
   /** The run session the job was queued for (`data.sessionId`), if any. */
   sessionId: string | null;
+  /** The key that queued it (`data.apiKeyId`), when a scoped key did. */
+  apiKeyId: string | null;
   output: unknown;
   createdOn: Date | string | null;
   startedOn: Date | string | null;
@@ -37,6 +39,7 @@ interface RawRow {
   state: string;
   user_id: string | null;
   session_id: string | null;
+  api_key_id: string | null;
   output: unknown;
   created_on: Date | string | null;
   started_on: Date | string | null;
@@ -54,6 +57,7 @@ export async function readCorpusJob(
         SELECT state::text AS state,
                data->>'userId' AS user_id,
                data->>'sessionId' AS session_id,
+               data->>'apiKeyId' AS api_key_id,
                output,
                created_on,
                started_on,
@@ -70,6 +74,7 @@ export async function readCorpusJob(
         state: row.state,
         userId: row.user_id,
         sessionId: row.session_id ?? null,
+        apiKeyId: row.api_key_id ?? null,
         output: row.output,
         createdOn: row.created_on,
         startedOn: row.started_on,

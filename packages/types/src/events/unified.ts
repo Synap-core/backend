@@ -23,9 +23,10 @@ export const SUBJECT_TYPES = [
   "workspace",
   "view",
   "relation",
-  // A `links` edge written through the governed link door
-  // (`services/links/dependency-links.ts`): `link.create.completed` /
-  // `link.delete.completed`, data `{ linkType, fromType, fromId, toType, toId }`.
+  // A `links` edge written through THE link door
+  // (`services/links/links-service.ts`): `link.create.completed`,
+  // `link.release.completed`, `link.void.completed`, `link.delete.completed`,
+  // data `{ linkType, fromType, fromId, toType, toId }` (+ `reason`).
   "link",
   "tag",
   "project",
@@ -344,6 +345,10 @@ const SUBJECT_EXTRA_ACTIONS: Record<string, readonly string[]> = {
   // noticed it is late, close to its date, stuck or due for review
   // (status-flow W6), `entity.signal.completed`.
   entity: ["transition", "signal"],
+  // A link let go (`releaseLinks`, the link door, links plan L2): released,
+  // or voided as a mistake. The row stays; `link.delete` is only for a link
+  // that is taken back whole.
+  link: ["release", "void"],
 };
 
 /**

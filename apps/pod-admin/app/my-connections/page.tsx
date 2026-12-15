@@ -251,7 +251,7 @@ export default function MyConnectionsPage() {
       if ("proposalId" in res && res.proposalId) {
         addToast({
           title: "Approval required",
-          description: "Revoke submitted as a proposal for review.",
+          description: "Your request to remove it is waiting for approval.",
           color: "default",
         });
       } else {

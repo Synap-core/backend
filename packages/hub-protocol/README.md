@@ -113,4 +113,4 @@ See [Hub Protocol V1.0 Specification](../../docs/architecture/PRDs/HUB_PROTOCOL_
 
 ## License
 
-MIT
+MIT (see [LICENSE](LICENSE))

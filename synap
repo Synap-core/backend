@@ -5933,8 +5933,10 @@ synap_update_engine() {
 #    says: the order already passed its own policy (pod-agent policy.js).
 #  • synap-update.timer (installed DISABLED) — the auto-update POLICY below.
 #    `synap units install --enable-auto-update` turns it on (and writes
-#    auto:true into state/update-policy.json); each heal tick then keeps it in
-#    step with the policy (_heal_auto_update_converge).
+#    auto:true into state/update-policy.json); each heal tick then moves it
+#    only as _heal_auto_update_converge says: on or off from the pod's
+#    EXPLICIT setting, off from the operator's auto:false, never on from the
+#    operator's file.
 # The unattended path always verifies the release signature (D3:
 # SYNAP_RELEASE_VERIFY=enforce); a manual `synap update` keeps the .env setting.
 #
@@ -5963,16 +5965,22 @@ synap_update_engine() {
 #    the backend (its rw mount; founder, 11 Dec 2026, options A+C):
 #      {"version": 1, "auto": bool, "channel": "stable" | "fast", "explicit": bool, "updatedAt": "<ISO>"}
 #    `explicit` = the pod's owner chose it. Root reads a file the backend
-#    controls: only a regular, non-symlink file of at most 4 KiB, validated
-#    with jq against the enum; its values are used only in `case` or as a
-#    channel name and are never printed, logged or recorded.
+#    controls: only a regular file of at most 4 KiB, opened without following
+#    a symlink (_ue_pod_setting_read), validated with jq against the enum.
+#    Only those validated enum values ever leave the reader: they are used in
+#    `case`, as a channel name, and printed as such (the unattended run's log
+#    line, synap doctor, state/auto-update.json). Anything else in the file
+#    (an invalid value, other keys) is never printed, logged or recorded.
 # Each value, first that applies:
 #   auto     operator `auto` · the pod's, when explicit · true (the timer being
-#            on is the opt-in). Heal moves the TIMER only for the first two: a
+#            on is the opt-in). Heal moves the TIMER (_heal_auto_update_converge):
+#            on or off from the pod's explicit setting; only OFF from the
+#            operator's auto:false (the operator's file never turns it on); a
 #            pod whose owner never chose leaves the timer as it was installed.
 #   channel  operator `channel` · the pod's, when explicit ·
 #            SYNAP_UPDATE_CHANNEL (.env) · stable
-#   window   operator `window` · 03:00-05:00        pinned  operator `pinned` · false
+#   window   operator `window` · 03:00-05:00
+#   pinned   operator `pinned` (boolean true or the string "true") · false
 # A pod file that is not valid stops the unattended run (recorded `aborted`,
 # fixed reason) unless the operator file decides both auto and channel.
 _UE_RELEASE_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
@@ -5983,15 +5991,24 @@ _UE_WINDOW_RE='^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$'
 # The pod's setting file (cwd = deploy dir) → UEP_POD=ok|absent|invalid and,
 # when ok, UEP_POD_AUTO (true|false), UEP_POD_CHANNEL (stable|fast),
 # UEP_POD_EXPLICIT (true|false). Read ONCE into a variable (bounded in size
-# and time: a FIFO swapped in cannot hold the caller), then only that copy is
-# validated and read. Nothing from it is ever echoed.
+# and time), then only that copy is validated and read; only the validated
+# enum values leave this function.
+# The backend's uid owns state/update-setting, so the file can be swapped
+# between the tests below and the read: the tests only refuse early, and the
+# READ is what cannot follow a link. dd opens the file with O_NOFOLLOW (a
+# symlink swapped in after the tests fails to open, ELOOP: root never reads
+# its target, e.g. /dev/watchdog) and O_NONBLOCK (a FIFO swapped in cannot
+# hold the open). `iflag=nofollow,nonblock` is GNU coreutils dd, which every
+# supported host has; a dd without it (busybox, BSD) fails the read, so the
+# file reads `invalid`: refused, never followed. The folder itself sits in
+# root's state/ (the backend cannot replace it), its -L test is not racy.
 _ue_pod_setting_read() {
     local f="$_UE_POD_SETTING" text vals a c e
     UEP_POD=absent; UEP_POD_AUTO=""; UEP_POD_CHANNEL=""; UEP_POD_EXPLICIT=""
     if [ ! -e "$f" ] && [ ! -L "$f" ] && [ ! -L "${f%/*}" ]; then return 0; fi
     UEP_POD=invalid
     [ -d "${f%/*}" ] && [ ! -L "${f%/*}" ] && [ -f "$f" ] && [ ! -L "$f" ] || return 0
-    { text="$(_res_timeout 5 head -c 4097 -- "$f" 2>/dev/null </dev/null)"; } 2>/dev/null || return 0
+    { text="$(_res_timeout 5 dd if="$f" bs=4097 count=1 iflag=nofollow,nonblock status=none 2>/dev/null </dev/null)"; } 2>/dev/null || return 0
     [ "$(printf '%s' "$text" | wc -c)" -le 4096 ] || return 0
     vals="$(jq -r 'if type == "object" and .version == 1 and (.auto | type) == "boolean"
                        and (.channel == "stable" or .channel == "fast") and (.explicit | type) == "boolean"
@@ -6023,7 +6040,9 @@ _ue_policy_effective() {
             UEP_OP_AUTO="$(jq -r 'if has("auto") and (.auto == true or .auto == false or .auto == "false") then (.auto | tostring) else empty end' "$pol" 2>/dev/null || true)"
             UEP_OP_CHANNEL="$(jq -r '.channel // empty | tostring' "$pol" 2>/dev/null || true)"
             UEP_OP_WINDOW="$(jq -r '.window // empty | tostring' "$pol" 2>/dev/null || true)"
-            UEP_OP_PINNED="$(jq -r 'if .pinned == true then "true" else empty end' "$pol" 2>/dev/null || true)"
+            # The reader before the resolver (`jq -r .pinned` = true) took the
+            # boolean AND the string "true": both still pin (fail closed).
+            UEP_OP_PINNED="$(jq -r 'if .pinned == true or .pinned == "true" then "true" else empty end' "$pol" 2>/dev/null || true)"
         else
             UEP_OPERATOR=invalid
         fi
@@ -7381,16 +7400,25 @@ cmd_doctor() {
             ubad="${ubad:+$ubad, }${un} ${ust}"
         done
         # Automatic updates: the timer as systemd has it, and who decided
-        # (_ue_policy_effective: operator file, pod setting, or nobody).
+        # (_ue_policy_effective: operator file, pod setting, or nobody). With
+        # no decision, say why only as far as the host can tell: a pod file
+        # that says explicit:false = its owner never chose; no file = the
+        # pod's setting is not applied here yet (a backend that cannot write
+        # it yet, or has not yet); an invalid file = not valid.
         local utimer uwhy
         _ue_policy_effective
         utimer="$(_ue_update_timer_state)"
         case "$UEP_AUTO_SRC" in
-            operator) uwhy="auto ${UEP_AUTO} from the operator's ${_UE_POLICY_FILE}" ;;
+            operator) uwhy="auto ${UEP_AUTO} from the operator's ${_UE_POLICY_FILE}"
+                      [ "$UEP_AUTO" = true ] && uwhy="${uwhy} (the operator's file never turns the timer on, only off)" ;;
             pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (its owner chose it)" ;;
-            *)        uwhy="nobody chose (the pod setting was never set): the timer stays as installed" ;;
+            *) case "$UEP_POD" in
+                   ok)      uwhy="the pod's owner never chose (pod setting not chosen): the timer stays as installed" ;;
+                   invalid) uwhy="the pod's ${_UE_POD_SETTING} is NOT valid: the timer stays as installed" ;;
+                   *)       uwhy="the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet): the timer stays as installed" ;;
+               esac ;;
         esac
-        [ "$UEP_POD" = invalid ] && uwhy="${uwhy}; the pod's ${_UE_POD_SETTING} is NOT valid"
+        [ "$UEP_POD" = invalid ] && [ "$UEP_AUTO_SRC" != default ] && uwhy="${uwhy}; the pod's ${_UE_POD_SETTING} is NOT valid"
         [ "$UEP_OPERATOR" = invalid ] && uwhy="${uwhy}; ${_UE_POLICY_FILE} is NOT a JSON object"
         if [ -n "$ubad" ]; then
             _dr units warn "${ubad} — this pod does not heal itself: sudo synap units install"
@@ -7399,8 +7427,20 @@ cmd_doctor() {
             if [ "$utimer" != enabled ]; then uon="off (timer ${utimer})"; elif [ "$UEP_AUTO" != true ]; then uon="off (auto false)"; fi
             _dr units ok "heal and update-request units active; automatic updates ${uon}, channel ${UEP_CHANNEL} (from: ${UEP_CHANNEL_SRC}); ${uwhy}"
         fi
-        if [ "$UEP_AUTO" = true ] && [ "$UEP_AUTO_SRC" != default ] && [ "$utimer" != enabled ]; then
-            _dr units warn "automatic updates are on (${uwhy}) but synap-update.timer is ${utimer}: heal turns it on within 2 min when it is disabled; masked or not installed, run: sudo synap units install --enable-auto-update"
+        # Only the pod's explicit setting turns the timer on (heal), so only it
+        # makes "on but the timer is off" a finding. The remedy depends on why
+        # the timer is off, and each one says who decides afterwards.
+        # `--enable-auto-update` is never offered here: it also writes the
+        # operator's auto:true, a second truth that then decides for good.
+        if [ "$UEP_AUTO" = true ] && [ "$UEP_AUTO_SRC" = pod ] && [ "$utimer" != enabled ]; then
+            local ufix
+            case "$utimer" in
+                disabled)      ufix="heal turns it on within 2 min (the pod's setting keeps deciding); if it stays off, is synap-heal.timer active? (synap units status)" ;;
+                masked)        ufix="a masked timer is never touched: run sudo systemctl unmask synap-update.timer — heal then turns it on within 2 min and the pod's setting keeps deciding" ;;
+                not-installed) ufix="run: sudo synap units install — heal then turns it on within 2 min and the pod's setting keeps deciding" ;;
+                *)             ufix="heal acts only on an enabled or disabled timer: see systemctl status synap-update.timer" ;;
+            esac
+            _dr units warn "automatic updates are on (${uwhy}) but synap-update.timer is ${utimer}: ${ufix}"
         fi
     else
         _dr units info "no systemd: heal runs only from cron (synap units install prints the line)"
@@ -7931,14 +7971,23 @@ _heal_units_converge() {
 # The update TIMER follows the auto-update policy (founder, 11 Dec 2026,
 # options A+C): a self-hosted pod whose own setting says auto updates itself
 # nightly on its host. Same guards as _heal_units_converge, plus the timer's
-# unit file. Desired state: the operator's `auto` (state/update-policy.json),
-# else the pod's `auto` when its owner CHOSE it (explicit). Otherwise —
-# no pod file, an invalid one, a pod that never chose, an operator file that
-# is not an object — nothing changes: a pod nobody configured keeps its timer
-# as installed. Acts only on enabled|disabled (never masked, static, linked),
-# and only when the state differs; each change is one pod.units event.
+# unit file. Who may move it, by the resolver's source of `auto`:
+#   pod       (its owner CHOSE it, explicit) — on AND off (founder, A+C).
+#   operator  (state/update-policy.json) — only OFF, on `auto: false`. The
+#             operator's `auto: true` never turns the timer on: before the pod
+#             setting it did nothing on its own (the timer was opt-in through
+#             `units install --enable-auto-update`, which still enables it
+#             itself), and a person who ran `systemctl disable
+#             synap-update.timer` under the README's example policy must not
+#             get it back within 2 min (lead's default for the U1 fix wave,
+#             overridable).
+# Otherwise — no pod file, an invalid one, a pod that never chose, an
+# operator file that is not an object — nothing changes: a pod nobody
+# configured keeps its timer as installed. Acts only on enabled|disabled
+# (never masked, static, linked), and only when the state differs; each
+# change is one pod.units event.
 _heal_auto_update_converge() {
-    local dst="${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}" dir st want verb
+    local dst="${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}" dir st verb
     _units_have_systemd || return 0
     [ "$(id -u)" = 0 ] || [ -n "${SYNAP_SYSTEMD_DIR:-}" ] || return 0
     [ -f "$dst/synap-heal.timer" ] || return 0
@@ -7947,11 +7996,10 @@ _heal_auto_update_converge() {
     [ -f "$dst/synap-update.timer" ] || return 0
     _ue_policy_effective
     [ "$UEP_OPERATOR" != invalid ] || return 0
-    case "$UEP_AUTO_SRC" in operator|pod) want="$UEP_AUTO" ;; *) return 0 ;; esac
-    st="$(systemctl is-enabled synap-update.timer 2>/dev/null | head -1 || true)"
-    case "${want}|${st}" in
-        true\|disabled) verb=enable ;;
-        false\|enabled) verb=disable ;;
+    st="$(_ue_update_timer_state)"
+    case "${UEP_AUTO_SRC}|${UEP_AUTO}|${st}" in
+        pod\|true\|disabled) verb=enable ;;
+        pod\|false\|enabled|operator\|false\|enabled) verb=disable ;;
         *) return 0 ;;
     esac
     if systemctl "$verb" --now synap-update.timer >/dev/null 2>&1 </dev/null; then
@@ -8629,8 +8677,10 @@ cmd_clean_request() {
 # synap-heal.timer, synap-update.path and synap-compose.path enabled;
 # synap-update.timer written but left as the owner set it (off on a fresh
 # install; --enable-auto-update turns it on and writes auto:true into
-# state/update-policy.json, so heal keeps it on). Heal then keeps the timer in
-# step with the auto-update policy (_heal_auto_update_converge). Hosts without
+# state/update-policy.json, so heal never turns it off). Heal then moves the
+# timer only as _heal_auto_update_converge says (on/off from the pod's explicit
+# setting, off from the operator's auto:false, never on from the operator's
+# file). Hosts without
 # systemd get the cron lines to add by hand.
 _units_have_systemd() { [ -d "${SYNAP_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] && command -v systemctl >/dev/null 2>&1; }
 _units_names() { (cd "$1" 2>/dev/null && ls -1 synap-*.service synap-*.timer synap-*.path 2>/dev/null) || true; }

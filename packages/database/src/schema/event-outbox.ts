@@ -57,6 +57,16 @@ export interface OwedEventPayload {
    * delivered in shadow whatever a later deploy says.
    */
   delivery: "shadow" | "full";
+  /**
+   * The request's write context at owe time that the reactors must act
+   * under, recorded so the inline dispatch and a sweep retry act the SAME
+   * (lead decision, 14 Dec 2026): the delivery never reads ambient request
+   * state. `probe`: the write came through a probe key (its reactors' writes
+   * are marked probe). `automationRun`: an automation run was executing (no
+   * person present). Absent = false. The acting agent is `agentUserId`.
+   */
+  probe?: boolean;
+  automationRun?: boolean;
 }
 
 export const eventOutbox = pgTable(

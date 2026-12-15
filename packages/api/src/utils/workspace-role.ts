@@ -134,17 +134,88 @@ export async function podAdminRolesOf(): Promise<Map<string, PodAdminRole>> {
 }
 
 /**
- * Does `target`'s pod-admin role outrank `actor`'s? The owner outranks an
- * admin, an admin outranks everyone else. A pod admin may not act on the
- * account of someone above them (e.g. unlink the owner's sign-in).
+ * Does `target`'s role outrank `actor`'s? The owner outranks an admin, an
+ * admin outranks everyone else. A pod admin may not act on the account of
+ * someone above them (e.g. unlink the owner's sign-in), and a space manager
+ * may not change or remove a member above them (`mayActOnMember`). The same
+ * rank reads a pod-admin role and a space role: both are owner > admin > the
+ * rest.
  */
 export function podAdminRoleOutranks(
-  target: PodAdminRole | null,
-  actor: PodAdminRole | null
+  target: string | null | undefined,
+  actor: string | null | undefined
 ): boolean {
-  const rank = (role: PodAdminRole | null) =>
+  const rank = (role: string | null | undefined) =>
     role === "owner" ? 2 : role === "admin" ? 1 : 0;
   return rank(target) > rank(actor);
+}
+
+/**
+ * May a member holding `actorRole` in a space change or remove a member
+ * holding `targetRole` there? Only a manager of the space (owner or admin),
+ * and only someone the target does not outrank: an admin never demotes or
+ * removes an owner, an editor changes nobody's role. Pure: the rule
+ * `assertMayManageMember` and `removeFromPod` share. The last-owner rule is
+ * separate (it needs a count).
+ */
+export function mayActOnMember(
+  actorRole: string | null | undefined,
+  targetRole: string | null | undefined
+): boolean {
+  return (
+    isSpaceManageRole(actorRole) && !podAdminRoleOutranks(targetRole, actorRole)
+  );
+}
+
+/**
+ * THE guard for changing a member's role or removing a member from a space
+ * (owner protection): the actor manages the space and is not outranked by the
+ * target (`mayActOnMember`), and the space's last owner is never demoted or
+ * removed. Called by the doors AFTER the governance gate granted the write,
+ * so a proposal's replay checks its approver. Throws FORBIDDEN, or
+ * BAD_REQUEST for the last owner. A failed read throws.
+ */
+export async function assertMayManageMember(args: {
+  actorId: string;
+  workspaceId: string;
+  targetUserId: string;
+  /** The role the target ends with; `null` = removed from the space. */
+  newRole: string | null;
+}): Promise<void> {
+  const { actorId, workspaceId, targetUserId, newRole } = args;
+  const rows = await db.query.workspaceMembers.findMany({
+    where: and(
+      eq(workspaceMembers.workspaceId, workspaceId),
+      inArray(workspaceMembers.userId, [actorId, targetUserId])
+    ),
+    columns: { userId: true, role: true },
+  });
+  const actorRole = rows.find((r) => r.userId === actorId)?.role;
+  const targetRole = rows.find((r) => r.userId === targetUserId)?.role;
+  if (!mayActOnMember(actorRole, targetRole)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: isSpaceManageRole(actorRole)
+        ? "You cannot change or remove a member whose role is above yours."
+        : "Only the space's owners and admins can change or remove its members.",
+    });
+  }
+  if (targetRole === "owner" && newRole !== "owner") {
+    const owners = await db.query.workspaceMembers.findMany({
+      where: and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.role, "owner")
+      ),
+      columns: { userId: true },
+    });
+    if (owners.length <= 1) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Cannot demote or remove the last owner of a space. Make another member an owner first.",
+      });
+    }
+  }
 }
 
 /**
@@ -163,7 +234,7 @@ export async function canManageMcpServer(
  * THE management gate for an `mcp_servers` row — every door that writes one
  * (the settings router and the capability applier) calls it. Same scope rule as
  * `canManageMcpServer`; `level: "owner"` narrows a workspace row to its owner
- * (approval). Throws FORBIDDEN.
+ * or a pod admin (approval). Throws FORBIDDEN.
  */
 export async function requireServerManager(
   userId: string,
@@ -176,10 +247,14 @@ export async function requireServerManager(
   }
   const role = await getWorkspaceRole(userId, workspaceId);
   if (level === "owner") {
-    if (role !== "owner") {
+    // A pod admin approves too: the operator of a managed pod is copied into
+    // spaces as `admin`, never `owner`, and already approves pod-wide servers
+    // (whose tools reach every space), a wider act than one space's.
+    if (role !== "owner" && !(await isPodAdmin(userId))) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "Only workspace owners can approve MCP server tool access.",
+        message:
+          "Only workspace owners and pod admins can approve MCP server tool access.",
       });
     }
     return;

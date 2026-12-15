@@ -108,8 +108,18 @@ export interface StructureCapableClient {
 }
 
 export interface DeepStructureStats {
+  /** Items imported: each is in the graph as its own note (with provenance). */
   itemsProcessed: number;
+  /** Items nothing was made from (a failed structure call, provenance off). */
   itemsFailed: number;
+  /**
+   * Items the model gave no answer for (timeout, IS error), imported as their
+   * own note only: what it would have drawn out of them is missing. By name
+   * (their file, else folder path + title). Counted in `itemsProcessed`.
+   */
+  notStructured: string[];
+  /** Items with no body: nothing to import, named (never silent). */
+  emptySkipped: string[];
   entityCount: number;
   relationCount: number;
   duplicatesMerged: number;
@@ -214,11 +224,108 @@ interface DeepStructureOptions {
    * source kind — `assembleStructureContext`). Absent → the call is unchanged.
    */
   instructions?: string;
+  /**
+   * The workspace the run NAMED (`--workspace`). Set, it is every item's home
+   * unless the item names its own (`homeWorkspaceId`, e.g. `--home-map`): the
+   * model's suggested space and a folder matching a space's name are not read
+   * (decision 1bf8e858: an explicit workspace is the first rung, the AI only
+   * breaks ties when none is named).
+   */
+  runWorkspaceId?: string | null;
 }
 
 interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
 }
+
+/**
+ * The most text the intelligence service's structure door reads in one call
+ * (`text` max 8000 in its schema), with room for nothing else to overflow.
+ * Dogfood, 14 Dec 2026: every note over it came back unstructured (20 of
+ * 239 notes of the founder's vault are over 12 KB).
+ */
+export const STRUCTURE_TEXT_MAX = 7_500;
+
+type StructureAnswer = NonNullable<
+  Awaited<ReturnType<StructureCapableClient["structure"]>>
+>;
+
+/**
+ * A note's body in parts of at most `max` characters, cut between sections
+ * (a heading line), then between paragraphs, then at a space, never inside a
+ * word when a space exists. One part when it fits. Pure.
+ */
+export function splitForStructure(body: string, max: number): string[] {
+  if (body.length <= max) return [body];
+  // Blocks: a heading starts a new block; blank lines separate paragraphs.
+  const blocks: string[] = [];
+  let current: string[] = [];
+  for (const line of body.split("\n")) {
+    if (/^#{1,6}\s/.test(line) && current.length > 0) {
+      blocks.push(current.join("\n"));
+      current = [];
+    }
+    current.push(line);
+  }
+  if (current.length > 0) blocks.push(current.join("\n"));
+  const pieces = blocks.flatMap((b) =>
+    b.length <= max ? [b] : b.split(/\n\s*\n/)
+  );
+  const parts: string[] = [];
+  let acc = "";
+  const flush = () => {
+    if (acc.trim()) parts.push(acc);
+    acc = "";
+  };
+  for (const piece of pieces) {
+    let rest = piece;
+    while (rest.length > max) {
+      flush();
+      const cut = rest.lastIndexOf(" ", max);
+      const at = cut > max / 2 ? cut : max;
+      parts.push(rest.slice(0, at));
+      rest = rest.slice(at).replace(/^\s+/, "");
+    }
+    if (acc && acc.length + 2 + rest.length > max) flush();
+    acc = acc ? `${acc}\n\n${rest}` : rest;
+  }
+  flush();
+  return parts;
+}
+
+/**
+ * The answers of a note's parts as ONE answer: each part's temp ids kept
+ * apart (`p<k>:`), the first space and project suggested, the run facts of
+ * the first part. Null when no part answered.
+ */
+function mergeStructureAnswers(
+  answers: ReadonlyArray<StructureAnswer>
+): StructureAnswer | null {
+  if (answers.length === 0) return null;
+  if (answers.length === 1) return answers[0]!;
+  const tag = (k: number, id: string) => `p${k}:${id}`;
+  return {
+    entities: answers.flatMap((a, k) =>
+      a.entities.map((e) => ({ ...e, tempId: tag(k, e.tempId) }))
+    ),
+    relations: answers.flatMap((a, k) =>
+      (a.relations ?? []).map((r) => ({
+        ...r,
+        sourceTempId: tag(k, r.sourceTempId),
+        targetTempId: tag(k, r.targetTempId),
+      }))
+    ),
+    targetWorkspaceId:
+      answers.find((a) => a.targetWorkspaceId)?.targetWorkspaceId ?? null,
+    targetProjectId:
+      answers.find((a) => a.targetProjectId)?.targetProjectId ?? null,
+    ...(answers[0]!.meta ? { meta: answers[0]!.meta } : {}),
+  };
+}
+
+/** An item as a person names it: its file, else its folder path and title. */
+const itemName = (item: ImportItem): string =>
+  item.sourceFile ?? [...item.path, item.title].filter(Boolean).join("/");
 
 /** Canonical title normalization — shared by within-batch dedup AND the
  *  graph-merge resolver so "same entity" means the same thing in both. */
@@ -375,9 +482,9 @@ export async function deepStructureImportItems(
         const item = items[i];
         if (!item.body || !item.body.trim()) return;
         const context = importItemMetadataBlock(item);
-        const call = () =>
+        const call = (text: string) =>
           client.structure({
-            text: item.body,
+            text,
             ...(context ? { context } : {}),
             ...(opts.instructions ? { instructions: opts.instructions } : {}),
             hints: {
@@ -388,10 +495,18 @@ export async function deepStructureImportItems(
             },
             timeoutMs,
           });
+        // The structure door reads at most STRUCTURE_TEXT_MAX characters: a
+        // longer note is read part by part (its sections), and what each part
+        // yields is merged into the note's one graph.
+        const parts = splitForStructure(item.body, STRUCTURE_TEXT_MAX);
         try {
-          let res = await call();
-          if (!res) res = await call(); // one retry on null (timeout/transient)
-          extracted[i] = res;
+          const answers: StructureAnswer[] = [];
+          for (const part of parts) {
+            let res = await call(part);
+            if (!res) res = await call(part); // one retry on null (timeout/transient)
+            if (res && Array.isArray(res.entities)) answers.push(res);
+          }
+          extracted[i] = mergeStructureAnswers(answers);
         } catch (err) {
           deps.logger.warn(
             { err, title: item.title },
@@ -439,17 +554,35 @@ export async function deepStructureImportItems(
   let sourceDocCount = 0;
   let itemsProcessed = 0;
   let itemsFailed = 0;
+  const notStructured: string[] = [];
+  const emptySkipped: string[] = [];
+  // A named run space leaves the model's and the folders' suggestions unread.
+  const homeCandidates = opts.runWorkspaceId ? [] : opts.availableWorkspaces;
 
   // Maps normTitle(item.title) → srcRef for the wikilink resolution pass below.
   // Populated as provenance entities are created so that ordering is stable and
   // the same normTitle logic is reused (no second normalizer).
   const srcRefByNormTitle = new Map<string, string>();
+  // Item i's own note ref: its links start there, even when another note of
+  // the batch has the same title.
+  const srcRefOfItem: Array<string | undefined> = [];
 
   for (let i = 0; i < items.length; i++) {
-    const res = extracted[i];
-    if (!res || !Array.isArray(res.entities)) {
-      if (items[i].body?.trim()) itemsFailed++;
-      continue;
+    const answered = extracted[i];
+    const res = answered && Array.isArray(answered.entities) ? answered : null;
+    if (!res) {
+      // Nothing to read: no note, nothing failed; named, never silent.
+      if (!items[i].body?.trim()) {
+        emptySkipped.push(itemName(items[i]));
+        continue;
+      }
+      if (!includeProvenance) {
+        itemsFailed++;
+        continue;
+      }
+      // The model gave no answer: the note itself is still imported below
+      // (its body, folder, tags, links), only its extracted items are missing.
+      notStructured.push(itemName(items[i]));
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -457,7 +590,13 @@ export async function deepStructureImportItems(
     // Multi-home pin for this note (structure id → path/title name match → omit).
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
-    const itemHome = resolveItemHome(items[i], res, opts.availableWorkspaces);
+    const itemHome = resolveItemHome(
+      items[i],
+      opts.runWorkspaceId
+        ? { targetProjectId: res?.targetProjectId }
+        : (res ?? {}),
+      homeCandidates
+    );
 
     // Provenance: preserve the original note as a versioned-document entity that
     // every entity extracted from it links back to (source of truth + traceable).
@@ -468,7 +607,14 @@ export async function deepStructureImportItems(
       // property — the provenance note IS the imported note — and its folder
       // path as data (`folder`), exactly as the default path keeps it.
       const folder = items[i].path.join("/");
+      // Its frontmatter is kept as properties, as on the default path
+      // (`buildImportProposal`): a key the body no longer carries is never lost.
+      const metadata =
+        items[i].metadata && typeof items[i].metadata === "object"
+          ? items[i].metadata
+          : {};
       const srcProperties: Record<string, unknown> = {
+        ...metadata,
         ...(folder ? { folder } : {}),
         ...(items[i].tags && items[i].tags!.length > 0
           ? { tags: items[i].tags }
@@ -492,7 +638,9 @@ export async function deepStructureImportItems(
       sourceDocCount++;
       // Register for wikilink resolution — links target notes by their filename/title.
       srcRefByNormTitle.set(normTitle(items[i].title), srcRef);
+      srcRefOfItem[i] = srcRef;
     }
+    if (!res) continue;
 
     for (const e of res.entities) {
       const rawTitle = String(e.title ?? items[i].title ?? "Untitled");
@@ -695,7 +843,7 @@ export async function deepStructureImportItems(
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (!item.links || item.links.length === 0) continue;
-      const srcRef = srcRefByNormTitle.get(normTitle(item.title));
+      const srcRef = srcRefOfItem[i];
       if (!srcRef) continue; // item had no body → no provenance entity → skip
 
       for (const link of item.links) {
@@ -775,6 +923,8 @@ export async function deepStructureImportItems(
     stats: {
       itemsProcessed,
       itemsFailed,
+      notStructured,
+      emptySkipped,
       entityCount: operations.filter((o) => o.op === "create_entity").length,
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,

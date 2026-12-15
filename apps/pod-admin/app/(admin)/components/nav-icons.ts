@@ -23,6 +23,7 @@ import {
   Inbox,
   KeyRound,
   Laptop,
+  GraduationCap,
   LayoutDashboard,
   ListChecks,
   LockKeyhole,
@@ -36,6 +37,7 @@ import {
   Sparkles,
   Store,
   Users,
+  VenetianMask,
   Workflow,
   Zap,
   type LucideIcon,
@@ -78,4 +80,6 @@ export const NAV_ICONS: Record<NavIconName, LucideIcon> = {
   LockKeyhole,
   Cog,
   BookOpen,
+  GraduationCap,
+  VenetianMask,
 };
