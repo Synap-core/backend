@@ -284,11 +284,28 @@ describe("a goal resumed from its hold owes its track.update once, through the o
     // The echo is in (the goal door appends it once the move is written),
     // under the fact's id: the sweep's delivery adopts it.
     expect(await eventRows(owed!.id)).toBe(1);
+    // ... at the fact's own time: the sweep finds it by (id, timestamp).
+    const [stamps] = (
+      await q<{ same: boolean }>(
+        `select e.timestamp = o.created_at as same
+           from events e join event_outbox o on o.id = e.id
+          where e.id = $1 and e.type = $2`,
+        [owed!.id, TYPE]
+      )
+    ).rows;
+    expect(stamps?.same).toBe(true);
 
-    // Past the sweep grace (the inline dispatch's window).
+    // Past the sweep grace (the inline dispatch's window): the resume
+    // happened 5 minutes ago, so its owed row AND its echo are 5 minutes old.
+    // (Aging the outbox row alone would part the fact from its echo, which
+    // no real clock does.)
     await q(
-      `update event_outbox set created_at = now() - interval '5 minutes' where id = $1`,
+      `update event_outbox set created_at = created_at - interval '5 minutes' where id = $1`,
       [owed!.id]
+    );
+    await q(
+      `update events set timestamp = timestamp - interval '5 minutes' where id = $1 and type = $2`,
+      [owed!.id, TYPE]
     );
     await dispatchDueOwedEvents();
     await dispatchDueOwedEvents(); // nothing left to deliver
