@@ -278,7 +278,7 @@ export type EventPattern =
  *
  * ⚠️ The CATALOG and the RUNTIME are two different things, and only the second
  * one fires. `event-types.ts` DECLARES types; the reactor
- * (`packages/events/src/side-effects.ts`) CONSTRUCTS the pattern it matches on as
+ * (`packages/events/src/automation-trigger-match-reactor.ts`) CONSTRUCTS the pattern it matches on as
  * `` `${payload.subjectType}.${payload.action}.completed` `` from the emit site's
  * own values. Validating the catalog alone proved a declaration, not a behaviour
  * — `external_webhook`, `hydration` and `tool` are emitted at real call sites and

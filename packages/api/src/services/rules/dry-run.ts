@@ -25,7 +25,7 @@
  * only one of them is the one the matcher was written against:
  *
  *   • LIVE firing rides a TRANSIENT pub/sub reactor
- *     (`packages/events/src/side-effects.ts`, `automationTriggerMatchReactor`)
+ *     (`packages/events/src/automation-trigger-match-reactor.ts`, `automationTriggerMatchReactor`)
  *     which builds `eventType` as `${subjectType}.${action}.completed` — so an
  *     inbound message reaches the matcher as
  *     `external_message.received.completed`, and an in-pod channel message as

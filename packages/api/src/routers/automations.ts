@@ -1749,7 +1749,7 @@ function profileSlugForSubject(subject: string): string | undefined {
  *
  * There are exactly two producers of the `automation-trigger-match` queue:
  *
- *   • `packages/events/src/side-effects.ts:149` — the reactor, for every
+ *   • `packages/events/src/automation-trigger-match-reactor.ts` — the reactor, for every
  *     first-party emit. It sends
  *     `` `${payload.subjectType}.${payload.action}.completed` `` — the phase is
  *     HARDCODED. A rule stored on `entity.update.requested` is therefore never
