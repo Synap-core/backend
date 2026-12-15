@@ -76,13 +76,15 @@ export interface AgentTemplateRef {
    */
   run: AgentTemplateRun | null;
   /**
-   * One of Synap's own templates (`agent_templates.official`, 0526): installed
-   * from the official source AND published by the official vendor; built in
-   * (`version: null`) is the official template's, so true. A computer's
-   * worker re-pins a changed wake of an official template (its update the
-   * person applied on the pod) without asking at a terminal; any other
-   * template's change still asks. Absent (an older pod) = not known to be
-   * official: ask.
+   * One of Synap's own templates (`agent_templates.official`, 0526: installed
+   * from the official source AND published by the official vendor) whose
+   * wake is still the catalog's (equal to the update baseline's): a local
+   * edit of the wake, or "Keep mine" over a catalog update, serves false
+   * until it equals the baseline again. Built in (`version: null`) runs the
+   * official template's own wake, so true. A computer's worker re-pins a
+   * changed wake of an official template (its update the person applied on
+   * the pod) without asking at a terminal; anything else still asks. Absent
+   * (an older pod) = not known to be official: ask.
    */
   official?: boolean;
 }

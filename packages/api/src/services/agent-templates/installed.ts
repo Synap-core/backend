@@ -7,7 +7,7 @@
 
 import { db, drizzleSql, eq, getTableColumns, or } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
-import { readMarketSource } from "../capabilities/market-source.js";
+import { deepEqual, readMarketSource } from "../capabilities/market-source.js";
 import {
   SURFACE_HARNESS_SLUGS,
   type HarnessDoor,
@@ -52,8 +52,28 @@ export interface InstalledAgentTemplate extends HarnessTemplate {
   doors: HarnessDoor[] | null;
   /** The catalog version it was installed (or last converged) at. */
   version: string | null;
-  /** One of Synap's own templates (`agent_templates.official`, 0526). */
+  /** Synap's own and still running the catalog's wake ({@link servedOfficial}). */
   official: boolean;
+}
+
+/**
+ * THE served `official` (0526, review of #1956): one of Synap's own
+ * templates (`agent_templates.official`: the official source AND vendor at
+ * install) whose wake is still the catalog's, i.e. equal to the update
+ * baseline's (`metadata.marketSource.baseline.wake`, what the catalog last
+ * wrote; the reconcile's comparator). A person's local edit of the wake, or
+ * "Keep mine" over a catalog update (the baseline advances, the wake stays),
+ * serves false until the wake equals the baseline again: a computer re-pins
+ * without a terminal only a wake Synap's catalog wrote.
+ */
+export function servedOfficial(r: {
+  official: boolean | null;
+  wake: unknown;
+  catalogWake: unknown;
+}): boolean {
+  return (
+    r.official === true && deepEqual(r.wake ?? null, r.catalogWake ?? null)
+  );
 }
 
 export async function loadInstalledAgentTemplates(
@@ -73,6 +93,8 @@ export async function loadInstalledAgentTemplates(
       reopen: agentTemplates.reopen,
       doors: agentTemplates.doors,
       official: agentTemplates.official,
+      // The catalog's wake as last converged: what `official` speaks of.
+      catalogWake: drizzleSql<unknown>`${agentTemplates.metadata} #> '{marketSource,baseline,wake}'`,
       // Of the metadata bag, only what `readMarketSource` reads for the
       // version: its baseline (a whole catalog definition) is reduced to
       // whether there is one.
@@ -100,7 +122,7 @@ export async function loadInstalledAgentTemplates(
     version:
       readMarketSource({ marketSource: r.marketSource })?.packageVersion ??
       null,
-    official: r.official,
+    official: servedOfficial(r),
   }));
 }
 
@@ -245,10 +267,15 @@ export async function loadServedAgentTemplates(slug?: string) {
         reopen: r.reopen ?? null,
         doors: r.doors ?? null,
         /**
-         * One of Synap's own templates (0526): a computer re-pins a changed
-         * wake of one without a terminal; any other template's change asks.
+         * Synap's own and still running the catalog's wake (0526,
+         * {@link servedOfficial}): a computer re-pins a changed wake of one
+         * without a terminal; any other change asks.
          */
-        official: r.official,
+        official: servedOfficial({
+          official: r.official,
+          wake: r.wake,
+          catalogWake: r.catalogWake,
+        }),
         /** When this pod proved the current wake and run; null = it has not. */
         triedAt: triedHere && r.triedAt ? r.triedAt.toISOString() : null,
         version: r.version ?? null,

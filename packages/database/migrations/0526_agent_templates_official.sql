@@ -8,7 +8,9 @@
 --     roster and `GET /api/hub/agent-templates` serve it, so a computer's
 --     worker re-pins a changed wake of an official template (whose update the
 --     person applied on the pod) without a terminal, while a third-party
---     template's change still asks.
+--     template's change still asks. What is SERVED is this column AND the
+--     wake still equal to the catalog baseline's (`servedOfficial`,
+--     installed.ts): a local wake edit or a kept "mine" serves false.
 --
 -- Backfill: not here. Rows installed before 0526 read false (the safe side:
 -- the worker keeps asking) until the official catalog pass
