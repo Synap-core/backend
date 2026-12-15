@@ -234,13 +234,13 @@ export function useDocumentHunks({
   enabled: boolean;
 }): DocumentHunkReview | null {
   const id = enabled && documentId && isUuid(documentId) ? documentId : null;
-  const [read] = trpc.useQueries((t) =>
-    id === null
-      ? []
-      : [t.documents.get({ documentId: id, format: "raw" }, { retry: false })]
+  // The same input as `DocumentUpdateChanges`' own read, so one cache entry.
+  const read = trpc.documents.get.useQuery(
+    { documentId: id ?? "", format: "raw" },
+    { enabled: id !== null, retry: false }
   );
   const [decisions, setDecisions] = useState<Record<string, HunkDecision>>({});
-  const live = read ? liveDocument(read) : null;
+  const live = id !== null ? liveDocument(read) : null;
   const content =
     live?.kind === "ready" && live.type !== "html" ? live.content : null;
   const revision = live?.kind === "ready" ? live.revision : null;

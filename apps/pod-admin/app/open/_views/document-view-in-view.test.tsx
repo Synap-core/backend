@@ -106,26 +106,7 @@ vi.mock("../../../lib/trpc", async () => ({
       signals: { invalidate() {} },
     }),
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
-    // Only the document read answers (the per-change review's); every other
-    // batch of reads answers nothing, as before.
-    useQueries: (build: (t: unknown) => unknown[]) =>
-      build(
-        new Proxy(
-          {},
-          {
-            get: (_t, router) =>
-              new Proxy(
-                {},
-                {
-                  get: (_r, proc) => () =>
-                    router === "documents" && proc === "get"
-                      ? loaded(state.document)
-                      : undefined,
-                }
-              ),
-          }
-        )
-      ).filter(Boolean),
+    useQueries: () => [],
     proposals: {
       list: {
         useQuery: () =>
