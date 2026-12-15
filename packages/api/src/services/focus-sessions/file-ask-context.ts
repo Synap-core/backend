@@ -206,7 +206,7 @@ export async function readFileAskContext(input: {
     for (const row of rows) {
       const p = (row.properties ?? {}) as Record<string, unknown>;
       props.set(row.id, p);
-      if (row.createdByKind === "ai_agent" || row.agentUserId) {
+      if (row.agentUserId) {
         byAgent.add(row.id);
       }
       if (typeof p.decisionStatus === "string") {
