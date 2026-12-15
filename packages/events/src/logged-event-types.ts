@@ -324,6 +324,21 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // "Change the owner" (founder, 15 Dec 2026): `workspaces.changeOwner` logs
+  // the ownership invitation it sends.
+  // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
+  INVITE_CREATED: {
+    type: "invite.create.completed",
+    label: "Invitation created",
+    domain: "Members",
+    description: "An invitation was sent.",
+    subject: { type: "invite", id: "the invitation" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   INVITE_UPDATED: {
     type: "invite.update.completed",

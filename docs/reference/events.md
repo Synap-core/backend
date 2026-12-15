@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 179 event types its doors emit or log. 89 reach reactions and webhooks, 84 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 180 event types its doors emit or log. 89 reach reactions and webhooks, 84 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -274,6 +274,7 @@ The pod's fact catalog: the 179 event types its doors emit or log. 89 reach reac
 
 | Event type                                | Name                               | Description                                        | Subject                                   | Reach | Waitable | Filter keys |
 | ----------------------------------------- | ---------------------------------- | -------------------------------------------------- | ----------------------------------------- | ----- | -------- | ----------- |
+| `invite.create.completed`                 | Invitation created                 | An invitation was sent.                            | `invite`: the invitation                  | log   | no       |             |
 | `invite.update.completed`                 | Invitation updated                 | An invitation changed.                             | `invite`: the invitation                  | log   | no       |             |
 | `invite.delete.completed`                 | Invitation deleted                 | An invitation was withdrawn.                       | `invite`: the invitation                  | log   | no       |             |
 | `projectMember.create.completed`          | Project member added               | A person was added to a project.                   | `projectMember`: the membership           | log   | no       |             |

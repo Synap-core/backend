@@ -20090,6 +20090,21 @@ declare const OperationalEventTypes: {
 		readonly type: "inbox_item.received.completed";
 		readonly waitable: true;
 	};
+	readonly INVITE_CREATED: {
+		readonly class: "fact";
+		readonly description: "An invitation was sent.";
+		readonly domain: "Members";
+		readonly label: "Invitation created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the invitation";
+			readonly type: "invite";
+		};
+		readonly type: "invite.create.completed";
+		readonly waitable: false;
+	};
 	readonly INVITE_DELETED: {
 		readonly class: "fact";
 		readonly description: "An invitation was withdrawn.";
@@ -33168,11 +33183,40 @@ export interface AdminSpaceOverview {
 	/** Space ids whose `settings.defaultSources` point at this space. */
 	feeds: string[];
 }
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
 	workspaceId: string;
 } | {
+	/** An ownership invite: the person now owns the pod. */
+	becameOwner?: true;
 	status: "accepted";
 	type: "pod";
 	workspacesJoined: number;
@@ -33270,33 +33314,6 @@ export type ExternalApp = {
 } | Extract<YourApp, {
 	kind: "website";
 }>;
-/**
- * Pod Console addresses — the ONE table of console pages a client (the
- * desktop app, Relay, the app kits) may link to, and the pure builder that
- * turns a target into a URL.
- *
- * Why it lives here: `@synap-core/types` is the only package every client and
- * pod-admin all import, so a console path is spelled once. pod-admin's own IA
- * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
- * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
- * is a real console route, that `focus` / `type` are read by the page they are
- * sent to, and that a page marked `member` never answers a member with
- * `/forbidden`.
- *
- * The console's origin is never guessed: read it from the pod's public
- * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
- * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
- *
- * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
- */
-/** Who may follow a link: `member` pages open for any signed-in pod user. */
-export type ConsoleAudience = "admin" | "member";
-declare const POD_ADMIN_ROLES: readonly [
-	"owner",
-	"admin"
-];
-/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
-export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 export interface ConsoleView {
 	/** `owner` / `admin` of the pod-admin space, or null. */
 	podRole: PodAdminRoleName | null;
@@ -76046,6 +76063,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: BackfillTeamPersonBridgeResult;
 		}>;
+		changeOwner: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				email: string;
+			};
+			meta: object;
+			output: {
+				emailError: string | null;
+				emailSent: boolean;
+				expiresAt: Date;
+				id: string;
+				token: string;
+			};
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
@@ -77244,6 +77274,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: AdminSpaceOverview[];
 		}>;
+		ownerChange: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				isOwner: boolean;
+				managedBy: {
+					email: string | null;
+					name: string | null;
+					since: string;
+					userId: string;
+				} | null;
+				pending: {
+					createdAt: Date;
+					email: string;
+					expiresAt: Date;
+					id: string;
+				} | null;
+			};
+		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				definition: Record<string, unknown>;
@@ -77533,6 +77582,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				message: string;
 				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
+		setPodAdmin: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				admin: boolean;
+				userId: string;
+			};
+			meta: object;
+			output: {
+				status: "unchanged";
+			} | {
 				status: "updated";
 			};
 		}>;

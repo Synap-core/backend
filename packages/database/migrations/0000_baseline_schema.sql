@@ -7311,3 +7311,51 @@ CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
 
 CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
   ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
+
+-- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
+-- cannot see `workspaces.system_slug`; ordinary spaces may have several
+-- owners) refuses a second `owner` row in the `pod-admin` system space.
+-- Ownership moves only through the transfer (demote, then seat). Same body
+-- as migration 0528; it reads `system_slug` through to_jsonb because this
+-- file runs before 0039 adds that column on a fresh pod.
+CREATE OR REPLACE FUNCTION synap_guard_pod_admin_one_owner()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.role = 'owner' AND EXISTS (
+    SELECT 1 FROM workspaces w
+     WHERE w.id = NEW.workspace_id
+       AND to_jsonb(w) ->> 'system_slug' = 'pod-admin'
+  ) THEN
+    PERFORM pg_advisory_xact_lock(hashtext('synap:pod-admin-one-owner'));
+    IF EXISTS (
+      SELECT 1 FROM workspace_members m
+       WHERE m.workspace_id = NEW.workspace_id
+         AND m.role = 'owner'
+         AND m.id IS DISTINCT FROM NEW.id
+    ) THEN
+      RAISE EXCEPTION
+        'pod-admin: a pod has exactly one owner; move ownership with the transfer, never a second owner row (workspace %)',
+        NEW.workspace_id
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Guarded by to_regclass: the migration tests run slices of this file on a
+-- partial schema with no workspace_members table (as the status-check block
+-- above does).
+DO $$
+BEGIN
+  IF to_regclass('workspace_members') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS trg_pod_admin_one_owner ON workspace_members;
+    CREATE TRIGGER trg_pod_admin_one_owner
+      BEFORE INSERT OR UPDATE OF role, workspace_id ON workspace_members
+      FOR EACH ROW
+      WHEN (NEW.role = 'owner')
+      EXECUTE FUNCTION synap_guard_pod_admin_one_owner();
+  END IF;
+END $$;
