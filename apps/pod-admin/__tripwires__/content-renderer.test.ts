@@ -346,6 +346,9 @@ describe("content is drawn, never injected", () => {
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
         join("app", "_lib", "graph-cell", "graph-cell.tsx"),
+        // A conversation's room: the bundle's `room` cell, placed by
+        // `CellByKey` (frame contract 34: `channel-room.test.ts`).
+        join("app", "open", "_views", "channel-room.tsx"),
         join(
           "app",
           "(admin)",
