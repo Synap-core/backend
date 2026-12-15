@@ -317,6 +317,24 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
 }
 
 /**
+ * Reads only a renderer bundle from Synap may make (`FRAME_ROOM_SOURCE`), the
+ * same fence as `chat.send` (founder default of the renderers wave review,
+ * 15 Dec 2026, open to override): a conversation is the person's, so a
+ * third-party pack, an HTML page or a generated cell never reads every
+ * channel the viewer sees. Refused when a bundle from any other source
+ * declares one (the install door) and when any surface but a Synap bundle's
+ * installed cell, or the person's own draft (a local pack on their own
+ * computer), asks (the frame read door).
+ */
+export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["chat.channel", "chat.messages", "chat.members"]);
+
+/** True only for a read a Synap bundle alone may make. */
+export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
+  return (CELL_BRIDGE_SYNAP_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
+}
+
+/**
  * Ops that read ONE space's own page. A host with no space to stamp (a
  * personal or pod-wide page) refuses them: unstamped, the pod would answer
  * for every space, drawn in a frame that claims to be one space's.

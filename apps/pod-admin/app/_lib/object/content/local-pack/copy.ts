@@ -15,6 +15,7 @@ export const en = {
   "localPack.address.invalid":
     "Use an address on this computer, such as http://localhost:4777.",
   "localPack.connect": "Connect",
+  "localPack.connectMore": "Connect…",
   "localPack.stop": "Stop",
   "localPack.retry": "Retry",
   "localPack.details": "Details",
@@ -66,6 +67,7 @@ export const fr: Catalog<typeof en> = {
   "localPack.address.invalid":
     "Utilisez une adresse de cet ordinateur, comme http://localhost:4777.",
   "localPack.connect": "Connecter",
+  "localPack.connectMore": "Connecter…",
   "localPack.stop": "Arrêter",
   "localPack.retry": "Réessayer",
   "localPack.details": "Détails",

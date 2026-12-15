@@ -21,7 +21,7 @@ export const en = {
   "renderers.none": "Plain cards until installed",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":
-    "Other renderers are installed. A pod holds one set at a time, so Synap’s can’t be added beside them.",
+    "Another pack draws this pod. Synap’s renderers install beside it, and the pod’s default pack stays as it is.",
   "renderers.state.none": "Not installed",
   "renderers.state.other": "Other renderers",
   "renderers.state.available": "Update available",
@@ -146,7 +146,7 @@ export const fr: Catalog<typeof en> = {
   "renderers.none": "De simples fiches tant qu’ils ne sont pas installés",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":
-    "D’autres affichages sont installés. Un pod n’en accueille qu’un ensemble à la fois : ceux de Synap ne peuvent pas s’y ajouter.",
+    "Un autre pack dessine ce pod. Les affichages de Synap s’installent à côté, et le pack par défaut du pod reste le même.",
   "renderers.state.none": "Non installé",
   "renderers.state.other": "Autres affichages",
   "renderers.state.available": "Mise à jour disponible",
