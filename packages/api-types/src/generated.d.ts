@@ -18433,8 +18433,9 @@ export interface ExpectedOutput {
 	clearedBy?: SlotClearedBy;
 	/**
 	 * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
-	 * the same question in another session is found. Optional for an agent,
-	 * derived when missing, required for a system producer (O6).
+	 * the same question in another session is found. The asker's word
+	 * (declarable, A4); none is derived when missing (a key from the `ref`
+	 * would give two questions about one object the same subject).
 	 */
 	subjectKey?: string;
 	/**
@@ -18450,6 +18451,14 @@ export interface ExpectedOutput {
 	resolvedBy?: AskResolvedBy;
 	/** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
 	mergedInto?: AskMergedInto;
+	/**
+	 * PARKED (A4 check 3, lead decision 14 Dec): ISO — when a ROUTINE question
+	 * waiting on a machine fact (`resolvesWhen` on a PR, a thing, a proposal)
+	 * was filed with no card and no push. Still owed: its Wait closes it when
+	 * the fact arrives, or it lapses back to the asker. Counted ("N parked"),
+	 * never invisible. SERVER-STAMPED by the question door.
+	 */
+	parkedAt?: string;
 }
 /** See {@link ExpectedOutput.lands}. */
 export interface OutputLanding {
@@ -28941,6 +28950,12 @@ export interface ContinuationPacket {
 	};
 	userMustDecide: {
 		owedSlots: PacketSection<PacketSlotItem>;
+		/**
+		 * How many of `owedSlots` were filed PARKED (A4 check 3): owed, with no
+		 * card or push until their machine fact or their lapse. Absent when none,
+		 * so a parked question is never invisible to the agent.
+		 */
+		parked?: number;
 		pendingProposals: PacketSection<PacketProposalItem>;
 	};
 	aiCanDo: PacketSection<PacketSlotItem>;
@@ -29423,6 +29438,11 @@ export type StatusOfAnswer = StatusOf | {
 	id: string;
 	type: "unknown";
 };
+declare const RULE_STRENGTHS: readonly [
+	"guidance",
+	"must"
+];
+export type RuleStrength = (typeof RULE_STRENGTHS)[number];
 export interface DependencyState {
 	blocked: boolean;
 	/**
@@ -30862,11 +30882,6 @@ declare function proposeCapabilityEnable(input: {
  * unexplained classification is not reviewable.
  */
 export type RuleShape = "behaviour" | "extraction" | "fact" | "notification" | "schedule" | "structure" | "unknown";
-declare const RULE_STRENGTHS: readonly [
-	"guidance",
-	"must"
-];
-export type RuleStrength = (typeof RULE_STRENGTHS)[number];
 export interface RuleBehaviourRecord {
 	/**
 	 * The KEY the snapshot below is stored under — NOT the membership store.
@@ -34086,11 +34101,17 @@ export interface AgentPersonalitiesView {
 export type AgentPersonalityChange = "added" | "removed" | "unchanged";
 export interface PersonalityUsage {
 	slug: string;
-	/** The agents that hold it: as their default, or as one they can also be. */
+	/**
+	 * The agents that hold it: as their default, or as one they can also be.
+	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
+	 * tile the way the Agents list draws it (one object, one look); absent for
+	 * any other agent.
+	 */
 	agents: {
 		agentUserId: string;
 		isDefault: boolean;
 		name: string | null;
+		synapAi?: true;
 	}[];
 	/**
 	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
@@ -34234,6 +34255,12 @@ export interface ReachesNow {
 		name: string | null;
 		reaches: "always" | "when-it-fits";
 		skipped?: "no-room" | "too-long";
+		/**
+		 * A person's own Synap AI (`isPersonalAgent`), drawn as the AI tile,
+		 * the way the Agents list draws it (one object, one look). Absent: any
+		 * other agent.
+		 */
+		synapAi?: true;
 	}>;
 	/** True when the roster was longer than {@link REACHES_NOW_AGENT_CAP}. */
 	capped: boolean;
@@ -34630,6 +34657,8 @@ export type ImportQualityReport = {
 		 */
 		degradedToNote?: number;
 		filesFailed?: number;
+		/** Files imported as their own note only: the model gave no answer. */
+		filesNotStructured?: number;
 		filesProcessed?: number;
 		linkedExisting: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
@@ -37060,12 +37089,22 @@ export interface ImportRunCounts {
 	created: number;
 	unchanged: number | null;
 	needsAHome: number | null;
+	/**
+	 * Files whose record the pod already held (matched by name or by a strong
+	 * signal): linked to it, not staged again.
+	 */
+	alreadyInPod: number | null;
 	/** The source held more than the pod accounts for: never reached the pod. */
 	unaccounted: number | null;
 	/** The pod holds more than the newest analyze recorded. */
 	surplus: number | null;
 	/** Files the newest analyze says it could not read (not per item). */
 	structureFailed: number | null;
+	/**
+	 * Files the newest analyze imported as their own note only: the model gave
+	 * no answer, so nothing was drawn out of them (not per item).
+	 */
+	notStructured: number | null;
 }
 export interface ImportRunReimport {
 	changed: number;
@@ -51056,6 +51095,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					x: string;
 					y: number;
 				}[];
+				truncated: boolean;
 			};
 		}>;
 		count: import("@trpc/server").TRPCQueryProcedure<{
@@ -52820,6 +52860,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					owedSince?: string | undefined;
 					owner?: "agent" | "human" | undefined;
 					paramName?: string | undefined;
+					parkedAt?: string | undefined;
 					pendingRelay?: {
 						quote?: string | undefined;
 						quoteDocumentId?: string | undefined;
@@ -54285,6 +54326,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					owedSince?: string | undefined;
 					owner?: "agent" | "human" | undefined;
 					paramName?: string | undefined;
+					parkedAt?: string | undefined;
 					pendingRelay?: {
 						quote?: string | undefined;
 						quoteDocumentId?: string | undefined;

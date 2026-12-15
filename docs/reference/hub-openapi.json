@@ -43588,6 +43588,7 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "subjectKey": { "type": "string", "maxLength": 200 },
                         "ref": {
                           "anyOf": [
                             {
@@ -44559,6 +44560,11 @@
                           },
                           "required": ["sessionId", "key"],
                           "additionalProperties": false
+                        },
+                        "parkedAt": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
@@ -48116,6 +48122,7 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "subjectKey": { "type": "string", "maxLength": 200 },
                         "ref": {
                           "anyOf": [
                             {
@@ -49087,6 +49094,11 @@
                           },
                           "required": ["sessionId", "key"],
                           "additionalProperties": false
+                        },
+                        "parkedAt": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
