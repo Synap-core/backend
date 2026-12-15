@@ -18,7 +18,7 @@ import {
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
-import { ASK_INPUT } from "./ask-wire-schema.js";
+import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
 import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-table.js";
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
@@ -1830,7 +1830,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
+        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
         DOCUMENT_RULES,
       input: z.object({
         attachTo: z
@@ -2476,7 +2476,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
+        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
       input: z.object({
         slug: z
           .string()
@@ -2555,6 +2555,13 @@ export function toolDefinitions() {
                 .optional()
                 .describe(
                   "Create the field as a workspace-scoped overlay (invisible to other workspaces) instead of a base field on the kind."
+                ),
+              temporalRole: z
+                .enum(["at", "start", "end", "due"])
+                .nullable()
+                .optional()
+                .describe(
+                  "Existing date field: when records happen; null clears."
                 ),
             })
           )
@@ -3747,6 +3754,7 @@ export function toolDefinitions() {
           .describe(
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         sessionId: z
           .string()
           .optional()
@@ -6398,19 +6406,34 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set space start page",
+        title: "Set a space or project Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z.string().describe("Workspace UUID"),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("The space (workspace UUID). Not with projectId."),
+        projectId: z
+          .string()
+          .optional()
+          .describe(
+            "The project (UUID) instead of a space: its Home is a view, a document or none."
+          ),
         viewId: z
           .string()
           .optional()
           .describe("The view to open on: a bento, board or whiteboard."),
+        documentId: z
+          .string()
+          .optional()
+          .describe(
+            "The document to open on, full page: a markdown or HTML document you can read."
+          ),
         cellKey: z
           .string()
           .optional()
@@ -6799,7 +6822,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField."
+            "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none."
           ),
         initialContent: z
           .record(z.string(), z.unknown())
@@ -7122,6 +7145,7 @@ export function toolDefinitions() {
             "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
           ),
         ask: ASK_INPUT.optional(),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         toSessionId: z
           .string()
           .optional()

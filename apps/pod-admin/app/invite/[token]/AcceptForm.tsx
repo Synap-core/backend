@@ -43,7 +43,8 @@ import {
   type JoinDeps,
   type JoinOutcome,
 } from "./join-ways";
-import { trpc, POD_URL } from "../../../lib/trpc";
+import { trpc } from "../../../lib/trpc";
+import { podUrl, podUrlOrNull } from "../../../lib/pod-address";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import {
   joinedDoors,
@@ -150,7 +151,8 @@ function recallCloudJoin(
 /** The pod's own host (the API), not the console host this page is served on. */
 function podApiHost(): string | undefined {
   try {
-    return POD_URL ? new URL(POD_URL).host : undefined;
+    const pod = podUrlOrNull();
+    return pod ? new URL(pod).host : undefined;
   } catch {
     return undefined;
   }
@@ -759,7 +761,7 @@ function RegisterPanel({
       setSubmitting(true);
       let res: Response;
       try {
-        res = await fetch(`${POD_URL}/api/hub/setup/accept-invite`, {
+        res = await fetch(`${podUrl()}/api/hub/setup/accept-invite`, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
@@ -1186,7 +1188,7 @@ function DoneBody({
   const appsFailed =
     apps.isError && appsCode !== "FORBIDDEN" && appsCode !== "UNAUTHORIZED";
   const doors = joinedDoors({
-    podUrl: POD_URL,
+    podUrl: podUrlOrNull() ?? "",
     email,
     signedIn,
     onPhone,
@@ -1294,7 +1296,7 @@ function DoneBody({
           <ExitLink exit={phone.exit} label={t("done.phoneGet")} />
         </div>
       ) : null}
-      {POD_URL ? <PodAddress origin={new URL(POD_URL).origin} /> : null}
+      {podUrlOrNull() ? <PodAddress origin={new URL(podUrl()).origin} /> : null}
       {consoleDoor ? (
         <a
           href={consoleDoor.href}

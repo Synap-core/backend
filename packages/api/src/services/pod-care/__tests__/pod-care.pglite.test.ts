@@ -16,6 +16,7 @@
  * space may be another mount (a day count there would be invented).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -315,6 +316,8 @@ const pickRecommended = (card: Slot) => {
 beforeAll(async () => {
   for (const t of [lifecycleTransitionOutbox, focusSessions, users])
     if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
 }, 120_000);
 
 beforeEach(async () => {

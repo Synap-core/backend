@@ -7,9 +7,21 @@
  */
 import { describe, expect, it } from "vitest";
 import type { ProcessRead, ProcessStep } from "@synap-core/types/processes";
+import type { AutomationNode } from "@synap-core/types/automations";
+import { humanizeToken } from "@synap-core/types/vocabulary";
+import { PR_MOVES_ITS_CHANGE_FLOW } from "./pr-moves-its-change.fixture";
 import {
+  HIDDEN_MARK,
   automationStepDetail,
+  automationStepFacts,
+  mayEditProcess,
   processStepDetail,
+  stepEditInput,
+  stepEditOf,
+  stepEditSavable,
+  stepEditSourceOf,
+  stepSaveAnswer,
+  stepSaveFailure,
   stepClosesBeside,
   stepMakesOf,
 } from "./step-panel-model";
@@ -187,7 +199,7 @@ describe("automationStepDetail", () => {
   it("a node with no label is named by its kind; no fields is no fields", () => {
     const d = automationStepDetail(FLOW, { type: "step", id: "cond" })!;
     expect([d.title, d.kind]).toEqual(["Condition", "Condition"]);
-    expect([d.looksAt, d.branches]).toEqual([null, []]);
+    expect([d.looksAt, d.branches, d.facts]).toEqual([null, [], []]);
   });
 
   it("is no panel for another type, an unknown id, or a flow that is not one", () => {
@@ -219,5 +231,489 @@ describe("stepClosesBeside (one side per screen)", () => {
     expect(
       stepClosesBeside({ type: "playbook", id: "p" }, "?beside=playbook%3Aabc")
     ).toBe(false);
+  });
+});
+
+describe("what an automation step does (founder, 14 Dec 2026: the panel drew no data)", () => {
+  const detail = (id: string) =>
+    automationStepDetail(PR_MOVES_ITS_CHANGE_FLOW, { type: "step", id })!;
+  const fields = (id: string) => detail(id).facts.map((f) => f.field);
+  const fact = (id: string, field: string) =>
+    detail(id).facts.find((f) => f.field === field)?.value;
+
+  it("every step of his automation says something beyond its head", () => {
+    const steps = PR_MOVES_ITS_CHANGE_FLOW.nodes.filter(
+      (n) => n.type !== "trigger"
+    );
+    // The automation as stored: 19 steps, 9 of which drew a head alone.
+    expect(steps).toHaveLength(19);
+    const silent = steps
+      .map((n) => detail(n.id))
+      .filter(
+        (d) =>
+          d.looksAt === null && d.branches.length === 0 && d.facts.length === 0
+      )
+      .map((d) => d.id);
+    expect(silent).toEqual([]);
+  });
+
+  it("a write says what it does, on which record, and what it sets", () => {
+    expect(fields("upsert")).toEqual([
+      "outputType",
+      "title",
+      "dedupeBy",
+      "properties",
+    ]);
+    expect(fact("upsert", "outputType")).toEqual({
+      kind: "text",
+      text: "Create a change",
+      mono: false,
+    });
+    expect(fact("upsert", "dedupeBy")).toEqual({
+      kind: "text",
+      text: "prRef",
+      mono: true,
+    });
+    const sets = fact("move", "properties");
+    expect(sets?.kind).toBe("rows");
+    expect(sets?.kind === "rows" ? sets.rows : []).toContainEqual({
+      key: "changeStatus",
+      label: "Change status",
+      value: "{{steps.when-merged.output.value}}",
+    });
+    expect(fields("move")).toEqual(["outputType", "entityId", "properties"]);
+    expect(fact("move", "outputType")).toMatchObject({
+      text: "Update a record",
+    });
+  });
+
+  it("a pick, a read and a guard say their own fields, in their order", () => {
+    expect(fields("when-draft")).toEqual(["when", "ifTrue", "ifFalse"]);
+    expect(fact("when-draft", "ifTrue")).toMatchObject({ text: "working" });
+    expect(fields("find")).toEqual(["profileSlug", "filter", "limit"]);
+    expect(fact("find", "limit")).toMatchObject({ text: "1" });
+    const requires = fact("open-change", "checks");
+    expect(requires?.kind === "list" ? requires.items : []).toEqual([
+      "No change at this head commit (an older push, a fork, or a pull request this flow never saw): nothing moves.",
+      "The change is a draft, merged or closed: a verdict does not move it.",
+    ]);
+  });
+
+  it("what the head and the branch fields already say is not said twice", () => {
+    // What starts the flow is no step: the frame never selects it.
+    const steps = PR_MOVES_ITS_CHANGE_FLOW.nodes.filter(
+      (n) => n.type !== "trigger"
+    );
+    expect(steps).toHaveLength(19);
+    for (const n of steps) {
+      const said = fields(n.id);
+      for (const elsewhere of ["label", "expression", "cases", "config"]) {
+        expect(said, n.id).not.toContain(elsewhere);
+      }
+    }
+  });
+
+  // One sample per node kind of the flow's own type: a kind added to
+  // `AutomationNode` does not compile here until it has one.
+  const SAMPLES: Record<
+    Exclude<AutomationNode["type"], "trigger">,
+    Record<string, unknown>
+  > = {
+    command: {
+      commandId: "intelligence_execute",
+      commandTitle: "Summarise the thread",
+      inputMapping: { thread: "{{trigger.payload.id}}" },
+    },
+    condition: { label: "It merged", expression: "a == b" },
+    delay: { duration: "5m" },
+    output: {
+      label: "Tell me",
+      outputType: "notification",
+      config: { message: "Done" },
+    },
+    loop: {
+      label: "Each",
+      iteratorExpression: "{{steps.find.output.entities}}",
+      itemVariable: "item",
+    },
+    transform: { label: "Shape", expression: "{{a}}" },
+    fetch: {
+      label: "Call",
+      method: "POST",
+      url: "https://example.com/hook",
+      headers: {},
+      body: "{}",
+    },
+    query: { label: "Find", profileSlug: "task", filter: "{}", limit: 5 },
+    messages_query: { label: "Messages", limit: 20 },
+    runs_query: { label: "Runs", status: "failed" },
+    proposals_query: { label: "Requests", status: "pending" },
+    switch: {
+      label: "Which",
+      expression: "{{x}}",
+      cases: [{ value: "a", label: "A" }],
+    },
+    skill: {
+      label: "Skill",
+      skillId: "s-1",
+      skillTitle: "Write a recap",
+      inputMapping: {},
+    },
+    capability: {
+      verbId: "ai.generate",
+      inputMapping: { prompt: "Say hello" },
+    },
+    sub_automation: {
+      label: "Then",
+      automationId: "a-1",
+      automationName: "Notify",
+      payloadMapping: {},
+    },
+    playbook_run: {
+      label: "Run",
+      playbookId: "p-1",
+      playbookName: "Fix a finding",
+      mode: "propose",
+    },
+    entity_read: { entityId: "{{trigger.payload.id}}" },
+    related_entities: {
+      entityId: "{{trigger.payload.id}}",
+      direction: "outbound",
+    },
+    compute: { operation: "add", left: 1, right: 2 },
+    select: { when: "{{x}}", ifTrue: "a", ifFalse: "b" },
+    claim: { namespace: "pr", key: "{{trigger.payload.id}}" },
+    guard: {
+      checks: [{ path: "a.b", exists: true, message: "It must exist." }],
+    },
+  };
+
+  it("every node kind draws at least one field beyond its head", () => {
+    const kinds = Object.keys(SAMPLES) as Array<keyof typeof SAMPLES>;
+    expect(kinds.length).toBeGreaterThanOrEqual(22);
+    for (const type of kinds) {
+      const d = automationStepDetail(
+        { nodes: [{ id: "n", type, data: SAMPLES[type] }] },
+        { type: "step", id: "n" }
+      )!;
+      const drawn = (d.looksAt ? 1 : 0) + d.branches.length + d.facts.length;
+      expect(drawn, type).toBeGreaterThan(0);
+    }
+  });
+
+  it("a step that runs a process or an automation is a door to it; a name alone is words", () => {
+    expect(automationStepFacts("playbook_run", SAMPLES.playbook_run)).toEqual([
+      {
+        field: "playbookId",
+        value: {
+          kind: "door",
+          object: "playbook",
+          id: "p-1",
+          name: "Fix a finding",
+        },
+      },
+      { field: "mode", value: { kind: "text", text: "propose", mono: true } },
+    ]);
+    expect(
+      automationStepFacts("sub_automation", SAMPLES.sub_automation)[0]
+    ).toEqual({
+      field: "automationId",
+      value: { kind: "door", object: "automation", id: "a-1", name: "Notify" },
+    });
+    expect(
+      automationStepFacts("playbook_run", { playbookName: "Fix a finding" })
+    ).toEqual([
+      {
+        field: "playbookId",
+        value: { kind: "text", text: "Fix a finding", mono: false },
+      },
+    ]);
+  });
+
+  it("a kind this page does not know still shows its data, labelled by its keys", () => {
+    const facts = automationStepFacts("teleport", {
+      label: "Beam it",
+      destination: "Mars base",
+      retries: 3,
+      crew: ["Ada", "Lin"],
+      plan: { legs: [{ from: "a", to: "b" }] },
+    });
+    expect(facts.map((f) => f.field)).toEqual([
+      "destination",
+      "retries",
+      "crew",
+      "plan",
+    ]);
+    expect(facts[0]!.value).toEqual({
+      kind: "text",
+      text: "Mars base",
+      mono: false,
+    });
+    expect(facts[2]!.value).toEqual({ kind: "list", items: ["Ada", "Lin"] });
+    const plan = facts[3]!.value;
+    expect(plan.kind === "text" ? JSON.parse(plan.text) : null).toEqual({
+      legs: [{ from: "a", to: "b" }],
+    });
+  });
+
+  it("a field that holds nothing is not drawn", () => {
+    expect(
+      automationStepFacts("query", {
+        profileSlug: "task",
+        filter: "  ",
+        orderBy: null,
+        scope: undefined,
+        relationTypes: [],
+        inputMapping: {},
+      }).map((f) => f.field)
+    ).toEqual(["profileSlug"]);
+  });
+
+  it("a number or a yes/no is a setting, whatever its field is called", () => {
+    expect(
+      automationStepFacts("capability", { maxTokens: 2000, useToken: true })
+    ).toEqual([
+      { field: "maxTokens", value: { kind: "text", text: "2000", mono: true } },
+      { field: "useToken", value: { kind: "text", text: "true", mono: true } },
+    ]);
+  });
+
+  describe("a secret is named, never drawn", () => {
+    const SECRETS = [
+      "Bearer live-abc123def456ghi789",
+      "hunter2-password",
+      "sk-live-0123456789abcdefghij",
+      "s3cr3t-in-the-url",
+      "ghp_0123456789abcdefghijABCDEFGHIJ",
+      "conn-row-id-42",
+      "nested-token-value",
+      "basic-in-list-value-000000",
+    ];
+    const NODES = [
+      {
+        id: "call",
+        type: "fetch",
+        data: {
+          label: "Call the API",
+          method: "POST",
+          url: "https://user:hunter2-password@api.example.com/v1/items?page=2&access_token=s3cr3t-in-the-url",
+          headers: {
+            Authorization: "Bearer live-abc123def456ghi789",
+            "X-Trace": "plain-header-value",
+          },
+          body: '{"ok":true}',
+        },
+      },
+      {
+        id: "cap",
+        type: "capability",
+        data: {
+          verbId: "http.post",
+          connectionId: "conn-row-id-42",
+          credentialRef: { provider: "github", id: "conn-row-id-42" },
+          inputMapping: {
+            apiKey: "sk-live-0123456789abcdefghij",
+            note: "ghp_0123456789abcdefghijABCDEFGHIJ",
+            repo: "Synap-core/backend",
+          },
+        },
+      },
+      {
+        id: "odd",
+        type: "teleport",
+        data: {
+          plan: { legs: [{ to: "b", token: "nested-token-value" }] },
+          keys: ["Basic basic-in-list-value-000000", "fine"],
+        },
+      },
+    ];
+    const drawn = (id: string) =>
+      automationStepDetail({ nodes: NODES }, { type: "step", id })!;
+
+    it("no secret value reaches what the panel draws", () => {
+      const all = JSON.stringify(NODES.map((n) => drawn(n.id)));
+      // The scan can see what it hunts: every secret IS in the stored nodes.
+      const stored = JSON.stringify(NODES);
+      for (const secret of SECRETS) expect(stored, secret).toContain(secret);
+      for (const secret of SECRETS) expect(all, secret).not.toContain(secret);
+      // Non-vacuous: what is not a secret IS drawn from the same nodes.
+      for (const plain of [
+        "Synap-core/backend",
+        "page=2",
+        '{\\"ok\\":true}',
+        "fine",
+      ]) {
+        expect(all, plain).toContain(plain);
+      }
+    });
+
+    it("its field is still named: set, not shown", () => {
+      const headers = drawn("call").facts.find((f) => f.field === "headers")!;
+      // Every header's value is hidden, a plain-looking one too.
+      expect(headers.value).toEqual({
+        kind: "rows",
+        rows: [
+          { key: "Authorization", label: "Authorization", value: null },
+          { key: "X-Trace", label: "X-Trace", value: null },
+        ],
+      });
+      const cap = drawn("cap").facts;
+      expect(cap.find((f) => f.field === "connectionId")?.value).toEqual({
+        kind: "hidden",
+      });
+      expect(cap.find((f) => f.field === "credentialRef")?.value).toEqual({
+        kind: "hidden",
+      });
+      const inputs = cap.find((f) => f.field === "inputMapping")!.value;
+      expect(inputs.kind === "rows" ? inputs.rows : []).toEqual([
+        { key: "apiKey", label: humanizeToken("apiKey"), value: null },
+        { key: "note", label: "Note", value: null },
+        { key: "repo", label: "Repo", value: "Synap-core/backend" },
+      ]);
+      expect(drawn("call").facts.find((f) => f.field === "url")?.value).toEqual(
+        {
+          kind: "text",
+          text: `https://${HIDDEN_MARK}@api.example.com/v1/items?page=2&access_token=${HIDDEN_MARK}`,
+          mono: true,
+        }
+      );
+    });
+  });
+});
+
+describe("editing a process step (the mockup's states 3 and 4)", () => {
+  const STORED = [
+    {
+      key: "read-marks",
+      name: "Read the marks",
+      category: "started",
+      goal: "Load the skill.",
+      tools: ["load_skill"],
+    },
+    {
+      key: "file-pack",
+      name: "File one pack",
+      category: "started",
+      goal: "One call with every justified item.",
+      tier: "standard",
+      tools: ["pod_hygiene.propose_pack"],
+      expectedOutputs: [
+        { kind: "proposal", label: "Cleanup pack", optional: true },
+      ],
+      somethingThisPageDoesNotKnow: { kept: true },
+    },
+    { key: "report", name: "Report", category: "started" },
+  ];
+  const SOURCE = { stages: STORED, version: 7 };
+
+  it("sends the WHOLE stored list with this one stage's name and instruction changed", () => {
+    const input = stepEditInput("pb-1", SOURCE, "file-pack", {
+      name: "  File the pack ",
+      goal: " One call. Never twice.\n",
+    })!;
+    expect(input.id).toBe("pb-1");
+    expect(input.expectedVersion).toBe(7);
+    expect(input.stages).toHaveLength(3);
+    // Every other stage is the stored object, untouched.
+    expect(input.stages[0]).toBe(STORED[0]);
+    expect(input.stages[2]).toBe(STORED[2]);
+    // The edited one keeps every field it had, the unknown one too.
+    expect(input.stages[1]).toEqual({
+      ...STORED[1],
+      name: "File the pack",
+      goal: "One call. Never twice.",
+    });
+    // The stored list itself is not written to.
+    expect(STORED[1]!.name).toBe("File one pack");
+  });
+
+  it("an emptied instruction removes the key; a step the list no longer holds is no input", () => {
+    const input = stepEditInput("pb-1", SOURCE, "file-pack", {
+      name: "File one pack",
+      goal: "   ",
+    })!;
+    expect("goal" in input.stages[1]!).toBe(false);
+    expect(input.stages[1]!.tools).toEqual(["pod_hygiene.propose_pack"]);
+    expect(
+      stepEditInput("pb-1", SOURCE, "gone", { name: "x", goal: "" })
+    ).toBeNull();
+  });
+
+  it("a save stands on a whole read: stages and the version, or it is not ready", () => {
+    expect(
+      stepEditSourceOf({ data: { stages: STORED, version: 7 }, isError: false })
+    ).toEqual({ state: "ready", stages: STORED, version: 7 });
+    expect(stepEditSourceOf({ data: undefined, isError: false })).toEqual({
+      state: "loading",
+    });
+    expect(stepEditSourceOf({ data: undefined, isError: true })).toEqual({
+      state: "failed",
+    });
+    // A read with no version, or stages that are not a list of stages, is
+    // never a base to write a whole list from.
+    for (const data of [
+      { stages: STORED },
+      { stages: "nope", version: 7 },
+      { stages: [..."ab"], version: 7 },
+      null,
+    ]) {
+      expect(stepEditSourceOf({ data, isError: false }).state).toBe("failed");
+    }
+  });
+
+  it("only a change with a name is worth saving", () => {
+    const s = { name: "File one pack", goal: "One call." };
+    expect(stepEditOf(s)).toEqual({ name: "File one pack", goal: "One call." });
+    expect(stepEditOf({ name: "Report", goal: null }).goal).toBe("");
+    expect(stepEditSavable(s, stepEditOf(s))).toBe(false);
+    expect(
+      stepEditSavable(s, { name: "File one pack ", goal: " One call." })
+    ).toBe(false);
+    expect(stepEditSavable(s, { name: "", goal: "Other" })).toBe(false);
+    expect(stepEditSavable(s, { name: "File it", goal: "One call." })).toBe(
+      true
+    );
+    expect(stepEditSavable(s, { name: "File one pack", goal: "" })).toBe(true);
+  });
+
+  it("reads the door's answer: applied, or sent for review (a success), never an unknown as saved", () => {
+    expect(stepSaveAnswer({ status: "updated", playbook: {} })).toEqual({
+      state: "saved",
+    });
+    expect(
+      stepSaveAnswer({
+        status: "proposed",
+        proposalId: "prop-1",
+        playbook: null,
+      })
+    ).toEqual({ state: "proposed", proposalId: "prop-1" });
+    expect(stepSaveAnswer({ status: "proposed" }).state).toBe("failed");
+    expect(stepSaveAnswer(undefined).state).toBe("failed");
+  });
+
+  it("reads the door's refusal as what it is", () => {
+    const refusal = (code: string, message = "m") =>
+      Object.assign(new Error(message), { data: { code } });
+    expect(stepSaveFailure(refusal("CONFLICT"))).toEqual({ state: "conflict" });
+    expect(stepSaveFailure(refusal("FORBIDDEN"))).toEqual({ state: "refused" });
+    expect(stepSaveFailure(refusal("UNAUTHORIZED"))).toEqual({
+      state: "signed-out",
+    });
+    expect(stepSaveFailure(refusal("BAD_REQUEST", "stage 2: name"))).toEqual({
+      state: "failed",
+      detail: "stage 2: name",
+    });
+    expect(stepSaveFailure("boom")).toEqual({ state: "failed", detail: null });
+  });
+
+  it("who may edit is who the door lets write: a writing role in the process's space", () => {
+    for (const role of ["owner", "admin", "editor"]) {
+      expect(mayEditProcess("ws-1", role), role).toBe(true);
+    }
+    for (const role of ["viewer", "guest", "", null, undefined]) {
+      expect(mayEditProcess("ws-1", role), String(role)).toBe(false);
+    }
+    // A pod-wide process is refused by the door for everyone.
+    expect(mayEditProcess(null, "owner")).toBe(false);
   });
 });

@@ -79,6 +79,23 @@ const AUTONOMOUS_DISPATCH_MARKERS = [
 ];
 
 /**
+ * THE RUN-CREATION DOOR (`fireAutomationRun`, jobs `utils/automation-fire.ts`)
+ * opens the run for the matcher and for a rule's `run_flow` effect, so a
+ * worker that calls it opens a run as surely as one that inserts the row.
+ */
+const RUN_DOOR_CALL = /\bfireAutomationRun\s*\(/;
+
+/** Does this source open a run (the row itself, or through the run door)? */
+const opensRun = (src: string) =>
+  src.includes(".insert(automationRuns)") || RUN_DOOR_CALL.test(src);
+
+/** Must CALL the predicate, not merely mention or declare it (see below). */
+const callsExpiry = (src: string) =>
+  [...src.matchAll(/(\w+\s+)?\bloadExpiredRuleIds\s*\(/g)].some(
+    (m) => m[1] !== "function "
+  );
+
+/**
  * Doors that touch `automations` but are deliberately NOT expiry-guarded, with
  * the reason. An entry here is a DECISION on the record, not a silence.
  */
@@ -102,7 +119,9 @@ describe("rule expiry reaches EVERY autonomous firing door", () => {
     let dispatchers = 0;
     for (const file of files) {
       const src = readFileSync(join(WORKERS_DIR, file), "utf8");
-      if (!AUTONOMOUS_DISPATCH_MARKERS.every((m) => src.includes(m))) continue;
+      if (!src.includes(AUTONOMOUS_DISPATCH_MARKERS[0]!) || !opensRun(src)) {
+        continue;
+      }
       if (KNOWN_NON_AUTONOMOUS[file]) continue;
       dispatchers += 1;
       // Must CALL it, not merely mention it. Two mutations got past weaker
@@ -113,10 +132,7 @@ describe("rule expiry reaches EVERY autonomous firing door", () => {
       //     line after the entire filter body was deleted — hence the `(`.
       // `function ` is excluded so the matcher cannot satisfy this with its
       // own declaration; the sibling test below pins the matcher's call site.
-      const calls = [
-        ...src.matchAll(/(\w+\s+)?\bloadExpiredRuleIds\s*\(/g),
-      ].some((m) => m[1] !== "function ");
-      if (!calls) unguarded.push(file);
+      if (!callsExpiry(src)) unguarded.push(file);
     }
 
     // Both firing doors known today: the event matcher and the cron scheduler.
@@ -133,6 +149,46 @@ describe("rule expiry reaches EVERY autonomous firing door", () => {
         "firing through them. Guard the door, or add it to " +
         "KNOWN_NON_AUTONOMOUS with the reason it is exempt:\n  " +
         unguarded.join("\n  ")
+    ).toEqual([]);
+  });
+
+  it("every caller of the run-creation door outside the workers consults the predicate", () => {
+    // DERIVED: every non-test source in jobs and api that calls the run door
+    // (a rule's `run_flow` effect today). The workers are the scan above.
+    const roots = [join(__dirname, ".."), join(__dirname, "../../../jobs/src")];
+    const callers: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir, { withFileTypes: true })) {
+        if (
+          ["node_modules", "dist", "__tests__", "__tripwires__"].includes(
+            name.name
+          )
+        )
+          continue;
+        const full = join(dir, name.name);
+        if (name.isDirectory()) {
+          if (full !== WORKERS_DIR) walk(full);
+        } else if (name.name.endsWith(".ts") && !name.name.includes(".test.")) {
+          const src = readFileSync(full, "utf8");
+          if (
+            RUN_DOOR_CALL.test(src) &&
+            !/function fireAutomationRun\b/.test(src)
+          ) {
+            callers.push(full);
+          }
+        }
+      }
+    };
+    for (const root of roots) walk(root);
+    // Non-vacuous: the run_flow effect is a caller today.
+    expect(
+      callers.some((f) => f.endsWith("reactions/run-flow-effect.ts")),
+      "the run-door scan no longer sees run-flow-effect.ts — fix the scan"
+    ).toBe(true);
+    expect(
+      callers.filter((f) => !callsExpiry(readFileSync(f, "utf8"))),
+      "these fire an automation through the run door but never consult " +
+        "`loadExpiredRuleIds`: an expired rule's automation keeps firing"
     ).toEqual([]);
   });
 

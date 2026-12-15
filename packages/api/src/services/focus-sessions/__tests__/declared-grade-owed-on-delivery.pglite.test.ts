@@ -20,6 +20,7 @@
  * reads once it is there, not that door.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -187,6 +188,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
 }, 120_000);
 afterAll(async () => h.client?.close());
 

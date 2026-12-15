@@ -21,6 +21,7 @@ import {
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import {
   skillObjectKind,
+  type SkillObjectKind,
   skillTitleName,
   type RuleSkillLike,
 } from "@synap-core/types/skill-rule";
@@ -154,6 +155,7 @@ import {
 import { reviveSessionForWrite } from "../services/focus-sessions/revive-stale-session.js";
 import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fields.js";
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
+import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
 import { logEvent } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
@@ -1374,6 +1376,10 @@ export type PermissionCheckOpts = PermissionCheckBaseOpts & GovernedWritePair;
 export async function checkPermissionOrPropose(
   callerOpts: PermissionCheckOpts
 ): Promise<PermissionResult> {
+  // THE run fence (0510): a worker's run that was replaced (a newer run, a
+  // hand-off, the session closed) writes nothing, executed or proposed. Only
+  // a request naming its run is read; it throws `RUN_SUPERSEDED` (409).
+  await assertRunNotFenced();
   const opts = withNamedSession(callerOpts);
   const result = await evaluatePermission(opts, false);
   if ("__dryRunPropose" in result) {
@@ -5565,6 +5571,7 @@ async function readSkillTitleRow(
       slug: skills.slug,
       category: skills.category,
       metadata: skills.metadata,
+      kind: skills.kind,
     })
     .from(skills)
     .where(eq(skills.id, targetId))
@@ -5573,15 +5580,17 @@ async function readSkillTitleRow(
 }
 
 /**
- * The object kind a skill proposal names (`skillObjectKind`: "rule" or
- * "skill"), read from the row as the reviewer knows it now; a create (no row
- * yet) is judged on the payload it will write. Title only: a failed read
- * names it a skill, it never blocks the proposal.
+ * The object kind a skill proposal names (`skillObjectKind`: "rule",
+ * "instruction_skill" (a Skill) or "skill" (a Tool)), read from the row as
+ * the reviewer knows it now; a create (no row yet) is judged on the payload
+ * it will write, its kind derived as `skills.create` derives it (code present
+ * makes it code). Title only: a failed read names it a skill, it never blocks
+ * the proposal.
  */
 export async function resolveSkillObjectKind(
   targetId: string,
   data: Record<string, unknown>
-): Promise<"rule" | "skill"> {
+): Promise<SkillObjectKind> {
   if (isLikelyUUID(targetId)) {
     try {
       const skill = await readSkillTitleRow(targetId);
@@ -5597,6 +5606,12 @@ export async function resolveSkillObjectKind(
     category: typeof data.category === "string" ? data.category : null,
     metadata: data.metadata,
     slug: typeof data.slug === "string" ? data.slug : null,
+    kind:
+      typeof data.kind === "string"
+        ? data.kind
+        : typeof data.code === "string" && data.code.trim()
+          ? "code"
+          : "instruction",
   });
 }
 

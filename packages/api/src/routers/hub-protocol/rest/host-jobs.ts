@@ -557,8 +557,10 @@ function registerHostJobsOpenApi(app: HubHono): void {
     description:
       "Answers `{ job: null }` when nothing is due. The job names the " +
       "installation's kind (`service` | `tool`), its approved manifest and " +
-      "version; an `agent_add` job (leased only when `jobKinds` names it) " +
-      "has no installation, its `spec` says which agent to add. Every lease " +
+      "version; an `agent_add` or `cli_update` job (leased only when " +
+      "`jobKinds` names it) has no installation: an `agent_add`'s `spec` " +
+      "says which agent to add, a `cli_update` updates the Synap CLI on the " +
+      "computer (`synap update`; its `spec` is empty). Every lease " +
       "is also the computer reporting: `manifest` " +
       "(optional, the device manifest v1) is stored on its device, and " +
       "`device` says what was recorded (`manifest`: accepted, absent or " +
@@ -613,7 +615,8 @@ function registerHostJobsOpenApi(app: HubHono): void {
     request: { params: IdParams, body: HostJobReportBodySchema },
     responses: {
       200: {
-        description: "Stored (`installationId` null for an `agent_add`)",
+        description:
+          "Stored (`installationId` null for an `agent_add` or a `cli_update`)",
         schema: zOpenapi.object({
           installationId: zOpenapi.string().nullable(),
           status: zOpenapi.string().nullable(),

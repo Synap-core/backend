@@ -76,7 +76,22 @@ export interface EventReader {
   lens?: WorkspaceLens;
 }
 
-export function eventVisibleWhere(reader: EventReader): SQL {
+/**
+ * What a READ narrows to, when the floor can use it. `sessionId`: the read
+ * asks ONE session's events (`events.search` / `events.window` with a
+ * `sessionId`). The floor then requires `session_id = sessionId` itself and
+ * checks that one session's readability once, instead of a per-row probe
+ * that the planner turns into a hash of every session the reader may read
+ * (54,943 for the founder: ~65-105 ms of a 274-327 ms read, finding 0e616b68).
+ */
+export interface EventFloorNarrowing {
+  sessionId?: string;
+}
+
+export function eventVisibleWhere(
+  reader: EventReader,
+  narrowing: EventFloorNarrowing = {}
+): SQL {
   const { userId, lens } = reader;
   const ws = eventWorkspaceExpr;
 
@@ -92,7 +107,7 @@ export function eventVisibleWhere(reader: EventReader): SQL {
     inArray(ws, visibleWorkspaceIds)
   )!;
 
-  const floor = and(workspaceFloor, eventSessionFloor(reader))!;
+  const floor = and(workspaceFloor, eventSessionFloor(reader, narrowing))!;
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
     return floor;
   }
@@ -122,10 +137,13 @@ export function eventVisibleWhere(reader: EventReader): SQL {
  * outer read must not alias `events` (no door does; the relational builder's
  * alias for it is `events`, the schema key, which is the same name).
  */
-export function eventSessionFloor(reader: {
-  userId: string;
-  roster: boolean;
-}): SQL {
+export function eventSessionFloor(
+  reader: {
+    userId: string;
+    roster: boolean;
+  },
+  narrowing: EventFloorNarrowing = {}
+): SQL {
   const readable = sessionReadableWhere(reader);
   const readableSession = (sessionId: AnyColumn | SQL) =>
     exists(
@@ -135,11 +153,24 @@ export function eventSessionFloor(reader: {
         .where(and(eq(focusSessions.id, sessionId), readable))
     );
   // `IS DISTINCT FROM`, not `<>`: a NULL subject type is not a session event.
+  const aboutSession = or(
+    sql`${events.subjectType} IS DISTINCT FROM 'focus_session'`,
+    readableSession(uuidFromTextSql(sql`${events.subjectId}`))
+  )!;
+  // ONE session asked: every row the floor admits is inside it, so "inside no
+  // session, or inside a readable one" is that session's readability, a
+  // check of a CONSTANT (an InitPlan, run once per statement). Same rule,
+  // same rows; the narrowing is part of the floor, so it holds whatever the
+  // caller's other filters are.
+  if (narrowing.sessionId !== undefined) {
+    return and(
+      aboutSession,
+      eq(events.sessionId, narrowing.sessionId),
+      readableSession(sql`${narrowing.sessionId}::uuid`)
+    )!;
+  }
   return and(
-    or(
-      sql`${events.subjectType} IS DISTINCT FROM 'focus_session'`,
-      readableSession(uuidFromTextSql(sql`${events.subjectId}`))
-    ),
+    aboutSession,
     or(isNull(events.sessionId), readableSession(events.sessionId))
   )!;
 }
@@ -189,13 +220,19 @@ export function adminAuditEventWhere(reader: {
  * The floor for an event DOOR (tRPC / Hub), from its request context: the
  * caller's own user, with the session roster honoured only for a human door.
  */
-export function eventVisibleWhereFor(ctx: {
-  userId?: string | null;
-  agentUserId?: string | null;
-  isHubProtocol?: boolean;
-}): SQL {
-  return eventVisibleWhere({
-    userId: requireUserId(ctx.userId),
-    roster: rosterReadFor(ctx),
-  });
+export function eventVisibleWhereFor(
+  ctx: {
+    userId?: string | null;
+    agentUserId?: string | null;
+    isHubProtocol?: boolean;
+  },
+  narrowing: EventFloorNarrowing = {}
+): SQL {
+  return eventVisibleWhere(
+    {
+      userId: requireUserId(ctx.userId),
+      roster: rosterReadFor(ctx),
+    },
+    narrowing
+  );
 }

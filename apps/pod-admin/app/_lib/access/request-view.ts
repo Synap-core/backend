@@ -46,10 +46,16 @@ import { agentHref, computerHref } from "../../../lib/console-nav";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 import {
   andList,
+  areaWord,
   changeSentences,
   sourceHref,
   type AccessT,
 } from "./access-view";
+
+/** A relative time inside a sentence: its first letter in lower case. */
+function midSentence(when: string): string {
+  return when.charAt(0).toLowerCase() + when.slice(1);
+}
 
 /** How many lines the change shows before its "Show all N" door. */
 export const REQUEST_LINES_SHOWN = 5;
@@ -201,12 +207,52 @@ export function titleClauses(
 export type RequestStatus =
   "open" | "allowed" | "already" | "ended" | "dismissed";
 
+/**
+ * One line of the change: an AREA at a level ("+ See Agents and tools"),
+ * never one line per permission (one area is never split in two, and no
+ * permission id is shown). `detail` names the things asked, only when they
+ * say more than the area's own word ("Records · notes"). A permission no
+ * area names keeps its own line, by its noun.
+ */
 export interface RequestLineView {
-  readonly permission: string;
+  /** The line's key: the area and level, or the lone permission. */
+  readonly key: string;
   readonly level: Exclude<AreaLevel, "none">;
   readonly mark: AccessLevelMark;
   readonly levelWord: string;
   readonly noun: string;
+  readonly detail: string | null;
+}
+
+/** The change's lines, one per area and level, in the request's order. */
+export function requestLineViews(
+  t: AccessT,
+  lines: readonly RequestLine[],
+  locale?: Locale
+): RequestLineView[] {
+  const groups = new Map<string, RequestLine[]>();
+  for (const l of lines) {
+    const key = l.area ? `${l.area}:${l.level}` : l.permission;
+    groups.set(key, [...(groups.get(key) ?? []), l]);
+  }
+  return [...groups].map(([key, at]) => {
+    const first = at[0]!;
+    const base = {
+      key,
+      level: first.level,
+      mark: accessLevelMark(first.level),
+      levelWord: areaLevelLabel(first.level, locale),
+    };
+    if (!first.area)
+      return { ...base, noun: lineNoun(first, locale), detail: null };
+    const noun = areaWord(t, first.area);
+    const said = thingsText(t, things(at, locale));
+    return {
+      ...base,
+      noun,
+      detail: said.toLowerCase() === noun.toLowerCase() ? null : said,
+    };
+  });
 }
 
 export interface RequestView {
@@ -360,7 +406,8 @@ export function requestView(
             ? t("access.request.dismissedBody")
             : null;
 
-  const shown = Math.min(r.lines.length, REQUEST_LINES_SHOWN);
+  const lines = requestLineViews(t, r.lines, locale);
+  const shown = Math.min(lines.length, REQUEST_LINES_SHOWN);
   return {
     title,
     holder: { name: holderName, href: holderHref(r.holder) },
@@ -369,22 +416,18 @@ export function requestView(
       name: r.key.name,
       href: sourceHref({ kind: "key", id: r.key.id, name: r.key.name }),
     },
+    // Mid-sentence: "Filed yesterday", never "Filed Yesterday" (a date
+    // starts with its digit, so only a relative word changes).
     filed: t("access.request.filed", {
-      when: formatRelative(r.createdAt, now, fmt),
+      when: midSentence(formatRelative(r.createdAt, now, fmt)),
     }),
     status,
     chip: statusChip(t, status, locale),
-    lines: r.lines.map((l) => ({
-      permission: l.permission,
-      level: l.level,
-      mark: accessLevelMark(l.level),
-      levelWord: areaLevelLabel(l.level, locale),
-      noun: lineNoun(l, locale),
-    })),
+    lines,
     shown,
     showAll:
-      r.lines.length > shown
-        ? t("access.panel.showAll", { n: r.lines.length })
+      lines.length > shown
+        ? t("access.panel.showAll", { n: lines.length })
         : null,
     why,
     quote,

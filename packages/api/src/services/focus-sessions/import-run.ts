@@ -70,8 +70,13 @@ const str = (v: unknown): string | null =>
 export function importRunFacts(row: {
   manifestIds: unknown;
   curation: unknown;
+  runResult?: unknown;
 }): ImportRunSessionFacts {
   const curation = row.curation as Record<string, unknown> | null;
+  const result =
+    row.runResult && typeof row.runResult === "object"
+      ? (row.runResult as Record<string, unknown>)
+      : null;
   const groups = Array.isArray(curation?.groups) ? curation!.groups : [];
   return {
     curation:
@@ -90,6 +95,14 @@ export function importRunFacts(row: {
     manifestIds: Array.isArray(row.manifestIds)
       ? row.manifestIds.filter((id): id is string => typeof id === "string")
       : [],
+    runResult: result
+      ? {
+          proposalId: str(result.proposalId),
+          filesProcessed: result.filesProcessed,
+          filesFailed: result.filesFailed,
+          reimport: result.reimport,
+        }
+      : null,
   };
 }
 
@@ -133,6 +146,8 @@ export async function readImportRun(args: {
       manifestIds: drizzleSql<unknown>`${focusSessions.metadata} #> '{run,sourceDocumentIds}'`,
       // A curate import's groups are few (the person names them): whole.
       curation: drizzleSql<unknown>`${focusSessions.metadata} -> 'importCuration'`,
+      // The job's own result (a run that filed nothing records it here).
+      runResult: drizzleSql<unknown>`${focusSessions.metadata} #> '{run,result}'`,
     })
     .from(focusSessions)
     .where(
@@ -190,11 +205,14 @@ export async function readImportRun(args: {
         >`${proposals.data} #>> '{importBuild,groupKey}'`,
         filesProcessed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesProcessed}'`,
         filesFailed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesFailed}'`,
+        filesNotStructured: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesNotStructured}'`,
         reimportFiles: drizzleSql<unknown>`${proposals.data} #> '{reimport,files}'`,
         reimportUnchanged: drizzleSql<unknown>`${proposals.data} #> '{reimport,unchanged}'`,
         reimportDeletedInPod: drizzleSql<unknown>`${proposals.data} #> '{reimport,deletedInPod}'`,
         needsAHomeCount: drizzleSql<unknown>`${proposals.data} -> 'needsAHomeCount'`,
         hasNeedsAHome: drizzleSql<boolean>`jsonb_typeof(${proposals.data} -> 'needsAHome') = 'array'`,
+        linkedByName: drizzleSql<unknown>`${proposals.data} #> '{identities,matchedByName}'`,
+        linkedBySignal: drizzleSql<unknown>`${proposals.data} #> '{identities,linkedBySignal}'`,
       })
       .from(proposals)
       .where(eq(proposals.sessionId, session.id))

@@ -524,7 +524,7 @@ export function needsAHome(items: readonly string[]): string {
   const shown = names.slice(0, 20).join(", ");
   const more = names.length > 20 ? ` and ${names.length - 20} more` : "";
   return (
-    `A key limited to spaces files each item in one of its spaces. ` +
+    `This key files each item in a space it may write in, decided now. ` +
     `${names.length} item${one ? " needs" : "s need"} a home: ${shown}${more}. ` +
     `Name a workspace, use --home-map, or give the item a workspaceId.`
   );

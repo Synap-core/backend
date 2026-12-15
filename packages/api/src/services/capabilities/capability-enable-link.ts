@@ -45,6 +45,7 @@
  * mint a second URL shape for it.
  */
 
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { openTypedLink } from "../../utils/deep-links.js";
 import type {
   CapabilityCardConnection,
@@ -205,12 +206,14 @@ export function capabilityNextAction(
       }
       return { kind: "run", hint: `Run a verb of "${name}".`, ...link("run") };
     case "unavailable": {
+      // Who does what: the pod's connection service (Nango) does not list the
+      // provider, and only a pod admin adds an integration to it.
       const prov = connection?.provider;
       return {
         kind: "none",
         hint: prov
-          ? `"${name}" needs ${prov}, which this pod doesn't offer yet.`
-          : `"${name}" needs a provider this pod doesn't offer yet.`,
+          ? `"${name}" needs ${resolveServiceName(prov)}, and this pod's connection service does not offer it yet: a pod admin adds the ${prov} integration to it (Nango).`
+          : `"${name}" needs a connection this pod's connection service does not offer yet: a pod admin adds its integration to it (Nango).`,
       };
     }
   }

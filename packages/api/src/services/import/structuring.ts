@@ -42,6 +42,7 @@ import {
   findPriorCaptureGraphProposal,
 } from "../../utils/pending-capture-dedup.js";
 import type { OrchestratorContext } from "./types.js";
+import { majoritySpace } from "./item-homes.js";
 import {
   identitySignalsOf,
   type PodIdentityCandidate,
@@ -116,15 +117,7 @@ export function computeImportHomes(
 export function majorityWorkspaceFromHomes(
   homes: ImportHomesSummary
 ): string | null {
-  let best: string | null = null;
-  let bestN = 0;
-  for (const [id, n] of Object.entries(homes.byWorkspace)) {
-    if (n > bestN) {
-      best = id;
-      bestN = n;
-    }
-  }
-  return best;
+  return majoritySpace(Object.entries(homes.byWorkspace)) ?? null;
 }
 
 /**
@@ -198,6 +191,12 @@ export function buildImportGraphProposalData(input: {
   /** Who each row is — linked, matched by name, kept separate (the review). */
   identities?: unknown;
   /**
+   * A re-run of a source root (`import-stable-identity.ts`): what it updates,
+   * leaves unchanged, and the files imported before and absent now (`missing`,
+   * never deleted).
+   */
+  reimport?: unknown;
+  /**
    * `separate` resolutions the approval applies by op ref (a same-name row
    * backed by a different strong signal). See `applyProposalApproval`.
    */
@@ -218,6 +217,7 @@ export function buildImportGraphProposalData(input: {
     ...(input.homes ? { homes: input.homes } : {}),
     ...(input.corpusMap ? { corpusMap: input.corpusMap } : {}),
     ...(input.identities ? { identities: input.identities } : {}),
+    ...(input.reimport ? { reimport: input.reimport } : {}),
     ...(input.proposedIdentityResolutionByRef
       ? {
           proposedIdentityResolutionByRef:

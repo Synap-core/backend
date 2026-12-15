@@ -25,12 +25,21 @@ import {
   type AgentWriteMode,
 } from "@synap-core/types/agents";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import type { ActionRunMode } from "@synap-core/types/governance-rules";
 
 /** The slice of `agentUsers.governance` this reads. */
 export interface AgentWritesRead {
   writeMode: AgentWriteMode;
   line: string;
-  postures: { pod: string | null };
+  postures: {
+    pod: string | null;
+    /** Each space's own posture, inside that space only. */
+    spaces?: ReadonlyArray<{
+      workspaceId: string;
+      name: string;
+      posture: string | null;
+    }>;
+  };
   podDefaultEnabled: boolean;
   /** Absent on a pod older than the effective read: the agent's own then. */
   effective?: AgentEffectiveWriteMode | null;
@@ -136,4 +145,50 @@ export function mayChangeWrites(input: {
   return !!input.viewerId && !!input.creatorId
     ? input.viewerId === input.creatorId
     : false;
+}
+
+/**
+ * How its writes land, as the shared verdict (Exceptions' words): every
+ * change asks, or edits ask, is Asks first; following the pod (creates and
+ * edits apply, with Undo) is Goes ahead.
+ */
+export function writeModeVerdict(mode: AgentWriteMode): ActionRunMode {
+  return mode === "pod-default" ? "auto" : "ask";
+}
+
+/** One of its exceptions from its posture: where (null = everywhere) and its verdict. */
+export interface PostureException {
+  key: string;
+  workspaceId: string | null;
+  spaceName: string | null;
+  mode: ActionRunMode;
+}
+
+/**
+ * Its posture as rows on its page (UX review r2, 14 Dec 2026: May do reads
+ * its exceptions). Everywhere first, always: it is the agent's own default
+ * and the row its Change sits on (lead, 14 Dec 2026), following the pod when
+ * it names none; then each space's own. A posture the pod does not name is
+ * left out of the spaces, and reads as following the pod everywhere.
+ */
+export function postureExceptions(read: AgentWritesRead): PostureException[] {
+  const out: PostureException[] = [
+    {
+      key: "pod",
+      workspaceId: null,
+      spaceName: null,
+      mode: writeModeVerdict(currentWriteMode(read)),
+    },
+  ];
+  for (const sp of read.postures.spaces ?? []) {
+    const mode = sp.posture ?? "pod-default";
+    if (!isAgentWriteMode(mode)) continue;
+    out.push({
+      key: `space:${sp.workspaceId}`,
+      workspaceId: sp.workspaceId,
+      spaceName: sp.name,
+      mode: writeModeVerdict(mode),
+    });
+  }
+  return out;
 }

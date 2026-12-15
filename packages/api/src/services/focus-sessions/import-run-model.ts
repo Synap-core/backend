@@ -95,6 +95,8 @@ export interface ImportRunProposalRow {
   /** `data.quality.counts` `filesProcessed` / `filesFailed`. */
   filesProcessed: unknown;
   filesFailed: unknown;
+  /** `data.quality.counts.filesNotStructured` (absent on older proposals). */
+  filesNotStructured?: unknown;
   /** `data.reimport` `files` / `unchanged` / `deletedInPod` (wave 2). */
   reimportFiles: unknown;
   reimportUnchanged: unknown;
@@ -102,6 +104,13 @@ export interface ImportRunProposalRow {
   /** `data.needsAHomeCount`, and whether `data.needsAHome` is a list. */
   needsAHomeCount: unknown;
   hasNeedsAHome: boolean;
+  /**
+   * `data.identities` `matchedByName` / `linkedBySignal`: files whose record
+   * the pod already held, linked instead of staged again (absent on older
+   * proposals).
+   */
+  linkedByName?: unknown;
+  linkedBySignal?: unknown;
 }
 
 /** The heavier keys, read only for the newest proposals (by id). */
@@ -124,6 +133,18 @@ export interface ImportRunSessionFacts {
   } | null;
   /** `metadata.run.sourceDocumentIds` (the run manifest). */
   manifestIds: string[];
+  /**
+   * `metadata.run.result`, the corpus job's own result on its run (its
+   * `proposalId`, `filesProcessed` / `filesFailed`, `reimport`): what a run
+   * that FILED NOTHING (a re-run with nothing changed) says it did. Absent on
+   * a run no job finished. Optional: a caller with no job reads none.
+   */
+  runResult?: {
+    proposalId: string | null;
+    filesProcessed: unknown;
+    filesFailed: unknown;
+    reimport: unknown;
+  } | null;
 }
 
 export interface ImportRunItem {
@@ -154,12 +175,22 @@ export interface ImportRunCounts {
   created: number;
   unchanged: number | null;
   needsAHome: number | null;
+  /**
+   * Files whose record the pod already held (matched by name or by a strong
+   * signal): linked to it, not staged again.
+   */
+  alreadyInPod: number | null;
   /** The source held more than the pod accounts for: never reached the pod. */
   unaccounted: number | null;
   /** The pod holds more than the newest analyze recorded. */
   surplus: number | null;
   /** Files the newest analyze says it could not read (not per item). */
   structureFailed: number | null;
+  /**
+   * Files the newest analyze imported as their own note only: the model gave
+   * no answer, so nothing was drawn out of them (not per item).
+   */
+  notStructured: number | null;
 }
 
 export interface ImportRunReimport {
@@ -288,6 +319,41 @@ export function importRunItemStatus(
   }
   if (proposal) return fromProposal(proposal.status);
   return { status: "waiting", reason: null, byProposal: false };
+}
+
+/**
+ * The run's own result, read as an analyze, when the job filed no proposal
+ * and recorded what it read (`reimport`). Null otherwise: a run that filed a
+ * proposal is read from it. Pure.
+ */
+function runResultAnalyze(
+  result: ImportRunSessionFacts["runResult"] | null
+): { row: ImportRunProposalRow; detail: ImportRunProposalDetail } | null {
+  if (!result || result.proposalId) return null;
+  const r = obj(result.reimport);
+  if (!r) return null;
+  return {
+    row: {
+      id: "run-result",
+      status: "none",
+      createdAt: new Date(0),
+      sourceDocumentIds: [],
+      buildGroupKey: null,
+      filesProcessed: result.filesProcessed,
+      filesFailed: result.filesFailed,
+      reimportFiles: r.files,
+      reimportUnchanged: r.unchanged,
+      reimportDeletedInPod: r.deletedInPod,
+      needsAHomeCount: null,
+      hasNeedsAHome: false,
+    },
+    detail: {
+      id: "run-result",
+      reimport: r,
+      corpusMap: null,
+      needsAHome: null,
+    },
+  };
 }
 
 /** The newest proposal that recorded what its source held. */
@@ -513,10 +579,14 @@ export function deriveImportRun(args: {
     })
   ) as ImportRunView["items"];
 
-  const analyze = newestAnalyze(proposals);
+  // A run whose job filed nothing (its result names no proposal) recorded
+  // what it read on the run itself: that result IS the newest analyze. Before,
+  // only proposals were read, so such a re-run said "Nothing brought in yet".
+  const fromRun = runResultAnalyze(facts.runResult ?? null);
+  const analyze = fromRun?.row ?? newestAnalyze(proposals);
   const reimport = readReimport(
     analyze,
-    analyze ? detailOf.get(analyze.id) : undefined
+    fromRun ? fromRun.detail : analyze ? detailOf.get(analyze.id) : undefined
   );
   const needsAHome = readNeedsAHome(proposals, detailOf);
   const staged = all.length;
@@ -526,11 +596,18 @@ export function deriveImportRun(args: {
   // A curate import's items ARE its source: the person staged each one.
   if (source === null && facts.curation) source = staged;
   const unchanged = reimport ? reimport.unchanged : null;
+  // A file linked to the record the pod already holds is accounted for: it
+  // reached the pod (dogfood 14 Dec: 4 such files read "never reached the
+  // pod. Run the same import again").
+  const alreadyInPod = analyze
+    ? (num(analyze.linkedByName) ?? 0) + (num(analyze.linkedBySignal) ?? 0)
+    : null;
   const gap =
     source === null
       ? null
       : source -
         staged -
+        (alreadyInPod ?? 0) -
         (unchanged ?? 0) -
         (reimport?.deletedInPod ?? 0) -
         (needsAHome?.count ?? 0);
@@ -549,9 +626,11 @@ export function deriveImportRun(args: {
       created: byStatus.get("created")!.length,
       unchanged,
       needsAHome: needsAHome?.count ?? null,
+      alreadyInPod,
       unaccounted: gap === null ? null : Math.max(gap, 0),
       surplus: gap === null ? null : Math.max(-gap, 0),
       structureFailed: analyze ? num(analyze.filesFailed) : null,
+      notStructured: analyze ? num(analyze.filesNotStructured) : null,
     },
     overviewRows: IMPORT_RUN_OVERVIEW_ROWS,
     items,

@@ -1,7 +1,7 @@
 {
   "name": "@synap/events",
   "version": "0.1.0",
-  "license": "Apache-2.0",
+  "license": "FSL-1.1-ALv2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,10 @@
     "./event-types": {
       "types": "./dist/event-types.d.ts",
       "import": "./dist/event-types.js"
+    },
+    "./deterministic-uuid": {
+      "types": "./dist/deterministic-uuid.d.ts",
+      "import": "./dist/deterministic-uuid.js"
     }
   },
   "scripts": {

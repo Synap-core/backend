@@ -108,8 +108,18 @@ export interface StructureCapableClient {
 }
 
 export interface DeepStructureStats {
+  /** Items imported: each is in the graph as its own note (with provenance). */
   itemsProcessed: number;
+  /** Items nothing was made from (a failed structure call, provenance off). */
   itemsFailed: number;
+  /**
+   * Items the model gave no answer for (timeout, IS error), imported as their
+   * own note only: what it would have drawn out of them is missing. By name
+   * (their file, else folder path + title). Counted in `itemsProcessed`.
+   */
+  notStructured: string[];
+  /** Items with no body: nothing to import, named (never silent). */
+  emptySkipped: string[];
   entityCount: number;
   relationCount: number;
   duplicatesMerged: number;
@@ -214,11 +224,23 @@ interface DeepStructureOptions {
    * source kind — `assembleStructureContext`). Absent → the call is unchanged.
    */
   instructions?: string;
+  /**
+   * The workspace the run NAMED (`--workspace`). Set, it is every item's home
+   * unless the item names its own (`homeWorkspaceId`, e.g. `--home-map`): the
+   * model's suggested space and a folder matching a space's name are not read
+   * (decision 1bf8e858: an explicit workspace is the first rung, the AI only
+   * breaks ties when none is named).
+   */
+  runWorkspaceId?: string | null;
 }
 
 interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
 }
+
+/** An item as a person names it: its file, else its folder path and title. */
+const itemName = (item: ImportItem): string =>
+  item.sourceFile ?? [...item.path, item.title].filter(Boolean).join("/");
 
 /** Canonical title normalization — shared by within-batch dedup AND the
  *  graph-merge resolver so "same entity" means the same thing in both. */
@@ -439,17 +461,35 @@ export async function deepStructureImportItems(
   let sourceDocCount = 0;
   let itemsProcessed = 0;
   let itemsFailed = 0;
+  const notStructured: string[] = [];
+  const emptySkipped: string[] = [];
+  // A named run space leaves the model's and the folders' suggestions unread.
+  const homeCandidates = opts.runWorkspaceId ? [] : opts.availableWorkspaces;
 
   // Maps normTitle(item.title) → srcRef for the wikilink resolution pass below.
   // Populated as provenance entities are created so that ordering is stable and
   // the same normTitle logic is reused (no second normalizer).
   const srcRefByNormTitle = new Map<string, string>();
+  // Item i's own note ref: its links start there, even when another note of
+  // the batch has the same title.
+  const srcRefOfItem: Array<string | undefined> = [];
 
   for (let i = 0; i < items.length; i++) {
-    const res = extracted[i];
-    if (!res || !Array.isArray(res.entities)) {
-      if (items[i].body?.trim()) itemsFailed++;
-      continue;
+    const answered = extracted[i];
+    const res = answered && Array.isArray(answered.entities) ? answered : null;
+    if (!res) {
+      // Nothing to read: no note, nothing failed; named, never silent.
+      if (!items[i].body?.trim()) {
+        emptySkipped.push(itemName(items[i]));
+        continue;
+      }
+      if (!includeProvenance) {
+        itemsFailed++;
+        continue;
+      }
+      // The model gave no answer: the note itself is still imported below
+      // (its body, folder, tags, links), only its extracted items are missing.
+      notStructured.push(itemName(items[i]));
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -457,7 +497,13 @@ export async function deepStructureImportItems(
     // Multi-home pin for this note (structure id → path/title name match → omit).
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
-    const itemHome = resolveItemHome(items[i], res, opts.availableWorkspaces);
+    const itemHome = resolveItemHome(
+      items[i],
+      opts.runWorkspaceId
+        ? { targetProjectId: res?.targetProjectId }
+        : (res ?? {}),
+      homeCandidates
+    );
 
     // Provenance: preserve the original note as a versioned-document entity that
     // every entity extracted from it links back to (source of truth + traceable).
@@ -468,7 +514,14 @@ export async function deepStructureImportItems(
       // property — the provenance note IS the imported note — and its folder
       // path as data (`folder`), exactly as the default path keeps it.
       const folder = items[i].path.join("/");
+      // Its frontmatter is kept as properties, as on the default path
+      // (`buildImportProposal`): a key the body no longer carries is never lost.
+      const metadata =
+        items[i].metadata && typeof items[i].metadata === "object"
+          ? items[i].metadata
+          : {};
       const srcProperties: Record<string, unknown> = {
+        ...metadata,
         ...(folder ? { folder } : {}),
         ...(items[i].tags && items[i].tags!.length > 0
           ? { tags: items[i].tags }
@@ -492,7 +545,9 @@ export async function deepStructureImportItems(
       sourceDocCount++;
       // Register for wikilink resolution — links target notes by their filename/title.
       srcRefByNormTitle.set(normTitle(items[i].title), srcRef);
+      srcRefOfItem[i] = srcRef;
     }
+    if (!res) continue;
 
     for (const e of res.entities) {
       const rawTitle = String(e.title ?? items[i].title ?? "Untitled");
@@ -695,7 +750,7 @@ export async function deepStructureImportItems(
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (!item.links || item.links.length === 0) continue;
-      const srcRef = srcRefByNormTitle.get(normTitle(item.title));
+      const srcRef = srcRefOfItem[i];
       if (!srcRef) continue; // item had no body → no provenance entity → skip
 
       for (const link of item.links) {
@@ -775,6 +830,8 @@ export async function deepStructureImportItems(
     stats: {
       itemsProcessed,
       itemsFailed,
+      notStructured,
+      emptySkipped,
       entityCount: operations.filter((o) => o.op === "create_entity").length,
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,

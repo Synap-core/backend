@@ -41,7 +41,7 @@ import {
 } from "../components/resource-row";
 import { SectionCard } from "../components/section-card";
 import { SegmentedChoice } from "../components/segmented-choice";
-import { AccessGrid, AccessLegend } from "./_lib/access-grid";
+import { AccessGrid } from "./_lib/access-grid";
 import { AccessWhyDrawer, type WhyTarget } from "./_lib/access-why";
 import { WHO_CAN_CATALOGS } from "./_lib/copy";
 import { HolderList, WhoCanView } from "./_lib/who-can-view";
@@ -239,19 +239,16 @@ function AccessInner() {
             spaceNames={spaceNames}
           />
         ) : wide ? (
-          <>
-            <AccessGrid
-              rows={rows}
-              onToggle={(key) => {
-                const row = rows.find((r) => r.key === key);
-                if (row?.isGroup) setFolded((f) => toggleFolded(f, row.kind));
-              }}
-              onWhy={(row: AccessGridRow, area: AccessAreaId) =>
-                row.holder ? setWhy({ row, area }) : undefined
-              }
-            />
-            <AccessLegend />
-          </>
+          <AccessGrid
+            rows={rows}
+            onToggle={(key) => {
+              const row = rows.find((r) => r.key === key);
+              if (row?.isGroup) setFolded((f) => toggleFolded(f, row.kind));
+            }}
+            onWhy={(row: AccessGridRow, area: AccessAreaId) =>
+              row.holder ? setWhy({ row, area }) : undefined
+            }
+          />
         ) : (
           <HolderList holders={shown} />
         )}

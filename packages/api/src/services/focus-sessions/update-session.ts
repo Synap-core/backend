@@ -74,6 +74,8 @@ import {
   type AskAnswerValue,
   type AskCause,
   type AskSnapshot,
+  type AskResolvedBy,
+  type AskResolvesWhen,
   type PendingRelayedAnswer,
 } from "@synap-core/types/ask";
 import { AskSlotWireFieldsSchema } from "@synap-core/types/ask/envelope";
@@ -116,6 +118,7 @@ import {
 } from "./same-question.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { sessionGoalPayload } from "./session-update-goal.js";
+import { withoutServerOwnedSessionMetadata } from "./session-metadata.js";
 import {
   FOLLOWED_AT_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
@@ -175,10 +178,15 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import {
   logSlotsAsked,
   slotsMissingUnblocks,
-  stampAskProvenance,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
 } from "./slot-asked-event.js";
+import {
+  envelopeAdvisedMessage,
+  envelopeShortfalls,
+  fileAskList,
+  type EnvelopeShortfall,
+} from "./file-ask-list.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -290,6 +298,15 @@ export interface UpdateFocusSessionParams {
    */
   removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
+  /**
+   * A question's life the DOOR vetted (`vetAskResolvesWhen`): the
+   * `resolvesWhen` of a person-owned slot this patch files, and, when its
+   * fact already happened, the receipt it is stored retired with (never
+   * shown, no push). SERVER-INTERNAL: set by the question doors
+   * (`ask_person`, `update_session`), never read from a wire, so
+   * `resolvesWhen` stays a server-stamped field ({@link stampAskLife}).
+   */
+  askLife?: AskLifeStamp[];
   /**
    * Re-point the entity this session is ABOUT (the subject-spine anchor), or
    * CLEAR it with an explicit `null`. Omitted leaves it alone. Floored through
@@ -1687,6 +1704,63 @@ export function fileableExpectedOutputs(
   };
 }
 
+/** One question's life, vetted at its door (`vetAskResolvesWhen`). */
+export interface AskLifeStamp {
+  /** The question's slot, by label (matched trimmed + case-insensitive). */
+  label: string;
+  /** The event that answers it without the person. */
+  resolvesWhen: AskResolvesWhen;
+  /**
+   * It already happened when filed (the birth policy): stored retired
+   * `resolved` with this receipt, so it is never put to the person.
+   */
+  resolvedBy?: AskResolvedBy;
+}
+
+/**
+ * Stamp the vetted question lives on the slots a write files. Pure. Only a
+ * slot the person owes, still open (no answer, not retired, not done) takes
+ * one: a door files a question's life with the question, never onto a slot
+ * that is no longer one. A slot already retired with a receipt stays as it
+ * is. Runs AFTER the merge (which strips a client-sent `resolvesWhen`: it is
+ * server-stamped) and BEFORE `oweSlotTransitions`, so the question's Wait is
+ * born in the same transaction (`bindAskWaits`), and a question born
+ * resolved has none.
+ */
+export function stampAskLife(
+  outputs: OutputItem[],
+  stamps: readonly AskLifeStamp[] | undefined,
+  now: Date = new Date()
+): OutputItem[] {
+  if (!stamps?.length) return outputs;
+  const byLabel = new Map<string, AskLifeStamp>();
+  for (const s of stamps) {
+    const key = normalizeExpectedLabel(s.label);
+    if (key) byLabel.set(key, s);
+  }
+  return outputs.map((o) => {
+    const stamp = byLabel.get(normalizeExpectedLabel(o?.label) ?? "");
+    if (
+      !stamp ||
+      o.owner !== "human" ||
+      o.answer !== undefined ||
+      o.retiredAt ||
+      o.status === "done"
+    ) {
+      return o;
+    }
+    const withLife: OutputItem = { ...o, resolvesWhen: stamp.resolvesWhen };
+    return stamp.resolvedBy
+      ? {
+          ...withLife,
+          retiredAt: now.toISOString(),
+          retiredReason: "resolved",
+          resolvedBy: stamp.resolvedBy,
+        }
+      : withLife;
+  });
+}
+
 /**
  * THE `owedSince` INVARIANT, in one place: the stamp is present IFF the slot is
  * owned by the human.
@@ -2129,7 +2203,10 @@ export function applyOutputMutations(
   return {
     outputs: carrySlotKeys(
       current,
-      stampAskProvenance(current, next, { askedBy: opts.askedBy })
+      fileAskList(current, next, {
+        door: "output_mutations",
+        provenance: { askedBy: opts.askedBy },
+      })
     ),
     ...(completeOutput ? { completeOutput } : {}),
     ...(retireOutput ? { retireOutput } : {}),
@@ -2633,9 +2710,12 @@ export async function postOwnCriteriaChangeNotice(input: {
 /**
  * SQL: the session's `metadata` with `patch` merged in; a key set to `null`
  * is REMOVED (a cleared step date), never stored as `null`. Shared by this
- * door and the `focus_session/update` approval replay.
+ * door and the `focus_session/update` approval replay. A server-owned key
+ * (`SERVER_OWNED_SESSION_METADATA_KEYS`: the hand times among them) is never
+ * written nor removed through it: those keys keep their current value.
  */
-export function mergeSessionMetadataSql(patch: Record<string, unknown>): SQL {
+export function mergeSessionMetadataSql(input: Record<string, unknown>): SQL {
+  const patch = withoutServerOwnedSessionMetadata(input);
   const drop = Object.keys(patch).filter((k) => patch[k] === null);
   const keep = Object.fromEntries(
     Object.entries(patch).filter(([, v]) => v !== null)
@@ -2853,6 +2933,7 @@ export async function updateFocusSession(
   // receipt, no Undo). An echo of the stored list writes nothing.
   if (
     params.expectedOutputs !== undefined &&
+    !params.askLife?.length &&
     isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
   ) {
     params = { ...params, expectedOutputs: undefined };
@@ -3023,7 +3104,11 @@ export async function updateFocusSession(
   // rule), before the membrane. ADVISED, never refused (rv-be-needs F1): a
   // slot that says nothing lands with `ASK_UNBLOCKS_DEFAULT` and the reply's
   // `warnings` says so, so the agent can name the real next step next time.
+  // THE QUESTION ENVELOPE (A3, `file-ask.ts`): on the same slots, what else
+  // a full question carries (a why, one recommended answer, what the agent
+  // looked at, its stakes). Said, never refused: refusals come in A10.
   let unblocksAdvice: string | null = null;
+  let envelopeShort: EnvelopeShortfall[] = [];
   if (
     params.agentUserId &&
     (params.expectedOutputs !== undefined || params.addOutput)
@@ -3031,18 +3116,23 @@ export async function updateFocusSession(
     const stored: OutputItem[] = Array.isArray(existing.expectedOutputs)
       ? (existing.expectedOutputs as OutputItem[])
       : [];
-    const missing = slotsMissingUnblocks(
+    const posed = applyOutputMutations(
       stored,
-      applyOutputMutations(
-        stored,
-        {
-          ...(params.expectedOutputs !== undefined
-            ? { expectedOutputs: params.expectedOutputs }
-            : {}),
-          ...(params.addOutput ? { addOutput: params.addOutput } : {}),
-        },
-        { keepUnlisted: true }
-      ).outputs
+      {
+        ...(params.expectedOutputs !== undefined
+          ? { expectedOutputs: params.expectedOutputs }
+          : {}),
+        ...(params.addOutput ? { addOutput: params.addOutput } : {}),
+      },
+      { keepUnlisted: true }
+    ).outputs;
+    const missing = slotsMissingUnblocks(stored, posed);
+    // On the slots as they will be STAMPED: a question born retired (its
+    // `resolvesWhen` already happened, "Not asked") is never posed, so it is
+    // never short of anything (`stampAskLife`, the same stamp as the write).
+    envelopeShort = envelopeShortfalls(
+      stored,
+      stampAskLife(posed, params.askLife)
     );
     if (missing.length > 0) {
       params = {
@@ -3592,6 +3682,9 @@ export async function updateFocusSession(
           ...(params.expectedOutputs !== undefined
             ? { expectedOutputs: params.expectedOutputs }
             : {}),
+          // The vetted question lives ride the list: the executor stamps them
+          // after its merge, as the direct path does (`stampAskLife`).
+          ...(params.askLife?.length ? { askLife: params.askLife } : {}),
           ...(params.addOutput !== undefined
             ? { addOutput: params.addOutput }
             : {}),
@@ -3786,6 +3879,9 @@ export async function updateFocusSession(
           // An agent's list adds and updates, never deletes (C6).
           { keepUnlisted: !!agentUserId, askedBy: agentUserId }
         );
+        // The questions' lives the door vetted, before the transition step
+        // below binds their Waits (`stampAskLife`).
+        applied.outputs = stampAskLife(applied.outputs, params.askLife);
         // A declared grade this patch made due (its output made here) is
         // owed from now: this door owes before it writes, so it stamps its
         // own list (`oweSlotTransitions` restamps the doors that write first).
@@ -4146,6 +4242,11 @@ export async function updateFocusSession(
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
+        ...envelopeAdvisedMessage(
+          envelopeShort.filter(
+            (s) => !dedupedLabels.has(normalizeExpectedLabel(s.label))
+          )
+        ),
         ...dedupedQuestions.map(dedupedQuestionWarning),
       ]
     : [];

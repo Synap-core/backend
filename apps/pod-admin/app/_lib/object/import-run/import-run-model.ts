@@ -8,6 +8,7 @@
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { objectPage } from "../content/markdown-model";
+import { workItems, type WorkRead } from "../work-model";
 
 type RunRead = inferRouterOutputs<AppRouter>["focusSessions"]["importRun"];
 export type RunView = Extract<RunRead, { status: "import" }>;
@@ -57,11 +58,13 @@ export function runGroups(view: RunView): RunGroup[] {
 }
 
 export type ReconcilePart =
-  "source" | "staged" | "unchanged" | "needsAHome" | "unaccounted" | "surplus";
+  "source" | "staged" | "alreadyInPod" | "unchanged" | "needsAHome" | "surplus";
 
 /**
  * The reconcile line, part by part. A number the run did not record, and a
- * zero, are not drawn; the two that do not add up are marked.
+ * zero, are not drawn; the one that does not add up is marked. What never
+ * reached the pod is not a part: it is its own line, with what to do
+ * (`counts.unaccounted`), kept apart from Failed.
  */
 export function reconcileParts(
   counts: RunCounts
@@ -72,9 +75,9 @@ export function reconcileParts(
   };
   add("source", counts.source);
   add("staged", counts.staged);
+  add("alreadyInPod", counts.alreadyInPod);
   add("unchanged", counts.unchanged);
   add("needsAHome", counts.needsAHome);
-  add("unaccounted", counts.unaccounted, true);
   add("surplus", counts.surplus, true);
   return parts;
 }
@@ -108,4 +111,95 @@ export function pathToShow(title: string, path: string | null): string | null {
   const file = path.split("/").pop() ?? path;
   const name = title.trim();
   return file === name || file === `${name}.md` ? null : path;
+}
+
+/**
+ * The Import playbook's stage keys, as the import door moves a run through
+ * them (`IMPORT_STAGE_KEYS`, `packages/api/src/services/import/import-playbook.ts`;
+ * a mirror pinned equal by `import-run-model.test.ts`). The page never shows
+ * a key: a stage's words are the name its session holds.
+ */
+export const IMPORT_RUN_STAGE_KEYS = [
+  "collect",
+  "structure",
+  "review",
+  "commit",
+] as const;
+
+/** The stages in which the pod is still bringing items in and reading them. */
+const MOVING_STAGES: ReadonlySet<string> = new Set(["collect", "structure"]);
+
+/** How often the page reads the run again while its items still move. */
+export const IMPORT_RUN_REFETCH_MS = 15_000;
+
+/** The stage an import run stands on, from the page's work read; null = none it could read. */
+export function importRunStage(
+  read: WorkRead,
+  sessionId: string
+): { key: string; name: string } | null {
+  const item = workItems(read).find((i) => i.sessionId === sessionId);
+  if (!item || item.stages.status !== "ok" || !item.stages.current) {
+    return null;
+  }
+  const key = item.stages.current;
+  const stage = item.stages.items.find((s) => s.key === key);
+  return { key, name: stage?.name || key };
+}
+
+/** True while the run is in a stage that still brings items in or reads them. */
+export function importRunMoving(stageKey: string | null | undefined): boolean {
+  return !!stageKey && MOVING_STAGES.has(stageKey);
+}
+
+/** The refetch of a read that follows the run: on while it moves, else off. */
+export function importRunRefetchMs(
+  stageKey: string | null | undefined
+): number | false {
+  return importRunMoving(stageKey) ? IMPORT_RUN_REFETCH_MS : false;
+}
+
+/**
+ * The header's ONE filled button is "Review {n} items" when the run stands
+ * on Review and items wait for it (founder product question B, default);
+ * the Items section's own small door then steps aside.
+ */
+export function reviewLeads(
+  stageKey: string | null | undefined,
+  proposed: number
+): boolean {
+  return stageKey === "review" && proposed > 0;
+}
+
+/** Where a background read stands, from `metadata.run.progress` (the corpus job writes it). */
+export type RunProgressLine =
+  | { kind: "files"; n: number; total: number }
+  | { kind: "part"; chunk: number; chunks: number }
+  | { kind: "reading"; total: number }
+  | { kind: "failed" };
+
+const count = (v: unknown): number | null =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+
+/**
+ * The progress line of a run: files read of the total, else the part it is
+ * on, else how many it reads; a stopped read says so. A finished one, one
+ * no background job drives, or a malformed value: none.
+ */
+export function runProgressOf(metadata: unknown): RunProgressLine | null {
+  const run = (metadata as { run?: unknown } | null | undefined)?.run;
+  const progress =
+    run && typeof run === "object"
+      ? (run as { progress?: unknown }).progress
+      : undefined;
+  if (!progress || typeof progress !== "object") return null;
+  const p = progress as Record<string, unknown>;
+  if (p.state === "failed") return { kind: "failed" };
+  if (p.state !== "running") return null;
+  const total = count(p.filesTotal) ?? 0;
+  const n = count(p.filesProcessed);
+  if (n !== null && total > 0) return { kind: "files", n, total };
+  const chunk = count(p.chunk);
+  const chunks = count(p.chunks);
+  if (chunk !== null && chunks) return { kind: "part", chunk, chunks };
+  return total > 0 ? { kind: "reading", total } : null;
 }

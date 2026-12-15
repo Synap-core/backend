@@ -38,8 +38,26 @@ import {
   registerIdentitySignals,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { TRPCError } from "@trpc/server";
+import {
+  importSourceProviderBelongsTo,
+  isImportSourceProvider,
+} from "../import/import-stable-identity.js";
 
 const logger = createLogger({ module: "entity-link-idempotency" });
+
+/**
+ * SQL: the entity a stable import key (`import:<user>:<root>`, externalId =
+ * the file's path) points at says it now lives at ANOTHER path
+ * (`properties.sourcePath`): the key was left behind by a MOVE (a.md → b.md).
+ * Such a key no longer names that file: a new `a.md` must not link to the
+ * moved note (its content was dropped), so the lookup misses and `register`
+ * re-points the key at the new entity. A legacy entity with no `sourcePath`
+ * keeps its key. The same rule `indexImportSourceLinks` reads a root with.
+ */
+function movedAwayImportKeySql(externalId: unknown) {
+  return drizzleSql`(${entities.properties} ->> 'sourcePath' IS NOT NULL AND ${entities.properties} ->> 'sourcePath' <> ${externalId})`;
+}
 
 /** nangoConnectionId sentinel for non-OAuth imports (mirrors entity-upsert-service). */
 const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
@@ -158,6 +176,13 @@ export function makeExternalLinkIdempotency(
     // resolves onto an entity the user owns, or one a connection of theirs
     // produced (an import someone else approved).
     lookup: async (p, externalId) => {
+      // Another user's stable import key is never theirs to resolve.
+      if (
+        isImportSourceProvider(p) &&
+        !importSourceProviderBelongsTo(p, userId)
+      ) {
+        return null;
+      }
       const [existing] = await database
         .select({ entityId: entityExternalLinks.entityId })
         .from(entityExternalLinks)
@@ -167,6 +192,9 @@ export function makeExternalLinkIdempotency(
             eq(entityExternalLinks.provider, p),
             eq(entityExternalLinks.externalId, externalId),
             isNull(entities.deletedAt),
+            isImportSourceProvider(p)
+              ? drizzleSql`NOT ${movedAwayImportKeySql(externalId)}`
+              : undefined,
             or(
               eq(entities.userId, userId),
               drizzleSql`${entityExternalLinks.nangoConnectionId} in (select ${secrets.id}::text from ${secrets} where ${secrets.userId} = ${userId})`
@@ -187,6 +215,18 @@ export function makeExternalLinkIdempotency(
     // lookup above would miss on every later retry and each retry would create
     // another duplicate.
     register: async (entityId, p, externalId, link) => {
+      // A stable import key names its user (`import:<userId>:<root>`): one
+      // naming another member would pre-register (or adopt) their file, so a
+      // forged op is refused rather than written.
+      if (
+        isImportSourceProvider(p) &&
+        !importSourceProviderBelongsTo(p, userId)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `external link ${p} belongs to another user's import`,
+        });
+      }
       // A mirrored record carries its source-app url and the connection that
       // produced it; an op-keyed idempotency key carries neither (sentinel).
       const linkFields = {
@@ -209,7 +249,11 @@ export function makeExternalLinkIdempotency(
             entityExternalLinks.nangoConnectionId,
           ],
           set: { entityId, ...(link ? linkFields : {}) },
-          setWhere: drizzleSql`exists (select 1 from ${entities} where ${entities.id} = ${entityExternalLinks.entityId} and ${entities.deletedAt} is not null)`,
+          // Re-point a key held by a deleted entity, or (a stable import key)
+          // one left behind by a move: its entity lives at another path now.
+          setWhere: isImportSourceProvider(p)
+            ? drizzleSql`exists (select 1 from ${entities} where ${entities.id} = ${entityExternalLinks.entityId} and (${entities.deletedAt} is not null or ${movedAwayImportKeySql(externalId)}))`
+            : drizzleSql`exists (select 1 from ${entities} where ${entities.id} = ${entityExternalLinks.entityId} and ${entities.deletedAt} is not null)`,
         });
       // Also absorb the (provider, externalId) pair into the identity signal
       // layer — the dedup half of entity_external_links, so a later import

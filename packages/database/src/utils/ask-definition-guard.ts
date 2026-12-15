@@ -28,19 +28,32 @@ export function holdsAskDefinition(texts: readonly string[]): boolean {
 }
 
 /**
- * Where the refusal is said: the document doors, an entity's BODY doors, or
- * an automation's STEP (a playbook or automation output, written with no
+ * Where the refusal is said: the document doors, an entity's BODY doors, a
+ * FILE upload's properties, or an automation's STEP (a playbook or automation output, written with no
  * session of its own to file a question from).
  */
-export type AskRefusalDoor = "document" | "body" | "step";
+export type AskRefusalDoor = "document" | "body" | "file" | "step";
 
 /** The one working route, named in every refusal. */
 const ASK_DEFINITION_FIX: Record<AskRefusalDoor, string> = {
   document:
     'Write the document with synap_create_document (no `attachTo`) in your own session: that door files the question and stores its reference. Then attach it where it belongs with synap_attach_surface. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
   body: 'If this entity has no body yet, write it as a document with synap_create_document({entityId}) in your own session; if it already has one, change that body with synap_update_document in your own session. Both doors file the question and store its reference. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
+  file: "Drop `properties.content` from the upload: a file's properties file no question. The same properties are refused every time, so sending the upload again with them cannot succeed. Ask with synap_ask_person instead.",
   step: "Remove the question from this step's body, and ask the person from a session instead.",
 };
+
+/**
+ * The inline body a caller's `properties` carries (`properties.content`) as
+ * text to guard, or "" when absent or not a string. ONE pull for every door
+ * that guards it (`entities.create`, the governed file upload).
+ */
+export function inlineBodyText(
+  properties: { content?: unknown } | Record<string, unknown> | undefined | null
+): string {
+  const inline = properties?.["content"];
+  return typeof inline === "string" ? inline : "";
+}
 
 /**
  * The PERSON's sentence when a request they already approved was refused

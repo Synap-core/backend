@@ -28,6 +28,8 @@ export type ImportQualityReport = {
   counts: {
     filesProcessed?: number;
     filesFailed?: number;
+    /** Files imported as their own note only: the model gave no answer. */
+    filesNotStructured?: number;
     createEntities: number;
     createRelations: number;
     containers: number;
@@ -74,6 +76,16 @@ export type QualityReportInput = {
     intentCounts?: Record<string, number>;
   } | null;
   itemCount?: number;
+  /**
+   * The space the run lands in. Set, records with no pin of their own land
+   * there (or pod-wide, for a pod-scope kind): "all pod-wide" is no finding.
+   */
+  runWorkspaceId?: string | null;
+  /**
+   * Did the AI read the items? A deterministic import (the default, decision
+   * D4) makes one note per file by design: one kind is no finding then.
+   */
+  aiStructured?: boolean;
 };
 
 function isCreate(
@@ -133,6 +145,12 @@ export function buildImportQualityReport(
       : input.itemCount;
   const filesFailed =
     typeof stats.itemsFailed === "number" ? stats.itemsFailed : undefined;
+  const names = (v: unknown): string[] | undefined =>
+    Array.isArray(v)
+      ? v.filter((n): n is string => typeof n === "string")
+      : undefined;
+  const notStructured = names(stats.notStructured);
+  const emptySkipped = names(stats.emptySkipped);
 
   const findings: QualityFinding[] = [];
   const nextUpgrades: string[] = [];
@@ -160,11 +178,40 @@ export function buildImportQualityReport(
       metric: filesFailed,
     });
     nextUpgrades.push(
-      "Re-run failed paths alone, or raise timeouts / use analyzeLarge for big notes."
+      "Re-run the files that failed on their own, or split very large notes."
     );
   }
 
-  if (homes.podWide > 0 && Object.keys(homes.byWorkspace).length === 0) {
+  if (notStructured && notStructured.length > 0) {
+    const n = notStructured.length;
+    const shown = notStructured.slice(0, 20).join(", ");
+    findings.push({
+      id: "not-structured",
+      severity: "warn",
+      message:
+        `${n} file(s) imported as plain notes: the AI gave no answer in time, so nothing was drawn out of them: ` +
+        `${shown}${n > 20 ? ` and ${n - 20} more` : ""}.`,
+      metric: n,
+    });
+  }
+
+  if (emptySkipped && emptySkipped.length > 0) {
+    const n = emptySkipped.length;
+    findings.push({
+      id: "empty-files",
+      severity: "warn",
+      message:
+        `${n} empty file(s) skipped, nothing to import: ` +
+        `${emptySkipped.slice(0, 20).join(", ")}${n > 20 ? ` and ${n - 20} more` : ""}.`,
+      metric: n,
+    });
+  }
+
+  if (
+    homes.podWide > 0 &&
+    Object.keys(homes.byWorkspace).length === 0 &&
+    !input.runWorkspaceId
+  ) {
     findings.push({
       id: "all-pod-wide",
       severity: "info",
@@ -186,7 +233,9 @@ export function buildImportQualityReport(
   }
 
   const contentWithoutProfileVariety =
-    Object.keys(byProfile).length <= 1 && contentEntities > 10;
+    input.aiStructured !== false &&
+    Object.keys(byProfile).length <= 1 &&
+    contentEntities > 10;
   if (contentWithoutProfileVariety) {
     findings.push({
       id: "low-type-diversity",
@@ -258,6 +307,8 @@ export function buildImportQualityReport(
   if (homes.multiHome || Object.keys(homes.byWorkspace).length > 0) score += 5;
   if (linkedExisting > 0) score += 5;
   if (filesFailed && filesFailed > 0) score -= Math.min(20, filesFailed * 2);
+  if (notStructured && notStructured.length > 0)
+    score -= Math.min(10, notStructured.length);
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -288,6 +339,9 @@ export function buildImportQualityReport(
     counts: {
       filesProcessed,
       filesFailed,
+      ...(notStructured !== undefined
+        ? { filesNotStructured: notStructured.length }
+        : {}),
       createEntities: creates.length,
       createRelations: relations.length,
       containers,

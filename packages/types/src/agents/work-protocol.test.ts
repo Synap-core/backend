@@ -50,9 +50,12 @@ describe("sessionWorkProtocol: what the session's playbook declares (decision 6b
     // The inference's vocabulary is gone from the rule's exports.
     expect(Object.keys(rule).sort()).toEqual([
       "DEFAULT_PLAYBOOK_WORK",
+      "TRUSTED_FOLDERS_MAX",
       "WORK_PROTOCOLS",
       "allowedWorkProtocols",
       "computerTakesOf",
+      "computerTrustedFoldersOf",
+      "isTrustedFolderPath",
       "sessionWorkProtocol",
     ]);
   });

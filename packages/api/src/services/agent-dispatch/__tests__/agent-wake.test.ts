@@ -43,6 +43,14 @@ const CLAUDE_RUN = {
 };
 const CURSOR = resolveAgentTemplate({ agentType: "cursor" })!;
 
+/** A runner online, on a current CLI, allowed to start its agents. */
+const WAKER = {
+  online: true,
+  wakesAgents: true,
+  version: "1.13.1",
+  outdated: false,
+};
+
 /** A pull agent on a computer whose runner can start it: `can_wake`. */
 const WAKEABLE: AgentWakeInput = {
   reach: "pull",
@@ -51,7 +59,7 @@ const WAKEABLE: AgentWakeInput = {
   nobodyRuns: true,
   template: CLAUDE,
   onComputer: true,
-  waker: { online: true, wakesAgents: true },
+  waker: WAKER,
 };
 const wake = (over: Partial<AgentWakeInput>): AgentWake =>
   deriveAgentWake({ ...WAKEABLE, ...over });
@@ -247,12 +255,13 @@ describe("deriveAgentWake — cant_wake, one reason each, first match", () => {
     ["no_template_wake", { template: CURSOR }, null],
     ["no_computer", { onComputer: false }, "runner"],
     ["no_waker", { waker: null }, "runner"],
+    ["computer_offline", { waker: { ...WAKER, online: false } }, "runner"],
     [
-      "computer_offline",
-      { waker: { online: false, wakesAgents: true } },
+      "cli_outdated",
+      { waker: { ...WAKER, version: "1.12.0", outdated: true } },
       "runner",
     ],
-    ["wakes_off", { waker: { online: true, wakesAgents: false } }, "runner"],
+    ["wakes_off", { waker: { ...WAKER, wakesAgents: false } }, "runner"],
   ];
 
   it.each(cases)("%s", (why, over, how) => {
@@ -280,8 +289,17 @@ describe("deriveAgentWake — cant_wake, one reason each, first match", () => {
       "no_template_wake"
     );
     expect(wake({ onComputer: false, waker: null }).why).toBe("no_computer");
-    expect(wake({ waker: { online: false, wakesAgents: false } }).why).toBe(
-      "computer_offline"
-    );
+    expect(
+      wake({ waker: { ...WAKER, online: false, wakesAgents: false } }).why
+    ).toBe("computer_offline");
+  });
+
+  it("an offline computer reads offline before outdated; outdated before the switch off", () => {
+    expect(
+      wake({ waker: { ...WAKER, online: false, outdated: true } }).why
+    ).toBe("computer_offline");
+    expect(
+      wake({ waker: { ...WAKER, outdated: true, wakesAgents: false } }).why
+    ).toBe("cli_outdated");
   });
 });

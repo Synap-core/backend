@@ -9,9 +9,9 @@
 > file in the same commit.
 
 Synap is a **sovereign data pod** with a **governed agent runtime** on it. It is
-open source (Apache-2.0),
-self-hostable, and it is deliberately not a product that owns your
-data. Three claims carry the whole thing:
+source-available (FSL-1.1-ALv2: any use except a competing product, and each
+release becomes Apache-2.0 two years after it ships), self-hostable, and it is
+deliberately not a product that owns your data. Three claims carry the whole thing:
 
 1. **You own the data.** A pod is your own PostgreSQL. Export it, `pg_dump` it,
    self-host it, or let us run it. No lock-in, because the substrate is the

@@ -172,6 +172,12 @@ export interface CompositeEntityOp {
   facets?: Array<{ profileSlug: string; properties?: Record<string, unknown> }>;
   /** Link this existing entity instead of creating one. */
   existingEntityId?: string;
+  /**
+   * The item's original location (`ProposedItem.sourceRef`), kept on the op so
+   * the stored proposal says where each node came from. Provenance only: the
+   * materializer and the graph's dedup key do not read it.
+   */
+  sourceRef?: string;
 }
 export interface CompositeRelationOp {
   op: "create_relation";
@@ -221,6 +227,7 @@ export function importProposalToComposite(proposal: ImportProposal): {
       ref: it.tempId,
       ...(it.facets && it.facets.length > 0 ? { facets: it.facets } : {}),
       ...(it.existingEntityId ? { existingEntityId: it.existingEntityId } : {}),
+      ...(it.sourceRef ? { sourceRef: it.sourceRef } : {}),
     };
   });
   const resolved = proposal.references.filter((r) => Boolean(r.targetTempId));

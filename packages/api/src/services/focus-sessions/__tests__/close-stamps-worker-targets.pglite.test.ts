@@ -74,6 +74,7 @@ import {
   playbookRuns,
   playbooks,
   proposals,
+  sessionRunners,
 } from "@synap/database";
 import { completeFocusSession } from "../complete-session.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
@@ -88,6 +89,8 @@ beforeAll(async () => {
     focusSessions,
     eventOutbox,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     links,
     playbookRuns,
     playbooks,

@@ -143,6 +143,10 @@ export function LocalPackCard() {
         {types.length > 0 ? (
           <RadioGroup
             label={t("localPack.use")}
+            // The card's text size (HeroUI's `sm` = `text-small`, as the
+            // Switch below), never the larger default.
+            size="sm"
+            classNames={{ label: "text-small" }}
             orientation="horizontal"
             value={use.mode}
             onValueChange={(mode) =>
@@ -168,6 +172,7 @@ export function LocalPackCard() {
               return (
                 <div key={group} className="flex flex-col gap-1">
                   <Checkbox
+                    size="sm"
                     isSelected={chosen.length === inGroup.length}
                     isIndeterminate={
                       chosen.length > 0 && chosen.length < inGroup.length
@@ -183,6 +188,7 @@ export function LocalPackCard() {
                   </Checkbox>
                   {inGroup.length > 1 ? (
                     <CheckboxGroup
+                      size="sm"
                       aria-label={t(GROUP_KEYS[group])}
                       className="ps-6"
                       orientation="horizontal"

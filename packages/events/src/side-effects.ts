@@ -11,6 +11,7 @@
  */
 
 import { getBoss } from "./boss.js";
+import { deterministicUuidV5 } from "./deterministic-uuid.js";
 import { createLogger, config } from "@synap-core/core";
 import { registerReactor, getReactors } from "./reactors.js";
 import { hasOutboundWebhookSubscriber } from "./outbound-webhook-subscribers.js";
@@ -497,11 +498,14 @@ export async function fanOutSideEffects(
     return result;
   }
 
+  const factId = payload.durable && payload.eventId ? payload.eventId : null;
   for (const reactor of getReactors()) {
     if (reactor.match && !reactor.match(payload)) continue;
     if (skip.has(reactor.id)) continue;
     try {
-      await reactor.handler(payload, { boss });
+      await reactor.handler(payload, {
+        boss: factId ? factKeyedBoss(boss, factId, reactor.id) : boss,
+      });
       result.delivered.push(reactor.id);
     } catch (error) {
       // One reactor failing must not starve the rest — isolate and continue.
@@ -518,4 +522,77 @@ export async function fanOutSideEffects(
     }
   }
   return result;
+}
+
+type Boss = ReturnType<typeof getBoss>;
+
+/**
+ * The job id of a reactor's `n`-th send to `queue` for one durable fact:
+ * the same on every delivery of the fact.
+ */
+export function factJobId(
+  factId: string,
+  reactorId: string,
+  queue: string,
+  n: number
+): string {
+  return deterministicUuidV5(
+    `side-effect:${factId}:${reactorId}:${queue}:${n}`
+  );
+}
+
+/**
+ * A DURABLE fact's fan-out (an `event_outbox` row, `owed-events.ts`) is
+ * delivered AT LEAST ONCE: a dispatcher that dies between the fan-out and its
+ * settle, or whose lease a later claim took, leaves the fact to be fanned out
+ * again. So every job a reactor enqueues for it carries a job id derived from
+ * the fact (`factJobId`): a redelivery's send conflicts on pg-boss's primary
+ * key (`ON CONFLICT DO NOTHING`, pg-boss 10.4.2 `insertJob`) and enqueues
+ * nothing, however the reactor keys its own job. Completed jobs stay in the
+ * job table 7 days (`boss.ts` archiveCompletedAfterSeconds), far past the
+ * outbox's last retry. A send that names its own `id` keeps it; a plain
+ * emit (no durable fact) is untouched.
+ */
+function factKeyedBoss(boss: Boss, factId: string, reactorId: string): Boss {
+  const sent = new Map<string, number>();
+  const keyed = (name: string, options: unknown): Record<string, unknown> => {
+    const opts = (options ?? {}) as Record<string, unknown>;
+    // A send that names its own id keeps it.
+    if (opts.id) return opts;
+    const n = sent.get(name) ?? 0;
+    sent.set(name, n + 1);
+    return { ...opts, id: factJobId(factId, reactorId, name, n) };
+  };
+  const send = ((...args: unknown[]) => {
+    const raw = boss.send as (...a: unknown[]) => unknown;
+    const [first] = args;
+    if (typeof first === "string") {
+      // `send(name, data[, options])`: the same call, its options keyed.
+      const [, data, options] = args;
+      return raw.call(boss, first, data, keyed(first, options));
+    }
+    if (
+      args.length === 1 &&
+      first !== null &&
+      typeof first === "object" &&
+      typeof (first as { name?: unknown }).name === "string"
+    ) {
+      // `send({ name, data, options })`: pg-boss takes exactly ONE argument
+      // here (10.4.2 checkSendArgs); keyed the same way.
+      const request = first as { name: string; options?: unknown };
+      return raw.call(boss, {
+        ...request,
+        options: keyed(request.name, request.options),
+      });
+    }
+    // Anything else: forwarded unchanged, pg-boss says what is wrong.
+    return raw.apply(boss, args);
+  }) as unknown as Boss["send"];
+  return new Proxy(boss, {
+    get(target, prop) {
+      if (prop === "send") return send;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }

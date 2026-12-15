@@ -4,6 +4,7 @@
  * Validates and casts entity properties against profile schemas.
  */
 
+import { parseRepeat } from "@synap-core/types/repeat";
 import {
   type ProfileResolutionService,
   type EffectiveProperty,
@@ -577,6 +578,15 @@ export class PropertyValidationService {
           new URL(str);
         } catch {
           errors.push({ message: `Invalid URI format: ${str}` });
+        }
+      }
+      // A repeat rule (recurring items): the ONE parser decides, so a rule
+      // the next-item door could not read is refused here, at write, with
+      // the parser's reason, never stored to fail later in the sweep.
+      if (constraints.format === "repeat") {
+        const parsed = parseRepeat(str);
+        if (!parsed.ok) {
+          errors.push({ message: `Invalid repeat: ${parsed.reason}` });
         }
       }
       if (constraints.format === "date-time") {

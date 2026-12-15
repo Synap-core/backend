@@ -20,6 +20,7 @@ import { getDefaultActiveService } from "../../../utils/intelligence-routing.js"
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
 import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
+import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
@@ -66,7 +67,11 @@ import {
   describeCorpusWait,
   readCorpusQueueCounts,
 } from "../../../services/import/corpus-job-wait.js";
-import { readCorpusJob } from "../../../services/import/corpus-job-read.js";
+import {
+  readCorpusJob,
+  readCorpusRunProgress,
+} from "../../../services/import/corpus-job-read.js";
+import { RUN_PROGRESS_STATES } from "../../../services/intake/record-session-run-manifest.js";
 import { refuseCorpusPlacementAtEnqueue } from "../../../services/import/item-homes.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
@@ -96,8 +101,8 @@ import { stageCaptureSources } from "../../../services/intake/record-structure-i
 /**
  * Body for POST /import/enqueue-corpus.
  *
- * Reuses the tRPC procedure's own schema (item caps + the 48MB aggregate byte
- * budget) so the two doors onto `analyzeLarge` can never drift apart. Adds only
+ * Reuses the large-corpus schema declared once in routers/import.ts (item caps
+ * + the 48MB aggregate byte budget). Adds only
  * the Hub-REST convention of an optional acting `userId` (service keys act for
  * a user; `resolveActingContext` rejects a mismatch on a session key).
  */
@@ -138,6 +143,12 @@ const CorpusJobOutputSchema = z
         })
       )
       .optional(),
+    /**
+     * A re-run of a source root (`sourceRootId`): counts (new, unchanged,
+     * changed, updated, conflicts, moved, deletedInPod, missing) and the rows
+     * of the changed, moved, deleted and missing files. Absent otherwise.
+     */
+    reimport: z.record(z.string(), z.unknown()).optional(),
   })
   .nullable();
 
@@ -156,7 +167,54 @@ const CorpusJobStatusSchema = z.object({
     .object({ sinceSeconds: z.number(), reason: z.string() })
     .nullable(),
   output: CorpusJobOutputSchema,
+  /**
+   * The run session the job belongs to (its page is the run), and where the
+   * run stands as that session records it. Null on a job queued without a
+   * session, and on pods older than the field.
+   */
+  sessionId: z.string().nullable().optional(),
+  /**
+   * True when the run's progress could not be read: `progress` is then null
+   * and UNMEASURED, never "no progress". Absent otherwise.
+   */
+  progressUnreadable: z.boolean().optional(),
+  progress: z
+    .object({
+      state: z.enum(RUN_PROGRESS_STATES),
+      jobId: z.string().nullable(),
+      filesTotal: z.number(),
+      filesProcessed: z.number().nullable(),
+      filesFailed: z.number().nullable(),
+      chunk: z.number().optional(),
+      chunks: z.number().optional(),
+      /** Why a failed run stopped, when it was a refusal a person can act on. */
+      reason: z.string().optional(),
+      updatedAt: z.string(),
+    })
+    .nullable()
+    .optional(),
 });
+
+/**
+ * The job output a poller may read: a COMPLETED job's ImportCorpusResult,
+ * projected to its declared keys. A failed job's pg-boss output is the thrown
+ * error serialized (message, stack): internal detail that never leaves the
+ * pod (the run's progress says a refusal in words, `progress.reason`).
+ */
+export function corpusJobOutputForPoll(
+  state: string,
+  output: unknown
+): Record<string, unknown> | null {
+  if (state !== "completed" || !output || typeof output !== "object") {
+    return null;
+  }
+  const o = output as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(CorpusJobOutputSchema.unwrap().shape)) {
+    if (o[k] !== undefined) out[k] = o[k];
+  }
+  return out;
+}
 
 /** A pg-boss timestamp (a Date from node-postgres) as ISO, or null. */
 function isoOrNull(value: unknown): string | null {
@@ -304,7 +362,7 @@ export function registerCaptureRoutes(app: HubHono): void {
     tags: ["Import"],
     summary: "Poll a background corpus-import job",
     description:
-      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods.",
+      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods. `sessionId` is the run session the job belongs to (the run's page); `progress` is where the run stands as that session records it (state, files structured of the total, chunk); both null when the job has no session or wrote no progress yet, absent on older pods.",
     request: {
       params: z.object({ jobId: uuidPathParam }),
     },
@@ -320,9 +378,9 @@ export function registerCaptureRoutes(app: HubHono): void {
   /**
    * POST /import/enqueue-corpus
    *
-   * Hub REST door onto the BACKGROUND large-import path — the same call
-   * `trpc.import.enqueueLargeImport` makes (routers/import.ts). Nothing is
-   * reimplemented here: chunking, cross-chunk dedup and the single governed
+   * Hub REST door onto the BACKGROUND large-import path: the one door onto
+   * the `import-corpus` queue (the tRPC `enqueueLargeImport` door had no
+   * client and was removed, intake waves 3+6). Nothing is reimplemented here: chunking, cross-chunk dedup and the single governed
    * `import.graph` proposal all live in `ImportOrchestrator.analyzeLarge`,
    * which the worker reaches through the handler slot filled at api boot (IoC,
    * apps/api/src/index.ts). This route only validates, authorizes, and enqueues.
@@ -411,8 +469,8 @@ export function registerCaptureRoutes(app: HubHono): void {
           sessionId: (c.get("sessionId") as string | undefined) ?? null,
         }
       );
-      // Same payload as trpc.import.enqueueLargeImport (ImportCorpusPayload),
-      // and the same send options: never redelivered while it runs.
+      // The worker's ImportCorpusPayload, with the queue's send options:
+      // never redelivered while it runs.
       const jobId = await getBoss().send(
         IMPORT_CORPUS_QUEUE,
         {
@@ -421,6 +479,7 @@ export function registerCaptureRoutes(app: HubHono): void {
           source: body.source,
           items: body.items,
           aiStructure: body.aiStructure,
+          ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
           ...(session.sessionId ? { sessionId: session.sessionId } : {}),
           // The worker files the proposal: it needs the acting agent to
           // attribute it, exactly as /import/analyze does.
@@ -523,6 +582,16 @@ export function registerCaptureRoutes(app: HubHono): void {
       if (!job || job.userId !== userId) {
         return c.json({ error: "No such corpus-import job" }, 404);
       }
+      // A scoped key reads only the job IT queued (the enqueue door stamps
+      // its key on the job): the person's other runs stay out of its reach.
+      // Without this door a scoped key (an agent's, the CLI's computer key)
+      // could not follow its own import at all (dogfood 14 Dec 2026).
+      if (
+        isFencedGrant(getRequestGrant()) &&
+        (!job.apiKeyId || job.apiKeyId !== getRequestApiKeyId())
+      ) {
+        return c.json({ error: "No such corpus-import job" }, 404);
+      }
 
       // ADDITIVE: the job's own output — the worker's ImportCorpusResult
       // (proposalId + quality counts + warn/blocker findings). Without it
@@ -530,20 +599,40 @@ export function registerCaptureRoutes(app: HubHono): void {
       // 1 of 3 files and recorded filesFailed: 2 on the proposal was reported
       // as a clean success. Absence (older pod, or job not finished) is
       // `null` = UNKNOWN, and consumers must not read it as "nothing failed".
-      const output =
-        (job.output as Record<string, unknown> | null | undefined) ?? null;
+      // Only a COMPLETED job's result, projected: a failed job's pg-boss
+      // output is its serialized error (stack included).
+      const output = corpusJobOutputForPoll(job.state, job.output);
 
-      // ADDITIVE: why a job has not started. A run sat 49 minutes in
-      // `created` and the poller could print nothing but that word.
+      // ADDITIVE: why a job has not started (a run sat 49 minutes in
+      // `created` and the poller could print nothing but that word), and the
+      // run session's progress (one run = one session). Read together; a
+      // failed progress read degrades that field (`progressUnreadable`),
+      // never the whole answer.
       const waitingState = job.state === "created" || job.state === "retry";
+      const [counts, progressRead] = await Promise.all([
+        waitingState ? readCorpusQueueCounts(getBoss()) : null,
+        job.sessionId
+          ? readCorpusRunProgress(job.sessionId, userId).then(
+              (progress) => ({ ok: true as const, progress }),
+              (err: unknown) => {
+                logger.warn(
+                  { err, jobId, sessionId: job.sessionId },
+                  "corpus job poll: run progress unreadable"
+                );
+                return { ok: false as const, progress: null };
+              }
+            )
+          : { ok: true as const, progress: null },
+      ]);
       const waiting = waitingState
         ? describeCorpusWait({
             state: job.state,
             createdOn: job.createdOn,
             now: Date.now(),
-            counts: await readCorpusQueueCounts(getBoss()),
+            counts,
           })
         : null;
+      const progress = progressRead.progress;
 
       return c.json({
         jobId,
@@ -553,6 +642,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         completedOn: isoOrNull(job.completedOn),
         waiting,
         output,
+        sessionId: job.sessionId ?? null,
+        progress,
+        ...(progressRead.ok ? {} : { progressUnreadable: true }),
       });
     } catch (err) {
       logger.error({ err, userId, jobId }, "GET /import/corpus-job failed");
@@ -1229,6 +1321,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         projectId: body.projectId ?? null,
         forceSession: body.forceSession,
         previewOnly: body.previewOnly,
+        ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
       });
 
       logger.info(

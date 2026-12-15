@@ -407,17 +407,20 @@ export function grantRoleLineage(
   return role?.stored ? role.id : undefined;
 }
 
-/** The role whose permissions equal the draft's (by value), if any. */
+/**
+ * The role whose permissions equal the draft's (by value), if any. Compared
+ * as SETS of canonical patterns: the canonical order ranks patterns by the
+ * catalog, and patterns the catalog does not rank (gate verbs) tie, so the
+ * same list stored in another order must still match.
+ */
 export function matchGrantRole(
   draft: GrantDraft,
   roles: readonly GrantRole[] = GRANT_PRESETS
 ): GrantRole | undefined {
-  const mine = normalizeGrantPermissions(draft.permissions);
+  const mine = new Set(normalizeGrantPermissions(draft.permissions));
   return roles.find((r) => {
-    const theirs = normalizeGrantPermissions(r.grant.permissions);
-    return (
-      theirs.length === mine.length && theirs.every((p, i) => p === mine[i])
-    );
+    const theirs = new Set(normalizeGrantPermissions(r.grant.permissions));
+    return theirs.size === mine.size && [...theirs].every((p) => mine.has(p));
   });
 }
 

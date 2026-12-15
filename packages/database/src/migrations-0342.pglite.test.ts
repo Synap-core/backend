@@ -40,6 +40,10 @@ const M0497 = readFileSync(
   resolve(HERE, "../migrations/0497_session_runners_run_end.sql"),
   "utf8"
 );
+const M0510 = readFileSync(
+  resolve(HERE, "../migrations/0510_session_runners_fence.sql"),
+  "utf8"
+);
 const BASELINE = readFileSync(
   resolve(HERE, "../migrations/0000_baseline_schema.sql"),
   "utf8"
@@ -64,16 +68,19 @@ describe("migration 0342 — session_runners", () => {
     await pg.exec(M0389);
     await pg.exec(M0497);
     await pg.exec(M0497);
+    await pg.exec(M0510);
+    await pg.exec(M0510);
     const cols = await pg.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'session_runners'`
     );
-    expect(declaredColumns.length).toBe(22);
+    expect(declaredColumns.length).toBe(25);
     expect(cols.rows.map((r) => r.column_name).sort()).toEqual(
       [...declaredColumns].sort()
     );
     expect(declaredIndexes).toEqual([
       "idx_session_runners_session_seen",
       "idx_session_runners_client",
+      "idx_session_runners_process",
     ]);
     const idx = await pg.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'session_runners'`
@@ -115,6 +122,7 @@ describe("migration 0342 — session_runners", () => {
     expect(baselineCreate.length).toBeGreaterThan(300);
     expect(BASELINE).toContain('"idx_session_runners_session_seen"');
     expect(BASELINE).toContain('"idx_session_runners_client"');
+    expect(BASELINE).toContain('"idx_session_runners_process"');
     const shape = async (setup: string) => {
       const pg = new PGlite();
       await pg.exec(SESSIONS_STUB);
@@ -131,7 +139,7 @@ describe("migration 0342 — session_runners", () => {
     };
     const fromBaseline = await shape(baselineCreate);
     expect(fromBaseline).toEqual(
-      await shape(M0342 + M0373 + M0384 + M0389 + M0497)
+      await shape(M0342 + M0373 + M0384 + M0389 + M0497 + M0510)
     );
     expect(fromBaseline.pk).toEqual([
       "client_key",
@@ -150,6 +158,9 @@ describe("migration 0342 — session_runners", () => {
         "state_reported_at",
         "provider",
         "launched_by",
+        "run_epoch",
+        "fenced_at",
+        "fenced_by",
       ])
     );
   }, 60_000);
