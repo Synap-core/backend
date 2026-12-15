@@ -6,7 +6,9 @@
  *     lists it: the negative control);
  *   - the history read returns it, with who, when and why, `live: false`;
  *   - a successor makes a link `replaced`, not live;
- *   - a settle snapshot is the outcome of a live link.
+ *   - a settle snapshot is the outcome of a live link;
+ *   - `createLink` / `createLinks` write `state = 'active'` themselves, so a
+ *     row they make reads as live with no column default to lean on.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -50,7 +52,7 @@ import {
   workspaces,
 } from "@synap/database";
 import { readEdgeViews } from "../edge-view-read.js";
-import { getLinksFor } from "../links-service.js";
+import { createLink, createLinks, getLinksFor } from "../links-service.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-edges";
@@ -172,5 +174,32 @@ describe("the edge read", () => {
       type: "blocked_by",
       from: { kind: "session", id: S },
     });
+  });
+});
+
+describe("the older link writers", () => {
+  it("write the live state themselves: a row they make reads as live with no column default", async () => {
+    // Production has the default (0495); a table without it proves the
+    // writer, not the default, said `active` (a writer that leaves it out
+    // stores NULL here, which no live read returns).
+    await h.client!.exec(`alter table links alter column state drop default`);
+    await h.client!.exec(
+      `create unique index if not exists links_unique_edge_active on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+    );
+    const child = randomUUID();
+    const edge = (to: string) => ({
+      workspaceId: null,
+      fromType: "session" as const,
+      fromId: child,
+      toType: "session" as const,
+      toId: to,
+      linkType: "spawned_from" as const,
+    });
+    const one = await createLink(edge(randomUUID()));
+    const many = await createLinks([edge(randomUUID()), edge(randomUUID())]);
+    expect(one?.state).toBe("active");
+    expect(many.map((l) => l.state)).toEqual(["active", "active"]);
+    const panel = await getLinksFor(USER, "session", child);
+    expect(panel).toHaveLength(3);
   });
 });

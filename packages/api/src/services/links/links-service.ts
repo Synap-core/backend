@@ -475,6 +475,9 @@ export async function createLink(
       toId: input.toId,
       linkType: input.linkType,
       metadata: input.metadata ?? {},
+      // Written, never left to the column default: what is live is what
+      // `liveLinkWhere` reads (links plan L4).
+      state: "active" as const,
     })
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning();
@@ -506,6 +509,7 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
         toId: input.toId,
         linkType: input.linkType,
         metadata: input.metadata ?? {},
+        state: "active" as const,
       }))
     )
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
