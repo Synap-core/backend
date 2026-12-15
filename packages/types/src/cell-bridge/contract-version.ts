@@ -192,5 +192,24 @@
  *      `limit`), what is dated in the window across kinds, lean
  *      (`entitiesWindowAnswer`), on a project read once
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`)
+ *  34  a channel (`chat-turn.ts`, decision 75771780 "Chat inside a renderer
+ *      frame"): the reads `chat.channel` (`channelId`, `includeContext`:
+ *      `chat.getChannel`'s answer), `chat.messages` (`channelId`, `cursor`,
+ *      `limit` at most `CHAT_MESSAGES_FRAME_MAX_LIMIT`: `chat.getMessages`'
+ *      answer) and `chat.members` (`channelId`: `chat.listRoomMembers`'
+ *      answer), each the procedure's own so the app's room runs on its own
+ *      hooks; and the live op `chat.send`, declared only by a renderer
+ *      bundle from Synap: the frame sends `synap:turn:send` / `cancel`, the
+ *      host sends the message AS THE PERSON in the channel ITS page shows
+ *      (`POST /api/chat/turns`) and relays the turn as `synap:turn:event`,
+ *      then one `done` or `failed`. A bundle built for 34 declares it; a pod
+ *      on 33 would refuse the op, so it holds the bundle. From 34 a bundle
+ *      has two size limits (founder, 14 Dec 2026): what ONE frame embeds
+ *      (`RENDERER_BUNDLE_MAX_VIEW_BYTES`, 16 MB: the React modules and the
+ *      tokens, the cell, the kit and the layers it embeds; a layer fetched on
+ *      demand does not count) and the whole pack
+ *      (`RENDERER_BUNDLE_MAX_PACK_BYTES`, 256 MB), where 33 held the whole
+ *      bundle to 16 MB. A pod on 33 would refuse a pack past 16 MB, so it
+ *      holds it; from 34 the shape also holds both limits.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 33;
+export const CELL_BRIDGE_CONTRACT_VERSION = 34;

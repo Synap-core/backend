@@ -238,6 +238,91 @@ interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
 }
 
+/**
+ * The most text the intelligence service's structure door reads in one call
+ * (`text` max 8000 in its schema), with room for nothing else to overflow.
+ * Dogfood, 14 Dec 2026: every note over it came back unstructured (20 of
+ * 239 notes of the founder's vault are over 12 KB).
+ */
+export const STRUCTURE_TEXT_MAX = 7_500;
+
+type StructureAnswer = NonNullable<
+  Awaited<ReturnType<StructureCapableClient["structure"]>>
+>;
+
+/**
+ * A note's body in parts of at most `max` characters, cut between sections
+ * (a heading line), then between paragraphs, then at a space, never inside a
+ * word when a space exists. One part when it fits. Pure.
+ */
+export function splitForStructure(body: string, max: number): string[] {
+  if (body.length <= max) return [body];
+  // Blocks: a heading starts a new block; blank lines separate paragraphs.
+  const blocks: string[] = [];
+  let current: string[] = [];
+  for (const line of body.split("\n")) {
+    if (/^#{1,6}\s/.test(line) && current.length > 0) {
+      blocks.push(current.join("\n"));
+      current = [];
+    }
+    current.push(line);
+  }
+  if (current.length > 0) blocks.push(current.join("\n"));
+  const pieces = blocks.flatMap((b) =>
+    b.length <= max ? [b] : b.split(/\n\s*\n/)
+  );
+  const parts: string[] = [];
+  let acc = "";
+  const flush = () => {
+    if (acc.trim()) parts.push(acc);
+    acc = "";
+  };
+  for (const piece of pieces) {
+    let rest = piece;
+    while (rest.length > max) {
+      flush();
+      const cut = rest.lastIndexOf(" ", max);
+      const at = cut > max / 2 ? cut : max;
+      parts.push(rest.slice(0, at));
+      rest = rest.slice(at).replace(/^\s+/, "");
+    }
+    if (acc && acc.length + 2 + rest.length > max) flush();
+    acc = acc ? `${acc}\n\n${rest}` : rest;
+  }
+  flush();
+  return parts;
+}
+
+/**
+ * The answers of a note's parts as ONE answer: each part's temp ids kept
+ * apart (`p<k>:`), the first space and project suggested, the run facts of
+ * the first part. Null when no part answered.
+ */
+function mergeStructureAnswers(
+  answers: ReadonlyArray<StructureAnswer>
+): StructureAnswer | null {
+  if (answers.length === 0) return null;
+  if (answers.length === 1) return answers[0]!;
+  const tag = (k: number, id: string) => `p${k}:${id}`;
+  return {
+    entities: answers.flatMap((a, k) =>
+      a.entities.map((e) => ({ ...e, tempId: tag(k, e.tempId) }))
+    ),
+    relations: answers.flatMap((a, k) =>
+      (a.relations ?? []).map((r) => ({
+        ...r,
+        sourceTempId: tag(k, r.sourceTempId),
+        targetTempId: tag(k, r.targetTempId),
+      }))
+    ),
+    targetWorkspaceId:
+      answers.find((a) => a.targetWorkspaceId)?.targetWorkspaceId ?? null,
+    targetProjectId:
+      answers.find((a) => a.targetProjectId)?.targetProjectId ?? null,
+    ...(answers[0]!.meta ? { meta: answers[0]!.meta } : {}),
+  };
+}
+
 /** An item as a person names it: its file, else its folder path and title. */
 const itemName = (item: ImportItem): string =>
   item.sourceFile ?? [...item.path, item.title].filter(Boolean).join("/");
@@ -397,9 +482,9 @@ export async function deepStructureImportItems(
         const item = items[i];
         if (!item.body || !item.body.trim()) return;
         const context = importItemMetadataBlock(item);
-        const call = () =>
+        const call = (text: string) =>
           client.structure({
-            text: item.body,
+            text,
             ...(context ? { context } : {}),
             ...(opts.instructions ? { instructions: opts.instructions } : {}),
             hints: {
@@ -410,10 +495,18 @@ export async function deepStructureImportItems(
             },
             timeoutMs,
           });
+        // The structure door reads at most STRUCTURE_TEXT_MAX characters: a
+        // longer note is read part by part (its sections), and what each part
+        // yields is merged into the note's one graph.
+        const parts = splitForStructure(item.body, STRUCTURE_TEXT_MAX);
         try {
-          let res = await call();
-          if (!res) res = await call(); // one retry on null (timeout/transient)
-          extracted[i] = res;
+          const answers: StructureAnswer[] = [];
+          for (const part of parts) {
+            let res = await call(part);
+            if (!res) res = await call(part); // one retry on null (timeout/transient)
+            if (res && Array.isArray(res.entities)) answers.push(res);
+          }
+          extracted[i] = mergeStructureAnswers(answers);
         } catch (err) {
           deps.logger.warn(
             { err, title: item.title },

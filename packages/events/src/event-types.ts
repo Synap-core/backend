@@ -533,16 +533,19 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
-  // ── Links (the dependency door) ──────────────────────────────────────────
-  // Emitted by THE dependency door (`services/links/dependency-links.ts`) for
-  // `blocked_by` (X waits on Y, any unit-of-work kinds) and `replaces` edges.
-  // data: { linkType, fromType, fromId, toType, toId }.
+  // ── Links (THE link write door) ──────────────────────────────────────────
+  // Owed by THE link write door (`api/services/links/links-service.ts`, plan
+  // "Links keep their history" L2) in the write's transaction, for every link
+  // type it writes (`blocked_by`, `replaces`, `serves`, `uses`, `advances`,
+  // `attaches`, `produced`, …: filter on `linkType`).
+  // data: { linkType, fromType, fromId, toType, toId } (+ `reason` on a
+  // release, a void or a delete).
   LINK_CREATED: {
     type: "link.create.completed",
-    label: "Dependency declared",
+    label: "Link added",
     domain: "Links",
     description:
-      "A unit of work was marked as blocked by (or replacing) another.",
+      "Two things were linked: a unit of work blocked by (or replacing) another, a goal served, a space used, a surface attached.",
     filterKeys: ["linkType", "fromType", "toType"],
     subject: { type: "link", id: "the `links` row (the edge)" },
     payload: P.LinkPayload,
@@ -553,12 +556,41 @@ const EmittedEventTypes = {
   },
   LINK_DELETED: {
     type: "link.delete.completed",
-    label: "Dependency removed",
+    label: "Link removed",
     domain: "Links",
-    description: "A blocked-by (or replaces) edge was removed.",
+    description:
+      "A link was deleted, with its reason (a mistake, an undo, a revert, a merge, an uninstall).",
     filterKeys: ["linkType", "fromType", "toType"],
     subject: { type: "link", id: "the `links` row (the edge)" },
     payload: P.LinkPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  LINK_RELEASED: {
+    type: "link.release.completed",
+    label: "Link released",
+    domain: "Links",
+    description:
+      "A link held and was let go (a dependency dropped, an assignment ended); the link is kept with who, when and why.",
+    filterKeys: ["linkType", "fromType", "toType"],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkEndedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  LINK_VOIDED: {
+    type: "link.void.completed",
+    label: "Link voided",
+    domain: "Links",
+    description:
+      "A link was made by mistake: kept on record, counted by no reader.",
+    filterKeys: ["linkType", "fromType", "toType"],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkEndedPayload,
     source: "pod",
     class: "fact",
     reach: "fan-out",

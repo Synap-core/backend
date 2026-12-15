@@ -97,11 +97,12 @@ import {
   type RendererBundleHostModules,
 } from "@synap-core/types/renderables";
 import {
+  CELL_BRIDGE_LIVE_OP_NAMES,
   CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
   CELL_PRESENTATION_CONFIG_KEY,
-  FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
+  isCellBridgeLiveOp,
   isCellBridgePersonWriteOp,
   isCellBridgeReadOp,
   parseDeclaredWrites,
@@ -116,6 +117,10 @@ import {
   startRendererInstallTimer,
   type RendererInstallTimer,
 } from "./install-timing.js";
+import {
+  RENDERER_BUNDLE_PUBLIC_PART,
+  rendererBundlePart,
+} from "./renderer-bundle-part.js";
 import {
   keepDefaultPackAfterInstall,
   RENDERER_PACKS_LOCK_KEY,
@@ -256,6 +261,22 @@ export async function readInstalledRendererBundleVersion(
   return row?.version ?? null;
 }
 
+/** The part of `slug` this pod runs: `full`, `public`, or null when none is installed. */
+export async function installedRendererBundlePart(
+  slug: string
+): Promise<"full" | typeof RENDERER_BUNDLE_PUBLIC_PART | null> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ part: rendererBundles.part })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  if (!row) return null;
+  return row.part === RENDERER_BUNDLE_PUBLIC_PART
+    ? RENDERER_BUNDLE_PUBLIC_PART
+    : "full";
+}
+
 export async function installRendererBundle(
   definition: unknown,
   options: InstallRendererBundleOptions
@@ -335,14 +356,14 @@ async function installTimed(
   const roomCells = def.cells
     .filter((cell) =>
       (writesByKey.get(cell.key) ?? []).some(
-        (w) => w.op === FRAME_ROOM_OP || isCellBridgePersonWriteOp(w.op)
+        (w) => isCellBridgeLiveOp(w.op) || isCellBridgePersonWriteOp(w.op)
       )
     )
     .map((cell) => cell.key);
   if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Only a renderer bundle from Synap may join a document's live room or act for the person (${FRAME_ROOM_OP}, ${[...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      message: `Only a renderer bundle from Synap may join a document's live room, send in a channel or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
     });
   }
@@ -502,6 +523,8 @@ async function installTimed(
           reactVersion: def.reactVersion,
           kitExports: def.kitExports,
           defaults: def.defaults,
+          // Which part runs (0524): the public part, or the full bundle.
+          part: rendererBundlePart(def),
           source: options.source,
           installedBy: options.userId,
         };

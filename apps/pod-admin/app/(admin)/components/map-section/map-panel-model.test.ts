@@ -488,12 +488,11 @@ describe("the panel at rest", () => {
     ]);
   });
 
-  it("a member: only the cards of pages a member opens, no Earlier door", () => {
+  it("a member: no card of a section that is not theirs, no Earlier door", () => {
+    // Engine is out of a member's menu (founder, 15 Dec 2026, managed pods
+    // U3): its pages open by link, but its map is the pod runner's.
     const engine = restFor("engine", "member");
-    expect(engine.cards.map((c) => c.page.id)).toEqual([
-      "processes",
-      "automations",
-    ]);
+    expect(engine.cards).toEqual([]);
     expect(engine.earlier).toBeNull();
     // Kinds and Entities are admin pages: a member's Data holds no card.
     expect(restFor("data", "member").cards).toEqual([]);

@@ -479,22 +479,35 @@ function diffFields(
       }
       continue;
     }
-    const nowHash = importValueHash(value);
-    if (then?.[field] === nowHash) continue; // the file did not change it
+    // A short body the AI path recorded as `body` (its note carries the text
+    // as `content` on the op) and the pod keeps as the `content` property:
+    // the file's `content` is that body, compared as one.
+    const bodyAlias =
+      field === "content" &&
+      typeof value === "string" &&
+      then?.content === undefined &&
+      then?.body !== undefined;
+    const key = bodyAlias ? "body" : field;
+    const hashOf = (v: unknown) =>
+      bodyAlias
+        ? importBodyHash(typeof v === "string" ? v : "", op.title)
+        : importValueHash(v);
+    const nowHash = hashOf(value);
+    if (then?.[key] === nowHash) continue; // the file did not change it
     const podValue =
       field === "title" ? current?.title : current?.properties[field];
-    if (importValueHash(podValue) === nowHash) {
-      baseline[field] = nowHash; // already what the file says
+    if (hashOf(podValue) === nowHash) {
+      baseline[key] = nowHash; // already what the file says
       continue;
     }
     const podUntouched =
-      then?.[field] !== undefined
-        ? importValueHash(podValue) === then[field]
+      then?.[key] !== undefined
+        ? hashOf(podValue) === then[key]
         : isEmptyValue(podValue);
     if (podUntouched) {
       if (field === "title") newTitle = value as string;
       else updates[field] = value;
-      baseline[field] = nowHash;
+      baseline[key] = nowHash;
       fields.push({
         field,
         before: excerpt(podValue),

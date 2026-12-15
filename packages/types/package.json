@@ -20,7 +20,7 @@
     "drizzle"
   ],
   "author": "Synap Team",
-  "license": "FSL-1.1-ALv2",
+  "license": "MIT",
   "files": [
     "dist",
     "src",

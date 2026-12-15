@@ -283,7 +283,23 @@ export const CELL_BRIDGE_READ_OPS = {
     "limit",
   ],
   "entities.window": ["from", "to", "statusCategories", "timeZone", "limit"],
+  // A CHANNEL (frame contract 34, `chat-turn.ts`): the room a page shows,
+  // read as its own page reads it, so the app's room (`RoomView`) runs in a
+  // frame on its own tRPC hooks. `chat.channel` is `chat.getChannel` (the
+  // channel, its linked object and its type, which say whether the person may
+  // write; its context items when `includeContext` is true); `chat.messages` is `chat.getMessages`, one
+  // keyset page, newest first (`cursor`: the last id of the previous page),
+  // at most `CHAT_MESSAGES_FRAME_MAX_LIMIT` a page; `chat.members` is
+  // `chat.listRoomMembers` (who is in the room: the authors' names and kinds).
+  // All on the viewer's floor (the channel visibility rule), one object by
+  // its id: no lens.
+  "chat.channel": ["channelId", "includeContext"],
+  "chat.messages": ["channelId", "cursor", "limit"],
+  "chat.members": ["channelId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/** The most messages one `chat.messages` page carries. */
+export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 
@@ -488,6 +504,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",
   "entities.window": "filters",
+  // One channel by its id, and its messages (frame contract 34).
+  "chat.channel": "unaffected",
+  "chat.messages": "unaffected",
+  "chat.members": "unaffected",
 };
 
 /**

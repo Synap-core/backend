@@ -32,7 +32,8 @@ const violation = (r: unknown) =>
 describe("the live op", () => {
   it("is document.room, in its own table: not a read, not a write", () => {
     expect(FRAME_ROOM_OP).toBe("document.room");
-    expect(CELL_BRIDGE_LIVE_OP_NAMES).toEqual(["document.room"]);
+    // Frame contract 34 adds the channel's send (`chat-turn.ts`).
+    expect(CELL_BRIDGE_LIVE_OP_NAMES).toEqual(["document.room", "chat.send"]);
     expect(isCellBridgeLiveOp("document.room")).toBe(true);
     expect(isCellBridgeLiveOp("toString")).toBe(false);
     expect(isCellBridgeReadOp("document.room")).toBe(false);

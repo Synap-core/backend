@@ -32,6 +32,20 @@ describe("buildImportQualityReport", () => {
     );
   });
 
+  it("says plainly when a run asked for the AI was read without it", () => {
+    const q = buildImportQualityReport({
+      operations: [
+        { op: "create_entity", ref: "t1", profileSlug: "note", title: "A" },
+      ],
+      stats: {
+        aiFallback: "the AI that structures notes could not be reached",
+      },
+    });
+    const f = q.findings.find((x) => x.id === "ai-unavailable");
+    expect(f?.severity).toBe("warn");
+    expect(f?.message).toContain("Read without the AI");
+  });
+
   it("names the empty files it skipped", () => {
     const q = buildImportQualityReport({
       operations: [
@@ -42,6 +56,7 @@ describe("buildImportQualityReport", () => {
     const f = q.findings.find((x) => x.id === "empty-files");
     expect(f?.severity).toBe("warn");
     expect(f?.message).toContain("Ethica/Schemas.md");
+    expect(q.counts.filesEmpty).toBe(1);
   });
 
   it("names the files imported as plain notes and counts them apart from failures", () => {

@@ -74,6 +74,12 @@ import {
 } from "../../utils/entity-property-diff.js";
 import { SESSION_UNDO_COLUMNS } from "../focus-sessions/session-undo.js";
 import { removeProjectPillarEdges } from "../../utils/project-workspace.js";
+import {
+  deleteLinks,
+  mergeLinkWrites,
+  type LinkActor,
+  type LinkWrite,
+} from "../links/links-service.js";
 import { documentOwnedByAnotherObject } from "../entity-body/document-ownership.js";
 
 export type RevertTarget =
@@ -293,6 +299,12 @@ export interface SafeRevertOptions {
     tx: RevertTransaction,
     result: SafeRevertResult
   ) => Promise<void>;
+  /**
+   * Who the undo is for: the links it removes go through THE link door
+   * (`links-service.ts`), which owes their `link.delete.completed`
+   * (reason `undo`) in this transaction and names this person.
+   */
+  actor: LinkActor;
   database?: Database;
 }
 
@@ -321,6 +333,9 @@ interface InspectContext {
   sessionId: string | null;
   subjectEntityId: string | null;
   pass: RevertPass | null;
+  actor: LinkActor;
+  /** The door's link writes this undo made: their after-commit runs once it commits. */
+  linkWrites: LinkWrite[];
 }
 
 function changedAfter(ts: Date | null | undefined, since: Date | null) {
@@ -1056,17 +1071,21 @@ async function apply(
         .where(and(eq(entities.id, target.id), isNull(entities.deletedAt)));
       if (ctx.sessionId) {
         // The session did not produce it any more.
-        await tx
-          .delete(links)
-          .where(
-            and(
-              eq(links.fromType, "session"),
-              eq(links.fromId, ctx.sessionId),
-              eq(links.toType, "entity"),
-              eq(links.toId, target.id),
-              eq(links.linkType, "produced")
-            )
-          );
+        ctx.linkWrites.push(
+          await deleteLinks(
+            tx,
+            {
+              edge: {
+                fromType: "session",
+                fromId: ctx.sessionId,
+                toType: "entity",
+                toId: target.id,
+                linkType: "produced",
+              },
+            },
+            { actor: ctx.actor, reason: "undo" }
+          )
+        );
       }
       return;
     case "automation":
@@ -1120,10 +1139,13 @@ async function apply(
         .where(eq(projects.id, target.id));
       return;
     case "link": {
-      const [removed] = await tx
-        .delete(links)
-        .where(eq(links.id, target.id))
-        .returning();
+      const write = await deleteLinks(
+        tx,
+        { ids: [target.id] },
+        { actor: ctx.actor, reason: "undo" }
+      );
+      ctx.linkWrites.push(write);
+      const removed = write.rows[0];
       // A reverted `project --uses--> workspace` edge takes the project's
       // goals' pillar edges to that space with it, as the unlink door does.
       if (
@@ -1131,10 +1153,13 @@ async function apply(
         removed.fromType === "project" &&
         removed.toType === "workspace"
       ) {
-        await removeProjectPillarEdges(tx, {
-          projectId: removed.fromId,
-          workspaceId: removed.toId,
-        });
+        ctx.linkWrites.push(
+          await removeProjectPillarEdges(
+            tx,
+            { projectId: removed.fromId, workspaceId: removed.toId },
+            { actor: ctx.actor, reason: "undo" }
+          )
+        );
       }
       return;
     }
@@ -1174,6 +1199,8 @@ export async function safeRevert(
     sessionId: opts.sessionId ?? null,
     subjectEntityId: opts.subjectEntityId ?? null,
     pass: opts.touchedByPass ?? null,
+    actor: opts.actor,
+    linkWrites: [],
   };
 
   const result = await database.transaction(async (tx) => {
@@ -1201,6 +1228,9 @@ export async function safeRevert(
     await opts.alsoInTransaction?.(tx, result);
     return result;
   });
+  // The links it removed: their events, now the undo has committed (a
+  // rolled-back undo leaves no write here: `linkWrites` is only read after).
+  await mergeLinkWrites(...ctx.linkWrites).afterCommit();
   await tearDownArchivedPlaybooks(database, result.reverted);
   return result;
 }

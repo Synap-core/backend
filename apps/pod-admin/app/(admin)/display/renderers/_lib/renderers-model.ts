@@ -72,6 +72,11 @@ const REFUSAL_BY_REASON: Readonly<Record<string, RenderersRefusal>> = {
   renderer_bundle_pod_not_live: "pod_not_live",
   // No words of its own: a failed Update shows the pod's sentence (`why`).
   renderer_bundle_version_gone: "failed",
+  // The public part (design 543b45b7): one asked over the full bundle, or
+  // under its own slug, shows the pod's sentence. "No public part" never
+  // reaches the card (the pod's own refusal stands); mapped for the parity.
+  renderer_bundle_public_part_refused: "failed",
+  renderer_bundle_no_public_part: "failed",
   RENDERER_BUNDLE_REQUIRES_UNMET: "needs_newer_pod",
 };
 

@@ -30,6 +30,8 @@ export type ImportQualityReport = {
     filesFailed?: number;
     /** Files imported as their own note only: the model gave no answer. */
     filesNotStructured?: number;
+    /** Empty files: nothing to import, skipped and named. */
+    filesEmpty?: number;
     createEntities: number;
     createRelations: number;
     containers: number;
@@ -195,6 +197,14 @@ export function buildImportQualityReport(
     });
   }
 
+  if (typeof stats.aiFallback === "string" && stats.aiFallback) {
+    findings.push({
+      id: "ai-unavailable",
+      severity: "warn",
+      message: `Read without the AI: ${stats.aiFallback}. Each file is one note, nothing was drawn out of it; run the import again later to structure it.`,
+    });
+  }
+
   if (emptySkipped && emptySkipped.length > 0) {
     const n = emptySkipped.length;
     findings.push({
@@ -341,6 +351,9 @@ export function buildImportQualityReport(
       filesFailed,
       ...(notStructured !== undefined
         ? { filesNotStructured: notStructured.length }
+        : {}),
+      ...(emptySkipped !== undefined
+        ? { filesEmpty: emptySkipped.length }
         : {}),
       createEntities: creates.length,
       createRelations: relations.length,

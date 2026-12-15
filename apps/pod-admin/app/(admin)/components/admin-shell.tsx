@@ -36,7 +36,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ConsoleRole } from "../../../lib/route-policy";
+import type { ConsoleRole, OperationsChoice } from "../../../lib/route-policy";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
 import { BesideHost } from "../../_lib/beside/beside-host";
 import { BesideSlot } from "../../_lib/beside/beside-panel";
@@ -47,7 +47,7 @@ import {
 import { ShellNavDrawer, ShellSideNav } from "./scope-nav/shell-nav";
 import { MemberPreviewBanner, MemberPreviewProvider } from "./member-preview";
 import { TopNav } from "./top-nav";
-import { useConsoleRole } from "./side-nav-role";
+import { OwnerOperationsProvider, useConsoleRole } from "./side-nav-role";
 import { useAttentionLive } from "./use-attention-live";
 
 /**
@@ -68,6 +68,8 @@ interface AdminShellProps {
   operatorName?: string;
   podHost?: string;
   role: ConsoleRole;
+  /** The pod owner's "Show pod operations" choice; null for anyone else. */
+  operations: OperationsChoice | null;
   children: ReactNode;
 }
 
@@ -76,6 +78,7 @@ export function AdminShell({
   operatorName,
   podHost,
   role,
+  operations,
   children,
 }: AdminShellProps) {
   const [navOpen, setNavOpen] = useState(false);
@@ -88,37 +91,39 @@ export function AdminShell({
 
   return (
     <MemberPreviewProvider realRole={role}>
-      <ConsoleRoleToCommandBar />
-      <OperatorEmailContext.Provider value={operatorEmail}>
-        <div className="flex h-dvh min-h-0 flex-col">
-          <TopNav
-            operatorEmail={operatorEmail}
-            podHost={podHost}
-            onOpenSearch={openSearch}
-            onOpenNav={() => setNavOpen(true)}
-          />
-          <BesideHost email={operatorEmail} canSwitchOff>
-            <div className="flex min-h-0 flex-1">
-              <ShellSideNav />
-              <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-                <MemberPreviewBanner />
-                <DeviceLinkRequests placement="banner" />
-                {children}
-              </main>
-              {/* An object a page opens, beside it (`app/_lib/beside`). */}
-              <BesideSlot placement="shell" />
-            </div>
-          </BesideHost>
-          <ShellNavDrawer
-            isOpen={navOpen}
-            onClose={closeNav}
-            onOpenSearch={openSearch}
-            podHost={podHost}
-            operatorEmail={operatorEmail}
-            operatorName={operatorName}
-          />
-        </div>
-      </OperatorEmailContext.Provider>
+      <OwnerOperationsProvider choice={operations}>
+        <ConsoleRoleToCommandBar />
+        <OperatorEmailContext.Provider value={operatorEmail}>
+          <div className="flex h-dvh min-h-0 flex-col">
+            <TopNav
+              operatorEmail={operatorEmail}
+              podHost={podHost}
+              onOpenSearch={openSearch}
+              onOpenNav={() => setNavOpen(true)}
+            />
+            <BesideHost email={operatorEmail} canSwitchOff>
+              <div className="flex min-h-0 flex-1">
+                <ShellSideNav />
+                <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+                  <MemberPreviewBanner />
+                  <DeviceLinkRequests placement="banner" />
+                  {children}
+                </main>
+                {/* An object a page opens, beside it (`app/_lib/beside`). */}
+                <BesideSlot placement="shell" />
+              </div>
+            </BesideHost>
+            <ShellNavDrawer
+              isOpen={navOpen}
+              onClose={closeNav}
+              onOpenSearch={openSearch}
+              podHost={podHost}
+              operatorEmail={operatorEmail}
+              operatorName={operatorName}
+            />
+          </div>
+        </OperatorEmailContext.Provider>
+      </OwnerOperationsProvider>
     </MemberPreviewProvider>
   );
 }

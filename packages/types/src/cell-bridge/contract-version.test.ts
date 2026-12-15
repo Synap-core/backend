@@ -27,6 +27,8 @@ import {
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
+  FRAME_TURN_MESSAGE_TYPES,
+  FRAME_TURN_PROTOCOL_VERSION,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
 import {
@@ -34,6 +36,8 @@ import {
   HOST_SLOT_DEFAULT_SLOTS,
   RENDERER_BUNDLE_KIT_LAYER,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
+  RENDERER_BUNDLE_MAX_PACK_BYTES,
+  RENDERER_BUNDLE_MAX_VIEW_BYTES,
 } from "../renderables/renderer-bundle.js";
 
 /**
@@ -68,6 +72,10 @@ import {
  * 32 adds `relations.from` and its list param `sourceIds`.
  * 33 adds the time reads `events.window` and `entities.window` and the list
  * params `subjectIds`, `types` and `subjectTypes`.
+ * 34 adds the channel reads `chat.channel`, `chat.messages` and
+ * `chat.members`, the live op
+ * `chat.send` and its turn messages (`turn`), and the two size limits
+ * (`maxViewBytes`, `maxPackBytes`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -102,6 +110,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   31: "2c0bb570a5f9af28d7b6fad43ad348bd85343c38371fb1f9d831ad09f2963741",
   32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
   33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
+  34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
 };
 
 describe("the frame contract's version", () => {
@@ -115,6 +124,7 @@ describe("the frame contract's version", () => {
           messages: [FRAME_CONTEXT_TYPE, FRAME_CONTEXT_RESULT_TYPE],
           live: CELL_BRIDGE_LIVE_OPS,
           room: [FRAME_ROOM_PROTOCOL_VERSION, ...FRAME_ROOM_MESSAGE_TYPES],
+          turn: [FRAME_TURN_PROTOCOL_VERSION, ...FRAME_TURN_MESSAGE_TYPES],
           kitLayer: RENDERER_BUNDLE_KIT_LAYER.source,
           projectSpaceOps: [...CELL_BRIDGE_PROJECT_SPACE_OPS].sort(),
           listParams: [...CELL_BRIDGE_LIST_PARAMS].sort(),
@@ -125,6 +135,8 @@ describe("the frame contract's version", () => {
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
+          maxViewBytes: RENDERER_BUNDLE_MAX_VIEW_BYTES,
+          maxPackBytes: RENDERER_BUNDLE_MAX_PACK_BYTES,
           projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
           enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
           hostSlots: HOST_SLOT_DEFAULT_SLOTS,

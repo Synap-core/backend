@@ -1,5 +1,6 @@
 import {
   db,
+  focusSessions,
   linkEntityToProject,
   proposals,
   ProposalStatus,
@@ -50,6 +51,30 @@ export interface ImportSessionResolution {
   error?: string;
 }
 
+/**
+ * Is this session an import run: one an import door minted (its intake door
+ * is `import`) or a curate import (`importCuration`)? A read failure says no:
+ * the import then mints its own run, a child of that session, never writes
+ * into a session it could not read.
+ */
+async function isImportRunSession(sessionId: string): Promise<boolean> {
+  try {
+    const [row] = await db
+      .select({ metadata: focusSessions.metadata })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .limit(1);
+    const m = (row?.metadata ?? {}) as {
+      intake?: { door?: unknown };
+      importCuration?: unknown;
+    };
+    return m.intake?.door === "import" || m.importCuration !== undefined;
+  } catch (err) {
+    logger.warn({ err, sessionId }, "import: session kind unreadable");
+    return false;
+  }
+}
+
 /** The acting agent carried on an untyped `trpcCtx` — a non-empty string or nothing. */
 export function agentUserIdOf(trpcCtx: unknown): string | null {
   const value = (trpcCtx as { agentUserId?: unknown } | undefined)?.agentUserId;
@@ -66,20 +91,33 @@ export async function resolveImportSession(
    * analyze can reuse the PRIOR proposal's session instead of minting an empty
    * one (and staging its sources twice).
    */
-  opts: { mint?: boolean } = {}
+  opts: {
+    mint?: boolean;
+    /** Test seam: is this session an import run (default: read it). */
+    isImportRun?: (sessionId: string) => Promise<boolean>;
+  } = {}
 ): Promise<ImportSessionResolution> {
   const requested = input.sessionId ?? null;
   const verified = requested
     ? await resolveVerifiedSessionId(ctx.userId, null, requested)
     : undefined;
+  // A provided session that is itself an import run (a re-run, a curate
+  // Build) is the run. Any other session (an agent's or a person's work) gets
+  // the import as its OWN run, a child of that work, with its own page and
+  // stages (founder, 15 Dec 2026; finding 3c16a59e: an agent's import took
+  // over its work session).
+  let parentSessionId: string | null = null;
   if (verified) {
-    return {
-      sessionId: verified,
-      sessionSource: "provided",
-      requestedSessionIgnored: false,
-    };
+    if (await (opts.isImportRun ?? isImportRunSession)(verified)) {
+      return {
+        sessionId: verified,
+        sessionSource: "provided",
+        requestedSessionIgnored: false,
+      };
+    }
+    parentSessionId = verified;
   }
-  const requestedSessionIgnored = requested !== null;
+  const requestedSessionIgnored = requested !== null && !verified;
   if (opts.mint === false) {
     return { sessionId: null, sessionSource: "none", requestedSessionIgnored };
   }
@@ -127,6 +165,7 @@ export async function resolveImportSession(
     agentUserId: agentUserIdOf(ctx.trpcCtx),
     door: "import",
     goal,
+    ...(parentSessionId ? { parentSessionId } : {}),
   });
   if (minted.status === "failed") {
     return {

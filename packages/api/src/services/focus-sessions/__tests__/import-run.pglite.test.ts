@@ -194,6 +194,7 @@ describe("readImportRun", () => {
       unchanged: null,
       needsAHome: null,
       alreadyInPod: 0,
+      emptySkipped: null,
       unaccounted: 2,
       surplus: 0,
       structureFailed: 1,
@@ -260,6 +261,31 @@ describe("readImportRun", () => {
       alreadyInPod: 4,
       unaccounted: 0,
       surplus: 0,
+    });
+  });
+
+  it("an empty file reached the pod and was skipped: never 'never reached'", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const ids = [
+      await item({ sessionId: run, path: "a" }),
+      await item({ sessionId: run, path: "b" }),
+    ];
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: ids } })]
+    );
+    await proposal(run, "pending", {
+      sourceDocumentIds: ids,
+      reimport: { files: 4, unchanged: 0, deletedInPod: 0 },
+      quality: { counts: { filesProcessed: 2, filesEmpty: 2 } },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts).toMatchObject({
+      source: 4,
+      staged: 2,
+      emptySkipped: 2,
+      unaccounted: 0,
     });
   });
 

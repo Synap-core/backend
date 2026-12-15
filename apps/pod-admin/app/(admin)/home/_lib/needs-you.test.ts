@@ -467,15 +467,14 @@ describe("buildNeedsYou for a member (D8)", () => {
     section("duplicate_proposals", "ok", {}, "No duplicates"),
   ];
 
-  it("keeps only rows whose page a member can open, plus unplaced keys", () => {
+  it("keeps only rows a member can open and act on, plus unplaced keys", () => {
     const result = buildNeedsYou({ sections, audience: "member" });
-    // `capabilities` leads to Tools, a member page since decision 8ec6b558
-    // (backend#1640); its data is floored on the caller (diagnose/global.ts,
-    // userVisibleWhere). `failed_flows` still leads to an admin page.
+    // `failed_flows` leads to an admin page. `capabilities` ("Turn on in
+    // Tools") and `review_queue` ("Tune rules") lead to pages a member may
+    // open but asks for acts only an admin makes: dead ends, dropped
+    // (founder, 15 Dec 2026, managed pods U5).
     expect(result.rows.map((r) => r.key)).toEqual([
       "review_backlog",
-      "capabilities",
-      "review_queue",
       "brand_new_check",
     ]);
     expect(result.passing.map((p) => p.key)).toEqual(["duplicate_proposals"]);
