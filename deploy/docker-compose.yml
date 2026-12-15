@@ -85,6 +85,11 @@ x-backend-env: &backend-env
   PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL must be set to this Pod's public HTTPS URL in deploy/.env}
   POD_ADMIN_DOMAIN: ${POD_ADMIN_DOMAIN:?POD_ADMIN_DOMAIN must be set to this Pod Admin hostname in deploy/.env}
   POD_ADMIN_URL: ${POD_ADMIN_URL:?POD_ADMIN_URL must be set to this Pod Admin's public HTTPS URL in deploy/.env}
+  # Where the backend asks the console how it is (GET /api/health, read-only,
+  # no credentials, 2 s): the pod's health analysis reads its render errors
+  # (services/pod-health/console-reading.ts). In-cluster by name; set it only to
+  # point the read elsewhere.
+  POD_ADMIN_INTERNAL_URL: ${POD_ADMIN_INTERNAL_URL:-http://pod-admin:3000}
   # Parent domain for the derived first-party CORS allowlist (see install.sh .env)
   SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
   # Optional legacy integration endpoint. It is never an authentication or

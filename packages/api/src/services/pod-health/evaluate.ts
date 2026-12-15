@@ -23,6 +23,7 @@
  */
 
 import type { BackupHealth } from "@synap/database";
+import type { ConsoleReading } from "./console-reading.js";
 import type { HostReadingsRead, HostResources } from "./host-readings.js";
 import {
   DISK_CRITICAL_DAYS_LEFT,
@@ -442,6 +443,13 @@ export interface PodOwnReadings {
     error?: string;
     rejected?: Record<string, { rejected: number; error: string; at: string }>;
   } | null;
+  /**
+   * The console's own health (pod admin's `/api/health`, `console-reading.ts`
+   * holds the mapping). Absent = not read (a caller that predates it): no
+   * reading is drawn. `not_applicable` = this pod has no console: none drawn
+   * either. `cannot_tell` and null (the read threw) are `unavailable`, never ok.
+   */
+  console?: ConsoleReading | null;
 }
 
 export type ReadingKind =
@@ -457,7 +465,8 @@ export type ReadingKind =
   | "databaseSize"
   | "eventLoop"
   | "backup"
-  | "search";
+  | "search"
+  | "console";
 
 export type ReadingUnit = "percent" | "bytes" | "ratio" | "ms" | "none";
 
@@ -563,6 +572,39 @@ function searchReading(
 ): ResourceReading {
   if (search?.status !== "degraded" || r.mark !== "ok") return r;
   return { ...r, mark: "warning" };
+}
+
+function consoleReading(
+  c: Exclude<ConsoleReading, { state: "not_applicable" }> | null
+): ResourceReading {
+  const base = { key: "console", kind: "console" as const, since: null };
+  if (c === null || c.state === "cannot_tell") {
+    return {
+      ...base,
+      value: null,
+      unit: "none",
+      mark: "unavailable",
+      alerting: false,
+      detail: {
+        state: "cannot_tell",
+        ...(c ? { reason: c.reason } : { reason: "unreachable" }),
+        ...(c?.status !== undefined ? { status: c.status } : {}),
+      },
+    };
+  }
+  return {
+    ...base,
+    value: c.renderLast60s,
+    unit: "none",
+    mark: c.state === "degraded" ? "warning" : "ok",
+    alerting: false,
+    detail: {
+      state: c.state,
+      renderLast60s: c.renderLast60s,
+      lastDigest: c.lastDigest,
+      lastAt: c.lastAt,
+    },
+  };
 }
 
 /** One evaluation. Pure: the caller persists `state` (the cron) or not (a read). */
@@ -814,6 +856,16 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
       pod.search
     )
   );
+  // The console: judged, never alerting (no bell, no heal). A console that
+  // fails renders is a warning; one that cannot be read is unavailable. A pod
+  // without a console draws no row at all.
+  const cons = pod.console;
+  if (
+    cons === null ||
+    (cons !== undefined && cons.state !== "not_applicable")
+  ) {
+    readings.push(consoleReading(cons));
+  }
   readings.push({
     key: "backup",
     kind: "backup",
