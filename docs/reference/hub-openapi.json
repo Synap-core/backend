@@ -7771,7 +7771,7 @@
           "timeoutSeconds": { "type": ["integer", "null"] },
           "official": {
             "type": "boolean",
-            "description": "One of Synap's own templates: installed from the official source and published by the official vendor. A computer re-pins a changed wake of an official template without a terminal; any other template's change asks."
+            "description": "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, or keeping one's own wake over a catalog update, serves false. A computer re-pins a changed wake of an official template without a terminal; anything else asks."
           }
         },
         "required": [
