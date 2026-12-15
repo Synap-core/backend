@@ -7,18 +7,22 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 let insertResult: Array<{ id: string }> = [];
 let capturedValues: Record<string, unknown> | null = null;
 
+const fakeTx = {
+  insert: () => ({
+    values: (v: Record<string, unknown>) => {
+      capturedValues = v;
+      return {
+        onConflictDoNothing: () => ({
+          returning: () => Promise.resolve(insertResult),
+        }),
+      };
+    },
+  }),
+};
 vi.mock("../client-pg.js", () => ({
   getDb: async () => ({
-    insert: () => ({
-      values: (v: Record<string, unknown>) => {
-        capturedValues = v;
-        return {
-          onConflictDoNothing: () => ({
-            returning: () => Promise.resolve(insertResult),
-          }),
-        };
-      },
-    }),
+    // The insert and its owed fact run in ONE transaction (W-b).
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(fakeTx),
   }),
 }));
 
@@ -28,9 +32,13 @@ vi.mock("./mirror-to-external.js", () => ({
     .mockResolvedValue({ mirrored: false, reason: "no-bound-external" }),
 }));
 
-const emitMessageEventMock = vi.fn().mockResolvedValue(undefined);
+const OWED = { door: "outbox", owed: "owed-1" };
+const oweMessageEventMock = vi.fn().mockResolvedValue(OWED);
+const dispatchMessageEventMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("./emit-message-event.js", () => ({
-  emitMessageEvent: (...args: unknown[]) => emitMessageEventMock(...args),
+  oweMessageEvent: (...args: unknown[]) => oweMessageEventMock(...args),
+  dispatchMessageEvent: (...args: unknown[]) =>
+    dispatchMessageEventMock(...args),
 }));
 
 const { insertChannelMessage } = await import("./insert-channel-message.js");
@@ -38,11 +46,12 @@ const { insertChannelMessage } = await import("./insert-channel-message.js");
 beforeEach(() => {
   insertResult = [];
   capturedValues = null;
-  emitMessageEventMock.mockClear();
+  oweMessageEventMock.mockClear();
+  dispatchMessageEventMock.mockClear();
 });
 
 describe("insertChannelMessage — keystone fact write", () => {
-  it("emits message.sent when the insert lands a new row", async () => {
+  it("owes message.sent in the insert's transaction when it lands a new row, then dispatches it", async () => {
     insertResult = [{ id: "msg-1" }];
     const result = await insertChannelMessage({
       channelId: "ch-1",
@@ -51,8 +60,9 @@ describe("insertChannelMessage — keystone fact write", () => {
     });
 
     expect(result.messageId).toBe("msg-1");
-    expect(emitMessageEventMock).toHaveBeenCalledTimes(1);
-    expect(emitMessageEventMock).toHaveBeenCalledWith(
+    expect(oweMessageEventMock).toHaveBeenCalledTimes(1);
+    expect(oweMessageEventMock).toHaveBeenCalledWith(
+      fakeTx,
       expect.objectContaining({
         type: "message.sent",
         userId: "u-1",
@@ -64,9 +74,10 @@ describe("insertChannelMessage — keystone fact write", () => {
         }),
       })
     );
+    expect(dispatchMessageEventMock).toHaveBeenCalledWith(OWED);
   });
 
-  it("does NOT emit when the insert conflicts (onConflictDoNothing no-op)", async () => {
+  it("owes NOTHING when the insert conflicts (onConflictDoNothing no-op)", async () => {
     insertResult = []; // conflict: returning() yields nothing
     const result = await insertChannelMessage({
       channelId: "ch-1",
@@ -77,6 +88,7 @@ describe("insertChannelMessage — keystone fact write", () => {
 
     expect(result.messageId).toBeUndefined();
     expect(result.mirrorReason).toBe("duplicate-insert-skipped");
-    expect(emitMessageEventMock).not.toHaveBeenCalled();
+    expect(oweMessageEventMock).not.toHaveBeenCalled();
+    expect(dispatchMessageEventMock).toHaveBeenCalledWith(null);
   });
 });

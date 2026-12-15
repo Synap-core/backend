@@ -19,7 +19,7 @@
 
 /** One owed fact, as its delivery fans it out (plus its catalog type). */
 export interface OwedFactCapture extends Record<string, unknown> {
-  /** `<subjectType>.<action>.completed`: the events row's type. */
+  /** `<subjectType>.<action>.completed` (or the fact's explicit `type`): the events row's type. */
   type: string;
   subjectType: string;
   action: string;
@@ -78,7 +78,12 @@ export function captureOwedFacts(
   } = {}
 ): { oweEvent: OweEvent; oweAndDispatch: OweAndDispatch } {
   const refuse = (f: Record<string, unknown>) => {
-    const type = `${String(f.subjectType)}.${String(f.action)}.completed`;
+    // An explicit `type` (a catalogued type that predates the naming
+    // grammar: `message.sent`) is the fact's type.
+    const type =
+      typeof f.type === "string"
+        ? f.type
+        : `${String(f.subjectType)}.${String(f.action)}.completed`;
     if (opts.failType?.() === type) {
       throw new Error(`owe failed (test): ${type}`);
     }

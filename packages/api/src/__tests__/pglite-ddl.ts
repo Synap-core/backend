@@ -89,6 +89,15 @@ const OWING_TABLES: readonly PgTable[] = [
 ];
 
 /**
+ * The tables whose insert door OWES its fact in the same transaction, in the
+ * event outbox (W-b): a channel message (`oweMessageEvent`,
+ * `message.sent` / `message.received`). A fixture that stands `messages` up
+ * gets `event_outbox` with it, so a message insert does not fail on a missing
+ * outbox (and roll back).
+ */
+const EVENT_OWING_TABLES: readonly PgTable[] = [schema.messages];
+
+/**
  * What a question's slot write also writes (plan b4e8769a A6/A7): every
  * question the person owes binds its Wait in the slot door's transaction
  * (`bindAskWaits`, from `oweSlotTransitions`), and each Wait change appends a
@@ -143,6 +152,9 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
     ...tables,
     ...(needs(OWING_TABLES, schema.lifecycleTransitionOutbox)
       ? [schema.lifecycleTransitionOutbox]
+      : []),
+    ...(needs(EVENT_OWING_TABLES, schema.eventOutbox)
+      ? [schema.eventOutbox]
       : []),
     ...(needs(SHARED_TABLES, schema.spaceAccess) ? [schema.spaceAccess] : []),
     ...WAIT_TABLES.filter((t) => needs([schema.focusSessions], t)),

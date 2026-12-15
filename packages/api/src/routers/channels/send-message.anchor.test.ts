@@ -4,7 +4,7 @@
  * Drives `channelsRouter.createCaller(ctx).sendMessage(...)` — input schema,
  * middleware, channel gate, anchor gate, the user-message insert — and reads
  * the row handed to `insert(messages).values(...)`. The turn is stopped right
- * after that insert (the `message.sent` observation throws a sentinel), because
+ * after that insert (the `message.sent` owe throws a sentinel), because
  * everything past it is the model call, which this contract does not touch.
  *
  * DB-FREE: `@synap/database` is partially mocked (real tables + operators kept,
@@ -79,7 +79,16 @@ vi.mock("@synap/database", async (importOriginal) => {
   const schema = await import("@synap/database/schema");
   return {
     ...actual,
+    // The `message.sent` owe, in the insert's transaction: the turn stops here.
+    oweMessageEvent: async () => {
+      throw new Error(STOP);
+    },
+    dispatchMessageEvent: async () => undefined,
     db: {
+      // The user message and its owed fact run in ONE transaction (W-b).
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       select: () => selectChain(),
       insert: (table: unknown) => {
         const chain: Record<string, unknown> = {
@@ -126,16 +135,6 @@ vi.mock("@synap/database", async (importOriginal) => {
           return { findFirst: async () => undefined, findMany: async () => [] };
         },
       }),
-    },
-  };
-});
-
-vi.mock("../../utils/emit-message-observation.js", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    emitMessageObservation: async () => {
-      throw new Error(STOP);
     },
   };
 });
