@@ -41,6 +41,8 @@ import {
   ProjectMemberRepository,
   projectMembers,
   projects,
+  inArray,
+  membershipHolderIds,
 } from "@synap/database";
 import { auditLog } from "../../utils/audit-log.js";
 import { logger, notifyCpInviteLifecycle } from "./helpers.js";
@@ -212,7 +214,9 @@ async function seatProjectGuest(
     .where(
       and(
         eq(projectMembers.projectId, projectId),
-        eq(projectMembers.userId, userId)
+        // Through the holder (an agent holds no seat), as every keyed
+        // membership read: the accepting person's own seat.
+        inArray(projectMembers.userId, membershipHolderIds(userId))
       )
     )
     .limit(1);

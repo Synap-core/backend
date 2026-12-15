@@ -574,9 +574,11 @@ describe("removing guests: one guest, or everyone one link admitted", () => {
       `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'editor')`,
       [randomUUID(), P, EDITOR]
     );
+    // `invitesRevoked` (share slice 2): how many open person invites to the
+    // project died with the removal; none here.
     expect(
       await human(A).removeGuest({ projectId: P, userId: EDITOR })
-    ).toEqual({ status: "not_a_guest", projectId: P });
+    ).toEqual({ status: "not_a_guest", projectId: P, invitesRevoked: 0 });
     expect(await membersOfP()).toContainEqual({
       user_id: EDITOR,
       role: "editor",
@@ -586,6 +588,7 @@ describe("removing guests: one guest, or everyone one link admitted", () => {
     expect(await human(A).removeGuest({ projectId: P, userId: R })).toEqual({
       status: "removed",
       projectId: P,
+      invitesRevoked: 0,
     });
     expect((await membersOfP()).some((m) => m.user_id === R)).toBe(false);
     expect((await seenEntities(R)).has(E)).toBe(false);
@@ -649,13 +652,37 @@ describe("listShares tells the owner how many guests a project share reaches", (
     ).toBe(1);
   });
 
-  it("a count only: the listing never names a guest", async () => {
-    const json = JSON.stringify(
-      await human(A).listShares({ anchorProjectId: P4 })
-    );
-    // non-vacuity: the listing did serialise the project's rows
-    expect(json).toContain(P4);
-    for (const g of [G1, G2, G3]) expect(json).not.toContain(g);
+  // Share slice 2 changed this contract on purpose: the anchor's owner/admin
+  // now sees WHO a project share reaches (`people`), so they can manage and
+  // revoke each person. What stays: nobody else ever reads a name (next test),
+  // and a record listing names nobody (a record can reach several projects).
+  it("the anchor's admin sees its guests by name, and only its own", async () => {
+    const list = await human(A).listShares({ anchorProjectId: P4 });
+    expect(
+      new Set(
+        (list.people ?? []).map((p) => `${p.status}:${p.userId}:${p.role}`)
+      )
+    ).toEqual(new Set([`joined:${G1}:guest`, `joined:${G2}:guest`]));
+    // G3 is P5's guest: never named in P4's listing.
+    expect(JSON.stringify(list)).not.toContain(G3);
+    const byRecord = await human(A).listShares({
+      resourceType: "entity",
+      resourceId: U,
+    });
+    expect(byRecord.people).toBeNull();
+    for (const g of [G1, G2, G3])
+      expect(JSON.stringify(byRecord)).not.toContain(g);
+  });
+
+  it("a guest never reads who else a share reaches: anchor or record", async () => {
+    for (const req of [
+      { anchorProjectId: P4 },
+      { resourceType: "entity" as const, resourceId: U },
+    ]) {
+      const err = await errOf(human(G1).listShares(req));
+      expect(err?.code).toBe("FORBIDDEN");
+      expect(JSON.stringify(err)).not.toContain(G2);
+    }
   });
 
   it("a revoke that keeps people leaves the count; removing them lowers it", async () => {
