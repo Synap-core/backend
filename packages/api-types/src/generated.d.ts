@@ -18553,6 +18553,16 @@ export interface EventDefinition {
 	 */
 	reachesMatcher?: false;
 	/**
+	 * `true` = an outbound webhook receives it ONLY when its subscription
+	 * LISTS the type: a catch-all subscription (an empty `eventTypes`, legacy
+	 * rows only) never does (`WEBHOOK_OPT_IN_ONLY_TYPES`, the match rule in
+	 * `jobs/workers/webhook-worker.ts`). For a type that carries what a person
+	 * was asked or said, or a Wait's internals (plan decision W7): sending it
+	 * to an outside URL takes someone opting in to that type. Absent = a
+	 * catch-all receives it.
+	 */
+	webhookOptIn?: true;
+	/**
 	 * Reserved for event-keyed Waits (Waits plan): the type is a `fact` that
 	 * reaches the `fan-out`, so a Wait MAY key on it once the event-keyed form
 	 * exists. Today a Wait keys on a status move, a dev fact, an answer or a
@@ -19686,8 +19696,16 @@ declare const OperationalEventTypes: {
 		readonly description: "An agent withdrew a question it had asked the person.";
 		readonly domain: "Focus sessions";
 		readonly label: "Question withdrawn";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly payload: import("zod").ZodObject<{
+			expectedLabel: import("zod").ZodNullable<import("zod").ZodString>;
+			handedBack: import("zod").ZodBoolean;
+			note: import("zod").ZodString;
+			questionId: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			withdrawnAt: import("zod").ZodString;
+			withdrawnBy: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -19695,6 +19713,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.question_withdrawn.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_RELAY_CORRECTED: {
 		readonly class: "fact";
@@ -19717,6 +19736,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.relay_corrected.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SIGNALED: {
 		readonly class: "fact";
@@ -19786,14 +19806,25 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.slot_answered.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SLOT_ASKED: {
 		readonly class: "fact";
 		readonly description: "An agent asked the person something about one of a session's slots.";
 		readonly domain: "Focus sessions";
 		readonly label: "Question asked";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly payload: import("zod").ZodObject<{
+			ask: import("zod").ZodUnknown;
+			askFingerprint: import("zod").ZodNullable<import("zod").ZodString>;
+			askedByAgentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			blockedReason: import("zod").ZodNullable<import("zod").ZodString>;
+			decisionId: import("zod").ZodOptional<import("zod").ZodString>;
+			expectedLabel: import("zod").ZodString;
+			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			sessionId: import("zod").ZodString;
+			why: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -19801,6 +19832,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.slot_asked.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SLOT_ATTESTED: {
 		readonly class: "fact";
@@ -19831,8 +19863,18 @@ declare const OperationalEventTypes: {
 		readonly description: "The person said \"Not mine\" about a slot an agent handed them.";
 		readonly domain: "Focus sessions";
 		readonly label: "Handed back";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly payload: import("zod").ZodObject<{
+			askMode: import("zod").ZodNullable<import("zod").ZodString>;
+			askedBy: import("zod").ZodNullable<import("zod").ZodString>;
+			blockedReason: import("zod").ZodNullable<import("zod").ZodString>;
+			expectedLabel: import("zod").ZodString;
+			handedBackAt: import("zod").ZodString;
+			handedBackBy: import("zod").ZodString;
+			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			messageId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -19840,6 +19882,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.slot_handed_back.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SPAWNED_PROJECT: {
 		readonly class: "fact";
@@ -19994,7 +20037,10 @@ declare const OperationalEventTypes: {
 		readonly description: "A session's fields changed (title, goal, outputs\u2026).";
 		readonly domain: "Focus sessions";
 		readonly label: "Session updated";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly payload: import("zod").ZodObject<{
+			autoApproved: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			fields: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
 		readonly reach: "log";
 		readonly source: "pod";
 		readonly subject: {
@@ -21918,6 +21964,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.cancelled";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_CREATED: {
 		readonly class: "fact";
@@ -21951,6 +21998,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.created";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_FIRED: {
 		readonly class: "fact";
@@ -21984,6 +22032,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.fired";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_LAPSED: {
 		readonly class: "fact";
@@ -22017,6 +22066,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.lapsed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_SUPERSEDED: {
 		readonly class: "fact";
@@ -22050,6 +22100,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.superseded";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WORKSPACES_ADMIN_DELETED: {
 		readonly class: "fact";
