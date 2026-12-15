@@ -107,6 +107,7 @@ import {
   entities,
   isLifecycleCategory,
   links,
+  liveLinkWhere,
   notifications,
   projectTracks,
   projects,
@@ -539,6 +540,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           eq(links.fromType, "track"),
           eq(links.fromId, goal.id),
@@ -551,6 +553,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.toType, "track"),
         inArray(links.toId, [goal.id, ...replaced])
@@ -772,6 +775,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           eq(links.fromType, "entity"),
           eq(links.fromId, entity.id),
@@ -784,6 +788,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),

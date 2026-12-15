@@ -33,6 +33,7 @@ import {
   events,
   focusSessions,
   links,
+  liveLinkWhere,
   profileSlugScopeCondition,
 } from "@synap/database";
 import { decisionRecordView } from "@synap-core/types/ask";
@@ -328,6 +329,7 @@ async function countWaitingSteps(decisionId: string): Promise<number> {
     )
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),

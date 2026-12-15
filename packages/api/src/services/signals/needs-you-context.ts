@@ -34,6 +34,7 @@ import {
   focusSessions,
   inArray,
   links,
+  liveLinkWhere,
   proposals,
   drizzleSql,
 } from "@synap/database";
@@ -464,6 +465,7 @@ export async function readNeedsYouContext(
               )
               .where(
                 and(
+                  liveLinkWhere(),
                   eq(links.fromType, "session"),
                   eq(links.toType, "session"),
                   eq(links.linkType, "blocked_by"),

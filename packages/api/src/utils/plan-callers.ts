@@ -41,7 +41,14 @@
  */
 
 import { randomUUID } from "crypto";
-import { and, eq, focusSessions, links, type db } from "@synap/database";
+import {
+  and,
+  eq,
+  focusSessions,
+  links,
+  liveLinkWhere,
+  type db,
+} from "@synap/database";
 import type { LinkEndpointType } from "@synap/database/schema";
 import type { Context } from "../context.js";
 import type {
@@ -49,6 +56,9 @@ import type {
   PlanCallers,
   PlanCompensationReport,
 } from "./materialize-composite.js";
+
+/** Why a re-plan releases a blocker it no longer lists (L5). */
+const PLAN_DROPPED_BLOCKER = "Dropped by a re-plan";
 
 export interface PlanCallerContext {
   database: typeof db;
@@ -83,6 +93,7 @@ async function linkIdFor(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.fromType, "session"),
         eq(links.fromId, edge.fromId),
         eq(links.toType, "session"),
@@ -109,6 +120,7 @@ async function dependencyLinkIdFor(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.fromType, edge.fromType),
         eq(links.fromId, edge.fromId),
         eq(links.toType, edge.toType),
@@ -447,6 +459,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
             sessionId: fromSessionId,
             blockerSessionId: toId,
             userId: sessionOwnerUserId,
+            reason: PLAN_DROPPED_BLOCKER,
           });
           if (out.removed) return { removed: true };
           if (out.reason === "no_edge") return { removed: false };
@@ -463,6 +476,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           userId: sessionOwnerUserId,
           approvedProposalId: ctx.proposal.id,
           sessionId: fromSessionId,
+          reason: PLAN_DROPPED_BLOCKER,
           door: "capture plan",
         });
         if (report?.status === "removed") return { removed: true };

@@ -42,6 +42,11 @@ import { describe, expect, it } from "vitest";
  * - 15 Dec 2026 (L4 on L2): 110 -> 108 files. `revert-creations.ts` no longer
  *   reads links (the door, #1920, writes and reads its rows);
  *   `links-service.ts` `getCapabilityMemberParts` filters live.
+ * - L5: `blocked_by` and `replaces` are released, never deleted, so their
+ *   readers filter live (dependency-links, session-blocked-by, the unblock
+ *   reactor, decision arms and timeout, the continuation packet, path
+ *   sections, session changes, needs-you context, pathway re-plan, plan
+ *   callers, the relation read): 108 -> 98 files.
  */
 const PACKAGES = join(__dirname, "..", "..", "..");
 
@@ -50,7 +55,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/access/session-counted-spaces.ts": 2,
   "api/src/connectors/external-dispatch.ts": 3,
   "api/src/connectors/unipile-connection.ts": 1,
-  "api/src/notifications/session-unblock-reactor.ts": 4,
   "api/src/routers/capabilities.ts": 1,
   "api/src/routers/capability-containers.ts": 2,
   "api/src/routers/captures.ts": 2,
@@ -76,25 +80,21 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/capabilities/set-skill-approved.ts": 1,
   "api/src/services/capabilities/uninstall-capability.ts": 2,
   "api/src/services/captures/captured-subject.ts": 1,
-  "api/src/services/decisions/decision-timeout.ts": 1,
   "api/src/services/diagnose/capability-composition.ts": 2,
   "api/src/services/diagnose/global.ts": 1,
   "api/src/services/event-sync/storybook-door.ts": 1,
   "api/src/services/event-sync/sync-state-store.ts": 2,
-  "api/src/services/focus-sessions/continuation-packet.ts": 5,
-  "api/src/services/focus-sessions/decision-arms.ts": 2,
+  "api/src/services/focus-sessions/continuation-packet.ts": 3,
   "api/src/services/focus-sessions/find-open-session-twin.ts": 1,
   "api/src/services/focus-sessions/owed-outputs.ts": 1,
   "api/src/services/focus-sessions/provide-connect.ts": 1,
-  "api/src/services/focus-sessions/session-blocked-by.ts": 2,
-  "api/src/services/focus-sessions/session-changes.ts": 1,
   "api/src/services/focus-sessions/session-inputs.ts": 1,
   "api/src/services/focus-sessions/session-interactions.ts": 1,
   "api/src/services/focus-sessions/session-list-conditions.ts": 2,
   "api/src/services/focus-sessions/session-orchestration.ts": 1,
   "api/src/services/focus-sessions/session-output-edges.ts": 4,
   "api/src/services/focus-sessions/session-outputs.ts": 1,
-  "api/src/services/focus-sessions/session-path-sections.ts": 2,
+  "api/src/services/focus-sessions/session-path-sections.ts": 1,
   "api/src/services/focus-sessions/session-recall.ts": 1,
   "api/src/services/focus-sessions/session-subject-where.ts": 1,
   "api/src/services/focus-sessions/session-tree-filing.ts": 1,
@@ -104,8 +104,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/intake/capture-room.ts": 1,
   "api/src/services/lifecycle/left-behind.ts": 2,
   "api/src/services/lifecycle/worked-by.ts": 2,
-  "api/src/services/links/dependency-links.ts": 10,
-  "api/src/services/links/dependency-relation-read.ts": 1,
   "api/src/services/package-updates/capability-actions.ts": 1,
   "api/src/services/playbooks/playbook-method.ts": 1,
   "api/src/services/playbooks/playbook-skills.ts": 1,
@@ -122,7 +120,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/sharing/published-page.ts": 1,
   "api/src/services/signal/index.ts": 1,
   "api/src/services/signals/convertible-goals.ts": 1,
-  "api/src/services/signals/needs-you-context.ts": 1,
   "api/src/services/space-contract/space-contract-sources.ts": 1,
   "api/src/services/space-contract/space-health-sources.ts": 1,
   "api/src/services/status/status-facts.ts": 1,
@@ -134,11 +131,9 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/tracks/goal-content.ts": 1,
   "api/src/services/tracks/goal-placement.ts": 2,
   "api/src/services/tracks/goal-source-entity.ts": 1,
-  "api/src/services/tracks/pathway-replan.ts": 2,
   "api/src/services/tracks/tracks-service.ts": 2,
   "api/src/services/workflow-place/index.ts": 1,
   "api/src/services/workspace-admin-overview.ts": 1,
-  "api/src/utils/plan-callers.ts": 2,
   "api/src/utils/project-subject.ts": 4,
   "api/src/utils/project-workspace.ts": 4,
   "database/scripts/repair-duplicate-config-rows.ts": 8,

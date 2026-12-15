@@ -717,6 +717,7 @@ export async function settleFanOutChild(p: {
         sessionId: parent.id,
         blockerSessionId: child.id,
         userId: parent.userId,
+        reason: "The child ended without delivering",
       }).catch((err: unknown) =>
         logger.warn({ err }, "for each: dropping the blocker failed")
       );
