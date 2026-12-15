@@ -562,6 +562,7 @@ export {
 export {
   createNextOccurrence,
   findNextOccurrence,
+  countOpenInSeries,
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,

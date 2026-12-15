@@ -987,6 +987,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "entities_repeat_previous_uq"
   ON "entities" (("system_data" #>> '{repeat,previousId}'))
   WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,previousId}') IS NOT NULL;
 
+-- 0527: a series' items, for the past-due count (at most 2 open per series).
+CREATE INDEX IF NOT EXISTS "entities_repeat_series_idx"
+  ON "entities" (("system_data" #>> '{repeat,seriesId}'))
+  WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,seriesId}') IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS "entities_document_id_idx"
   ON "entities" ("document_id")
   WHERE "document_id" IS NOT NULL;
