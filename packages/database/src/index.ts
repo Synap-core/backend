@@ -645,6 +645,7 @@ export {
   currentHoldOf,
   holdStillWaits,
   holdsWithoutWaits,
+  waitingResumeWaitsOf,
   isCheckGateHold,
   lockHeldSubject,
   type HoldsWithoutWaits,
