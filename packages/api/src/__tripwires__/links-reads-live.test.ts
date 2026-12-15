@@ -39,6 +39,9 @@ import { describe, expect, it } from "vitest";
  *
  * Ledger:
  * - 14 Dec 2026 (L4): set. `getLinksFor` filters live.
+ * - 15 Dec 2026 (L4 on L2): 110 -> 108 files. `revert-creations.ts` no longer
+ *   reads links (the door, #1920, writes and reads its rows);
+ *   `links-service.ts` `getCapabilityMemberParts` filters live.
  */
 const PACKAGES = join(__dirname, "..", "..", "..");
 
@@ -103,7 +106,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/lifecycle/worked-by.ts": 2,
   "api/src/services/links/dependency-links.ts": 10,
   "api/src/services/links/dependency-relation-read.ts": 1,
-  "api/src/services/links/links-service.ts": 1,
   "api/src/services/package-updates/capability-actions.ts": 1,
   "api/src/services/playbooks/playbook-method.ts": 1,
   "api/src/services/playbooks/playbook-skills.ts": 1,
@@ -112,7 +114,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/projects/pillar-health.ts": 3,
   "api/src/services/proposals/outbound.ts": 1,
   "api/src/services/proposals/part-reach.ts": 1,
-  "api/src/services/proposals/revert-creations.ts": 1,
   "api/src/services/reversibility/safe-revert.ts": 3,
   "api/src/services/routing/match-sessions-for-entity.ts": 1,
   "api/src/services/rules/lineage.ts": 4,

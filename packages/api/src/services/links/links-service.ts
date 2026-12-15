@@ -635,7 +635,9 @@ export async function getCapabilityMemberParts(
       and(
         eq(links.toType, "capability"),
         inArray(links.toId, capabilityIds),
-        eq(links.linkType, "member_of")
+        eq(links.linkType, "member_of"),
+        // A part that left the container is not one of its parts now.
+        liveLinkWhere()
       )
     );
   // Dedup by kind+id so a part shared by two granted containers (or a duplicate
