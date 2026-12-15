@@ -52,9 +52,14 @@ export interface ProposalWaitsRow {
 
 const NOTHING_WAITS: ProposalWaits = { waits: false };
 
+/**
+ * `reader`: the viewer whose session read rule applies, or `"pod"` for the
+ * pod's own sweep (the unanswered-request expiry), which judges every
+ * session: a request a job waits on is never ended unanswered, whoever reads.
+ */
 export async function resolveProposalWaits(
   rows: readonly ProposalWaitsRow[],
-  reader: SessionReader
+  reader: SessionReader | "pod"
 ): Promise<Map<string, ProposalWaits>> {
   const pending = rows.filter((r) => r.status === "pending");
   const sessionIds = [
@@ -76,7 +81,7 @@ export async function resolveProposalWaits(
           .where(
             and(
               inArray(focusSessions.id, sessionIds),
-              sessionReadableWhere(reader)
+              reader === "pod" ? undefined : sessionReadableWhere(reader)
             )
           )
       : Promise.resolve([]),

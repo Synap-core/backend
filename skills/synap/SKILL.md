@@ -1366,6 +1366,12 @@ pending in the same session: one pod admin page holding all of them (this one
 included, at most 50; `reviewSetPartial` says when more are pending). With one
 pending proposal there is no set: hand over its `reviewUrl`.
 
+**A request nobody decides ends after 14 days untouched** (a revision restarts
+the clock; a gate, or a request a job waits on, never ends): its `fate.endsAt`
+says when, and your session's room says when it ended, so file it again if you
+still need it. You may reject another agent's pending request only when that
+agent has been inactive for 14 days; a person decides every other one.
+
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
 `entities[]` + `relations[]`) instead of sequencing independent creates. It is

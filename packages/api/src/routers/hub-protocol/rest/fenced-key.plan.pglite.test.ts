@@ -271,6 +271,7 @@ import { grantDenialCodeMiddleware } from "../_middleware/grant-denial-code.js";
 import { registerCaptureRoutes } from "./capture.js";
 import { materializeCompositeGraph } from "../../../utils/materialize-composite.js";
 import { dryRunCaptureGraph } from "../../../services/capture-agent/submit-capture-graph.js";
+import { fenceCaptureGraphOperations } from "../../../services/capture-agent/fenced-capture-graph.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const BASIC =
@@ -608,6 +609,46 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
       },
       "create_project"
     );
+  });
+
+  it("a skill, an automation or a playbook, even in CRM for a `*` pinned to CRM: it would run as the person (founder default, 14 Dec 2026)", async () => {
+    const out = await expectRefused(
+      "crmStar",
+      {
+        workspaceId: CRM,
+        entities: [{ ref: "ada", profileSlug: "person", title: "Ada" }],
+        skills: [
+          {
+            ref: "style",
+            name: "Call style",
+            slug: "crm/call-style",
+            body: "Keep calls short.",
+            scope: "workspace",
+          },
+        ],
+      },
+      "create_skill"
+    );
+    expect(String(out.error)).toContain("cannot file a skill");
+    const grant = {
+      scopes: [{ permissions: ["*"], workspaceIds: [CRM] }],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    for (const op of [
+      "create_automation",
+      "update_automation",
+      "create_playbook",
+      "update_playbook",
+      "update_skill",
+    ])
+      await expect(
+        fenceCaptureGraphOperations(
+          [{ op, ref: "x", automationId: randomUUID() } as never],
+          { workspaceId: CRM, bindingCount: 0 },
+          grant
+        ),
+        op
+      ).rejects.toMatchObject({ code: "FORBIDDEN", step: { op } });
   });
 
   it("a session the key's grant does not allow, in CRM", async () => {
