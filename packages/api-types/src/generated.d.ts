@@ -1205,7 +1205,8 @@ declare const TRANSITION_SUBJECT_TYPES: readonly [
 	"focus_session",
 	"playbook_run",
 	"proposal",
-	"slot"
+	"slot",
+	"link"
 ];
 export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
 /**
@@ -20186,6 +20187,84 @@ declare const OperationalEventTypes: {
 			readonly type: "link";
 		};
 		readonly type: "link.release.completed";
+		readonly waitable: true;
+	};
+	readonly LINK_TRANSITIONED: {
+		readonly class: "fact";
+		readonly description: "Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).";
+		readonly domain: "Links";
+		readonly filterKeys: [
+			"from",
+			"to",
+			"fromCategory",
+			"category",
+			"actorKind",
+			"linkType",
+			"fromType",
+			"toType"
+		];
+		readonly label: "Link released or voided";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			fromId: import("zod").ZodString;
+			fromType: import("zod").ZodString;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			linkType: import("zod").ZodString;
+			occurredAt: import("zod").ZodString;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			replacedBy: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			toId: import("zod").ZodString;
+			toType: import("zod").ZodString;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the `links` row (the edge)";
+			readonly type: "link";
+		};
+		readonly type: "link.transition.completed";
 		readonly waitable: true;
 	};
 	readonly LINK_VOIDED: {

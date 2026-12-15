@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 178 event types its doors emit or log. 88 reach reactions and webhooks, 83 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 179 event types its doors emit or log. 89 reach reactions and webhooks, 84 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -60,6 +60,16 @@ The pod's fact catalog: the 178 event types its doors emit or log. 88 reach reac
 | ----------------------------------- | ------------------ | --------------------------------------------------------------------------------------- | ----------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------- |
 | `playbook_run.transition.completed` | Run status changed | Fires when a playbook run's status moves (running, waiting on you, completed, failed…). | `playbook_run`: the run | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `playbookId`, `stopReason`, `projectId`, `trackId` |
 
+### Links
+
+| Event type                  | Name                    | Description                                                                                                                | Subject                            | Reach   | Waitable | Filter keys                                                                             |
+| --------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------- | -------- | --------------------------------------------------------------------------------------- |
+| `link.transition.completed` | Link released or voided | Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).     | `link`: the `links` row (the edge) | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `linkType`, `fromType`, `toType` |
+| `link.create.completed`     | Link added              | Two things were linked: a unit of work blocked by (or replacing) another, a goal served, a space used, a surface attached. | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType`                                                        |
+| `link.delete.completed`     | Link removed            | A link was deleted, with its reason (a mistake, an undo, a revert, a merge, an uninstall).                                 | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType`                                                        |
+| `link.release.completed`    | Link released           | A link held and was let go (a dependency dropped, an assignment ended); the link is kept with who, when and why.           | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType`                                                        |
+| `link.void.completed`       | Link voided             | A link was made by mistake: kept on record, counted by no reader.                                                          | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType`                                                        |
+
 ### Proposals
 
 | Event type                           | Name                         | Description                                                                             | Subject                  | Reach   | Waitable | Filter keys                                                                         |
@@ -80,15 +90,6 @@ The pod's fact catalog: the 178 event types its doors emit or log. 88 reach reac
 | `relation.create.completed` | Relation created | Two entities were linked.                | `relation`: the relation | fan-out | yes      | `relationType`                                         |
 | `relation.delete.completed` | Relation deleted | A relation between entities was removed. | `relation`: the relation | fan-out | yes      | `relationType`                                         |
 | `relation.update.completed` | Relation updated | A relation between entities changed.     | `relation`: the relation | fan-out | yes      | `fromEntityId`, `reason`, `relationType`, `toEntityId` |
-
-### Links
-
-| Event type               | Name          | Description                                                                                                                | Subject                            | Reach   | Waitable | Filter keys                      |
-| ------------------------ | ------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------- | -------- | -------------------------------- |
-| `link.create.completed`  | Link added    | Two things were linked: a unit of work blocked by (or replacing) another, a goal served, a space used, a surface attached. | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType` |
-| `link.delete.completed`  | Link removed  | A link was deleted, with its reason (a mistake, an undo, a revert, a merge, an uninstall).                                 | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType` |
-| `link.release.completed` | Link released | A link held and was let go (a dependency dropped, an assignment ended); the link is kept with who, when and why.           | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType` |
-| `link.void.completed`    | Link voided   | A link was made by mistake: kept on record, counted by no reader.                                                          | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType` |
 
 ### Documents
 
