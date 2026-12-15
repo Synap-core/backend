@@ -108,6 +108,15 @@ export type LinkExecutor = Pick<
   "insert" | "update" | "delete" | "select"
 >;
 
+/**
+ * An OPEN transaction, never the bare pod db: a release owes its fact and its
+ * transition (links plan L3) with the row, so it must commit or roll back with
+ * them. `rollback` is what a transaction has and the db does not. Open one
+ * with {@link commitLinkWrite}, or pass the caller's own.
+ */
+export type LinkTransaction = LinkExecutor &
+  Pick<Parameters<Parameters<typeof db.transaction>[0]>[0], "rollback">;
+
 /** The five columns that name one edge. */
 export interface LinkEdgeKey {
   fromType: string;
@@ -324,7 +333,7 @@ export async function insertLinks(
  * `replacedBy` names the link that takes its place (plan P2).
  */
 export async function releaseLinks(
-  tx: LinkExecutor,
+  tx: LinkTransaction,
   selector: LinkSelector,
   opts: {
     actor: LinkActor;
@@ -477,7 +486,7 @@ export async function deleteLinks(
  * For a caller with no transaction open.
  */
 export async function commitLinkWrite(
-  write: (tx: LinkExecutor) => Promise<LinkWrite>,
+  write: (tx: LinkTransaction) => Promise<LinkWrite>,
   database: Pick<typeof db, "transaction"> = db
 ): Promise<LinkWrite> {
   const done = await database.transaction((tx) => write(tx));
