@@ -11,10 +11,9 @@
  * rare call that acts in one space names it per call (see the split link).
  */
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_LOCALE,
-  resolveLocale,
   setAmbientCatalogLocale,
   type Locale,
 } from "@synap-core/types/i18n";
@@ -73,6 +72,7 @@ type ProvidersProps = {
 export function Providers({
   podUrl: seed,
   publicPage = false,
+  publicLocale = DEFAULT_LOCALE,
   ...rest
 }: ProvidersProps & {
   /** The address the server read from POD_PUBLIC_URL for this request ("" when unusable). */
@@ -84,6 +84,11 @@ export function Providers({
    * own public read (`app/_lib/public-copy`).
    */
   publicPage?: boolean;
+  /**
+   * The public page's language, read by the server from the reader's
+   * `Accept-Language` (`publicCopyLocale`): the page draws once, in it.
+   */
+  publicLocale?: Locale;
 }) {
   const [state, setState] = useState<"ready" | "loading" | "missing">(() =>
     setPodAddress(seed) ? "ready" : "loading"
@@ -101,24 +106,28 @@ export function Providers({
   if (state === "missing") return <PodUrlMissing />;
   if (state === "loading") return null;
   if (publicPage)
-    return <PublicProvidersReady>{rest.children}</PublicProvidersReady>;
+    return (
+      <PublicProvidersReady locale={publicLocale}>
+        {rest.children}
+      </PublicProvidersReady>
+    );
   return <ProvidersReady {...rest} />;
 }
 
 /**
- * The public copy page's providers. Its language is the reader's browser's
- * (`resolveLocale`, the one catalog resolver; a stranger has no account), set
- * once mounted, as the console's own provider sets the person's.
+ * The public copy page's providers. Its language is the reader's (a stranger
+ * has no account), read by the server from the request's `Accept-Language`
+ * and passed in: the page draws ONCE, in it. Never re-resolved after mount:
+ * a later change of language would remount the page and send its one public
+ * read twice.
  */
-function PublicProvidersReady({ children }: { children: ReactNode }) {
-  const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
-  useEffect(() => {
-    setLocale(
-      resolveLocale(
-        navigator.languages?.length ? navigator.languages : [navigator.language]
-      )
-    );
-  }, []);
+function PublicProvidersReady({
+  locale,
+  children,
+}: {
+  locale: Locale;
+  children: ReactNode;
+}) {
   // Before the page renders: it reads the ambient locale as it draws.
   setAmbientCatalogLocale(locale);
   useEffect(() => {
@@ -131,9 +140,7 @@ function PublicProvidersReady({ children }: { children: ReactNode }) {
       enableSystem
       disableTransitionOnChange
     >
-      <HeroUIProvider reducedMotion="user">
-        <Fragment key={locale}>{children}</Fragment>
-      </HeroUIProvider>
+      <HeroUIProvider reducedMotion="user">{children}</HeroUIProvider>
     </NextThemesProvider>
   );
 }

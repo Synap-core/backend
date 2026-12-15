@@ -8,6 +8,9 @@
  *     `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`, no-store and
  *     the frame policy; its request carries the public-page mark and none of
  *     the identity headers a client could forge;
+ *   - every `x-pod-*` header a client sent is dropped on the public page AND
+ *     on the pages the proxy does not gate (a forged public-page mark on
+ *     sign-in), derived from the prefix;
  *   - the page's metadata says noindex and no-referrer too, and its title is
  *     in the reader's language.
  */
@@ -26,6 +29,7 @@ import {
   PUBLIC_PAGE_COPY,
   PUBLIC_PAGE_HEADER,
   isPublicCopyPath,
+  publicCopyLocale,
 } from "./public-copy";
 import { isBannedAdminPath, routeAccess } from "./route-policy";
 
@@ -87,7 +91,11 @@ describe("the proxy on /d/<token>", () => {
   it("marks the request for the public providers and drops forged identity", async () => {
     const res = await run("/d/tok-1", {
       "x-pod-admin-id": "forged",
+      "x-pod-admin-email": "forged@example.test",
       "x-pod-console-role": "admin",
+      // A header the gate may set one day: dropped by its prefix, never by
+      // a hand list.
+      "x-pod-admin-scope": "everything",
     });
     expect(res.headers.get(`x-middleware-request-${PUBLIC_PAGE_HEADER}`)).toBe(
       PUBLIC_PAGE_COPY
@@ -96,8 +104,36 @@ describe("the proxy on /d/<token>", () => {
       res.headers.get("x-middleware-override-headers") ?? ""
     ).split(",");
     expect(overridden).toContain(PUBLIC_PAGE_HEADER);
-    expect(overridden).not.toContain("x-pod-admin-id");
-    expect(overridden).not.toContain("x-pod-console-role");
+    expect(overridden.length).toBeGreaterThan(1);
+    expect(
+      overridden.filter(
+        (n) => n.startsWith("x-pod-") && n !== PUBLIC_PAGE_HEADER
+      )
+    ).toEqual([]);
+  });
+
+  it("a page the proxy does not gate (sign-in) never receives a forged public-page mark or identity", async () => {
+    const res = await run("/login", {
+      [PUBLIC_PAGE_HEADER]: PUBLIC_PAGE_COPY,
+      "x-pod-admin-id": "forged",
+      accept: "text/html",
+    });
+    const header = res.headers.get("x-middleware-override-headers");
+    // The request is rewritten (a pass-through would hand the forged mark on).
+    expect(header).not.toBeNull();
+    const overridden = header!.split(",");
+    expect(overridden).toContain("accept");
+    expect(overridden.filter((n) => n.startsWith("x-pod-"))).toEqual([]);
+  });
+});
+
+describe("publicCopyLocale: the reader's language from Accept-Language", () => {
+  it("the first supported language, else English", () => {
+    expect(publicCopyLocale("fr-FR,fr;q=0.9,en;q=0.8")).toBe("fr");
+    expect(publicCopyLocale("de-DE, en;q=0.5")).toBe("en");
+    expect(publicCopyLocale("de-DE")).toBe("en");
+    expect(publicCopyLocale(null)).toBe("en");
+    expect(publicCopyLocale("")).toBe("en");
   });
 });
 

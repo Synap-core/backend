@@ -15,6 +15,7 @@
  */
 
 import type { Metadata } from "next";
+import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 
 /** `/d/<token>`: one non-empty segment after `/d/`, nothing below it. */
 export function isPublicCopyPath(path: string): boolean {
@@ -45,12 +46,36 @@ export const PUBLIC_COPY_RESPONSE_HEADERS: Readonly<Record<string, string>> =
     "Cache-Control": "no-store",
   });
 
-/** The identity headers the proxy sets on a gated page; never trusted here. */
-export const IDENTITY_HEADERS = [
-  "x-pod-admin-id",
-  "x-pod-admin-email",
-  "x-pod-admin-name",
-] as const;
+/**
+ * Every header the proxy itself sets on a request carries this prefix
+ * (identity, role, the public-page mark). A request reaches a page with
+ * none a client sent: the proxy deletes them all, derived from the prefix,
+ * never a hand list a new header could miss ({@link withoutPodHeaders}).
+ */
+export const POD_HEADER_PREFIX = "x-pod-";
+
+/** `headers` with every {@link POD_HEADER_PREFIX} header removed. */
+export function withoutPodHeaders(headers: Headers): Headers {
+  const out = new Headers(headers);
+  for (const name of [...out.keys()]) {
+    if (name.toLowerCase().startsWith(POD_HEADER_PREFIX)) out.delete(name);
+  }
+  return out;
+}
+
+/**
+ * The reader's catalog language from an `Accept-Language` header (the one
+ * resolver, `resolveLocale`): the public page's title and its first render
+ * use it, so the page draws once, in that language.
+ */
+export function publicCopyLocale(acceptLanguage: string | null): Locale {
+  return resolveLocale(
+    (acceptLanguage ?? "")
+      .split(",")
+      .map((part) => part.split(";")[0]!.trim())
+      .filter(Boolean)
+  );
+}
 
 /** The page's robots meta: never indexed, followed, cached or image-indexed. */
 export const PUBLIC_COPY_ROBOTS: NonNullable<Metadata["robots"]> = {

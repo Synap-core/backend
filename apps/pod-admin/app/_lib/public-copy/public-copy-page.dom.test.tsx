@@ -12,7 +12,9 @@
  *   - a 404 is the one missing state, the same page whatever its body says;
  *     a 500 is a failure with Try again, which reads again and then draws
  *     the copy (never a calm "missing");
- *   - no internal id reaches the page, even one a door sent out of contract.
+ *   - no internal id reaches the page, even one a door sent out of contract;
+ *   - the page draws ONCE, in the language the server read from the request
+ *     (no remount: one public read), and only a failure is an alert.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, type ReactNode } from "react";
@@ -119,10 +121,16 @@ async function settle() {
   }
 }
 
-async function mountPage() {
+async function mountPage(publicLocale?: "en" | "fr") {
   await act(async () => {
     root.render(
-      <Providers podUrl={POD} publicPage identityId={null} consoleRole="member">
+      <Providers
+        podUrl={POD}
+        publicPage
+        publicLocale={publicLocale}
+        identityId={null}
+        consoleRole="member"
+      >
         <PublicCopyPage token="tok-1" />
       </Providers>
     );
@@ -140,7 +148,7 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     expect(calls[0]!.init).toMatchObject({ credentials: "omit" });
     expect(host.querySelector("h1")?.textContent).toBe("Offer for Ana");
     expect(text()).toContain("Hello Ana.");
-    expect(text()).toMatch(/Copy from 14 Dec/);
+    expect(text()).toMatch(/Published 14 Dec/);
     expect(
       host.querySelector("[data-public-copy]")?.getAttribute("data-public-copy")
     ).toBe("ready");
@@ -179,6 +187,17 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     );
   });
 
+  it("drawn ONCE in the reader's language the server read: one request, French from the first render", async () => {
+    // The browser (jsdom) says en-US; the request's Accept-Language said
+    // French. Negative control: a provider that re-resolves from the browser
+    // after mount remounts the page in English and reads the copy twice.
+    answers = [{ status: 200, body: COPY }];
+    await mountPage("fr");
+    expect(calls.map((c) => c.url)).toEqual([DOOR]);
+    expect(text()).toContain("Publiée le");
+    expect(text()).not.toContain("Published");
+  });
+
   it("a web page body is not drawn here, and says so", async () => {
     answers = [
       {
@@ -198,6 +217,8 @@ describe("misses and failures", () => {
     await mountPage();
     expect(text()).toContain("This link doesn’t open a copy");
     expect(text()).not.toContain("Try again");
+    // The page's answer, not an alarm: only a failure is announced.
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("500: a failure with Try again, which reads again and draws the copy", async () => {
@@ -207,6 +228,9 @@ describe("misses and failures", () => {
     ];
     await mountPage();
     expect(text()).toContain("The copy couldn’t be opened");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "The copy couldn’t be opened"
+    );
     expect(text()).not.toContain("doesn’t open a copy");
     const retry = Array.from(host.querySelectorAll("button")).find(
       (b) => b.textContent === "Try again"
@@ -252,5 +276,6 @@ describe("misses and failures", () => {
     ];
     await mountPage();
     expect(text()).toContain("This copy isn’t available right now");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });

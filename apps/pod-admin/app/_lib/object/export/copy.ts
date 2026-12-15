@@ -43,7 +43,14 @@ export const en = {
     "Only people who can edit this document can share a public copy of it.",
   "share.public.notText":
     "Only a text document can be shared as a public copy for now.",
-  "share.public.refused": "This document can’t be shared publicly.",
+  "share.public.refused.not_found":
+    "This document can’t be found any more. Reload the page to see where it stands.",
+  "share.public.refused.no_owner":
+    "This document doesn’t belong to an item, so it can’t be shared publicly. Add it to an item first.",
+  "share.public.refused.pod_wide":
+    "This document isn’t in a space, so no space allows sharing it publicly. Move it into a space first.",
+  "share.public.refused.not_allowed":
+    "This document can’t be shared publicly from here. Ask its owner to share it.",
   "share.public.policyOff": "Public copies are off in this space.",
   "share.public.policyOff.member":
     "Public copies are off in this space. Its owner can allow them.",
@@ -54,6 +61,8 @@ export const en = {
   "share.public.published": "Published {date}",
   "share.public.link.copy": "Copy public link",
   "share.public.link.copied": "Public link copied",
+  "share.public.link.once":
+    "Copy this link now: it is shown only once. If you lose it, stop sharing and publish again.",
   "share.public.link.notHeld":
     "The link was shown when you published. To get a new one, stop sharing and publish again.",
   "share.public.link.noAddress":
@@ -78,6 +87,8 @@ export const en = {
   "share.public.failed.stop": "The copy couldn’t be stopped.",
   "share.public.failed.allow":
     "Public copies couldn’t be allowed in this space.",
+  "share.public.failed.refresh":
+    "Done, but the section couldn’t check the copy again. Close and reopen Share to see where it stands.",
   "share.download.title": "Download a copy",
   "download.pdf": "PDF",
   "download.pdf.pod":
@@ -157,7 +168,14 @@ export const fr: Catalog<typeof en> = {
     "Seules les personnes qui peuvent modifier ce document peuvent en partager une copie publique.",
   "share.public.notText":
     "Pour l’instant, seul un document texte peut être partagé en copie publique.",
-  "share.public.refused": "Ce document ne peut pas être partagé publiquement.",
+  "share.public.refused.not_found":
+    "Ce document est introuvable. Rechargez la page pour voir où il en est.",
+  "share.public.refused.no_owner":
+    "Ce document n’appartient à aucun élément : il ne peut donc pas être partagé publiquement. Ajoutez-le d’abord à un élément.",
+  "share.public.refused.pod_wide":
+    "Ce document n’est dans aucun espace : aucun espace ne permet donc de le partager publiquement. Déplacez-le d’abord dans un espace.",
+  "share.public.refused.not_allowed":
+    "Ce document ne peut pas être partagé publiquement d’ici. Demandez à son propriétaire de le partager.",
   "share.public.policyOff":
     "Les copies publiques sont désactivées dans cet espace.",
   "share.public.policyOff.member":
@@ -169,6 +187,8 @@ export const fr: Catalog<typeof en> = {
   "share.public.published": "Publiée le {date}",
   "share.public.link.copy": "Copier le lien public",
   "share.public.link.copied": "Lien public copié",
+  "share.public.link.once":
+    "Copiez ce lien maintenant : il n’est affiché qu’une fois. Si vous le perdez, arrêtez le partage puis publiez à nouveau.",
   "share.public.link.notHeld":
     "Le lien a été affiché lors de la publication. Pour en obtenir un nouveau, arrêtez le partage puis publiez à nouveau.",
   "share.public.link.noAddress":
@@ -193,6 +213,8 @@ export const fr: Catalog<typeof en> = {
   "share.public.failed.stop": "Le partage de la copie n’a pas pu être arrêté.",
   "share.public.failed.allow":
     "Les copies publiques n’ont pas pu être autorisées dans cet espace.",
+  "share.public.failed.refresh":
+    "C’est fait, mais la copie n’a pas pu être vérifiée à nouveau. Fermez puis rouvrez Partager pour voir où elle en est.",
   "share.download.title": "Télécharger une copie",
   "download.pdf": "PDF",
   "download.pdf.pod":

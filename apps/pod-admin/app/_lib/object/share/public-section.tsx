@@ -27,7 +27,7 @@
  * its destructive verb.
  */
 
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { Button } from "@heroui/react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatAbsoluteDate } from "@synap-core/types/value-format";
@@ -37,8 +37,11 @@ import { CopyButton } from "../../copy-button";
 import { exportT, type ExportCopyKey } from "../export/copy";
 import {
   allowPublicDocumentCopies,
+  isPublicCopyText,
   publicSectionView,
   type PublicCopyAction,
+  type PublicCopyFailure,
+  type PublicCopyRefusal,
   type PublicCopyDocumentRead,
   type PublicCopyStatusRead,
   type PublicCopyStatusState,
@@ -49,7 +52,7 @@ import {
 export interface PublicCopy {
   view: PublicSectionView;
   pending: PublicCopyAction | null;
-  failure: PublicCopyAction | null;
+  failure: PublicCopyFailure | null;
   /** The popover opened: the pod is asked about the public copy. */
   onOpen: () => void;
   onRetry: () => void;
@@ -66,7 +69,16 @@ const FAILED_WORDS = {
   publish: "share.public.failed.publish",
   stop: "share.public.failed.stop",
   allow: "share.public.failed.allow",
-} as const satisfies Record<PublicCopyAction, ExportCopyKey>;
+  refresh: "share.public.failed.refresh",
+} as const satisfies Record<PublicCopyFailure, ExportCopyKey>;
+
+/** Why a copy is refused, and its one next step. */
+const REFUSED_WORDS = {
+  not_found: "share.public.refused.not_found",
+  no_owner: "share.public.refused.no_owner",
+  pod_wide: "share.public.refused.pod_wide",
+  not_allowed: "share.public.refused.not_allowed",
+} as const satisfies Record<PublicCopyRefusal, ExportCopyKey>;
 
 /** The section as drawn, from its state: no reads. */
 export function PublicSection({ copy }: { copy: PublicCopy }) {
@@ -133,7 +145,11 @@ function PublicBody({
     case "notText":
       return <p className={LINE}>{t("share.public.notText")}</p>;
     case "refused":
-      return <p className={LINE}>{t("share.public.refused")}</p>;
+      return (
+        <p className={LINE} data-public-refused={view.reason}>
+          {t(REFUSED_WORDS[view.reason])}
+        </p>
+      );
     case "policyOff":
       return view.canAllow ? (
         <>
@@ -206,7 +222,9 @@ function PublicBody({
         <>
           {day && (
             <StatusPill
-              kind="healthy"
+              // Published, but the link shows nothing while the space's
+              // public pages are off: the mark says so too.
+              kind={view.pagesOff ? "stale" : "healthy"}
               label={t("share.public.published", { date: day })}
             />
           )}
@@ -217,13 +235,18 @@ function PublicBody({
             </p>
           )}
           {view.link ? (
-            <CopyButton
-              text={view.link}
-              label={t("share.public.link.copy")}
-              copiedLabel={t("share.public.link.copied")}
-              variant="flat"
-              onResult={copy.onCopyResult}
-            />
+            <>
+              <CopyButton
+                text={view.link}
+                label={t("share.public.link.copy")}
+                copiedLabel={t("share.public.link.copied")}
+                variant="flat"
+                onResult={copy.onCopyResult}
+              />
+              <p className={LINE} data-public-link-once="">
+                {t("share.public.link.once")}
+              </p>
+            </>
           ) : (
             <p className={LINE} data-public-link-not-held="">
               {t(
@@ -265,21 +288,28 @@ function PublicBody({
 }
 
 /** The document's share facts, from the page's own read (cached). */
-function usePublicCopyDocument(documentId: string): PublicCopyDocumentRead {
+function usePublicCopyDocument(documentId: string): {
+  read: PublicCopyDocumentRead;
+  refetch: () => Promise<unknown>;
+} {
   const query = trpc.documents.get.useQuery(
     { documentId, format: "raw" },
     { retry: false }
   );
-  if (query.isLoading) return { state: "loading" };
-  if (query.error || !query.data) return { state: "failed" };
+  const refetch = () => query.refetch();
+  if (query.isLoading) return { read: { state: "loading" }, refetch };
+  if (query.error || !query.data) return { read: { state: "failed" }, refetch };
   const data = query.data as {
     document: { type: string };
     canShare?: boolean;
   };
   return {
-    state: "read",
-    canShare: data.canShare === true,
-    type: data.document.type,
+    read: {
+      state: "read",
+      canShare: data.canShare === true,
+      type: data.document.type,
+    },
+    refetch,
   };
 }
 
@@ -294,12 +324,18 @@ export function usePublicCopy(
 ): PublicCopy {
   const t = exportT();
   const utils = trpc.useUtils();
-  const document = usePublicCopyDocument(documentId);
+  const { read: document, refetch: refetchDocument } =
+    usePublicCopyDocument(documentId);
   const [opened, setOpened] = useState(false);
-  const canShare = document.state === "read" && document.canShare;
+  // Asked only for a document the section can offer: one it may share, of
+  // a type the public page draws.
+  const askable =
+    document.state === "read" &&
+    document.canShare &&
+    isPublicCopyText(document.type);
   const input = { resourceType: "document" as const, resourceId: documentId };
   const statusQuery = trpc.shares.publicCopy.useQuery(input, {
-    enabled: opened && canShare,
+    enabled: opened && askable,
     retry: false,
   });
   const publish = trpc.shares.publish.useMutation();
@@ -309,7 +345,7 @@ export function usePublicCopy(
   const [noAddress, setNoAddress] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [pending, setPending] = useState<PublicCopyAction | null>(null);
-  const [failure, setFailure] = useState<PublicCopyAction | null>(null);
+  const [failure, setFailure] = useState<PublicCopyFailure | null>(null);
 
   const status: PublicCopyStatusState = !opened
     ? { state: "idle" }
@@ -332,28 +368,51 @@ export function usePublicCopy(
     failure,
   });
 
-  /** Run one act: one at a time, its failure kept as a line, the read redone. */
+  /**
+   * Run one act: one at a time, its failure kept as a line, the read redone.
+   * Never rejects: a failed act and a failed re-read each leave their line.
+   */
   const run = async (action: PublicCopyAction, act: () => Promise<void>) => {
     if (pending) return;
     setPending(action);
     setFailure(null);
+    let failed: PublicCopyFailure | null = null;
     try {
       await act();
     } catch {
-      setFailure(action);
-      say(t(FAILED_WORDS[action]));
-    } finally {
-      setPending(null);
+      failed = action;
+    }
+    try {
       await utils.shares.publicCopy.invalidate(input);
+    } catch {
+      failed ??= "refresh";
+    }
+    setPending(null);
+    if (failed) {
+      setFailure(failed);
+      say(t(FAILED_WORDS[failed]));
     }
   };
+
+  // The popover opened: the pod is asked, and a confirm or a failure left
+  // from an earlier opening is not shown again.
+  const onOpen = useCallback(() => {
+    setOpened(true);
+    setConfirmingStop(false);
+    setFailure(null);
+  }, []);
 
   return {
     view,
     pending,
     failure,
-    onOpen: () => setOpened(true),
-    onRetry: () => void statusQuery.refetch(),
+    onOpen,
+    // Try again re-reads whatever failed: the document's read, the copy's
+    // status, or both.
+    onRetry: () => {
+      if (document.state === "failed") void refetchDocument();
+      if (statusQuery.error) void statusQuery.refetch();
+    },
     onPublish: () =>
       void run("publish", async () => {
         const wasLive = view.kind === "live";

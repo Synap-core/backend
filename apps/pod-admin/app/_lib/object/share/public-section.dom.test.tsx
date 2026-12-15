@@ -16,7 +16,13 @@
  *     button; a copy published before the policy closed stays live, cannot
  *     be updated, can be stopped;
  *   - no share right: one line, and the pod is not asked;
- *   - a failed read is a failure with Try again, never a calm state;
+ *   - a failed read is a failure with Try again, never a calm state, and
+ *     Try again re-reads the read that failed (the document's, or the
+ *     copy's status);
+ *   - a Stop confirm and a failure line do not survive the popover closing;
+ *     a re-read that fails after an act is a failure line;
+ *   - public pages off: the mark is not the healthy one;
+ *   - a document the public page does not draw: the pod is not asked;
  *   - no Public section button is filled at rest (the popover's one filled
  *     act stays Send a link's Copy link).
  */
@@ -34,6 +40,8 @@ const h = vi.hoisted(() => ({
   status: { data: undefined as unknown, error: null as unknown },
   queryOptions: [] as Array<{ enabled?: boolean }>,
   refetches: 0,
+  docRefetches: 0,
+  invalidate: async () => undefined as unknown,
   published: [] as unknown[],
   revoked: [] as unknown[],
   policies: [] as unknown[],
@@ -47,7 +55,7 @@ vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
       shares: {
-        publicCopy: { invalidate: async () => undefined },
+        publicCopy: { invalidate: () => h.invalidate() },
         getPolicy: {
           fetch: async () => ({
             entity: {
@@ -64,7 +72,16 @@ vi.mock("../../../../lib/trpc", () => ({
         },
       },
     }),
-    documents: { get: { useQuery: () => h.doc } },
+    documents: {
+      get: {
+        useQuery: () => ({
+          ...h.doc,
+          refetch: async () => {
+            h.docRefetches += 1;
+          },
+        }),
+      },
+    },
     shares: {
       publicCopy: {
         useQuery: (_input: unknown, options: { enabled?: boolean }) => {
@@ -168,6 +185,8 @@ beforeEach(() => {
   h.status = { data: undefined, error: null };
   h.queryOptions.length = 0;
   h.refetches = 0;
+  h.docRefetches = 0;
+  h.invalidate = async () => undefined;
   h.published.length = 0;
   h.revoked.length = 0;
   h.policies.length = 0;
@@ -201,6 +220,11 @@ async function mount(open = true) {
   await act(async () => {
     root.render(<Harness open={open} />);
   });
+}
+/** The popover closes, then opens again (the page keeps the section's state). */
+async function reopen() {
+  await mount(false);
+  await mount(true);
 }
 const section = () =>
   host
@@ -257,6 +281,10 @@ describe("Publish, and the link it hands out", () => {
     expect(host.querySelector("[data-copy]")?.getAttribute("data-copy")).toBe(
       "https://admin.alice.pod.synap.live/d/tok-1"
     );
+    // The link is shown once: the section says so beside it.
+    expect(host.querySelector("[data-public-link-once]")?.textContent).toBe(
+      "Copy this link now: it is shown only once. If you lose it, stop sharing and publish again."
+    );
     expect(said).toContain("Copy published");
   });
 
@@ -290,6 +318,42 @@ describe("Publish, and the link it hands out", () => {
     await press("Stop sharing");
     expect(h.revoked).toEqual([{ resourceType: "document", resourceId: "d1" }]);
     expect(said).toContain("Stopped sharing the copy");
+  });
+
+  it("a Stop confirm, or a failure line, does not survive the popover closing", async () => {
+    h.status.data = LIVE();
+    await mount();
+    await press("Stop sharing");
+    expect(section()).toBe("confirmStop");
+    await reopen();
+    expect(section()).toBe("live");
+    expect(h.revoked).toEqual([]);
+    // A failed update leaves its line; opening Share again starts clean.
+    h.onPublish = () => {
+      throw new Error("boom");
+    };
+    await press("Update the copy");
+    expect(host.querySelector("[data-public-failed]")).toBeTruthy();
+    await reopen();
+    expect(host.querySelector("[data-public-failed]")).toBeNull();
+  });
+
+  it("a re-read that fails after an act is a failure line, never an unhandled rejection", async () => {
+    h.status.data = LIVE();
+    await mount();
+    h.publishAnswer = { status: "republished" };
+    h.invalidate = async () => {
+      throw new Error("offline");
+    };
+    await press("Update the copy");
+    expect(
+      host
+        .querySelector("[data-public-failed]")
+        ?.getAttribute("data-public-failed")
+    ).toBe("refresh");
+    expect(said).toContain(
+      "Done, but the section couldn’t check the copy again. Close and reopen Share to see where it stands."
+    );
   });
 });
 
@@ -343,6 +407,15 @@ describe("the space's policy", () => {
     expect(button("Stop sharing")).toBeTruthy();
     expect(host.textContent).toContain("can’t be updated");
   });
+
+  it("public pages off: the mark is not the healthy one, and the line says the link shows nothing", async () => {
+    h.status.data = { ...LIVE(), publicPagesOn: false };
+    await mount();
+    expect(section()).toBe("live");
+    expect(host.querySelector("[data-public-pages-off]")).toBeTruthy();
+    expect(host.innerHTML).toContain("status-stale");
+    expect(host.innerHTML).not.toContain("status-healthy");
+  });
 });
 
 describe("what the section says when it cannot act", () => {
@@ -372,6 +445,16 @@ describe("what the section says when it cannot act", () => {
     expect(h.refetches).toBe(1);
   });
 
+  it("a failed DOCUMENT read: Try again reads the document again (the read that failed)", async () => {
+    h.doc = { data: undefined, error: new Error("boom"), isLoading: false };
+    await mount();
+    expect(section()).toBe("unread");
+    await press("Try again");
+    expect(h.docRefetches).toBe(1);
+    // The copy's status was never asked: nothing of it to read again.
+    expect(h.refetches).toBe(0);
+  });
+
   it("a web page: not offered yet, said plainly", async () => {
     h.doc = {
       data: { document: { type: "html" }, canShare: true },
@@ -380,5 +463,7 @@ describe("what the section says when it cannot act", () => {
     };
     await mount();
     expect(section()).toBe("notText");
+    // Nothing to offer: the pod is not asked about a copy.
+    expect(h.queryOptions.every((o) => o.enabled === false)).toBe(true);
   });
 });

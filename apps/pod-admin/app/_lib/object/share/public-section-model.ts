@@ -15,9 +15,19 @@
  * to a new link (stop sharing, publish again). It never pretends to have it.
  */
 
+import { isPublicCopyText } from "@synap-core/types/documents";
+
+export { isPublicCopyText };
+
+/** Why a copy is refused (`shares.publicCopy`'s `refusal`). */
+export type PublicCopyRefusal =
+  "not_found" | "no_owner" | "pod_wide" | "not_allowed";
+
 /** What `shares.publicCopy` answers (the wire shape this section reads). */
 export interface PublicCopyStatusRead {
   availability: "allowed" | "policy_denies" | "refused";
+  /** `refused` only: why (absent from a pod older than this field). */
+  refusal?: PublicCopyRefusal | null;
   workspaceId: string | null;
   canAllowInSpace: boolean;
   publicPagesOn: boolean | null;
@@ -41,6 +51,9 @@ export type PublicCopyStatusState =
 
 export type PublicCopyAction = "publish" | "stop" | "allow";
 
+/** What failed: an act, or re-reading the copy after one. */
+export type PublicCopyFailure = PublicCopyAction | "refresh";
+
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
   status: PublicCopyStatusState;
@@ -50,7 +63,7 @@ export interface PublicSectionInput {
   noAddress: boolean;
   confirmingStop: boolean;
   pending: PublicCopyAction | null;
-  failure: PublicCopyAction | null;
+  failure: PublicCopyFailure | null;
 }
 
 export type PublicSectionView =
@@ -58,7 +71,7 @@ export type PublicSectionView =
   | { kind: "unread" }
   | { kind: "notAllowed" }
   | { kind: "notText" }
-  | { kind: "refused" }
+  | { kind: "refused"; reason: PublicCopyRefusal }
   | { kind: "policyOff"; canAllow: boolean }
   | { kind: "off" }
   | {
@@ -73,11 +86,6 @@ export type PublicSectionView =
       pagesOff: boolean;
     }
   | { kind: "confirmStop" };
-
-/** Only a text document's copy is drawn by the public page (`/d/<token>`). */
-export function isPublicCopyText(type: string): boolean {
-  return type === "markdown" || type === "text";
-}
 
 function asDate(value: Date | string | null): Date | null {
   if (!value) return null;
@@ -100,7 +108,9 @@ export function publicSectionView(
   }
   if (status.state === "failed") return { kind: "unread" };
   const data = status.data;
-  if (data.availability === "refused") return { kind: "refused" };
+  if (data.availability === "refused") {
+    return { kind: "refused", reason: data.refusal ?? "not_allowed" };
+  }
   const pub = data.publication;
   if (pub?.live) {
     if (input.confirmingStop) return { kind: "confirmStop" };

@@ -118,12 +118,28 @@ describe("publicSectionView", () => {
     ).toEqual({ kind: "policyOff", canAllow: true });
   });
 
-  it("refused: never a publication, whatever the answer carries", () => {
+  it("refused: never a publication, whatever the answer carries; it says why", () => {
     expect(
       publicSectionView(
-        withStatus({ availability: "refused", publication: LIVE })
+        withStatus({
+          availability: "refused",
+          refusal: "no_owner",
+          publication: LIVE,
+        })
       )
-    ).toEqual({ kind: "refused" });
+    ).toEqual({ kind: "refused", reason: "no_owner" });
+    for (const reason of ["not_found", "pod_wide", "not_allowed"] as const) {
+      expect(
+        publicSectionView(
+          withStatus({ availability: "refused", refusal: reason })
+        )
+      ).toEqual({ kind: "refused", reason });
+    }
+    // A pod that does not say why: the plain "not from here".
+    expect(publicSectionView(withStatus({ availability: "refused" }))).toEqual({
+      kind: "refused",
+      reason: "not_allowed",
+    });
   });
 
   it("live: the held link, the day, public pages off; the confirm replaces it", () => {

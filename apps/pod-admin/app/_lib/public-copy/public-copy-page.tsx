@@ -80,7 +80,11 @@ export function PublicCopyView({
           <Notice title={t("page.closed.title")} body={t("page.closed.body")} />
         )}
         {read.state === "failed" && (
-          <Notice title={t("page.failed.title")} body={t("page.failed.body")}>
+          <Notice
+            alert
+            title={t("page.failed.title")}
+            body={t("page.failed.body")}
+          >
             <Button
               size="sm"
               variant="bordered"
@@ -97,17 +101,24 @@ export function PublicCopyView({
   );
 }
 
+/**
+ * One state's heading and line. Only a failure is an alert (announced at
+ * once); a missing copy or switched-off pages are the page's answer, read in
+ * order.
+ */
 function Notice({
   title,
   body,
+  alert = false,
   children,
 }: {
   title: string;
   body: string;
+  alert?: boolean;
   children?: ReactNode;
 }) {
   return (
-    <section role="alert" className="flex flex-col gap-2">
+    <section role={alert ? "alert" : undefined} className="flex flex-col gap-2">
       <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
         {title}
       </h1>

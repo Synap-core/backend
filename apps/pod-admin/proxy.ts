@@ -35,11 +35,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { FRAME_CSP_ENV, frameCspHeader, frameCspMode } from "./lib/frame-csp";
 import { gateAnswers } from "./lib/gate-cache";
 import {
-  IDENTITY_HEADERS,
   PUBLIC_COPY_RESPONSE_HEADERS,
   PUBLIC_PAGE_COPY,
   PUBLIC_PAGE_HEADER,
   isPublicCopyPath,
+  withoutPodHeaders,
 } from "./lib/public-copy";
 import {
   CONSOLE_ROLE_HEADER,
@@ -74,9 +74,15 @@ export const config = {
 };
 
 export async function proxy(req: NextRequest) {
-  // A public page: never gated, only given the frame policy.
+  // A public page: never gated, only given the frame policy, and none of
+  // the headers only the proxy sets (identity, role, the public-page mark)
+  // reaches it from a client.
   if (isMatcherExcluded(req.nextUrl.pathname)) {
-    return withFrameCsp(NextResponse.next());
+    return withFrameCsp(
+      NextResponse.next({
+        request: { headers: withoutPodHeaders(req.headers) },
+      })
+    );
   }
   // A published copy (`/d/<token>`): never gated, never indexed, and its
   // layout told to mount nothing that reads the pod (`lib/public-copy.ts`).
@@ -88,13 +94,13 @@ export async function proxy(req: NextRequest) {
 
 /**
  * The public copy page passes ungated. Its request carries the public-page
- * mark (set here, whatever a client sent) and none of the identity headers a
- * client could forge; its response carries noindex, no-referrer, no-store.
+ * mark (set here) and no other header only the proxy sets (every `x-pod-*`
+ * a client sent is deleted, derived from the prefix: identity, role, and any
+ * header the gate sets later); its response carries noindex, no-referrer,
+ * no-store.
  */
 function publicCopyPage(req: NextRequest): NextResponse {
-  const requestHeaders = new Headers(req.headers);
-  for (const name of IDENTITY_HEADERS) requestHeaders.delete(name);
-  requestHeaders.delete(CONSOLE_ROLE_HEADER);
+  const requestHeaders = withoutPodHeaders(req.headers);
   requestHeaders.set(PUBLIC_PAGE_HEADER, PUBLIC_PAGE_COPY);
   const res = NextResponse.next({ request: { headers: requestHeaders } });
   for (const [name, value] of Object.entries(PUBLIC_COPY_RESPONSE_HEADERS)) {

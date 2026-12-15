@@ -12,19 +12,16 @@
 
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { resolveLocale } from "@synap-core/types/i18n";
-import { PUBLIC_COPY_ROBOTS } from "../../../lib/public-copy";
+import { PUBLIC_COPY_ROBOTS, publicCopyLocale } from "../../../lib/public-copy";
 import { publicCopyT } from "../../_lib/public-copy/copy";
 import { PublicCopyPage } from "../../_lib/public-copy/public-copy-page";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  // The tab title in the reader's language (their browser's languages).
-  const accept = (await headers()).get("accept-language") ?? "";
-  const locale = resolveLocale(
-    accept.split(",").map((part) => part.split(";")[0]!.trim())
-  );
+  // The tab title in the reader's language (their browser's languages):
+  // the same resolver the root layout hands the page's first render.
+  const locale = publicCopyLocale((await headers()).get("accept-language"));
   return {
     title: publicCopyT(locale)("page.title"),
     robots: PUBLIC_COPY_ROBOTS,

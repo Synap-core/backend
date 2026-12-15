@@ -14,7 +14,7 @@ export const en = {
   "page.title": "Shared copy",
   "page.loading": "Opening the copy…",
   "page.untitled": "Untitled copy",
-  "page.publishedOn": "Copy from {date}",
+  "page.publishedOn": "Published {date}",
   "page.readOnly":
     "A copy anyone with the link can read. It changes only when its author publishes it again.",
   "page.empty": "This copy has no text.",
@@ -34,7 +34,7 @@ export const fr: Catalog<typeof en> = {
   "page.title": "Copie partagée",
   "page.loading": "Ouverture de la copie…",
   "page.untitled": "Copie sans titre",
-  "page.publishedOn": "Copie du {date}",
+  "page.publishedOn": "Publiée le {date}",
   "page.readOnly":
     "Une copie que toute personne ayant le lien peut lire. Elle ne change que lorsque son auteur la publie à nouveau.",
   "page.empty": "Cette copie n’a pas de texte.",

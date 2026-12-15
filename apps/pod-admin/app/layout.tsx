@@ -8,7 +8,11 @@ import { Providers } from "./providers";
 import { navCollapsedScript } from "../lib/nav-collapsed";
 import { serverPodUrl } from "../lib/public-pod-url";
 import { CONSOLE_ROLE_HEADER, parseConsoleRole } from "../lib/route-policy";
-import { PUBLIC_PAGE_COPY, PUBLIC_PAGE_HEADER } from "../lib/public-copy";
+import {
+  PUBLIC_PAGE_COPY,
+  PUBLIC_PAGE_HEADER,
+  publicCopyLocale,
+} from "../lib/public-copy";
 
 /**
  * SELF-HOSTED, deliberately — `next/font/google` fetches from
@@ -94,9 +98,13 @@ export default async function RootLayout({
   // A published copy (`/d/<token>`): the proxy marked it, and its page mounts
   // nothing that reads the pod but the copy's public read.
   const publicPage = h.get(PUBLIC_PAGE_HEADER) === PUBLIC_PAGE_COPY;
+  // Its language is the reader's, from their browser's Accept-Language.
+  const publicLocale = publicPage
+    ? publicCopyLocale(h.get("accept-language"))
+    : undefined;
   return (
     <html
-      lang="en"
+      lang={publicLocale ?? "en"}
       suppressHydrationWarning
       className={`${geist.variable} ${fraunces.variable} ${jetMono.variable}`}
     >
@@ -110,6 +118,7 @@ export default async function RootLayout({
           identityId={publicPage ? null : identityId}
           consoleRole={consoleRole}
           publicPage={publicPage}
+          publicLocale={publicLocale}
         >
           {children}
         </Providers>
