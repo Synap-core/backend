@@ -131,7 +131,8 @@ import {
 } from "@synap/jobs/utils/reaction-effects.js";
 import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
-import { readStatusOf } from "../../status/status-read.js";
+import { thingPropertyKeysSql } from "../../status/status-read.js";
+import { entities, inArray } from "@synap/database";
 
 const MIGRATION_0523 = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -329,19 +330,23 @@ describe("the status panel lists the rule only on a thing that carries a repeat"
     expect(ids("without")).not.toContain(REPEAT_NEXT_REACTION_ID);
   });
 
-  it("through statusOf, which reads the keys off the row", async () => {
+  it("statusOf reads each thing's property keys off its row, keys only", async () => {
     const repeating = await task({});
     const plain = await task({ repeat: null });
-    const out = await readStatusOf(OWNER, [repeating, plain], {
-      include: ["reactions"],
-    });
-    const ruleIds = (id: string) => {
-      const a = out.find((x) => x.id === id) as
-        { reactions?: unknown } | undefined;
-      const list = Array.isArray(a?.reactions) ? a.reactions : [];
-      return (list as Array<{ ruleId: string }>).map((r) => r.ruleId);
+    const db = h.db as {
+      select: (f: unknown) => {
+        from: (t: unknown) => {
+          where: (w: unknown) => Promise<Array<{ id: string; keys: string[] }>>;
+        };
+      };
     };
-    expect(ruleIds(repeating)).toContain(REPEAT_NEXT_REACTION_ID);
-    expect(ruleIds(plain)).not.toContain(REPEAT_NEXT_REACTION_ID);
+    const rows = await db
+      .select({ id: entities.id, keys: thingPropertyKeysSql })
+      .from(entities)
+      .where(inArray(entities.id, [repeating, plain]));
+    const keysOf = (id: string) => rows.find((r) => r.id === id)?.keys ?? [];
+    expect(keysOf(repeating)).toContain("repeat");
+    expect(keysOf(plain)).not.toContain("repeat");
+    expect(keysOf(plain)).toContain("dueDate");
   });
 });

@@ -365,6 +365,16 @@ async function orUnavailable<T>(p: Promise<T>): Promise<T | Unavailable> {
   }
 }
 
+/**
+ * A thing's property keys (keys only, never values), selected beside its
+ * row by `statusOf` for a rule about a thing that carries one
+ * (`when.carries`). The column is spelled qualified: inside the subquery a
+ * bare name would be drizzle's single-table print (`read-patterns` rule 5).
+ */
+export const thingPropertyKeysSql = drizzleSql<
+  string[]
+>`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`;
+
 export async function readStatusOf(
   userId: string,
   rawIds: readonly string[],
@@ -401,11 +411,7 @@ export async function readStatusOf(
         createdAt: entities.createdAt,
         // Its property keys, for a rule about a thing that carries one
         // (`status-reactions.ts`, `when.carries`): keys only, never values.
-        // The column is spelled qualified: inside a subquery a bare name
-        // would be drizzle's single-table print (`read-patterns` rule 5).
-        propertyKeys: drizzleSql<
-          string[]
-        >`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`,
+        propertyKeys: thingPropertyKeysSql,
       })
       .from(entities)
       .where(and(inArray(entities.id, ids), thingStatusFloor(userId))),
