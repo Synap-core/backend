@@ -3,6 +3,7 @@ import {
   accessRequestPageOf,
   agentGroups,
   batchOf,
+  expectedRevisionsOf,
   bookkeepingSuggestion,
   exitOf,
   itemCount,
@@ -349,9 +350,9 @@ describe("reviewRows", () => {
     expect(plain).toMatchObject({ inlineApprove: true, batchIds: ["c2-p1"] });
   });
 
-  it("a skill, an automation or a rule is decided on its page, never inline or batched", () => {
-    // Approving a skill turns it on (the one-approval rule): only its page
-    // shows its code or its instructions whole.
+  it("a skill, an automation or a rule is never approved inline, but Approve all takes it (decision d3bf0b7b)", () => {
+    // Approving a skill turns it on (the one-approval rule): a row's inline
+    // Approve never does it; a batch bound to the revision read does.
     const request = (data: Record<string, unknown>) => ({
       targetType: "skill",
       changeType: "create",
@@ -420,15 +421,25 @@ describe("reviewRows", () => {
     );
     const plain = rows.pop()!;
     for (const row of rows) {
-      expect(row).toMatchObject({ inlineApprove: false, batchIds: null });
+      expect(row).toMatchObject({ inlineApprove: false });
+      expect(row!.batchIds).not.toBeNull();
       expect(row!.detail).toMatchObject({ kind: "proposal" });
     }
     expect(plain).toMatchObject({ inlineApprove: true, batchIds: ["c7-p1"] });
-    // The batch door takes nothing from the page-only rows.
+    // "I can approve really all in one click": the batch takes every row.
     expect(
       batchOf([...rows, plain], new Set([...rows, plain].map((r) => r.key)))
         .proposalIds
-    ).toEqual(["c7-p1"]);
+    ).toEqual([
+      "c1-p1",
+      "c2-p1",
+      "c3-p1",
+      "c4-p1",
+      "c4-p2",
+      "c5-p1",
+      "c6-p1",
+      "c7-p1",
+    ]);
   });
 
   it("a member the viewer may not approve keeps the whole row out of inline and batch", () => {
@@ -1057,5 +1068,20 @@ describe("rowOpenHref: where a row opens outside Review", () => {
     expect(rowOpenHref({ objectHref: null, detail: null, key: "sig-1" })).toBe(
       "/review?focus=sig-1"
     );
+  });
+});
+
+describe("expectedRevisionsOf — a batch is bound to the revision the list read", () => {
+  it("names each read revision, never a made-up 0", () => {
+    expect(
+      expectedRevisionsOf(
+        ["a", "b", "c"],
+        new Map([
+          ["a", { revision: 0 }],
+          ["b", { revision: 2 }],
+          ["c", {}],
+        ])
+      )
+    ).toEqual({ a: 0, b: 2 });
   });
 });

@@ -1,5 +1,11 @@
 /**
- * `proposals.batchApprove` refuses what only its page may approve.
+ * `proposals.batchApprove` and what only its page used to approve.
+ *
+ * "Approve all" takes everything (founder, 15 Dec 2026, decision d3bf0b7b):
+ * an item that acts on its own passes the batch door when bound to the
+ * revision the person saw (`expectedRevisions`); unbound, it is refused as
+ * before. A record twin still needs the person's choice (input, not an
+ * approval).
  *
  * The rule lives in `@synap-core/types` (`proposalPageOnlyReason`); before
  * this door read it, only pod-admin knew a skill create carrying code is
@@ -222,7 +228,7 @@ beforeEach(() => {
   h.apply.mockClear();
 });
 
-describe("batchApprove — a page-only item is refused, the rest is approved", () => {
+describe("batchApprove — an unbound acting item is refused, the rest is approved", () => {
   it("a code skill create is refused with the reason; the ordinary item is approved", async () => {
     const res = results(
       await caller.batchApprove({ proposalIds: [CODE_SKILL, ORDINARY] })
@@ -262,6 +268,55 @@ describe("batchApprove — a page-only item is refused, the rest is approved", (
         reasonCode: PAGE_ONLY_REASON_CODE,
       });
     }
+    expect(applied()).toEqual([ORDINARY]);
+  });
+
+  it("Approve all: bound to the revision seen, every acting item is approved; a twin still waits for input", async () => {
+    const acting = [
+      CODE_SKILL,
+      INSTRUCTION_SKILL,
+      SKILL_UPDATE,
+      ACTING_GRAPH,
+      ENABLE,
+    ];
+    const ids = [...acting, ORDINARY, TWIN];
+    const res = results(
+      await caller.batchApprove({
+        proposalIds: ids,
+        expectedRevisions: Object.fromEntries(ids.map((id) => [id, 0])),
+      })
+    );
+    for (const id of [...acting, ORDINARY]) {
+      expect(res.find((r) => r.proposalId === id)).toEqual({
+        proposalId: id,
+        success: true,
+      });
+    }
+    expect(res.find((r) => r.proposalId === TWIN)).toMatchObject({
+      success: false,
+      reasonCode: PAGE_ONLY_REASON_CODE,
+      error: PAGE_ONLY_SENTENCE.identity_choice,
+    });
+    expect(applied()).toEqual([...acting, ORDINARY]);
+  });
+
+  it("a revision that moved since it was seen is refused alone; the rest is approved", async () => {
+    h.proposals.set(CODE_SKILL, {
+      ...h.proposals.get(CODE_SKILL)!,
+      revisionHistory: [{ at: "2026-12-15T00:00:00.000Z" }],
+    });
+    const res = results(
+      await caller.batchApprove({
+        proposalIds: [CODE_SKILL, ORDINARY],
+        expectedRevisions: { [CODE_SKILL]: 0, [ORDINARY]: 0 },
+      })
+    );
+    expect(res[0]).toMatchObject({
+      proposalId: CODE_SKILL,
+      success: false,
+      errorCode: "CONFLICT",
+    });
+    expect(res[1]).toEqual({ proposalId: ORDINARY, success: true });
     expect(applied()).toEqual([ORDINARY]);
   });
 

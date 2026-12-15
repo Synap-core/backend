@@ -733,10 +733,12 @@ async function approveOneOfMany(args: {
   comment: string | undefined;
   door: string;
   /**
-   * The session page shows each item that acts on its own whole and binds
-   * its approval to the revision it rendered: there, such an item may pass.
+   * An item that acts on its own may pass when its approval is bound to the
+   * revision the person saw (`expectedRevision`). Both many-proposal doors
+   * set it: the session page shows each such item whole, and "Approve all"
+   * takes everything (founder, 15 Dec 2026, decision d3bf0b7b).
    */
-  actingOnItsPage?: boolean;
+  actingBound?: boolean;
   /** Hand a large plan to the background job, as single approve does. */
   background?: boolean;
 }): Promise<ApproveManyItem> {
@@ -824,10 +826,11 @@ async function approveOneOfMany(args: {
     // may pass.
     const resolution = args.resolution;
     const pageOnly = proposalPageOnlyReason(proposal);
-    // On the session page an item that acts on its own is shown whole and
-    // bound to the revision the page rendered: there it may pass.
+    // An item that acts on its own may pass when bound to the revision the
+    // person saw (session page, "Approve all": decision d3bf0b7b). A twin
+    // still waits for the person's choice: that is input, not an approval.
     const shownWholeOnItsPage =
-      args.actingOnItsPage === true &&
+      args.actingBound === true &&
       pageOnlyReasonActs(pageOnly) &&
       expectedRevision !== undefined;
     if (
@@ -4438,6 +4441,9 @@ export const proposalsRouter = router({
             presence: input.presenceByProposal?.[proposalId],
             comment: input.comment,
             door: "trpc.proposals.batchApprove",
+            // "Approve all" takes an acting item too, bound to the revision
+            // the person saw (founder, 15 Dec 2026, decision d3bf0b7b).
+            actingBound: true,
           })
         );
       }
@@ -4531,7 +4537,7 @@ export const proposalsRouter = router({
           presence: input.presenceByProposal?.[row.id],
           comment: input.comment,
           door: "trpc.proposals.approveSession",
-          actingOnItsPage: true,
+          actingBound: true,
           background: true,
         });
         const outcome = !item.success
