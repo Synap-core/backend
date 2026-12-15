@@ -100,7 +100,7 @@ describe("proposalFate — each row names the rule it rules out", () => {
     // A revision restarts the clock.
     const revised = at(DAY);
     expect(
-      fateEndsAt(proposalFate(row({ createdAt, lastTouchedAt: revised })))
+      fateEndsAt(proposalFate(row({ createdAt, lastRevisedAt: revised })))
     ).toBe(new Date(Date.parse(revised) + 14 * DAY).toISOString());
     expect(
       proposalFate(row({ createdAt, proposalType: "playbook.stage_gate" }))
@@ -123,6 +123,48 @@ describe("proposalFate — each row names the rule it rules out", () => {
         proposalClass: "objectWork",
         proposalType: "update",
         createdAt: "nope",
+      })
+    ).toBeNull();
+  });
+
+  // Review 8a3cf0d7: the fate ignored a Later the sweep counts, so a row read
+  // "expired" while the pod kept it a week longer.
+  it("the end of the newest Later is a touch too: the clock the sweep applies", () => {
+    const createdAt = at(10 * DAY);
+    const backFromLater = new Date(NOW + 7 * DAY).toISOString();
+    const fate = proposalFate(
+      row({ createdAt, lastSetAsideUntil: backFromLater })
+    );
+    expect(fate.kind).toBe("review_later");
+    expect(fateEndsAt(fate)).toBe(
+      new Date(Date.parse(backFromLater) + 14 * DAY).toISOString()
+    );
+    // The latest touch wins, whichever it is; an unreadable one is ignored.
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt,
+        lastRevisedAt: at(DAY),
+        lastSetAsideUntil: at(5 * DAY),
+      })
+    ).toBe(new Date(NOW - DAY + 14 * DAY).toISOString());
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt,
+        lastSetAsideUntil: "nope",
+      })
+    ).toBe(new Date(Date.parse(createdAt) + 14 * DAY).toISOString());
+    // Something waits on it: no end, whatever its touches.
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt,
+        lastSetAsideUntil: backFromLater,
+        waits: true,
       })
     ).toBeNull();
   });
