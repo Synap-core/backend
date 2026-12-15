@@ -88,7 +88,8 @@ import {
 } from "@synap/database";
 import {
   dispatchLifecycleTransition,
-  emitSideEffects,
+  dispatchOwed,
+  oweEvent,
   getBoss,
   registerReactor,
   type Reactor,
@@ -1224,26 +1225,34 @@ export async function resumeHeldThing(
         h.userId
       );
       if (!row) return none;
+      // The goal loop reads a goal's status moves off this fact. Owed IN the
+      // move's transaction (durable-events E2, FULL; the Wait's fire's own
+      // when a Wait resumes it), so it commits with the move or not at all,
+      // then delivered once the move committed: its `events` row, then every
+      // reactor, once (a lost dispatch is the sweeper's).
+      const owed = await oweEvent(tx, {
+        subjectType: "track",
+        action: "update",
+        subjectId: row.id,
+        userId: h.userId,
+        workspaceId: h.workspaceId,
+        data: {
+          trackId: row.id,
+          projectId: row.projectId,
+          fromStatus: h.status,
+          toStatus: to,
+        },
+        ...(cause ? { cause } : {}),
+        delivery: "full",
+      });
       return {
         moved: true,
         afterCommit: async () => {
-          await followUp(h, to, reason, ended);
-          // The goal loop reads a goal's status moves off this event.
-          void emitSideEffects({
-            subjectType: "track",
-            action: "update",
-            subjectId: row.id,
-            userId: h.userId,
-            workspaceId: h.workspaceId,
-            data: {
-              trackId: row.id,
-              projectId: row.projectId,
-              fromStatus: h.status,
-              toStatus: to,
-            },
-          }).catch((err) =>
-            logger.warn({ err, trackId: row.id }, "track.update emit failed")
-          );
+          try {
+            await followUp(h, to, reason, ended);
+          } finally {
+            await dispatchOwed(owed);
+          }
         },
       };
     }
