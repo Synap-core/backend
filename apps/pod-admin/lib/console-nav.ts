@@ -1053,7 +1053,7 @@ export function sectionFor(
   if (role === "member" && section.memberMenu === false) return null;
   const pages = section.pages
     .map((id) => navItem(id))
-    .filter((i) => navVisibleTo(i, opens));
+    .filter((i) => navVisibleTo(i, "admin")); // NEGATIVE CONTROL: dead doors
   if (opens === "admin") return { section, href: section.href, pages };
   const landing = section.landing ? navItem(section.landing) : null;
   if (landing && navVisibleTo(landing, opens)) {
