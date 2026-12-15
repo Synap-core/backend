@@ -252,14 +252,16 @@ describe("a document not created yet (a waiting create opens on its reserved id)
   });
 
   it("refused (or undone): its decided line, the document still absent", () => {
-    const c = create({ status: "rejected" });
-    expect(
-      uncreatedDocument({
-        ...base,
-        waiting: ok([]),
-        named: { status: "ok", change: c },
-      })
-    ).toEqual({ kind: "uncreated", change: c, waiting: false });
+    for (const status of ["rejected", "reverted", "withdrawn"]) {
+      const c = create({ status });
+      expect(
+        uncreatedDocument({
+          ...base,
+          waiting: ok([]),
+          named: { status: "ok", change: c },
+        })
+      ).toEqual({ kind: "uncreated", change: c, waiting: false });
+    }
   });
 
   it("approved here: wait for the document while it is read again, then its own page", () => {

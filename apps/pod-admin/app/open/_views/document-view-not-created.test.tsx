@@ -39,7 +39,12 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     search: "",
   },
   presses: new Map<string, () => void>(),
-  calls: { approve: [] as unknown[], refetched: [] as string[] },
+  calls: {
+    approve: [] as unknown[],
+    refetched: [] as string[],
+    /** Every `proposals.get` the page and its parts ask (enabled or not). */
+    gets: [] as { proposalId: string; enabled: boolean }[],
+  },
   ids: {
     CHANGE: "11111111-1111-4111-8111-111111111111",
     DOC: "66666666-6666-4666-8666-666666666666",
@@ -118,11 +123,17 @@ vi.mock("../../../lib/trpc", async () => ({
             : loaded({ items: state.waiting, pagination: { hasMore: false } }),
       },
       get: {
-        useQuery: ({ proposalId }: { proposalId: string }) => ({
-          ...loaded(state.proposals[proposalId]),
-          isFetching: state.fetching,
-          refetch: () => calls.refetched.push(proposalId),
-        }),
+        useQuery: (
+          { proposalId }: { proposalId: string },
+          opts?: { enabled?: boolean }
+        ) => {
+          calls.gets.push({ proposalId, enabled: opts?.enabled !== false });
+          return {
+            ...loaded(state.proposals[proposalId]),
+            isFetching: state.fetching,
+            refetch: () => calls.refetched.push(proposalId),
+          };
+        },
       },
       source: {
         useQuery: () => ({
@@ -237,6 +248,8 @@ const WAITING_SENTENCE = "This document does not exist yet.";
 const DECIDED_SENTENCE = "This document does not exist.";
 /** The page's not-created state (waiting or decided). */
 const UNCREATED = "data-document-not-created";
+/** The page's wait: its skeleton, named for assistive tech (`OpenLoading`). */
+const LOADING = 'aria-label="Loading document…"';
 
 /** An agent's create of a document, under the id it reserved. */
 function docCreate(status = "pending", targetId = ids.DOC) {
@@ -269,7 +282,19 @@ function docCreate(status = "pending", targetId = ids.DOC) {
       changeType: "create",
       data: payload,
     },
-    review: { changes: [], reasoning: null },
+    // What the pod's read computes for a create (as on the request page).
+    review: {
+      changes: [
+        { path: "title", label: "Title", operation: "create", after: TITLE },
+        {
+          path: "content",
+          label: "Content",
+          operation: "create",
+          after: payload.content,
+        },
+      ],
+      reasoning: null,
+    },
   };
 }
 
@@ -286,6 +311,7 @@ beforeEach(() => {
   presses.clear();
   calls.approve.length = 0;
   calls.refetched.length = 0;
+  calls.gets.length = 0;
   state.proposals = {};
   state.fetching = false;
   state.waiting = [];
@@ -331,7 +357,10 @@ describe("a document create waiting, opened on the id it reserved", () => {
     render();
     presses.get(APPROVE)!();
     await vi.waitFor(() => expect(calls.approve).toHaveLength(1));
+    expect(calls.approve[0]).toMatchObject({ proposalId: ids.CHANGE });
+    // The request and the document are both read again.
     await vi.waitFor(() => expect(calls.refetched).toContain(ids.CHANGE));
+    await vi.waitFor(() => expect(calls.refetched).toContain("document"));
   });
 });
 
@@ -341,7 +370,7 @@ describe("while the reads that say which answer", () => {
     const html = render();
     expect(html).not.toContain(UNCREATED);
     expect(text(html)).not.toContain(NOT_CREATED);
-    expect(text(html)).toContain("Loading document");
+    expect(html).toContain(LOADING);
   });
 
   it("approved here, the document read again: a wait, never the named card", () => {
@@ -349,7 +378,7 @@ describe("while the reads that say which answer", () => {
     state.documentFetching = true;
     const html = render();
     expect(html).not.toContain(UNCREATED);
-    expect(text(html)).toContain("Loading document");
+    expect(html).toContain(LOADING);
   });
 });
 
@@ -374,7 +403,7 @@ describe("negative controls: nothing would create this id", () => {
     const html = render();
     expect(html).not.toContain(UNCREATED);
     expect(text(html)).not.toContain(NOT_CREATED);
-    expect(text(html)).not.toContain("Loading document");
+    expect(html).not.toContain(LOADING);
   });
 
   it("a create of ANOTHER id: the named card, never that create here", () => {
@@ -383,7 +412,7 @@ describe("negative controls: nothing would create this id", () => {
     const html = render();
     expect(html).not.toContain(UNCREATED);
     expect(html).not.toContain(BODY);
-    expect(text(html)).not.toContain("Loading document");
+    expect(html).not.toContain(LOADING);
   });
 
   it("the document exists: its own page, never the not-created state", () => {
@@ -406,5 +435,9 @@ describe("negative controls: nothing would create this id", () => {
     const html = render();
     expect(html).toContain("LIVE-BODY");
     expect(text(html)).not.toContain(NOT_CREATED);
+    expect(html).not.toContain(LOADING);
+    // The page of a document that exists reads no request: the not-created
+    // read is asked only under an id with no row.
+    expect(calls.gets).toEqual([]);
   });
 });

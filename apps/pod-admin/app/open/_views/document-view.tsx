@@ -130,43 +130,7 @@ export function DocumentView({
     { documentId: id, format: "raw" },
     { retry: false }
   );
-  const proposed = useProposedChanges(id, {
-    onLanded: () => void query.refetch(),
-  });
-  // No document under this id: a create of it may be waiting (its filer
-  // reserved the id). The request the page names and the list no longer
-  // holds (decided here, or by `?change=`) is read for that only: the same
-  // cache entry its decided line reads.
-  const missing = query.error?.data?.code === "NOT_FOUND";
-  const namedId = proposed.justDecidedId ?? proposed.decidedChangeId;
-  const named = trpc.proposals.get.useQuery(
-    { proposalId: namedId ?? "" },
-    { enabled: missing && namedId !== null }
-  );
-  const uncreated = uncreatedDocument({
-    documentId: id,
-    missing,
-    documentFetching: query.isFetching,
-    waiting:
-      proposed.read.status === "ok"
-        ? { status: "ok", items: proposed.read.items }
-        : { status: proposed.read.status },
-    named:
-      !missing || namedId === null
-        ? { status: "off" }
-        : named.isLoading
-          ? { status: "loading" }
-          : {
-              status: "ok",
-              change: (named.data ?? null) as unknown as
-                (PendingChange & { status?: unknown }) | null,
-            },
-  });
-  const workspaceId =
-    query.data?.document.workspaceId ??
-    (uncreated.kind === "uncreated"
-      ? (uncreated.change.workspaceId ?? null)
-      : null);
+  const workspaceId = query.data?.document.workspaceId ?? null;
   // The one space-name door a member holds too (same as the named card).
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: Boolean(workspaceId),
@@ -180,23 +144,22 @@ export function DocumentView({
     documentType: query.data?.document.type ?? "",
   };
   const editorDraws = useDrawsCell(editorSubject, workspaceId);
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode>("read");
 
-  if (query.isLoading || uncreated.kind === "loading")
-    return <OpenLoading label="Loading document…" />;
-  if (uncreated.kind === "uncreated") {
+  if (query.isLoading) return <OpenLoading label="Loading document…" />;
+  // No row under this id: a create of it may be waiting (its filer reserved
+  // the id). Only then is anything more read; the page of a document that
+  // exists reads what it read before.
+  if (query.error?.data?.code === "NOT_FOUND") {
     return (
-      <UncreatedDocumentPage
+      <MissingDocument
         id={id}
-        change={uncreated.change}
-        waiting={uncreated.waiting}
         proposed={proposed}
-        spaceName={
-          workspaceId
-            ? (spaces.data ?? []).find((row) => row.id === workspaceId)?.name
-            : undefined
-        }
+        documentFetching={query.isFetching}
         breadcrumb={breadcrumb}
       />
     );
@@ -375,13 +338,89 @@ export function DocumentView({
 }
 
 /**
+ * No row under the document's id (`documents.get` answered NOT_FOUND). The
+ * page reads the request it names that the waiting list no longer holds
+ * (decided here, or by `?change=`): the same cache entry its decided line
+ * reads, and only here, never on the page of a document that exists. A
+ * create of this id waits or was decided: the document not created yet
+ * (`uncreatedDocument`); the reads that say which still answer: a wait;
+ * nothing would create it: the named card, as for any document the reader
+ * cannot read.
+ */
+function MissingDocument({
+  id,
+  proposed,
+  documentFetching,
+  breadcrumb,
+}: {
+  id: string;
+  proposed: ProposedChanges;
+  /** The document is being read again (right after a create approved here). */
+  documentFetching: boolean;
+  breadcrumb?: ObjectCrumb[];
+}) {
+  const namedId = proposed.justDecidedId ?? proposed.decidedChangeId;
+  const named = trpc.proposals.get.useQuery(
+    { proposalId: namedId ?? "" },
+    { enabled: namedId !== null }
+  );
+  const uncreated = uncreatedDocument({
+    documentId: id,
+    missing: true,
+    documentFetching,
+    waiting:
+      proposed.read.status === "ok"
+        ? { status: "ok", items: proposed.read.items }
+        : { status: proposed.read.status },
+    named:
+      namedId === null
+        ? { status: "off" }
+        : named.isLoading
+          ? { status: "loading" }
+          : {
+              status: "ok",
+              change: (named.data ?? null) as unknown as
+                (PendingChange & { status?: unknown }) | null,
+            },
+  });
+  const workspaceId =
+    uncreated.kind === "uncreated"
+      ? (uncreated.change.workspaceId ?? null)
+      : null;
+  // The space the create files it in (the same door the page reads).
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    enabled: Boolean(workspaceId),
+    retry: false,
+  });
+  if (uncreated.kind === "loading")
+    return <OpenLoading label="Loading document…" />;
+  if (uncreated.kind === "none")
+    return <BounceView type="document" id={id} viewerIsPodAdmin={false} />;
+  return (
+    <UncreatedDocumentPage
+      id={id}
+      change={uncreated.change}
+      waiting={uncreated.waiting}
+      proposed={proposed}
+      spaceName={
+        workspaceId
+          ? (spaces.data ?? []).find((row) => row.id === workspaceId)?.name
+          : undefined
+      }
+      breadcrumb={breadcrumb}
+    />
+  );
+}
+
+/**
  * A document not created yet: the one a waiting create would write under this
  * id (`uncreatedDocument`). Its proposed name and a mark that says it, then
  * the request in place of the body (the proposed document, read-only, and its
  * one bar: decided whole); "Show as it is now" says the document does not
  * exist yet. Decided without being applied (refused, undone), the request's
- * decided line and one sentence: the document was not created. No Share, no
- * time door, no renderer switch: there is no document to share, version or
+ * decided line and one sentence: the document was not created. The bar's
+ * Share holds this page's link only (no Download a copy), and there is no
+ * time door and no renderer switch: there is no document to copy, version or
  * draw yet.
  */
 function UncreatedDocumentPage({
