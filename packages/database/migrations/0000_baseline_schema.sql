@@ -2587,7 +2587,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "aliases"      jsonb   NOT NULL DEFAULT '[]',
   "worker"       boolean NOT NULL DEFAULT false,
   "tried"        boolean NOT NULL DEFAULT false,
-  "official"     boolean NOT NULL DEFAULT false,
+  "official"     boolean,
   "detect"       jsonb,
   "wake"         jsonb,
   "practices"    jsonb   NOT NULL DEFAULT '{"skills":[]}',

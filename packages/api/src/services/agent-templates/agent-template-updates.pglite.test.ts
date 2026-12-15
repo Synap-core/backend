@@ -931,6 +931,23 @@ describe("the served official: Synap's own, while it runs the catalog's wake", (
     expect(await served()).toBe(false);
   });
 
+  it("an Undo of the applied wake update: not official (the wake went back, the baseline did not)", async () => {
+    const res = await applyPackageUpdate(person(), {
+      slug: "hermes",
+      expectedVersion: "h-2",
+    });
+    expect(res.status).toBe("applied");
+    expect(await served()).toBe(true);
+    const { undoPackageUpdate } = await import("../package-updates/apply.js");
+    const undone = await undoPackageUpdate(
+      person(),
+      (res as { receipt: { id: string } }).receipt.id
+    );
+    expect(undone.status).toBe("applied");
+    expect((await row(HERMES_ID)).wake).toEqual(WAKE_HERMES);
+    expect(await served()).toBe(false);
+  });
+
   it("a third-party template is never official, its wake untouched", async () => {
     await q(`update agent_templates set official = false where id = $1`, [
       HERMES_ID,

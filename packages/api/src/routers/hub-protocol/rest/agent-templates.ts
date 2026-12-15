@@ -60,7 +60,7 @@ const LeanSchema = z
     timeoutSeconds: z.number().int().nullable(),
     official: z.boolean().optional().openapi({
       description:
-        "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, or keeping one's own wake over a catalog update, serves false. A computer re-pins a changed wake of an official template without a terminal; anything else asks.",
+        "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, keeping one's own wake over a catalog update, or an Undo of an applied wake update serves false (until the catalog's wake is applied again); so does a definition a person supplied. A computer re-pins a changed wake of an official template without a terminal; anything else asks.",
     }),
   })
   .openapi("AgentTemplateLean");

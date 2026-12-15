@@ -63,8 +63,12 @@ export interface InstalledAgentTemplate extends HarnessTemplate {
  * baseline's (`metadata.marketSource.baseline.wake`, what the catalog last
  * wrote; the reconcile's comparator). A person's local edit of the wake, or
  * "Keep mine" over a catalog update (the baseline advances, the wake stays),
- * serves false until the wake equals the baseline again: a computer re-pins
- * without a terminal only a wake Synap's catalog wrote.
+ * serves false until the wake equals the baseline again; so does an Undo of
+ * an applied wake update (the wake goes back, the baseline stays), until the
+ * catalog's wake is applied again: a computer re-pins without a terminal
+ * only a wake Synap's catalog wrote. NULL `official` (installed before 0526,
+ * not yet settled by the catalog pass) and a template with no wake serve
+ * false.
  */
 export function servedOfficial(r: {
   official: boolean | null;
@@ -72,7 +76,11 @@ export function servedOfficial(r: {
   catalogWake: unknown;
 }): boolean {
   return (
-    r.official === true && deepEqual(r.wake ?? null, r.catalogWake ?? null)
+    r.official === true &&
+    r.wake != null &&
+    // `deepEqual` reads a key set to null and a missing key alike: for a
+    // wake that is the same launch (an unset optional), so acceptable here.
+    deepEqual(r.wake, r.catalogWake ?? null)
   );
 }
 

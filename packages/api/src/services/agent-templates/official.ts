@@ -23,12 +23,15 @@
  * Every definition passes the same signature rule every official install
  * passes (`resolveCatalogDefinition` → `assertOfficialDefinition`).
  *
- * WHICH ARE SYNAP'S OWN (0526). Every installed slug this source lists has
- * its `official` column stamped with {@link isOfficialAgentTemplate}'s answer
- * for its catalog row, so a row installed before 0526 (which reads false) is
- * corrected at the next boot or sync, and a vendor change follows the
- * catalog. Only the official source's rows are read: an added source's
- * installs carry a source-qualified slug and stay as installed (false).
+ * WHICH ARE SYNAP'S OWN (0526). An installed slug this source lists whose
+ * `official` is not yet known (NULL: installed before 0526) takes
+ * {@link isOfficialAgentTemplate}'s answer for its catalog row at the next
+ * boot or sync, and a true row whose catalog row is no longer official is
+ * demoted. A false row is never promoted: since 0526 every install writes
+ * its own answer, and a definition a person supplied stores false, so the
+ * slug alone never makes a row Synap's own. Only the official source's rows
+ * are read: an added source's installs carry a source-qualified slug and
+ * stay as installed (false).
  */
 
 import { and, db, eq, inArray, isNull } from "@synap/database";
@@ -52,9 +55,9 @@ export interface OfficialAgentTemplatesReport {
    */
   skipped: Array<{ slug: string; reason: string }>;
   /**
-   * Installed slugs whose `official` column was corrected to the catalog
-   * row's answer (0526): a row installed before the column, or a vendor
-   * change.
+   * Installed slugs whose `official` column moved (0526): a row installed
+   * before the column (NULL) settled to the catalog row's answer, or a true
+   * row demoted because its catalog row is no longer official.
    */
   restamped: string[];
 }
@@ -69,8 +72,8 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
   };
   const source = officialMarketSource();
   let listed: Array<typeof cpCatalogCache.$inferSelect>;
-  /** Installed slug → its `official` column. */
-  let have: Map<string, boolean>;
+  /** Installed slug → its `official` column (NULL = installed before 0526). */
+  let have: Map<string, boolean | null>;
   try {
     listed = await db
       .select()
@@ -104,24 +107,43 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
     return report;
   }
 
-  // Stamp every installed slug this source lists with the ONE predicate's
-  // answer (0526). One write per answer, only for rows that differ.
-  for (const official of [true, false]) {
+  // Settle `official` (0526, review of #1956) with the ONE predicate's
+  // answer for the catalog row, in two moves only: a row not yet known (NULL,
+  // installed before 0526) takes the answer, and a true row whose catalog row
+  // is no longer official is demoted. A false row is never promoted: every
+  // install since 0526 wrote its own answer, and a definition a person
+  // supplied stored false (its content is not the catalog's), so a listed
+  // official slug alone never makes it Synap's own. Each write re-checks the
+  // state it moves from, so a row changed since the read is left alone.
+  const moves: Array<{ from: null | true; to: boolean }> = [
+    { from: null, to: true },
+    { from: null, to: false },
+    { from: true, to: false },
+  ];
+  for (const { from, to } of moves) {
     const slugs = listed
       .filter(
         (e) =>
           have.has(e.slug) &&
-          have.get(e.slug) !== official &&
-          isOfficialAgentTemplate(e) === official
+          have.get(e.slug) === from &&
+          isOfficialAgentTemplate(e) === to
       )
       .map((e) => e.slug);
     if (slugs.length === 0) continue;
     try {
-      await db
+      const moved = await db
         .update(agentTemplates)
-        .set({ official, updatedAt: new Date() })
-        .where(inArray(agentTemplates.slug, slugs));
-      report.restamped.push(...slugs);
+        .set({ official: to, updatedAt: new Date() })
+        .where(
+          and(
+            inArray(agentTemplates.slug, slugs),
+            from === null
+              ? isNull(agentTemplates.official)
+              : eq(agentTemplates.official, from)
+          )
+        )
+        .returning({ slug: agentTemplates.slug });
+      report.restamped.push(...moved.map((r) => r.slug));
     } catch (err) {
       for (const slug of slugs)
         report.failed.push({

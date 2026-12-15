@@ -119,6 +119,33 @@ describe("migration 0404 — agent templates", () => {
       );
   });
 
+  it("0526: official is nullable with no default (NULL = installed before 0526), in the chain and the baseline", async () => {
+    const shape = async (client: PGlite) =>
+      (
+        await client.query<{ is_nullable: string; column_default: unknown }>(
+          `SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'agent_templates' AND column_name = 'official'`
+        )
+      ).rows;
+    expect(await shape(pg)).toEqual([
+      { is_nullable: "YES", column_default: null },
+    ]);
+    const base = new PGlite();
+    await base.exec(PRE_0404);
+    await base.exec(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_template_slug text;`
+    );
+    await base.exec(
+      BASELINE.slice(
+        BASELINE.indexOf("-- ─── 33b. agent_templates (0404)"),
+        BASELINE.indexOf("-- ─── 34. intelligence_services")
+      )
+    );
+    expect(await shape(base)).toEqual([
+      { is_nullable: "YES", column_default: null },
+    ]);
+    await base.close();
+  });
+
   it("one installed template per slug", async () => {
     const add = () =>
       pg.query(

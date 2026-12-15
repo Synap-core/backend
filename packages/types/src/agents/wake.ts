@@ -80,11 +80,15 @@ export interface AgentTemplateRef {
    * from the official source AND published by the official vendor) whose
    * wake is still the catalog's (equal to the update baseline's): a local
    * edit of the wake, or "Keep mine" over a catalog update, serves false
-   * until it equals the baseline again. Built in (`version: null`) runs the
-   * official template's own wake, so true. A computer's worker re-pins a
-   * changed wake of an official template (its update the person applied on
-   * the pod) without asking at a terminal; anything else still asks. Absent
-   * (an older pod) = not known to be official: ask.
+   * until it equals the baseline again; an Undo of an applied wake update
+   * serves false until the catalog's wake is applied again. A row installed
+   * before 0526 serves false until the catalog pass settles it, and a
+   * definition a person supplied is never official. Built in
+   * (`version: null`) runs the official template's own wake, so true. A
+   * computer's worker re-pins a changed wake of an official template (its
+   * update the person applied on the pod) without asking at a terminal;
+   * anything else still asks. Absent (an older pod) = not known to be
+   * official: ask.
    */
   official?: boolean;
 }
