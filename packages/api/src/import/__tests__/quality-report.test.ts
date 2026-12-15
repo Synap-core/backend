@@ -56,6 +56,7 @@ describe("buildImportQualityReport", () => {
     const f = q.findings.find((x) => x.id === "empty-files");
     expect(f?.severity).toBe("warn");
     expect(f?.message).toContain("Ethica/Schemas.md");
+    expect(q.counts.filesEmpty).toBe(1);
   });
 
   it("names the files imported as plain notes and counts them apart from failures", () => {

@@ -260,6 +260,8 @@ function partText(t: T, key: ReconcilePart, n: number): string {
       return t("items.staged", { n });
     case "alreadyInPod":
       return t("items.alreadyInPod", { n });
+    case "emptySkipped":
+      return t("items.emptySkipped", { n });
     case "unchanged":
       return t("items.unchanged", { n });
     case "needsAHome":
