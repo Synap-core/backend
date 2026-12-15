@@ -347,41 +347,85 @@ describe("the batched resolution is O(1) in page size, not O(rows)", () => {
     await listVerdicts(HUMAN, rows);
 
     // 1 workspace-settings select (inArray over the 2 distinct ids)
-    // + 1 batched membership read + 1 users select for the viewer's class.
+    // + 1 batched membership read + 1 users select for the viewer's class
+    // + `isPodAdmin` once for the page (no pod-admin space here, so its
+    // membership read is skipped).
     expect(h.selectShapes).toEqual(["id,settings", "userType"]);
-    expect(h.queryReads).toEqual(["workspaceMembers.findMany"]);
+    expect(h.queryReads).toEqual([
+      "workspaceMembers.findMany",
+      "workspaces.findFirst",
+    ]);
   });
 
-  it("isPodAdmin is consulted ONLY when the page carries a pod-wide row", async () => {
-    h.memberships = [{ workspaceId: WS, role: "admin" }];
-    const wsOnly = [
-      {
-        id: "p-ws",
-        workspaceId: WS,
-        data: { sourceId: HUMAN },
-        agentUserId: null,
-        targetType: "entity",
-        targetId: null,
-        sessionId: null,
-      },
-    ];
-    await listVerdicts(HUMAN, wsOnly);
-    expect(h.queryReads).not.toContain("workspaces.findFirst");
+  it("isPodAdmin is consulted ONCE per page, whatever its size, and not for an empty page", async () => {
+    h.podAdminWorkspace = { id: "pod-admin-ws" };
+    const row = (i: number) => ({
+      id: `p-${i}`,
+      workspaceId: WS,
+      data: { sourceId: HUMAN },
+      agentUserId: null,
+      targetType: "entity",
+      targetId: null,
+      sessionId: null,
+    });
+    const podAdminReads = () =>
+      h.queryReads.filter((r) => r === "workspaces.findFirst").length;
+
+    await listVerdicts(HUMAN, [row(0)]);
+    expect(podAdminReads()).toBe(1);
 
     h.queryReads = [];
-    await listVerdicts(HUMAN, [
-      ...wsOnly,
-      {
-        id: "p-pod",
-        workspaceId: null,
-        data: {},
-        agentUserId: null,
-        targetType: "entity",
-        targetId: null,
-        sessionId: null,
-      },
-    ]);
-    expect(h.queryReads).toContain("workspaces.findFirst");
+    await listVerdicts(
+      HUMAN,
+      Array.from({ length: 40 }, (_, i) => row(i))
+    );
+    expect(podAdminReads()).toBe(1);
+
+    h.queryReads = [];
+    await listVerdicts(HUMAN, []);
+    expect(podAdminReads()).toBe(0);
+  });
+});
+
+describe("a pod admin decides a member's SPACE proposal (G1)", () => {
+  // The managed-pod operator: a pod admin with no seat in the member's space.
+  // `proposal-visibility.ts` shows them the row; before G1 the list resolved
+  // `viewerIsPodAdmin` only for pod-wide rows, so they could see it and not
+  // decide it.
+  const memberSpaceRow = {
+    id: "p-member",
+    workspaceId: WS,
+    data: { sourceId: HUMAN },
+    agentUserId: null,
+    targetType: "entity",
+    targetId: null,
+    sessionId: null,
+  };
+
+  it("a pod admin with no seat in the space gets viewerCanReview:true", async () => {
+    h.podAdminWorkspace = { id: "pod-admin-ws" };
+    h.podAdminMembership = { role: "admin" };
+    const verdicts = await listVerdicts(STRANGER, [memberSpaceRow]);
+    expect(verdicts.get("p-member")).toEqual({
+      allowed: true,
+      reason: "admin",
+    });
+  });
+
+  it("CONTROL: the same viewer without the pod-admin role is refused", async () => {
+    h.podAdminWorkspace = { id: "pod-admin-ws" };
+    const verdicts = await listVerdicts(STRANGER, [memberSpaceRow]);
+    expect(verdicts.get("p-member")).toEqual({
+      allowed: false,
+      reason: "not-authorized",
+    });
+  });
+
+  it("the agent-class floor holds: an agent principal is refused even as a pod admin", async () => {
+    h.podAdminWorkspace = { id: "pod-admin-ws" };
+    h.podAdminMembership = { role: "admin" };
+    const verdicts = await listVerdicts(AGENT, [memberSpaceRow]);
+    expect(verdicts.get("p-member")?.allowed).toBe(false);
   });
 });
 
