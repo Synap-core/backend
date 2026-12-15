@@ -131,7 +131,10 @@ import {
 } from "@synap/jobs/utils/reaction-effects.js";
 import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
-import { thingPropertyKeysSql } from "../../status/status-read.js";
+import {
+  thingPropertyKeysSelect,
+  thingPropertyKeysSql,
+} from "../../status/status-read.js";
 import { entities, inArray } from "@synap/database";
 
 const MIGRATION_0523 = join(
@@ -348,5 +351,27 @@ describe("the status panel lists the rule only on a thing that carries a repeat"
     expect(keysOf(repeating)).toContain("repeat");
     expect(keysOf(plain)).not.toContain("repeat");
     expect(keysOf(plain)).toContain("dueDate");
+  });
+
+  it("statusOf reads the keys only when the reactions part is asked for", async () => {
+    const repeating = await task({});
+    const db = h.db as {
+      select: (f: unknown) => {
+        from: (t: unknown) => {
+          where: (
+            w: unknown
+          ) => Promise<Array<{ id: string; keys: string[] | null }>>;
+        };
+      };
+    };
+    const read = async (wanted: boolean) =>
+      (
+        await db
+          .select({ id: entities.id, keys: thingPropertyKeysSelect(wanted) })
+          .from(entities)
+          .where(inArray(entities.id, [repeating]))
+      )[0]?.keys;
+    expect(await read(false)).toBeNull();
+    expect(await read(true)).toContain("repeat");
   });
 });

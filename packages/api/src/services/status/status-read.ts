@@ -375,6 +375,15 @@ export const thingPropertyKeysSql = drizzleSql<
   string[]
 >`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`;
 
+/**
+ * What `statusOf` selects for a thing's property keys: the keys only when the
+ * reactions part is asked for (the one reader of them), else a null that
+ * reads no column.
+ */
+export function thingPropertyKeysSelect(wanted: boolean) {
+  return wanted ? thingPropertyKeysSql : drizzleSql<string[] | null>`null`;
+}
+
 export async function readStatusOf(
   userId: string,
   rawIds: readonly string[],
@@ -410,8 +419,9 @@ export async function readStatusOf(
         workspaceId: entities.workspaceId,
         createdAt: entities.createdAt,
         // Its property keys, for a rule about a thing that carries one
-        // (`status-reactions.ts`, `when.carries`): keys only, never values.
-        propertyKeys: thingPropertyKeysSql,
+        // (`status-reactions.ts`, `when.carries`): keys only, never values,
+        // and read only when the reactions part is asked for.
+        propertyKeys: thingPropertyKeysSelect(wants("reactions")),
       })
       .from(entities)
       .where(and(inArray(entities.id, ids), thingStatusFloor(userId))),
