@@ -24,6 +24,7 @@ import { and, notInArray, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
+import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { UNTIL_TO_ENDED } from "@synap-core/types/waits";
 import type * as schema from "../../schema/index.js";
 import { focusSessions } from "../../schema/focus-sessions.js";
@@ -114,9 +115,6 @@ export interface StageChildWaitBackfillCounts {
   invalid: number;
 }
 
-/** Statuses a child run has ended in: it settles at birth, by the sweep. */
-const ENDED = ["closed", "cancelled", "failed"];
-
 /**
  * THE BACKFILL (W5a): every live child run started before its step bound a
  * Wait gets one, `since` now (its end is still to come). Idempotent: a
@@ -139,7 +137,7 @@ export async function backfillStageChildWaits(
     .where(
       and(
         sql`${focusSessions.metadata} ? 'stageOf'`,
-        notInArray(focusSessions.status, ENDED)
+        notInArray(focusSessions.status, [...TERMINAL_SESSION_STATUSES])
       )
     )) as StampedChild[];
   const counts: StageChildWaitBackfillCounts = {
