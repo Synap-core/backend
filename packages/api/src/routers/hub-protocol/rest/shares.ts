@@ -7,7 +7,10 @@
  *   GET  /shares/policy?workspaceId=…          effective exposure policy (owner)
  *   POST /shares                               share { resourceType, resourceId,
  *                                              anchorProjectId?, audience,
- *                                              expiresAt?, reasoning? }
+ *                                              expiresAt?, inviteEmail?,
+ *                                              reasoning? } — inviteEmail
+ *                                              (audience guest) also invites
+ *                                              one person by email
  *   POST /shares/unshare                       { resourceType, resourceId,
  *                                              anchorProjectId? } — direct
  *   POST /shares/links/:id/revoke              revoke one link — direct;
@@ -126,6 +129,7 @@ const ShareSchema = z.object({
   anchorProjectId: Uuid.optional(),
   audience: z.enum(SHARE_AUDIENCES),
   expiresAt: z.coerce.date().optional(),
+  inviteEmail: z.string().trim().email().max(320).optional(),
   reasoning: z.string().max(2000).optional(),
 });
 const UnshareSchema = z.object({

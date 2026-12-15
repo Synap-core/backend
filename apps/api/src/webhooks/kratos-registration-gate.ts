@@ -18,7 +18,11 @@
  *     the invite through the one accept door (`acceptInviteFor`). An invite
  *     for another email is refused with {@link INVITE_EMAIL_MISMATCH}; a
  *     passkey registration without an invite, like a password one, with
- *     {@link SELF_REGISTRATION_DISABLED}.
+ *     {@link SELF_REGISTRATION_DISABLED}. Every invite type opens this way,
+ *     a `project` invite (a record shared with a person by email, 0529)
+ *     included: the gate reads only the invite's address and expiry, and the
+ *     accept door decides what the invite gives (for a project invite, a
+ *     guest seat and nothing else).
  *   - The owner's "Allow sign-in with Synap Cloud" switch (Cloud trust `off`,
  *     ADDENDUM 2026-10-23) refuses EVERY Synap Cloud registration here, owner
  *     claim and invite alike ({@link CLOUD_SIGN_IN_DISABLED}); the login hook

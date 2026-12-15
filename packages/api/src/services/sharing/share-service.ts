@@ -19,6 +19,14 @@
  *   - A LINK = a `resource_shares` row (audience 'link', anchored) whose token
  *     redeems into a `project_members` row with role 'guest'. A link share also
  *     writes the guest exposure, so a redeemer sees what the link names.
+ *   - A PERSON (share slice 2) = a guest share with `inviteEmail`: the guest
+ *     exposure, plus ONE `invites` row of type 'project' (0529) addressed to
+ *     that email, emailed through the Control Plane (`emailInvite`, the one
+ *     mailer `workspaces.createInvite` uses) and spent by the one accept door
+ *     (`acceptInviteFor`) into the same guest `project_members` row a link
+ *     gives. No second grant table, no second mailer, no second accept path.
+ *     The person reads what is `visible_to` the anchor project: the owner
+ *     picks the anchor, and a project shares everything exposed to it.
  *
  * GOVERNANCE. `share.create` is ADMIN-floored in `@synap/governance-policy`:
  * the human owner shares DIRECTLY (the gate grants a non-agent principal), an
@@ -45,6 +53,8 @@ import {
   isNull,
   isNotNull,
   desc,
+  gt,
+  inArray,
   drizzleSql,
   eventRepository,
   RelationRepository,
@@ -62,6 +72,8 @@ import {
   resourceShares,
   projectMembers,
   workspaces,
+  invites,
+  users,
   APP_PERSON_KEY_TYPE,
 } from "@synap/database/schema";
 import { randomUUID } from "node:crypto";
@@ -70,6 +82,14 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { generateShareToken, hashToken } from "../../utils/share-token.js";
+import {
+  inviteTokenColumns,
+  newInviteToken,
+} from "../../routers/workspaces/invite-token.js";
+import {
+  emailInvite,
+  INVITE_TTL_MS,
+} from "../../routers/workspaces/helpers.js";
 import { VISIBLE_TO } from "../../utils/project-scope.js";
 import { sharePageBase } from "../../utils/deep-links.js";
 import { isPublicCopyText } from "@synap-core/types/documents";
@@ -371,17 +391,27 @@ export interface ShareRequest {
   audience: ShareAudience;
   /** Links only. */
   expiresAt?: Date | null;
+  /**
+   * Share with ONE PERSON by email (audience `guest` only): the guest
+   * exposure plus a project invite to this address, emailed. The person is
+   * seated as a guest of the anchor when they accept.
+   */
+  inviteEmail?: string | null;
 }
 
 /** The validated, authorized plan — what the gate carries and approval replays. */
 export interface SharePlan {
   requestedKind: ShareKind;
+  /** The id the caller named (a document's id, before it resolved to its entity). */
+  requestedId: string;
   target: Target;
   anchor: Anchor;
   audience: ShareAudience;
   expiresAt: Date | null;
   /** The workspace whose policy (and governance) applies. */
   policyWorkspaceId: string;
+  /** The person invited (trimmed, lower-cased), or null. */
+  inviteEmail: string | null;
 }
 
 /** The record half of the share gate: the sharer may write the record. */
@@ -484,6 +514,17 @@ export async function planShare(
   if (req.audience !== "link" && req.expiresAt) {
     throw badRequest("Only a link can expire.");
   }
+  const inviteEmail = req.inviteEmail?.trim().toLowerCase() || null;
+  if (inviteEmail) {
+    if (req.audience !== "guest") {
+      throw badRequest(
+        "A person is invited with audience 'guest'; a link has no invitee."
+      );
+    }
+    if (!EMAIL_SHAPE.test(inviteEmail) || inviteEmail.length > 320) {
+      throw badRequest("inviteEmail is not an email address.");
+    }
+  }
   if (req.expiresAt && req.expiresAt.getTime() <= Date.now()) {
     throw badRequest("expiresAt must be in the future.");
   }
@@ -504,13 +545,18 @@ export async function planShare(
 
   return {
     requestedKind: req.resourceType,
+    requestedId: req.resourceId,
     target,
     anchor,
     audience: req.audience,
     expiresAt: req.expiresAt ?? null,
     policyWorkspaceId,
+    inviteEmail,
   };
 }
+
+/** One `@`, something on each side, a dot in the domain: the door's zod `.email()` is the real check. */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type ShareResult =
   | { status: "proposed"; proposalId: string }
@@ -524,9 +570,37 @@ export type ShareResult =
       shareId?: string;
       /** Plaintext link token — present ONCE, on a human's fresh link only. */
       token?: string;
+      /** The person invited, for a share with `inviteEmail`. */
+      invite?: PersonInvite;
       /** Rows the write statements reported (0 when everything existed). */
       rowsWritten: number;
     };
+
+/**
+ * What a share with `inviteEmail` did about the person. `invited` = a new
+ * project invite, emailed (or not: `emailSent` false WITH `emailError`, the
+ * invite still made and its link copyable); `already_invited` = an open
+ * invite to this project and address exists (no new email: "Copy a new link"
+ * is `workspaces.regenerateInvite`); `already_member` = an account with this
+ * email already holds a seat on the project (it sees the record now).
+ */
+export interface PersonInvite {
+  status: "invited" | "already_invited" | "already_member";
+  email: string;
+  /** The invite row (`invited`, `already_invited`), else null. */
+  inviteId: string | null;
+  expiresAt: Date | null;
+  /** Did the invite email go? False when no email was attempted. */
+  emailSent: boolean;
+  /** Why the email of a NEW invite did not go; null when it went or none was attempted. */
+  emailError: string | null;
+  /**
+   * The invite link's token — present ONCE, on a signed-in person's fresh
+   * invite only (never for an agent's approved share or an API key), so the
+   * owner can copy the link when no email went.
+   */
+  token?: string;
+}
 
 /** The gate payload an agent's proposal stores (never a token). */
 function proposalData(plan: SharePlan, req: ShareRequest) {
@@ -540,6 +614,7 @@ function proposalData(plan: SharePlan, req: ShareRequest) {
     audience: plan.audience,
     expiresAt: plan.expiresAt ? plan.expiresAt.toISOString() : null,
     workspaceId: plan.policyWorkspaceId,
+    ...(plan.inviteEmail ? { inviteEmail: plan.inviteEmail } : {}),
   };
 }
 
@@ -725,7 +800,16 @@ export async function applyShare(
     }
   }
 
-  const created = exposed === "created" || linkStatus === "created";
+  let invite: PersonInvite | undefined;
+  if (plan.inviteEmail) {
+    invite = await invitePerson(database, plan, plan.inviteEmail, opts);
+    if (invite.status === "invited") rowsWritten += 1;
+  }
+
+  const created =
+    exposed === "created" ||
+    linkStatus === "created" ||
+    invite?.status === "invited";
   auditLog({
     subjectType: "sharing",
     action: "create",
@@ -741,6 +825,10 @@ export async function applyShare(
       anchorProjectId: anchor.id,
       audience: plan.audience,
       ...(shareId ? { shareId } : {}),
+      // The invite's id and outcome, never its address or token.
+      ...(invite
+        ? { inviteId: invite.inviteId, inviteOutcome: invite.status }
+        : {}),
       outcome: created ? "created" : "exists",
     },
   });
@@ -753,7 +841,189 @@ export async function applyShare(
     audience: plan.audience,
     ...(shareId ? { shareId } : {}),
     ...(token ? { token } : {}),
+    ...(invite ? { invite } : {}),
     rowsWritten,
+  };
+}
+
+/**
+ * The person half of a share: ONE open project invite per (project, email),
+ * emailed through the one mailer. Never re-mints or re-sends for an open
+ * invite, and never invites an address whose account already holds a seat.
+ */
+async function invitePerson(
+  database: Db,
+  plan: SharePlan,
+  email: string,
+  opts: { userId: string; mintToken: boolean }
+): Promise<PersonInvite> {
+  const { anchor } = plan;
+  const [seated] = await database
+    .select({ userId: projectMembers.userId })
+    .from(projectMembers)
+    .innerJoin(users, eq(users.id, projectMembers.userId))
+    .where(
+      and(
+        eq(projectMembers.projectId, anchor.id),
+        eq(drizzleSql`lower(${users.email})`, email)
+      )
+    )
+    .limit(1);
+  if (seated) {
+    return {
+      status: "already_member",
+      email,
+      inviteId: null,
+      expiresAt: null,
+      emailSent: false,
+      emailError: null,
+    };
+  }
+  const [open] = await database
+    .select({ id: invites.id, expiresAt: invites.expiresAt })
+    .from(invites)
+    .where(
+      and(
+        eq(invites.type, "project"),
+        eq(invites.projectId, anchor.id),
+        eq(drizzleSql`lower(${invites.email})`, email),
+        gt(invites.expiresAt, new Date())
+      )
+    )
+    .limit(1);
+  if (open) {
+    return {
+      status: "already_invited",
+      email,
+      inviteId: open.id,
+      expiresAt: open.expiresAt,
+      emailSent: false,
+      emailError: null,
+    };
+  }
+
+  const token = newInviteToken();
+  const [row] = await database
+    .insert(invites)
+    .values({
+      type: "project",
+      workspaceId: null,
+      projectId: anchor.id,
+      resourceType:
+        plan.requestedKind === "project" ? null : plan.requestedKind,
+      resourceId: plan.requestedKind === "project" ? null : plan.requestedId,
+      email,
+      role: "guest",
+      ...inviteTokenColumns(token),
+      invitedBy: opts.userId,
+      expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+    })
+    .returning({ id: invites.id, expiresAt: invites.expiresAt });
+
+  const names = await readInviteNames(database, plan);
+  const sent = await emailInvite({
+    type: "project",
+    email,
+    role: "guest",
+    inviteToken: token,
+    inviterUserId: opts.userId,
+    projectName: names.projectName,
+    resourceTitle: names.resourceTitle,
+  });
+  return {
+    status: "invited",
+    email,
+    inviteId: row!.id,
+    expiresAt: row!.expiresAt,
+    emailSent: sent.sent,
+    emailError: sent.sent ? null : sent.reason,
+    ...(opts.mintToken ? { token } : {}),
+  };
+}
+
+/** The words an invite email carries: the anchor's name and the record's title. */
+async function readInviteNames(
+  database: Db,
+  plan: SharePlan
+): Promise<{ projectName: string | null; resourceTitle: string | null }> {
+  const [project, title] = await Promise.all([
+    database
+      .select({ name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, plan.anchor.id))
+      .limit(1),
+    plan.target.kind === "entity"
+      ? database
+          .select({ title: entities.title })
+          .from(entities)
+          .where(eq(entities.id, plan.target.id))
+          .limit(1)
+      : plan.target.kind === "view"
+        ? database
+            .select({ title: views.name })
+            .from(views)
+            .where(eq(views.id, plan.target.id))
+            .limit(1)
+        : Promise.resolve([] as Array<{ title: string | null }>),
+  ]);
+  return {
+    projectName: project[0]?.name ?? null,
+    resourceTitle: title[0]?.title?.trim() || null,
+  };
+}
+
+/**
+ * What a person invite names, for its preview (`workspaces.previewInvite`,
+ * token-bound, so no access floor): the anchor project's name and the shared
+ * record's title (a document's own title first), and where it opens. Missing
+ * rows read as null, never as a failure: the accept door re-checks.
+ */
+export async function readPersonInviteSubject(invite: {
+  projectId: string | null;
+  resourceType: "entity" | "document" | "view" | null;
+  resourceId: string | null;
+}): Promise<{
+  projectName: string | null;
+  resourceTitle: string | null;
+  resource: { type: "entity" | "document" | "view"; id: string } | null;
+}> {
+  const database = await getDb();
+  const resource =
+    invite.resourceType && invite.resourceId
+      ? { type: invite.resourceType, id: invite.resourceId }
+      : null;
+  const [project, title] = await Promise.all([
+    invite.projectId
+      ? database
+          .select({ name: projects.name })
+          .from(projects)
+          .where(eq(projects.id, invite.projectId))
+          .limit(1)
+      : Promise.resolve([] as Array<{ name: string }>),
+    !resource
+      ? Promise.resolve([] as Array<{ title: string | null }>)
+      : resource.type === "document"
+        ? database
+            .select({ title: documents.title })
+            .from(documents)
+            .where(eq(documents.id, resource.id))
+            .limit(1)
+        : resource.type === "view"
+          ? database
+              .select({ title: views.name })
+              .from(views)
+              .where(eq(views.id, resource.id))
+              .limit(1)
+          : database
+              .select({ title: entities.title })
+              .from(entities)
+              .where(eq(entities.id, resource.id))
+              .limit(1),
+  ]);
+  return {
+    projectName: project[0]?.name ?? null,
+    resourceTitle: title[0]?.title?.trim() || null,
+    resource,
   };
 }
 
@@ -769,7 +1039,12 @@ export async function applyShare(
 export async function unshareResource(
   actor: ShareActor,
   req: { resourceType: ShareKind; resourceId: string; anchorProjectId?: string }
-): Promise<{ status: "removed" | "none"; revokedLinks: number }> {
+): Promise<{
+  status: "removed" | "none";
+  revokedLinks: number;
+  /** Open person invites to this record on this project, now dead. */
+  revokedInvites: number;
+}> {
   const database = await getDb();
   const target = await loadTarget(database, req.resourceType, req.resourceId);
   const anchorId =
@@ -842,7 +1117,23 @@ export async function unshareResource(
     )
     .returning({ id: resourceShares.id });
 
-  if (removed || revoked.length > 0) {
+  // The open person invites that name this record on this project die with
+  // the share: accepting one later would seat a guest on a project that no
+  // longer shows them the record. A guest already seated keeps the seat, as a
+  // link's guest does (see the docblock).
+  const droppedInvites = await database
+    .delete(invites)
+    .where(
+      and(
+        eq(invites.type, "project"),
+        eq(invites.projectId, anchor.id),
+        inArray(invites.resourceId, [...new Set([req.resourceId, target.id])])
+      )
+    )
+    .returning({ id: invites.id });
+
+  const changed = removed || revoked.length > 0 || droppedInvites.length > 0;
+  if (changed) {
     auditLog({
       subjectType: "sharing",
       action: "delete",
@@ -857,12 +1148,14 @@ export async function unshareResource(
         anchorProjectId: anchor.id,
         exposureRemoved: removed,
         revokedShareIds: revoked.map((r) => r.id),
+        revokedInviteIds: droppedInvites.map((r) => r.id),
       },
     });
   }
   return {
-    status: removed || revoked.length > 0 ? "removed" : "none",
+    status: changed ? "removed" : "none",
     revokedLinks: revoked.length,
+    revokedInvites: droppedInvites.length,
   };
 }
 
@@ -1014,47 +1307,110 @@ async function removeGuestsGrantedBy(
 }
 
 /**
- * Remove ONE guest from a project, directly and for good: the membership row
- * is deleted, so the person loses every record exposed to that project. They
- * can come back only through a new invite or a live link. Anchor owner or
+ * Remove ONE person from a project, directly and for good. Either
+ *  - `userId`: their GUEST membership is deleted, so they lose every record
+ *    exposed to that project, AND every open person invite to that project
+ *    addressed to their account's email dies with it (a removed person cannot
+ *    walk back in through an invite already in their inbox); or
+ *  - `inviteId`: a person invited by email who has not joined yet: that open
+ *    invite is deleted, so its link answers "not found".
+ * They can come back only through a new share or a live link. Anchor owner or
  * workspace owner/admin only. Only a GUEST membership: a member or viewer is
  * managed through the project's own member doors, never here.
  */
 export async function removeGuest(
   actor: ShareActor,
-  input: { projectId: string; userId: string }
-): Promise<{ status: "removed" | "not_a_guest"; projectId: string }> {
+  input: { projectId: string; userId?: string; inviteId?: string }
+): Promise<{
+  status: "removed" | "not_a_guest" | "not_invited";
+  projectId: string;
+  /** Open person invites to this project that died with this removal. */
+  invitesRevoked: number;
+}> {
+  if (!input.userId === !input.inviteId) {
+    throw badRequest("Pass exactly one of userId or inviteId.");
+  }
   const database = await getDb();
   const anchor = await loadAnchor(database, input.projectId);
   await assertAnchorAdmin(database, actor.userId, anchor);
+
+  if (input.inviteId) {
+    const dropped = await database
+      .delete(invites)
+      .where(
+        and(
+          eq(invites.id, input.inviteId),
+          eq(invites.type, "project"),
+          eq(invites.projectId, anchor.id)
+        )
+      )
+      .returning({ id: invites.id });
+    if (dropped.length === 0) {
+      return { status: "not_invited", projectId: anchor.id, invitesRevoked: 0 };
+    }
+    auditLog({
+      subjectType: "invite",
+      action: "delete",
+      phase: "completed",
+      subjectId: input.inviteId,
+      userId: actor.userId,
+      agentUserId: agentOf(actor) ?? undefined,
+      workspaceId: anchor.workspaceId,
+      data: { projectId: anchor.id, type: "project", disposition: "revoked" },
+    });
+    return { status: "removed", projectId: anchor.id, invitesRevoked: 1 };
+  }
+
+  const userId = input.userId!;
   const [member] = await database
-    .select({ role: projectMembers.role })
+    .select({ role: projectMembers.role, email: users.email })
     .from(projectMembers)
+    .leftJoin(users, eq(users.id, projectMembers.userId))
     .where(
       and(
         eq(projectMembers.projectId, anchor.id),
-        eq(projectMembers.userId, input.userId)
+        eq(projectMembers.userId, userId)
       )
     )
     .limit(1);
   if (!member || member.role !== "guest") {
-    return { status: "not_a_guest", projectId: anchor.id };
+    return { status: "not_a_guest", projectId: anchor.id, invitesRevoked: 0 };
   }
   await new ProjectMemberRepository(database, eventRepository).remove(
-    { projectId: anchor.id, userId: input.userId },
+    { projectId: anchor.id, userId },
     actor.userId
   );
+  const dropped = member.email
+    ? await database
+        .delete(invites)
+        .where(
+          and(
+            eq(invites.type, "project"),
+            eq(invites.projectId, anchor.id),
+            eq(drizzleSql`lower(${invites.email})`, member.email.toLowerCase())
+          )
+        )
+        .returning({ id: invites.id })
+    : [];
   auditLog({
     subjectType: "projectMember",
     action: "delete",
     phase: "completed",
-    subjectId: input.userId,
+    subjectId: userId,
     userId: actor.userId,
     agentUserId: agentOf(actor) ?? undefined,
     workspaceId: anchor.workspaceId,
-    data: { projectId: anchor.id, role: "guest" },
+    data: {
+      projectId: anchor.id,
+      role: "guest",
+      revokedInviteIds: dropped.map((r) => r.id),
+    },
   });
-  return { status: "removed", projectId: anchor.id };
+  return {
+    status: "removed",
+    projectId: anchor.id,
+    invitesRevoked: dropped.length,
+  };
 }
 
 /**
@@ -1214,6 +1570,50 @@ export async function redeemLink(
 
 export const LIST_SHARES_CAP = 100;
 
+/** One person a project's shares reach (`ShareListing.people`). */
+export interface SharePerson {
+  /** `joined`: holds a guest seat. `invited`: an open invite, not yet accepted. */
+  status: "invited" | "joined";
+  /** The seated person (`joined`); null for an invite. What `removeGuest({userId})` takes. */
+  userId: string | null;
+  /** The open invite (`invited`); null for a seat. What `removeGuest({inviteId})` takes. */
+  inviteId: string | null;
+  /** Their name, else their email. */
+  displayName: string;
+  email: string | null;
+  /** Up to two letters for an avatar. */
+  initials: string;
+  role: "guest";
+  /** When the seat was given (`joined`) or the invite sent (`invited`). */
+  invitedAt: Date;
+  /** When an open invite stops working; null for a seat. */
+  expiresAt: Date | null;
+}
+
+/**
+ * A person's initials: the first letters of the first two words of their
+ * name, else of the first two parts of their email's local part
+ * ("ada.lovelace@…" → "AL"); "?" when there is neither.
+ */
+export function personInitials(
+  name: string | null | undefined,
+  email: string | null | undefined
+): string {
+  const fromName = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  const parts =
+    fromName.length > 0
+      ? fromName
+      : (email ?? "")
+          .split("@")[0]!
+          .split(/[._+-]+/)
+          .filter(Boolean);
+  const letters =
+    parts.length > 1
+      ? `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`
+      : (parts[0] ?? "").slice(0, 2);
+  return letters.toUpperCase() || "?";
+}
+
 export interface ShareListing {
   exposures: Array<{
     resourceType: "entity" | "view";
@@ -1279,6 +1679,17 @@ export interface ShareListing {
    */
   guestCount: number | null;
   /**
+   * WHO this project's shares reach, for its owner/admin to manage: its GUEST
+   * members ("joined", however they came: an invite or a link) and the open
+   * person invites to it ("invited", not yet accepted, unexpired). Newest
+   * first, each half capped at {@link LIST_SHARES_CAP} (`truncated`). Only on
+   * an ANCHOR listing, whose caller administers the anchor
+   * ({@link assertAnchorAdmin}): a guest, or a person who only writes a
+   * record, never reads who else it reaches. `null` on a resource listing
+   * (a record can be exposed to several projects: ask each anchor's listing).
+   */
+  people: SharePerson[] | null;
+  /**
    * Does this pod hand out a page people read a publication on
    * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
    * record whose body pod admin's page draws, pod admin's own `/d/` page)?
@@ -1322,6 +1733,8 @@ export async function listShares(
   }> = [];
 
   let guestCount: number | null = null;
+  let people: SharePerson[] | null = null;
+  let peopleTruncated = false;
   // The record a resource listing is about, when it is an entity: whether a
   // page link is handed out for it depends on its body (`publicPage`).
   let pageEntityId: string | null = null;
@@ -1341,6 +1754,9 @@ export async function listShares(
         )
       );
     guestCount = Number(guests?.n ?? 0);
+    const read = await readPeople(database, anchor.id, cap);
+    people = read.people;
+    peopleTruncated = read.truncated;
     const edges = await database
       .select({ sourceEntityId: relations.sourceEntityId })
       .from(relations)
@@ -1489,6 +1905,7 @@ export async function listShares(
     links: rows.map(({ tokenHash, ...r }) => ({ ...r, hasToken: !!tokenHash })),
     publications,
     guestCount,
+    people,
     publicPage:
       sharePageBase({ podAdminDraws: false }) !== undefined ||
       (pageEntityId !== null &&
@@ -1497,7 +1914,83 @@ export async function listShares(
     truncated:
       exposures.length >= cap ||
       rows.length >= cap ||
-      publicationRows.length >= cap,
+      publicationRows.length >= cap ||
+      peopleTruncated,
+  };
+}
+
+/**
+ * The people of one anchor: its guest seats and its open person invites, two
+ * bounded reads run together, newest first.
+ */
+async function readPeople(
+  database: Db,
+  projectId: string,
+  cap: number
+): Promise<{ people: SharePerson[]; truncated: boolean }> {
+  const [seats, open] = await Promise.all([
+    database
+      .select({
+        userId: projectMembers.userId,
+        invitedAt: projectMembers.invitedAt,
+        name: users.name,
+        email: users.email,
+      })
+      .from(projectMembers)
+      .leftJoin(users, eq(users.id, projectMembers.userId))
+      .where(
+        and(
+          eq(projectMembers.projectId, projectId),
+          eq(projectMembers.role, "guest")
+        )
+      )
+      .orderBy(desc(projectMembers.invitedAt))
+      .limit(cap),
+    database
+      .select({
+        id: invites.id,
+        email: invites.email,
+        createdAt: invites.createdAt,
+        expiresAt: invites.expiresAt,
+      })
+      .from(invites)
+      .where(
+        and(
+          eq(invites.type, "project"),
+          eq(invites.projectId, projectId),
+          gt(invites.expiresAt, new Date())
+        )
+      )
+      .orderBy(desc(invites.createdAt))
+      .limit(cap),
+  ]);
+  const people: SharePerson[] = [
+    ...seats.map((r): SharePerson => ({
+      status: "joined",
+      userId: r.userId,
+      inviteId: null,
+      displayName: r.name?.trim() || r.email || r.userId,
+      email: r.email ?? null,
+      initials: personInitials(r.name, r.email),
+      role: "guest",
+      invitedAt: r.invitedAt,
+      expiresAt: null,
+    })),
+    ...open.map((r): SharePerson => ({
+      status: "invited",
+      userId: null,
+      inviteId: r.id,
+      displayName: r.email,
+      email: r.email,
+      initials: personInitials(null, r.email),
+      role: "guest",
+      invitedAt: r.createdAt,
+      expiresAt: r.expiresAt,
+    })),
+  ].sort((a, b) => b.invitedAt.getTime() - a.invitedAt.getTime());
+  return {
+    people,
+    truncated: seats.length >= cap || open.length >= cap,
   };
 }
 

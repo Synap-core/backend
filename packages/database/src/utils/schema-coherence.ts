@@ -3263,6 +3263,23 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "token_digest",
     addedBy: "0353_invites_token_digest.sql",
   },
+  // A project invite (0529) names its project and the shared record: a
+  // missing column fails every invite read (the drizzle select names them).
+  {
+    table: "invites",
+    column: "project_id",
+    addedBy: "0529_invites_project.sql",
+  },
+  {
+    table: "invites",
+    column: "resource_type",
+    addedBy: "0529_invites_project.sql",
+  },
+  {
+    table: "invites",
+    column: "resource_id",
+    addedBy: "0529_invites_project.sql",
+  },
   // Tracks (0272) — a METHOD running inside a project. `project_tracks` is NOT
   // in the baseline (it references `projects`, which 0151 creates), so this is
   // the table's ONLY startup guard. `focus_sessions.track_id` is selected by

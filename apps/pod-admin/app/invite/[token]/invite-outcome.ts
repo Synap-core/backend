@@ -15,10 +15,35 @@ import {
 } from "@synap-core/types/vocabulary";
 
 export interface InviteSubject {
-  type: "workspace" | "pod";
+  type: "workspace" | "pod" | "project";
   inviterName: string;
   role: string;
   workspaceName?: string;
+  /** A record shared by email (`project`): its title, when it has one. */
+  resourceTitle?: string | null;
+  /** A record shared by email: where it opens once accepted. */
+  resource?: SharedRecord | null;
+}
+
+/** The record a person invite names (`previewInvite` of type `project`). */
+export interface SharedRecord {
+  type: "entity" | "document" | "view";
+  id: string;
+}
+
+/**
+ * Where a guest lands after accepting a person invite: the signed-in object
+ * page (`/open/<type>/<id>`), which re-checks access as them.
+ */
+export function sharedRecordHref(record: SharedRecord): string {
+  return `/open/${record.type}/${encodeURIComponent(record.id)}`;
+}
+
+/** The record in running text: its title in quotes, else "something". */
+function sharedRecordName(
+  subject: Pick<InviteSubject, "resourceTitle">
+): string {
+  return subject.resourceTitle ? `“${subject.resourceTitle}”` : "something";
 }
 
 /**
@@ -39,6 +64,11 @@ export function roleInSentence(role: string): string {
 
 /** "Join "Studio"" / "Join this pod": what the person is being asked to join. */
 export function inviteTitle(subject: InviteSubject): string {
+  if (subject.type === "project") {
+    return subject.resourceTitle
+      ? `Open ${subject.resourceTitle}`
+      : "Open what was shared with you";
+  }
   return subject.type === "workspace" && subject.workspaceName
     ? `Join ${subject.workspaceName}`
     : "Join this pod";
@@ -46,6 +76,9 @@ export function inviteTitle(subject: InviteSubject): string {
 
 /** "Alice invited you to the space Studio as editor." */
 export function inviteLine(subject: InviteSubject): string {
+  if (subject.type === "project") {
+    return `${subject.inviterName} shared ${sharedRecordName(subject)} with you. You can read it; you can’t change it.`;
+  }
   const space = nounInSentence(resolveObjectNoun("workspace"));
   const what =
     subject.type === "workspace" && subject.workspaceName
@@ -56,13 +89,21 @@ export function inviteLine(subject: InviteSubject): string {
 
 /** The Done headline: what was joined, and where. */
 export function joinedHeadline(
-  subject: Pick<InviteSubject, "type" | "workspaceName">,
+  subject: Pick<InviteSubject, "type" | "workspaceName" | "resourceTitle">,
   podHost: string | undefined
 ): string {
+  if (subject.type === "project") {
+    return `You can now read ${sharedRecordName(subject)}`;
+  }
   const where = podHost ?? "this pod";
   return subject.type === "workspace" && subject.workspaceName
     ? `You joined ${subject.workspaceName} on ${where}`
     : `You joined ${where}`;
+}
+
+/** The confirm step's one button: accepting is a click (a POST), never the page load. */
+export function acceptLabel(subject: Pick<InviteSubject, "type">): string {
+  return subject.type === "project" ? "Accept and open" : "Accept and join";
 }
 
 const RETRY_GENERIC =

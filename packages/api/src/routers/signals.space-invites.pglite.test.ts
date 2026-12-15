@@ -121,7 +121,7 @@ const ctxOf = (userId: string) =>
 async function invite(o: {
   email: string;
   workspaceId: string | null;
-  type?: "workspace" | "pod";
+  type?: "workspace" | "pod" | "project";
   token: string;
   expiresInHours: number;
 }) {
@@ -174,6 +174,15 @@ beforeAll(async () => {
     workspaceId: RESEARCH,
     token: "tok-gone",
     expiresInHours: -1,
+  });
+  // A record shared with me by email (a project invite, 0529) — no row: it is
+  // not an invite to a space, and it reaches me by its email and link.
+  await invite({
+    email: "me@x.io",
+    workspaceId: null,
+    type: "project",
+    token: "tok-shared-doc",
+    expiresInHours: 168,
   });
   // Someone else's — no row.
   await invite({

@@ -7,10 +7,12 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptInviteRefusal,
+  acceptLabel,
   createAccountRefusal,
   inviteLine,
   inviteTitle,
   joinedHeadline,
+  sharedRecordHref,
 } from "./invite-outcome";
 
 const SPACE = {
@@ -45,6 +47,40 @@ describe("invite words", () => {
       "You joined lab.pod.synap.live"
     );
     expect(joinedHeadline(POD, undefined)).toBe("You joined this pod");
+  });
+});
+
+describe("a record shared by email (project invite)", () => {
+  const SHARED = {
+    type: "project" as const,
+    inviterName: "Alice",
+    role: "guest",
+    resourceTitle: "Q3 plan",
+    resource: { type: "document" as const, id: "d 1" },
+  };
+
+  it("names the record, says it is read-only, never 'join'", () => {
+    expect(inviteTitle(SHARED)).toBe("Open Q3 plan");
+    expect(inviteLine(SHARED)).toBe(
+      "Alice shared “Q3 plan” with you. You can read it; you can’t change it."
+    );
+    expect(joinedHeadline(SHARED, "lab.pod.synap.live")).toBe(
+      "You can now read “Q3 plan”"
+    );
+    expect(acceptLabel(SHARED)).toBe("Accept and open");
+    expect(acceptLabel(SPACE)).toBe("Accept and join");
+  });
+
+  it("an untitled record still reads as a sentence", () => {
+    const untitled = { ...SHARED, resourceTitle: null };
+    expect(inviteTitle(untitled)).toBe("Open what was shared with you");
+    expect(inviteLine(untitled)).toBe(
+      "Alice shared something with you. You can read it; you can’t change it."
+    );
+  });
+
+  it("lands on the signed-in object page, id escaped", () => {
+    expect(sharedRecordHref(SHARED.resource)).toBe("/open/document/d%201");
   });
 });
 

@@ -240,16 +240,28 @@ export const podMembers = pgTable(
   })
 );
 
+/** What an invite admits to: one space, the whole pod, or one project as a guest. */
+export type InviteType = "workspace" | "pod" | "project";
+
 export const invites = pgTable("invites", {
   id: uuid("id").defaultRandom().primaryKey(),
 
-  // Type: 'workspace' (scoped to one workspace) | 'pod' (all workspaces)
-  type: text("type").notNull().$type<"workspace" | "pod">(),
+  // Type: 'workspace' (scoped to one workspace) | 'pod' (all workspaces) |
+  // 'project' (a GUEST seat on one project, made by the share door: 0529).
+  type: text("type").notNull().$type<InviteType>(),
 
   // Only set for workspace invites
   workspaceId: uuid("workspace_id").references(() => workspaces.id, {
     onDelete: "cascade",
   }),
+
+  // Only set for project invites (0529): the anchor project the guest seat is
+  // on, and the record the share names (where the guest lands). No FK (see
+  // the migration); the accept door re-reads the project. What a guest may
+  // read is the exposure floor's answer, never these columns.
+  projectId: uuid("project_id"),
+  resourceType: text("resource_type").$type<"entity" | "document" | "view">(),
+  resourceId: uuid("resource_id"),
 
   // Invite details
   email: text("email").notNull(),
@@ -288,7 +300,7 @@ export const inviteAcceptances = pgTable(
   {
     inviteId: uuid("invite_id").primaryKey(),
     userId: text("user_id").notNull(),
-    inviteType: text("invite_type").notNull().$type<"workspace" | "pod">(),
+    inviteType: text("invite_type").notNull().$type<InviteType>(),
     /** The address the invite was sent to, lower-cased. */
     invitedEmail: text("invited_email").notNull(),
     invitedBy: text("invited_by").notNull(),

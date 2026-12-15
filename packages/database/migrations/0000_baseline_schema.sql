@@ -175,6 +175,15 @@ ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time 
 -- the end of this file (the migrations-0339/0340 tests slice on it).
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "token_digest" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("token_digest");
+-- project_id / resource_type / resource_id (migration 0529): a 'project'
+-- invite seats a guest on one project and names the shared record. Its FK to
+-- `projects` is added by 0529 itself (`projects` is created later, by 0151).
+-- Not written "-- 0529:" (see token_digest).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "project_id" uuid;
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_type" text;
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_id" uuid;
+CREATE INDEX IF NOT EXISTS "invites_project_id_idx"
+  ON "invites" ("project_id") WHERE "project_id" IS NOT NULL;
 
 -- pod_members — durable pod-membership identity, the singleton-pod peer of
 -- workspace_members (mirrors 0205_pod_members.sql). No pod_id: the pod is a

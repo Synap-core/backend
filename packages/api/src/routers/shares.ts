@@ -10,15 +10,23 @@
  *   - share        expose a record to a project's guests, or share it by LINK.
  *                  Human owner: direct (a new link's token is returned ONCE).
  *                  Agent: always a proposal (ADMIN floor, no rule widens it).
+ *                  With `inviteEmail` (audience guest): also invite ONE
+ *                  person by email (a project invite, emailed; its link's
+ *                  token returned ONCE to a signed-in owner, so it can be
+ *                  copied when no email went).
  *   - unshare      stop sharing a record with a project (exposure removed, its
  *                  live links revoked). Direct for everyone.
  *   - revokeLink   revoke one link, permanently. Direct for everyone. The
  *                  guests who joined THROUGH IT are removed too unless
  *                  `removeGuests: false` (default true); guests added any
  *                  other way are never touched.
- *   - removeGuest  remove one GUEST from a project, directly and for good
- *                  (anchor owner / workspace owner or admin).
+ *   - removeGuest  remove one person from a project, directly and for good
+ *                  (anchor owner / workspace owner or admin): a GUEST seat
+ *                  (`userId`, and their open invites to it), or an open
+ *                  person invite (`inviteId`).
  *   - listShares   exposures + links of a record, or of an anchor project. Capped.
+ *                  An anchor listing also names its `people` (guest seats
+ *                  and open invites) to the anchor's owner/admin only.
  *   - rotateLink   mint a link's secret (human only), returned ONCE.
  *   - redeemLink   a signed-in person joins the link's project as a GUEST.
  *   - getPolicy / setPolicy   the workspace's exposure policy (owner only;
@@ -140,6 +148,7 @@ export const sharesRouter = router({
         anchorProjectId: Uuid.optional(),
         audience: z.enum(SHARE_AUDIENCES),
         expiresAt: z.coerce.date().optional(),
+        inviteEmail: z.string().trim().email().max(320).optional(),
         reasoning: z.string().max(2000).optional(),
       })
     )
@@ -152,6 +161,7 @@ export const sharesRouter = router({
           anchorProjectId: input.anchorProjectId,
           audience: input.audience,
           expiresAt: input.expiresAt ?? null,
+          inviteEmail: input.inviteEmail ?? null,
         }
       )
     ),
@@ -178,7 +188,17 @@ export const sharesRouter = router({
     ),
 
   removeGuest: protectedProcedure
-    .input(z.object({ projectId: Uuid, userId: z.string().min(1).max(200) }))
+    .input(
+      z
+        .object({
+          projectId: Uuid,
+          userId: z.string().min(1).max(200).optional(),
+          inviteId: Uuid.optional(),
+        })
+        .refine((v) => !v.userId !== !v.inviteId, {
+          message: "Pass exactly one of userId or inviteId.",
+        })
+    )
     .mutation(({ input, ctx }) => removeGuest(shareActorFromCtx(ctx), input)),
 
   listShares: protectedProcedure

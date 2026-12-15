@@ -5,7 +5,8 @@
  */
 
 import { config, createLogger } from "@synap-core/core";
-import { podCpAuthHeaders } from "@synap/database";
+import { db, eq, podCpAuthHeaders, users } from "@synap/database";
+import type { InviteType } from "@synap/database/schema";
 import type { PackagePostWorkspaceBody } from "../../services/package-apply-post-workspace.js";
 import type { LoopDefinition, LoopPlaybookDef } from "@synap/playbooks";
 import type { PlaybookDefinition } from "../../schemas/playbook-definition.js";
@@ -270,6 +271,65 @@ export async function sendCpInviteEmail(
       }`,
     };
   }
+}
+
+/** How long an invite link stays open: one rule for every invite type. */
+export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Email ONE invite through the Control Plane: the one body builder behind
+ * `workspaces.createInvite` and the share door's person invite
+ * (`share-service.ts`, type `project`). The CP links the email to this pod's
+ * console invite page (`<console>/invite/<token>`), from its own row for this
+ * pod. Never throws: no CP, no credential, a refusal (a CP that does not know
+ * the type answers non-2xx) and an unreachable CP each come back as
+ * `sent: false` WITH the reason, and the invite (already written) stays
+ * copyable.
+ */
+export async function emailInvite(input: {
+  type: InviteType;
+  email: string;
+  role: string;
+  inviteToken: string;
+  inviterUserId: string;
+  /** A workspace invite: the space's name. */
+  workspaceName?: string | null;
+  /** A project invite: the project the guest seat is on. */
+  projectName?: string | null;
+  /** A project invite: the title of the record shared. */
+  resourceTitle?: string | null;
+}): Promise<CpInviteEmailResult> {
+  const cpUrl = config.server.controlPlaneUrl;
+  if (!cpUrl) {
+    return {
+      sent: false,
+      reason:
+        "This pod is not connected to a Control Plane, so no invite email was sent.",
+    };
+  }
+  const inviter = await db.query.users.findFirst({
+    where: eq(users.id, input.inviterUserId),
+    columns: { name: true },
+  });
+  const body: Record<string, string> = {
+    type: input.type,
+    email: input.email,
+    inviterName: inviter?.name ?? "A Synap user",
+    role: input.role,
+    inviteToken: input.inviteToken,
+    clientHint: "auto",
+    // This pod redeems its own invites: the CP links the email to this
+    // pod's console invite page (`<console>/invite/<token>`), derived
+    // from the CP's row for this pod, never from anything sent here.
+    orchestration: "pod_local",
+  };
+  const backendOrigin =
+    process.env.PUBLIC_BACKEND_URL || process.env.SYNAP_INSTANCE_URL;
+  if (backendOrigin) body.backendOrigin = backendOrigin;
+  if (input.workspaceName) body.workspaceName = input.workspaceName;
+  if (input.projectName) body.projectName = input.projectName;
+  if (input.resourceTitle) body.resourceTitle = input.resourceTitle;
+  return sendCpInviteEmail(cpUrl, body);
 }
 
 export async function notifyCpInviteSync(input: {
