@@ -465,11 +465,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // The pod-care card's answer runs the fix the pod owner picked, one
       // host action at a time (decision 9c39c3b4).
       api.registerPodCareAnswerReactor();
-      // Same close event again: a session that ENDED with required criteria
-      // still unmet is news the founder is told once, on the phone — it is the
-      // one moment a course correction is cheap. Re-derives the verdict from
-      // `session_evaluations` rather than trusting the event's payload.
-      api.registerSessionCriteriaUnmetReactor();
       // Same two events (a run closed, a goal moved or its loop switched on):
       // the goal proposes its next run while a required criterion is unmet.
       api.registerGoalLoopReactor();
@@ -934,6 +929,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerReactionEffect(api.closeAskReactionEffect);
         registerReactionEffect(api.runFlowReactionEffect);
         registerReactionEffect(api.startPlaybookReactionEffect);
+        // The words of the notices built-in rules send (R5d): a session that
+        // ENDED with required criteria still unmet is news its owner is told
+        // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
+        // notice re-derives the verdict from `session_evaluations`.
+        api.registerCriteriaUnmetNotice();
         registerReactionSource(api.relationReactionSource);
         registerReactionStateSource(() => api.reactionEnabledStates());
         // The status watcher (W6): late, approaching, stuck and
