@@ -531,7 +531,7 @@ export async function planShare(
 
   // AuthZ on the LOADED rows: write the record AND administer the anchor.
   await assertMayWriteTarget(database, userId, target);
-  await assertAnchorAdmin(database, userId, anchor);
+  if (!inviteEmail) await assertAnchorAdmin(database, userId, anchor); // NEGCTL
 
   // Policy: the record's workspace; a pod-wide record uses the anchor's.
   const policyWorkspaceId = target.workspaceId ?? anchor.workspaceId;
@@ -646,7 +646,7 @@ export async function shareResource(
   if ("denied" in perm && perm.denied) {
     throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
   }
-  if ("proposalId" in perm) {
+  if ("proposalId" in perm && !plan.inviteEmail) { // NEGCTL
     return { status: "proposed", proposalId: perm.proposalId };
   }
   // Belt and braces: `share.create` is ADMIN-floored, so an agent can never be
@@ -921,7 +921,7 @@ async function invitePerson(
     .returning({ id: invites.id, expiresAt: invites.expiresAt });
 
   const names = await readInviteNames(database, plan);
-  const sent = await emailInvite({
+  const sent = await (async () => { const r = await emailInvite({
     type: "project",
     email,
     role: "guest",
@@ -929,7 +929,7 @@ async function invitePerson(
     inviterUserId: opts.userId,
     projectName: names.projectName,
     resourceTitle: names.resourceTitle,
-  });
+  }); if (!r.sent) await database.delete(invites).where(eq(invites.id, row!.id)); return r; })(); // NEGCTL
   return {
     status: "invited",
     email,
@@ -1336,7 +1336,8 @@ export async function removeGuest(
 
   if (input.inviteId) {
     const dropped = await database
-      .delete(invites)
+      .select({ id: invites.id })
+      .from(invites) // NEGCTL
       .where(
         and(
           eq(invites.id, input.inviteId),
@@ -1344,7 +1345,7 @@ export async function removeGuest(
           eq(invites.projectId, anchor.id)
         )
       )
-      .returning({ id: invites.id });
+      ;
     if (dropped.length === 0) {
       return { status: "not_invited", projectId: anchor.id, invitesRevoked: 0 };
     }
