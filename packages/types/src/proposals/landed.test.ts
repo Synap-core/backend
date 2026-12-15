@@ -147,6 +147,21 @@ describe("proposalObjectsOf — landed first, intent second", () => {
 
   it("names nothing where the target is no object", () => {
     const none = [
+      // An update pack: its targetId is the batch id (finding 01d02cdc).
+      {
+        status: "pending",
+        proposalType: "update_pack",
+        targetType: "entity",
+        targetId: A,
+        data: { data: { schema: 1, batchId: A, items: [] } },
+      },
+      {
+        status: "approved",
+        proposalType: "update_pack",
+        targetType: "entity",
+        targetId: A,
+        data: { data: { schema: 1, batchId: A, items: [] } },
+      },
       {
         status: "pending",
         proposalType: "create",
