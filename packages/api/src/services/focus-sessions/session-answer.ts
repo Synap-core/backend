@@ -2716,7 +2716,7 @@ async function withdrawRelayedQuestion(p: {
       action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
       subjectId: p.sessionId,
       userId: p.userId,
-      workspaceId: p.workspaceId,
+      // NEGCTL: the withdraw's fact carries no space again.
       sessionId: p.sessionId,
       agentUserId: p.agentUserId,
       source: "api",
