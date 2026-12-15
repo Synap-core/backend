@@ -261,6 +261,20 @@ export interface StartHere {
            */
           handedAt?: string;
           /**
+           * The ROLE this agent was handed the work in (a personality the
+           * person can wear, `hand-role.ts`): wear its instructions and load
+           * its skills for this session. Absent when the hand named none.
+           * `available: false` = the person can no longer wear it (archived):
+           * the slug and name stay, the instructions are null.
+           */
+          role?: {
+            slug: string;
+            label: string;
+            instructions: string | null;
+            skills: string[];
+            available: boolean;
+          };
+          /**
            * A stale session: continue its existing conversation, never
            * launch it fresh (with no record of one, launch nothing).
            */

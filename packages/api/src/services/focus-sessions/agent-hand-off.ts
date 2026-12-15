@@ -215,6 +215,13 @@ export async function gateAgentHandOff(p: {
   agentId: string;
   reasoning?: string;
   /**
+   * The ROLE the agent wears for this session's work, already checked by the
+   * door (`resolveHandRole`): carried on the proposal so the person sees it
+   * and approving it stores it (`focus_session/assign_agent` → `attachSessionAgent`).
+   * Session hand-offs only.
+   */
+  role?: string | null;
+  /**
    * A declared deliverable handed on with the session (`delegateExpectedOutput`):
    * carried on the proposal so approving it finishes the delegation (the
    * `focus_session/assign_agent` executor).
@@ -270,6 +277,7 @@ export async function gateAgentHandOff(p: {
           ...sessionNameField({ title: p.title, goal: p.goal }),
           addAgentId: p.agentId,
           agentName,
+          ...(p.role ? { role: p.role } : {}),
           ...(p.slot ?? {}),
         },
       });

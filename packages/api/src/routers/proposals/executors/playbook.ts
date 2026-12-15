@@ -865,6 +865,12 @@ export function registerPlaybookExecutors(): void {
           inner.handToAgentId.trim() !== ""
             ? { handToAgentId: inner.handToAgentId.trim() }
             : {}),
+          // ...in the role it was asked to wear (re-checked by the run door).
+          ...(typeof inner.handToAgentId === "string" &&
+          typeof inner.role === "string" &&
+          inner.role.trim() !== ""
+            ? { role: inner.role.trim() }
+            : {}),
           // Synap AI asked for this run stays Synap AI once approved.
           ...(inner.runOn === "synap_ai" ? { runOn: "synap_ai" as const } : {}),
           // Who works each step, as asked: re-validated by the run door.

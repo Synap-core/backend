@@ -60,6 +60,7 @@ import {
   eq,
   ChannelMemberKind,
   fenceSessionRuns,
+  handedRoleOf,
   markHandedAtSql,
   retireProposalsSatisfiedBy,
 } from "@synap/database";
@@ -75,6 +76,13 @@ export interface AttachSessionAgentParams {
   userId: string;
   /** The hand-off proposal being applied, which is never expired. */
   viaProposalId?: string;
+  /**
+   * The ROLE the agent wears for this work (a personality slug, already
+   * checked by the door: `resolveHandRole`); absent = the hand names none.
+   * Stored with its hand time (`handedRole`). An agent already on the list
+   * handed in a DIFFERENT role is handed again: new role, new hand time.
+   */
+  role?: string | null;
 }
 
 export type AttachSessionAgentResult =
@@ -83,8 +91,10 @@ export type AttachSessionAgentResult =
       status: "attached";
       /** The full list AFTER the attach — the caller never re-reads. */
       agentIds: string[];
-      /** `false` ⇒ already present, nothing was written. */
+      /** `false` ⇒ already present, nothing was written (unless `rehanded`). */
       added: boolean;
+      /** Already present, handed again in the role this add named. */
+      rehanded?: boolean;
     };
 
 export async function attachSessionAgent(
@@ -94,6 +104,7 @@ export async function attachSessionAgent(
 
   const trimmed = agentId.trim();
   if (trimmed === "") return { status: "not_found" };
+  const role = params.role?.trim() || null;
 
   let expiredHandOffs: string[] = [];
   const result: AttachSessionAgentResult = await db.transaction(async (tx) => {
@@ -101,6 +112,7 @@ export async function attachSessionAgent(
       .select({
         agentIds: focusSessions.agentIds,
         channelId: focusSessions.channelId,
+        metadata: focusSessions.metadata,
       })
       .from(focusSessions)
       .where(
@@ -132,17 +144,36 @@ export async function attachSessionAgent(
 
     const current = Array.isArray(locked.agentIds) ? locked.agentIds : [];
     if (current.includes(trimmed)) {
+      // Handed again in another role: the role and its hand time move
+      // together (`handedRole`, `handedAt`). The same role, or none named,
+      // writes nothing.
+      if (role && handedRoleOf(locked.metadata, trimmed) !== role) {
+        await tx
+          .update(focusSessions)
+          .set({
+            updatedAt: new Date(),
+            metadata: markHandedAtSql([trimmed], undefined, { role }),
+          })
+          .where(eq(focusSessions.id, sessionId));
+        return {
+          status: "attached",
+          agentIds: current,
+          added: false,
+          rehanded: true,
+        };
+      }
       return { status: "attached", agentIds: current, added: false };
     }
 
     const next = [...current, trimmed];
     await tx
       .update(focusSessions)
-      // Its hand time moves with the add, and only then (`handedAt`).
+      // Its hand time moves with the add, and only then (`handedAt`); the
+      // role this hand named rides the same write (`handedRole`).
       .set({
         agentIds: next,
         updatedAt: new Date(),
-        metadata: markHandedAtSql([trimmed]),
+        metadata: markHandedAtSql([trimmed], undefined, { role }),
       })
       .where(eq(focusSessions.id, sessionId));
 
@@ -166,7 +197,8 @@ export type DetachSessionAgentResult =
  * detachSessionAgent — take ONE agent off `focus_sessions.agentIds`, the
  * counterpart of {@link attachSessionAgent}: owner-floored, row-locked,
  * idempotent (an agent not on the list is a success that wrote nothing),
- * never the wholesale replace. The agent stays a member of the session's
+ * never the wholesale replace. The role it was handed in is cleared in the
+ * same write. The agent stays a member of the session's
  * room (its history is kept; a mention still reaches it); what it loses is
  * the hand-off: a worker or waker no longer finds the session as handed to
  * it. Its worker runs on the session are fenced (0510, `fenceSessionRuns`):
@@ -197,7 +229,12 @@ export async function detachSessionAgent(params: {
     const next = current.filter((id) => id !== trimmed);
     await tx
       .update(focusSessions)
-      .set({ agentIds: next, updatedAt: new Date() })
+      // The role it was handed in goes with it (`handedRole`).
+      .set({
+        agentIds: next,
+        updatedAt: new Date(),
+        metadata: markHandedAtSql([], undefined, { unhanded: [trimmed] }),
+      })
       .where(eq(focusSessions.id, sessionId));
     // Its worker runs on the session are replaced (0510): a laptop that wakes
     // later cannot write to work handed off it.

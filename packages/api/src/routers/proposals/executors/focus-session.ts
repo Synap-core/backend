@@ -26,6 +26,7 @@ import {
   transitionProposal,
   appendSessionStageHistory,
   startedByAgentPatch,
+  handedRolePatch,
   insertFocusSessionRow,
   workspacePlacementPatchFromProposal,
   getRequestGrant,
@@ -335,6 +336,23 @@ export function registerFocusSessionExecutors(): void {
               ),
               criteriaRefusals
             );
+      // The role the proposed start hands its agents in (`hand-role.ts`),
+      // re-checked at approval: one archived since is dropped and said back,
+      // the agents still handed.
+      const proposedRoster = (
+        Array.isArray(innerData.agentIds) ? innerData.agentIds : []
+      ).filter(
+        (id): id is string =>
+          typeof id === "string" && id !== proposal.agentUserId
+      );
+      let approvedRole: string | null = null;
+      if (typeof innerData.role === "string" && proposedRoster.length > 0) {
+        const { resolveHandRole } =
+          await import("../../../services/focus-sessions/hand-role.js");
+        const r = await resolveHandRole(userId, innerData.role);
+        if (r.ok) approvedRole = r.slug;
+        else criteriaRefusals.push(`The role was not applied: ${r.message}`);
+      }
       const insertProposedSession = async (
         database: typeof db,
         correlationHolder: unknown
@@ -360,6 +378,8 @@ export function registerFocusSessionExecutors(): void {
             : {}),
           // The proposing agent started it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(proposal.agentUserId),
+          // The role the agents it is handed to wear (`handedRole`).
+          ...handedRolePatch(proposedRoster, approvedRole),
           // The rung that placed it in its space, as the direct insert stamps it.
           ...workspacePlacementPatchFromProposal(
             innerData.workspacePlacement,
@@ -599,6 +619,7 @@ export function registerFocusSessionExecutors(): void {
             ownCriteria,
             criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
+            handedRole: handedRolePatch(proposedRoster, approvedRole),
           })
         : claimed.rows;
 
@@ -1144,6 +1165,16 @@ export function registerFocusSessionExecutors(): void {
           Object.assign(set, trackFiling.set);
         }
 
+        // The role the add is handed in, re-checked BEFORE any write: it may
+        // have been archived since it was proposed (`UNKNOWN_ROLE`).
+        const approvedHandRole =
+          typeof innerData.addAgentId === "string" &&
+          typeof innerData.role === "string"
+            ? await (
+                await import("../../../services/focus-sessions/hand-role.js")
+              ).assertHandRole(session.userId, innerData.role)
+            : null;
+
         // DELIVERABLES. Carried into the gate payload by both proposing doors
         // and, until 2026-09-08, applied by NEITHER: the field set above was
         // hand-listed as status/progress/goal/currentStage, so approving a
@@ -1221,6 +1252,7 @@ export function registerFocusSessionExecutors(): void {
             sessionId,
             agentId: innerData.addAgentId,
             userId: session.userId,
+            role: approvedHandRole,
           });
         }
 
@@ -1558,6 +1590,14 @@ export function registerFocusSessionExecutors(): void {
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });
       }
+      // The role it is handed in, re-checked: it may have been archived
+      // since the hand-off was proposed (`UNKNOWN_ROLE`, nothing attached).
+      const { assertHandRole } =
+        await import("../../../services/focus-sessions/hand-role.js");
+      const role = await assertHandRole(
+        session.userId,
+        typeof innerData.role === "string" ? innerData.role : null
+      );
 
       const { attachSessionAgent } =
         await import("../../../services/focus-sessions/attach-session-agent.js");
@@ -1566,6 +1606,7 @@ export function registerFocusSessionExecutors(): void {
         agentId,
         userId: session.userId,
         viaProposalId: input.proposalId,
+        role,
       });
       if (attached.status === "not_found") {
         throw new TRPCError({
@@ -1723,6 +1764,8 @@ async function instantiateApprovedPlaybook(args: {
   criteriaRefusals: string[];
   /** The proposing agent: it started the session (`startedByAgentPatch`). */
   startedByAgentId: string | null;
+  /** The role its handed agents wear (`handedRolePatch`), checked at approval. */
+  handedRole: Record<string, Record<string, string>>;
 }) {
   const { innerData } = args;
   if (!args.workspaceId) {
@@ -1782,6 +1825,7 @@ async function instantiateApprovedPlaybook(args: {
     status: approvedStepBirth(innerData).status,
     metadata: {
       ...startedByAgentPatch(args.startedByAgentId),
+      ...args.handedRole,
       ...workspacePlacementPatchFromProposal(
         innerData.workspacePlacement,
         args.workspaceId

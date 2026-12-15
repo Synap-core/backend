@@ -2319,6 +2319,10 @@ export const focusSessionsRouter = router({
    * comes off the roster in the same act, through the ONE detach door
    * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
    * applies directly there too), after the append.
+   *
+   * `role` names the role the agent wears for this work (a personality slug
+   * the person can wear, `resolveHandRole`); one nobody can wear is refused
+   * (`UNKNOWN_ROLE` as `data.reasonCode`) before anything is written.
    */
   attachAgent: protectedProcedure
     .input(
@@ -2326,6 +2330,7 @@ export const focusSessionsRouter = router({
         id: z.string().uuid(),
         agentId: z.string().min(1),
         removeAgentId: z.string().min(1).optional(),
+        role: z.string().max(200).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2360,12 +2365,16 @@ export const focusSessionsRouter = router({
           cause: { reasonCode: refused.reason },
         });
       }
+      const { assertHandRole } =
+        await import("../services/focus-sessions/hand-role.js");
+      const role = await assertHandRole(userId, input.role);
       const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
       const result = await attachSessionAgent({
         sessionId: input.id,
         agentId: input.agentId,
         userId,
+        role,
       });
       if (result.status === "not_found") {
         throw new TRPCError({

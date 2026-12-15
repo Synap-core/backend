@@ -175,6 +175,7 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { assertHandRole, ROLE_WITHOUT_HAND_SENTENCE } from "./hand-role.js";
 import {
   logSlotsAsked,
   slotsMissingUnblocks,
@@ -288,6 +289,14 @@ export interface UpdateFocusSessionParams {
    * `attachSessionAgent` — never by assigning `set.agentIds` here.
    */
   addAgentId?: string;
+  /**
+   * With `addAgentId`: the ROLE the added agent wears for this work (a
+   * personality slug the session's person can wear, `resolveHandRole`).
+   * Stored with its hand time (`handedRole`); one nobody can wear is refused
+   * (`UNKNOWN_ROLE`) before anything is written, and so is a role with no
+   * `addAgentId`.
+   */
+  role?: string;
   /**
    * Take ONE agent off the session roster, through the ONE detach door
    * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
@@ -3335,6 +3344,18 @@ export async function updateFocusSession(
   // from this patch (the proposal carries it; approval attaches it) and,
   // when nothing else was asked for, the proposal IS the answer.
   let handOff: AgentHandOffDecision | undefined;
+  // THE ROLE the hand names (`hand-role.ts`): checked against what the
+  // session's person can wear, before any hand is asked or written.
+  let handRole: string | null = null;
+  if (params.role !== undefined && params.role.trim() !== "") {
+    if (params.addAgentId === undefined) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: ROLE_WITHOUT_HAND_SENTENCE,
+      });
+    }
+    handRole = await assertHandRole(userId, params.role);
+  }
   if (params.addAgentId !== undefined && !agentUserId) {
     // A PERSON's own add asks no governance, but THE route's refusal for the
     // session, as the person's tRPC door does (`sessionHandOffRefusal`): an
@@ -3358,12 +3379,13 @@ export async function updateFocusSession(
         goal: existing.goal,
         title: existing.title,
         agentId: handedTo,
+        ...(handRole ? { role: handRole } : {}),
       });
       if (handOff.status === "denied") {
         return { status: "denied", reason: handOff.reason };
       }
       if (handOff.status === "proposed") {
-        params = { ...params, addAgentId: undefined };
+        params = { ...params, addAgentId: undefined, role: undefined };
         if (!patchAsksForMore(params, criteriaChange)) {
           return {
             status: "proposed",
@@ -3700,6 +3722,10 @@ export async function updateFocusSession(
           ...(params.addAgentId !== undefined
             ? { addAgentId: params.addAgentId }
             : {}),
+          // The role it is handed in rides with it (re-checked at approval).
+          ...(params.addAgentId !== undefined && handRole
+            ? { role: handRole }
+            : {}),
           // Carried for the same reason as `addAgentId`: without it on the proposal
           // the PROPOSED path is a silent no-op — the human approves "re-point the
           // subject" and the executor has no subject to point at.
@@ -3802,6 +3828,7 @@ export async function updateFocusSession(
       sessionId,
       agentId: params.addAgentId,
       userId,
+      role: handRole,
     });
   }
 

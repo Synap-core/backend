@@ -106,8 +106,9 @@ const DOORS: DoorPin[] = [
     action: "run",
     // The run the caller asked for: its arguments, its subject, and who does
     // it — without `handToAgentId` an approved run starts the built-in AI
-    // instead of the agent it was handed to.
-    fields: ["params", "subjectId", "agentIds", "handToAgentId"],
+    // instead of the agent it was handed to; without `role` it is handed in
+    // no role (the role travels with the hand-off).
+    fields: ["params", "subjectId", "agentIds", "handToAgentId", "role"],
   },
   {
     file: "routers/hub-protocol/rest/runs.ts",

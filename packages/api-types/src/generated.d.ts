@@ -29712,6 +29712,20 @@ export interface StartHere {
 			 * launch it fresh (with no record of one, launch nothing).
 			 */
 			resume?: true;
+			/**
+			 * The ROLE this agent was handed the work in (a personality the
+			 * person can wear, `hand-role.ts`): wear its instructions and load
+			 * its skills for this session. Absent when the hand named none.
+			 * `available: false` = the person can no longer wear it (archived):
+			 * the slug and name stay, the instructions are null.
+			 */
+			role?: {
+				available: boolean;
+				instructions: string | null;
+				label: string;
+				skills: string[];
+				slug: string;
+			};
 			startedAt: string | null;
 		}>;
 	}
