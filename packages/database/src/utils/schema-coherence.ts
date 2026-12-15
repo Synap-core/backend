@@ -2554,6 +2554,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
   },
+  // The scheduled jobs' run ledger (0532). Absence never fails a job (the
+  // write is best-effort and logged), but the pod health tick then cannot
+  // say that a scheduled job keeps failing.
+  {
+    table: "scheduled_job_runs",
+    column: "consecutive_failures",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
+  {
+    table: "scheduled_job_runs",
+    column: "last_success_at",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
