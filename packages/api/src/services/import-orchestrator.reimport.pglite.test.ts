@@ -480,6 +480,42 @@ describe("a folder imported again on the AI path (the vault default, founder 14 
     expect(third.reimport).toMatchObject({ unchanged: 2, changed: 0 });
   }, 120_000);
 
+  it("the same unread folder read twice by the AI files one proposal, not two", async () => {
+    // The model answers differently on every read (a new title each call).
+    let n = 0;
+    h.structure.mockImplementation(async () => ({
+      entities: [
+        {
+          tempId: "t1",
+          profileSlug: "note",
+          title: `Atom ${n++}`,
+          confidence: 1,
+        },
+      ],
+      relations: [],
+    }));
+    const files = [
+      { path: "dd/p.md", content: "Papa v1" },
+      { path: "dd/q.md", content: "Quebec v1" },
+    ];
+    const read = () =>
+      new ImportOrchestrator(ctx()).analyzeLarge({
+        source: "markdown",
+        items: files,
+        sourceRootId: "vault-ai-dedup",
+        aiStructure: true,
+      }) as Promise<Analyzed & { deduplicated?: boolean }>;
+    const first = await read();
+    const second = await read();
+    expect(first.proposalId).toBeTruthy();
+    expect(second.proposalId).toBe(first.proposalId);
+    expect(second.deduplicated).toBe(true);
+    h.structure.mockImplementation(async () => ({
+      entities: [],
+      relations: [],
+    }));
+  }, 120_000);
+
   it("with no AI to read with, the run is read without it and says so", async () => {
     h.resolveIS.mockRejectedValueOnce(new Error("no intelligence service"));
     const run = (await new ImportOrchestrator(ctx()).analyzeLarge({
