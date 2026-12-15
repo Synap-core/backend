@@ -122,7 +122,8 @@ import {
 /**
  * A question's `subjectKey` on the MCP wire: the SAME bound and format the
  * slot wire parses (`AskSubjectKeySchema`), stated, so a model is told what
- * the door accepts.
+ * the door accepts. No description on the wire (token budget ratchet): what
+ * the key is for is taught on demand in `system/synap/asks`.
  */
 const ASK_SUBJECT_KEY_WIRE = z
   .string()
@@ -628,9 +629,7 @@ const SESSION_OUTCOMES_INPUT = z
         .describe(
           "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning."
         ),
-      subjectKey: ASK_SUBJECT_KEY_WIRE.describe(
-        "With an ask: '<namespace>:<what>' naming its subject, no spaces."
-      ),
+      subjectKey: ASK_SUBJECT_KEY_WIRE,
       ref: z
         .xor([
           z.strictObject({
@@ -3717,9 +3716,7 @@ export function toolDefinitions() {
           .describe(
             "ONE line: what moves once they answer ('the EU launch deploy')."
           ),
-        subjectKey: ASK_SUBJECT_KEY_WIRE.describe(
-          "'<namespace>:<what>' naming its subject, no spaces."
-        ),
+        subjectKey: ASK_SUBJECT_KEY_WIRE,
         blockedReason: z
           .enum(BLOCKED_REASONS)
           .optional()
