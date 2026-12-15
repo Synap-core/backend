@@ -117,7 +117,12 @@ import {
 import type { AIStep, HubResponse } from "@synap-core/types";
 import type { McpServerEntry } from "./helpers.js";
 
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  getBoss,
+  oweEvent,
+  type OweExecutor,
+} from "@synap/events";
 
 import { AgentRepository } from "@synap/database";
 
@@ -518,6 +523,22 @@ export const sendMessageProcedure = protectedProcedure
       },
     };
 
+    // The message's fan-out fact (automations' `channel_message` triggers),
+    // OWED with the insert (W-b): it fires exactly when the message landed.
+    const oweUserMessageCreated = (tx: OweExecutor) =>
+      oweEvent(tx, {
+        subjectType: "channel_message",
+        action: "created",
+        subjectId: userMessageId,
+        userId,
+        workspaceId: workspaceId ?? channel.workspaceId ?? null,
+        data: {
+          channelId,
+          messageRole: MessageRole.USER,
+        },
+        delivery: "full",
+      });
+
     if (input.clientRequestId) {
       const claimed = await createOrGetChatTurnWithUserMessage({
         turn: {
@@ -529,8 +550,10 @@ export const sendMessageProcedure = protectedProcedure
         },
         userMessage,
         messageFact,
+        alsoOwe: async (tx) => [await oweUserMessageCreated(tx)],
       });
       await dispatchMessageEvent(claimed.owed);
+      if (claimed.owedFacts?.length) await dispatchOwed(claimed.owedFacts);
       durableTurn = claimed.turn;
 
       // The unique `(user, channel, request)` key is the only authority for
@@ -559,11 +582,15 @@ export const sendMessageProcedure = protectedProcedure
 
       turnAbortController = activateChatTurn(durableTurn.id);
     } else {
-      const owed = await db.transaction(async (tx) => {
+      const { owed, created } = await db.transaction(async (tx) => {
         await tx.insert(messages).values(userMessage);
-        return oweMessageEvent(tx, messageFact);
+        return {
+          owed: await oweMessageEvent(tx, messageFact),
+          created: await oweUserMessageCreated(tx),
+        };
       });
       await dispatchMessageEvent(owed);
+      await dispatchOwed(created);
     }
 
     // Additive lifecycle event. Existing Socket.IO consumers can ignore it;
@@ -756,19 +783,6 @@ export const sendMessageProcedure = protectedProcedure
         roomChoice = routed.candidates;
       }
     }
-
-    // Automation side-effects: channel.message.created.completed for channel_message triggers
-    emitSideEffects({
-      subjectType: "channel_message",
-      action: "created",
-      subjectId: userMessageId,
-      userId,
-      workspaceId: workspaceId ?? channel.workspaceId ?? undefined,
-      data: {
-        channelId,
-        messageRole: MessageRole.USER,
-      },
-    });
 
     // For multiplayer rooms, the routing engine determines AI activity (no
     // routing decision ⇒ silence). For single-responder channels, the
@@ -1730,7 +1744,23 @@ export const sendMessageProcedure = protectedProcedure
                     : RoutedSource.DIRECT,
             }
           : null,
+        // The reply's fan-out fact (automations' `channel_message` triggers),
+        // OWED with the reply (W-b), under the id the reply really got.
+        alsoOwe: (tx, replyId) =>
+          oweEvent(tx, {
+            subjectType: "channel_message",
+            action: "created",
+            subjectId: replyId,
+            userId,
+            workspaceId: workspaceId ?? channel.workspaceId ?? null,
+            data: {
+              channelId,
+              messageRole: MessageRole.ASSISTANT,
+            },
+            delivery: "full",
+          }),
       });
+      if (persisted.alsoOwed) await dispatchOwed(persisted.alsoOwed);
       persistedAssistantMessageId = persisted.assistantId;
       assistantMessageHash = persisted.hash;
     } catch (error) {
@@ -1817,19 +1847,6 @@ export const sendMessageProcedure = protectedProcedure
           logger.warn({ err, channelId }, "lazy channel_members enroll failed")
         );
     }
-
-    // Automation side-effects: channel.message.created.completed for assistant reply
-    emitSideEffects({
-      subjectType: "channel_message",
-      action: "created",
-      subjectId: assistantMessageId,
-      userId,
-      workspaceId: workspaceId ?? channel.workspaceId ?? undefined,
-      data: {
-        channelId,
-        messageRole: MessageRole.ASSISTANT,
-      },
-    });
 
     // Update session activity + token usage (fire-and-forget — non-critical)
     if (activeSessionId) {

@@ -102,9 +102,17 @@ vi.mock("@synap/database", async (importOriginal) => ({
   dispatchMessageEvent: (...args: unknown[]) => dispatchMessageEvent(...args),
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: (...args: unknown[]) => emitSideEffects(...args),
   getBoss: () => ({ send: (...args: unknown[]) => getBossSend(...args) }),
+  // The fan-out fact is owed in the insert's transaction (W-b): faked here.
+  oweEvent: async (_tx: unknown, fact: { subjectType: string }) => ({
+    id: "owed-fact-1",
+    type: `${fact.subjectType}.owed`,
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
 }));
 
 vi.mock("@synap/jobs/workers/inbound-attachment-worker.js", () => ({

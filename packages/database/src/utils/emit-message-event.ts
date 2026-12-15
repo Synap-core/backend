@@ -52,6 +52,18 @@ export type MessageFactTx = Parameters<
 
 export type MessageFactType = "message.received" | "message.sent";
 
+/**
+ * More facts a message writer's CALLER owes with the message, in its insert's
+ * transaction (injected: this package cannot import @synap/events, which owns
+ * the outbox door). Called only when the insert landed a NEW row, with the
+ * transaction and the row's id; what it returns comes back to the caller
+ * (`alsoOwed`) to deliver after commit. A throw rolls the message back.
+ */
+export type OweWithMessage<T> = (
+  tx: MessageFactTx,
+  messageId: string
+) => Promise<T>;
+
 export interface EmitMessageEventArgs {
   /** `message.received` (inbound) or `message.sent` (outbound). */
   type: MessageFactType;
