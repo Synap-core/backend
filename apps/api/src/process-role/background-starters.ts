@@ -451,9 +451,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Same seam, entity writes: a `proposed` decision opens ONE owed ask
       // slot for the person; a decision resolved elsewhere retires it.
       api.registerDecisionAskReactor();
-      // Same seam: an item with a `repeat` closed (done or lost) queues its
-      // ONE next item (recurring items, time plan slice 11).
-      api.registerRepeatNextReactor();
       // "Choose an agent" answered ⇒ the run that owed it is re-dispatched
       // through the same executor path, idempotently.
       api.registerAgentChoiceRedispatchReactor();
@@ -929,6 +926,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerReactionEffect(api.closeAskReactionEffect);
         registerReactionEffect(api.runFlowReactionEffect);
         registerReactionEffect(api.startPlaybookReactionEffect);
+        // Recurring items, the close half: a repeating thing closed gets its
+        // ONE next item (`builtin:closed-repeat-makes-next`, time plan slice
+        // 11), through the next-item door.
+        registerReactionEffect(api.createNextOccurrenceReactionEffect);
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The

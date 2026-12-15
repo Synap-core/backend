@@ -65,6 +65,16 @@ export interface ReactionWhen {
    * slug; a role's move, on its facet, is not the kind's). Absent: any.
    */
   profileSlug?: readonly string[];
+  /**
+   * Things only: the kind's OWN lifecycle, whatever the kind (a role's move,
+   * on its facet, is not the thing's). `profileSlug` implies it.
+   */
+  ownLifecycle?: true;
+  /**
+   * The move does NOT start in one of these categories: a close is a move
+   * INTO done or lost from an open one, never between two closed options.
+   */
+  notFromCategory?: readonly LifecycleCategory[];
 }
 
 /**
@@ -145,7 +155,14 @@ export type ReactionDo =
    * Start this playbook on the target thing through the one run door
    * (`runPlaybook`), at most one live run per thing. It moves nothing itself.
    */
-  | { effect: "start_playbook"; playbookId: string };
+  | { effect: "start_playbook"; playbookId: string }
+  /**
+   * Make the target's next occurrence: a repeating thing (its `repeat`
+   * property) closed gets its ONE next item through THE next-item door
+   * (`createNextOccurrence`, @synap/database), whose unique index (0523)
+   * lets exactly one exist. It moves nothing itself.
+   */
+  | { effect: "create_next_occurrence" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -161,6 +178,14 @@ export interface ReactionDeclaration {
   order: number;
   /** A move this reaction makes may fire further reactions (off by default). */
   chains?: boolean;
+  /**
+   * This rule also hears a move that ANOTHER rule made without `chains`
+   * (a stage's approved work moving its thing to done, a roll-up closing a
+   * parent). Honoured for its ACTS only (`PlannedWrite.kind: "act"`): an act
+   * moves no status, so it cannot extend a chain of moves; a move it plans is
+   * still skipped `not_chained`, and the depth cap applies to both.
+   */
+  hearsUnchained?: true;
   /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.
@@ -277,7 +302,34 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     source: "built_in",
     enabled: true,
   },
+  {
+    // Recurring items, the close half: was the `repeat-next` reactor on the
+    // status door's event. The effect reads the thing again (it must still
+    // carry a `repeat` and stand closed) and the door makes at most one next
+    // item, so a redelivered move answers `exists`. The past-due half stays
+    // the hourly sweep (`workers/repeat-next.ts`).
+    id: "builtin:closed-repeat-makes-next",
+    title: "A repeating item that is closed makes its next one",
+    when: {
+      subjectType: "entity",
+      category: ["done", "lost"],
+      ownLifecycle: true,
+      notFromCategory: ["done", "lost"],
+    },
+    via: { link: "subject" },
+    do: { effect: "create_next_occurrence" },
+    order: 60,
+    // The reactor it replaces heard every close, whoever made it: a stage's
+    // approved work or a roll-up closing a repeating thing must still make
+    // its next one. Safe: the effect is an act and moves no status.
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+  },
 ];
+
+/** Pod rule: a repeating item that is closed makes its next one. */
+export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 
 /** Pod rule: an ended session with required criteria unmet tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
@@ -367,6 +419,7 @@ export function reactionMatches(
   t: Pick<AnyTransitionPayload, "subjectType" | "to" | "category"> & {
     profileSlug?: string | null;
     role?: string | null;
+    fromCategory?: LifecycleCategory | null;
   }
 ): boolean {
   if (r.when.subjectType !== t.subjectType) return false;
@@ -376,6 +429,10 @@ export function reactionMatches(
     if (t.role || !t.profileSlug || !kinds.includes(t.profileSlug)) {
       return false;
     }
+  }
+  if (r.when.ownLifecycle && t.role) return false;
+  if (t.fromCategory && r.when.notFromCategory?.includes(t.fromCategory)) {
+    return false;
   }
   const byTo = r.when.to && r.when.to.length > 0;
   const byCategory = r.when.category && r.when.category.length > 0;
@@ -735,21 +792,40 @@ function decideReactions(input: {
       skipAll("paused", "rule disabled");
       continue;
     }
+    let heard = writes;
     if (ruleCause && !(input.causedBy?.chains === true)) {
-      skipAll(
-        "not_chained",
-        `caused by ${input.causedBy?.id ?? ruleCause.reactionId ?? "unknown"}, which does not chain`
-      );
-      continue;
+      const detail = `caused by ${input.causedBy?.id ?? ruleCause.reactionId ?? "unknown"}, which does not chain`;
+      // An opted-in rule's acts still go on (see `hearsUnchained`).
+      heard = reaction.hearsUnchained
+        ? writes.filter((w) => w.kind === "act")
+        : [];
+      for (const write of writes) {
+        if (heard.includes(write)) continue;
+        skipped.push({
+          reaction,
+          write,
+          code: "not_chained",
+          reason: reactionReason("not_chained", write.say.name),
+          detail,
+          cause,
+        });
+      }
+      if (heard.length === 0) continue;
     }
     if (!chainAllowsNextLink(sourceCause)) {
-      skipAll(
-        "chain_depth",
-        `depth ${cause.depth} > ${MAX_REACTION_DEPTH}, chain ${cause.chainId}`
-      );
+      for (const write of heard) {
+        skipped.push({
+          reaction,
+          write,
+          code: "chain_depth",
+          reason: reactionReason("chain_depth", write.say.name),
+          detail: `depth ${cause.depth} > ${MAX_REACTION_DEPTH}, chain ${cause.chainId}`,
+          cause,
+        });
+      }
       continue;
     }
-    for (const write of writes) live.push({ reaction, write, cause });
+    for (const write of heard) live.push({ reaction, write, cause });
   }
 
   // Conflicts: two rules writing one target with different values (an act

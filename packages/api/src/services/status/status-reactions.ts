@@ -65,6 +65,8 @@ const EFFECT_TARGET: Record<
   close_ask: null,
   run_flow: null,
   start_playbook: null,
+  // Makes a new item; it moves no status.
+  create_next_occurrence: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
