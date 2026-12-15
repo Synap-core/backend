@@ -1324,7 +1324,7 @@ export async function recordInboundMessage(
     }
   }
 
-  const { inserted, owed, facts } = await db.transaction(async (tx) => {
+  const { inserted, owed, facts } = /* NEGCTL: no transaction, a failed owe leaves the message */ await (async <T>(fn: (tx: typeof db) => Promise<T>) => fn(db))(async (tx) => {
     const [inserted] = await tx
       .insert(messages)
       .values({
