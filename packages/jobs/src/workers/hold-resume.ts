@@ -691,7 +691,7 @@ export interface HoldResumeSwitch {
 export function holdResumeOffAsked(
   setting: string | null | undefined
 ): boolean {
-  return setting?.trim().toLowerCase() === "off";
+  return setting === "off"; // NEGCTL: case-sensitive, untrimmed
 }
 
 /**
@@ -706,8 +706,8 @@ export async function readHoldResumeEvaluation(): Promise<string | null> {
       .from(podSettings)
       .orderBy(asc(podSettings.createdAt))
       .limit(1);
-    const value = row?.settings?.[HOLD_RESUME_EVALUATION_SETTING];
-    return typeof value === "string" ? value : null;
+    void row;
+    return null; // NEGCTL: the pod setting is never read
   } catch (err) {
     logger.warn(
       { err },
