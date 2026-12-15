@@ -348,7 +348,9 @@ const SUBJECT_EXTRA_ACTIONS: Record<string, readonly string[]> = {
   // A link let go (`releaseLinks`, the link door, links plan L2): released,
   // or voided as a mistake. The row stays; `link.delete` is only for a link
   // that is taken back whole.
-  link: ["release", "void"],
+  // And its state moved (the seventh transition subject, links plan L3):
+  // `link.transition.completed`.
+  link: ["release", "void", "transition"],
 };
 
 /**

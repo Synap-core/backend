@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 178,
+  "eventCount": 179,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -885,6 +885,130 @@
           "slotKey",
           "projectId",
           "trackId"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "LINK_TRANSITIONED",
+      "type": "link.transition.completed",
+      "label": "Link released or voided",
+      "domain": "Links",
+      "description": "Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).",
+      "subject": { "type": "link", "id": "the `links` row (the edge)" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "from",
+        "to",
+        "fromCategory",
+        "category",
+        "actorKind",
+        "linkType",
+        "fromType",
+        "toType"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "transitionId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "property": { "type": "string" },
+          "from": { "type": ["string", "null"] },
+          "to": { "type": "string" },
+          "fromCategory": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["open", "active", "paused", "done", "lost"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": ["open", "active", "paused", "done", "lost"]
+          },
+          "actorKind": {
+            "type": "string",
+            "enum": ["human", "agent", "system"]
+          },
+          "actorClass": {
+            "type": "string",
+            "enum": ["human", "agent", "app", "system"]
+          },
+          "appId": { "type": ["string", "null"] },
+          "userId": { "type": "string" },
+          "agentUserId": { "type": ["string", "null"] },
+          "sessionId": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "staleExpected": { "type": "boolean" },
+          "proposalId": { "type": ["string", "null"] },
+          "approvedBy": { "type": ["string", "null"] },
+          "workspaceId": { "type": ["string", "null"] },
+          "occurredAt": { "type": "string" },
+          "recordedAt": { "type": "string" },
+          "backdated": { "type": "boolean" },
+          "hold": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              { "type": "null" }
+            ]
+          },
+          "wait": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          },
+          "cause": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          },
+          "linkType": { "type": "string" },
+          "fromType": { "type": "string" },
+          "fromId": { "type": "string" },
+          "toType": { "type": "string" },
+          "toId": { "type": "string" },
+          "replacedBy": { "type": ["string", "null"] }
+        },
+        "required": [
+          "transitionId",
+          "subjectType",
+          "subjectId",
+          "property",
+          "from",
+          "to",
+          "fromCategory",
+          "category",
+          "actorKind",
+          "actorClass",
+          "appId",
+          "userId",
+          "agentUserId",
+          "sessionId",
+          "reason",
+          "staleExpected",
+          "proposalId",
+          "workspaceId",
+          "occurredAt",
+          "recordedAt",
+          "backdated",
+          "hold",
+          "linkType",
+          "fromType",
+          "fromId",
+          "toType",
+          "toId",
+          "replacedBy"
         ],
         "additionalProperties": {}
       }

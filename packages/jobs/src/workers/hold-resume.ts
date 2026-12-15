@@ -1298,9 +1298,10 @@ export async function resumeHeldThing(
         },
       };
     }
-    // A proposal or a slot never pauses: nothing of theirs is held.
+    // A proposal, a slot or a link never pauses: nothing of theirs is held.
     case "proposal":
     case "slot":
+    case "link":
       return none;
   }
 }

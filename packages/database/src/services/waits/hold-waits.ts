@@ -447,8 +447,10 @@ export async function lockHeldSubject(
         .where(eq(playbookRuns.id, subject.subjectId))
         .for("update");
       return;
+    // A proposal, a slot or a link (links plan L3) never pauses.
     case "proposal":
     case "slot":
+    case "link":
       return;
   }
 }
