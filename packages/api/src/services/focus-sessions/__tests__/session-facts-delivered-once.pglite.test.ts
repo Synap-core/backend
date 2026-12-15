@@ -134,7 +134,11 @@ const LABEL = "The go-ahead";
 /** Every delivery the counting reactor saw, per `<action>:<session>`. */
 const seen = new Map<
   string,
-  Array<{ eventId?: string | null; durable?: boolean }>
+  Array<{
+    eventId?: string | null;
+    durable?: boolean;
+    owedDelivery?: "full" | "shadow";
+  }>
 >();
 /** pg-boss, faked: the built-in reactors enqueue into it. */
 const boss = { send: vi.fn(async () => "job") };
@@ -159,7 +163,11 @@ beforeAll(async () => {
       const key = `${p.action}:${p.subjectId}`;
       seen.set(key, [
         ...(seen.get(key) ?? []),
-        { eventId: p.eventId, durable: p.durable },
+        {
+          eventId: p.eventId,
+          durable: p.durable,
+          owedDelivery: p.owedDelivery,
+        },
       ]);
     },
   });
@@ -213,15 +221,20 @@ async function eventRows(factId: string, type: string): Promise<number> {
   return r.rows[0]!.n;
 }
 
-const close = (id: string) =>
-  completeFocusSession({ sessionId: id, userId: USER });
-const answer = (id: string) =>
+const close = (id: string, cause?: Record<string, unknown>) =>
+  completeFocusSession({
+    sessionId: id,
+    userId: USER,
+    ...(cause ? { cause: cause as never } : {}),
+  });
+const answer = (id: string, cause?: Record<string, unknown>) =>
   answerExpectedOutput({
     sessionId: id,
     userId: USER,
     expectedLabel: LABEL,
     text: "Go ahead",
     messageId: null,
+    ...(cause ? { cause: cause as never } : {}),
   });
 
 const FACTS = [
@@ -249,12 +262,41 @@ describe("each session fact reaches every reactor exactly once, through the outb
 
       const fact = await factOf(id, f.type);
       expect(fact.payload.delivery).toBe("full");
+      // `owedDelivery` is set only by the outbox's own delivery (never by a
+      // door's older emit): a reactor that must hear a fact only durably
+      // (reactions, R4) requires it.
       expect(seen.get(`${f.action}:${id}`)).toEqual([
-        { eventId: fact.id, durable: true },
+        { eventId: fact.id, durable: true, owedDelivery: "full" },
       ]);
       expect(await eventRows(fact.id, f.type)).toBe(1);
       expect(fact.emitted).toBe(true);
       expect(fact.delivered).toContain(COUNTER);
+    });
+
+    it(`${f.name}: owed with the chain its move came with, so a fact rule counts it (R4)`, async () => {
+      const cause = {
+        by: "reaction",
+        reactionId: "r-loop",
+        transitionId: randomUUID(),
+        chainId: randomUUID(),
+        depth: 3,
+      };
+      const id = await session(f.asking);
+      await f.act(id, cause);
+      const r = await q<{ cause: unknown }>(
+        `select cause from event_outbox where subject_key = $1 and type = $2`,
+        [`focus_session:${id}`, f.type]
+      );
+      expect(r.rows).toEqual([{ cause }]);
+
+      // Without one, it starts a chain.
+      const own = await session(f.asking);
+      await f.act(own);
+      const none = await q<{ cause: unknown }>(
+        `select cause from event_outbox where subject_key = $1 and type = $2`,
+        [`focus_session:${own}`, f.type]
+      );
+      expect(none.rows).toEqual([{ cause: null }]);
     });
 
     it(`${f.name}: a crash after the commit is delivered by the sweep, once`, async () => {
@@ -279,7 +321,7 @@ describe("each session fact reaches every reactor exactly once, through the outb
       const delivered = await factOf(id, f.type);
       expect(delivered.emitted).toBe(true);
       expect(seen.get(`${f.action}:${id}`)).toEqual([
-        { eventId: owed.id, durable: true },
+        { eventId: owed.id, durable: true, owedDelivery: "full" },
       ]);
       expect(await eventRows(owed.id, f.type)).toBe(1);
     });

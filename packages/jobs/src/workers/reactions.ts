@@ -171,11 +171,23 @@ async function readFact(eventId: string): Promise<ReactionFact | null> {
       createdAt: eventOutbox.createdAt,
       cause: eventOutbox.cause,
       type: eventOutbox.type,
+      payload: eventOutbox.payload,
     })
     .from(eventOutbox)
     .where(eq(eventOutbox.id, eventId))
     .limit(1);
-  if (!owed || !isReactableFactType(owed.type)) return null;
+  if (!owed) {
+    // Pruned (7 days after delivery) or never owed: nothing to read again.
+    logger.warn(
+      { eventId },
+      "reactions: a fact's outbox row is gone; its rules do not run"
+    );
+    return null;
+  }
+  // Only a fact owed for FULL delivery: a shadow fact still reaches its
+  // reactors through the door's older emit, which a crash can lose.
+  if (owed.payload?.delivery !== "full") return null;
+  if (!isReactableFactType(owed.type)) return null;
   const [row] = await db
     .select({
       type: events.type,
@@ -485,19 +497,26 @@ function someRuleListens(payload: {
 }
 
 /**
- * A DURABLE fact some rule listens to (R4): delivered in full by the event
- * outbox (`durable`, with its events row's id), of a type the catalog lets a
- * rule listen to, named by a rule. A move is never one (its own path above);
- * a fact still in shadow never reaches this reactor.
+ * A DURABLE fact some rule listens to (R4): THE outbox delivery of a fact
+ * owed in full (`owedDelivery: "full"`, set only by that delivery; the
+ * door's older emit carries `durable` and the same `eventId` but never it),
+ * of a type the catalog lets a rule listen to, named by a rule. A move is
+ * never one (its own path above); a fact in shadow never reaches this
+ * reactor, by either emit.
  */
 function factTypeOf(payload: {
   subjectType: string;
   action: string;
   durable?: boolean;
+  owedDelivery?: "full" | "shadow";
   eventId?: string | null;
 }): string | null {
   if (payload.action === "transition") return null;
-  if (payload.durable !== true || typeof payload.eventId !== "string") {
+  if (
+    payload.durable !== true ||
+    payload.owedDelivery !== "full" ||
+    typeof payload.eventId !== "string"
+  ) {
     return null;
   }
   const type = `${payload.subjectType}.${payload.action}.completed`;

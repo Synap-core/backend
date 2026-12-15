@@ -92,6 +92,16 @@ export interface SideEffectPayload {
    */
   durable?: boolean;
   /**
+   * Set ONLY by the event outbox's own delivery of an owed fact
+   * (`owedSideEffect`, owed-events.ts): the delivery the fact was owed with.
+   * A door's older fire-and-forget emit (`recordDomainMutation`) never sets
+   * it, though it carries `durable` and the same `eventId`. A reactor that
+   * must hear a fact only through its durable delivery (reactions, R4)
+   * requires `"full"`: a `"shadow"` fact's only path to it is the older
+   * emit, which a crash between the commit and the emit loses.
+   */
+  owedDelivery?: "full" | "shadow";
+  /**
    * WHERE this mutation came from, when that changes who should react to it.
    * `"sync"` = a bulk mirror of an external source (a connection sync run, or the
    * approval of its grouped import proposal). Absent = an ordinary write.

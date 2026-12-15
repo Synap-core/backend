@@ -117,6 +117,7 @@ import {
   REACTIONS_QUEUE,
 } from "@synap/jobs/workers/reactions.js";
 import {
+  MAX_REACTION_DEPTH,
   registerReactionSource,
   resetReactionRegistryForTests,
   type ReactionDeclaration,
@@ -801,7 +802,8 @@ describe("R4: a durable fact fires its rules", () => {
     type: string,
     subjectType: string,
     subjectId: string,
-    cause: Record<string, unknown> | null = null
+    cause: Record<string, unknown> | null = null,
+    delivery: "full" | "shadow" = "full"
   ): Promise<string> {
     const id = randomUUID();
     const at = new Date("2026-12-15T10:00:00.000Z");
@@ -818,7 +820,7 @@ describe("R4: a durable fact fires its rules", () => {
           action,
           subjectId,
           data: {},
-          delivery: "full",
+          delivery,
         }),
         OWNER,
         SPACE,
@@ -946,6 +948,76 @@ describe("R4: a durable fact fires its rules", () => {
     ]);
   });
 
+  it("a fact owed in SHADOW plans nothing, even when its job is queued", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-shadow",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const eventId = await delivered(
+      "entity.create.completed",
+      "entity",
+      id,
+      null,
+      "shadow"
+    );
+    expect(await handleReactions({ eventId })).toEqual({
+      applied: 0,
+      proposed: 0,
+      skipped: 0,
+    });
+    expect(h.sends).toEqual([]);
+  });
+
+  it("a fact rule that re-fires on the facts its own acts cause stops at the depth cap", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-loop",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const chainId = randomUUID();
+    const link = (depth: number) => ({
+      by: "automation",
+      automationId: randomUUID(),
+      transitionId: randomUUID(),
+      chainId,
+      depth,
+    });
+    // One link under the cap: it runs, at the cap.
+    const under = await delivered(
+      "entity.create.completed",
+      "entity",
+      id,
+      link(MAX_REACTION_DEPTH - 1)
+    );
+    expect((await handleReactions({ eventId: under })).applied).toBe(1);
+    expect(
+      h.sends.filter((s) => s.queue === "automation-execute")[0]!.data
+    ).toMatchObject({ cause: { chainId, depth: MAX_REACTION_DEPTH } });
+    // The fact that run's write owes carries the cap (the doors owe their
+    // fact with their cause): the rule hears it and stops.
+    const atCap = await delivered(
+      "entity.create.completed",
+      "entity",
+      id,
+      link(MAX_REACTION_DEPTH)
+    );
+    const out = await handleReactions({ eventId: atCap });
+    expect(out.applied).toBe(0);
+    expect(out.skipped).toBe(1);
+    expect(await logOf("r-fact-loop")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "chain_depth" })])
+    );
+  });
+
   it("the reactor queues ONE job per durable fact a rule hears, keyed on the fact; never a shadow delivery or an unheard type", async () => {
     registerReactionSource({
       id: "facts",
@@ -954,6 +1026,7 @@ describe("R4: a durable fact fires its rules", () => {
       list: async () => rules,
     });
     const send = vi.fn(async () => "job");
+    // THE outbox delivery of a fact owed in full (`owedSideEffect`).
     const fact = {
       subjectType: "entity",
       action: "create",
@@ -962,6 +1035,7 @@ describe("R4: a durable fact fires its rules", () => {
       workspaceId: SPACE,
       eventId: "ev-1",
       durable: true,
+      owedDelivery: "full",
       data: {},
     };
     expect(reactionsReactor.match!(fact as never)).toBe(true);
@@ -974,6 +1048,15 @@ describe("R4: a durable fact fires its rules", () => {
     // Not durable (an older fire-and-forget emit): the outbox's is the one.
     expect(
       reactionsReactor.match!({ ...fact, durable: undefined } as never)
+    ).toBe(false);
+    // The door's older fire-and-forget emit of a fact (recordDomainMutation):
+    // durable, the same eventId, but no owed delivery. A crash between the
+    // commit and that emit loses it, so it queues nothing.
+    const fireAndForget = { ...fact, owedDelivery: undefined };
+    expect(reactionsReactor.match!(fireAndForget as never)).toBe(false);
+    // The outbox's delivery of a SHADOW fact (it reaches the matcher alone).
+    expect(
+      reactionsReactor.match!({ ...fact, owedDelivery: "shadow" } as never)
     ).toBe(false);
     // A type no rule hears.
     expect(
