@@ -34,6 +34,7 @@ import {
 } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  UNTIL_DATE_PREFIX,
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
   isWaitEffect,
@@ -399,7 +400,7 @@ export async function releaseWaitClaim(
         eq(waits.id, input.id),
         eq(waits.state, "waiting"),
         eq(waits.untilAt, input.claimedUntil),
-        sql`${waits.untilRef} NOT LIKE 'date:%'`,
+        sql`${waits.untilRef} NOT LIKE ${`${UNTIL_DATE_PREFIX}%`}`,
         sql`${waits.untilAt} <= ${now}`
       )
     )

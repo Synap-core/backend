@@ -760,7 +760,7 @@ export async function evaluateWait(
     // sending it every minute; its fact, or the 10-minute net, sends it.
     if (
       wait.untilAt != null &&
-      !wait.untilRef.startsWith("date:") &&
+      parseWaitUntil({ moves: wait.untilRef })?.kind !== "date" &&
       wait.untilAt.getTime() <= now.getTime()
     ) {
       await releaseWaitClaim(
