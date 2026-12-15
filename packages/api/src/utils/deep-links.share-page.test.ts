@@ -1,7 +1,7 @@
 /**
  * The page a stranger opens for a published copy (`sharePageUrl`): with no
- * showcase site configured, the pod's OWN console serves it
- * (`apps/pod-admin/app/d/[token]`), so a hosted and a self-hosted pod both
+ * showcase site configured, the pod's OWN console serves it (pod admin's
+ * `/d/<token>` page), so a hosted and a self-hosted pod both
  * hand out a working link (before: an unset `SYNAP_SHARE_PAGE_URL`, the
  * compose default and what the control plane leaves, meant no link at all).
  *

@@ -9,8 +9,10 @@
  *     `users.me` at once, and the first row goes red on the extra request;
  *   - the copy is drawn by the console's markdown renderer (title, day,
  *     text); a web page body is not drawn, and says so;
- *   - a 404 is the one missing state; a 500 is a failure with Try again,
- *     which reads again and then draws the copy (never a calm "missing").
+ *   - a 404 is the one missing state, the same page whatever its body says;
+ *     a 500 is a failure with Try again, which reads again and then draws
+ *     the copy (never a calm "missing");
+ *   - no internal id reaches the page, even one a door sent out of contract.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, type ReactNode } from "react";
@@ -144,6 +146,39 @@ describe("the public copy page reads ONE thing: the copy's public read", () => {
     ).toBe("ready");
   });
 
+  it("puts no internal id on the page, even ids a door sent out of contract", async () => {
+    // The pod redacts ids before a copy leaves it (public-copy.pglite.test.ts
+    // proves the read carries none); the page draws only the title, the day,
+    // the plain values and the text, so a wider answer adds nothing.
+    // Negative control: a property holding an object drawn as its JSON puts
+    // the nested id on the page.
+    const ids = [
+      "0b6c3c1e-8d1f-4c55-9a43-6a2f1e0c9d11",
+      "1c7d4d2f-9e2a-4d66-8b54-7b3a2f1d0e22",
+      "2d8e5e3a-af3b-4e77-9c65-8c4b3a2e1f33",
+      "3e9f6f4b-b04c-4f88-8d76-9d5c4b3f2a44",
+    ];
+    answers = [
+      {
+        status: 200,
+        body: {
+          ...COPY,
+          resourceId: ids[0],
+          workspaceId: ids[1],
+          ownerId: ids[2],
+          properties: { stage: "Draft", owner: { id: ids[3] } },
+        },
+      },
+    ];
+    await mountPage();
+    expect(text()).toContain("Draft");
+    const html = host.innerHTML;
+    for (const id of ids) expect(html).not.toContain(id);
+    expect(html).not.toMatch(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+    );
+  });
+
   it("a web page body is not drawn here, and says so", async () => {
     answers = [
       {
@@ -182,6 +217,29 @@ describe("misses and failures", () => {
     await settle();
     expect(calls.map((c) => c.url)).toEqual([DOOR, DOOR]);
     expect(host.querySelector("h1")?.textContent).toBe("Offer for Ana");
+  });
+
+  it("every miss draws the SAME page, whatever the door's body says", async () => {
+    // The pod answers one 404 for a revoked, an expired and a never-minted
+    // token; the page must not tell them apart from anything else it gets
+    // (a body, a code). Negative control: a 404 that carries a code read as
+    // `closed` turns the second page into another one.
+    const pages: string[] = [];
+    for (const body of [
+      { error: "Not found" },
+      { error: "Revoked", code: "revoked" },
+      {},
+    ]) {
+      answers = [{ status: 404, body }];
+      await mountPage();
+      pages.push(host.innerHTML);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+    expect(pages[0]).toContain("This link doesn’t open a copy");
+    expect(pages[1]).toBe(pages[0]);
+    expect(pages[2]).toBe(pages[0]);
+    expect(pages[0]).not.toMatch(/revoked/i);
   });
 
   it("public pages switched off: its own state, not a miss", async () => {
