@@ -44,7 +44,9 @@ import {
  * The registry type this notice produces — lowercase `notificationType` first,
  * so the source-scan producer allowlist can see it. See the same note in
  * `session-unblock-reactor.ts`. The built-in rule names the same type
- * (`CRITERIA_UNMET_REACTION_ID`'s `do`); a test pins the two together.
+ * (`CRITERIA_UNMET_REACTION_ID`'s `do`); the two meet only through the rule,
+ * so the session-attention PGlite suite, which drives the real rule into
+ * this builder, is what fails if they drift (no test compares them directly).
  */
 const notificationType = "session.closed.criteria_unmet" as const;
 

@@ -17,8 +17,8 @@
  *     the PERSON's move (founder decision 2026-09-20): the brief
  *     names them, it never closes them;
  *   - sessions closed in the last day with required criteria unmet: the
- *     `session.closed.criteria_unmet` notifications its reactor already
- *     raised; and closed with no criteria at all: the work sessions settled
+ *     `session.closed.criteria_unmet` notifications the built-in rule
+ *     already raised; and closed with no criteria at all: the work sessions settled
  *     since then that declared none.
  *
  * WHEN. Proactive settings live per workspace and the brief is per person, so
