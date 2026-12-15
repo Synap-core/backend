@@ -246,7 +246,10 @@ describe("every offered rule subject can actually fire", () => {
     // process). `user` is still workspace-gated; `entity_facet` is still not a
     // picker subject (pinned below). The window now covers the reactor's comment.
     const src = fs.readFileSync(
-      path.join(REPO, "packages/events/src/side-effects.ts"),
+      path.join(
+        REPO,
+        "packages/events/src/automation-trigger-match-reactor.ts"
+      ),
       "utf8"
     );
     const reactor =
