@@ -106,6 +106,7 @@ import {
   buildImportSummary,
   buildImportGraphProposalData,
   findPriorImportGraphProposal,
+  importInputKey,
   computeImportHomes,
   majorityWorkspaceFromHomes,
   stampScopeAwareHomesOnOps,
@@ -1175,6 +1176,19 @@ export class ImportOrchestrator {
     // IDEMPOTENCY: identical graph already proposed by THIS user → hand back the
     // existing proposal rather than a clone. `deduplicated: true` keeps that
     // honest at the caller. previewOnly files nothing, so it needs no lookup.
+    // An AI-read run is keyed by what it read, not by what the model made.
+    const inputKey =
+      mode === "deep"
+        ? importInputKey({
+            workspaceId: workspaceId ?? null,
+            projectId: this.ctx.projectId ?? null,
+            source: input.source,
+            items: input.items as ReadonlyArray<{
+              path?: string;
+              content?: string;
+            }>,
+          })
+        : null;
     const priorProposal = filesNothing
       ? null
       : await findPriorImportGraphProposal({
@@ -1182,6 +1196,7 @@ export class ImportOrchestrator {
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
           operations: ops,
+          inputKey,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
@@ -1292,6 +1307,7 @@ export class ImportOrchestrator {
           sourceId: targetId,
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
+          inputKey,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
@@ -2087,13 +2103,21 @@ export class ImportOrchestrator {
 
     let proposalId: string | null = null;
     let deduplicated = false;
-    // IDEMPOTENCY — same contract as analyze(); see the note there.
+    // IDEMPOTENCY — same contract as analyze(); see the note there. The AI
+    // read is keyed by what it read (`importInputKey`).
+    const inputKey = importInputKey({
+      workspaceId: workspaceId ?? null,
+      projectId: this.ctx.projectId ?? null,
+      source: input.source,
+      items: input.items as ReadonlyArray<{ path?: string; content?: string }>,
+    });
     const priorProposal = filesNothing
       ? null
       : await findPriorImportGraphProposal({
           userId,
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
+          inputKey,
           operations,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
@@ -2192,6 +2216,7 @@ export class ImportOrchestrator {
           sourceId: batchId,
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
+          inputKey,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
