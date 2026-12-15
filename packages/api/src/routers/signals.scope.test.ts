@@ -600,6 +600,55 @@ describe("signals.list — a data change is a DATA line (work + data)", () => {
   });
 });
 
+describe("signals.list — history lens, partial on request (time plan slice 10)", () => {
+  const event = {
+    id: "ev",
+    timestamp: new Date("2026-12-13T10:00:00.000Z"),
+    type: "entity.create.completed",
+    subjectType: "entity",
+    subjectId: "e1",
+    source: "api",
+    data: { profileSlug: "contact" },
+  };
+
+  it("one failed half: the other half's rows, the failed one named", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    eventsReadSpy.mockResolvedValue([event]);
+    const r = await caller().list({ lens: "history", partial: true });
+    expect(r.signals.map((s) => s.id)).toEqual(["event:ev"]);
+    expect(r.unreadable).toEqual(["activity"]);
+  });
+
+  it("without the flag, one failed half still fails the read", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    eventsReadSpy.mockResolvedValue([event]);
+    await expect(caller().list({ lens: "history" })).rejects.toThrow(
+      "ledger down"
+    );
+  });
+
+  it("every half failed: the read fails, never an empty page", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    eventsReadSpy.mockRejectedValue(new Error("events down"));
+    await expect(
+      caller().list({ lens: "history", partial: true })
+    ).rejects.toThrow("ledger down");
+  });
+
+  it("under a project only the ledger is read: its failure is the whole read", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    await expect(
+      caller().list({ lens: "history", projectId: P, partial: true })
+    ).rejects.toThrow("ledger down");
+  });
+
+  it("nothing failed: no unreadable marker", async () => {
+    eventsReadSpy.mockResolvedValue([event]);
+    const r = await caller().list({ lens: "history", partial: true });
+    expect(r).not.toHaveProperty("unreadable");
+  });
+});
+
 describe("signals — the access-request halves (pending issuers, app requests)", () => {
   const issuer = {
     id: "iss-1",

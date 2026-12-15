@@ -8,7 +8,9 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { TRPCError } from "@trpc/server";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
+import type { TimelineWindowArgs } from "./timeline-window.js";
 import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
@@ -88,6 +90,7 @@ import {
   OPEN_SESSION_STATUSES,
   type CallToolResult,
   type McpHandlerMap,
+  type McpToolContext,
   pageLimit,
   pageOffset,
   pageSlice,
@@ -286,6 +289,61 @@ function readTemplateIdArg(raw: unknown): string | null | undefined {
 }
 
 const listAgentsLogger = createLogger({ module: "mcp/list-agents" });
+
+/**
+ * `synap_get_timeline` over a range: the person's zone, the
+ * plan (`planTimelineWindow`), then THE happened door, tRPC `events.window`,
+ * as a Hub caller (its caps, gate, floor and paging). Its own refusal (a
+ * range too wide for its scope, a bad cursor) reaches the agent in its words.
+ */
+async function readTimelineWindow(
+  ctx: McpToolContext<TimelineWindowArgs>,
+  plans: typeof import("./timeline-window.js")
+): Promise<CallToolResult> {
+  // Days and presets are cut in the person's own zone (`users.timezone`).
+  const { personTimeZone } = await import("@synap/database");
+  const timeZone = await personTimeZone(db, ctx.userId);
+  const plan = plans.planTimelineWindow(ctx.args, {
+    timeZone,
+    now: new Date(),
+    ...(ctx.confinedWorkspaceId
+      ? { confinedWorkspaceId: ctx.confinedWorkspaceId }
+      : {}),
+  });
+  if (!plan.ok) return toolError(plan.error);
+  const [{ createHubProtocolCallerContext }, { eventsRouter }] =
+    await Promise.all([
+      import("../../hub-protocol/utils.js"),
+      import("../../events.js"),
+    ]);
+  const callerCtx = await createHubProtocolCallerContext(
+    ctx.userId,
+    ctx.apiKeyScopes,
+    plan.scope.workspaceId ?? null,
+    undefined,
+    ctx.sessionId,
+    ctx.agentUserId,
+    ctx.keyType,
+    ctx.keyWorkspaceId
+  );
+  const caller = eventsRouter.createCaller(
+    callerCtx as Parameters<typeof eventsRouter.createCaller>[0]
+  );
+  try {
+    return ok(
+      await plans.runTimelineWindow(
+        plan,
+        (input) => caller.window(input),
+        timeZone
+      )
+    );
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+      return toolError(err.message);
+    }
+    throw err;
+  }
+}
 
 export const sessionHandlers = {
   /**
@@ -1489,6 +1547,12 @@ export const sessionHandlers = {
   synap_get_timeline: async (ctx) => {
     const { toolName, userId, apiKeyScopes, agentUserId, keyWorkspaceId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // A RANGE (`from`/`to`/`preset`): what happened in it, read through THE
+    // happened door, `events.window` (time plan 298c8e20 slice 10, D1).
+    const timelineWindow = await import("./timeline-window.js");
+    if (timelineWindow.asksTimelineWindow(ctx.args)) {
+      return readTimelineWindow(ctx, timelineWindow);
+    }
     const { readTimeline, timelineSubjectOf } =
       await import("../../../services/timeline/read-timeline.js");
     const str = (v: unknown) => (typeof v === "string" ? v : undefined);
