@@ -40,6 +40,25 @@
  * `side-effects.ts`). A row owed in shadow before that deploy keeps
  * `shadow` (stored per row), so nothing fires twice across the deploy.
  *
+ * LOG (W-b, lead decision 15 Dec 2026): a fact the catalog keeps `reach:
+ * "log"` (one row per message sent or received...) is owed `delivery: "log"`:
+ * owed in its write's transaction like any fact, its delivery appends the ONE
+ * `events` row, retried, and reaches NO reactor.
+ *
+ * SIGNAL (plan decision E2): a `projection-signal` (sync progress) is owed
+ * `delivery: "signal"`: no `events` row, the fan-out only, MERGED per subject
+ * per minute. The minute's first signal is a row of its own, delivered
+ * inline; every later one folds into ONE trailing row held to the minute's
+ * end, carrying the latest payload (`foldEventOutboxSignal`), so the final
+ * state is never dropped. Signal rows take their own order lane
+ * (`signal:<subject>`): a held trailing row never holds the subject's facts.
+ *
+ * THE CATALOG DECIDES THE MODE: a `reach: "log"` type is owed `log`, a
+ * `projection-signal` is owed `signal`, and a fan-out fact is owed `full` (or
+ * `shadow`). Any other pairing is refused before anything is written
+ * (`deliveryMismatch`); the tripwire `emitted-types-catalogued` checks every
+ * owe site the same way.
+ *
  * ORDER (decision E4): one subject's facts are delivered in the order they
  * were owed; a row that fails its 12th try is parked (it no longer holds its
  * subject back). The sweeper returns the types it parked (`parkedTypes`),
@@ -51,6 +70,7 @@
 import {
   claimOwedEvent,
   db,
+  foldEventOutboxSignal,
   eventRepository,
   getActingAgentUserId,
   isInsideAutomationRun,
@@ -108,6 +128,8 @@ export interface OwedFact {
   source?: string | null;
   /** When it happened; default now. Becomes the events row's timestamp. */
   at?: Date;
+  /** The fan-out's `origin` (a sync's bulk mirror); see `OwedEventPayload`. */
+  origin?: "sync" | "merge";
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -121,6 +143,11 @@ export interface OwedEvent {
   type: string;
   /** Its dedupe key was already owed: `id` is the first fact's. */
   duplicate: boolean;
+  /**
+   * A signal folded into its minute's trailing row: held to the minute's
+   * end, delivered by the sweeper, never inline (`dispatchOwed` skips it).
+   */
+  held?: true;
 }
 
 /** What a fact is owed on: the caller's transaction (or the pool, post-commit). */
@@ -145,6 +172,50 @@ function isCataloguedFactType(type: string): boolean {
   return CATALOGUED.has(type);
 }
 
+/** The delivery the catalog binds a type to, or null (a fan-out fact: full or shadow). */
+const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
+  Object.values(
+    OperationalEventTypes as Record<
+      string,
+      { type: string; reach?: string; class?: string }
+    >
+  ).flatMap((e) =>
+    e.class === "projection-signal"
+      ? [[e.type, "signal" as const]]
+      : e.reach === "log"
+        ? [[e.type, "log" as const]]
+        : []
+  )
+);
+
+/**
+ * Why a fact may not be owed with this delivery, or null. The catalog
+ * decides: a `reach: "log"` type is owed `log`, a projection signal
+ * `signal`, a fan-out fact `full` or `shadow`. An uncatalogued type is not
+ * judged (it is refused whole from P2b).
+ */
+export function deliveryMismatch(
+  type: string,
+  delivery: OwedEventPayload["delivery"]
+): string | null {
+  if (!isCataloguedFactType(type)) return null;
+  const bound = CATALOG_DELIVERY.get(type) ?? null;
+  if (bound === null) {
+    return delivery === "full" || delivery === "shadow"
+      ? null
+      : `${type} is a fan-out fact: owe it "full", not "${delivery}"`;
+  }
+  return delivery === bound
+    ? null
+    : `${type} is catalogued ${bound === "log" ? 'reach "log"' : "a projection signal"}: owe it "${bound}", not "${delivery}"`;
+}
+
+/** A signal's minute (epoch minutes) and that minute's end. */
+function signalMinute(at: Date): { minute: number; end: Date } {
+  const minute = Math.floor(at.getTime() / 60_000);
+  return { minute, end: new Date((minute + 1) * 60_000) };
+}
+
 /** Owe one fact, in the caller's transaction. */
 export async function oweEvent(
   tx: OweExecutor,
@@ -160,8 +231,26 @@ export async function oweEvents(
   facts: readonly OwedFact[]
 ): Promise<OwedEvent[]> {
   if (facts.length === 0) return [];
+  for (const fact of facts) {
+    const mismatch = deliveryMismatch(owedEventType(fact), fact.delivery);
+    if (mismatch) throw new Error(`oweEvent refused: ${mismatch}`);
+    if (fact.delivery === "signal" && fact.dedupeKey) {
+      throw new Error(
+        "oweEvent refused: a signal's key is its subject and minute, never the caller's"
+      );
+    }
+  }
   const rows = facts.map((fact) => {
     const type = owedEventType(fact);
+    const createdAt = fact.at ?? new Date();
+    // A signal: its own order lane, keyed on its subject and minute.
+    const signal =
+      fact.delivery === "signal"
+        ? {
+            subjectKey: `signal:${fact.subjectType}:${fact.subjectId}`,
+            dedupeKey: `signal:${type}:${fact.subjectId}:${signalMinute(createdAt).minute}`,
+          }
+        : null;
     if (!isCataloguedFactType(type) && !warnedUncatalogued.has(type)) {
       warnedUncatalogued.add(type);
       logger.warn(
@@ -185,23 +274,47 @@ export async function oweEvents(
         sessionId: fact.sessionId ?? null,
         source: fact.source ?? null,
         delivery: fact.delivery,
+        ...(fact.origin ? { origin: fact.origin } : {}),
         ...(isProbeWriteContext() ? { probe: true } : {}),
         ...(isInsideAutomationRun() ? { automationRun: true } : {}),
       },
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
       cause: fact.cause ?? null,
-      dedupeKey: fact.dedupeKey ?? null,
-      createdAt: fact.at ?? new Date(),
+      dedupeKey: signal?.dedupeKey ?? fact.dedupeKey ?? null,
+      createdAt,
+      ...(signal ? { subjectKey: signal.subjectKey } : {}),
     };
   });
   const stored = await insertEventOutbox(tx, rows);
-  return stored.map((s, i) => ({
-    id: s.id,
-    at: s.createdAt,
-    type: rows[i].type,
-    duplicate: s.duplicate,
-  }));
+  const out: OwedEvent[] = [];
+  for (const [i, s] of stored.entries()) {
+    const row = rows[i];
+    if (row.payload.delivery === "signal" && s.duplicate) {
+      // Not the minute's first: fold it into the minute's ONE trailing
+      // row, held to the minute's end, carrying this latest payload.
+      const folded = await foldEventOutboxSignal(
+        tx,
+        { ...row, dedupeKey: `${row.dedupeKey}:trailing` },
+        signalMinute(row.createdAt).end
+      );
+      out.push({
+        id: folded.id,
+        at: folded.createdAt,
+        type: row.type,
+        duplicate: folded.duplicate,
+        held: true,
+      });
+      continue;
+    }
+    out.push({
+      id: s.id,
+      at: s.createdAt,
+      type: row.type,
+      duplicate: s.duplicate,
+    });
+  }
+  return out;
 }
 
 /**
@@ -264,6 +377,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     eventId: row.id,
     durable: true,
     ...(row.cause ? { cause: row.cause } : {}),
+    ...(p.origin ? { origin: p.origin } : {}),
   };
 }
 
@@ -290,7 +404,8 @@ export async function emitOwedEvent(
 ): Promise<OwedEmitResult> {
   const p = row.payload;
   let eventId = row.eventId;
-  if (!eventId) {
+  // A projection signal: no `events` row, the fan-out only (plan E2).
+  if (p.delivery !== "signal" && !eventId) {
     try {
       // The door that logged the fact under the owed id and time (shadow:
       // the close and the answer), or an earlier attempt, already wrote the
@@ -311,7 +426,7 @@ export async function emitOwedEvent(
       };
     }
   }
-  if (!eventId) {
+  if (p.delivery !== "signal" && !eventId) {
     try {
       // The shared repository: its hooks (realtime, SSE, sync) see the row.
       await eventRepository.append({
@@ -356,6 +471,10 @@ export async function emitOwedEvent(
         };
       }
     }
+  }
+  // A logged fact: its ONE row is the whole delivery, no reactor (W-b).
+  if (p.delivery === "log") {
+    return { eventId, delivered: row.delivered ?? [], complete: true };
   }
   const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
   const delivered = [...(row.delivered ?? []), ...r.delivered];
@@ -442,6 +561,8 @@ export async function dispatchOwed(
 ): Promise<number> {
   const ids = ([] as Array<string | OwedEvent>)
     .concat(owed as string | OwedEvent | Array<string | OwedEvent>)
+    // A signal held to its minute's end is the sweeper's, never inline.
+    .filter((o) => typeof o === "string" || o.held !== true)
     .map((o) => (typeof o === "string" ? o : o.id));
   if (ids.length === 0) return 0;
   let ordered: string[];

@@ -503,6 +503,7 @@ export {
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
+  foldEventOutboxSignal,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
