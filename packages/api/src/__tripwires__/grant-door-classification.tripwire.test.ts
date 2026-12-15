@@ -1335,9 +1335,11 @@ const TEARDOWN_CALL = new RegExp(
     // A purge helper (`workspaceRepo.purgeWorkspaceData(…)`), served form too.
     String.raw`\bpurge[A-Z]\w*\)?\s*\(`,
     // A hard delete of a person-data table (`tx.delete(entities)`), the
-    // transformed import form included (`.delete(__vi_import_3__.entities)`,
-    // any module prefix).
-    String.raw`\.delete\(\s*(?:[\w$]+\.)?(?:entities|workspaces|projects|documents)\b`,
+    // served form included: the test transform rewrites an imported binding
+    // that is a call ARGUMENT as `(0,__vi_import_3__.entities)` (vite
+    // ssrTransform: any identifier whose parent is a CallExpression), so the
+    // table may be wrapped in `(0,` and carry any module prefix.
+    String.raw`\.delete\(\s*(?:\(0,\s*)?(?:[\w$]+\.)?(?:entities|workspaces|projects|documents)\b`,
   ].join("|")
 );
 function isTeardown(r: { path: string; source: string }): boolean {
@@ -1400,6 +1402,11 @@ describe("destructive doors are derived from the served routes", () => {
     expect(at("/x", "await tx\n  .delete(__vi_import_4__.workspaces)")).toBe(
       true
     );
+    // The form the test transform actually serves (an import used as a call
+    // argument): this is what `POST /projects/:id/purge` reads like.
+    expect(
+      at("/x", "await tx.delete((0,__vi_import_4__.entities)).where(w)")
+    ).toBe(true);
     expect(at("/x", "const r = await repo.purgeWorkspaceData(id)")).toBe(true);
     expect(at("/spaces/:id/purge", "")).toBe(true);
     expect(at("/x", "await tx.update(entities).set({ deletedAt: now })")).toBe(
