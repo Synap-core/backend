@@ -30,6 +30,8 @@
  */
 
 import {
+  createContext,
+  useContext,
   useEffect,
   useMemo,
   useReducer,
@@ -205,7 +207,8 @@ export interface AskAnswerProps {
    * conversation door then opens the room BESIDE the page first, else its
    * page (`BesideFirstLink`; founder, 18 Dec 2026: on a session page a room
    * opens in the side panel, full screen on request). Absent: the door leads
-   * to the asker's session, whose page holds the room.
+   * to the asker's session, whose page holds the room (none on that
+   * session's own page, `sessionDoor` off).
    */
   roomId?: string | null;
   /**
@@ -215,14 +218,29 @@ export interface AskAnswerProps {
   story?: { story: RequestStory | null; read: StoryRead };
   /** The host's pin for the decision bar (the story's footer). */
   barClassName?: string;
+  /**
+   * Its answer is the page's ONE filled button. Off for every question after
+   * the first on a page that lists several (a session's Needs you): their
+   * answers are drawn flat (review 8a3cf0d7: three "Send answer" filled at
+   * rest). Default on.
+   */
+  lead?: boolean;
+}
+
+/** Is this card's answer the page's one filled button (`AskAnswerProps.lead`)? */
+const AskLead = createContext(true);
+
+/** The answer's emphasis: solid on the lead card, flat on the others. */
+function useAnswerVariant(): "solid" | "flat" {
+  return useContext(AskLead) ? "solid" : "flat";
 }
 
 /**
  * Is there anything to fold behind "More about this request"? ONE answer, for
  * both layouts, over the facts the fold's children draw from: what the agent
  * looked at, what it declared for a secret. The conversation door alone is no
- * reason for a fold: it is then drawn as a plain link where the fold was
- * (founder, 13 Dec 2026: "nothing shown when clicking … we should remove").
+ * reason for a fold: it is then drawn as a plain link where the fold was.
+ * An empty fold is never drawn.
  */
 export function askHasDepth(facts: {
   lookedAt: number;
@@ -243,7 +261,15 @@ export function refreshAfterAnswer(
   void utils.diagnose.global.invalidate();
 }
 
-export function AskAnswer({
+export function AskAnswer({ lead = true, ...props }: AskAnswerProps) {
+  return (
+    <AskLead.Provider value={lead}>
+      <AskAnswerCard {...props} />
+    </AskLead.Provider>
+  );
+}
+
+function AskAnswerCard({
   slot,
   live,
   onSettled,
@@ -256,7 +282,7 @@ export function AskAnswer({
   roomId = null,
   story,
   barClassName = "",
-}: AskAnswerProps) {
+}: Omit<AskAnswerProps, "lead">) {
   // What the reader sees stays put until they choose to see the new question:
   // a poll must never swap the options under a half-made answer.
   const [seen, setSeen] = useState(slot);
@@ -412,11 +438,12 @@ export function AskAnswer({
   const secretSheet =
     secretSheetRead?.kind === "secret" ? secretSheetRead : null;
 
-  const sessionExit = openIn({
-    kind: "object",
-    objectKind: "session",
-    id: seen.sessionId,
-  });
+  // The asker's session, where its page shows the room. On that session's
+  // own page (`sessionDoor` off) no door leads back to the page the reader is
+  // on (review 8a3cf0d7): the room's own door (`roomId`) or none.
+  const sessionExit = sessionDoor
+    ? openIn({ kind: "object", objectKind: "session", id: seen.sessionId })
+    : null;
 
   // One word for the way out: "Not now…" wherever the reason sheet opens,
   // "Refuse…" only for a secret. On an answer's row it is quiet, and the
@@ -672,9 +699,10 @@ export function AskAnswer({
       label={rt("ask.openConversation")}
     />
   );
-  const conversationDoor = showTalk ? (
-    <div data-ask-conversation="">{conversationLink}</div>
-  ) : null;
+  const conversationDoor =
+    showTalk && (roomId || sessionExit) ? (
+      <div data-ask-conversation="">{conversationLink}</div>
+    ) : null;
   const askedReceipt = (
     <div role="status" className="empty:hidden">
       {asked && (
@@ -682,7 +710,7 @@ export function AskAnswer({
           <p className="text-[13px] text-foreground/80">
             {rt("ask.messageSent")}
           </p>
-          {conversationLink}
+          {(roomId || sessionExit) && conversationLink}
         </div>
       )}
     </div>
@@ -1072,6 +1100,7 @@ function ConfirmControl({
   askingAbout,
   askSentAt,
 }: ControlsProps & { answers: AskCardAnswer[] }) {
+  const answerVariant = useAnswerVariant();
   const rt = useT(REQUEST_CATALOGS);
   const [picked, setPicked] = useState<boolean | null>(null);
   const press = (confirmed: boolean) => {
@@ -1091,7 +1120,7 @@ function ConfirmControl({
               // The affirmative answer wears the positive tone; the agent's
               // pick is the solid one (founder, 2026-10-26).
               color={a.tone === "positive" ? "success" : "default"}
-              variant={a.recommended ? "solid" : "flat"}
+              variant={a.recommended ? answerVariant : "flat"}
               className={`transition-transform active:scale-[0.96] ${DECISION_VERB}`}
               startContent={
                 !(pending && picked === yes) &&
@@ -1228,6 +1257,7 @@ function RecommendationChoose({
 }: ControlsProps & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
+  const answerVariant = useAnswerVariant();
   const [picked, setPicked] = useState<string | null>(null);
   const lead = control.options.find((o) => o.key === control.initialKey);
   // `presentation` is only set with one recommended option; never guess one.
@@ -1263,6 +1293,7 @@ function RecommendationChoose({
         >
           <Button
             color="primary"
+            variant={answerVariant}
             className={`h-auto min-w-0 flex-1 whitespace-normal py-2 text-left sm:flex-none ${DECISION_VERB}`}
             startContent={
               !(pending && picked === lead.key) && (
@@ -1335,6 +1366,7 @@ function ChooseList({
 }: Pick<ControlsProps, "busy" | "pending" | "onAnswer" | "refuse"> & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
+  const answerVariant = useAnswerVariant();
   const rt = useT(REQUEST_CATALOGS);
   const [key, setKey] = useState<string>(control.initialKey ?? "");
   const [other, setOther] = useState("");
@@ -1392,6 +1424,7 @@ function ChooseList({
       <div data-ask-answer-row="" className="flex flex-wrap items-center gap-2">
         <Button
           color="primary"
+          variant={answerVariant}
           className={DECISION_VERB}
           startContent={<Check className="h-4 w-4" />}
           isLoading={pending}
@@ -1413,6 +1446,7 @@ function FormControl({
   onAnswer,
   refuse,
 }: ControlsProps & { control: Extract<AskControlView, { mode: "form" }> }) {
+  const answerVariant = useAnswerVariant();
   const rt = useT(REQUEST_CATALOGS);
   const [draft, setDraft] = useState<FormDraft>(() =>
     initialFormDraft(control.fields)
@@ -1452,6 +1486,7 @@ function FormControl({
         <Button
           type="submit"
           color="primary"
+          variant={answerVariant}
           className={DECISION_VERB}
           isLoading={pending}
           isDisabled={busy}
@@ -1557,6 +1592,7 @@ function FieldInput({
 
 /** No typed ask: the answer in words, or "I did this" / "Not mine". */
 function LegacyControl(props: ControlsProps) {
+  const answerVariant = useAnswerVariant();
   const rt = useT(REQUEST_CATALOGS);
   const { busy, pending, onAnswer } = props;
   const [text, setText] = useState("");
@@ -1573,6 +1609,7 @@ function LegacyControl(props: ControlsProps) {
       <div>
         <Button
           color="primary"
+          variant={answerVariant}
           className="min-h-10"
           isLoading={pending}
           isDisabled={busy || text.trim().length === 0}
@@ -1712,6 +1749,7 @@ function ConnectionProvide({
   /** Re-read the options; the connection ids, or null when the read failed. */
   refetch: () => Promise<string[] | null>;
 }) {
+  const answerVariant = useAnswerVariant();
   const rt = useT(REQUEST_CATALOGS);
   const [id, setId] = useState(sheet.initialId ?? "");
   const utils = trpc.useUtils();
@@ -1861,6 +1899,7 @@ function ConnectionProvide({
           <div>
             <Button
               color="primary"
+              variant={answerVariant}
               className="min-h-10"
               startContent={<Check className="h-4 w-4" />}
               isLoading={pending}
@@ -1878,7 +1917,7 @@ function ConnectionProvide({
         <div className={has ? "border-t border-foreground/[0.06] pt-3" : ""}>
           <Button
             color={has ? "default" : "primary"}
-            variant={has ? "bordered" : "solid"}
+            variant={has ? "bordered" : answerVariant}
             // A long service name wraps instead of overflowing at 360px.
             className="h-auto min-h-10 max-w-full whitespace-normal py-2"
             startContent={<Plug className="h-4 w-4" aria-hidden />}
@@ -1909,6 +1948,7 @@ function FileProvide({
   pending,
   onProvide,
 }: ProvideControlProps & { sheet: FileSheet }) {
+  const answerVariant = useAnswerVariant();
   const rt = useT(REQUEST_CATALOGS);
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -2008,6 +2048,7 @@ function FileProvide({
         <div>
           <Button
             color="primary"
+            variant={answerVariant}
             className="min-h-10"
             startContent={<Check className="h-4 w-4" />}
             isLoading={uploading || pending}
@@ -2034,10 +2075,12 @@ export function ConversationDoor({
   label,
 }: {
   roomId: string | null;
-  sessionExit: Exit;
+  sessionExit: Exit | null;
   label: string;
 }) {
-  if (!roomId) return <ExitLink exit={sessionExit} label={label} />;
+  if (!roomId) {
+    return sessionExit ? <ExitLink exit={sessionExit} label={label} /> : null;
+  }
   return (
     <BesideFirstLink
       kind="channel"
