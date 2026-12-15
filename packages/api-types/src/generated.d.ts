@@ -32403,8 +32403,10 @@ export interface ShareListing {
 	guestCount: number | null;
 	/**
 	 * Does this pod hand out a page people read a publication on
-	 * (`SYNAP_SHARE_PAGE_URL`)? False = a publication has only its developer
-	 * address, so a surface must not promise a page.
+	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
+	 * record whose body pod admin's page draws, pod admin's own `/d/` page)?
+	 * False = a publication has only its developer address, so a surface must
+	 * not promise a page.
 	 */
 	publicPage: boolean;
 	/** True when any list hit {@link LIST_SHARES_CAP}. */
