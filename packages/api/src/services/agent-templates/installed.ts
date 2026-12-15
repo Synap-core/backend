@@ -52,6 +52,8 @@ export interface InstalledAgentTemplate extends HarnessTemplate {
   doors: HarnessDoor[] | null;
   /** The catalog version it was installed (or last converged) at. */
   version: string | null;
+  /** One of Synap's own templates (`agent_templates.official`, 0526). */
+  official: boolean;
 }
 
 export async function loadInstalledAgentTemplates(
@@ -70,6 +72,7 @@ export async function loadInstalledAgentTemplates(
       launch: agentTemplates.launch,
       reopen: agentTemplates.reopen,
       doors: agentTemplates.doors,
+      official: agentTemplates.official,
       // Of the metadata bag, only what `readMarketSource` reads for the
       // version: its baseline (a whole catalog definition) is reduced to
       // whether there is one.
@@ -97,6 +100,7 @@ export async function loadInstalledAgentTemplates(
     version:
       readMarketSource({ marketSource: r.marketSource })?.packageVersion ??
       null,
+    official: r.official,
   }));
 }
 
@@ -240,6 +244,11 @@ export async function loadServedAgentTemplates(slug?: string) {
         launch: r.launch ?? null,
         reopen: r.reopen ?? null,
         doors: r.doors ?? null,
+        /**
+         * One of Synap's own templates (0526): a computer re-pins a changed
+         * wake of one without a terminal; any other template's change asks.
+         */
+        official: r.official,
         /** When this pod proved the current wake and run; null = it has not. */
         triedAt: triedHere && r.triedAt ? r.triedAt.toISOString() : null,
         version: r.version ?? null,
@@ -267,6 +276,7 @@ export const LEAN_AGENT_TEMPLATE_FIELDS = [
   "run",
   "wake",
   "timeoutSeconds",
+  "official",
 ] as const satisfies ReadonlyArray<keyof ServedAgentTemplate>;
 
 export function leanAgentTemplate(

@@ -22,15 +22,21 @@
  *
  * Every definition passes the same signature rule every official install
  * passes (`resolveCatalogDefinition` → `assertOfficialDefinition`).
+ *
+ * WHICH ARE SYNAP'S OWN (0526). Every installed slug this source lists has
+ * its `official` column stamped with {@link isOfficialAgentTemplate}'s answer
+ * for its catalog row, so a row installed before 0526 (which reads false) is
+ * corrected at the next boot or sync, and a vendor change follows the
+ * catalog. Only the official source's rows are read: an added source's
+ * installs carry a source-qualified slug and stay as installed (false).
  */
 
-import { and, db, eq, isNull } from "@synap/database";
+import { and, db, eq, inArray, isNull } from "@synap/database";
 import { agentTemplates, cpCatalogCache } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
-import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { resolveCatalogDefinition } from "../capabilities/marketplace-install.js";
 import { officialMarketSource } from "../capabilities/market-sources.js";
-import { installAgentTemplate } from "./install.js";
+import { installAgentTemplate, isOfficialAgentTemplate } from "./install.js";
 
 const logger = createLogger({ module: "official-agent-templates" });
 
@@ -45,6 +51,12 @@ export interface OfficialAgentTemplatesReport {
    * installs it through the marketplace.
    */
   skipped: Array<{ slug: string; reason: string }>;
+  /**
+   * Installed slugs whose `official` column was corrected to the catalog
+   * row's answer (0526): a row installed before the column, or a vendor
+   * change.
+   */
+  restamped: string[];
 }
 
 export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemplatesReport> {
@@ -53,10 +65,12 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
     existing: [],
     failed: [],
     skipped: [],
+    restamped: [],
   };
   const source = officialMarketSource();
   let listed: Array<typeof cpCatalogCache.$inferSelect>;
-  let have: Set<string>;
+  /** Installed slug → its `official` column. */
+  let have: Map<string, boolean>;
   try {
     listed = await db
       .select()
@@ -68,10 +82,15 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
           isNull(cpCatalogCache.retiredAt)
         )
       );
-    have = new Set(
-      (await db.select({ slug: agentTemplates.slug }).from(agentTemplates)).map(
-        (r) => r.slug
-      )
+    have = new Map(
+      (
+        await db
+          .select({
+            slug: agentTemplates.slug,
+            official: agentTemplates.official,
+          })
+          .from(agentTemplates)
+      ).map((r) => [r.slug, r.official])
     );
   } catch (err) {
     logger.warn(
@@ -85,8 +104,35 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
     return report;
   }
 
+  // Stamp every installed slug this source lists with the ONE predicate's
+  // answer (0526). One write per answer, only for rows that differ.
+  for (const official of [true, false]) {
+    const slugs = listed
+      .filter(
+        (e) =>
+          have.has(e.slug) &&
+          have.get(e.slug) !== official &&
+          isOfficialAgentTemplate(e) === official
+      )
+      .map((e) => e.slug);
+    if (slugs.length === 0) continue;
+    try {
+      await db
+        .update(agentTemplates)
+        .set({ official, updatedAt: new Date() })
+        .where(inArray(agentTemplates.slug, slugs));
+      report.restamped.push(...slugs);
+    } catch (err) {
+      for (const slug of slugs)
+        report.failed.push({
+          slug,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+    }
+  }
+
   for (const entry of listed) {
-    if (entry.vendor !== OFFICIAL_VENDOR_SLUG) {
+    if (!isOfficialAgentTemplate(entry)) {
       report.skipped.push({
         slug: entry.slug,
         reason: entry.vendor
@@ -131,7 +177,8 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
   if (
     report.installed.length > 0 ||
     report.failed.length > 0 ||
-    report.skipped.length > 0
+    report.skipped.length > 0 ||
+    report.restamped.length > 0
   ) {
     logger.info(report, "Official agent templates installed by the catalog");
   }

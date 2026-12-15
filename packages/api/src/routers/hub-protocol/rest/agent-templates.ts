@@ -9,7 +9,8 @@
  *
  * Lean = what a computer needs to detect, connect and run each program:
  * slug, name, harness, aliases, worker, tried, detect, mcp, home, accepts,
- * requires, run, wake, timeoutSeconds. Full adds practices, the starting
+ * requires, run, wake, timeoutSeconds, official (one of Synap's own: the
+ * official source AND vendor, 0526). Full adds practices, the starting
  * tool surface, launch, reopen, doors, triedAt and the catalog version.
  * `tried` is the EFFECTIVE one (`loadServedAgentTemplates`): the official
  * catalog's word, or a run that proved this wake and run on this pod.
@@ -56,6 +57,10 @@ const LeanSchema = z
     run: json,
     wake: json,
     timeoutSeconds: z.number().int().nullable(),
+    official: z.boolean().optional().openapi({
+      description:
+        "One of Synap's own templates: installed from the official source and published by the official vendor. A computer re-pins a changed wake of an official template without a terminal; any other template's change asks.",
+    }),
   })
   .openapi("AgentTemplateLean");
 const FullSchema = LeanSchema.extend({
