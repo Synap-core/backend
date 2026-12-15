@@ -94,6 +94,7 @@ import {
 import { rendererSwitchT } from "./renderer-switch-copy";
 import { framePackOf } from "./use-object-renderer";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
+import { turnTargetFor, type FrameTurnTarget } from "./use-frame-turn";
 import type { FrameAnchor } from "./use-frame-context";
 
 export { RendererSkeleton };
@@ -195,6 +196,7 @@ export function ModuleCell({
   notDrawn,
   failedContent,
   room,
+  turn,
   acts,
   proposed,
   review,
@@ -232,6 +234,8 @@ export function ModuleCell({
   failedContent?: ReactNode;
   /** The page's live room, when the cell declares one (`roomTargetFor`). */
   room?: FrameRoomTarget | null;
+  /** The page's channel, when the cell may send in it (`turnTargetFor`). */
+  turn?: FrameTurnTarget | null;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
@@ -313,6 +317,7 @@ export function ModuleCell({
           notDrawn={notDrawn}
           failedContent={failedContent}
           room={room}
+          turn={turn}
           acts={acts}
           proposed={proposed}
           review={review}
@@ -352,6 +357,7 @@ export function CellByKey({
   subject = "cell",
   cover,
   roomDocumentId,
+  roomChannelId,
   proposed,
   basicDoor,
   fit = false,
@@ -383,6 +389,12 @@ export function CellByKey({
    * when it declares `document.room`. Never taken from the frame.
    */
   roomDocumentId?: string | null;
+  /**
+   * The channel the PAGE shows (its route): where the cell's messages are
+   * sent, as the person, when it declares `chat.send` (`turnTargetFor`).
+   * Never taken from the frame.
+   */
+  roomChannelId?: string | null;
   /**
    * The object as a pending request would leave it: the cell runs with it
    * only when it declared the `proposed` input; otherwise `fallback` is drawn
@@ -422,6 +434,10 @@ export function CellByKey({
   const room = useMemo(
     () => roomTargetFor(query.data, roomKey, roomDocumentId),
     [query.data, roomKey, roomDocumentId]
+  );
+  const turn = useMemo(
+    () => turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
+    [query.data, roomKey, roomChannelId, query.local]
   );
   if (query.error) {
     const code = query.error.data?.code;
@@ -515,6 +531,8 @@ export function CellByKey({
         door={basicDoor}
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
+        // A proposed state sends nothing.
+        turn={proposed ? null : turn}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * A member's three Home cards (plan W4): My access, Made for you and Done
+ * A member's three Home cards (plan W4): My spaces, Made for you and Done
  * for you. What each shows is decided in `member-home-model.ts`; this file
  * reads and draws.
  *
@@ -22,7 +22,7 @@
  */
 
 import { Button } from "@heroui/react";
-import { Building2, ChevronRight, KeyRound, Laptop } from "lucide-react";
+import { Building2, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -41,7 +41,6 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
-import { en as shellEn, fr as shellFr } from "../../components/copy";
 import { SectionCard } from "../../components/section-card";
 import { en, fr } from "./copy";
 import {
@@ -49,8 +48,6 @@ import {
   ARTIFACTS_READ_LIMIT,
   artifactRows,
   cardState,
-  computerRow,
-  keyRow,
   RECEIPTS_ALL_HREF,
   RECEIPTS_CAP,
   RECEIPTS_INPUT,
@@ -60,12 +57,10 @@ import {
   spaceRows,
   type ArtifactRow,
   type CardState,
-  type CountRow,
   type SpaceRow,
 } from "./member-home-model";
 
 const CATALOGS = { en, fr };
-const SHELL_CATALOGS = { en: shellEn, fr: shellFr };
 
 /** The console has no socket: these reads refresh when the window regains focus. */
 const LIVE_READ = { staleTime: 30_000, refetchOnWindowFocus: true } as const;
@@ -135,21 +130,23 @@ function ShowAll({ label, onPress }: { label: string; onPress: () => void }) {
   );
 }
 
-// ─── My access ─────────────────────────────────────────────────────────
+// ─── My spaces ─────────────────────────────────────────────────────────
 
-export function MyAccessCardView({
+/**
+ * The spaces the viewer works in, each a door to its page. Their devices
+ * and keys are not counted here (founder, 15 Dec 2026, managed pods U4): a
+ * member's Home carries no technical count; their own Devices and Apps are
+ * in the account menu.
+ */
+export function MySpacesCardView({
   spaces,
-  computers,
-  keys,
   skeleton,
   onRetry,
   onOpen,
 }: {
   spaces: CardState<SpaceRow[]>;
-  computers: CardState<CountRow>;
-  keys: CardState<CountRow>;
   skeleton: boolean;
-  onRetry: { spaces: () => void; computers: () => void; keys: () => void };
+  onRetry: () => void;
   onOpen: (href: string) => void;
 }) {
   const t = useT(CATALOGS);
@@ -162,7 +159,7 @@ export function MyAccessCardView({
         rows={2}
         failed={t("access.spaces.failed")}
         empty={t("access.spaces.empty")}
-        onRetry={onRetry.spaces}
+        onRetry={onRetry}
       >
         {(rows) => (
           <>
@@ -186,115 +183,19 @@ export function MyAccessCardView({
           </>
         )}
       </StateBody>
-      <div className="-mx-2 mt-2 divide-y divide-foreground/[0.05] border-t border-foreground/[0.05]">
-        <CountRowView
-          Icon={Laptop}
-          label={t("access.computers")}
-          state={computers}
-          skeleton={skeleton}
-          words={(n) => t("access.computers.count", { n })}
-          failed={t("access.computers.failed")}
-          onRetry={onRetry.computers}
-          onOpen={onOpen}
-        />
-        <CountRowView
-          Icon={KeyRound}
-          label={t("access.keys")}
-          state={keys}
-          skeleton={skeleton}
-          words={(n) => t("access.keys.count", { n })}
-          failed={t("access.keys.failed")}
-          onRetry={onRetry.keys}
-          onOpen={onOpen}
-        />
-      </div>
     </SectionCard>
   );
 }
 
-/** One of the viewer's own lists as a row: its count, a door to its page. */
-function CountRowView({
-  Icon,
-  label,
-  state,
-  skeleton,
-  words,
-  failed,
-  onRetry,
-  onOpen,
-}: {
-  Icon: typeof Laptop;
-  label: string;
-  state: CardState<CountRow>;
-  skeleton: boolean;
-  words: (n: number) => string;
-  failed: string;
-  onRetry: () => void;
-  onOpen: (href: string) => void;
-}) {
-  const t = useT(CATALOGS);
-  const shell = useT(SHELL_CATALOGS);
-  switch (state.kind) {
-    case "loading":
-      return skeleton ? (
-        <ResourceRowSkeleton count={1} />
-      ) : (
-        <div aria-busy="true" className="h-14" />
-      );
-    case "offline":
-      return (
-        <ResourceRow Icon={Icon} primary={label} secondary={t("offline")} />
-      );
-    case "failed":
-      return (
-        <ResourceRow
-          Icon={Icon}
-          primary={label}
-          secondary={failed}
-          actions={
-            <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-              {shell("retry")}
-            </Button>
-          }
-        />
-      );
-    // A count is never empty: zero is an answer, and its page is where the
-    // first one is added.
-    case "empty":
-    case "ready": {
-      const row = state.kind === "ready" ? state.value : null;
-      const href = row?.href;
-      return (
-        <ResourceRow
-          Icon={Icon}
-          primary={label}
-          secondary={words(row?.count ?? 0)}
-          onSelect={href ? () => onOpen(href) : undefined}
-        />
-      );
-    }
-  }
-}
-
-export function MyAccessCard() {
+export function MySpacesCard() {
   const router = useRouter();
   const spaces = trpc.workspaces.list.useQuery(undefined, LIVE_READ);
-  const computers = trpc.machines.list.useQuery(undefined, LIVE_READ);
-  const keys = trpc.apiKeys.list.useQuery(undefined, LIVE_READ);
-  const skeleton = useShownAfter(
-    spaces.isLoading || computers.isLoading || keys.isLoading
-  );
+  const skeleton = useShownAfter(spaces.isLoading);
   return (
-    <MyAccessCardView
+    <MySpacesCardView
       spaces={cardState(spaces, spaceRows)}
-      computers={cardState(computers, computerRow)}
-      keys={cardState(keys, keyRow)}
       skeleton={skeleton}
-      onRetry={{
-        spaces: () => void spaces.refetch(),
-        computers: () => void computers.refetch(),
-        keys: () => void keys.refetch(),
-      }}
+      onRetry={() => void spaces.refetch()}
       onOpen={(href) => router.push(href)}
     />
   );
@@ -526,7 +427,7 @@ export function MemberHomeCards() {
         <MadeForYouCard />
         <DoneForYouCard />
       </div>
-      <MyAccessCard />
+      <MySpacesCard />
     </div>
   );
 }

@@ -24,7 +24,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { addToast, Button } from "@heroui/react";
-import { LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
+import { FileText, LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
 import { viewBindingRender } from "@synap-core/types/renderer-resolution";
@@ -61,20 +61,27 @@ import { showsSearch } from "../picker/model";
 import { SCOPE_HOME_CATALOGS } from "./copy";
 import {
   AI_KEY,
+  currentHomeKey,
   HOME_SEARCH_MIN,
+  HOME_VIEW_CAP,
+  homeSpaceName,
   homeState,
   homeSubject,
+  HOME_PAGES_LIMIT,
+  homePageChoices,
   homeViewChoices,
   homeViewsInput,
   homeWhiteboard,
   homeWrite,
   homeWriteAccess,
   MAP_KEY,
+  pageKey,
   preselectedCandidate,
   viewKey,
   visibleHomeViews,
   WHITEBOARD_KEY,
   type HomeChoice,
+  type HomePageChoice,
   type HomeViewChoice,
   type HomeWriteState,
   type HomeState,
@@ -467,9 +474,11 @@ function HomePage({
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const page = useDocumentContent(documentId);
+  // Bare: a stored page runs full size and fills the Home (no section card);
+  // `title` only names its frame.
   return (
     <DocumentContentSection
-      title={title ?? t("home.untitled")}
+      frameTitle={title ?? t("home.untitled")}
       content={page.content}
       onRetry={page.retry}
     />
@@ -682,6 +691,26 @@ function HomePickerBody({
       staleTime: 30_000,
     }
   );
+  // The pages and documents of the scope's space: a page runs in its frame, a
+  // document is read. Two reads (one per kind), merged; a failure of either is
+  // said, never an empty list.
+  const pagesEnabled = canPickView && Boolean(scope.workspaceId);
+  const pageReads = [
+    trpc.documents.list.useQuery(
+      { type: "html", limit: HOME_PAGES_LIMIT, offset: 0 },
+      { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
+    ),
+    trpc.documents.list.useQuery(
+      { type: "markdown", limit: HOME_PAGES_LIMIT, offset: 0 },
+      { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
+    ),
+  ];
+  const pagesFailed = pageReads.some((r) => r.isError);
+  const pages = homePageChoices(
+    pageReads.flatMap((r) => r.data?.documents ?? []),
+    scope.workspaceId
+  );
+  const [pagesExpanded, setPagesExpanded] = useState(false);
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const map = spaceMapPlacement(status);
   const mapCellKey = map.state === "cell" ? map.cellKey : null;
@@ -693,18 +722,23 @@ function HomePickerBody({
   // the pod's `total` with a door to every view (one control at a time).
   const viewsTotal = views.data?.total ?? choices.length;
   const unbound = home.state === "unbound";
-  const suggested = preselectedCandidate({
+  // The row the Home is now: the pick starts there, and it cannot be set again.
+  const currentKey = currentHomeKey(home, mapCellKey);
+  const startKey = preselectedCandidate({
     of: scope.of,
     unbound,
     declared: scope.of === "workspace" ? (declaredHome ?? null) : null,
     viewIds: choices.map((c) => c.id),
     mapCellKey,
+    current: currentKey,
   });
+  // Only a scope with no Home is SUGGESTED a row; one with a Home starts on it.
+  const suggested = unbound ? startKey : null;
   // `undefined` = untouched: the suggestion stands. A press sets it.
   const [pickedKey, setPickedKey] = useState<string | null | undefined>(
     initialKey
   );
-  const selected = pickedKey === undefined ? suggested : pickedKey;
+  const selected = pickedKey === undefined ? startKey : pickedKey;
   // On a phone the list and the preview take turns, focus following the move.
   const steps = usePickerSteps(selected);
   const [expanded, setExpanded] = useState(false);
@@ -721,6 +755,15 @@ function HomePickerBody({
   const selectedView =
     choices.find((c) => viewKey(c.id) === selected) ??
     (selected ? (knownViews.current.get(selected) ?? null) : null);
+  const selectedPage: HomePageChoice | null =
+    pages.find((p) => pageKey(p.id) === selected) ?? null;
+  const pageIndex = pages.findIndex((p) => pageKey(p.id) === selected);
+  const shownPages =
+    pagesExpanded || pageIndex >= HOME_VIEW_CAP
+      ? pages
+      : pages.slice(0, HOME_VIEW_CAP);
+  const pageTypeName = (type: string) =>
+    type === "html" ? t("home.pick.page.html") : t("home.pick.page.document");
   const pick = (key: string) => {
     setPickedKey(key);
     steps.toPreview();
@@ -747,6 +790,22 @@ function HomePickerBody({
             ? home.title
             : t("home.pick.current.undrawable")
           : null;
+  // A project's views are listed under its space's name, when the reader has it.
+  const spaceName =
+    scope.of === "project"
+      ? homeSpaceName(scope.workspaceId, write.mySpaces.data)
+      : null;
+  // What setting another choice does: replace the Home there is now.
+  const setWhy = currentName
+    ? t("home.pick.why.replace", {
+        kept:
+          home.state === "surface" && home.surface.type === "view"
+            ? "display"
+            : "other",
+        current: currentName,
+        name: scope.name,
+      })
+    : t("home.pick.why.set", { name: scope.name });
 
   const row = (
     key: string,
@@ -763,7 +822,7 @@ function HomePickerBody({
       icon={icon}
       name={name}
       meta={meta}
-      tag={tag}
+      tag={key === currentKey ? t("home.pick.currentTag") : tag}
     />
   );
 
@@ -777,15 +836,25 @@ function HomePickerBody({
         viewId: selectedView.id,
         ...(selectedView.name ? { title: selectedView.name } : {}),
       }
-    : selected === MAP_KEY && mapCellKey
-      ? { kind: "cell", cellKey: mapCellKey }
-      : null;
+    : selectedPage
+      ? {
+          kind: "document",
+          documentId: selectedPage.id,
+          ...(selectedPage.title ? { title: selectedPage.title } : {}),
+        }
+      : selected === MAP_KEY && mapCellKey
+        ? { kind: "cell", cellKey: mapCellKey }
+        : null;
   if (homeChoice) {
-    why = t("home.pick.why.set", { name: scope.name });
+    // The Home it already is: said, and nothing to set.
+    const isCurrent = selected !== null && selected === currentKey;
+    why = isCurrent
+      ? t("home.pick.why.isCurrent", { name: scope.name })
+      : setWhy;
     act = (
       <Button
         color="primary"
-        isDisabled={write.pending}
+        isDisabled={write.pending || isCurrent}
         isLoading={write.pending}
         onPress={() => void write.choose(homeChoice)}
       >
@@ -793,7 +862,7 @@ function HomePickerBody({
       </Button>
     );
   } else if (selected === WHITEBOARD_KEY) {
-    why = t("home.pick.why.set", { name: scope.name });
+    why = setWhy;
     act = (
       <Button
         color="primary"
@@ -830,6 +899,21 @@ function HomePickerBody({
               viewId={selectedView.id}
               title={selectedView.name || null}
               workspaceId={scope.workspaceId}
+            />
+          </PickerPreviewFrame>
+        </PickerPreview>
+      );
+    }
+    if (selectedPage) {
+      return (
+        <PickerPreview
+          name={selectedPage.title || t("home.untitled")}
+          meta={`${pageTypeName(selectedPage.type)} · ${t("home.pick.live")}`}
+        >
+          <PickerPreviewFrame>
+            <HomePage
+              documentId={selectedPage.id}
+              title={selectedPage.title || null}
             />
           </PickerPreviewFrame>
         </PickerPreview>
@@ -926,7 +1010,9 @@ function HomePickerBody({
             ) : (
               <>
                 <PickerGroupTitle>
-                  {t("home.pick.group.views", { kind: scope.of })}
+                  {spaceName
+                    ? t("home.pick.group.viewsIn", { space: spaceName })
+                    : t("home.pick.group.views", { kind: scope.of })}
                 </PickerGroupTitle>
                 {rows.map((c) =>
                   row(
@@ -961,6 +1047,43 @@ function HomePickerBody({
                   />
                 )}
               </>
+            )}
+          </>
+        )}
+        {pagesEnabled && (pagesFailed || pages.length > 0) && (
+          <>
+            <PickerGroupTitle>
+              {t("home.pick.group.pages", { kind: scope.of })}
+            </PickerGroupTitle>
+            {pagesFailed && (
+              <div className="flex flex-wrap items-center gap-2 px-2">
+                <p className="text-small text-foreground/70">
+                  {t("home.pick.pages.failed")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={() =>
+                    void Promise.all(pageReads.map((r) => r.refetch()))
+                  }
+                >
+                  {t("home.pick.views.retry")}
+                </Button>
+              </div>
+            )}
+            {shownPages.map((p) =>
+              row(
+                pageKey(p.id),
+                <FileText className="h-4 w-4" aria-hidden />,
+                p.title || t("home.untitled"),
+                pageTypeName(p.type)
+              )
+            )}
+            {shownPages.length < pages.length && (
+              <PickerShowAll
+                label={t("home.pick.pages.more", { n: pages.length })}
+                onPress={() => setPagesExpanded(true)}
+              />
             )}
           </>
         )}

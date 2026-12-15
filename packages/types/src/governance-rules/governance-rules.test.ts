@@ -163,8 +163,19 @@ describe("an action's run mode", () => {
     expect(Object.keys(ACTION_RUN_MODE_LABELS).sort()).toEqual(
       [...ACTION_RUN_MODES].sort()
     );
-    expect(resolveActionRunModeLabel("auto")).toBe("Runs on its own");
+    // One vocabulary (founder, 10–11 Dec 2026): Asks first · Goes ahead · Never.
+    expect(resolveActionRunModeLabel("auto")).toBe("Goes ahead");
     expect(resolveActionRunModeLabel("ask")).toBe("Asks first");
+    expect(resolveActionRunModeLabel("never")).toBe("Never");
+    expect(resolveActionRunModeLabel("auto", "fr")).toBe("Agit sans demander");
+    expect(resolveActionRunModeLabel("ask", "fr")).toBe("Demande d’abord");
+    expect(resolveActionRunModeLabel("never", "fr")).toBe("Jamais");
+    // The English list and the catalog say the same words.
+    for (const mode of ACTION_RUN_MODES)
+      expect(resolveActionRunModeLabel(mode)).toBe(
+        ACTION_RUN_MODE_LABELS[mode]
+      );
+    expect(resolveActionRunModeLabel("some_new_mode")).toBe("Some new mode");
   });
 });
 

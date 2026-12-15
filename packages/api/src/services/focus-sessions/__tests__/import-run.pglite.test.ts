@@ -170,7 +170,9 @@ describe("readImportRun", () => {
     );
     const p = await proposal(run, "pending", {
       sourceDocumentIds: [a, b, c],
-      quality: { counts: { filesProcessed: 6, filesFailed: 1 } },
+      quality: {
+        counts: { filesProcessed: 6, filesFailed: 1, filesNotStructured: 2 },
+      },
       corpusMap: {
         folders: 1,
         folderNotes: 0,
@@ -191,9 +193,12 @@ describe("readImportRun", () => {
       created: 0,
       unchanged: null,
       needsAHome: null,
+      alreadyInPod: 0,
+      emptySkipped: null,
       unaccounted: 2,
       surplus: 0,
       structureFailed: 1,
+      notStructured: 2,
     });
     expect(view.items.proposed.rows.map((r) => r.id)).toEqual([a, b]);
     expect(view.items.proposed.rows[0]).toMatchObject({
@@ -231,6 +236,57 @@ describe("readImportRun", () => {
     if (!view || view.status !== "import") throw new Error("not an import");
     expect(view.counts.source).toBe(3);
     expect(view.counts.unaccounted).toBe(3);
+  });
+
+  it("a file linked to a record the pod already held reached the pod (never 'never reached')", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const ids = [
+      await item({ sessionId: run, path: "a" }),
+      await item({ sessionId: run, path: "b" }),
+    ];
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: ids } })]
+    );
+    await proposal(run, "pending", {
+      sourceDocumentIds: ids,
+      reimport: { files: 6, unchanged: 0, deletedInPod: 0 },
+      identities: { matchedByName: 3, linkedBySignal: 1 },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts).toMatchObject({
+      source: 6,
+      staged: 2,
+      alreadyInPod: 4,
+      unaccounted: 0,
+      surplus: 0,
+    });
+  });
+
+  it("an empty file reached the pod and was skipped: never 'never reached'", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const ids = [
+      await item({ sessionId: run, path: "a" }),
+      await item({ sessionId: run, path: "b" }),
+    ];
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [run, JSON.stringify({ run: { sourceDocumentIds: ids } })]
+    );
+    await proposal(run, "pending", {
+      sourceDocumentIds: ids,
+      reimport: { files: 4, unchanged: 0, deletedInPod: 0 },
+      quality: { counts: { filesProcessed: 2, filesEmpty: 2 } },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.counts).toMatchObject({
+      source: 4,
+      staged: 2,
+      emptySkipped: 2,
+      unaccounted: 0,
+    });
   });
 
   it("surfaces a pod that holds more than the source recorded, never clamps it to zero", async () => {
@@ -443,6 +499,33 @@ describe("readImportRun", () => {
     expect(page.items.failed.rows).toEqual([]);
   });
 
+  it("a re-run that filed nothing shows its job's result, never an empty run", async () => {
+    const run = await session({
+      intake: { door: "import" },
+      run: {
+        result: {
+          proposalId: null,
+          filesProcessed: 3,
+          reimport: {
+            files: 3,
+            unchanged: 3,
+            deletedInPod: 0,
+            changed: 0,
+            updated: 0,
+            conflicts: 0,
+            moved: 0,
+            missing: 0,
+          },
+        },
+      },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not an import");
+    expect(view.reimport).toMatchObject({ unchanged: 3, changed: 0 });
+    expect(view.counts).toMatchObject({ source: 3, unchanged: 3, staged: 0 });
+    expect(view.counts.unaccounted).toBe(0);
+  });
+
   it("answers not_import for another session, null for a session the caller cannot read", async () => {
     const plain = await session({ intake: { door: "capture" } });
     expect(await read(plain)).toEqual({
@@ -461,5 +544,83 @@ describe("readImportRun", () => {
     } finally {
       await h.client!.exec("alter table proposals_gone rename to proposals");
     }
+  });
+
+  /**
+   * EACH read, broken alone, fails the door. Breaking a table breaks every
+   * read of it at once, so a door that swallowed ONE of its two proposal reads
+   * (`.catch(() => [])`) stayed green above. Here the database is wrapped so
+   * that exactly the n-th `select` rejects; the set of reads is DERIVED from a
+   * clean run of the door (every select it made), so a read added later joins
+   * by existing. The failing builder is a real rejected promise, so a swallow
+   * on it (`.catch`) is seen. Does NOT see: a read the fixture does not reach
+   * (the fixture below reaches all of them: manifest ids, curate scope,
+   * proposals, details).
+   */
+  it("throws when ANY one of its reads fails, each broken in turn", async () => {
+    const run = await session({ intake: { door: "import" } });
+    const doc = await item({ sessionId: run, path: "a/one.md" });
+    await h.client!.query(
+      `update focus_sessions set metadata = $2::jsonb where id = $1`,
+      [
+        run,
+        JSON.stringify({
+          intake: { door: "import" },
+          run: { sourceDocumentIds: [doc] },
+          importCuration: { version: 1, phase: "curating", groups: [] },
+        }),
+      ]
+    );
+    await proposal(run, "pending", { sourceDocumentIds: [doc] });
+
+    const failing = (failAt: number | null) => {
+      let n = 0;
+      const database = new Proxy(db, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop);
+          if (prop !== "select" || typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            n += 1;
+            if (n !== failAt) return value.apply(target, args);
+            let rejected: Promise<never> | null = null;
+            const fail = () =>
+              (rejected ??= Promise.reject(new Error(`read ${n} failed`)));
+            const builder: unknown = new Proxy(
+              {},
+              {
+                get(_t, p) {
+                  if (p === "then" || p === "catch" || p === "finally") {
+                    const pr = fail();
+                    return (
+                      pr[p as "then"] as (...a: unknown[]) => unknown
+                    ).bind(pr);
+                  }
+                  return () => builder;
+                },
+              }
+            );
+            return builder;
+          };
+        },
+      });
+      return { database: database as typeof db, count: () => n };
+    };
+
+    const clean = failing(null);
+    const view = await read(run, { database: clean.database });
+    if (!view || view.status !== "import") throw new Error("not an import");
+    const reads = clean.count();
+    // Non-vacuity: the session, both item reads, both proposal reads.
+    expect(reads).toBeGreaterThanOrEqual(5);
+
+    const swallowed: number[] = [];
+    for (let at = 1; at <= reads; at++) {
+      const outcome = await read(run, { database: failing(at).database }).then(
+        () => "resolved",
+        () => "rejected"
+      );
+      if (outcome !== "rejected") swallowed.push(at);
+    }
+    expect(swallowed, "reads whose failure the door swallowed").toEqual([]);
   });
 });

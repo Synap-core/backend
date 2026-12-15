@@ -5,19 +5,23 @@
  * this the agent holds a `vault://` reference it cannot read and must file
  * `vault.request`, which the person approves a second time.
  *
- * WHO ASKED is read from the durable record of the ask as posed
- * (`focus_session.slot_asked.completed`, `slot-asked-event.ts`): the FIRST row
- * for this slot whose fingerprint is the ask being answered since the slot was
- * last answered (`slot_answered`), written by the door that posed it with the
- * authenticated agent. The first, so a second agent re-posing the identical
- * ask later never takes the read. Nothing a client sends names the grantee:
- * the answer may only CONFIRM it (`expectedGranteeId`, the agent the person
- * was shown by `provideOptions`), and a different asker then gets nothing
- * (`agent_changed`). No such row, a row with no agent (a person posed it, or
- * the decision reactor did), or a row naming something that is not an agent
- * user: the agent is UNKNOWN and no read is granted. The hand-over itself
- * still stands: a reference gives nobody the value, and the agent can still ask
- * through the vault's request door.
+ * WHO ASKED is read from the slot ITSELF: the provenance the door that
+ * handed it to the person stamped on it, in the same write, with the
+ * authenticated agent (`askedBy`, `stampAskProvenance`). Server-stamped only
+ * (no patch may author it), kept while the slot stays owed (a second agent
+ * re-posing or rewording it never takes the read) and dropped when the slot
+ * is answered, so the next hand-over names its own asker. Never the slot's
+ * history rows (`slot_asked` / `slot_answered`): those are durable FACTS,
+ * delivered after the write commits, so a row that is late, retried or
+ * parked would name an older asker (review of #1933). Nothing a client sends
+ * names the grantee: the answer may only CONFIRM it (`expectedGranteeId`,
+ * the agent the person was shown by `provideOptions`), and a different asker
+ * then gets nothing (`agent_changed`). No stamp (a person handed it to
+ * themselves, or a system producer raised it: `askCause`), a slot whose ask
+ * is no longer the one being answered, or a stamp naming something that is
+ * not an agent user: the agent is UNKNOWN and no read is granted. The
+ * hand-over itself still stands: a reference gives nobody the value, and the
+ * agent can still ask through the vault's request door.
  *
  * The read is THIS SESSION's: its grant id is kept on the session
  * (`metadata.provideGrants`) and revoked when the session closes
@@ -46,7 +50,6 @@ import {
   db,
   and,
   eq,
-  desc,
   inArray,
   notInArray,
   isNull,
@@ -56,14 +59,12 @@ import {
   assertGrantScoped,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import {
-  events,
-  secrets,
-  secretUsages,
-  vaultGrants,
-} from "@synap/database/schema";
+import { secrets, secretUsages, vaultGrants } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import type { ExpectedOutput } from "@synap/playbooks";
 import {
+  askFingerprint,
+  effectiveSlotAsk,
   PROVIDE_SECRET_GRANT_MINUTES,
   type AskSecretPurpose,
   type ProvideSecretGrant,
@@ -80,12 +81,7 @@ import {
   revokeVaultSecretGrant,
 } from "../vault-secret-grant.js";
 import { agentDisplayName } from "../agent-dispatch/binding-call.js";
-import { normalizeExpectedLabel } from "./expected-label.js";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
-  FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
-} from "./lifecycle-events.js";
+import { findSlotIndex } from "./slot-keys.js";
 import {
   PROVIDE_GRANTS_META_KEY,
   PROVIDE_SECRET_SLOT_GRANTS_META_KEY,
@@ -95,43 +91,27 @@ import { assertFreshAuthentication } from "../../utils/device-session.js";
 
 const logger = createLogger({ module: "provide-secret-grant" });
 
-/** How far back the asker read looks: one slot is asked a handful of times. */
-const SLOT_ASKED_SCAN = 50;
-
-interface SlotHistoryRow {
-  type: string;
-  data: Record<string, unknown>;
-}
-
-/**
- * The agent id of the FIRST ask with this fingerprint since the slot was last
- * answered, from the slot's history newest-first. Pure.
- */
-export function firstAskerSinceAnswered(
-  rowsNewestFirst: readonly SlotHistoryRow[],
-  expectedLabel: string,
-  fingerprint: string
-): string | null {
-  const wanted = normalizeExpectedLabel(expectedLabel);
-  let first: Record<string, unknown> | null = null;
-  for (const row of rowsNewestFirst) {
-    const d = row.data;
-    if (
-      normalizeExpectedLabel(d.expectedLabel as string | undefined) !== wanted
-    ) {
-      continue;
-    }
-    if (row.type === FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE) break;
-    if (d.askFingerprint === fingerprint) first = d;
-  }
-  return typeof first?.askedByAgentUserId === "string"
-    ? first.askedByAgentUserId
-    : null;
-}
-
 export interface AskingAgent {
   agentUserId: string;
   agentName: string;
+}
+
+/**
+ * The agent stamped on the slot as the one that handed THIS ask to the
+ * person, or `null` when the slot names none (or its ask is no longer the
+ * one being answered). Pure.
+ */
+export function stampedAsker(
+  outputs: readonly ExpectedOutput[],
+  expectedLabel: string,
+  fingerprint: string
+): string | null {
+  const index = findSlotIndex(outputs, expectedLabel, (o) => !!o);
+  const slot = index === -1 ? undefined : outputs[index];
+  if (!slot) return null;
+  if (askFingerprint(effectiveSlotAsk(slot)) !== fingerprint) return null;
+  const askedBy = typeof slot.askedBy === "string" ? slot.askedBy.trim() : "";
+  return askedBy || null;
 }
 
 /**
@@ -145,26 +125,16 @@ export async function resolveAskingAgent(p: {
   askFingerprint: string;
 }): Promise<AskingAgent | null> {
   try {
-    const rows = await db
-      .select({ type: events.type, data: events.data })
-      .from(events)
-      .where(
-        and(
-          eq(events.subjectType, FOCUS_SESSION_SUBJECT_TYPE),
-          eq(events.subjectId, p.sessionId),
-          inArray(events.type, [
-            FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
-            FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
-          ])
-        )
-      )
-      .orderBy(desc(events.timestamp))
-      .limit(SLOT_ASKED_SCAN);
-    const agentUserId = firstAskerSinceAnswered(
-      rows.map((r) => ({
-        type: r.type,
-        data: (r.data ?? {}) as Record<string, unknown>,
-      })),
+    const [session] = await db
+      .select({ expectedOutputs: focusSessions.expectedOutputs })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.sessionId))
+      .limit(1);
+    const outputs: ExpectedOutput[] = Array.isArray(session?.expectedOutputs)
+      ? (session.expectedOutputs as ExpectedOutput[])
+      : [];
+    const agentUserId = stampedAsker(
+      outputs,
       p.expectedLabel,
       p.askFingerprint
     );

@@ -26,8 +26,6 @@ import {
   inArray,
   drizzleSql,
   automations,
-  automationRuns,
-  automationClaims,
   playbookAutomations,
   skills,
   workspaceMembers,
@@ -44,14 +42,7 @@ import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
-import {
-  AUTOMATION_SKIP_REASONS,
-  CAUSED_RUN_RATE_WINDOW_MS,
-  DAILY_CAP_WINDOW_MS,
-  MAX_CAUSED_RUNS_PER_OBJECT,
-  readMaxRunsPerDay,
-  readAutomationAudience,
-} from "@synap-core/types/automations";
+import { readAutomationAudience } from "@synap-core/types/automations";
 import {
   chainCauseOf,
   type AutomationChainCause,
@@ -68,7 +59,7 @@ export type { MessageEnvelope };
 import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
 import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
-import { nextRunCause, startAutomationRun } from "../utils/automation-start.js";
+import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
@@ -104,8 +95,8 @@ export function composedIntoPlaybookWhere(playbookId: string) {
  */
 export const FOCUS_SESSION_CLOSED_EVENT_TYPE = "focus_session.closed.completed";
 
-/** Claim namespace for exactly-once event→automation fire (D5). */
-export const AUTOMATION_EVENT_CLAIM_NAMESPACE = "automation-event";
+/** Claim namespace for exactly-once event→automation fire (D5): the run-creation door's. */
+export { AUTOMATION_EVENT_CLAIM_NAMESPACE } from "../utils/automation-fire.js";
 
 /**
  * ── RULE EXPIRY, ENFORCED AT THE FIRING SIDE ───────────────────────────────
@@ -1096,70 +1087,6 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
 }
 
 /**
- * DAILY CAP — `triggerConfig.maxRunsPerDay`. Counts this automation's runs in
- * the last rolling day that actually RAN (anything but `skipped`), excluding
- * the run being decided. A malformed stored cap (the create/update doors
- * refuse one, so only a hand-edited row can carry it) is logged and ignored —
- * the rule keeps firing exactly as it did before caps existed.
- */
-async function isOverDailyCap(input: {
-  automationId: string;
-  triggerConfig: unknown;
-  excludeRunId: string;
-}): Promise<{ over: boolean; cap: number | null }> {
-  const read = readMaxRunsPerDay(input.triggerConfig);
-  if (!read.ok) {
-    logger.warn(
-      { automationId: input.automationId, error: read.error },
-      "Ignoring malformed maxRunsPerDay on a stored automation"
-    );
-    return { over: false, cap: null };
-  }
-  if (read.value === null) return { over: false, cap: null };
-  const since = new Date(Date.now() - DAILY_CAP_WINDOW_MS);
-  const [row] = await db
-    .select({ n: drizzleSql<number>`count(*)::int` })
-    .from(automationRuns)
-    .where(
-      and(
-        eq(automationRuns.automationId, input.automationId),
-        drizzleSql`${automationRuns.startedAt} >= ${since}`,
-        drizzleSql`${automationRuns.status} <> 'skipped'`,
-        drizzleSql`${automationRuns.id} <> ${input.excludeRunId}`
-      )
-    );
-  return { over: (row?.n ?? 0) >= read.value, cap: read.value };
-}
-
-/**
- * CAUSED-RUNS RATE GUARD (P5, `MAX_CAUSED_RUNS_PER_OBJECT`): how many runs of
- * this rule on this object ran in the window, excluding the run being
- * decided. Asked only for an event a chain caused. Indexed reads
- * (`automation_runs_subject_entity_id_idx`).
- */
-async function isOverCausedRunRate(input: {
-  automationId: string;
-  subjectEntityId: string;
-  excludeRunId: string;
-}): Promise<{ over: boolean; runs: number }> {
-  const since = new Date(Date.now() - CAUSED_RUN_RATE_WINDOW_MS);
-  const [row] = await db
-    .select({ n: drizzleSql<number>`count(*)::int` })
-    .from(automationRuns)
-    .where(
-      and(
-        eq(automationRuns.subjectEntityId, input.subjectEntityId),
-        eq(automationRuns.automationId, input.automationId),
-        drizzleSql`${automationRuns.startedAt} >= ${since}`,
-        drizzleSql`${automationRuns.status} <> 'skipped'`,
-        drizzleSql`${automationRuns.id} <> ${input.excludeRunId}`
-      )
-    );
-  const runs = row?.n ?? 0;
-  return { over: runs >= MAX_CAUSED_RUNS_PER_OBJECT, runs };
-}
-
-/**
  * The sample projects an event's ENTITY is demo data of (FB1020 B5) — read
  * through the ONE definition the listing rule uses (`sampleProjectIdsOfEntity`,
  * @synap/database utils/listable-entity.ts). Only for the entity families
@@ -1775,10 +1702,8 @@ export async function handleAutomationTriggerMatch(job: {
       return;
     }
 
-    // D5 event fingerprint: claim before side effects (enqueue). owner_run_id
-    // FK requires a run row first — insert run, then claim; loser marks the
-    // run skipped and does NOT enqueue. Unique index on automation_claims is
-    // the concurrency boundary (namespace=automation-event).
+    // D5 event fingerprint: the exactly-once key of this event for this
+    // automation (claimed by the one run-creation door, `fireAutomationRun`).
     const eventFingerprintId = resolveAutomationEventFingerprintId({
       eventType,
       subjectId,
@@ -1792,171 +1717,27 @@ export async function handleAutomationTriggerMatch(job: {
       eventFingerprintId,
     });
 
-    // A DURABLE event fires a rule once per fact, for good: the claim above
-    // dedupes two deliveries that race, but the executor releases a claim
-    // when its run ends failed or blocked, and the owed delivery of the same
-    // fact can arrive after that (durable-events plan E2, shadow). A run
-    // already opened by this automation for this fact is the answer: no
-    // second run, and no skipped one either.
-    if (durable && triggerEventId) {
-      const earlier = await db
-        .select({ id: automationRuns.id })
-        .from(automationRuns)
-        .where(
-          and(
-            eq(automationRuns.automationId, automationId),
-            eq(automationRuns.triggerEventId, triggerEventId)
-          )
-        );
-      if (earlier.length > 0) {
-        logger.info(
-          { automationId, eventType, triggerEventId, runId: earlier[0]!.id },
-          "Skipping automation fire — this durable event already opened a run"
-        );
-        return;
-      }
-    }
-
-    const [run] = await db
-      .insert(automationRuns)
-      .values({
-        automationId,
-        workspaceId: runWorkspaceId,
-        subjectEntityId: runSubjectEntityId,
-        // A run an automation's chain fired (its write, or a write in a
-        // session it stamped) runs as its owner; any other cause (a
-        // reaction's move, a later engine's) and no cause run as the event's
-        // actor, as before R2 (a reaction's move had no chain then). Named
-        // by the one engine that means "system", so a new cause kind falls
-        // on the actor's side by default.
-        triggeredBy: cause?.by === "automation" ? "system" : userId,
-        triggerEventId,
-        triggerPayload,
-        status: "running",
-      })
-      .returning({ id: automationRuns.id });
-
-    const [claimed] = await db
-      .insert(automationClaims)
-      .values({
-        workspaceId: runWorkspaceId,
-        namespace: AUTOMATION_EVENT_CLAIM_NAMESPACE,
-        claimKey,
-        ownerRunId: run.id,
-      })
-      .onConflictDoNothing()
-      .returning({ id: automationClaims.id });
-
-    if (!claimed) {
-      await db
-        .update(automationRuns)
-        .set({
-          status: "skipped",
-          errorMessage: AUTOMATION_SKIP_REASONS.eventClaimAlreadyHeld,
-          completedAt: new Date(),
-        })
-        .where(eq(automationRuns.id, run.id));
-      logger.info(
-        {
-          automationId,
-          eventType,
-          claimKey,
-          runId: run.id,
-        },
-        "Skipping automation fire — event fingerprint claim already held"
-      );
-      return;
-    }
-
-    // ── Daily cap ────────────────────────────────────────────────────────
-    // After the claim, so a duplicate delivery reads "claim already held"
-    // rather than consuming the cap; the capped run row IS the record (the
-    // Rules trace shows "Daily cap reached").
-    const cap = await isOverDailyCap({
+    await fireAutomationRun({
+      boss,
       automationId,
+      runWorkspaceId,
+      triggerPayload,
+      runSubjectEntityId,
       triggerConfig,
-      excludeRunId: run.id,
-    });
-    if (cap.over) {
-      await db
-        .update(automationRuns)
-        .set({
-          status: "skipped",
-          errorMessage: AUTOMATION_SKIP_REASONS.dailyCapReached,
-          completedAt: new Date(),
-        })
-        .where(eq(automationRuns.id, run.id));
-      logger.info(
-        { automationId, eventType, runId: run.id, maxRunsPerDay: cap.cap },
-        "Skipping automation fire — daily cap reached"
-      );
-      return;
-    }
-
-    // ── Caused-runs rate guard (P5) ─────────────────────────────────────
-    // An event a chain caused (an automation's write, a reaction's move, an
-    // agent's write in a session an automation started) starts at most
-    // MAX_CAUSED_RUNS_PER_OBJECT runs of one rule on one object per window.
-    // A person's own events are never limited here. After the claim, like
-    // the daily cap; the skipped run row is the record.
-    if (cause && runSubjectEntityId) {
-      const rate = await isOverCausedRunRate({
-        automationId,
-        subjectEntityId: runSubjectEntityId,
-        excludeRunId: run.id,
-      });
-      if (rate.over) {
-        await db
-          .update(automationRuns)
-          .set({
-            status: "skipped",
-            errorMessage: AUTOMATION_SKIP_REASONS.causedRunRateReached,
-            completedAt: new Date(),
-          })
-          .where(eq(automationRuns.id, run.id));
-        logger.info(
-          {
-            automationId,
-            eventType,
-            runId: run.id,
-            subjectEntityId: runSubjectEntityId,
-            chainId: cause.chainId,
-            runs: rate.runs,
-          },
-          "Skipping automation fire — caused-runs rate reached on this object"
-        );
-        return;
-      }
-    }
-
-    // ── Enqueue execution, through the one starter ─────────────────────
-    // The run is the next link of the event's chain: one deeper, same chain,
-    // this automation added to the self-cycle list.
-    await startAutomationRun(boss, {
-      runId: run.id,
-      automationId,
-      workspaceId: runWorkspaceId,
-      cause: nextRunCause(cause, run.id, automationId),
-      // Provenance ride-along: NOT read by the depth/cycle guard, only carried
-      // so the playbook_run step can stamp it on the spawned session and
-      // back-stamp `events.session_id`. Omitted when there is no event row.
-      ...(triggerEventId ? { runContext: { triggerEventId } } : {}),
-      // Carry the causal-chain producer so the executor governs THEN-actions
-      // against the agent that fired this trigger (closing the confused-deputy
-      // hole). `null` for a run with no agent producer (manual/webhook/human).
+      claimKey,
+      cause,
+      // A run an automation's chain fired (its write, or a write in a
+      // session it stamped) runs as its owner; any other cause (a
+      // reaction's move, a later engine's) and no cause run as the event's
+      // actor, as before R2 (a reaction's move had no chain then). Named
+      // by the one engine that means "system", so a new cause kind falls
+      // on the actor's side by default.
+      triggeredBy: cause?.by === "automation" ? "system" : userId,
+      triggerEventId,
+      durable,
       producerAgentUserId: producerAgentUserId ?? null,
+      logContext: { eventType },
     });
-
-    // Update automation stats. `runCount` is the executor's: it counts a run
-    // once, when it ends (ticket 85133a81 — counting the dispatch too doubled
-    // every automation's runs).
-    await db
-      .update(automations)
-      .set({
-        lastRunAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(automations.id, automationId));
   }
 
   // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────

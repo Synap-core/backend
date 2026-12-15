@@ -100,8 +100,10 @@ import {
   db,
   and,
   eq,
+  gte,
   inArray,
   focusSessions,
+  sessionEvaluations,
   entities,
   isLifecycleCategory,
   links,
@@ -298,6 +300,10 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
         await import("../services/focus-sessions/evaluations/record.js");
       await fileDeclaredGradeSlots(sessionId);
     } else if (move.kind === "recheck_criterion") {
+      // Once per answer: a redelivered answer (the durable outbox delivers
+      // at least once) must not spend the criterion's next attempt. Checked
+      // after this answer already = this answer's re-check ran.
+      if (await checkedSince(sessionId, move.criterionKey, payload)) return;
       const { reevaluateCriteria } =
         await import("../services/dev-loop/session-outcome-door.js");
       await reevaluateCriteria({
@@ -317,6 +323,32 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
       "Failed to re-check what a person's answer named"
     );
   }
+}
+
+/**
+ * Was the criterion evaluated at or after the answer (`data.answeredAt`)?
+ * No answer time: false (the re-check runs, as it always did).
+ */
+async function checkedSince(
+  sessionId: string,
+  criterionKey: string,
+  payload: SideEffectPayload
+): Promise<boolean> {
+  const at = payload.data?.answeredAt;
+  const since = typeof at === "string" ? new Date(at) : null;
+  if (!since || Number.isNaN(since.getTime())) return false;
+  const rows = await db
+    .select({ id: sessionEvaluations.id })
+    .from(sessionEvaluations)
+    .where(
+      and(
+        eq(sessionEvaluations.sessionId, sessionId),
+        eq(sessionEvaluations.criterionKey, criterionKey),
+        gte(sessionEvaluations.createdAt, since)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** The kind's OWN status move into a done category — a decision accepted. */

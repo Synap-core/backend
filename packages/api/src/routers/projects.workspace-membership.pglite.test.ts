@@ -61,7 +61,13 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+// PARTIAL: THE link door owes the unlink's fact (`oweEvent`, real, into
+// `event_outbox`); the after-commit dispatch is captured, not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => {},
+  dispatchOwed: async () => 0,
+}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -137,6 +143,11 @@ beforeAll(async () => {
   // The one production constraint `createLink`'s ON CONFLICT names.
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
+  );
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
   );
   for (const u of [U, OTHER]) {
     await q(`insert into users (id, email) values ($1, $2)`, [

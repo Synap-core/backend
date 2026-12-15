@@ -153,6 +153,7 @@ import {
   RENDERER_BUNDLE_INVALID,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
+  installedRendererBundlePart,
 } from "./install-renderer-bundle.js";
 import {
   readRendererPackChoices,
@@ -178,6 +179,13 @@ const M0449 = readFileSync(
   resolve(
     HERE,
     "../../../../database/migrations/0449_renderer_bundle_updates.sql"
+  ),
+  "utf8"
+);
+const M0524 = readFileSync(
+  resolve(
+    HERE,
+    "../../../../database/migrations/0524_renderer_bundles_part.sql"
   ),
   "utf8"
 );
@@ -297,6 +305,7 @@ const reasonOf = (err: unknown) =>
 beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
+  await h.client!.exec(M0524);
   await h.client!.exec(M0503);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
   // Every write keeps a version (0480).
@@ -626,6 +635,30 @@ describe("the version and racing installs", () => {
     expect(
       (await readRendererStatus({ workspaceId: null })).bundle
     ).toMatchObject({ version: "h-0123456789ab" });
+  });
+
+  it("records the part it runs (0524): public for a public part, null for a full bundle, and the read says which", async () => {
+    expect(await installedRendererBundlePart("synap-renderers")).toBeNull();
+    await installRendererBundle(
+      { ...bundle(), part: "public", partOf: "synap-renderers" },
+      { userId: "user-1", source: "synap", version: "h-00000000000a" }
+    );
+    const part = async () =>
+      (
+        await h.client!.query<{ part: string | null }>(
+          `select part from renderer_bundles where slug = 'synap-renderers'`
+        )
+      ).rows;
+    expect(await part()).toEqual([{ part: "public" }]);
+    expect(await installedRendererBundlePart("synap-renderers")).toBe("public");
+    // The pod gained a plan: the full bundle replaces it, and says so.
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "h-00000000000b",
+    });
+    expect(await part()).toEqual([{ part: null }]);
+    expect(await installedRendererBundlePart("synap-renderers")).toBe("full");
   });
 
   it("another install of the slug committing meanwhile: a retry-safe CONFLICT, nothing written", async () => {
@@ -1008,6 +1041,34 @@ describe("kit layers and the live room (frame contract v6)", () => {
         (r) => r.type_key === "cell:synap-renderers:document"
       )?.writes
     ).toEqual([{ op: "document.room" }, { op: "act" }]);
+  });
+
+  it("a channel's send (chat.send, frame contract 34) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.1.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // From Synap: stored on the cell, where the host reads it
+    // (`cellMaySendChat`) before it relays the frame's turns.
+    await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "chat.send" }]);
   });
 
   it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {

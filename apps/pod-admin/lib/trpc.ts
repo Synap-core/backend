@@ -13,8 +13,5 @@
 
 import { createTRPCReact } from "@trpc/react-query";
 import type { AppRouter } from "@synap-core/api-types";
-import { publicPodUrl } from "./public-pod-url";
 
 export const trpc = createTRPCReact<AppRouter>();
-
-export const POD_URL = publicPodUrl();

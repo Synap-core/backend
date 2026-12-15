@@ -28,7 +28,11 @@ const h = vi.hoisted(() => ({
   /** The door already logged the fact's row (owedEventLogged). */
   logged: false,
   fanned: [] as Array<{ payload: any; skip: string[] }>,
+  contexts: [] as Array<Record<string, unknown>>,
   parkNext: false,
+  /** The next settle finds its lease taken by a later claim. */
+  staleNext: false,
+  claims: [] as number[],
   warn: vi.fn(),
   error: vi.fn(),
   order: null as string[] | null,
@@ -46,7 +50,17 @@ vi.mock("@synap/database", (importOriginal) =>
       }));
     },
     claimOwedEvent: async (_db: unknown, id: string) => h.rows.get(id) ?? null,
-    settleOwedEvent: async (_db: unknown, id: string, r: any) => {
+    settleOwedEvent: async (
+      _db: unknown,
+      id: string,
+      r: any,
+      claim: { attempts: number }
+    ) => {
+      h.claims.push(claim.attempts);
+      if (h.staleNext) {
+        h.staleNext = false;
+        return { parked: false, settled: false };
+      }
       h.settled.push({ id, ...r });
       const row = h.rows.get(id);
       if (row) {
@@ -55,7 +69,7 @@ vi.mock("@synap/database", (importOriginal) =>
       }
       const parked = h.parkNext;
       h.parkNext = false;
-      return { parked };
+      return { parked, settled: true };
     },
     orderOwedEvents: async (_db: unknown, ids: string[]) => h.order ?? ids,
     owedEventLogged: async () => h.logged,
@@ -85,6 +99,14 @@ vi.mock("../reactors.js", async (importOriginal) => ({
 }));
 vi.mock("../side-effects.js", () => ({
   fanOutSideEffects: async (payload: any, skip: ReadonlySet<string>) => {
+    // The context the reactors run in (the row's, never the request's).
+    const ctx = await import("@synap/database");
+    h.contexts.push({
+      agent: ctx.getActingAgentUserId(),
+      probe: ctx.isProbeWriteContext(),
+      automationRun: ctx.isInsideAutomationRun(),
+      grant: ctx.getRequestGrant() !== undefined,
+    });
     h.fanned.push({ payload, skip: [...skip].sort() });
     const delivered = [
       "search-index",
@@ -149,7 +171,10 @@ beforeEach(() => {
   h.appendError = null;
   h.logged = false;
   h.fanned.length = 0;
+  h.contexts.length = 0;
   h.parkNext = false;
+  h.staleNext = false;
+  h.claims.length = 0;
   h.order = null;
   h.warn.mockClear();
   h.error.mockClear();
@@ -267,6 +292,19 @@ describe("dispatchOwed", () => {
     expect(h.settled[0].delivered).toHaveLength(4);
   });
 
+  it("an agent's fact names the agent, never `isAgent`: it spends no daily write budget", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({ payload: { delivery: "full", agentUserId: "agent-1" } })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(1);
+    expect(h.appended[0].agentUserId).toBe("agent-1");
+    // `is_agent AND proposal_id IS NULL` is what `countAgentWritesTodayUtc`
+    // counts: a fact of an already-governed write must never set it.
+    expect(h.appended[0].isAgent).toBeUndefined();
+  });
+
   it("a row the door already logged under the fact's id is adopted: no second append", async () => {
     h.rows.set("fact-1", stored());
     h.logged = true;
@@ -328,6 +366,21 @@ describe("dispatchOwed", () => {
     expect(h.settled.map((s) => s.id)).toEqual(["b", "a"]);
   });
 
+  it("THE LEASE: the settle names the claim it holds; a stale one counts nothing delivered", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({ attempts: 3, payload: { delivery: "full" } })
+    );
+    h.staleNext = true;
+    expect(await dispatchOwed("fact-1")).toBe(0);
+    expect(h.claims).toEqual([3]);
+    expect(h.settled).toEqual([]);
+    expect(h.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ eventOutboxId: "fact-1", attempts: 3 }),
+      expect.stringMatching(/later dispatcher holds the row/)
+    );
+  });
+
   it("a park is said loudly", async () => {
     h.rows.set("fact-1", stored({ attempts: 12 }));
     h.appendError = new Error("still down");
@@ -357,5 +410,74 @@ describe("dispatchDueOwedEvents", () => {
     const swept = await dispatchDueOwedEvents();
     expect(swept.delivered).toBe(0);
     expect(swept.parkedTypes).toEqual([stored().type]);
+  });
+});
+
+describe("THE ACTING CONTEXT is the row's (inline and sweep act the same)", () => {
+  const FACT = {
+    subjectType: "focus_session",
+    action: "closed",
+    subjectId: SESSION,
+    userId: "person-1",
+    data: {},
+    delivery: "full" as const,
+  };
+
+  it("owe records the request's acting agent, a probe key and an automation run", async () => {
+    const db = await import("@synap/database");
+    await db.runWithActingAgent("agent-key", () =>
+      db.runWithProbeWrites(true, () =>
+        db.runInsideAutomationRun(() => oweEvent({} as never, FACT))
+      )
+    );
+    expect(h.inserted[0].payload).toMatchObject({
+      agentUserId: "agent-key",
+      probe: true,
+      automationRun: true,
+    });
+    // A plain request records none of them; a door's own agent wins.
+    await oweEvent({} as never, { ...FACT, agentUserId: "named-agent" });
+    expect(h.inserted[1].payload.agentUserId).toBe("named-agent");
+    expect("probe" in h.inserted[1].payload).toBe(false);
+    expect("automationRun" in h.inserted[1].payload).toBe(false);
+  });
+
+  it("the inline dispatch inside a request and a sweep outside it run the reactors in the SAME context: the row's", async () => {
+    const db = await import("@synap/database");
+    const row = () =>
+      stored({
+        payload: {
+          delivery: "full",
+          agentUserId: "row-agent",
+          probe: true,
+        },
+      });
+    // Inline: inside the request that owed it, under ANOTHER agent, a
+    // narrowed grant and no probe.
+    h.rows.set("fact-1", row());
+    await db.runWithActingAgent("request-agent", () =>
+      db.runWithGrant({ scope: [], workspaces: [] } as never, () =>
+        dispatchOwed("fact-1")
+      )
+    );
+    // The sweep: no request at all.
+    h.rows.set("fact-1", row());
+    await dispatchDueOwedEvents();
+    const expected = {
+      agent: "row-agent",
+      probe: true,
+      automationRun: false,
+      grant: false,
+    };
+    expect(h.contexts).toEqual([expected, expected]);
+  });
+
+  it("a row with no agent acts as none, even inside an agent's request", async () => {
+    const db = await import("@synap/database");
+    h.rows.set("fact-1", stored({ payload: { delivery: "full" } }));
+    await db.runWithActingAgent("request-agent", () => dispatchOwed("fact-1"));
+    expect(h.contexts).toEqual([
+      { agent: undefined, probe: false, automationRun: false, grant: false },
+    ]);
   });
 });

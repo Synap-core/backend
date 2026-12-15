@@ -36,6 +36,7 @@
  * (`review-rows.ts`).
  */
 
+import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TRPCClientError } from "@trpc/client";
@@ -111,6 +112,7 @@ import { nextRowKey } from "./ask-detail";
 import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { en, fr } from "./copy";
 import {
   batchApproveReceipt,
@@ -156,6 +158,7 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
 
 function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const t = useT(CATALOGS);
+  const role = useConsoleRole();
   const title = t("title");
   const searchParams = useSearchParams();
   const replaceParams = useReplaceParams();
@@ -200,6 +203,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         proposalType: p.proposalType,
         targetType: p.targetType,
         targetId: p.targetId,
+        targetProfileSlug: (p as { targetProfileSlug?: string | null })
+          .targetProfileSlug,
         viewerCanReview: p.viewerCanReview,
         appName: p.appName,
         agentName: p.agentName,
@@ -207,6 +212,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         agentActorName: p.agentActorName,
         principal: p.principal,
         actorKind: p.actorKind,
+        subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
         requestData: p.request?.data,
@@ -215,9 +221,16 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     return map;
   }, [pending.data]);
 
+  const viewerUserId = useViewerId();
   const rows = useMemo(
-    () => reviewRows(signals.data?.page?.blocking.rows ?? [], facts),
-    [signals.data, facts]
+    () =>
+      reviewRows(
+        signals.data?.page?.blocking.rows ?? [],
+        facts,
+        Date.now(),
+        viewerUserId
+      ),
+    [signals.data, facts, viewerUserId]
   );
   // Narrowed to a session, the pod-wide count says nothing about its rows.
   const counts = reviewChipCounts(
@@ -466,6 +479,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // setup): the requests show at once in the default layout, and a person
   // who never chose sees one quiet line to choose another, or keep it.
   const offerLayout = showReviewOnboarding({
+    role,
     prefsLoaded: !reviewPrefs.isLoading,
     prefsFailed: reviewPrefs.isError,
     hasSavedChoice: reviewPrefs.saved !== null,

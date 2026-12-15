@@ -656,6 +656,7 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
       mode: "skip_touched",
       touchedSince: null,
       sourceProposalId: row!.id,
+      actor: { userId: USER, proposalId: row!.id },
     });
     expect(undone.skipped).toEqual([]);
     expect(undone.reverted.map((t) => t.kind).sort()).toEqual([

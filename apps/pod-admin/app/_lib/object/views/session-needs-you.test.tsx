@@ -13,6 +13,12 @@
  *     door to its review.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPodAddress } from "../../../../lib/pod-address";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`); in the
+// browser from the store, in a node test from the environment.
+setPodAddress("https://pod.example.test");
+process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ASK_COPY, askFingerprint, type Ask } from "@synap-core/types/ask";
@@ -235,7 +241,6 @@ vi.mock("../../../../lib/trpc", () => {
     }),
   });
   return {
-    POD_URL: "https://pod.example.test",
     trpc: {
       useUtils: () => ({}),
       signals: {
@@ -302,7 +307,10 @@ vi.mock("../../../../lib/trpc", () => {
         list: {
           useQuery: (input: { sessionId?: string; proposalIds?: string[] }) => {
             calls.push(["proposals.list", input]);
-            const all = seen.proposals as Array<{ id: string }>;
+            const all = seen.proposals as Array<{
+              id: string;
+              sessionId?: string;
+            }>;
             const failed = seen.failed.proposals;
             return {
               data:
@@ -310,7 +318,11 @@ vi.mock("../../../../lib/trpc", () => {
                   ? undefined
                   : {
                       items: input.sessionId
-                        ? all.filter((p) => p.id === proposalHere.id)
+                        ? all.filter(
+                            (p) =>
+                              p.id === proposalHere.id ||
+                              p.sessionId === input.sessionId
+                          )
                         : input.proposalIds
                           ? all.filter((p) => input.proposalIds!.includes(p.id))
                           : all,
@@ -360,7 +372,7 @@ import {
   en as REQUEST_EN,
   jobNoun,
 } from "../../request/copy";
-import { createT } from "@synap-core/types/i18n";
+import { createT, setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 /** Visible text only — attributes and tags stripped. */
 const text = (html: string) =>
@@ -594,7 +606,7 @@ describe("Proposed changes — this session's pending proposals", () => {
       expect.objectContaining({ sessionId: SESSION_ID, status: "pending" }),
     ]);
     const seenText = text(html);
-    expect(seenText).toContain("Proposed changes");
+    expect(seenText).toContain("Changes asked during this work");
     expect(seenText).toContain("Draft the launch post");
     expect(seenText).toContain("Claude-code");
     expect(html).toContain(`href="/proposal/${proposalHere.id}"`);
@@ -605,6 +617,48 @@ describe("Proposed changes — this session's pending proposals", () => {
     // 2026), which asks to confirm before it sends.
     expect(seenText.match(/\bApprove\b/g)).toHaveLength(1);
     expect(seenText).toContain("Approve all 1");
+  });
+
+  // Review 0d30741a: the header's chip counts the changes to the work
+  // itself; this section every change asked during it. Never both called
+  // "proposed changes" with two different numbers.
+  it("is named for what it counts, never 'Proposed changes'", () => {
+    seen.proposals = [proposalHere];
+    const seenText = text(
+      render(<ProposedChangesSection sessionId={SESSION_ID} />)
+    );
+    expect(seenText).not.toContain("Proposed changes");
+    expect(seenText).toContain("1 waiting for review");
+  });
+
+  it("what needs its own review is capped, under a sub-heading of the same card, its hint only beside an Approve all", () => {
+    const pageOnly = Array.from({ length: 7 }, (_, i) => ({
+      ...proposalHere,
+      id: `7a000000-0000-4000-8000-00000000010${i}`,
+      sessionId: SESSION_ID,
+      targetType: "skill",
+      targetName: `Skill number ${i}`,
+    }));
+    seen.proposals = pageOnly;
+    const html = render(<ProposedChangesSection sessionId={SESSION_ID} />);
+    const seenText = text(html);
+    // One surface: never a card inside the card.
+    expect(html.match(/<section\b/g)).toHaveLength(1);
+    expect(html).toContain("data-sweep-apart");
+    expect(seenText).toContain("Needs its own review 7");
+    expect(seenText).toContain("Skill number 4");
+    expect(seenText).not.toContain("Skill number 5");
+    expect(seenText).toContain("Show all 7");
+    // No Approve all here, so nothing says what it leaves out.
+    expect(seenText).not.toContain("Approve all");
+    expect(seenText).not.toContain("Not part of Approve all");
+
+    seen.proposals = [proposalHere, ...pageOnly];
+    const both = text(
+      render(<ProposedChangesSection sessionId={SESSION_ID} />)
+    );
+    expect(both).toContain("Approve all 1");
+    expect(both).toContain("Not part of Approve all");
   });
 
   it('names an entity proposal by its kind, not the generic "Entity"', () => {
@@ -784,6 +838,21 @@ describe("A criterion's grade — once, in the rail", () => {
       "signals.list",
       expect.objectContaining({ lens: "needs-you", sessionId: SESSION_ID }),
     ]);
+  });
+
+  // Review 0d30741a: this grade's words were hand-written English beside a
+  // twin that read the catalog. One look, its words from the catalog.
+  it("its words come from the catalog: in French, French", () => {
+    seen.signals = [owedHere, criterionSlot];
+    setAmbientCatalogLocale("fr");
+    try {
+      render(
+        <CriterionGrade sessionId={SESSION_ID} criterionKey="relay-approve" />
+      );
+      expect(buttons.map((b) => b.children)).toContain("Ajouter une note");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 
   it("one click grades: Pass and Fail each send the answer door with the ask the reader saw", () => {

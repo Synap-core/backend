@@ -87,8 +87,10 @@ const loaded = (data: unknown) => ({
 });
 
 vi.mock("../../../lib/trpc", async () => ({
-  POD_URL: "",
   trpc: {
+    shares: (
+      await import("../../_lib/object/share/__tests__/shares-trpc-double")
+    ).sharesTrpcDouble(),
     presence: (
       await import("../../_lib/presence/__tests__/trpc-double")
     ).presenceTrpcDouble(),

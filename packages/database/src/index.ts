@@ -558,6 +558,23 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// Recurring items (time plan slice 11): the ONE next-item door.
+export {
+  createNextOccurrence,
+  findNextOccurrence,
+  isLate,
+  repeatKindFields,
+  defaultRepeatNextDeps,
+  type CreateNextOccurrenceInput,
+  type CreateNextOccurrenceResult,
+  type RepeatNextDeps,
+  type RepeatKindFields,
+  type RepeatCreateInput,
+  listLateRepeatCandidates,
+  lateRepeatCandidatesSql,
+  REPEAT_SWEEP_LOOKBACK_DAYS,
+  REPEAT_SWEEP_BATCH,
+} from "./services/repeat/index.js";
 export {
   SessionStageConflictError,
   sessionStageIs,
@@ -601,14 +618,18 @@ export {
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
+  claimWait,
   createWait,
   createWaitProblem,
+  deferWait,
+  releaseWaitClaim,
   fireWait,
   lapseWait,
   settleWait,
   supersedeWait,
   waitRecordOf,
   type CreateWaitInput,
+  type ClaimWaitResult,
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
@@ -622,8 +643,10 @@ export {
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
+  holdsWithoutWaits,
   isCheckGateHold,
   lockHeldSubject,
+  type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only

@@ -10,6 +10,7 @@
  */
 
 import { podCallerHeaders } from "./pod-caller-headers";
+import type { PodConsoleView } from "./route-policy";
 
 // Server-side URL: this Next.js process to the backend. Reads POD_URL first
 // (set to `http://backend:4000` in compose), falls back to the public URL
@@ -137,4 +138,52 @@ export async function podAdminRole(
   if (res.status === 200) return "admin";
   if (res.status === 403) return "member";
   return "unavailable";
+}
+
+/**
+ * Which console the inbound session's person is shown
+ * (`preferences.consoleView`, founder 15 Dec 2026): their pod role and their
+ * own "Show pod operations" choice. Raw HTTP like the probe above (a new
+ * procedure is not in the generated client yet, `lib/pod-trpc.ts`). Any
+ * answer that is not a well-formed 200 is `unavailable`: the proxy then shows
+ * what the probe said and asks again on the next page.
+ */
+export async function podConsoleView(
+  incoming: Headers
+): Promise<PodConsoleView | "unavailable"> {
+  const url = `${INTERNAL_POD_URL.replace(/\/$/, "")}/trpc/preferences.consoleView`;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json", ...podCallerHeaders(incoming) },
+      cache: "no-store",
+    });
+  } catch {
+    return "unavailable";
+  }
+  if (res.status !== 200) return "unavailable";
+  try {
+    const body = (await res.json()) as {
+      result?: { data?: { json?: Partial<PodConsoleView> } };
+    };
+    const view = body.result?.data?.json;
+    if (
+      !view ||
+      (view.view !== "admin" && view.view !== "member") ||
+      (view.podRole !== "owner" &&
+        view.podRole !== "admin" &&
+        view.podRole !== null) ||
+      typeof view.showOperations !== "boolean"
+    ) {
+      return "unavailable";
+    }
+    return {
+      podRole: view.podRole,
+      showOperations: view.showOperations,
+      view: view.view,
+    };
+  } catch {
+    return "unavailable";
+  }
 }

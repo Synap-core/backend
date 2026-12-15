@@ -716,6 +716,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_via",
     addedBy: "0225_users_created_via.sql",
   },
+  {
+    table: "users",
+    column: "timezone_chosen_at",
+    addedBy: "0518_users_timezone_chosen_at.sql",
+  },
   // widget_definitions
   {
     table: "widget_definitions",
@@ -2817,6 +2822,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "definition",
     addedBy: "0449_renderer_bundle_updates.sql",
   },
+  // The part a pod runs (0524): every install writes it and the official
+  // door reads it before falling back to the public part; absence means every
+  // install would fail (42703).
+  {
+    table: "renderer_bundles",
+    column: "part",
+    addedBy: "0524_renderer_bundles_part.sql",
+  },
   {
     table: "renderer_bundle_updates",
     column: "apply_after",
@@ -3116,6 +3129,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "home",
     addedBy: "0512_agent_template_home.sql",
+  },
+  // Whether a template is Synap's own (0526): the roster and the agent
+  // templates door read it, so its absence would 500 both.
+  {
+    table: "agent_templates",
+    column: "official",
+    addedBy: "0526_agent_templates_official.sql",
   },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {

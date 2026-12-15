@@ -115,6 +115,7 @@ import {
   type FrameAnchor,
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
+import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
 
 /** What the frame IS: the pod resolves a write's trust from it. */
@@ -150,6 +151,36 @@ export interface ModuleFrameIdentity {
    * "Show all"; the frame itself still gets the error.
    */
   onProjectFilterRefused?: () => void;
+}
+
+/**
+ * The host's filters as `synap:init` carries them for a frame that has no
+ * context (no anchor: the room names its channel only as `filters.channelId`).
+ * None: nothing. PURE.
+ */
+export function hostFiltersOf(identity: Pick<ModuleFrameIdentity, "filters">): {
+  filters?: Record<string, unknown>;
+} {
+  const filters = identity.filters;
+  return filters && Object.keys(filters).length > 0 ? { filters } : {};
+}
+
+/**
+ * What the running frame's host is told of its identity: what it draws and
+ * the host's filters, by value (a new but equal filter object is the same
+ * frame). PURE.
+ */
+export function moduleFrameHostIdentity(
+  identity: ModuleFrameIdentity
+): ModuleFrameIdentity {
+  const { typeKey, viewId, entityId, profileSlug } = identity;
+  return {
+    ...(typeKey ? { typeKey } : {}),
+    ...(viewId ? { viewId } : {}),
+    ...(entityId ? { entityId } : {}),
+    ...(profileSlug ? { profileSlug } : {}),
+    ...hostFiltersOf(identity),
+  };
 }
 
 /**
@@ -253,9 +284,12 @@ export function createModuleFrameHost(options: {
       ...(identity.profileSlug ? { profileSlug: identity.profileSlug } : {}),
       theme: options.theme(),
       ...(options.locale ? { locale: options.locale() } : {}),
+      // The context carries the host's filters (`withHostFilters`). A frame
+      // with no anchor has no context: its filters ride alone, or a cell
+      // that reads only them (the room's `channelId`) opens on nothing.
       ...(options.context?.value
         ? surfaceContextInitFields(options.context.value)
-        : {}),
+        : hostFiltersOf(identity)),
       ...(options.proposed ? { proposed: options.proposed } : {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
@@ -926,6 +960,7 @@ export function ModuleFrame({
   notDrawn,
   failedContent,
   room,
+  turn,
   acts = false,
   proposed,
   review,
@@ -981,6 +1016,13 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The channel this frame may send in (its cell declares `chat.send` and
+   * the page shows a channel, `turnTargetFor`): the host sends as the person
+   * and relays the turn, never the frame. Absent: the frame's turn messages
+   * go unanswered.
+   */
+  turn?: FrameTurnTarget | null;
   /**
    * The frame may send a block's action (`act`): its installed cell declares
    * it (`cellMayAct`). Default false: every `act` is denied.
@@ -1119,7 +1161,8 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
-  const { typeKey, viewId, entityId, profileSlug } = identity;
+  // What the host is told the frame draws, its filters included, by value.
+  const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
   // The page's live room, relayed to this frame run (`use-frame-room`).
   const liveRoom = useFrameRoom({
@@ -1133,9 +1176,19 @@ export function ModuleFrame({
   filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
   roomGateRef.current = liveRoom.gate;
+  // The page's channel, where the frame's messages are sent as the person
+  // (`use-frame-turn`).
+  const liveTurn = useFrameTurn({
+    target: readOnly || review ? null : (turn ?? null),
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run,
+  });
+  const turnGateRef = useRef(liveTurn.gate);
+  turnGateRef.current = liveTurn.gate;
   useEffect(() => {
     if (!live) return;
-    const frameIdentity = { typeKey, viewId, entityId, profileSlug };
+    const frameIdentity = JSON.parse(hostIdentityKey) as ModuleFrameIdentity;
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
@@ -1195,14 +1248,12 @@ export function ModuleFrame({
       // room, to the bridge (which answers no room message).
       const frame = frameRef.current?.contentWindow ?? null;
       const gate = roomGateRef.current;
-      if (
-        gate &&
-        frame &&
-        event.source === frame &&
-        event.origin === "null" &&
-        gate.receive(event.data)
-      )
-        return;
+      const fromFrame =
+        !!frame && event.source === frame && event.origin === "null";
+      if (gate && fromFrame && gate.receive(event.data)) return;
+      // A turn message from this frame goes to its turn relay, the same way.
+      const turnGate = turnGateRef.current;
+      if (turnGate && fromFrame && turnGate.receive(event.data)) return;
       void host(event);
     };
     window.addEventListener("message", onMessage);
@@ -1214,10 +1265,7 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
-    typeKey,
-    viewId,
-    entityId,
-    profileSlug,
+    hostIdentityKey,
     live,
     run,
     frameContext,
@@ -1300,6 +1348,19 @@ export function ModuleFrame({
         failedContent={failedContent}
         door={refusedAction}
         onRetry={contextFailed.retry}
+      />
+    );
+  }
+  if (liveTurn.end) {
+    // The frame broke the turn contract: said, with Retry (a new run).
+    return (
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped", message: liveTurn.end.violation }}
+        subject={subject}
+        failedContent={failedContent}
+        door={refusedAction}
+        onRetry={again}
       />
     );
   }

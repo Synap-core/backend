@@ -109,6 +109,11 @@ vi.mock("./_shared.js", async (importOriginal) => {
 
 // Imports must come AFTER vi.mock (ESM hoisting handles this).
 import { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  runWithCallingKey,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { registerCaptureRoutes } from "./capture.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -281,6 +286,56 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     });
     // Owner-floored on the caller, never on the job's say-so alone.
     expect(readProgressMock).toHaveBeenCalledWith(RUN_SESSION_ID, USER_ID);
+  });
+
+  it("a failed job's pg-boss output (its error and stack) never reaches the poller", async () => {
+    readJobMock.mockResolvedValue({
+      state: "failed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: {
+        message: 'relation "x" does not exist',
+        stack: "Error: relation\n    at /app/node_modules/pg/lib/client.js:1",
+      },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.output).toBeNull();
+    expect(JSON.stringify(body)).not.toContain("node_modules");
+  });
+
+  it("a completed job's output is projected to its declared keys", async () => {
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: { proposalId: "prop-1", internal: { secret: true } },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(((await res.json()) as { output: unknown }).output).toEqual({
+      proposalId: "prop-1",
+    });
+  });
+
+  it("a failed progress read degrades that field, never the answer", async () => {
+    readJobMock.mockResolvedValue({
+      state: "active",
+      userId: USER_ID,
+      sessionId: RUN_SESSION_ID,
+      createdOn: null,
+      completedOn: null,
+    });
+    readProgressMock.mockRejectedValueOnce(new Error("db down"));
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      state: "active",
+      progress: null,
+      progressUnreadable: true,
+    });
   });
 
   it("a job with no session reads no progress", async () => {
@@ -648,5 +703,51 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
 
     expect(res.status).toBe(403);
     expect(sendMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /import/corpus-job/:jobId — a scoped key follows the job it queued", () => {
+  // An agent's or a computer's key: limited permissions, every space.
+  const scoped: KeyGrant = {
+    scopes: [
+      {
+        permissions: ["entity.*.read", "entity.*.create"],
+        workspaceIds: null,
+        projectIds: null,
+        entityIds: null,
+      },
+    ],
+    clientId: null,
+  };
+  const poll = (key: string) =>
+    runWithGrant(scoped, () =>
+      runWithCallingKey(key, () =>
+        buildTestApp().request(`/import/corpus-job/${JOB_ID}`)
+      )
+    );
+  const job = (apiKeyId: string | null) =>
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      apiKeyId,
+      createdOn: null,
+      completedOn: null,
+    });
+
+  it("reads the job its own key queued (it was refused: the CLI said 'waiting for a worker' for 10 min)", async () => {
+    job("key-a");
+    const res = await poll("key-a");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      jobId: JOB_ID,
+      state: "completed",
+    });
+  });
+
+  it("never reads a job another key queued, or one a person queued", async () => {
+    job("key-b");
+    expect((await poll("key-a")).status).toBe(404);
+    job(null);
+    expect((await poll("key-a")).status).toBe(404);
   });
 });

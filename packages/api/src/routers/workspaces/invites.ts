@@ -43,8 +43,10 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
+  assertMayManageMember,
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
+  mayActOnMember,
 } from "../../utils/workspace-role.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor } from "./accept-invite-for.js";
@@ -95,14 +97,13 @@ async function assertCanManageInvite(
         message: "Only owners/admins can manage invites",
       });
     }
-  } else {
-    const ownerMembership = await db.query.workspaceMembers.findFirst({
-      where: and(
-        eq(workspaceMembers.userId, userId),
-        eq(workspaceMembers.role, "owner")
-      ),
+  } else if (!(await isPodAdmin(userId))) {
+    // A pod invite is a POD owner's or admin's, the same people who may
+    // create one (`createInvite`): owning an ordinary space is not enough.
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only pod owners and admins can manage pod invites",
     });
-    if (!ownerMembership) throw new TRPCError({ code: "FORBIDDEN" });
   }
 }
 
@@ -289,6 +290,16 @@ export const inviteProcedures = {
         };
       }
 
+      // Owner protection: the governance gate asks only `write` of a person,
+      // so the door itself requires a manager the target does not outrank,
+      // and keeps the last owner (a proposal's replay checks its approver).
+      await assertMayManageMember({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+        targetUserId: input.userId,
+        newRole: null,
+      });
+
       // 2. Direct DB operation
       const dbConn = await getDb();
       // Shared singleton — a fresh EventRepository has no registered hooks, so
@@ -409,6 +420,14 @@ export const inviteProcedures = {
           message: "Role update requires approval.",
         };
       }
+
+      // Owner protection, as in `removeMember`.
+      await assertMayManageMember({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+        targetUserId: input.userId,
+        newRole: input.role,
+      });
 
       // 2. Direct DB operation
       const dbConn = await getDb();
@@ -642,7 +661,7 @@ export const inviteProcedures = {
 
   /**
    * List pending invites. Pass workspaceId to list workspace invites,
-   * omit it (or pass type='pod') to list pod invites (owner only).
+   * omit it (or pass type='pod') to list pod invites (pod owners and admins only).
    */
   listInvites: protectedProcedure
     .input(
@@ -679,13 +698,13 @@ export const inviteProcedures = {
           orderBy: [desc(invites.createdAt)],
         });
       } else {
-        const ownerMembership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.userId, ctx.userId),
-            eq(workspaceMembers.role, "owner")
-          ),
-        });
-        if (!ownerMembership) throw new TRPCError({ code: "FORBIDDEN" });
+        // Pod invites are a pod owner's or admin's, as in `createInvite`.
+        if (!(await isPodAdmin(ctx.userId))) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only pod owners and admins can see pod invites",
+          });
+        }
 
         return db.query.invites.findMany({
           where: and(
@@ -961,8 +980,8 @@ export const inviteProcedures = {
    * Permission model:
    *   • Workspace invites: returned only for workspaces where caller
    *     is owner or admin (matches createInvite/revokeInvite gates).
-   *   • Pod invites: returned only when the caller owns at least one
-   *     workspace (matches the pod-invite gate elsewhere).
+   *   • Pod invites: returned only to a pod owner or admin (`isPodAdmin`,
+   *     the gate `createInvite` / `revokeInvite` apply).
    */
   listAllInvites: protectedProcedure.query(async ({ ctx }) => {
     const myMemberships = await db.query.workspaceMembers.findMany({
@@ -972,10 +991,10 @@ export const inviteProcedures = {
     const manageableWorkspaceIds = myMemberships
       .filter((m) => m.role === "owner" || m.role === "admin")
       .map((m) => m.workspaceId);
-    const isPodOwner = myMemberships.some((m) => m.role === "owner");
+    const podAdmin = await isPodAdmin(ctx.userId);
 
     // Query workspace invites for manageable workspaces + pod invites
-    // for pod owners. Empty arrays bail early so we don't issue empty
+    // for pod admins. Empty arrays bail early so we don't issue empty
     // IN-clause queries.
     const conditions = [];
     if (manageableWorkspaceIds.length > 0) {
@@ -986,7 +1005,7 @@ export const inviteProcedures = {
         )
       );
     }
-    if (isPodOwner) {
+    if (podAdmin) {
       conditions.push(eq(invites.type, "pod"));
     }
     if (conditions.length === 0) return [];
@@ -1026,7 +1045,9 @@ export const inviteProcedures = {
    *     containing the target user.
    *   • Removal happens for every workspace where:
    *       (a) caller is owner|admin, AND
-   *       (b) target is currently a member.
+   *       (b) target is currently a member, AND
+   *       (c) target's role does not outrank the caller's
+   *           (`mayActOnMember`: an admin never removes an owner).
    *   • Caller cannot remove themselves (use a per-workspace
    *     leaveWorkspace procedure for that — out of scope here).
    *   • Removal is blocked when it would leave a workspace with zero
@@ -1055,20 +1076,21 @@ export const inviteProcedures = {
         }),
       ]);
 
-      const manageableWs = new Set(
-        myMemberships
-          .filter((m) => m.role === "owner" || m.role === "admin")
-          .map((m) => m.workspaceId)
+      const myRoleByWs = new Map(
+        myMemberships.map((m) => [m.workspaceId, m.role])
       );
       const targetWs = new Map(
         targetMemberships.map((m) => [m.workspaceId, m.role])
       );
 
-      // Intersection: workspaces where caller can act AND target is
-      // currently a member.
-      const toRemove = [...targetWs.keys()].filter((wid) =>
-        manageableWs.has(wid)
-      );
+      // Workspaces where the caller manages the TARGET (owner protection,
+      // the rule `removeMember` applies): the caller is owner|admin there and
+      // the target does not outrank them, so an admin never removes an owner.
+      const toRemove = [...targetWs.entries()]
+        .filter(([wid, targetRole]) =>
+          mayActOnMember(myRoleByWs.get(wid), targetRole)
+        )
+        .map(([wid]) => wid);
       if (toRemove.length === 0) {
         throw new TRPCError({
           code: "FORBIDDEN",

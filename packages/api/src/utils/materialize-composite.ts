@@ -1043,13 +1043,6 @@ export interface MaterializeOptions {
    */
   source?: string;
   /**
-   * Pre-existing ref→realId mappings from EARLIER chunks of a chunked import.
-   * Seeded into pass 1's map so pass 2 relations whose endpoints were created in
-   * a previous chunk still resolve. Used by `applyLarge`; omitted for a single
-   * call. Entities created in THIS call append to (and override) the seed.
-   */
-  seedRefToRealId?: Record<string, string>;
-  /**
    * Operation-keyed idempotency (U1). When present, each created entity is keyed
    * in an external-link store by `${namespace}:${op.ref}` where `namespace` is a
    * CLIENT-STABLE id (import proposalId / capture idempotencyKey). Before
@@ -1085,16 +1078,6 @@ export interface MaterializeOptions {
       type: string
     ) => Promise<string | null>;
   };
-  /**
-   * Cross-CHUNK within-proposal dedup guard. `applyLarge` calls this materializer
-   * once per chunk; the in-call "duplicate op.ref → create separate, don't merge"
-   * guard is otherwise reset every chunk, so a producer that emits the same
-   * `op.ref` in two different chunks would have the second chunk treat the first's
-   * registered key as a prior-run retry hit and MERGE two distinct entities.
-   * Passing one shared Set across every chunk of a single apply makes the guard
-   * span the whole proposal. Omitted for a single call (the local Set suffices).
-   */
-  idemSeen?: Set<string>;
   /**
    * Facet attacher (Kind + Facets) — when provided, each create_entity op's
    * declared `facets` are attached right after that entity resolves (created
@@ -1398,11 +1381,8 @@ export async function materializeCompositeGraph(
 
   // Pass 1 — entities → ref→realId map. An op may LINK an existing entity
   // (existingEntityId) instead of creating one; in that case we register its
-  // refs and skip creation. Seeded with earlier-chunk refs (chunked imports) so
-  // pass-2 relations across chunk boundaries resolve.
-  const refToRealId: Record<string, string> = {
-    ...(options?.seedRefToRealId ?? {}),
-  };
+  // refs and skip creation.
+  const refToRealId: Record<string, string> = {};
   const entities: MaterializeEntityResult[] = [];
   let primaryId = "";
   let created = 0;
@@ -1410,9 +1390,8 @@ export async function materializeCompositeGraph(
   // duplicate `op.ref` within ONE proposal silently merging two distinct
   // entities (a producer bug): a second op with the same key creates a separate
   // entity instead of linking to the first. Cross-CALL retries (key registered
-  // in a prior call, absent here) still link correctly. `applyLarge` passes a
-  // shared Set so the guard spans every chunk of one apply (see `idemSeen`).
-  const idemSeenThisCall = options?.idemSeen ?? new Set<string>();
+  // in a prior call, absent here) still link correctly.
+  const idemSeenThisCall = new Set<string>();
   // Progress (background approval). One counter set for the whole call.
   const progress: MaterializeProgress = {
     phase: "entities",
@@ -1981,10 +1960,9 @@ export async function materializeCompositeGraph(
         }
 
         if (op.existingEntityId) {
-          // `existingEntityId` is normally a real entity UUID, but a chunked import
-          // may link to an entity CREATED in an earlier chunk — in that case it is a
-          // synthetic ref present in the seeded map. Resolve through the seed (no-op
-          // for a real UUID, which is absent from the map).
+          // `existingEntityId` is normally a real entity UUID; a ref created
+          // earlier in this call resolves through the map (no-op for a real
+          // UUID, which is absent from it).
           realId = refToRealId[op.existingEntityId] ?? op.existingEntityId;
           linkedExisting = true;
         } else if (idemHitId) {

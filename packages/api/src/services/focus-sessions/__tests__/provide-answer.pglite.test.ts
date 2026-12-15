@@ -3,8 +3,10 @@
  * REAL services against PGlite:
  *
  *   - SECRET: handing a secret over grants the agent that POSED the ask (read
- *     from the durable `slot_asked` record, never from the client) a 60-minute
- *     session read, through the one grant writer; the receipt says so. An
+ *     from the slot's own stamped provenance, `askedBy`, never from the
+ *     client nor from the slot's history rows, which are delivered after
+ *     commit and may be late) a 60-minute session read, through the one
+ *     grant writer; the receipt says so. An
  *     agent the pod cannot name gets nothing, and neither does a stale asker,
  *     a person, a key without `vault.grant`, or someone else's secret. A
  *     refused answer takes back the read it wrote. The read is redeemable by
@@ -296,8 +298,47 @@ async function seedSession(
   return { sessionId, channelId };
 }
 
-/** The durable record of the ask as posed — what the block door writes. */
+/**
+ * The ask as posed — what the block door writes: the slot stamped with its
+ * asker (`stampAskProvenance`; none when a person posed it), and its history
+ * row.
+ */
 async function recordAsked(
+  sessionId: string,
+  ask: Ask,
+  agentUserId: string | null,
+  label = LABEL,
+  minutesAgo = 0
+): Promise<void> {
+  await stampAsker(sessionId, agentUserId, label);
+  await recordAskedRow(sessionId, ask, agentUserId, label, minutesAgo);
+}
+
+/** The slot's `askedBy` stamp alone (null: the stamp removed). */
+async function stampAsker(
+  sessionId: string,
+  agentUserId: string | null,
+  label = LABEL
+): Promise<void> {
+  const { rows } = await q<{
+    expected_outputs: Array<Record<string, unknown>>;
+  }>(`select expected_outputs from focus_sessions where id = $1`, [sessionId]);
+  const slots = rows[0]!.expected_outputs.map((s) => {
+    if (s.label !== label) return s;
+    const { askedBy: _was, ...rest } = s;
+    return agentUserId ? { ...rest, askedBy: agentUserId } : rest;
+  });
+  await q(
+    `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+    [sessionId, JSON.stringify(slots)]
+  );
+}
+
+/**
+ * A `slot_asked` history row ALONE — a fact delivered late, out of order, or
+ * by an asker the slot does not name. The grant never reads it.
+ */
+async function recordAskedRow(
   sessionId: string,
   ask: Ask,
   agentUserId: string | null,
@@ -564,7 +605,7 @@ describe("provide asks — the server doors", () => {
         if (shape === "person") await recordAsked(sessionId, secretAsk(), null);
         if (shape === "agent") await recordAsked(sessionId, secretAsk(), asker);
         if (shape === "stale") {
-          await recordAsked(sessionId, secretAsk("OLD_KEY"), asker);
+          await recordAskedRow(sessionId, secretAsk("OLD_KEY"), asker);
         }
 
         const r = await answerSecret(sessionId, secretId);
@@ -634,7 +675,9 @@ describe("provide asks — the server doors", () => {
       const secretId = await seedSecret({ userId: OWNER });
       const { sessionId } = await seedSession([slotFor(secretAsk())]);
       await recordAsked(sessionId, secretAsk(), AGENT, LABEL, 10);
-      await recordAsked(sessionId, secretAsk(), OTHER_AGENT, LABEL, 1);
+      // A re-pose while the slot is owed keeps its asker (`stampAskProvenance`):
+      // only its history row names the second agent.
+      await recordAskedRow(sessionId, secretAsk(), OTHER_AGENT, LABEL, 1);
       const r = await answerSecret(sessionId, secretId);
       expect(r).toMatchObject({
         status: "answered",
@@ -645,17 +688,49 @@ describe("provide asks — the server doors", () => {
       ]);
     });
 
-    it("once the slot was answered, the first asker AFTER that answer is the one", async () => {
+    it("once the slot was answered, the agent that handed it over AGAIN is the one", async () => {
       const secretId = await seedSecret({ userId: OWNER });
       const { sessionId } = await seedSession([slotFor(secretAsk())]);
       await recordAsked(sessionId, secretAsk(), AGENT, LABEL, 30);
       await recordAnswered(sessionId, 20);
+      // The answer dropped AGENT's stamp; OTHER_AGENT handed it over again.
       await recordAsked(sessionId, secretAsk(), OTHER_AGENT, LABEL, 10);
-      await recordAsked(sessionId, secretAsk(), AGENT, LABEL, 5);
+      await recordAskedRow(sessionId, secretAsk(), AGENT, LABEL, 5);
       const r = await answerSecret(sessionId, secretId);
       expect(r).toMatchObject({
         secretGrant: { status: "granted", agentUserId: OTHER_AGENT },
       });
+    });
+
+    it("a LATE history row never picks the asker: the slot's own stamp does (review of #1933)", async () => {
+      const secretId = await seedSecret({ userId: OWNER });
+      const { sessionId } = await seedSession([slotFor(secretAsk())]);
+      // AGENT asked an hour ago and was answered; OTHER_AGENT handed the slot
+      // over again, but its `slot_asked` and the `slot_answered` facts are
+      // still owed (delivered after commit: late, retried or parked). The
+      // history alone says AGENT asked this very ask.
+      await recordAskedRow(sessionId, secretAsk(), AGENT, LABEL, 60);
+      await stampAsker(sessionId, OTHER_AGENT);
+      const r = await answerSecret(sessionId, secretId);
+      expect(r).toMatchObject({
+        status: "answered",
+        secretGrant: { status: "granted", agentUserId: OTHER_AGENT },
+      });
+      expect((await grantsFor(secretId)).map((g) => g.granted_to)).toEqual([
+        OTHER_AGENT,
+      ]);
+    });
+
+    it("no stamp on the slot: no read, whatever the history says", async () => {
+      const secretId = await seedSecret({ userId: OWNER });
+      const { sessionId } = await seedSession([slotFor(secretAsk())]);
+      await recordAskedRow(sessionId, secretAsk(), AGENT);
+      const r = await answerSecret(sessionId, secretId);
+      expect(r).toMatchObject({
+        status: "answered",
+        secretGrant: { status: "refused", reason: "agent_unknown" },
+      });
+      expect(await grantsFor(secretId)).toHaveLength(0);
     });
 
     it("the agent the person was shown must still be the asker: anyone else gets nothing", async () => {

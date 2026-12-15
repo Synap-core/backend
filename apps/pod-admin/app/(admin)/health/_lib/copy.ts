@@ -9,7 +9,40 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   title: "Pod health",
   description:
-    "Memory, disks and the database against their alert thresholds, and what frees room.",
+    "What needs a look in this pod: its work, its reactions and its machine.",
+
+  "analyze.run": "Analyze with AI",
+  "analyze.more": "More ways to analyze",
+  "analyze.again": "Analyze again",
+  "analyze.scope.whole": "Analyze the whole pod",
+  "analyze.scope.work": "Analyze its work only",
+  "analyze.scope.reactions": "Analyze its reactions only",
+  "analyze.reading": "Checking for an analysis",
+  "analyze.failed": "Couldn’t check the analysis",
+  "analyze.retry": "Retry",
+  "analyze.live": "Analyzing…",
+  "analyze.openRun": "Open run",
+  "analyze.review": "Review the pack",
+  "analyze.blocked":
+    "Nothing ran: the analysis needs skills that aren’t enabled yet",
+  "analyze.blocked.skills": "Enable {skills} in Tools, then analyze again.",
+  "analyze.proposed": "The analysis waits for review before it runs",
+  "analyze.draft": "The analysis is a draft until you accept it",
+  "analyze.notStarted": "The analysis didn’t start",
+  "analyze.runFailed": "The analysis wasn’t started. Try again.",
+  "analyze.open": "Open",
+
+  "sections.label": "Work and reactions",
+  "sections.frame": "Pod health sections",
+  "sections.noBundle":
+    "This pod has no renderers yet, so its health marks can’t be drawn.",
+  "sections.noCell":
+    "This pod’s renderers don’t draw health yet. They update on their own.",
+  "sections.renderers": "Open renderers",
+
+  "machine.title": "Machine",
+  "machine.details.show": "Readings and what frees room",
+  "machine.details.hide": "Hide readings",
   "read.failed": "Couldn’t read this pod’s health.",
   "read.unreadable": "The pod sent an answer this page can’t read.",
   updated: "Checked {when}",
@@ -58,6 +91,7 @@ export const en = {
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
   "reading.search": "Search",
+  "reading.console": "Console",
 
   "disk.data": "The data disk",
   "disk.docker": "The apps disk",
@@ -94,6 +128,13 @@ export const en = {
     "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
+  "detail.console.ok": "Answering",
+  "detail.console.okErrors":
+    "Answering. {n, plural, one {# page render} other {# page renders}} failed in the last minute, below the alert line",
+  "detail.console.degraded":
+    "Failing page renders: {n} in the last minute. Last error digest {digest}. The console keeps no message, only this digest",
+  "detail.console.cannotTell":
+    "Could not be read from the pod, so its state is not known. This is not a sign it is healthy",
   "detail.readings.fresh": "Last reading {when}",
   "detail.readings.stale": "Last reading {when}",
   "detail.readings.unreadable": "The readings file can’t be read",
@@ -173,7 +214,41 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   title: "Santé du pod",
   description:
-    "La mémoire, les disques et la base de données face à leurs seuils d’alerte, et ce qui libère de la place.",
+    "Ce qui demande un coup d’œil dans ce pod : son travail, ses réactions et sa machine.",
+
+  "analyze.run": "Analyser avec l’IA",
+  "analyze.more": "Autres analyses",
+  "analyze.again": "Analyser à nouveau",
+  "analyze.scope.whole": "Analyser tout le pod",
+  "analyze.scope.work": "Analyser seulement son travail",
+  "analyze.scope.reactions": "Analyser seulement ses réactions",
+  "analyze.reading": "Recherche d’une analyse",
+  "analyze.failed": "Impossible de vérifier l’analyse",
+  "analyze.retry": "Réessayer",
+  "analyze.live": "Analyse en cours…",
+  "analyze.openRun": "Ouvrir l’exécution",
+  "analyze.review": "Examiner le lot",
+  "analyze.blocked":
+    "Rien n’a été lancé : l’analyse a besoin de compétences qui ne sont pas encore activées",
+  "analyze.blocked.skills":
+    "Activez {skills} dans Outils, puis relancez l’analyse.",
+  "analyze.proposed": "L’analyse attend d’être examinée avant de démarrer",
+  "analyze.draft": "L’analyse est un brouillon jusqu’à ce que vous l’acceptiez",
+  "analyze.notStarted": "L’analyse n’a pas démarré",
+  "analyze.runFailed": "L’analyse n’a pas été lancée. Réessayez.",
+  "analyze.open": "Ouvrir",
+
+  "sections.label": "Travail et réactions",
+  "sections.frame": "Sections de santé du pod",
+  "sections.noBundle":
+    "Ce pod n’a pas encore d’affichages : ses marques de santé ne peuvent pas être dessinées.",
+  "sections.noCell":
+    "Les affichages de ce pod ne dessinent pas encore la santé. Ils se mettent à jour d’eux-mêmes.",
+  "sections.renderers": "Ouvrir les affichages",
+
+  "machine.title": "Machine",
+  "machine.details.show": "Mesures et ce qui libère de la place",
+  "machine.details.hide": "Masquer les mesures",
   "read.failed": "Impossible de lire la santé de ce pod.",
   "read.unreadable":
     "Le pod a envoyé une réponse que cette page ne sait pas lire.",
@@ -227,6 +302,7 @@ export const fr: Catalog<typeof en> = {
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
   "reading.search": "Recherche",
+  "reading.console": "Console",
 
   "disk.data": "Le disque des données",
   "disk.docker": "Le disque des applications",
@@ -265,6 +341,13 @@ export const fr: Catalog<typeof en> = {
     "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
+  "detail.console.ok": "Répond",
+  "detail.console.okErrors":
+    "Répond. {n, plural, one {# affichage de page a échoué} other {# affichages de page ont échoué}} dans la dernière minute, sous le seuil d’alerte",
+  "detail.console.degraded":
+    "Des affichages de page échouent : {n} dans la dernière minute. Dernière empreinte d’erreur {digest}. La console ne garde aucun message, seulement cette empreinte",
+  "detail.console.cannotTell":
+    "Illisible depuis le pod : son état n’est pas connu. Ce n’est pas un signe qu’elle va bien",
   "detail.readings.fresh": "Dernière mesure {when}",
   "detail.readings.stale": "Dernière mesure {when}",
   "detail.readings.unreadable": "Le fichier des mesures est illisible",

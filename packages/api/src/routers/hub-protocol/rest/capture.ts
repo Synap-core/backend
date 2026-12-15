@@ -20,6 +20,7 @@ import { getDefaultActiveService } from "../../../utils/intelligence-routing.js"
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
 import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
+import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
@@ -172,6 +173,11 @@ const CorpusJobStatusSchema = z.object({
    * session, and on pods older than the field.
    */
   sessionId: z.string().nullable().optional(),
+  /**
+   * True when the run's progress could not be read: `progress` is then null
+   * and UNMEASURED, never "no progress". Absent otherwise.
+   */
+  progressUnreadable: z.boolean().optional(),
   progress: z
     .object({
       state: z.enum(RUN_PROGRESS_STATES),
@@ -181,11 +187,34 @@ const CorpusJobStatusSchema = z.object({
       filesFailed: z.number().nullable(),
       chunk: z.number().optional(),
       chunks: z.number().optional(),
+      /** Why a failed run stopped, when it was a refusal a person can act on. */
+      reason: z.string().optional(),
       updatedAt: z.string(),
     })
     .nullable()
     .optional(),
 });
+
+/**
+ * The job output a poller may read: a COMPLETED job's ImportCorpusResult,
+ * projected to its declared keys. A failed job's pg-boss output is the thrown
+ * error serialized (message, stack): internal detail that never leaves the
+ * pod (the run's progress says a refusal in words, `progress.reason`).
+ */
+export function corpusJobOutputForPoll(
+  state: string,
+  output: unknown
+): Record<string, unknown> | null {
+  if (state !== "completed" || !output || typeof output !== "object") {
+    return null;
+  }
+  const o = output as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(CorpusJobOutputSchema.unwrap().shape)) {
+    if (o[k] !== undefined) out[k] = o[k];
+  }
+  return out;
+}
 
 /** A pg-boss timestamp (a Date from node-postgres) as ISO, or null. */
 function isoOrNull(value: unknown): string | null {
@@ -553,6 +582,16 @@ export function registerCaptureRoutes(app: HubHono): void {
       if (!job || job.userId !== userId) {
         return c.json({ error: "No such corpus-import job" }, 404);
       }
+      // A scoped key reads only the job IT queued (the enqueue door stamps
+      // its key on the job): the person's other runs stay out of its reach.
+      // Without this door a scoped key (an agent's, the CLI's computer key)
+      // could not follow its own import at all (dogfood 14 Dec 2026).
+      if (
+        isFencedGrant(getRequestGrant()) &&
+        (!job.apiKeyId || job.apiKeyId !== getRequestApiKeyId())
+      ) {
+        return c.json({ error: "No such corpus-import job" }, 404);
+      }
 
       // ADDITIVE: the job's own output — the worker's ImportCorpusResult
       // (proposalId + quality counts + warn/blocker findings). Without it
@@ -560,26 +599,40 @@ export function registerCaptureRoutes(app: HubHono): void {
       // 1 of 3 files and recorded filesFailed: 2 on the proposal was reported
       // as a clean success. Absence (older pod, or job not finished) is
       // `null` = UNKNOWN, and consumers must not read it as "nothing failed".
-      const output =
-        (job.output as Record<string, unknown> | null | undefined) ?? null;
+      // Only a COMPLETED job's result, projected: a failed job's pg-boss
+      // output is its serialized error (stack included).
+      const output = corpusJobOutputForPoll(job.state, job.output);
 
-      // ADDITIVE: why a job has not started. A run sat 49 minutes in
-      // `created` and the poller could print nothing but that word.
+      // ADDITIVE: why a job has not started (a run sat 49 minutes in
+      // `created` and the poller could print nothing but that word), and the
+      // run session's progress (one run = one session). Read together; a
+      // failed progress read degrades that field (`progressUnreadable`),
+      // never the whole answer.
       const waitingState = job.state === "created" || job.state === "retry";
+      const [counts, progressRead] = await Promise.all([
+        waitingState ? readCorpusQueueCounts(getBoss()) : null,
+        job.sessionId
+          ? readCorpusRunProgress(job.sessionId, userId).then(
+              (progress) => ({ ok: true as const, progress }),
+              (err: unknown) => {
+                logger.warn(
+                  { err, jobId, sessionId: job.sessionId },
+                  "corpus job poll: run progress unreadable"
+                );
+                return { ok: false as const, progress: null };
+              }
+            )
+          : { ok: true as const, progress: null },
+      ]);
       const waiting = waitingState
         ? describeCorpusWait({
             state: job.state,
             createdOn: job.createdOn,
             now: Date.now(),
-            counts: await readCorpusQueueCounts(getBoss()),
+            counts,
           })
         : null;
-
-      // ADDITIVE: the run session (one run = one session) and the progress
-      // the job writes on it while it runs.
-      const progress = job.sessionId
-        ? await readCorpusRunProgress(job.sessionId, userId)
-        : null;
+      const progress = progressRead.progress;
 
       return c.json({
         jobId,
@@ -591,6 +644,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         output,
         sessionId: job.sessionId ?? null,
         progress,
+        ...(progressRead.ok ? {} : { progressUnreadable: true }),
       });
     } catch (err) {
       logger.error({ err, userId, jobId }, "GET /import/corpus-job failed");

@@ -225,6 +225,63 @@ describe("planReimport", () => {
     ]);
   });
 
+  it("a legacy note's first keyed run records its baseline; the next run reads the file's own edits", () => {
+    // Run N (keyed, first): the note made before stable keys was linked by
+    // name and got `sourcePath` + `importFieldHashes`, no `contentHash`
+    // (`planImportIdentities`, baselineForLinked). The pod's stage differs.
+    const legacyFile = note("t9", "Legacy", {
+      content: "file body",
+      stage: "draft",
+    });
+    const baseline = importFieldHashesOf(legacyFile);
+    const knownLegacy = indexImportSourceLinks([
+      link("legacy.md", "e-legacy", null),
+    ]);
+    const current = (content: string) =>
+      new Map([
+        [
+          "e-legacy",
+          {
+            title: "Legacy",
+            properties: {
+              content,
+              stage: "review",
+              sourcePath: "legacy.md",
+              importFieldHashes: baseline,
+            },
+          },
+        ],
+      ]);
+    // Run N+1, file unchanged: nothing filed, no conflict.
+    const same = planReimport({
+      operations: [legacyFile],
+      provider: PROVIDER,
+      files: [{ path: "legacy.md", contentHash: "h-legacy", ref: "t9" }],
+      known: knownLegacy,
+      currentByEntityId: current("file body"),
+    });
+    expect(same.operations).toEqual([]);
+    expect(same.summary).toMatchObject({ changed: 0, conflicts: 0 });
+    // Run N+2, the file's body edited: updated, the pod's stage kept.
+    const edited = planReimport({
+      operations: [
+        note("t9", "Legacy", { content: "edited body", stage: "draft" }),
+      ],
+      provider: PROVIDER,
+      files: [{ path: "legacy.md", contentHash: "h-legacy-2", ref: "t9" }],
+      known: knownLegacy,
+      currentByEntityId: current("file body"),
+    });
+    expect(edited.operations[0]).toMatchObject({
+      op: "update_entity",
+      entityId: "e-legacy",
+      patch: {
+        properties: { content: "edited body", contentHash: "h-legacy-2" },
+      },
+    });
+    expect(edited.summary.conflicts).toBe(0);
+  });
+
   it("leaves a pod edit alone when the file did not change that field", () => {
     const quiet = planReimport({
       operations: [

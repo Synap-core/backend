@@ -86,6 +86,8 @@ export interface ImportCorpusJobDeps {
   ) => Promise<void>;
   /** Is the queuing key still active (not revoked, not expired)? */
   keyActive?: (apiKeyId: string) => Promise<boolean>;
+  /** The run session a proposal was filed in (test seam). */
+  proposalSession?: (proposalId: string) => Promise<string | null>;
   /** Close the run session through the one close door (test seam). */
   closeRun?: (
     sessionId: string,
@@ -213,6 +215,22 @@ async function roomNotice(
   }
 }
 
+/** The run session a proposal was filed in; null when unreadable. */
+async function proposalSessionOf(proposalId: string): Promise<string | null> {
+  try {
+    const { db, proposals, eq } = await import("@synap/database");
+    const [row] = await db
+      .select({ sessionId: proposals.sessionId })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId))
+      .limit(1);
+    return row?.sessionId ?? null;
+  } catch (err) {
+    logger.warn({ err, proposalId }, "import corpus: proposal session unread");
+    return null;
+  }
+}
+
 /** The one close door; a close that fails is logged, never fails the run. */
 async function closeRunSession(
   sessionId: string,
@@ -254,6 +272,22 @@ function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
   return `Import finished: ${read}${lost}. The result is waiting for your review.`;
 }
 
+/**
+ * The words of a REFUSAL a person can act on (the run's items need a home, a
+ * workspace outside the key's grant): a `FORBIDDEN` or `BAD_REQUEST` the
+ * import doors throw with a message written for them. `null` for any other
+ * failure, whose text can carry database or internal detail and stays in the
+ * pod's log. Pure.
+ */
+export function actionableRefusalOf(err: unknown): string | null {
+  const e = err as { name?: unknown; code?: unknown; message?: unknown } | null;
+  if (!e || e.name !== "TRPCError") return null;
+  if (e.code !== "FORBIDDEN" && e.code !== "BAD_REQUEST") return null;
+  return typeof e.message === "string" && e.message.trim()
+    ? e.message.trim().slice(0, 1000)
+    : null;
+}
+
 export async function runImportCorpusJob(
   p: ImportCorpusPayload,
   meta: ImportCorpusJobMeta,
@@ -269,7 +303,10 @@ export async function runImportCorpusJob(
   const progress = (
     state: RunProgress["state"],
     counts: Partial<
-      Pick<RunProgress, "filesProcessed" | "filesFailed" | "chunk" | "chunks">
+      Pick<
+        RunProgress,
+        "filesProcessed" | "filesFailed" | "chunk" | "chunks" | "reason"
+      >
     > = {}
   ): RunProgress => ({
     state,
@@ -280,6 +317,7 @@ export async function runImportCorpusJob(
     ...(counts.chunk !== undefined && counts.chunks !== undefined
       ? { chunk: counts.chunk, chunks: counts.chunks }
       : {}),
+    ...(counts.reason ? { reason: counts.reason } : {}),
     updatedAt: new Date().toISOString(),
   });
 
@@ -327,13 +365,18 @@ export async function runImportCorpusJob(
       { err, jobId: meta.jobId, sessionId: p.sessionId ?? null },
       "import corpus: run failed"
     );
+    // A refusal the person can act on is said where they look (the room and
+    // the poll's progress); any other cause stays in the pod's log.
+    const refused = actionableRefusalOf(err);
     await notice(
       p.sessionId ?? null,
-      `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
+      refused
+        ? `Import refused (job ${meta.jobId}): ${refused}`
+        : `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
       `${key}:failed`
     );
     await recordRun(p.sessionId ?? null, p.userId, {
-      progress: progress("failed"),
+      progress: progress("failed", refused ? { reason: refused } : {}),
     });
     // Rethrown: pg-boss fails the job, and the poller reads `failed`.
     throw err;
@@ -389,6 +432,21 @@ export async function runImportCorpusJob(
   // happened.
   if (!res.proposalId && res.reimport && runSessionId) {
     await closeRun(runSessionId, p.userId, finishedLine(res, total));
+  }
+  // The same import already waits for review in ANOTHER run: this run filed
+  // nothing and has nothing left to do. It closes, naming that run, instead
+  // of staying at "Structure" forever (finding 69ba4898).
+  if (res.deduplicated && res.proposalId && runSessionId) {
+    const owner = await (deps.proposalSession ?? proposalSessionOf)(
+      res.proposalId
+    );
+    if (owner && owner !== runSessionId) {
+      await closeRun(
+        runSessionId,
+        p.userId,
+        `Import finished: this same import already waits for review in run ${owner}; nothing new was filed here.`
+      );
+    }
   }
   return output;
 }

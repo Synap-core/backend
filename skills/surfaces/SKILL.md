@@ -37,7 +37,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 1. **Find.** `synap_find_surfaces` with `kind` and `id` (the object's anchor) lists what the object already carries: its kind's renderers, the surfaces attached to it, its body document, views pinned to it, its home or start page, session outputs and Sites. A store it could not read comes back under `unavailable`: that is not "nothing there". Then `synap_list_views` and `synap_list_cells`. Reuse or extend; never make a twin.
 2. **Choose the body** with the table in "Which body", and say in one line which one and why.
-3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). A document that holds a `:::synap-ask` is created without `attachTo`, then attached with `synap_attach_surface`. Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
+3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). A document that holds a `:::synap-ask` is created without `attachTo`, then attached with `synap_attach_surface`. **A Home is any surface**: what a space or a project opens on is one view, document or cell, set with `synap_set_start_page` (`workspaceId` or `projectId`, then `viewId`, `documentId` or `cellKey`) or with `synap_attach_surface` in `slot: "detail"`; with none set it shows the invitation. Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
 4. **Inspect it** before you hand it over: `synap_inspect_surface` with `kind` (`cell`, `document` or `view`) and `typeKey` or `id` (a cell by `typeKey`, a document or a view by `id`) reports section by section: the reads it made, hard-coded colours instead of tokens, accessibility, and the render. A section it could not check comes back `unavailable` (the render always does on the pod: it has no headless renderer), and that is not a pass: open the surface yourself for what it could not see. Fix what it names first.
 5. **Hand over**: give the person the open link the reply carries, `/open/<kind>/<id>?surface=<id>` for an attached surface, `/open/<id>` otherwise. An agent's write is a proposal: `proposed` is success; pass the review link on, never retry.
 
@@ -316,7 +316,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 33. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 34. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -371,6 +371,9 @@ Frame contract 33. Every op a frame may declare in `reads` and ask with `window.
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
 - `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
 - `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
+- `chat.channel`: `channelId`, `includeContext`
+- `chat.messages`: `channelId`, `cursor`, `limit`
+- `chat.members`: `channelId`
 
 <!-- generated:frame-read-ops:end -->
 

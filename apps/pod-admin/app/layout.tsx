@@ -6,7 +6,13 @@ import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
 import { navCollapsedScript } from "../lib/nav-collapsed";
+import { serverPodUrl } from "../lib/public-pod-url";
 import { CONSOLE_ROLE_HEADER, parseConsoleRole } from "../lib/route-policy";
+import {
+  PUBLIC_PAGE_COPY,
+  PUBLIC_PAGE_HEADER,
+  publicCopyLocale,
+} from "../lib/public-copy";
 
 /**
  * SELF-HOSTED, deliberately — `next/font/google` fetches from
@@ -74,11 +80,6 @@ export const metadata: Metadata = {
 // time and expose only that safe, browser-required value to client modules.
 export const dynamic = "force-dynamic";
 
-function runtimeConfigScript(): string {
-  const podUrl = process.env.POD_PUBLIC_URL?.trim() ?? "";
-  return `window.__SYNAP_POD_ADMIN_RUNTIME__=${JSON.stringify({ podUrl }).replace(/</g, "\\u003c")};`;
-}
-
 export default async function RootLayout({
   children,
 }: {
@@ -94,9 +95,16 @@ export default async function RootLayout({
   // The role the proxy found, for the command bar (absent where it did not
   // ask, read as `member`).
   const consoleRole = parseConsoleRole(h.get(CONSOLE_ROLE_HEADER));
+  // A published copy (`/d/<token>`): the proxy marked it, and its page mounts
+  // nothing that reads the pod but the copy's public read.
+  const publicPage = h.get(PUBLIC_PAGE_HEADER) === PUBLIC_PAGE_COPY;
+  // Its language is the reader's, from their browser's Accept-Language.
+  const publicLocale = publicPage
+    ? publicCopyLocale(h.get("accept-language"))
+    : undefined;
   return (
     <html
-      lang="en"
+      lang={publicLocale ?? "en"}
       suppressHydrationWarning
       className={`${geist.variable} ${fraunces.variable} ${jetMono.variable}`}
     >
@@ -104,9 +112,14 @@ export default async function RootLayout({
         suppressHydrationWarning
         className="bg-background text-foreground antialiased min-h-screen font-sans"
       >
-        <script dangerouslySetInnerHTML={{ __html: runtimeConfigScript() }} />
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
-        <Providers identityId={identityId} consoleRole={consoleRole}>
+        <Providers
+          podUrl={serverPodUrl()}
+          identityId={publicPage ? null : identityId}
+          consoleRole={consoleRole}
+          publicPage={publicPage}
+          publicLocale={publicLocale}
+        >
           {children}
         </Providers>
       </body>

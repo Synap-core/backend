@@ -45,6 +45,7 @@ import { formatBytes } from "@synap-core/types/value-format";
 import { deliverableOwedBy } from "@synap-core/types/units";
 import { resolvePodOwnerUserId } from "../capabilities/pod-owner.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
+import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { reconcileOwedSince } from "../focus-sessions/update-session.js";
 import {
   readHostActionsStatus,
@@ -327,7 +328,8 @@ async function writeSlots(
   };
   await updateExpectedOutputsLocked(sessionId, (current) => {
     write.before = current;
-    write.after = applySlotOps(current, ops, now);
+    const next = applySlotOps(current, ops, now);
+    write.after = next && fileAskList(current, next, { door: "pod_care" });
     return write.after;
   });
   // A card nobody was watching for: the owner is told once. Keeping it

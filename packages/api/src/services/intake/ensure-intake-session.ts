@@ -44,6 +44,7 @@ import {
 import type { SessionWorkspaceRung } from "@synap/database";
 import { resolveVerifiedSessionId } from "../../routers/hub-protocol/_middleware/session.js";
 import {
+  ensureImportPlaybook,
   resolveImportPlaybookBinding,
   type ImportPlaybookBinding,
 } from "../import/import-playbook.js";
@@ -229,24 +230,48 @@ export function readIntakeClarification(
   return c as IntakeClarification;
 }
 
+/** What the room of a run minted unbound because "Import" is taken says. */
+export const IMPORT_NAME_TAKEN_NOTICE =
+  'This import does not follow the Import playbook: a playbook of yours is already named "Import". Rename it to bind the next imports.';
+
 /**
  * The playbook an import run is minted following: the pod's Import playbook,
  * named by THIS door (decision 1ca54306; the pod binds no default playbook,
- * decision 5e458389, so a capture run follows none). A failed read mints the
- * run unbound and says so in the log: the run still has its room.
+ * decision 5e458389, so a capture run follows none). On a fresh pod whose
+ * boot seed was skipped (no owner yet), the first import seeds it
+ * (`ensureImportPlaybook`, create-only: an archived one stays archived). A
+ * person's own playbook named "Import" leaves the run unbound, said in the
+ * log and (`nameTaken`) in the run's room. A failed read mints the run
+ * unbound and says so in the log: the run still has its room.
  */
 async function followedPlaybookFor(
   door: IntakeDoor
-): Promise<ImportPlaybookBinding | null> {
-  if (door !== "import") return null;
+): Promise<{ binding: ImportPlaybookBinding | null; nameTaken: boolean }> {
+  if (door !== "import") return { binding: null, nameTaken: false };
   try {
-    return await resolveImportPlaybookBinding();
+    const bound = await resolveImportPlaybookBinding();
+    if (bound) return { binding: bound, nameTaken: false };
+    const seeded = await ensureImportPlaybook();
+    if (seeded.status === "name_taken") {
+      logger.warn(
+        seeded,
+        "import run minted without the Import playbook: a pod-wide playbook named Import already exists"
+      );
+      return { binding: null, nameTaken: true };
+    }
+    return {
+      binding:
+        seeded.status === "created"
+          ? await resolveImportPlaybookBinding()
+          : null,
+      nameTaken: false,
+    };
   } catch (err) {
     logger.warn(
       { err },
       "import run minted without the Import playbook: its read failed"
     );
-    return null;
+    return { binding: null, nameTaken: false };
   }
 }
 
@@ -335,7 +360,9 @@ export async function ensureIntakeSession(
         };
       }
     }
-    const followed = await followedPlaybookFor(input.door);
+    const { binding: followed, nameTaken } = await followedPlaybookFor(
+      input.door
+    );
     const opened = await openRunSession({
       userId: input.userId,
       goal: normalizeGoal(input.goal),
@@ -376,6 +403,23 @@ export async function ensureIntakeSession(
         },
       },
     });
+    if (nameTaken && !opened.reused) {
+      // Best-effort: a room line that cannot post never fails the mint.
+      try {
+        const { postSessionNotice } =
+          await import("../agent-dispatch/binding-call.js");
+        await postSessionNotice(
+          opened.sessionId,
+          IMPORT_NAME_TAKEN_NOTICE,
+          `import-name-taken:${opened.sessionId}`
+        );
+      } catch (err) {
+        logger.warn(
+          { err, sessionId: opened.sessionId },
+          "import run: the unbound notice was not posted"
+        );
+      }
+    }
     return {
       status: "minted",
       sessionId: opened.sessionId,

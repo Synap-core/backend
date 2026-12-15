@@ -316,3 +316,123 @@ describe("a kind that leads its page with its attached page", () => {
     });
   });
 });
+
+// `document` is BOTH an entity kind's slug on real pods (the founder's pod
+// has one, pod-wide) and, since Look picker slice 3, a renderer target (a
+// document's own look). The target is read BY TARGET, so the entity kind
+// keeps answering under its slug.
+describe("the entity kind `document` and a document's own look", () => {
+  const ENTITY_DOC = randomUUID(); // an entity record of kind `document`
+  const ENTITY_DOC_LOOK = randomUUID(); // its own page, a cell in W
+  const DOC = randomUUID(); // a document (documents table) in W
+  const DOC_LOOK = randomUUID(); // its look, a cell in W
+  const REPORT_CELL = "cell:acme:report";
+
+  beforeAll(async () => {
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title) values ($1,$2,$3,'document','Signed lease')`,
+      [ENTITY_DOC, ALICE, W]
+    );
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,$3,'Board memo','markdown')`,
+      [DOC, ALICE, W]
+    );
+    await q(
+      `insert into cell_instances (id, workspace_id, user_id, cell_type, config)
+       values ($1,$2,$3,$4,'{}'::jsonb), ($5,$2,$3,$6,'{"tone":"plain"}'::jsonb)`,
+      [ENTITY_DOC_LOOK, W, ALICE, PAGE_CELL, DOC_LOOK, REPORT_CELL]
+    );
+  });
+
+  it("an entity record of kind `document` still opens on its own attached look", async () => {
+    await surfaces().attach({
+      anchor: { kind: "entity", id: ENTITY_DOC },
+      surface: { type: "cell_instance", id: ENTITY_DOC_LOOK },
+      slot: "detail",
+    });
+    const answer = await profilesRouter
+      .createCaller(ctx(ALICE))
+      .getEffectiveRenderers({
+        profileSlug: "document",
+        contentKind: "entity-detail",
+        subjectId: ENTITY_DOC,
+      });
+    expect(answer.attached?.["entity-detail"]).toMatchObject({
+      surface: { type: "cell_instance", id: ENTITY_DOC_LOOK },
+      body: "cell",
+      cellKey: PAGE_CELL,
+    });
+  });
+
+  it("a document's own look is read by target and draws the document", async () => {
+    await surfaces().attach({
+      anchor: { kind: "document", id: DOC },
+      surface: { type: "cell_instance", id: DOC_LOOK },
+      slot: "detail",
+    });
+    const answer = await profilesRouter
+      .createCaller(ctx(ALICE))
+      .getEffectiveRenderers({
+        target: { kind: "document", id: DOC },
+        contentKind: "entity-detail",
+      });
+    expect(answer.attached?.["entity-detail"]).toEqual({
+      surface: { type: "cell_instance", id: DOC_LOOK },
+      body: "cell",
+      cellKey: REPORT_CELL,
+      props: { tone: "plain" },
+    });
+    const editor = { kind: "cell", cellKey: "cell:bundle:document" };
+    expect(
+      resolveObjectRenderer({
+        subject: {
+          kind: "document",
+          documentId: DOC,
+          documentType: "markdown",
+        },
+        effective: { state: "ok", result: answer },
+        installed: (key) =>
+          key === REPORT_CELL
+            ? { key, runtime: "frame", contentKind: "document", viewTypes: [] }
+            : undefined,
+        host: { localFallback: () => editor },
+      })
+    ).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: REPORT_CELL, props: { tone: "plain" } },
+      via: "attached-surface",
+      readFailed: false,
+    });
+    // Someone who cannot see the document reads no look.
+    const outsider = await profilesRouter
+      .createCaller(ctx(CAROL))
+      .getEffectiveRenderers({ target: { kind: "document", id: DOC } });
+    expect(outsider.attached).toBe(null);
+  });
+
+  it("a document's detail slot holds a cell only: a view there is refused", async () => {
+    await expect(
+      surfaces().attach({
+        anchor: { kind: "document", id: DOC },
+        surface: { type: "view", id: VIEW },
+        slot: "detail",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // The cell look is untouched.
+    const answer = await profilesRouter
+      .createCaller(ctx(ALICE))
+      .getEffectiveRenderers({ target: { kind: "document", id: DOC } });
+    expect(answer.attached?.["entity-detail"]).toMatchObject({
+      cellKey: REPORT_CELL,
+    });
+  });
+
+  it("profileSlug and target together are refused", async () => {
+    await expect(
+      profilesRouter.createCaller(ctx(ALICE)).getEffectiveRenderers({
+        profileSlug: "document",
+        target: { kind: "document", id: DOC },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});

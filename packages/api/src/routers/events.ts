@@ -44,6 +44,13 @@ import {
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import type { EventType } from "@synap/events";
 import { randomUUID } from "crypto";
+import { personTimeZone } from "@synap/database";
+import {
+  DAY_MS,
+  isTimeZone,
+  periodStartIn,
+  shiftPeriodIn,
+} from "@synap-core/types/time";
 
 /**
  * The lifecycle families a lens page's Happened reads as data lines — the
@@ -165,52 +172,18 @@ const TimeSeriesPeriodSchema = z.enum(["day", "week", "month"]);
 
 type TimeSeriesPeriod = z.infer<typeof TimeSeriesPeriodSchema>;
 
-function getBucketStart(date: Date, period: TimeSeriesPeriod): Date {
-  const next = new Date(date);
-  if (period === "day") {
-    next.setHours(0, 0, 0, 0);
-    return next;
-  }
-  if (period === "month") {
-    next.setDate(1);
-    next.setHours(0, 0, 0, 0);
-    return next;
-  }
-  const day = next.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  next.setDate(next.getDate() + diff);
-  next.setHours(0, 0, 0, 0);
-  return next;
-}
-
-function addPeriod(date: Date, period: TimeSeriesPeriod, amount: number): Date {
-  const next = new Date(date);
-  if (period === "day") next.setDate(next.getDate() + amount);
-  else if (period === "week") next.setDate(next.getDate() + amount * 7);
-  else next.setMonth(next.getMonth() + amount);
-  return getBucketStart(next, period);
-}
-
-function defaultRange(period: TimeSeriesPeriod): { from: Date; to: Date } {
+/**
+ * The window a chart shows when it names none: the last 14 days, or 12 weeks
+ * or months, ending with the current one, cut in the reader's zone `tz`.
+ */
+function defaultRange(
+  period: TimeSeriesPeriod,
+  tz: string
+): { from: Date; to: Date } {
   const bucketCount = period === "day" ? 14 : 12;
-  const end = addPeriod(getBucketStart(new Date(), period), period, 1);
-  const from = addPeriod(end, period, -bucketCount);
+  const end = shiftPeriodIn(new Date(), period, 1, tz);
+  const from = shiftPeriodIn(end, period, -bucketCount, tz);
   return { from, to: end };
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function recordProfileSlug(value: unknown): string | undefined {
-  const record = asRecord(value);
-  const direct = record.profileSlug ?? record.profile_slug ?? record.type;
-  if (typeof direct === "string") return direct;
-  const entity = asRecord(record.entity);
-  const nested = entity.profileSlug ?? entity.profile_slug ?? entity.type;
-  return typeof nested === "string" ? nested : undefined;
 }
 
 type VisibleEventsFilters = Omit<
@@ -240,7 +213,11 @@ async function readVisibleEvents(
   const userId = requireUserId(ctx.userId);
   const read = await getEventRepository().searchEvents({
     ...filters,
-    visibleWhere: eventVisibleWhereFor(ctx),
+    // One session asked: the floor checks that session once (finding 0e616b68).
+    visibleWhere: eventVisibleWhereFor(
+      ctx,
+      filters.sessionId ? { sessionId: filters.sessionId } : {}
+    ),
   });
   const events = await omitUnreadableSessionEvents(read, {
     userId,
@@ -823,6 +800,14 @@ export const eventsRouter = router({
         profileSlug: z.string().optional(),
         eventTypes: z.array(z.string().min(1)).optional(),
         period: TimeSeriesPeriodSchema.default("week"),
+        /**
+         * The IANA zone days, weeks and months are cut in. Default: the
+         * person's own zone (`users.timezone`).
+         */
+        timeZone: z
+          .string()
+          .refine(isTimeZone, "an IANA time zone name, e.g. Europe/Paris")
+          .optional(),
         range: z
           .object({
             from: z.coerce.date(),
@@ -851,61 +836,66 @@ export const eventsRouter = router({
         }
       }
 
-      const fallbackRange = defaultRange(input.period);
-      const fromDate = input.range?.from ?? fallbackRange.from;
+      const tz = input.timeZone ?? (await personTimeZone(db, userId));
+      const fallbackRange = defaultRange(input.period, tz);
+      const askedFrom = input.range?.from ?? fallbackRange.from;
       const toDate = input.range?.to ?? fallbackRange.to;
+      // The time caps (`TIME_READ_CAPS`, one ladder per scope): a chart of
+      // one named subject of a named type reads up to a year, a narrower
+      // scope less. A wider ask is cut to its latest whole periods within
+      // the cap, and says so (`truncated`), never silently.
+      const maxDays = happenedWindowMaxDays({
+        subjectIds: input.subjectId ? 1 : 0,
+        subjectTypes: Boolean(input.subjectType),
+        types: Boolean(input.eventTypes?.length),
+      });
+      const capFrom = new Date(toDate.getTime() - maxDays * DAY_MS);
+      const truncated = askedFrom.getTime() < capFrom.getTime();
+      // Not cut: the first bucket is the period `askedFrom` falls in, counted
+      // from `askedFrom` on. Cut: the first WHOLE period inside the cap.
+      let fromDate = askedFrom;
+      let firstBucket = periodStartIn(askedFrom, input.period, tz);
+      if (truncated) {
+        firstBucket = periodStartIn(capFrom, input.period, tz);
+        if (firstBucket.getTime() < capFrom.getTime()) {
+          firstBucket = shiftPeriodIn(firstBucket, input.period, 1, tz);
+        }
+        fromDate = firstBucket;
+      }
       const bucketStarts: Date[] = [];
       for (
-        let cursor = getBucketStart(fromDate, input.period);
+        let cursor = firstBucket;
         cursor.getTime() < toDate.getTime();
-        cursor = addPeriod(cursor, input.period, 1)
+        cursor = shiftPeriodIn(cursor, input.period, 1, tz)
       ) {
         bucketStarts.push(cursor);
       }
 
-      const buckets = new Map(
-        bucketStarts.map((start) => [start.toISOString(), 0])
-      );
-      const events = await eventRepo.searchEvents({
+      // Counted in SQL, bucketed in the zone: every event of the window
+      // counts (the previous read stopped at 5,000 rows, newest first, and
+      // said nothing).
+      const counts = await eventRepo.countEventsPerPeriod({
         userId,
-        workspaceId: input.workspaceId,
-        subjectId: input.subjectId,
-        subjectType: input.subjectType,
         fromDate,
         toDate,
-        limit: 5000,
+        period: input.period,
+        timeZone: tz,
+        workspaceId: input.workspaceId,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId,
+        eventTypes: input.eventTypes,
+        profileSlug: input.profileSlug,
       });
-      const eventTypeSet = input.eventTypes?.length
-        ? new Set(input.eventTypes)
-        : null;
-
-      for (const event of events) {
-        if (eventTypeSet && !eventTypeSet.has(event.eventType)) continue;
-        if (input.profileSlug) {
-          const dataSlug = recordProfileSlug(event.data);
-          const metadataSlug = recordProfileSlug(event.metadata);
-          if (
-            dataSlug !== input.profileSlug &&
-            metadataSlug !== input.profileSlug
-          ) {
-            continue;
-          }
-        }
-        const timestamp = new Date(event.timestamp).getTime();
-        if (Number.isNaN(timestamp)) continue;
-        const bucketKey = getBucketStart(
-          new Date(timestamp),
-          input.period
-        ).toISOString();
-        if (!buckets.has(bucketKey)) continue;
-        buckets.set(bucketKey, (buckets.get(bucketKey) ?? 0) + 1);
-      }
+      const byBucket = new Map(
+        counts.map((c) => [c.bucket.getTime(), c.count])
+      );
 
       return {
         points: bucketStarts.map((start) => ({
           x: start.toISOString(),
-          y: buckets.get(start.toISOString()) ?? 0,
+          y: byBucket.get(start.getTime()) ?? 0,
         })),
+        truncated,
       };
     }),
 

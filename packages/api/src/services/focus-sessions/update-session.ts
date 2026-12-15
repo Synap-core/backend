@@ -178,10 +178,15 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import {
   logSlotsAsked,
   slotsMissingUnblocks,
-  stampAskProvenance,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
 } from "./slot-asked-event.js";
+import {
+  envelopeAdvisedMessage,
+  envelopeShortfalls,
+  fileAskList,
+  type EnvelopeShortfall,
+} from "./file-ask-list.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -2198,7 +2203,10 @@ export function applyOutputMutations(
   return {
     outputs: carrySlotKeys(
       current,
-      stampAskProvenance(current, next, { askedBy: opts.askedBy })
+      fileAskList(current, next, {
+        door: "output_mutations",
+        provenance: { askedBy: opts.askedBy },
+      })
     ),
     ...(completeOutput ? { completeOutput } : {}),
     ...(retireOutput ? { retireOutput } : {}),
@@ -3096,7 +3104,11 @@ export async function updateFocusSession(
   // rule), before the membrane. ADVISED, never refused (rv-be-needs F1): a
   // slot that says nothing lands with `ASK_UNBLOCKS_DEFAULT` and the reply's
   // `warnings` says so, so the agent can name the real next step next time.
+  // THE QUESTION ENVELOPE (A3, `file-ask.ts`): on the same slots, what else
+  // a full question carries (a why, one recommended answer, what the agent
+  // looked at, its stakes). Said, never refused: refusals come in A10.
   let unblocksAdvice: string | null = null;
+  let envelopeShort: EnvelopeShortfall[] = [];
   if (
     params.agentUserId &&
     (params.expectedOutputs !== undefined || params.addOutput)
@@ -3104,18 +3116,23 @@ export async function updateFocusSession(
     const stored: OutputItem[] = Array.isArray(existing.expectedOutputs)
       ? (existing.expectedOutputs as OutputItem[])
       : [];
-    const missing = slotsMissingUnblocks(
+    const posed = applyOutputMutations(
       stored,
-      applyOutputMutations(
-        stored,
-        {
-          ...(params.expectedOutputs !== undefined
-            ? { expectedOutputs: params.expectedOutputs }
-            : {}),
-          ...(params.addOutput ? { addOutput: params.addOutput } : {}),
-        },
-        { keepUnlisted: true }
-      ).outputs
+      {
+        ...(params.expectedOutputs !== undefined
+          ? { expectedOutputs: params.expectedOutputs }
+          : {}),
+        ...(params.addOutput ? { addOutput: params.addOutput } : {}),
+      },
+      { keepUnlisted: true }
+    ).outputs;
+    const missing = slotsMissingUnblocks(stored, posed);
+    // On the slots as they will be STAMPED: a question born retired (its
+    // `resolvesWhen` already happened, "Not asked") is never posed, so it is
+    // never short of anything (`stampAskLife`, the same stamp as the write).
+    envelopeShort = envelopeShortfalls(
+      stored,
+      stampAskLife(posed, params.askLife)
     );
     if (missing.length > 0) {
       params = {
@@ -4225,6 +4242,11 @@ export async function updateFocusSession(
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
+        ...envelopeAdvisedMessage(
+          envelopeShort.filter(
+            (s) => !dedupedLabels.has(normalizeExpectedLabel(s.label))
+          )
+        ),
         ...dedupedQuestions.map(dedupedQuestionWarning),
       ]
     : [];

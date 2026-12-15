@@ -586,6 +586,7 @@ export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
+export { registerRepeatNextReactor } from "./services/repeat/repeat-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
 export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
 export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
@@ -598,13 +599,16 @@ export { recordAppliedApprovalFailure } from "./services/proposals/record-applie
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
 // Same close event, different news: the session ENDED with required criteria
-// still unmet. See session-criteria-unmet-reactor.ts.
-export { registerSessionCriteriaUnmetReactor } from "./notifications/session-criteria-unmet-reactor.js";
+// still unmet: the words of the built-in rule's notice (R5d).
+export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
 // The goal loop (W4): a run closing in a goal, or the goal moving / its loop
 // switched on, makes the goal look for its next run (goal-loop-reactor.ts);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
+// An import run whose every proposal was declined closes on the decision
+// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
+export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
@@ -620,6 +624,31 @@ export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js
 export { meetOutcomesReactionEffect } from "./services/reactions/meet-outcomes-effect.js";
 export { reachStageStatusReactionEffect } from "./services/reactions/reach-stage-status-effect.js";
 export { advanceStageReactionEffect } from "./services/reactions/advance-stage-effect.js";
+// The explicit-target effects (R3), shared by reactions and Waits: each acts
+// on one target through its own door.
+export {
+  notifyEffect,
+  notifyReactionEffect,
+  registerReactionNotice,
+  type ReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./services/reactions/notify-effect.js";
+export {
+  closeAskEffect,
+  closeAskReactionEffect,
+} from "./services/reactions/close-ask-effect.js";
+export {
+  resumeEffect,
+  resumeReactionEffect,
+} from "./services/reactions/resume-effect.js";
+export {
+  runFlowEffect,
+  runFlowReactionEffect,
+} from "./services/reactions/run-flow-effect.js";
+export {
+  startPlaybookEffect,
+  startPlaybookReactionEffect,
+} from "./services/reactions/start-playbook-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,

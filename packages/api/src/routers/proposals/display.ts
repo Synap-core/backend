@@ -1719,6 +1719,7 @@ export async function enrichProposalsForDisplay(
             category: skillTarget.values.category as string | null,
             metadata: skillTarget.values.metadata,
             slug: skillTarget.slug,
+            kind: skillTarget.values.kind as string | null,
           }),
         }
       : undefined;
@@ -2182,6 +2183,12 @@ export async function enrichProposalsForDisplay(
       ...(principal ? { principal } : {}),
       ...(approverName ? { approverName } : {}),
       targetName,
+      // The KIND of the entity a request changes, as the viewer may read it
+      // (`entityById` is name-floored): rows say "Decision", "Finding", never
+      // the generic "Entity" (`proposalSubjectKind`; review 0d30741a).
+      ...(row.targetType === "entity" && entityMeta?.type
+        ? { targetProfileSlug: entityMeta.type }
+        : {}),
       ...(row.sessionId && sessionGoalById.has(row.sessionId)
         ? { sessionGoal: sessionGoalById.get(row.sessionId)! }
         : {}),

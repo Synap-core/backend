@@ -158,6 +158,7 @@ export function homeViewChoices(
 /** What the person picked as the Home. */
 export type HomeChoice =
   | { kind: "view"; viewId: string; title?: string }
+  | { kind: "document"; documentId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
 /** The anchor a Home is attached to: the space or the project. */
@@ -168,7 +169,7 @@ const HOME_SLOT = "detail";
 
 /**
  * The one write a Home choice goes through, for either owner: the surface
- * door, input only (the hook sends it). A view is ATTACHED (`surfaces.attach`,
+ * door, input only (the hook sends it). A view or a document is ATTACHED (`surfaces.attach`,
  * its name as the label); a cell is made as a new cell surface
  * (`surfaces.create`, body `cell`, in the scope's space). Both REPLACE the
  * `detail` slot's look.
@@ -178,7 +179,7 @@ export type HomeWrite =
       door: "attach";
       input: {
         anchor: HomeAnchor;
-        surface: { type: "view"; id: string };
+        surface: { type: "view" | "document"; id: string };
         slot: typeof HOME_SLOT;
         label?: string;
       };
@@ -205,13 +206,16 @@ export function homeWrite(
   workspaceId: string | null
 ): HomeWrite {
   const anchor: HomeAnchor = { kind: of, id };
-  if (choice.kind === "view") {
+  if (choice.kind === "view" || choice.kind === "document") {
     const label = choice.title?.trim().slice(0, LABEL_MAX);
     return {
       door: "attach",
       input: {
         anchor,
-        surface: { type: "view", id: choice.viewId },
+        surface:
+          choice.kind === "view"
+            ? { type: "view", id: choice.viewId }
+            : { type: "document", id: choice.documentId },
         slot: HOME_SLOT,
         ...(label ? { label } : {}),
       },
@@ -329,10 +333,77 @@ export const WHITEBOARD_KEY = "new:whiteboard";
 export const MAP_KEY = "map";
 export const AI_KEY = "ai";
 export const viewKey = (viewId: string) => `view:${viewId}`;
+export const pageKey = (documentId: string) => `page:${documentId}`;
+
+/** A page or document the Home may open on, as the picker lists it. */
+export interface HomePageChoice {
+  id: string;
+  title: string;
+  type: string;
+}
+
+/** Pages the picker reads, per kind of page (a page, a markdown document). */
+export const HOME_PAGES_LIMIT = 20;
 
 /**
- * The ONE row the picker starts on, and only a DECLARED default (ui-composition
- * section 12): a project with no Home starts on a new whiteboard (founder,
+ * The documents a Home may open on: HTML pages first (a page is usually the
+ * point), then markdown documents, each by title. Only the scope's own space
+ * (a project's space for a project), never another's, and never a row with
+ * no id.
+ */
+export function homePageChoices(
+  rows: readonly {
+    id: string;
+    title: string | null;
+    type: string | null;
+    workspaceId?: string | null;
+  }[],
+  workspaceId: string | null
+): HomePageChoice[] {
+  return rows
+    .filter(
+      (r) =>
+        typeof r.id === "string" &&
+        r.id.length > 0 &&
+        (!workspaceId || r.workspaceId === workspaceId)
+    )
+    .map((r) => ({
+      id: r.id,
+      title: r.title?.trim() || "",
+      type: r.type?.trim() || "",
+    }))
+    .sort((a, b) => {
+      const ah = a.type === "html" ? 0 : 1;
+      const bh = b.type === "html" ? 0 : 1;
+      return ah - bh || a.title.localeCompare(b.title);
+    });
+}
+
+/**
+ * The row the CURRENT Home is, when it is one of the picker's candidates: a
+ * view it opens on, or the map cell. Anything else (a document, another
+ * cell, one this pod cannot draw, none) is no row: null.
+ */
+export function currentHomeKey(
+  home: HomeState,
+  mapCellKey: string | null
+): string | null {
+  if (home.state === "surface" && home.surface.type === "view")
+    return viewKey(home.surface.id);
+  if (
+    home.state === "cell" &&
+    mapCellKey !== null &&
+    home.cellKey === mapCellKey
+  )
+    return MAP_KEY;
+  return null;
+}
+
+/**
+ * The ONE row the picker starts on. A scope that HAS a Home starts on it
+ * (Change Home starts from what is there, when it is a listed candidate).
+ * One with none starts only on a DECLARED default (ui-composition section
+ * 12): a project with no Home starts on a new whiteboard (founder,
  * 7 Dec 2026); a space with no Home starts on the start page its INSTALLED template
  * declared (`workspaces.adminGet` `declaredHome`, computed on the pod from the
  * package definition, never from the retired `primarySurface` mirror), and
@@ -348,14 +419,24 @@ export function preselectedCandidate(input: {
   viewIds: readonly string[];
   /** The map's cell key when the bundle carries it, else null. */
   mapCellKey: string | null;
+  /** The current Home's row (`currentHomeKey`), when it has one. */
+  current?: string | null;
 }): string | null {
-  if (!input.unbound) return null;
+  if (!input.unbound) {
+    const c = input.current ?? null;
+    if (c === MAP_KEY) return input.mapCellKey !== null ? c : null;
+    return c !== null && input.viewIds.some((id) => viewKey(id) === c)
+      ? c
+      : null;
+  }
   if (input.of === "project") return WHITEBOARD_KEY;
   const d = input.declared;
   if (!d) return null;
   if (d.kind === "view") {
     return input.viewIds.includes(d.viewId) ? viewKey(d.viewId) : null;
   }
+  // A template cannot declare a document (its id means nothing on this pod).
+  if (d.kind === "document") return null;
   return input.mapCellKey !== null && d.cellKey === input.mapCellKey
     ? MAP_KEY
     : null;
@@ -383,4 +464,19 @@ export function visibleHomeViews<T extends { name: string; type: string }>(
     cap: HOME_VIEW_CAP,
     text: (c) => `${c.name} ${c.type}`,
   });
+}
+
+/**
+ * The name of the space a Home reads in, from the reader's own spaces
+ * (`workspaces.list`, the read the Home's write access already makes), or
+ * null when it is not there (unread, failed, or a space the reader holds no
+ * seat in): the words then say "this project's space".
+ */
+export function homeSpaceName(
+  workspaceId: string | null,
+  spaces: readonly { id: string; name?: string | null }[] | undefined
+): string | null {
+  if (!workspaceId || !spaces) return null;
+  const name = spaces.find((s) => s.id === workspaceId)?.name?.trim();
+  return name ? name : null;
 }

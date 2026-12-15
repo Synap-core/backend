@@ -4593,6 +4593,18 @@
             "type": ["string", "null"],
             "description": "A declared lifecycle's initial status: the option key a new thing or role starts in when its creator names none; null clears it. Refused on a property that is not a lifecycle, or a key that is not one of its options."
           },
+          "temporalRole": {
+            "type": "object",
+            "properties": {
+              "profileId": { "type": "string", "format": "uuid" },
+              "role": {
+                "type": ["string", "null"],
+                "enum": ["at", "start", "end", "due", null]
+              }
+            },
+            "required": ["profileId", "role"],
+            "description": "Say this DATE field is when one kind's records happen, so the time window counts it: `at` (one moment), `start`, `end`, or `due`; null clears it. Stored on that kind's link to the field; every record of the kind is re-indexed. Refused for a field the kind does not link, a field that is not a date, or a role an ancestor kind gives another field."
+          },
           "agentUserId": { "type": "string" },
           "sourceMessageId": { "type": "string" },
           "reasoning": { "type": "string" }
@@ -7758,7 +7770,11 @@
           "requires": {},
           "run": {},
           "wake": {},
-          "timeoutSeconds": { "type": ["integer", "null"] }
+          "timeoutSeconds": { "type": ["integer", "null"] },
+          "official": {
+            "type": "boolean",
+            "description": "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, keeping one's own wake over a catalog update, or an Undo of an applied wake update serves false (until the catalog's wake is applied again); so does a definition a person supplied. A computer re-pins a changed wake of an official template without a terminal; anything else asks."
+          }
         },
         "required": [
           "slug",
@@ -13646,6 +13662,7 @@
                       }
                     },
                     "sessionId": { "type": ["string", "null"] },
+                    "progressUnreadable": { "type": "boolean" },
                     "progress": {
                       "type": ["object", "null"],
                       "properties": {
@@ -13659,6 +13676,7 @@
                         "filesFailed": { "type": ["number", "null"] },
                         "chunk": { "type": "number" },
                         "chunks": { "type": "number" },
+                        "reason": { "type": "string" },
                         "updatedAt": { "type": "string" }
                       },
                       "required": [
@@ -56618,7 +56636,8 @@
                 "project",
                 "track",
                 "playbook",
-                "session"
+                "session",
+                "document"
               ]
             },
             "required": true,
@@ -56689,7 +56708,8 @@
                                   "project",
                                   "track",
                                   "playbook",
-                                  "session"
+                                  "session",
+                                  "document"
                                 ]
                               },
                               "id": { "type": "string" }
@@ -56790,7 +56810,8 @@
                           "project",
                           "track",
                           "playbook",
-                          "session"
+                          "session",
+                          "document"
                         ]
                       },
                       "id": { "type": "string", "format": "uuid" }
@@ -57085,7 +57106,8 @@
                           "project",
                           "track",
                           "playbook",
-                          "session"
+                          "session",
+                          "document"
                         ]
                       },
                       "id": { "type": "string", "format": "uuid" }
@@ -57200,7 +57222,8 @@
                           "project",
                           "track",
                           "playbook",
-                          "session"
+                          "session",
+                          "document"
                         ]
                       },
                       "id": { "type": "string", "format": "uuid" }

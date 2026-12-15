@@ -82,13 +82,32 @@ const POSITION_WORD: Record<WorkStageMark["position"], string> = {
  * reads it too (the header's restart, the proposed-changes list): the same
  * query key, so one request serves both.
  */
-export function useWorkRead(subjectId: string) {
+export function useWorkRead(
+  subjectId: string,
+  opts: {
+    /** Read it again while the work still moves (an import run's stage), else never. */
+    refetchInterval?: (read: WorkRead) => number | false;
+  } = {}
+) {
+  const { refetchInterval } = opts;
   const query = trpc.lifecycle.statusOf.useQuery(
     { ids: [subjectId], include: ["work"] },
-    { retry: false, staleTime: 15_000 }
+    {
+      retry: false,
+      staleTime: 15_000,
+      refetchInterval: refetchInterval
+        ? (q) => refetchInterval(workOf(q.state.data))
+        : false,
+    }
   );
-  const answer = query.data?.[0] as unknown as { work?: WorkRead } | undefined;
-  return { query, read: answer?.work };
+  return { query, read: workOf(query.data) };
+}
+
+/** The work of the one subject asked about. */
+function workOf(data: unknown): WorkRead {
+  const answer = (data as unknown[] | undefined)?.[0] as
+    { work?: WorkRead } | undefined;
+  return answer?.work;
 }
 
 export function WorkSection({

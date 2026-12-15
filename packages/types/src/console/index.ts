@@ -43,7 +43,13 @@ export const CONSOLE_PAGES = {
   // `automations`; who may act without asking is `governance` (Approvals).
   // Tools and Rules open to members, read-only (decision 8ec6b558): their
   // reads are floored on the caller (pod-admin route-policy).
-  rules: { path: "/rules", audience: "member", focus: true, verb: "see-all" },
+  // Under Know-how since 11 Dec 2026 (`/rules` redirects there).
+  rules: {
+    path: "/knowhow/rules",
+    audience: "member",
+    focus: true,
+    verb: "see-all",
+  },
   // Automations, Members and Marketplace open to members (Lane M, decision
   // 8ec6b558): read-only lists floored on the caller; a member's install is
   // a request (pod-admin route-policy says how, page by page).
@@ -582,4 +588,53 @@ export function consoleRoleFromWorkspaces(
 ): ConsoleAudience | null {
   if (!rows) return null;
   return rows.some(isPodAdminMembership) ? "admin" : "member";
+}
+
+// ─── Which console a person sees (founder, 15 Dec 2026) ─────────────────────
+
+/**
+ * Where a person's own "Show pod operations" choice lives: one key of
+ * `user_preferences.ui_preferences` (`preferences.setShowOperations` merges
+ * it, `preferences.consoleView` reads it). No column of its own.
+ */
+export const CONSOLE_PREFERENCES_KEY = "console" as const;
+
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
+
+/**
+ * The person's "Show pod operations" choice read from their
+ * `uiPreferences` (any shape: an older row has none). Off unless it says
+ * `true`, so a missing or malformed value shows the simpler console.
+ */
+export function showsOperations(uiPreferences: unknown): boolean {
+  if (!uiPreferences || typeof uiPreferences !== "object") return false;
+  const own = (uiPreferences as Record<string, unknown>)[
+    CONSOLE_PREFERENCES_KEY
+  ];
+  if (!own || typeof own !== "object") return false;
+  return (own as { showOperations?: unknown }).showOperations === true;
+}
+
+/**
+ * The console a person is shown (founder, 15 Dec 2026, managed pods U1):
+ *
+ *   - a pod ADMIN always gets the admin console (they run operations);
+ *   - the pod OWNER gets the member console unless their own "Show pod
+ *     operations" choice is on: in a managed pod the client's owner uses the
+ *     app and the operator runs it; the owner can turn operations on, and
+ *     off again, at any time;
+ *   - everyone else gets the member console.
+ *
+ * It shapes what the console OFFERS (menu, Home, setup) and never what the
+ * person may do: an owner keeps every owner power whatever they see, and
+ * every read and write is still checked on the pod.
+ */
+export function consoleViewFor(
+  podRole: PodAdminRoleName | null,
+  operationsOn: boolean
+): ConsoleAudience {
+  if (podRole === "admin") return "admin";
+  if (podRole === "owner") return operationsOn ? "admin" : "member";
+  return "member";
 }

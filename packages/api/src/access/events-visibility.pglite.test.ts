@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   repo: null as unknown,
+  /** Every statement the repository sends, as sent. */
+  sent: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,8 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   // postgres.js method its query wrapper uses.
   const Repo = actual.EventRepository as new (sql: unknown) => unknown;
   const repo = new Repo({
-    unsafe: async (sql: string, params: unknown[]) =>
-      (await client.query(sql, params)).rows,
+    unsafe: async (sql: string, params: unknown[]) => {
+      h.sent.push(sql);
+      return (await client.query(sql, params)).rows;
+    },
   });
   h.repo = repo;
   return {
@@ -361,6 +365,30 @@ describe("events.window — the same floor, always bounded, lean, keyset-paged (
   it("answers what search answers for the same person: the events floor, not the raw table", async () => {
     expect(names((await win(human(ALICE))).items)).toEqual(ALICE_HUMAN);
     expect(names((await win(agentKey(ALICE))).items)).toEqual(ALICE_AGENT);
+  });
+
+  it("one session asked: the floor checks THAT session once, and the rule is unchanged (finding 0e616b68)", async () => {
+    h.sent.length = 0;
+    // Alice is seated on S_ROSTER's room: her human door reads its event.
+    expect(
+      names((await win(human(ALICE), { sessionId: S_ROSTER })).items)
+    ).toEqual(["BOB_ROSTER"]);
+    const statement = h.sent.find((s) => /from events/i.test(s)) ?? "";
+    expect(statement, "the window's statement (non-vacuity)").toMatch(
+      /session_id/
+    );
+    // No per-row probe of the row's session: the planner hashes every
+    // session the reader may read for it (54,943 for the founder).
+    expect(statement).not.toContain(
+      '"focus_sessions"."id" = "events"."session_id"'
+    );
+    // Her agent key reads sessions owner-only; S_PRIVATE is not hers at all.
+    expect((await win(agentKey(ALICE), { sessionId: S_ROSTER })).items).toEqual(
+      []
+    );
+    expect((await win(human(ALICE), { sessionId: S_PRIVATE })).items).toEqual(
+      []
+    );
   });
 
   it("reads only inside [from, to): a window that ends before the events holds none", async () => {

@@ -7,14 +7,14 @@
  * tab sets it (the `storage` event).
  */
 import { useEffect, useState } from "react";
-import { publicPodUrl } from "../../../../lib/public-pod-url";
+import { podUrlOrNull } from "../../../../lib/pod-address";
 import { readThisDevice, thisDeviceKey, writeThisDevice } from "./this-device";
 
 const listeners = new Set<() => void>();
 
 /** The pod's origin; this console's own while the pod URL is not configured. */
 function podOrigin(): string {
-  return publicPodUrl() || window.location.origin;
+  return podUrlOrNull() || window.location.origin;
 }
 
 function storage(): Storage | null {

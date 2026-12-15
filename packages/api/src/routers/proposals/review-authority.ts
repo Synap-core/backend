@@ -38,7 +38,6 @@ import {
 import {
   installProposalScope,
   proposalInstallsPackage,
-  type InstallProposalFacts,
 } from "../../services/capabilities/install-scope.js";
 
 export { proposalInstallsPackage };
@@ -197,7 +196,10 @@ export type ReviewAuthorityFacts = {
   memberRole: string | undefined;
   /** `users.user_type === 'agent'` for the VIEWER — the agent-class floor. */
   viewerIsAgent: boolean;
-  /** `isPodAdmin(viewer)` — consulted ONLY on the pod-wide (null-workspace) branch. */
+  /**
+   * `isPodAdmin(viewer)` — resolved for EVERY proposal: a pod admin decides a
+   * pod-wide one and, wherever a space manager is admitted, a space one too.
+   */
   viewerIsPodAdmin: boolean;
   /**
    * `users.created_by_user_id` of the proposal's `agentUserId` — the human who
@@ -308,7 +310,8 @@ async function sessionRungAsPerson(
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
- *   3b. workspace — the role/policy rung, `canReviewProposal`.
+ *   3b. workspace — the role/policy rung, `canReviewProposal`, or a pod
+ *       admin (who manages every space of the pod; the floors above hold).
  *
  * `allowed` and `reason` are derived from ONE evaluation of these rungs, so the
  * displayed explanation can never disagree with the verdict.
@@ -363,7 +366,7 @@ export function computeCanReviewApprovalFromFacts(args: {
         ? { allowed: true, reason: "admin" }
         : { allowed: false, reason: "not-authorized" };
     }
-    return roleMakesCellLive(facts.memberRole)
+    return roleMakesCellLive(facts.memberRole) || facts.viewerIsPodAdmin
       ? { allowed: true, reason: "admin" }
       : { allowed: false, reason: "not-authorized" };
   }
@@ -454,6 +457,12 @@ export function computeCanReviewApprovalFromFacts(args: {
     memberRole: facts.memberRole,
     isOwner,
   });
+  // A pod admin decides a space proposal like the space's managers do: they
+  // can see it (`proposal-visibility.ts`), and a managed pod's operator is a
+  // pod admin who may hold no seat, or only `admin`, in the space.
+  if (!allowed && facts.viewerIsPodAdmin) {
+    return { allowed: true, reason: "admin" };
+  }
   const reason = formatReviewAuthorityReason({
     hasWorkspace: true,
     policy: facts.policy,
@@ -547,23 +556,11 @@ async function resolveReviewAuthorityFacts(args: {
     policy,
     memberRole: membership?.role,
     viewerIsAgent,
-    // A pod-wide install filed in a space is a pod admin's to decide (the
-    // install rung), so it is the one space row that reads the fact.
-    viewerIsPodAdmin: installNeedsPodAdmin(proposal)
-      ? await isPodAdmin(userId)
-      : false,
+    // Every proposal reads it: a pod admin decides a space proposal too.
+    viewerIsPodAdmin: await isPodAdmin(userId),
     agentCreatedByUserId,
     subjectSessionUnreadable,
   };
-}
-
-/**
- * Does the install rung read `viewerIsPodAdmin` for this proposal? Every
- * install proposal does: a pod-wide one is a pod admin's alone, and a pod
- * admin decides a space install too.
- */
-function installNeedsPodAdmin(proposal: InstallProposalFacts): boolean {
-  return proposalInstallsPackage(proposal);
 }
 
 /**
@@ -580,8 +577,8 @@ function installNeedsPodAdmin(proposal: InstallProposalFacts): boolean {
  *     missing). The viewer is constant across the page, so it is one query.
  *   · 1 `users` select, `inArray` over the page's DISTINCT `agentUserId`s, for
  *     the agent-owner rung — only when the page has any agent-authored row.
- *   · `isPodAdmin(viewer)` (2 selects) ONLY when the page contains a pod-wide
- *     row — the sole branch that consults it.
+ *   · `isPodAdmin(viewer)` (2 selects) once per non-empty page: the viewer is
+ *     constant, and every row's ladder may admit a pod admin.
  *
  * The agent-owner lookup is what makes the flag match the mutation in the
  * OTHER direction. `computeCanReviewApproval` admits the human who owns the
@@ -627,9 +624,6 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       rows.map((r) => r.workspaceId).filter((w): w is string => Boolean(w))
     ),
   ];
-  const hasPodWideRow = rows.some(
-    (r) => !r.workspaceId || installNeedsPodAdmin(r)
-  );
 
   const policyByWs = new Map<string, ProposalApprovalPolicy>();
   const roleByWs = new Map<string, string>();
@@ -675,7 +669,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   // These facts serve the APPROVE verdict (`resolveViewerReviewVerdicts`), so
   // an acting agent floors the class exactly as in the mutation resolver.
   const viewerIsAgent = Boolean(actingAgentUserId) || viewerIsAgentPrincipal;
-  const viewerIsPodAdmin = hasPodWideRow ? await isPodAdmin(userId) : false;
+  const viewerIsPodAdmin = rows.length > 0 ? await isPodAdmin(userId) : false;
 
   // One `inArray` over the page's DISTINCT acting agents — never per row. An
   // agent id that resolves to no row maps to `null` (resolved, no creator),

@@ -30,6 +30,7 @@ import {
   type RefusedRowView,
 } from "./request-view";
 import { useAllowRequestFromRow } from "./use-allow-request";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** A row's verb: compact, beside the line it acts on. */
 const ROW_VERB = "h-7 min-w-0 px-2.5 text-[12px]";
@@ -54,21 +55,10 @@ export function RefusedLately({
     // Not the viewer's to read: the panel says so on its own (it is absent).
     if (read.error?.data?.code === "NOT_FOUND") return null;
     return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center gap-2 text-[12px] text-status-down"
-      >
-        <span>{t("access.panel.refused.loadFailed")}</span>
-        <Button
-          size="sm"
-          variant="light"
-          radius="md"
-          className={ROW_VERB}
-          onPress={() => void read.refetch()}
-        >
-          {t("access.panel.retry")}
-        </Button>
-      </div>
+      <ResourceRowError
+        message={t("access.panel.refused.loadFailed")}
+        onRetry={() => void read.refetch()}
+      />
     );
   }
   const rows = refusedRowsView(

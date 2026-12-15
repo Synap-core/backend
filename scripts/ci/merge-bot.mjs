@@ -23,7 +23,9 @@
  *        is Dependabot's (isDependabotAuthor: opened by Dependabot, and
  *        every commit made and signed by Dependabot, dependabotOnly; a PR on
  *        a `dependabot/*` branch that fails either waits for the founder);
- *      - it is not CONFLICTING and not already queued;
+ *      - it is not CONFLICTING and not already queued (a conflict GitHub
+ *        finds only at the enqueue is a skip too, never a red pass:
+ *        NOT_MERGEABLE);
  *      - it carries no commit of another OPEN PR that is older than it
  *        (sharedCommitOf): 29 Oct 2026, all 5 `invalid_merge_commit` queue
  *        removals were PRs carrying the commits of another PR still unmerged
@@ -148,6 +150,14 @@
  *      - never on: /hold, a `hold` or `security` label, a negctl branch, a
  *        main-red fix, Dependabot, a fork, a base other than main, a queued
  *        PR, a PR this pass already acted on.
+ *      - G (lane H9b, 14 Dec 2026): a PR the merge queue failed
+ *        MAX_QUEUE_FAILURES_PER_HEAD times at its head (the same
+ *        queueFailureTimesSince derivation that holds it from enqueue) gets
+ *        ONE comment per head (`queue-failed <head>`), at once (no staleness
+ *        threshold), BEFORE the other comments, naming the failed queue runs
+ *        and steps when readable. #1869 sat 3 days green and rejected twice
+ *        with only a log line. Not when its author commented after the last
+ *        failure; shares the comment budget.
  *    Bounded: MAX_SWEEP_UPDATES updates and MAX_SWEEP_COMMENTS comments per
  *    pass, and no update while more than MAX_QUEUED_RUNS_FOR_UPDATES
  *    workflow runs are queued. Markers are read from the last 50 comments.
@@ -592,10 +602,22 @@ export function headCiSince(checkRuns, headSha) {
 
 /** The queue's red removals of a PR since `since` (ms), from its GraphQL timeline. Pure. */
 export function queueFailuresSince(pr, since) {
-  if (since === null) return 0;
+  return queueFailureTimesSince(pr, since).length;
+}
+
+/** The times (ms) of the queue's red removals of a PR since `since` (ms). Pure. The ONE derivation: the count above and the sweep's queue-failed comment both read it. */
+export function queueFailureTimesSince(pr, since) {
+  if (since === null) return [];
+  return (pr?.timelineItems?.nodes ?? [])
+    .filter((e) => e?.reason === "failed_checks")
+    .map((e) => Date.parse(e.createdAt ?? ""))
+    .filter((t) => Number.isFinite(t) && t > since);
+}
+
+/** How many red removals the PR's timeline holds, at any head: the cheap test before the sweep reads its head's CI start. Pure. */
+export function queueFailedCandidates(pr) {
   return (pr?.timelineItems?.nodes ?? []).filter(
-    (e) =>
-      e?.reason === "failed_checks" && Date.parse(e.createdAt ?? "") > since
+    (e) => e?.reason === "failed_checks"
   ).length;
 }
 
@@ -918,6 +940,21 @@ export function victimDecision(input) {
 export const ALREADY_QUEUED =
   /already (in the merge queue|queued|enqueued)|is already in (a|the) merge queue/i;
 
+/**
+ * An enqueue refused because the PR cannot be merged as it stands: GitHub
+ * found a conflict that the listing still read as MERGEABLE or UNKNOWN (a
+ * push to main makes GitHub recompute every PR's mergeability, so the pass a
+ * landing starts reads most of them UNKNOWN). The PR is SKIPPED, like one the
+ * listing read as CONFLICTING: only its author can fix it, so it is not a
+ * failed write and never turns the pass red. Founder, 2026-12-14: from 30
+ * Nov to 14 Dec, 140 of the 381 finished passes a push to main started were
+ * red, and 58 of the latest 60 red passes failed on GitHub's message "Pull
+ * request has merge conflicts and Pull request not in mergeable state". Any
+ * other refusal (a required check GitHub still expects, a token, an outage)
+ * stays a failed write.
+ */
+export const NOT_MERGEABLE = /merge conflicts|not in mergeable state/i;
+
 // ── F. the stale-PR sweep (pure) ────────────────────────────────────────────
 
 /** A ready PR with no push and no author comment for this long is stale. */
@@ -932,12 +969,14 @@ export const MAX_SWEEP_COMMENTS = 5;
 export const MAX_QUEUED_RUNS_FOR_UPDATES = 15;
 /** At most this many compare reads per pass (one per update candidate). */
 export const MAX_SWEEP_COMPARES = 10;
+/** At most this many PRs get their queue-failure facts read per pass (one check-runs read each). */
+export const MAX_SWEEP_QUEUE_READS = 10;
 
 /** The once-per-head marker a sweep comment carries. */
 export const sweepMarker = (kind, sha) =>
   `<!-- stale-sweep: ${kind} ${sha} -->`;
 const SWEEP_MARKER_RE =
-  /<!-- stale-sweep: (updated|conflict|draft) ([0-9a-f]{7,40}) -->/g;
+  /<!-- stale-sweep: (updated|conflict|draft|queue-failed) ([0-9a-f]{7,40}) -->/g;
 
 /** Every sweep marker in the PR's comments, as "kind sha" strings. Pure. */
 export function sweepMarkersOf(pr) {
@@ -1040,7 +1079,69 @@ export function sweepDecisions(prs, now, env = {}) {
   let updates = 0;
   let comments = 0;
   const out = [];
+  // G. The merge queue failed it MAX_QUEUE_FAILURES_PER_HEAD times at this
+  // head (the bot's own `queueFailures` rule holds it, silently): say so ONCE
+  // per head, at once (no staleness threshold), BEFORE every other comment
+  // because it blocks a ready PR. Facts come from the driver, as `queueFailed`
+  // ({ [number]: { head, failures, lastFailureAt } | null }): never read here.
+  const queueFailed = env.queueFailed ?? {};
+  const handled = new Set();
   for (const pr of ordered) {
+    if (sweepExclusion(pr, skipSet)) continue;
+    if (queueFailedCandidates(pr) < MAX_QUEUE_FAILURES_PER_HEAD) continue;
+    const d = { number: pr.number, action: "none", head: pr.headRefOid };
+    const fact = queueFailed[pr.number];
+    if (fact === undefined) {
+      handled.add(pr.number);
+      out.push({
+        ...d,
+        reason:
+          "the merge queue failed it more than once: its failure facts are not read",
+        needs: "queueFailed",
+      });
+      continue;
+    }
+    // Not at this head, or read failed: the ordinary rules judge it.
+    if (
+      !fact ||
+      fact.head !== pr.headRefOid ||
+      fact.failures < MAX_QUEUE_FAILURES_PER_HEAD
+    )
+      continue;
+    handled.add(pr.number);
+    if (sweepMarkersOf(pr).has(`queue-failed ${pr.headRefOid}`)) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head, already told`,
+      });
+      continue;
+    }
+    const said = lastAuthorCommentAt(pr);
+    if (said !== null && said > (fact.lastFailureAt ?? -Infinity)) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head; its author commented after the last failure`,
+      });
+      continue;
+    }
+    if (comments >= maxComments) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head: comment budget spent (${maxComments}), next pass`,
+      });
+      continue;
+    }
+    comments++;
+    out.push({
+      ...d,
+      action: "comment-queue-failed",
+      failures: fact.failures,
+      since: fact.since ?? null,
+      reason: `the merge queue failed it ${fact.failures} times at this head (checks green, not enqueued again until a push)`,
+    });
+  }
+  for (const pr of ordered) {
+    if (handled.has(pr.number)) continue;
     const head = lastCommitOf(pr);
     const d = { number: pr.number, action: "none", head: pr.headRefOid };
     const none = (reason, extra = {}) => out.push({ ...d, reason, ...extra });
@@ -1200,7 +1301,11 @@ export function sweepDecisions(prs, now, env = {}) {
 }
 
 /** The sweep's comment for one decision (marker first). Pure. */
-export function sweepComment(pr, d, { refused = null, closed = false } = {}) {
+export function sweepComment(
+  pr,
+  d,
+  { refused = null, closed = false, detail = null } = {}
+) {
   const head = lastCommitOf(pr);
   const sid = podSessionFromBody(pr.body);
   const session = sid
@@ -1211,6 +1316,18 @@ export function sweepComment(pr, d, { refused = null, closed = false } = {}) {
     return refused
       ? `${sweepMarker("updated", d.head)}\nNo push or author comment for ${d.idleHours} h, its checks are red and it is ${d.behindBy} commit(s) behind main, so the merge bot tried to bring main in; GitHub refused (${refused}). Run \`gh pr update-branch ${pr.number}\` by hand; ${session}. The bot does not try again at this head. ${tail}`
       : `${sweepMarker("updated", d.head)}\nNo push or author comment for ${d.idleHours} h, its checks are red and it was ${d.behindBy} commit(s) behind main, so its red may be main's old state (a stale Test ratchet, most often). The merge bot merged main into this branch once (update-branch), so CI tests it on today's main. It does not do so again until someone pushes; ${session}. ${tail}`;
+  if (d.action === "comment-queue-failed") {
+    const runs = detail?.runs ?? [];
+    const found = runs.length
+      ? ` Failed queue run(s): ${runs
+          .map(
+            (r) =>
+              `${r.url}${r.steps?.length ? ` (failed: ${r.steps.join("; ")})` : ""}`
+          )
+          .join(", ")}.`
+      : " The failed queue run(s) could not be read; open the PR's merge-queue runs in Actions (event merge_group).";
+    return `${sweepMarker("queue-failed", d.head)}\nThe merge queue failed this PR ${d.failures} times at this head (${String(d.head).slice(0, 9)}) although its own checks are green: a semantic conflict with what merged meanwhile, or a test that only fails on the combined tree.${found} The merge bot will not enqueue it again until a new commit is pushed. What to do: merge main into the branch, run the failing test on that combined tree, push a fix once; ${session}. ${tail}`;
+  }
   if (d.action === "comment-conflict")
     return `${sweepMarker("conflict", d.head)}\nThis PR conflicts with main and has had no push or author comment for ${d.idleHours} h: its lane may be gone. ${session[0].toUpperCase()}${session.slice(1)}: resolve it there (merge main, fix the conflict, push once) or close the PR. The merge bot pushes nothing to a conflicting branch and says this once per head. ${tail}`;
   const where = `Where it stands: "${pr.title}"; ${session}; merge state ${String(pr.mergeable ?? "unknown").toLowerCase()}; checks ${String(head?.checks ?? "none").toLowerCase()}; last push ${head?.at ? new Date(head.at).toISOString() : "unknown"}.`;
@@ -1387,7 +1504,8 @@ export function layoutDepends(env) {
 // ── driver ──────────────────────────────────────────────────────────────────
 
 /**
- * One pass. Returns { code, enqueued: [n], rerun: [n], failures }.
+ * One pass. Returns { code, enqueued: [n], rerun: [n], dequeued: [n],
+ * unmergeable: [n] (GitHub refused the enqueue: NOT_MERGEABLE), failures }.
  * `dependsOf(pr, repo)` → the resolver's results (default: layout).
  */
 export async function runBot({
@@ -1411,7 +1529,14 @@ export async function runBot({
     env.MERGE_BOT_DRY_RUN === "1";
   const dryRun = askedDry || !botToken;
   const whileRed = env.MERGE_BOT_ENQUEUE_WHILE_RED === "true";
-  const out = { code: 0, enqueued: [], rerun: [], dequeued: [], failures: 0 };
+  const out = {
+    code: 0,
+    enqueued: [],
+    rerun: [],
+    dequeued: [],
+    unmergeable: [],
+    failures: 0,
+  };
   if (!repo) {
     log("::warning::no GITHUB_REPOSITORY: nothing to do");
     return out;
@@ -1607,10 +1732,12 @@ export async function runBot({
       log(`${tag} WOULD enqueue${how} at ${pr.headRefOid.slice(0, 9)}`);
       continue;
     }
-    if (enqueue(gh, pr, d.jump, botToken, log, how)) {
+    const entered = enqueue(gh, pr, d.jump, botToken, log, how);
+    if (entered === true) {
       out.enqueued.push(pr.number);
       queued.set(pr.number, pr.headRefOid);
-    } else out.failures++;
+    } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
+    else out.failures++;
   }
   // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
   // never turns the pass red and never undoes what A-E did.
@@ -1637,7 +1764,7 @@ export async function runBot({
     }
   }
   log(
-    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.failures} write(s) failed`
+    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.unmergeable.length ? `${out.unmergeable.length} refused as not mergeable (#${out.unmergeable.join(", #")}), ` : ""}${out.failures} write(s) failed`
   );
   out.code = out.failures ? 1 : 0;
   return out;
@@ -1646,7 +1773,9 @@ export async function runBot({
 /**
  * Enqueue one PR with the bot's token: with the jump, then (if GitHub refuses
  * it) without. "Already queued" (a concurrent pass got there first) counts as
- * entered. True when it entered.
+ * entered. True when it entered; "unmergeable" when GitHub refused it as not
+ * mergeable (NOT_MERGEABLE: a skip, never retried without the jump, which
+ * would be refused the same way); false when the write failed.
  */
 function enqueue(gh, pr, jump, token, log, how = "") {
   const tag = `#${pr.number}`;
@@ -1667,6 +1796,12 @@ function enqueue(gh, pr, jump, token, log, how = "") {
       if (ALREADY_QUEUED.test(e.message)) {
         log(`${tag} was already queued (${e.message})`);
         return true;
+      }
+      if (NOT_MERGEABLE.test(e.message)) {
+        log(
+          `${tag} not enqueued: GitHub refused it as not mergeable (${e.message}); skipped: only its author can resolve it`
+        );
+        return "unmergeable";
       }
       last = e;
       if (j)
@@ -1905,6 +2040,36 @@ export function staleSweep({
   };
   const env = { closeDrafts, mainRed, skip };
   let decisions = sweepDecisions(prs, now, env);
+  const needQf = decisions.filter((d) => d.needs === "queueFailed");
+  if (needQf.length) {
+    const facts = {};
+    const nameOf = new Map(prs.map((p) => [p.number, p]));
+    for (const d of needQf.slice(0, MAX_SWEEP_QUEUE_READS)) {
+      facts[d.number] = null;
+      const p = nameOf.get(d.number);
+      try {
+        const runs = gh.rest(
+          `repos/${repo}/commits/${p.headRefOid}/check-runs?filter=latest&per_page=100`,
+          { token: readToken }
+        );
+        // The bot's own derivation (enqueueReasons): the same two functions.
+        const since = headCiSince(runs?.check_runs, p.headRefOid);
+        const times = queueFailureTimesSince(p, since);
+        facts[d.number] = {
+          head: p.headRefOid,
+          failures: times.length,
+          lastFailureAt: times.length ? Math.max(...times) : null,
+          since,
+        };
+      } catch (e) {
+        warn(
+          `stale sweep: #${d.number} queue failures could not be read (${e.message})`
+        );
+      }
+    }
+    env.queueFailed = facts;
+    decisions = sweepDecisions(prs, now, env);
+  }
   const needBehind = decisions.filter((d) => d.needs === "behindBy");
   if (needBehind.length) {
     const behindBy = {};
@@ -1949,6 +2114,58 @@ export function staleSweep({
     decisions = sweepDecisions(prs, now, env);
   }
   const byNumber = new Map(prs.map((p) => [p.number, p]));
+  let mergeGroupRuns; // read once, lazily: the queue's runs, newest first
+  const queueRunsOf = (pr, since) => {
+    if (mergeGroupRuns === undefined) {
+      mergeGroupRuns = [];
+      for (let page = 1; page <= 3; page++) {
+        const r = gh.rest(
+          `repos/${repo}/actions/runs?event=merge_group&per_page=100&page=${page}`,
+          { token: readToken }
+        );
+        mergeGroupRuns.push(...(r?.workflow_runs ?? []));
+        if ((r?.workflow_runs ?? []).length < 100) break;
+      }
+    }
+    return mergeGroupRuns
+      .filter(
+        (r) =>
+          new RegExp(`/pr-${pr.number}-`).test(r.head_branch ?? "") &&
+          r.conclusion === "failure" &&
+          (since === null || Date.parse(r.created_at ?? "") > since)
+      )
+      .slice(0, 5);
+  };
+  /** Which queue runs failed it and at which step; a failed read is a warning, the comment goes without. */
+  const queueDetail = (pr, d) => {
+    try {
+      const runs = queueRunsOf(pr, d.since).map((r) => {
+        let steps = [];
+        try {
+          const jobs = gh.rest(
+            `repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`,
+            { token: readToken }
+          );
+          for (const j of jobs?.jobs ?? [])
+            if (j.conclusion === "failure")
+              for (const st of j.steps ?? [])
+                if (st.conclusion === "failure")
+                  steps.push(`${j.name}: ${st.name}`);
+        } catch (e) {
+          warn(
+            `#${d.number} queue run ${r.id}: its jobs could not be read (${e.message})`
+          );
+        }
+        return { url: r.html_url ?? `run ${r.id}`, steps: steps.slice(0, 4) };
+      });
+      return { runs };
+    } catch (e) {
+      warn(
+        `#${d.number} the failed queue runs could not be read (${e.message}); the comment goes without them`
+      );
+      return null;
+    }
+  };
   const comment = (pr, body) =>
     gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
       token: botToken,
@@ -2015,7 +2232,13 @@ export function staleSweep({
       continue;
     }
     try {
-      comment(pr, sweepComment(pr, d));
+      comment(
+        pr,
+        sweepComment(pr, d, {
+          detail:
+            d.action === "comment-queue-failed" ? queueDetail(pr, d) : null,
+        })
+      );
       res.commented.push(d.number);
       say(`${tag} stale sweep: commented (${d.action}): ${d.reason}`);
     } catch (e) {

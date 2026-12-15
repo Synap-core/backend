@@ -208,7 +208,10 @@ export async function installAgentTemplate(input: {
   );
   const [row] = await db
     .insert(agentTemplates)
-    .values({ slug: input.slug, ...fields, metadata })
+    // `official` is not a catalog field (never in the baseline, never in a
+    // keep/drop diff): it says which source and vendor installed the row,
+    // so a computer's worker can tell Synap's own templates apart (0526).
+    .values({ slug: input.slug, ...fields, official: input.official, metadata })
     // Two installs racing on one slug: the first wins, the second reads it.
     .onConflictDoNothing({ target: agentTemplates.slug })
     .returning({ id: agentTemplates.id });

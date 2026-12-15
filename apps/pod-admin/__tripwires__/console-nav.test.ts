@@ -19,6 +19,7 @@ import {
   DIAGNOSE_IN_APP,
   NAV_ITEMS,
   NAV_SECTIONS,
+  navFor,
   navItem,
   navHref,
   pendingIssuerHref,
@@ -113,6 +114,34 @@ describe("console nav", () => {
     );
   });
 
+  it("offers each viewer only doors the route policy opens for them: no dead doors", () => {
+    // Derived from routeAccess itself, never the nav's own audience: every
+    // row and listed page each viewer's sidebar draws must open for that
+    // viewer's gate. A plain member's gate is the signed-in tier; an owner
+    // who keeps operations off and an admin hold the admin gate (any gated
+    // page). Viewers: [shown console, what they may open].
+    const viewers = [
+      ["admin", "admin"],
+      ["member", "admin"],
+      ["member", "member"],
+    ] as const;
+    for (const [shown, opens] of viewers) {
+      const hrefs = navFor(shown, opens)
+        .flatMap((g) => g.sections)
+        .flatMap((s) => [s.href, ...s.pages.map((p) => p.href)]);
+      // Non-vacuous: every viewer is drawn a real sidebar.
+      expect(hrefs.length, `${shown}/${opens}`).toBeGreaterThan(8);
+      const dead = hrefs.filter((h) =>
+        opens === "member"
+          ? routeAccess(h) === "admin"
+          : routeAccess(h) === "public"
+      );
+      expect(dead, `${shown}/${opens}`).toEqual([]);
+    }
+    // Self-check: the scan sees an admin page as dead for a member.
+    expect(routeAccess("/agents")).toBe("admin");
+  });
+
   it("has unique ids and unique hrefs", () => {
     expect(NAV_IDS.size).toBe(NAV_ITEMS.length);
     expect(new Set(NAV_ITEMS.map((i) => i.href)).size).toBe(NAV_ITEMS.length);
@@ -147,6 +176,8 @@ describe("console nav", () => {
         "review",
         "rules",
         "settings",
+        // Know-how › Skills: Tools' own floored `skills.list` read (route-policy).
+        "skills",
         "spaces",
         "tools",
       ].sort()

@@ -58,12 +58,21 @@
 export const FRAME_ROOM_OP = "document.room" as const;
 
 /**
+ * The op a cell declares (in its `writes`) to send a message in the channel
+ * its host page shows and see the turn it starts (frame contract 34,
+ * `chat-turn.ts`: the messages, the parsers and the relay's rules). Named
+ * here so the live table stays this file's, and this file imports nothing.
+ */
+export const FRAME_CHAT_SEND_OP = "chat.send" as const;
+
+/**
  * The LIVE ops: declared like writes (`CellBridgeDeclaredWrite`), relayed by
  * the host, never sent through `synap:mutate`. The ceiling, like the read and
  * write tables: no op outside it is declared or answered.
  */
 export const CELL_BRIDGE_LIVE_OPS = {
   [FRAME_ROOM_OP]: {},
+  [FRAME_CHAT_SEND_OP]: {},
 } as const;
 
 export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
@@ -81,7 +90,10 @@ export function isCellBridgeLiveOp(op: unknown): op is CellBridgeLiveOp {
   );
 }
 
-/** The only bundle source whose cells may declare `document.room` in v1. */
+/**
+ * The only bundle source whose cells may declare a live op (`document.room`,
+ * `chat.send`).
+ */
 export const FRAME_ROOM_SOURCE = "synap" as const;
 
 /** The room messages' own version (every message carries `v`). */

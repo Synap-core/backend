@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import {
   BUILT_IN_REACTIONS,
+  CRITERIA_UNMET_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
   STAGE_MET_REACTION_ID,
@@ -79,7 +80,31 @@ describe("the built-in rules", () => {
         "A step whose work is all met moves on to the next step",
         40,
       ],
+      [
+        CRITERIA_UNMET_REACTION_ID,
+        "A session that ends with required criteria unmet tells you",
+        50,
+      ],
     ]);
+  });
+
+  it("R5d: an ended session's unmet criteria are told through notify, never on cancel", () => {
+    const told = BUILT_IN_REACTIONS.find(
+      (r) => r.id === CRITERIA_UNMET_REACTION_ID
+    )!;
+    expect(told).toMatchObject({
+      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      via: { link: "subject" },
+      do: { effect: "notify", notification: "session.closed.criteria_unmet" },
+    });
+    const move = (to: string, category: "done" | "lost") => ({
+      subjectType: "focus_session" as const,
+      to,
+      category,
+    });
+    expect(reactionMatches(told, move("closed", "done"))).toBe(true);
+    expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 
   it("default 3 opts out of D3 and says why; default 4 never moves into done or lost", () => {
@@ -89,10 +114,10 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs and slots only", () => {
+  it("the built-ins listen to proposals, runs, slots and sessions only", () => {
     expect(
       [...new Set(BUILT_IN_REACTIONS.map((r) => r.when.subjectType))].sort()
-    ).toEqual(["playbook_run", "proposal", "slot"]);
+    ).toEqual(["focus_session", "playbook_run", "proposal", "slot"]);
   });
 });
 
@@ -175,6 +200,7 @@ describe("the one list", () => {
       "builtin:stopped-run-needs-you",
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
+      CRITERIA_UNMET_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -400,6 +426,33 @@ describe("the guards", () => {
     ]);
   });
 
+  it("an act competes only with the same act: two different acts on one target both apply, the same act twice is one", () => {
+    const act = (subjectId: string, to: string): PlannedWrite => ({
+      ...write(subjectId, to),
+      kind: "act",
+      expectedFrom: null,
+    });
+    const out = decideReactionWrites({
+      source: SOURCE,
+      planned: [
+        { reaction: rule("a"), writes: [act("e1", "notify:x")] },
+        { reaction: rule("b"), writes: [act("e1", "run_flow:f")] },
+        { reaction: rule("c"), writes: [act("e1", "notify:x")] },
+        // A move on the same target is not an act's competitor either.
+        { reaction: rule("d"), writes: [write("e1", "shipped")] },
+      ],
+      causedBy: null,
+    });
+    expect(out.decided.map((d) => [d.reaction.id, d.write.to])).toEqual([
+      ["a", "notify:x"],
+      ["b", "run_flow:f"],
+      ["d", "shipped"],
+    ]);
+    expect(out.skipped.map((s) => [s.reaction.id, s.code])).toEqual([
+      ["c", "same_write"],
+    ]);
+  });
+
   it("D3: a move into done or lost is proposed, unless the rule opts out", () => {
     const decide = (r: ReactionDeclaration, cat: PlannedWrite["toCategory"]) =>
       decideReactionWrites({
@@ -411,6 +464,19 @@ describe("the guards", () => {
     expect(decide(rule("a"), "lost")).toBe("propose");
     expect(decide(rule("a"), "paused")).toBe("apply");
     expect(decide(rule("a", { terminal: "apply" }), "done")).toBe("apply");
+    // An act moves no status: D3 never applies to it.
+    expect(
+      decideReactionWrites({
+        source: SOURCE,
+        planned: [
+          {
+            reaction: rule("a"),
+            writes: [{ ...write("e1", "notify:x", "done"), kind: "act" }],
+          },
+        ],
+        causedBy: null,
+      }).decided[0]!.mode
+    ).toBe("apply");
   });
 });
 

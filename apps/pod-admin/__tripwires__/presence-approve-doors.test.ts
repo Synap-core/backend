@@ -87,7 +87,8 @@ const DOORS: Record<string, RegExp> = {
   "REST /skills/:id/approve": /\/api\/hub\/skills\/[^`"'\s]*\/approve\b/,
   "REST /tools/:id/approve": /\/api\/hub\/tools\/[^`"'\s]*\/approve\b/,
   // W3 slice 3: a skill born ON, the mode switched off, a passkey change, and
-  // a second device key each take a proof (no pod-admin page calls them yet).
+  // a second device key each take a proof. Know-how's New calls
+  // `skills.create` through the helper (`useCreateSkillUnproved`).
   "tRPC skills.create":
     /\bskills\s*\.\s*create\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "tRPC presence.setMode":
@@ -280,6 +281,9 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "tRPC marketplace.sources.approveKeyChange",
         "tRPC proposals.approve",
         "tRPC proposals.batchApprove",
+        // Know-how's New writes a skill through the helper, asking no proof
+        // (born off where the pod asks one; turned on with a proof on its page).
+        "tRPC skills.create",
         "tRPC skills.setApproved",
         "tRPC tools.setApproved",
         "tRPC trustedIssuers.approve",

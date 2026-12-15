@@ -3,6 +3,8 @@ import {
   matchWorkspaceFromPath,
   resolveItemHome,
   deepStructureImportItems,
+  splitForStructure,
+  STRUCTURE_TEXT_MAX,
   type StructureCapableClient,
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
@@ -241,5 +243,243 @@ describe("deepStructureImportItems multi-home stamping", () => {
       expect(ent.targetWorkspaceId).toBeUndefined();
     }
     expect(result.stats.homesByWorkspace).toEqual({ podWide: 1 });
+  });
+});
+
+describe("deepStructureImportItems: a named run space, a failed note, same-title notes", () => {
+  const routesToB: StructureCapableClient = {
+    async structure() {
+      return {
+        entities: [
+          {
+            tempId: "t1",
+            profileSlug: "note",
+            title: "Extracted",
+            confidence: 1,
+          },
+        ],
+        relations: [],
+        targetWorkspaceId: WS_B,
+      };
+    },
+  };
+
+  it("a run that names its space reads neither the model's space nor the folder's", async () => {
+    const result = await deepStructureImportItems(
+      [
+        item({ title: "x", body: "one", path: ["Alpha Home"] }),
+        item({ title: "y", body: "two", path: [], homeWorkspaceId: WS_LONG }),
+      ],
+      routesToB,
+      {
+        validSlugs: new Set(["note"]),
+        availableWorkspaces: available,
+        runWorkspaceId: WS_A,
+      },
+      { logger: { warn: () => {} } }
+    );
+    const creates = result.operations.filter((o) => o.op === "create_entity");
+    // Item x: no home of its own, so the run's space applies (no pin).
+    const src0 = creates.find((o) => o.ref === "src0");
+    expect(src0?.op === "create_entity" && src0.targetWorkspaceId).toBeFalsy();
+    // Item y names its own home (--home-map): that still wins.
+    const src1 = creates.find((o) => o.ref === "src1");
+    expect(src1?.op === "create_entity" && src1.targetWorkspaceId).toBe(
+      WS_LONG
+    );
+    expect(result.stats.homesByWorkspace[WS_B]).toBeUndefined();
+  });
+
+  it("a note the model could not structure is still imported as itself, and named", async () => {
+    const client: StructureCapableClient = {
+      async structure({ text }) {
+        if (text.includes("LONG")) return null; // timeout, twice
+        return {
+          entities: [
+            { tempId: "t1", profileSlug: "note", title: "Atom", confidence: 1 },
+          ],
+          relations: [],
+        };
+      },
+    };
+    const result = await deepStructureImportItems(
+      [
+        item({ title: "Short", body: "short body" }),
+        item({
+          title: "Long",
+          body: "LONG body kept whole",
+          path: ["Eco"],
+          tags: ["Cours"],
+          sourceFile: "Eco/Long.md",
+        }),
+        item({ title: "Empty", body: "  " }),
+      ],
+      client,
+      { validSlugs: new Set(["note"]) },
+      { logger: { warn: () => {} } }
+    );
+    const long = result.operations.find(
+      (o) => o.op === "create_entity" && o.ref === "src1"
+    );
+    expect(long?.op).toBe("create_entity");
+    if (long?.op === "create_entity") {
+      expect(long.title).toBe("Long");
+      expect(long.content).toBe("LONG body kept whole");
+      expect(long.properties).toEqual({ folder: "Eco", tags: ["Cours"] });
+    }
+    expect(result.stats.itemsFailed).toBe(0);
+    expect(result.stats.itemsProcessed).toBe(2);
+    expect(result.stats.notStructured).toEqual(["Eco/Long.md"]);
+    expect(result.stats.sourceDocCount).toBe(2);
+  });
+
+  it("keeps a note's frontmatter as properties and names the empty files it skipped", async () => {
+    const client: StructureCapableClient = {
+      async structure() {
+        return { entities: [], relations: [] };
+      },
+    };
+    const result = await deepStructureImportItems(
+      [
+        item({
+          title: "Quel mode",
+          body: "Points a juger",
+          path: ["4. Questionnements"],
+          metadata: { Closed: false, tags: ["Reflexions"] },
+          tags: ["Reflexions"],
+        }),
+        item({ title: "Schemas", body: "", sourceFile: "Ethica/Schemas.md" }),
+      ],
+      client,
+      { validSlugs: new Set(["note"]) },
+      { logger: { warn: () => {} } }
+    );
+    const note = result.operations.find(
+      (o) => o.op === "create_entity" && o.ref === "src0"
+    );
+    expect(note?.op === "create_entity" && note.properties).toEqual({
+      Closed: false,
+      folder: "4. Questionnements",
+      tags: ["Reflexions"],
+    });
+    expect(result.stats.emptySkipped).toEqual(["Ethica/Schemas.md"]);
+    expect(result.stats.itemsFailed).toBe(0);
+  });
+
+  it("a note's links start at that note, not at another note with the same title", async () => {
+    const client: StructureCapableClient = {
+      async structure() {
+        return { entities: [], relations: [] };
+      },
+    };
+    const result = await deepStructureImportItems(
+      [
+        item({
+          title: "IA",
+          body: "first IA links to Target",
+          path: ["Writings"],
+          links: [{ targetName: "Target" }],
+        }),
+        item({ title: "IA", body: "second IA", path: ["Info"] }),
+        item({ title: "Target", body: "the target" }),
+      ],
+      client,
+      { validSlugs: new Set(["note"]) },
+      { logger: { warn: () => {} } }
+    );
+    const refs = result.operations.filter(
+      (o) => o.op === "create_relation" && o.type === "references"
+    );
+    expect(refs).toEqual([
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "src0",
+        targetRef: "src2",
+      },
+    ]);
+  });
+});
+
+describe("a note longer than the structure door reads", () => {
+  it("is cut between sections, never over the limit, nothing lost", () => {
+    const section = (h: string) => `## ${h}\n` + "word ".repeat(700);
+    const body = [section("A"), section("B"), section("C")].join("\n");
+    const parts = splitForStructure(body, 4000);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(4000);
+    expect(parts[1]!.startsWith("## B")).toBe(true);
+    const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+    expect(parts.reduce((n, p) => n + words(p), 0)).toBe(words(body));
+    // One unbroken paragraph is cut at a space.
+    const long = "x ".repeat(5000);
+    for (const p of splitForStructure(long, 3000))
+      expect(p.length).toBeLessThanOrEqual(3000);
+    expect(splitForStructure("short", 3000)).toEqual(["short"]);
+  });
+
+  it("is read part by part and its parts' records join the note's graph", async () => {
+    const seen: number[] = [];
+    let n = 0;
+    const client: StructureCapableClient = {
+      async structure({ text }) {
+        seen.push(text.length);
+        const k = n++;
+        return {
+          entities: [
+            {
+              tempId: "t1",
+              profileSlug: "task",
+              title: `Task ${k}`,
+              confidence: 1,
+            },
+            {
+              tempId: "t2",
+              profileSlug: "note",
+              title: `Idea ${k}`,
+              confidence: 1,
+            },
+          ],
+          relations: [
+            {
+              sourceTempId: "t1",
+              targetTempId: "t2",
+              relationType: "relates_to",
+            },
+          ],
+        };
+      },
+    };
+    const body = [
+      "## One",
+      "a ".repeat(3000),
+      "## Two",
+      "b ".repeat(3000),
+    ].join("\n");
+    const result = await deepStructureImportItems(
+      [item({ title: "Long", body, sourceFile: "Long.md" })],
+      client,
+      { validSlugs: new Set(["note", "task"]) },
+      { logger: { warn: () => {} } }
+    );
+    expect(seen.length).toBe(2);
+    for (const len of seen) expect(len).toBeLessThanOrEqual(STRUCTURE_TEXT_MAX);
+    const titles = result.operations.flatMap((o) =>
+      o.op === "create_entity" ? [o.title] : []
+    );
+    expect(titles).toEqual(
+      expect.arrayContaining(["Long", "Task 0", "Idea 0", "Task 1", "Idea 1"])
+    );
+    const note = result.operations.find(
+      (o) => o.op === "create_entity" && o.ref === "src0"
+    );
+    expect(note?.op === "create_entity" && note.content).toBe(body);
+    // Each part's own link survived the merge.
+    expect(
+      result.operations.filter(
+        (o) => o.op === "create_relation" && o.type === "relates_to"
+      )
+    ).toHaveLength(2);
+    expect(result.stats.notStructured).toEqual([]);
   });
 });

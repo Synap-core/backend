@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
     paused: false,
   })),
   recheck: vi.fn(async (_input: unknown) => ({ status: "not_found" })),
+  notices: [] as Array<{ sessionId: string; content: string }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,6 +51,13 @@ vi.mock("@synap/database", async (importOriginal) => {
       realOpen({ ...input, database: db }),
   };
 });
+// The room line (its own suite): here only that the run says it is unbound.
+vi.mock("../../agent-dispatch/binding-call.js", () => ({
+  postSessionNotice: async (sessionId: string, content: string) => {
+    h.notices.push({ sessionId, content });
+    return true;
+  },
+}));
 vi.mock("../../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => h.owner,
 }));
@@ -70,7 +78,10 @@ import {
   IMPORT_PLAYBOOK_DEFINITION,
   IMPORT_STAGE_KEYS,
 } from "../import-playbook.js";
-import { ensureIntakeSession } from "../../intake/ensure-intake-session.js";
+import {
+  ensureIntakeSession,
+  IMPORT_NAME_TAKEN_NOTICE,
+} from "../../intake/ensure-intake-session.js";
 import { writeImportCuration } from "../../imports/session.js";
 import {
   followCurationPhase,
@@ -97,6 +108,7 @@ beforeEach(async () => {
   h.owner = USER;
   h.advance.mockClear();
   h.recheck.mockClear();
+  h.notices.length = 0;
 });
 
 async function playbookRows() {
@@ -244,10 +256,34 @@ describe("the import door mints the run FOLLOWING the playbook, by id", () => {
     expect(row.current_stage).toBeNull();
   });
 
-  it("with no Import playbook on the pod, the run is minted unbound, as before", async () => {
+  it("with no Import playbook and none seedable (no owner yet), the run is minted unbound, as before", async () => {
+    h.owner = null;
     const row = await session(await mintImport());
     expect(row.playbook_id).toBeNull();
     expect(row.stages).toEqual([]);
+  });
+
+  it("a fresh pod whose boot seed was skipped: the first import seeds the playbook and follows it", async () => {
+    expect(await playbookRows()).toHaveLength(0);
+    const row = await session(await mintImport());
+    const [seeded] = await playbookRows();
+    expect(seeded).toBeDefined();
+    expect(row.playbook_id).toBe(seeded!.id);
+    expect(row.stages.map((st) => st.key)).toEqual([...IMPORT_STAGE_KEYS]);
+    expect(h.notices).toEqual([]);
+  });
+
+  it("a person's own 'Import' leaves the run unbound, and its room says so", async () => {
+    await q(
+      `insert into playbooks (workspace_id, created_by, name, goal_template, status, stages, criteria, metadata)
+       values (null, $1, 'Import', 'mine', 'active', '[]'::jsonb, '[]'::jsonb, '{}'::jsonb)`,
+      [USER]
+    );
+    const id = await mintImport();
+    expect((await session(id)).playbook_id).toBeNull();
+    expect(h.notices).toEqual([
+      { sessionId: id, content: IMPORT_NAME_TAKEN_NOTICE },
+    ]);
   });
 });
 
@@ -297,6 +333,7 @@ describe("the curate phase and the run's stage never disagree", () => {
   });
 
   it("a run minted before the playbook is not moved: still readable as it was", async () => {
+    h.owner = null;
     const id = await mintImport(); // no playbook on the pod: unbound
     expect(
       await followCurationPhase({
@@ -373,6 +410,7 @@ describe("moveImportRunStage — only an import run, only a declared stage", () 
       })
     ).toBe("not_import_run");
     await q(`delete from playbooks`);
+    h.owner = null; // and none seeded
     const unbound = await mintImport();
     expect(
       await moveImportRunStage({
@@ -397,6 +435,23 @@ describe("moveImportRunStage — only an import run, only a declared stage", () 
     expect(h.advance).not.toHaveBeenCalled();
   });
 
+  it("never moves a run back to an earlier stage", async () => {
+    await ensureImportPlaybook();
+    const id = await mintImport();
+    await q(
+      `update focus_sessions set current_stage = 'commit' where id = $1`,
+      [id]
+    );
+    expect(
+      await moveImportRunStage({
+        sessionId: id,
+        userId: USER,
+        toStage: "review",
+      })
+    ).toBe("behind");
+    expect(h.advance).not.toHaveBeenCalled();
+  });
+
   it("an unknown session id is no move, never a throw", async () => {
     expect(
       await moveImportRunStage({
@@ -409,11 +464,15 @@ describe("moveImportRunStage — only an import run, only a declared stage", () 
 });
 
 describe("an applied import reaches commit and grades items-accounted", () => {
-  async function fileProposal(sessionId: string, data: unknown) {
+  async function fileProposal(
+    sessionId: string,
+    data: unknown,
+    status = "approved"
+  ) {
     const { rows } = await q<{ id: string }>(
       `insert into proposals (session_id, proposal_type, status, target_type, target_id, data)
-       values ($1, 'capture.graph', 'approved', 'entity', gen_random_uuid()::text, $2::jsonb) returning id`,
-      [sessionId, JSON.stringify(data)]
+       values ($1, 'capture.graph', $3, 'entity', gen_random_uuid()::text, $2::jsonb) returning id`,
+      [sessionId, JSON.stringify(data), status]
     );
     return rows[0]!.id;
   }
@@ -438,8 +497,7 @@ describe("an applied import reaches commit and grades items-accounted", () => {
     });
     await commitImportRun({
       sessionId: id,
-      proposalId,
-      dispositions: { b: { status: "reject" } },
+      approved: { proposalId, dispositions: { b: { status: "reject" } } },
     });
     expect(h.advance.mock.calls[0]![0]).toMatchObject({ toStage: "commit" });
     expect(h.recheck).toHaveBeenCalledTimes(1);
@@ -459,10 +517,73 @@ describe("an applied import reaches commit and grades items-accounted", () => {
       operations: ops,
       materialized: { byOp: { a: { op: "create_entity", entityId: "e1" } } },
     });
-    await commitImportRun({ sessionId: id, proposalId });
+    await commitImportRun({ sessionId: id, approved: { proposalId } });
     expect(h.recheck.mock.calls[0]![0]).toMatchObject({
       evidence: { "items-accounted": { passed: false } },
     });
+  });
+
+  it("two bundles: the first approval does not commit while the second is pending; the last decision commits and grades both", async () => {
+    await ensureImportPlaybook();
+    const id = await mintImport();
+    const first = await fileProposal(id, {
+      operations: ops,
+      materialized: {
+        byOp: {
+          a: { op: "create_entity", entityId: "e1" },
+          b: { op: "create_entity", entityId: "e2" },
+        },
+      },
+    });
+    const second = await fileProposal(
+      id,
+      {
+        operations: [
+          { op: "create_entity", ref: "c", profileSlug: "note", title: "C" },
+        ],
+      },
+      "pending"
+    );
+    await commitImportRun({ sessionId: id, approved: { proposalId: first } });
+    expect(h.advance).not.toHaveBeenCalled();
+    expect(h.recheck).not.toHaveBeenCalled();
+
+    // The second bundle is rejected: the run is done deciding (the decline
+    // reactor asks, with no approved graph of its own).
+    await q(`update proposals set status = 'rejected' where id = $1`, [second]);
+    await commitImportRun({ sessionId: id });
+    expect(h.advance.mock.calls[0]![0]).toMatchObject({ toStage: "commit" });
+    expect(h.recheck.mock.calls[0]![0]).toMatchObject({
+      evidence: {
+        "items-accounted": {
+          passed: true,
+          detail: "2 of 3 items built; 1 skipped in review.",
+        },
+      },
+    });
+  });
+
+  it("a curate run still filing bundles does not commit; every graph declined does not commit", async () => {
+    await ensureImportPlaybook();
+    const id = await mintImport();
+    await q(
+      `update focus_sessions set metadata = metadata || $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify({
+          importCuration: { version: 1, phase: "building", groups: [] },
+        }),
+      ]
+    );
+    const proposalId = await fileProposal(id, { operations: ops });
+    await commitImportRun({ sessionId: id, approved: { proposalId } });
+    expect(h.advance).not.toHaveBeenCalled();
+
+    const declined = await mintImport();
+    await fileProposal(declined, { operations: ops }, "rejected");
+    await commitImportRun({ sessionId: declined });
+    expect(h.advance).not.toHaveBeenCalled();
+    expect(h.recheck).not.toHaveBeenCalled();
   });
 
   it("a capture run's approval grades nothing and moves nothing", async () => {
@@ -475,7 +596,10 @@ describe("an applied import reaches commit and grades items-accounted", () => {
     const proposalId = await fileProposal(capture.sessionId!, {
       operations: ops,
     });
-    await commitImportRun({ sessionId: capture.sessionId!, proposalId });
+    await commitImportRun({
+      sessionId: capture.sessionId!,
+      approved: { proposalId },
+    });
     expect(h.advance).not.toHaveBeenCalled();
     expect(h.recheck).not.toHaveBeenCalled();
   });

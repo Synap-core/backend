@@ -18,6 +18,7 @@ import {
   reviewFilterOf,
   reviewGroupOf,
   reviewRows,
+  rowOpenHref,
   reviewRowMembers,
   reviewSessionOf,
   reviewSetOf,
@@ -292,6 +293,24 @@ describe("reviewRows", () => {
       ])
     );
     expect(row!.who).toBe("Claude Code on devbox, for Antoine");
+  });
+
+  // Review 0d30741a: rows said "for Antoine Servant" to Antoine himself.
+  it("an agent acting for the reader is named alone", () => {
+    const ME = "e418d146-e495-4b8a-8e8b-985f9f885431";
+    const theFacts = new Map([
+      facts("c1-p1", {
+        agentActorName: "Claude Code",
+        principal: { kind: "delegated", name: "Antoine" },
+        subjectUserId: ME,
+      }),
+    ]);
+    expect(reviewRows([cluster("c1")], theFacts, Date.now(), ME)[0]!.who).toBe(
+      "Claude Code"
+    );
+    expect(reviewRows([cluster("c1")], theFacts)[0]!.who).toBe(
+      "Claude Code, for Antoine"
+    );
   });
 
   it("a removal is never approved inline — but may still join a batch", () => {
@@ -1008,5 +1027,35 @@ describe("reviewRows — a session nobody runs names its agent", () => {
     );
     expect(nobody?.notRunningAgent).toEqual(AGENT);
     expect(terminal?.notRunningAgent).toBeNull();
+  });
+});
+
+// Review 0d30741a: Home's rows went to Review while the same request in
+// Review opened on its object.
+describe("rowOpenHref: where a row opens outside Review", () => {
+  it("one request about an object: that object, the change drawn there", () => {
+    const [row] = reviewRows(
+      [cluster("c1")],
+      new Map([
+        facts("c1-p1", {
+          proposalType: "update",
+          targetType: "entity",
+          targetId: "dbc75f15-c54a-41b5-9777-7df2dd45ee0b",
+        }),
+      ])
+    );
+    expect(rowOpenHref(row!)).toBe(row!.objectHref);
+    expect(rowOpenHref(row!)).toContain("dbc75f15-c54a-41b5-9777-7df2dd45ee0b");
+  });
+
+  it("a request whose object is not known here: its own page, never Review", () => {
+    const [row] = reviewRows([cluster("c1")], new Map());
+    expect(rowOpenHref(row!)).toBe("/proposal/c1-p1");
+  });
+
+  it("anything else: the row in Review", () => {
+    expect(rowOpenHref({ objectHref: null, detail: null, key: "sig-1" })).toBe(
+      "/review?focus=sig-1"
+    );
   });
 });

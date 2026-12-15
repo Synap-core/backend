@@ -202,6 +202,38 @@ export const en = {
   "item.leaveOut": "Leave out",
   "item.putBack": "Put back",
   "item.failed": "That didn’t go through. Try again.",
+  // A cleanup pack reviewed item by item (pod health W3 lane E).
+  "pack.count": "{n, plural, one {# item} other {# items}}",
+  "pack.glance": "Applies {apply} of {total}",
+  "pack.glanceLeftOut": "{n} left out",
+  "pack.glanceKept": "{n} kept as it is",
+  "pack.receiptApplied": "{n} applied",
+  "pack.receiptRefused": "{n} couldn’t be applied",
+  "pack.receiptUndone": "{n} undone",
+  "pack.decision.apply": "Apply",
+  "pack.decision.leave_out": "Leave out",
+  "pack.decision.keep": "Keep as it is",
+  "pack.decisionHint.apply": "Applied when you approve the pack",
+  "pack.decisionHint.leave_out": "Not this time: it may be proposed again",
+  "pack.decisionHint.keep": "It is fine as it is: never proposed again",
+  "pack.decisionMenu": "What to do with {name}",
+  "pack.humanOnly":
+    "Applies only with your own approval, never an automatic one",
+  "pack.fromAnalysis": "Found by an AI analysis",
+  "pack.factsShow": "Show what was measured",
+  "pack.factsHide": "Hide what was measured",
+  "pack.notMeasured": "Not measured",
+  "pack.keptAfter": "Kept as it is: never proposed again",
+  "pack.applying": "Being applied",
+  "pack.undo": "Undo",
+  "pack.undoFailed": "Couldn’t undo it. Try again.",
+  "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
+  "pack.unreadable":
+    "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Advanced.",
+  "pack.readFailed": "This pack’s items couldn’t be read",
+  "pack.readFailedHint":
+    "Nothing in it is shown as fine. The raw request is under Advanced.",
+  "pack.retry": "Try again",
   "object.hidden":
     "You can’t open this {obj}, so only what this request would set is shown.",
   "object.hiddenAny":
@@ -255,6 +287,14 @@ export const en = {
   "live.title": "As it is now",
   "live.hidden": "You can’t open this {obj}, so it isn’t shown here.",
   "live.failed": "It couldn’t be loaded.",
+  // A field the request sets to another item the pod did not name (a bare
+  // reference): the row is still drawn, so nothing is approved unseen.
+  "record.otherItem": "Another item (not named here)",
+  // On the object, a request whose change draws nothing: its rows by name,
+  // and its own page, never the verbs over an empty view.
+  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.fields": "It changes: {fields}",
+  "emptyChange.door": "See the request",
   "live.changed": "What changed",
   "live.previewNote": "The change as it was asked. It reads none of your data.",
   // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
@@ -473,6 +513,42 @@ export const fr: Catalog<typeof en> = {
   "item.leaveOut": "Laisser de côté",
   "item.putBack": "Remettre",
   "item.failed": "Cela n’a pas abouti. Réessayez.",
+  "pack.count": "{n, plural, one {# élément} other {# éléments}}",
+  "pack.glance": "Applique {apply} sur {total}",
+  "pack.glanceLeftOut":
+    "{n, plural, one {# laissé de côté} other {# laissés de côté}}",
+  "pack.glanceKept":
+    "{n, plural, one {# gardé tel quel} other {# gardés tels quels}}",
+  "pack.receiptApplied": "{n, plural, one {# appliqué} other {# appliqués}}",
+  "pack.receiptRefused":
+    "{n, plural, one {# n’a pas pu être appliqué} other {# n’ont pas pu être appliqués}}",
+  "pack.receiptUndone": "{n, plural, one {# annulé} other {# annulés}}",
+  "pack.decision.apply": "Appliquer",
+  "pack.decision.leave_out": "Laisser de côté",
+  "pack.decision.keep": "Garder tel quel",
+  "pack.decisionHint.apply": "Appliqué quand vous approuvez le lot",
+  "pack.decisionHint.leave_out":
+    "Pas cette fois : il pourra être proposé de nouveau",
+  "pack.decisionHint.keep": "Il convient tel quel : plus jamais proposé",
+  "pack.decisionMenu": "Que faire de {name}",
+  "pack.humanOnly":
+    "S’applique seulement avec votre propre approbation, jamais une approbation automatique",
+  "pack.fromAnalysis": "Trouvé par une analyse IA",
+  "pack.factsShow": "Afficher ce qui a été mesuré",
+  "pack.factsHide": "Masquer ce qui a été mesuré",
+  "pack.notMeasured": "Non mesuré",
+  "pack.keptAfter": "Gardé tel quel : plus jamais proposé",
+  "pack.applying": "En cours d’application",
+  "pack.undo": "Annuler",
+  "pack.undoFailed": "Impossible de l’annuler. Réessayez.",
+  "pack.showAll":
+    "Afficher {n, plural, one {l’élément} other {les # éléments}}",
+  "pack.unreadable":
+    "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Avancé.",
+  "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
+  "pack.readFailedHint":
+    "Rien n’y est présenté comme correct. La demande brute est sous Avancé.",
+  "pack.retry": "Réessayer",
   "object.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
   "object.failed":
@@ -521,6 +597,10 @@ export const fr: Catalog<typeof en> = {
   "live.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
   "live.failed": "Le chargement a échoué.",
+  "record.otherItem": "Un autre élément (non nommé ici)",
+  "emptyChange.text": "Ce changement ne peut pas être affiché ici.",
+  "emptyChange.fields": "Il modifie : {fields}",
+  "emptyChange.door": "Voir la demande",
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",

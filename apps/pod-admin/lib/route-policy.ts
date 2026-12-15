@@ -16,6 +16,8 @@
  * admin page sits under a prefix that would silently strip its gate.
  */
 
+import { isPublicCopyPath } from "./public-copy";
+
 /**
  * Path prefixes the proxy matcher skips, WITHOUT a trailing slash: the matcher
  * is a negative lookahead on the first characters after `/`, so `login` also
@@ -131,7 +133,7 @@ export function isSelfService(path: string): boolean {
 
 /**
  * The console pages a non-admin member may open: Home, Requests (Review),
- * History, Settings › Review, Tools and Rules, plus
+ * History, Settings › Review, Tools, Know-how's Skills and Rules, plus
  * `/`, which only redirects to Home. Their data is user-floored server-side
  * (`diagnose.global`, `signals`, each line below says how), so opening them
  * grants no reach — the role only decides which nav the viewer is shown.
@@ -162,12 +164,19 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // memberships. The page makes no write; a row opens `/open/<kind>/<id>`,
   // which re-checks. So it grants no reach.
   "/tools",
-  // Rules, read-only: the rules that apply to their work. `skills.list
-  // {allSpaces}` and `skills.listRules` are floored by `visibleSkillsWhere`
-  // (pod rules, their own, their spaces'), `workspaces.list` by membership.
-  // The page makes no write; a row opens `/open/skill/<id>`, which re-checks.
-  // So it grants no reach.
-  "/rules",
+  // Know-how › Skills, read-only: the instruction skills they can see, the
+  // reads Tools makes (`skills.list {allSpaces}`, floored by
+  // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
+  // makes no write; a member's row opens `/open/skill/<id>`, which
+  // re-checks. So it grants no reach.
+  "/knowhow/skills",
+  // Know-how › Rules, read-only: the rules that apply to their work.
+  // `skills.list {allSpaces}` is floored by `visibleSkillsWhere` (pod rules,
+  // their own, their spaces'), `skills.listRules` the same way,
+  // `workspaces.list` by membership. The page makes no write; a member's
+  // row opens `/open/skill/<id>`, which re-checks. So it grants no reach.
+  // (It was `/rules` until 11 Dec 2026, which now redirects here.)
+  "/knowhow/rules",
   // Spaces, as a member's grid (Lane M audit, decision 8ec6b558): the page
   // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
   // spaces, entities they may read, projects they may see), never the pod
@@ -244,7 +253,7 @@ export function opensHome(
 export type RouteAccess = "public" | "signed-in" | "admin";
 
 export function routeAccess(path: string): RouteAccess {
-  if (isMatcherExcluded(path)) return "public";
+  if (isMatcherExcluded(path) || isPublicCopyPath(path)) return "public";
   if (isSelfService(path) || isMemberConsolePath(path)) return "signed-in";
   return "admin";
 }
@@ -260,6 +269,8 @@ const BANNED_ADMIN_PREFIXES = [
   ...MATCHER_EXCLUDED_PREFIXES.map((p) => `${p}*`),
   "apps/",
   "approve-agent*",
+  // The published copy page (`/d/<token>`, `lib/public-copy.ts`).
+  "d/",
   "open/",
   "proposal/",
   "connect",
@@ -296,4 +307,95 @@ export function parseConsoleRole(
 ): ConsoleRole {
   // Fail toward the smaller nav: a missing header must never show admin pages.
   return value === "admin" ? "admin" : "member";
+}
+
+// ─── The console a person is shown (founder, 15 Dec 2026, managed pods U1) ──
+
+/**
+ * The request header the proxy stamps for the pod OWNER only: their own
+ * "Show pod operations" choice, `on` or `off`. Absent for everyone else (an
+ * admin always runs operations, a member never does), so the account menu
+ * offers the switch only to an owner. Like the role header, it shapes what
+ * the console offers, is never forwarded from the client, and grants nothing.
+ */
+export const CONSOLE_OPERATIONS_HEADER = "x-pod-console-operations";
+
+export type OperationsChoice = "on" | "off";
+
+export function parseOperationsChoice(
+  value: string | null | undefined
+): OperationsChoice | null {
+  return value === "on" || value === "off" ? value : null;
+}
+
+/**
+ * A cookie the console sets when the person changes their choice
+ * (`/api/console-view`). The proxy's 30 s memory of "which console?"
+ * (`gate-cache.ts`) keys on it too, so the next page asks the pod again at
+ * once. Its value is a random nonce: it never decides the answer, the pod
+ * does.
+ */
+export const CONSOLE_VIEW_COOKIE = "pod_console_view";
+
+/** The pod's answer to "which console?" (`preferences.consoleView`). */
+export interface PodConsoleView {
+  podRole: "owner" | "admin" | null;
+  showOperations: boolean;
+  view: ConsoleRole;
+}
+
+export interface ConsoleShown {
+  /** The console the nav, Home and the palette offer. */
+  role: ConsoleRole;
+  /** The owner's switch, for the account menu; null for anyone else. */
+  operations: OperationsChoice | null;
+  /** The pod answered: the proxy may remember it. */
+  settled: boolean;
+}
+
+/**
+ * What the console shows, from the role probe (the gate: may they open admin
+ * pages?) and the pod's view answer. It can only SHRINK the probe's answer:
+ * a member is a member whatever the view says, and an owner with operations
+ * off keeps the admin gate (they keep their powers and their deep links) but
+ * is shown the member console. When the view could not be read, an admin is
+ * shown what the probe said, unsettled, so the next page asks again.
+ */
+export function consoleShown(
+  gateRole: ConsoleRole,
+  answer: PodConsoleView | "unavailable" | null
+): ConsoleShown {
+  if (gateRole === "member") {
+    return { role: "member", operations: null, settled: true };
+  }
+  if (answer === null || answer === "unavailable") {
+    return { role: "admin", operations: null, settled: false };
+  }
+  return {
+    role: answer.view,
+    operations:
+      answer.podRole === "owner"
+        ? answer.showOperations
+          ? "on"
+          : "off"
+        : null,
+    settled: true,
+  };
+}
+
+/**
+ * What the viewer may OPEN, from what the proxy stamped: the console shown
+ * and the owner's operations choice. Only the pod owner is ever stamped a
+ * choice, and only after the admin gate let them through (`consoleShown`: a
+ * gate member gets none), so "shown the member console with operations
+ * `off`" is exactly the owner who keeps operations off and keeps every
+ * admin power. Everyone else opens what they are shown. An admin's member
+ * preview (`effectiveConsoleRole`) shrinks the shown role while the choice
+ * is `on` or absent, so a preview opens what a member opens.
+ */
+export function consoleGate(
+  shown: ConsoleRole,
+  operations: OperationsChoice | null
+): ConsoleRole {
+  return shown === "admin" || operations === "off" ? "admin" : "member";
 }

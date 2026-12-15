@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   db,
   getDb,
@@ -42,6 +43,7 @@ import {
   findPriorCaptureGraphProposal,
 } from "../../utils/pending-capture-dedup.js";
 import type { OrchestratorContext } from "./types.js";
+import { majoritySpace } from "./item-homes.js";
 import {
   identitySignalsOf,
   type PodIdentityCandidate,
@@ -116,15 +118,7 @@ export function computeImportHomes(
 export function majorityWorkspaceFromHomes(
   homes: ImportHomesSummary
 ): string | null {
-  let best: string | null = null;
-  let bestN = 0;
-  for (const [id, n] of Object.entries(homes.byWorkspace)) {
-    if (n > bestN) {
-      best = id;
-      bestN = n;
-    }
-  }
-  return best;
+  return majoritySpace(Object.entries(homes.byWorkspace)) ?? null;
 }
 
 /**
@@ -182,6 +176,8 @@ export function buildImportGraphProposalData(input: {
   operations: CompositeProposalOperation[];
   source: string;
   sourceId: string;
+  /** An AI-read run's input key (`importInputKey`): wins over the graph's. */
+  inputKey?: string | null;
   /** Scope folded into the idempotency key (parity with the capture lane). */
   workspaceId?: string | null;
   projectId?: string | null;
@@ -261,7 +257,19 @@ export function importGraphIdempotencyKey(input: {
   projectId?: string | null;
   operations: ReadonlyArray<CompositeProposalOperation>;
   idempotencyNamespace?: string;
+  /**
+   * An AI-read run's key: what was READ (`importInputKey`), not what the model
+   * made of it. The model's graph differs on every read, so a graph key never
+   * matched and the same unchanged folder re-filed a second proposal while
+   * the first still waited (dogfood, 15 Dec 2026).
+   */
+  inputKey?: string | null;
 }): string | null {
+  if (input.inputKey) {
+    return input.idempotencyNamespace
+      ? `${input.idempotencyNamespace}:${input.inputKey}`
+      : input.inputKey;
+  }
   const contentKey = computeImportGraphIdempotencyKey({
     workspaceId: input.workspaceId ?? null,
     projectId: input.projectId ?? null,
@@ -280,6 +288,7 @@ export async function findPriorImportGraphProposal(
     projectId?: string | null;
     operations: CompositeProposalOperation[];
     idempotencyNamespace?: string;
+    inputKey?: string | null;
   },
   /** Test seam only — production always uses the module-level connection. */
   database: typeof db = db
@@ -894,4 +903,36 @@ export async function linkExistingImportTargets(
     }
   }
   return linked;
+}
+
+/**
+ * What an AI-read import READ, as one key: its space, project, source and
+ * each file's path and content hash (sorted). Two runs that read the same
+ * files the same way are the same import, whatever the model made of them.
+ */
+export function importInputKey(input: {
+  workspaceId?: string | null;
+  projectId?: string | null;
+  source: string;
+  items: ReadonlyArray<{ path?: string; content?: string }>;
+}): string {
+  const files = input.items
+    .map(
+      (it) =>
+        `${it.path ?? ""}\u0000${createHash("sha256")
+          .update(it.content ?? "")
+          .digest("hex")}`
+    )
+    .sort();
+  const h = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.workspaceId ?? null,
+        input.projectId ?? null,
+        input.source,
+        files,
+      ])
+    )
+    .digest("hex");
+  return `ai-input:${h}`;
 }

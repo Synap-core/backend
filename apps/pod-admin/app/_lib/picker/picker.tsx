@@ -13,7 +13,15 @@
  * are in `model.ts`.
  */
 
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   Button,
   Input,
@@ -23,8 +31,8 @@ import {
   ModalFooter,
   ModalHeader,
 } from "@heroui/react";
-import { X } from "lucide-react";
-import { phoneStepOf, type PickerStep } from "./model";
+import { Check, X } from "lucide-react";
+import { nextRadioIndex, phoneStepOf, type PickerStep } from "./model";
 
 /**
  * A value that follows `value` after it has rested for `ms` (the search). Not
@@ -223,8 +231,12 @@ export function PickerSearch({
 }
 
 /**
- * The rows: a plain list of buttons (the pressed one is the selection), named
- * as a group; group titles are headings, "Show all" a button, no listbox.
+ * The rows: ONE radio group, named; group titles are headings, "Show all" a
+ * button of its own. The group is ONE Tab stop (roving tabindex): the
+ * selected row, else the first; the arrow keys (and Home, End) move to a row
+ * and select it, as a radio group does. So the keyboard reaches the footer's
+ * act in a few presses, whatever the number of rows. This list owns every
+ * row's `tabIndex` (a row never sets its own).
  */
 export function PickerList({
   label,
@@ -233,8 +245,40 @@ export function PickerList({
   label: string;
   children: ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const radios = () => [
+    ...(ref.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []),
+  ];
+  // After every draw: the rows, the selection or the search may have changed.
+  useLayoutEffect(() => {
+    const rows = radios();
+    const checked = rows.findIndex(
+      (r) => r.getAttribute("aria-checked") === "true"
+    );
+    rows.forEach((r, i) => {
+      r.tabIndex = i === (checked >= 0 ? checked : 0) ? 0 : -1;
+    });
+  });
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const rows = radios();
+    const from = rows.indexOf(e.target as HTMLElement);
+    if (from < 0) return;
+    const to = nextRadioIndex(e.key, from, rows.length);
+    if (to === null) return;
+    e.preventDefault();
+    const row = rows[to]!;
+    row.focus();
+    // A radio group selects the row the arrows reach.
+    if (row.getAttribute("aria-checked") !== "true") row.click();
+  };
   return (
-    <div role="group" aria-label={label} className="flex flex-col gap-0.5">
+    <div
+      ref={ref}
+      role="radiogroup"
+      aria-label={label}
+      className="flex flex-col gap-0.5"
+      onKeyDown={onKeyDown}
+    >
       {children}
     </div>
   );
@@ -249,7 +293,11 @@ export function PickerGroupTitle({ children }: { children: ReactNode }) {
   );
 }
 
-/** One candidate: an icon, its name and one line about it, an optional tag. */
+/**
+ * One candidate: an icon, its name and one line about it, an optional tag;
+ * the selected one carries a check mark (a mark, not only a tint: hover and
+ * selection must not look alike).
+ */
 export function PickerRow({
   selected,
   icon,
@@ -271,11 +319,14 @@ export function PickerRow({
   return (
     <button
       type="button"
-      aria-pressed={selected}
+      role="radio"
+      aria-checked={selected}
       ref={rowRef}
       onClick={onPress}
       className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-        selected ? "bg-primary/10" : "hover:bg-foreground/[0.05]"
+        selected
+          ? "bg-primary/10 ring-1 ring-inset ring-primary/40"
+          : "hover:bg-foreground/[0.05]"
       }`}
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06]">
@@ -288,6 +339,13 @@ export function PickerRow({
         <span className="truncate text-tiny text-foreground/65">{meta}</span>
       </span>
       {tag && <span className="text-tiny text-primary">{tag}</span>}
+      {selected && (
+        <Check
+          className="h-4 w-4 shrink-0 text-primary"
+          aria-hidden
+          data-picker-check
+        />
+      )}
     </button>
   );
 }

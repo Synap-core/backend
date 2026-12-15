@@ -1,9 +1,11 @@
 /**
  * A room drawn in a frame other than the receiver card (the beside panel,
  * founder 5 Dec 2026): `ChannelView` hands loading, a failed read and the
- * loaded room to its `frame`, and the room's transcript (`RoomMessages`)
- * sits in the frame's body. A room the viewer cannot see is the frame's own
- * failure there, never the receiver's full-page card (`BounceView`).
+ * loaded room to its `frame`, and the room sits in the frame's body: the
+ * bundle's `room` cell where the pod has one (frame contract 34: the person
+ * talks there), else the read-only transcript (`RoomMessages`). A room the
+ * viewer cannot see is the frame's own failure there, never the receiver's
+ * full-page card (`BounceView`).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -36,9 +38,28 @@ const messagesRead = {
 };
 /** Whether the receiver's bounce card asked for its read. */
 let bounceAsked = false;
+/** The pod's renderer status (`renderers.status`). */
+let rendererStatus: Read;
+const NO_BUNDLE: Read = {
+  data: { bundle: null, installed: [] },
+  error: null,
+  isLoading: false,
+};
+const WITH_ROOM: Read = {
+  data: {
+    bundle: {
+      slug: "synap-renderers",
+      version: "1.0.0",
+      setSha256: "a".repeat(64),
+      reactVersion: "19.0.0",
+    },
+    installed: [{ key: "cell:synap-renderers:room", runtime: "frame" }],
+  },
+  error: null,
+  isLoading: false,
+};
 
 vi.mock("../../../lib/trpc", () => ({
-  POD_URL: "",
   trpc: {
     chat: {
       getChannel: { useQuery: () => ({ ...channelRead, refetch: () => {} }) },
@@ -53,7 +74,26 @@ vi.mock("../../../lib/trpc", () => ({
       },
     },
     workspaces: { list: { useQuery: () => ({ data: [] }) } },
+    renderers: {
+      status: {
+        useQuery: () => ({ ...rendererStatus, refetch: () => {} }),
+      },
+    },
   },
+}));
+
+// The cell itself runs in a frame (its own tests): here, what it is handed.
+vi.mock("../../_lib/object/content/rendered-object", () => ({
+  CellByKey: (props: {
+    cellKey: string;
+    roomChannelId?: string;
+    identity: { filters?: Record<string, string> };
+  }) => (
+    <p>
+      CELL {props.cellKey} sends-in {props.roomChannelId} reads{" "}
+      {props.identity.filters?.channelId}
+    </p>
+  ),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -83,6 +123,7 @@ const FRAME: ObjectFrame = {
 beforeEach(() => {
   bounceAsked = false;
   channelRead = { data: undefined, error: null, isLoading: true };
+  rendererStatus = NO_BUNDLE;
 });
 
 describe("a room in another frame (the beside panel)", () => {
@@ -130,5 +171,55 @@ describe("a room in another frame (the beside panel)", () => {
     const html = renderToStaticMarkup(<ChannelView id={ID} />);
     expect(html).not.toContain("FRAME-FAILURE");
     expect(bounceAsked).toBe(true);
+  });
+});
+
+describe("where the person talks: the bundle's room cell", () => {
+  const loaded = () => {
+    channelRead = {
+      data: {
+        channel: { id: ID, title: "Founder doors", workspaceId: null },
+        linkedObject: null,
+      },
+      error: null,
+      isLoading: false,
+    };
+  };
+
+  it("draws the room cell, sending in and reading THIS page's channel", () => {
+    loaded();
+    rendererStatus = WITH_ROOM;
+    const html = renderToStaticMarkup(<ChannelView id={ID} frame={FRAME} />);
+    expect(html).toContain(
+      `CELL cell:synap-renderers:room sends-in ${ID} reads ${ID}`
+    );
+    expect(html).toContain('data-testid="channel-room"');
+    // The transcript is the cell's fallback, not drawn beside it.
+    expect(html).not.toContain('aria-label="Latest messages"');
+  });
+
+  it("a pod with no room cell keeps the read-only transcript", () => {
+    loaded();
+    rendererStatus = {
+      ...WITH_ROOM,
+      data: {
+        ...(WITH_ROOM.data as object),
+        installed: [{ key: "cell:synap-renderers:board", runtime: "frame" }],
+      },
+    };
+    const html = renderToStaticMarkup(<ChannelView id={ID} frame={FRAME} />);
+    expect(html).not.toContain("CELL ");
+    expect(html).toContain('aria-label="Latest messages"');
+  });
+
+  it("a failed read of the renderer status keeps the transcript, never a blank", () => {
+    loaded();
+    rendererStatus = {
+      data: undefined,
+      error: { data: { code: "INTERNAL_SERVER_ERROR" } },
+      isLoading: false,
+    };
+    const html = renderToStaticMarkup(<ChannelView id={ID} frame={FRAME} />);
+    expect(html).toContain('aria-label="Latest messages"');
   });
 });

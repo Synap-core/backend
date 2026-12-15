@@ -167,10 +167,7 @@ export function RendererSwitchView({
             size="sm"
             variant="light"
             radius="md"
-            aria-label={t(
-              sw.overridden ? "menu.aria.notDefault" : "menu.aria",
-              { name }
-            )}
+            aria-label={t(sw.overridden ? "menu.aria.notDefault" : "menu.aria")}
             className="relative shrink-0"
             data-renderer-switch="menu"
           >

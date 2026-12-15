@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../../../lib/trpc", () => ({ trpc: {}, POD_URL: "" }));
+vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";

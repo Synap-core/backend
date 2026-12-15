@@ -56,6 +56,16 @@ export const agentTemplates = pgTable(
     worker: boolean("worker").notNull().default(false),
     /** false = its wake was never run on a real computer (a stub). */
     tried: boolean("tried").notNull().default(false),
+    /**
+     * One of Synap's own templates: installed from the official source AND
+     * published by the official vendor (`isOfficialAgentTemplate`, the one
+     * predicate), written at install and re-stamped by the official catalog
+     * pass (0526). A worker re-pins a changed wake of an official template
+     * without a terminal; any other template's change asks. NULL = installed
+     * before 0526, not yet settled by the pass (served false); every install
+     * writes true or false, and a supplied definition writes false.
+     */
+    official: boolean("official"),
     detect: jsonb("detect").$type<AgentTemplateDetect | null>(),
     /** How a computer starts it on handed work; null = it cannot be started. */
     wake: jsonb("wake").$type<AgentTemplateWake | null>(),

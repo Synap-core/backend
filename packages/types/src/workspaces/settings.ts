@@ -241,6 +241,20 @@ export type WorkspacePrimarySurface =
       title?: string;
     };
 
+/**
+ * What a space's start page can be at RUNTIME: a persisted-layout surface, or
+ * a document (a markdown or HTML page) it opens on. A document id means
+ * nothing on another pod, so a template cannot declare one and
+ * `WorkspaceLayoutConfig.primarySurface` (the retired mirror) never holds one.
+ */
+export type WorkspaceStartPage =
+  | WorkspacePrimarySurface
+  | {
+      kind: "document";
+      documentId: string;
+      title?: string;
+    };
+
 export type WorkspacePrimarySurfaceViewReference =
   | {
       kind: "view";

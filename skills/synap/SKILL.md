@@ -1616,18 +1616,18 @@ title) instead of leaving it. The pod never shortens a title for you, and over
 8. **Never empty, never a placeholder** ("Untitled", "Test", a URL, the first
    words of a transcript).
 
-| Kind | Title shape | Example |
-| --- | --- | --- |
-| Knowledge | The claim as a short sentence | Space skills are linked by the brief, not by a row |
-| Decision | What was decided, as a fact | Connection data lives in one package: @synap-core/integrations |
-| Question | A real question ending in ? | Should Grida replace or complement the tldraw whiteboard? |
-| Task | Verb + object (+ who/when) | Send signed agreement to Harbor Goods |
-| Research | Subject + what was assessed | Excalidraw evaluated as a Synap capability |
-| Issue | The problem as a statement | Capture reads the URL but never feeds it to the structurer |
-| Note | What it is about | Farm-to-Client Market — idea brief |
-| Work session | The outcome, short | Frontend package consolidation: 4 layer packages |
-| Run | Run name + instance | Daily client briefing — 12 Oct |
-| Report | Scope + period | Builder weekly report — week of 5 Oct |
+| Kind         | Title shape                   | Example                                                        |
+| ------------ | ----------------------------- | -------------------------------------------------------------- |
+| Knowledge    | The claim as a short sentence | Space skills are linked by the brief, not by a row             |
+| Decision     | What was decided, as a fact   | Connection data lives in one package: @synap-core/integrations |
+| Question     | A real question ending in ?   | Should Grida replace or complement the tldraw whiteboard?      |
+| Task         | Verb + object (+ who/when)    | Send signed agreement to Harbor Goods                          |
+| Research     | Subject + what was assessed   | Excalidraw evaluated as a Synap capability                     |
+| Issue        | The problem as a statement    | Capture reads the URL but never feeds it to the structurer     |
+| Note         | What it is about              | Farm-to-Client Market — idea brief                             |
+| Work session | The outcome, short            | Frontend package consolidation: 4 layer packages               |
+| Run          | Run name + instance           | Daily client briefing — 12 Oct                                 |
+| Report       | Scope + period                | Builder weekly report — week of 5 Oct                          |
 
 ### What counts as knowledge
 
@@ -1641,14 +1641,14 @@ whenever it was learned. It takes one `knowledgeForm`:
 The full sentence goes in `ek_claim`; the title is its short handle, never the
 claim cut off. Everything else goes elsewhere:
 
-| It is really… | File it as |
-| --- | --- |
-| progress, "shipped", "verified", "done" | the session's outcome or report — not a lasting entity |
-| a choice that was made | `decision` |
-| an open bug or problem | `issue` |
-| a plan, an idea, a hypothesis | `note` (or `question` if it is one) |
-| steps to follow | a skill |
-| a fact about an outside tool, vendor or market | `research` |
+| It is really…                                  | File it as                                             |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| progress, "shipped", "verified", "done"        | the session's outcome or report — not a lasting entity |
+| a choice that was made                         | `decision`                                             |
+| an open bug or problem                         | `issue`                                                |
+| a plan, an idea, a hypothesis                  | `note` (or `question` if it is one)                    |
+| steps to follow                                | a skill                                                |
+| a fact about an outside tool, vendor or market | `research`                                             |
 
 When unsure, ask: "will this still help someone in three months, and is it a
 fact, a pitfall or a rule?" If not, it is not knowledge.
@@ -1765,7 +1765,7 @@ Which database should the service use?
 :::
 ````
 
-On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room).
+On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room). Only `synap_create_document` (without `attachTo`) and `synap_update_document` file a question; every other door (a surface or `attachTo`, an entity body, a capture, a plan step) refuses a definition with the fix, so write the question in a document through one of those two, then attach the document where it belongs (`synap_attach_surface`, or `synap_create_document({entityId})` for an entity's body).
 
 - **Use an ask** for one real decision or one missing fact that changes what happens next: a choice between options, a go/no-go, a value only the person has. Mark exactly ONE option `recommended` when you have a view.
 - **Do not**: write the question in prose; put many asks in one document (a handful of related questions is a form, one `mode:"form"` ask; more than that is a conversation, not a document); ask something whose answer changes nothing; ask what you can read in the pod (`synap_ask`) or decide by a stated default (name the default in the prose instead).
@@ -2570,6 +2570,8 @@ Common patterns:
 - `document.create.completed` — document created
 - `document.update.completed` — document updated
 
+Every other type, with what it is about, its payload keys and its filter keys: load `event-catalog` (`event-catalog/<prefix>` for one family, e.g. `event-catalog/focus_session`). Only a type marked "fires reactions" can trigger an automation; one marked "logged only" is history.
+
 Filters narrow the event to specific conditions:
 
 ```json
@@ -2868,7 +2870,7 @@ The point of the flywheel is that mistakes are **visible and fixable**, not sile
 
 ## Analyze pod health — read the marks, file one cleanup pack
 
-The person asks "what is wrong with my pod", "clean it up", or presses **Analyze** on Pod health (the playbook "Analyze pod health"). You read the pod's health marks, look closer at what they point at, and file ONE cleanup pack the person reviews item by item. **You never apply anything yourself**: no close, no archive, no merge, no pause. The pack is the only write; the person's approval is what acts.
+The person asks "what is wrong with my pod", "clean it up", or presses **Analyze with AI** on Pod health in pod admin (`/health`; the playbook "Analyze pod health"). You read the pod's health marks, look closer at what they point at, and file ONE cleanup pack the person reviews item by item. **You never apply anything yourself**: no close, no archive, no merge, no pause. The pack is the only write; the person's approval is what acts.
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
@@ -2908,6 +2910,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.time_in_stage`           | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
+| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; hold-resume stays on until it is 0     |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
 | `reactions.chain_depth`        | reaction chains stopped for going too deep                                           | a "You do this": the person decides which link stops chaining              |
@@ -2928,7 +2931,7 @@ Each item is one act on one subject. Propose it only when what you read supports
 | Action               | Subject (`subjectId`)                    | `params`                               | Propose it when                                                                                                                                                                   | Never when                                                                                           |
 | -------------------- | ---------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `close_session`      | the session                              | none                                   | idle 30 days or more, nobody waits on it                                                                                                                                          | it is this run's own session, or it holds an open ask                                                |
-| `withdraw_ask`       | the session; `qualifier` = the ask's key | none                                   | its session ended or went stale 7 days ago or more and the ask is still owed                                                                                                                    | the session is active or paused                                                                      |
+| `withdraw_ask`       | the session; `qualifier` = the ask's key | none                                   | its session ended or went stale 7 days ago or more and the ask is still owed                                                                                                      | the session is active or paused                                                                      |
 | `archive_automation` | the automation                           | none                                   | switched on, its trigger has a producer, past its 14-day grace, never ran                                                                                                         | it is a manual button (it never runs on its own, by design)                                          |
 | `retire_profile`     | the kind                                 | none                                   | 0 records, 30 days old or more, nothing depends on it                                                                                                                             | it is a system kind                                                                                  |
 | `merge_entities`     | the record that goes away                | `{winnerId, winnerName}`               | two records of the SAME kind in the SAME space are one thing (same email, website or phone)                                                                                       | the kinds or the spaces differ; a person and the company they work at are two things                 |
@@ -3617,6 +3620,8 @@ Where asks go: a `:::synap-ask` block in a document (`synap_create_document` wit
 **Blockers** (a slot that holds a THING up, e.g. a lead that cannot move to Contacted). Three optional fields on the same outcome: `blocks: {entityId?, to?}`, the thing (default: the session's subject) and the status it cannot reach yet (a status key; default: its next status). The thing stays in its column, marked blocked; it never moves to a "blocked" status. `blockerKey`, the blocker's short snake_case name (`not_connected`, `^[a-z][a-z0-9_]{0,63}$`) so repeats can be counted. `clearedBy`, what clears it, exactly ONE of `{answer: true}` (the person's answer), `{intent: "request_connection"}`, `{playbookId: "<uuid>"}`, `{capability: "<id>"}`. A person's owed slot already blocks the session's subject; an agent's slot blocks only when it declares `blocks`. When the person answers, a blocker their answer clears goes; one cleared by an intent, playbook or capability stays until that run delivers.
 
 **A key a capability install needs** is not an ask: install it without the key (`market.install`, never the key in `params`). Its install proposal asks the person for the key on the proposal, with the manifest's `obtain` steps, and keeps it in the vault.
+
+**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `expectedOutputs` item; not yet on `outcomes`), `synap_post_message` kind `question`, and the block door.
 
 ---
 

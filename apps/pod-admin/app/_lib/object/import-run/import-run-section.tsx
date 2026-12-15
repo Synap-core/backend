@@ -14,12 +14,20 @@
  * Review, narrowed to this session, never in a second review list here.
  *
  * Top → down: the reconcile line (in the source · brought in · unchanged ·
- * need a home · never reached the pod), then what needs the person first:
- * failed (each with its reason, and what to do), waiting for your review (ONE
- * door to Review), needs a home, not built yet, skipped, created. A group with
- * nothing in it is OMITTED. Lists show the pod's overview rows, then "Show
- * all N", which moves focus to the first new row. A re-import's changes and
- * the folders' handling follow; the folders behind a disclosure.
+ * need a home), what never reached the pod on its own line with what to do
+ * (apart from Failed: nothing failed, it was never sent), then what needs the
+ * person first: failed (each with its reason, and what to do), waiting for
+ * your review (its mark; ONE door to Review, here only when the header does
+ * not already lead with "Review N items"), needs a home, not created yet,
+ * skipped, created. A group with nothing in it is OMITTED. Lists show the
+ * pod's overview rows, then "Show all N", which moves focus to the first new
+ * row. A re-import's changes and the folders' handling follow; the folders
+ * behind a disclosure. Every word, the status marks included, speaks the
+ * ambient catalog locale (`copy.ts` and the vocabulary door read the same).
+ *
+ * While the run still brings items in or reads them (collect, structure) the
+ * page passes `refetchMs` (no session change feed reaches pod admin), and the
+ * read stops being taken again once the stage moves on.
  *
  * Loading: a skeleton in its place. A failed read: the section says so, with
  * a retry (never an empty list). Nothing brought in and nothing recorded:
@@ -35,7 +43,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, CloudOff } from "lucide-react";
 import { resolveImportStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { SectionCard } from "../../../(admin)/components/section-card";
@@ -68,6 +76,9 @@ import {
   type RunView,
 } from "./import-run-model";
 
+/** A ghost "Show all" drawn flush with the rows' edge. */
+const SHOW_ALL = "-ml-3 self-start";
+
 const LINK =
   "min-w-0 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const ROW =
@@ -77,12 +88,39 @@ const PLAIN = "min-w-0 break-words text-[13px] text-foreground/85";
 
 type T = ReturnType<typeof importRunT>;
 
-export function ImportRunSection({ sessionId }: { sessionId: string }) {
-  const t = importRunT();
-  const query = trpc.focusSessions.importRun.useQuery(
+/**
+ * THE run read, as the page takes it: the header (its review button) and the
+ * section share one query key, so one request serves both, polled only while
+ * the run still moves (`importRunRefetchMs`).
+ */
+export function useImportRunRead(
+  sessionId: string,
+  opts: { enabled?: boolean; refetchMs?: number | false } = {}
+) {
+  return trpc.focusSessions.importRun.useQuery(
     { sessionId },
-    { retry: false, staleTime: 15_000 }
+    {
+      retry: false,
+      staleTime: 15_000,
+      enabled: opts.enabled ?? true,
+      refetchInterval: opts.refetchMs ?? false,
+    }
   );
+}
+
+export function ImportRunSection({
+  sessionId,
+  refetchMs = false,
+  reviewInHeader = false,
+}: {
+  sessionId: string;
+  /** Read it again on this interval (the run still moves), else never. */
+  refetchMs?: number | false;
+  /** The header leads with "Review N items": the section draws no second door. */
+  reviewInHeader?: boolean;
+}) {
+  const t = importRunT();
+  const query = useImportRunRead(sessionId, { refetchMs });
   useReauthOnUnauthorized(query.error);
   const title = t("items.title");
   if (query.isLoading) {
@@ -104,16 +142,24 @@ export function ImportRunSection({ sessionId }: { sessionId: string }) {
     );
   }
   if (query.data.status !== "import") return null;
-  return <ImportRunBody sessionId={sessionId} view={query.data} />;
+  return (
+    <ImportRunBody
+      sessionId={sessionId}
+      view={query.data}
+      reviewInHeader={reviewInHeader}
+    />
+  );
 }
 
 /** The section for a run the pod answered. */
 function ImportRunBody({
   sessionId,
   view,
+  reviewInHeader,
 }: {
   sessionId: string;
   view: RunView;
+  reviewInHeader: boolean;
 }) {
   const t = importRunT();
   const { counts } = view;
@@ -141,10 +187,28 @@ function ImportRunBody({
           ))}
         </p>
       )}
+      {/* Never sent, so never failed: its own mark and what to do. */}
+      {!!counts.unaccounted && (
+        <p className="flex items-start gap-1.5 text-[12.5px] text-status-stale">
+          <CloudOff aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t("items.unaccounted", { n: counts.unaccounted })}{" "}
+            <span className="text-foreground/70">
+              {t("items.unaccountedWhat")}
+            </span>
+          </span>
+        </p>
+      )}
       {/* Folded into Failed: said only when no item carries the failure. */}
       {!!counts.structureFailed && counts.failed === 0 && (
         <p className="text-[12.5px] text-status-down">
           {t("items.structureFailed", { n: counts.structureFailed })}
+        </p>
+      )}
+      {/* Imported as plain notes: only what the AI would draw out is missing. */}
+      {!!counts.notStructured && (
+        <p className="text-[12.5px] text-status-stale">
+          {t("items.notStructured", { n: counts.notStructured })}
         </p>
       )}
       {(view.truncated.items || view.truncated.proposals) && (
@@ -165,6 +229,7 @@ function ImportRunBody({
             key="proposed"
             sessionId={sessionId}
             total={group.total}
+            door={!reviewInHeader}
           />
         ) : (
           <StatusGroup
@@ -193,12 +258,14 @@ function partText(t: T, key: ReconcilePart, n: number): string {
       return t("items.source", { n });
     case "staged":
       return t("items.staged", { n });
+    case "alreadyInPod":
+      return t("items.alreadyInPod", { n });
+    case "emptySkipped":
+      return t("items.emptySkipped", { n });
     case "unchanged":
       return t("items.unchanged", { n });
     case "needsAHome":
       return t("items.needsAHome", { n });
-    case "unaccounted":
-      return t("items.unaccounted", { n });
     case "surplus":
       return t("items.surplus", { n });
   }
@@ -225,31 +292,34 @@ function GroupMark({
 }
 
 /**
- * The items waiting in a proposal: ONE door to Review narrowed to this run
- * (where Approve all lives), never a second review list of every item.
+ * The items waiting in a proposal: their mark and count, and ONE door to
+ * Review narrowed to this run (where Approve all lives), never a second
+ * review list of every item. When the header leads with "Review N items"
+ * the door is that button, not this link.
  */
 function ReviewDoor({
   sessionId,
   total,
+  door,
 }: {
   sessionId: string;
   total: number;
+  door: boolean;
 }) {
   const t = importRunT();
   const pill = statusPillFor("proposed");
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <GroupMark
         word={resolveImportStatusLabel("proposed")}
         kind={pill?.kind ?? "stale"}
         total={total}
       />
-      <p className="flex flex-wrap items-baseline gap-x-2 text-[12.5px] text-foreground/70">
-        {t("items.review", { n: total })}
+      {door && (
         <Link href={sessionReviewHref(sessionId)} className={LINK}>
           {t("items.reviewDoor")}
         </Link>
-      </p>
+      )}
     </div>
   );
 }
@@ -301,13 +371,10 @@ function StatusGroup({
   const shown = all && loaded.length > 0 ? loaded : rows;
   useFocusRow(list, all && loaded.length > rows.length ? rows.length : null);
   const pill = statusPillFor(status);
+  const word = resolveImportStatusLabel(status);
   return (
     <div className="flex flex-col gap-1">
-      <GroupMark
-        word={resolveImportStatusLabel(status)}
-        kind={pill?.kind ?? "unknown"}
-        total={total}
-      />
+      <GroupMark word={word} kind={pill?.kind ?? "unknown"} total={total} />
       {status === "failed" && (
         <p className="text-[12.5px] text-foreground/70">
           {t("items.failedWhat")}
@@ -329,9 +396,13 @@ function StatusGroup({
           size="sm"
           variant="light"
           radius="md"
-          className="self-start"
+          className={SHOW_ALL}
           isLoading={all && rest.isFetching}
-          aria-label={all ? t("items.loadingMore") : undefined}
+          aria-label={
+            all
+              ? t("items.loadingMore")
+              : t("items.showAllOf", { n: total, group: word })
+          }
           onPress={() => setAll(true)}
         >
           {t("items.showAll", { n: total })}
@@ -362,10 +433,13 @@ function ItemRow({ item }: { item: RunItem }) {
   const t = importRunT();
   const href = itemHref(item);
   const reason = item.reason ? resolveImportStatusLabel(item.reason) : null;
-  // A source that is gone has no name: its reason is its name, said once.
+  // A source that is gone has no title: its last path names it, else it is
+  // said for what it is; its reason ("No longer in the pod") would repeat it.
   const nameless = !item.title.trim() && !item.path;
   const name = nameless
-    ? (reason ?? t("items.untitled"))
+    ? item.reason === "source_gone"
+      ? t("items.sourceRemoved")
+      : (reason ?? t("items.untitled"))
     : item.title.trim() || item.path!;
   const path = pathToShow(name, item.path);
   return (
@@ -389,12 +463,15 @@ function Capped<X>({
   items,
   total,
   cap,
+  group,
   render,
 }: {
   items: X[];
   /** The full count, when the read listed fewer than there are. */
   total: number;
   cap: number;
+  /** What the list is, for "Show all N" read alone ("Show all 49: Needs a home"). */
+  group: string;
   render: (item: X, i: number) => ReactNode;
 }) {
   const t = importRunT();
@@ -412,7 +489,8 @@ function Capped<X>({
           size="sm"
           variant="light"
           radius="md"
-          className="self-start"
+          className={SHOW_ALL}
+          aria-label={t("items.showAllOf", { n: total, group })}
           onPress={() => setAll(true)}
         >
           {t("items.showAll", { n: total })}
@@ -438,19 +516,17 @@ function NeedsAHome({
   cap: number;
 }) {
   const t = importRunT();
+  const word = resolveImportStatusLabel("needs_a_home");
   return (
     <div className="flex flex-col gap-1">
       {/* Waiting on the person: the shared "your turn" tone. */}
-      <GroupMark
-        word={resolveImportStatusLabel("needs_a_home")}
-        kind={unitTonePill("primary")}
-        total={count}
-      />
+      <GroupMark word={word} kind={unitTonePill("primary")} total={count} />
       <p className="text-[12.5px] text-foreground/70">{t("home.why")}</p>
       <Capped
         items={paths}
         total={count}
         cap={cap}
+        group={word}
         render={(path) => (
           <li key={path} className={ROW} tabIndex={-1}>
             <span className={PLAIN}>{path}</span>
@@ -461,7 +537,12 @@ function NeedsAHome({
   );
 }
 
-/** A re-import: what changed, each a door to the thing it changes. */
+/**
+ * A re-import: what changed, each a door to the thing it changes. The count
+ * line names only the parts the read lists rows for (changed, conflicts,
+ * missing): moved and deleted-in-the-pod rows are not on the door yet, so
+ * they are not counted here either.
+ */
 function Reimport({
   reimport,
   cap,
@@ -474,10 +555,6 @@ function Reimport({
     reimport.changed ? t("reimport.changed", { n: reimport.changed }) : null,
     reimport.conflicts
       ? t("reimport.conflicts", { n: reimport.conflicts })
-      : null,
-    reimport.moved ? t("reimport.moved", { n: reimport.moved }) : null,
-    reimport.deletedInPod
-      ? t("reimport.deleted", { n: reimport.deletedInPod })
       : null,
     reimport.missing ? t("reimport.missing", { n: reimport.missing }) : null,
   ].filter((p): p is string => p !== null);
@@ -504,6 +581,7 @@ function Reimport({
         items={rows}
         total={reimport.changed + reimport.missing}
         cap={cap}
+        group={t("reimport.title")}
         render={(row) => {
           // An id that is not a uuid has no page: its name stays plain text.
           const href = objectPage("entity", row.entityId);
@@ -523,7 +601,13 @@ function Reimport({
                 <span className={PLAIN}>{name}</span>
               )}
               {row.missing ? (
-                <span className={QUIET}>{t("reimport.missingRow")}</span>
+                <>
+                  <StatusPill
+                    kind="stale"
+                    label={resolveImportStatusLabel("missing")}
+                  />
+                  <span className={QUIET}>{t("reimport.missingWhat")}</span>
+                </>
               ) : row.conflicts > 0 ? (
                 <span className="text-[12px] text-status-stale">
                   {t("reimport.conflictWhat")}
@@ -534,7 +618,10 @@ function Reimport({
                   label={resolveImportStatusLabel("updated")}
                 />
               ) : (
-                <span className={QUIET}>{t("reimport.notApplied")}</span>
+                <StatusPill
+                  kind="unknown"
+                  label={resolveImportStatusLabel("not_applied")}
+                />
               )}
               {path && <span className={QUIET}>{path}</span>}
             </li>
@@ -578,6 +665,7 @@ function Folders({
             items={folders.rows}
             total={folders.folders}
             cap={cap}
+            group={t("folders.door", { n: folders.folders })}
             render={(row) => (
               <li key={row.path} className={ROW} tabIndex={-1}>
                 <span className={PLAIN}>{row.path}</span>

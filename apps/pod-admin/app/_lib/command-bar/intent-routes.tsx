@@ -31,8 +31,10 @@ import {
   type NavAudience,
 } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { POD_URL, trpc } from "../../../lib/trpc";
+import { trpc } from "../../../lib/trpc";
+import { podUrl } from "../../../lib/pod-address";
 import { openPath } from "../../open/open-shell";
+import { useDebounced } from "../picker/picker";
 import {
   attachmentMime,
   base64OfDataUrl,
@@ -42,11 +44,14 @@ import {
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import {
   alreadyFiled,
+  defaultHighlight,
   failedOutcome,
   keepOutcome,
   leadingProcess,
+  moveHighlight,
   noteTitle,
   ROUTE_MIN_CHARS,
+  rowWrites,
   runOutcome,
   SESSION_FROM_WORDS_HOLDS_FILE,
   sessionFileOutcome,
@@ -100,15 +105,11 @@ export function useIntentRoutes({
   onFileSent?: () => void;
 }) {
   const typed = query.trim();
-  const [settled, setSettled] = useState("");
-  useEffect(() => {
-    if (typed.length < ROUTE_MIN_CHARS) {
-      setSettled("");
-      return;
-    }
-    const t = setTimeout(() => setSettled(typed), MATCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [typed]);
+  // The words once typing has rested: only then is the pod asked.
+  const settled = useDebounced(
+    typed.length >= ROUTE_MIN_CHARS ? typed : "",
+    MATCH_DEBOUNCE_MS
+  );
 
   const match = trpc.playbooks.match.useQuery(
     { intentText: settled, limit: 3 },
@@ -140,6 +141,11 @@ export function useIntentRoutes({
   /** The rows whose request waits for approval, for the words typed. */
   const [filed, setFiled] = useState<ReadonlySet<string>>(new Set());
   const justKept = useRef(false);
+  /**
+   * A route is being taken. Set in the same tick as the act, before the
+   * mutation's own `isPending` is drawn: two Enters in one frame send once.
+   */
+  const taking = useRef(false);
 
   // Other words, or the input closed: what was said about the last ones no
   // longer stands. Only the input a kept note emptied keeps its confirmation.
@@ -168,6 +174,7 @@ export function useIntentRoutes({
     // No space is named: the run lands in the process's own home, by the run
     // door's rules. The space the match was asked in is a guess (the first
     // one the person is in) and is never passed on as their choice.
+    taking.current = true;
     run.mutate(
       {
         playbookId: p.id,
@@ -175,6 +182,9 @@ export function useIntentRoutes({
         reasoning: typed,
       },
       {
+        onSettled: () => {
+          taking.current = false;
+        },
         onSuccess: (answer) => {
           setAsking(null);
           const outcome = runOutcome(p.name, answer);
@@ -190,7 +200,7 @@ export function useIntentRoutes({
 
   /** Takes a route row. `page` rows are links: the caller opens them. */
   function take(row: RouteRow) {
-    if (pending || alreadyFiled(row, filed)) return;
+    if (pending || taking.current || alreadyFiled(row, filed)) return;
     setSaid(null);
     if (row.kind === "process") {
       if (row.how.act === "ask") {
@@ -201,9 +211,13 @@ export function useIntentRoutes({
     } else if (row.kind === "session") {
       const saved = typed;
       const file = attachment;
+      taking.current = true;
       session.mutate(
         { goal: typed },
         {
+          onSettled: () => {
+            taking.current = false;
+          },
           onSuccess: (s) => {
             const to = { object: "session", id: s.id } as const;
             if (!file) return land({ kind: "go", to });
@@ -215,7 +229,7 @@ export function useIntentRoutes({
             }
             setSending(true);
             void uploadSessionFile({
-              podUrl: POD_URL,
+              podUrl: podUrl(),
               file,
               fileName: file.name,
               workspaceId: landing.workspaceId,
@@ -261,6 +275,9 @@ export function useIntentRoutes({
               : {}),
           },
           {
+            onSettled: () => {
+              taking.current = false;
+            },
             onSuccess: (answer) => {
               const outcome = keepOutcome(answer as KeepAnswerLike, !!file);
               if (
@@ -277,6 +294,7 @@ export function useIntentRoutes({
             onError: (err) => land(failedOutcome(err, "route.keep.failed")),
           }
         );
+      taking.current = true;
       if (!file) send();
       else {
         setSending(true);
@@ -287,6 +305,7 @@ export function useIntentRoutes({
           },
           () => {
             setSending(false);
+            taking.current = false;
             // Nothing was sent: the note is not kept without its file.
             land({
               kind: "said",
@@ -312,8 +331,11 @@ export function useIntentRoutes({
     said,
     asking,
     take,
-    answerAsk: (params: Record<string, unknown>) =>
-      asking && runProcess(asking.process, params),
+    answerAsk: (params: Record<string, unknown>) => {
+      if (asking && !pending && !taking.current) {
+        runProcess(asking.process, params);
+      }
+    },
     cancelAsk: () => setAsking(null),
   };
 }
@@ -330,7 +352,113 @@ export function processHref(role: NavAudience, id: string): string {
   );
 }
 
+// ─── The highlight ──────────────────────────────────────────────────────────
+
+/**
+ * Which row Enter takes, for BOTH placements. The person's own pick is kept
+ * by the row's KEY and for the words it was made on: rows that arrive late or
+ * leave never slide another row under the key, and new words drop the pick.
+ * With no pick, the first door (`defaultHighlight`); `-1` = no row.
+ */
+export function useRowHighlight<R extends { key: string; kind: string }>(
+  rows: readonly R[],
+  words: string
+) {
+  const [picked, setPicked] = useState<{ key: string; words: string } | null>(
+    null
+  );
+  const at =
+    picked && picked.words === words
+      ? rows.findIndex((r) => r.key === picked.key)
+      : -1;
+  const activeIdx = at >= 0 ? at : defaultHighlight(rows);
+  const pick = (row: R | undefined) =>
+    setPicked(row ? { key: row.key, words } : null);
+  return {
+    activeIdx,
+    /** ArrowDown / ArrowUp: the person's own pick, a row that writes too. */
+    move: (key: "ArrowDown" | "ArrowUp") =>
+      pick(rows[moveHighlight(activeIdx, key, rows.length)]),
+    /**
+     * A pointer over a row highlights a door only: rows drawn under a resting
+     * pointer must never put a row that writes under Enter.
+     */
+    hover: (row: R) => {
+      if (!rowWrites(row)) pick(row);
+    },
+  };
+}
+
 // ─── Rows ───────────────────────────────────────────────────────────────────
+
+/** The heading of one of the list's groups (Open, Start work, Keep). */
+export function RouteGroupHeading({
+  id,
+  group,
+}: {
+  id: string;
+  group: "open" | "start" | "keep";
+}) {
+  const t = useT(COMMAND_BAR_CATALOGS);
+  return (
+    <div
+      id={id}
+      className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+    >
+      {group === "open"
+        ? t("group.open")
+        : group === "start"
+          ? t("group.startWork")
+          : t("group.keep")}
+    </div>
+  );
+}
+
+/**
+ * Above the routes when the find drew no row: still looking, or nothing
+ * found for the words (said, never left to the routes to imply). `failed` =
+ * a read behind the rows failed: its own line says so, this one says nothing.
+ */
+export function FindLine({
+  words,
+  settling,
+  failed,
+}: {
+  words: string;
+  settling: boolean;
+  failed: boolean;
+}) {
+  const t = useT(COMMAND_BAR_CATALOGS);
+  if (!words || (failed && !settling)) return null;
+  return (
+    <p
+      role="status"
+      data-find-line={settling ? "searching" : "none"}
+      className="px-4 py-2.5 text-[12.5px] text-foreground/65"
+    >
+      {settling ? t("find.searching") : t("find.none", { words })}
+    </p>
+  );
+}
+
+/** The keys of the list, under it: Enter opens, Cmd/Ctrl+Enter starts. */
+export function KeyHints({ esc }: { esc: "clear" | "close" }) {
+  const t = useT(COMMAND_BAR_CATALOGS);
+  // Known only in the browser, after the first draw.
+  const [mac, setMac] = useState(true);
+  useEffect(() => {
+    setMac(/Mac|iPhone|iPad/.test(navigator.platform));
+  }, []);
+  return (
+    <span data-key-hints>
+      <kbd className="font-mono">↑↓</kbd> {t("keys.move")} ·{" "}
+      <kbd className="font-mono">↵</kbd> {t("keys.open")} ·{" "}
+      <kbd className="font-mono">{mac ? "⌘↵" : "Ctrl ↵"}</kbd> {t("keys.start")}{" "}
+      · <kbd className="font-mono">esc</kbd>{" "}
+      {esc === "clear" ? t("keys.clear") : t("keys.close")}
+    </span>
+  );
+}
 
 /** A route row: an option like a find row, with the words of its act. */
 export function RouteRowView({
@@ -466,9 +594,7 @@ export function RouteSaid({
         ) : undefined
       }
     >
-      {"text" in said.message
-        ? said.message.text
-        : say(said.message.key, said.message.vars)}
+      {say(said.message.key, said.message.vars)}
       {said.detailWords ? (
         <span className="block text-[11.5px] text-foreground/65">
           {say(said.detailWords.key, said.detailWords.vars)}
@@ -510,11 +636,42 @@ function Line({
  * The step a process's required inputs are asked in, before it runs: one
  * field per input the process declares `required` with no default.
  */
-export function RouteAsk({ routes }: { routes: IntentRoutes }) {
-  const t = useT(COMMAND_BAR_CATALOGS);
+export function RouteAsk({
+  routes,
+  onBack,
+}: {
+  routes: IntentRoutes;
+  /** Back to the list (the button or Esc): the input takes the focus again. */
+  onBack?: () => void;
+}) {
   const asking = routes.asking;
-  const [values, setValues] = useState<Record<string, unknown>>({});
   if (!asking) return null;
+  // Keyed by the process: what was answered for one never fills another's.
+  return (
+    <RouteAskForm
+      key={asking.process.id}
+      routes={routes}
+      asking={asking}
+      onBack={onBack}
+    />
+  );
+}
+
+function RouteAskForm({
+  routes,
+  asking,
+  onBack,
+}: {
+  routes: IntentRoutes;
+  asking: NonNullable<IntentRoutes["asking"]>;
+  onBack?: () => void;
+}) {
+  const t = useT(COMMAND_BAR_CATALOGS);
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const back = () => {
+    routes.cancelAsk();
+    onBack?.();
+  };
   const set = (name: string, value: unknown) =>
     setValues((v) => ({ ...v, [name]: value }));
   const ready = asking.inputs.every(
@@ -539,6 +696,13 @@ export function RouteAsk({ routes }: { routes: IntentRoutes }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (ready && !routes.pending) submit();
+      }}
+      onKeyDown={(e) => {
+        // Esc goes back to the list; the words typed are kept.
+        if (e.key !== "Escape" || routes.pending) return;
+        e.preventDefault();
+        e.stopPropagation();
+        back();
       }}
     >
       <p className="text-[12.5px] font-medium text-foreground">
@@ -588,7 +752,7 @@ export function RouteAsk({ routes }: { routes: IntentRoutes }) {
         <Button
           type="submit"
           size="sm"
-          variant="flat"
+          color="primary"
           isDisabled={!ready}
           isLoading={routes.pending}
         >
@@ -597,7 +761,7 @@ export function RouteAsk({ routes }: { routes: IntentRoutes }) {
         <Button
           size="sm"
           variant="light"
-          onPress={routes.cancelAsk}
+          onPress={back}
           isDisabled={routes.pending}
         >
           {t("ask.back")}
