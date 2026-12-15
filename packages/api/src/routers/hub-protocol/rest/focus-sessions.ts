@@ -3564,6 +3564,117 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
    * synap_complete_session). Returns the proposal pack (pendingProposals,
    * counts, warnings). Does not reimplement close — leave complete-run alone.
    */
+  registerOpenApi(app, {
+    method: "get",
+    path: "/focus-sessions/:id/review",
+    tags: ["FocusSessions"],
+    summary: "The review bundle of one output of a session",
+    description:
+      "What a person reads before approving ONE result of a session, in one " +
+      "read (the same bundle as tRPC `focusSessions.reviewBundle`). " +
+      "`output`: the declared output (`outputKey`), `reviewKind` `code` (a " +
+      "pull request or branch the session recorded) or `pod_data`, and its " +
+      "outcome. `changed`: its work unit with the PR state the pod recorded, " +
+      "the records produced for it, and every proposal that claims it " +
+      "(`data.expectedKey`, else `data.expectedLabel`). `checks`: the " +
+      "criteria that check it, with their verdicts, and the session's devbox " +
+      "jobs. `run`: the newest run (verdict, exit, model, provider), the " +
+      "completion summary and the room's last lines. `decision`: the pending " +
+      "proposals that claim it (each title says what approving it does) and " +
+      "the grades owed on it. A section that failed is `{status: " +
+      "'unavailable', reason}`, never empty. 404 when the session is not " +
+      "readable or declares no output with that key.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      query: z.object({ outputKey: z.string().min(1).max(200) }),
+    },
+    responses: {
+      200: {
+        description: "The review bundle",
+        schema: z.object({
+          version: z.literal(1),
+          sessionId: z.string(),
+          output: z.object({
+            key: z.string(),
+            label: z.string(),
+            kind: z.string(),
+            reviewKind: z.enum(["code", "pod_data"]),
+            outcome: z.unknown(),
+          }),
+          changed: z.object({
+            workUnits: z.unknown(),
+            records: z.unknown(),
+            proposals: z.unknown(),
+          }),
+          checks: z.object({ criteria: z.unknown(), devboxJobs: z.unknown() }),
+          run: z.object({
+            latest: z.unknown(),
+            completion: z.unknown(),
+            room: z.unknown(),
+          }),
+          decision: z.object({ pending: z.unknown(), owed: z.unknown() }),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  /**
+   * GET /focus-sessions/:id/review?outputKey= — the review bundle of ONE
+   * output (`review-bundle.ts`), under the session read floor of GET
+   * /focus-sessions/:id. Fenced to keys that read the whole packet.
+   */
+  app.get("/focus-sessions/:id/review", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const id = c.req.param("id");
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} not found` }, 404);
+    }
+    const outputKey = c.req.query("outputKey")?.trim() ?? "";
+    if (!outputKey || outputKey.length > 200) {
+      return c.json(
+        { error: "outputKey is required: the key of the output to review." },
+        400
+      );
+    }
+    const acting = await resolveActingContext(c, {});
+    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+    try {
+      const row = await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.id, id),
+          sessionReadableWhere({ userId: acting.userId })
+        ),
+      });
+      if (!row) return c.json({ error: `Focus session ${id} not found` }, 404);
+      const { readSessionReviewBundle } =
+        await import("../../../services/focus-sessions/review-bundle.js");
+      const bundle = await readSessionReviewBundle(row, outputKey, {
+        userId: acting.userId,
+      });
+      if (!bundle) {
+        return c.json(
+          {
+            error: `This session declares no output with key "${outputKey}"`,
+          },
+          404
+        );
+      }
+      return c.json(bundle);
+    } catch (err) {
+      logger.error({ err, id }, "focus-sessions.review failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
   /**
    * GET /focus-sessions/:id/evaluations — criteria, verdict, the CURRENT
    * evaluation per criterion, and the full append-only `history`.

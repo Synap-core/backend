@@ -1215,6 +1215,9 @@ function slots(row: SessionRow): ExpectedOutput[] {
     : [];
 }
 
+/** The row's declared slots (`expected_outputs`), objects only: the bundle reads them too. */
+export { slots as sessionSlots };
+
 function section<T>(all: T[]): PacketSection<T> {
   return { status: "ok", total: all.length, items: all.slice(0, PACKET_TOP_N) };
 }
@@ -2617,7 +2620,7 @@ async function readLastDecision(
   };
 }
 
-function readLastCompletion(
+export function readLastCompletion(
   row: SessionRow
 ): ContinuationPacket["lastCompletion"] {
   const report =

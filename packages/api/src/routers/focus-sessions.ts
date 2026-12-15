@@ -1805,6 +1805,52 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * THE REVIEW BUNDLE of ONE output (`review-bundle.ts`): what changed, its
+   * checks, how the run went and the decision left to the person, in one
+   * read: the "Review a result" page. A composition of the readers `get`
+   * uses, under the same read floor. A session the viewer cannot read, or an
+   * output key it does not declare, is NOT_FOUND; a section that failed is
+   * `unavailable` inside the bundle, never an error of the whole read.
+   */
+  reviewBundle: protectedProcedure
+    .input(
+      z.object({
+        sessionId: z.string().uuid(),
+        outputKey: z.string().min(1).max(200),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const roster = rosterReadFor(ctx);
+      const userId = requireUserId(ctx.userId);
+      const row = await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.id, input.sessionId),
+          sessionReadableWhere({ userId, roster })
+        ),
+      });
+      if (!row) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.sessionId} not found`,
+        });
+      }
+      const { readSessionReviewBundle } =
+        await import("../services/focus-sessions/review-bundle.js");
+      const bundle = await readSessionReviewBundle(row, input.outputKey, {
+        database: db,
+        userId,
+        roster,
+      });
+      if (!bundle) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `This session declares no output with key "${input.outputKey}"`,
+        });
+      }
+      return bundle;
+    }),
+
+  /**
    * Get a single focus session by ID.
    * Scoped to the authenticated user — cannot read another user's session.
    *
