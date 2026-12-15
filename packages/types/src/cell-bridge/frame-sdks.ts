@@ -88,8 +88,12 @@ export const SYNAP_WIDGET_SDK = `
     navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
     /** Show a toast notification in the host app. */
     toast: function(msg, level) { post({ type: 'synap:toast', message: msg, level: level || 'info' }); },
-    /** Report an error (renders error state in host). */
-    error: function(msg) { post({ type: 'synap:error', message: msg }); },
+    /** Report an error (renders error state in host); \`reason\` types it (\`needs-subject\`). */
+    error: function(msg, reason) {
+      var m = { type: 'synap:error', message: msg };
+      if (typeof reason === 'string') m.reason = reason;
+      post(m);
+    },
   };
   window.synap = api;
   /** @deprecated the old name of window.synap (same object). */
@@ -332,7 +336,13 @@ export const SYNAP_VIEW_SDK: string = `
       },
       navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
       toast: function(message, level) { post({ type: 'synap:toast', message: message, level: level || 'info' }); },
-      error: function(message) { post({ type: 'synap:error', message: message }); },
+      // The reason rides along (\`needs-subject\`: a cell opened on nothing
+      // asks for input, nothing failed); without it the host drew a failure.
+      error: function(message, reason) {
+        var m = { type: 'synap:error', message: message };
+        if (typeof reason === 'string') m.reason = reason;
+        post(m);
+      },
       resize: function(height) { post({ type: 'synap:resize', height: height }); },
       updateContext: function(meta) { post({ type: 'synap:context-update', meta: meta }); },
       openPanel: function(panelType, resourceId) {
@@ -414,7 +424,7 @@ export const SYNAP_VIEW_SDK: string = `
       toast: function(message, level) { bridge.toast(message, level); },
       updateContext: function(meta) { bridge.updateContext(meta); },
       subscribe: function(event, handler) { return bridge.subscribe(event, handler); },
-      error: function(message) { bridge.error(message); },
+      error: function(message, reason) { bridge.error(message, reason); },
       resize: function(height) { bridge.resize(height); },
       bridge: bridge,
       destroy: function() { if (bridge.destroy) bridge.destroy(); },
