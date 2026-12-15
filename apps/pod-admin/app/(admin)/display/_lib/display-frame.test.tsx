@@ -12,10 +12,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionItem } from "./attention";
 import type { CountRead } from "./display-counts";
 
+const { SPACE_A, SPACE_B, PROJECT } = vi.hoisted(() => ({
+  SPACE_A: "aaaaaaaa-0000-4000-8000-000000000001",
+  SPACE_B: "bbbbbbbb-0000-4000-8000-000000000002",
+  PROJECT: "dddddddd-0000-4000-8000-000000000004",
+}));
+
 const h = vi.hoisted(() => ({
   pathname: "/display/blocks/renderers",
   search: "",
   attention: [] as AttentionItem[],
+  projectSpaces: undefined as string[] | undefined,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -36,7 +43,21 @@ vi.mock("../../../../lib/trpc", () => ({
     },
     workspaces: {
       adminListAll: {
-        useQuery: () => ({ data: [{ id: "ws-1", name: "Sales" }] }),
+        useQuery: () => ({
+          data: [
+            { id: "ws-1", name: "Sales" },
+            { id: SPACE_B, name: "Ops" },
+          ],
+        }),
+      },
+    },
+    projects: {
+      get: {
+        useQuery: () => ({
+          data: h.projectSpaces ? { spaceIds: h.projectSpaces } : undefined,
+          isError: false,
+          refetch: () => {},
+        }),
       },
     },
   },
@@ -71,6 +92,7 @@ beforeEach(() => {
   h.pathname = "/display/blocks/renderers";
   h.search = "";
   h.attention = [];
+  h.projectSpaces = undefined;
 });
 
 const COUNTS: Record<DisplayTabKey, CountRead> = {
@@ -81,8 +103,9 @@ const COUNTS: Record<DisplayTabKey, CountRead> = {
 };
 
 function link(markup: string, href: string): string {
+  const html = href.replace(/&/g, "&amp;");
   const a = markup.match(
-    new RegExp(`<a[^>]*href="${href.replace(/[?]/g, "\\?")}"[^>]*>.*?</a>`)
+    new RegExp(`<a[^>]*href="${html.replace(/[?]/g, "\\?")}"[^>]*>.*?</a>`)
   )?.[0];
   expect(a, href).toBeTruthy();
   return a!;
@@ -134,6 +157,44 @@ describe("DisplaySideNav", () => {
     link(out, displayTabHref("kinds", { space: "ws-1" }));
     link(out, displayTabHref("pages", { space: "ws-1" }));
     expect(out).not.toContain("origin=custom");
+  });
+
+  it("inside a space, every link keeps the scope; Renderers is the pod's and says so", () => {
+    h.search = `scope=workspace:${SPACE_A}&space=${SPACE_A}&origin=custom`;
+    const out = renderToStaticMarkup(
+      <DisplaySideNav place="cells" counts={COUNTS} />
+    );
+    const kept = { space: SPACE_A, scope: `workspace:${SPACE_A}` };
+    for (const section of CONSOLE_SECTIONS)
+      link(out, displayTabHref(section.place, kept));
+    link(out, displayTabHref("views", kept));
+    link(out, displayTabHref("surfaces", kept));
+    expect(link(out, displayTabHref("renderers"))).toContain(
+      en["part.renderers.pod"]
+    );
+    expect(out).not.toContain("origin=custom");
+  });
+
+  it("inside a project, every link keeps the project", () => {
+    h.search = `scope=project:${PROJECT}`;
+    const out = renderToStaticMarkup(
+      <DisplaySideNav place="views" counts={COUNTS} />
+    );
+    const kept = { scope: `project:${PROJECT}` };
+    for (const section of CONSOLE_SECTIONS)
+      link(out, displayTabHref(section.place, kept));
+    link(out, displayTabHref("views", kept));
+    link(out, displayTabHref("surfaces", kept));
+    link(out, displayTabHref("renderers"));
+  });
+
+  it("on the whole pod, Renderers keeps its own name", () => {
+    const out = renderToStaticMarkup(
+      <DisplaySideNav place="views" counts={COUNTS} />
+    );
+    expect(link(out, displayTabHref("renderers"))).not.toContain(
+      en["part.renderers.pod"]
+    );
   });
 
   it("shows each count, 0 as 0, a failed one as such, nothing while loading", () => {
@@ -191,6 +252,19 @@ describe("AttentionRow", () => {
   it("draws nothing with no item", () => {
     expect(renderToStaticMarkup(<AttentionRow items={[]} />)).toBe("");
   });
+
+  it("inside a scope, opens the place in that scope (Renderers stays the pod's)", () => {
+    h.search = `scope=project:${PROJECT}`;
+    const out = renderToStaticMarkup(<AttentionRow items={[UNDRAWN]} />);
+    expect(
+      link(
+        out,
+        displayTabHref("views", { scope: `project:${PROJECT}`, drawn: "no" })
+      )
+    ).toContain(UNDRAWN.text);
+    const held = renderToStaticMarkup(<AttentionRow items={[HELD]} />);
+    link(held, displayTabHref("renderers"));
+  });
 });
 
 function inputs(markup: string): string[] {
@@ -215,18 +289,52 @@ describe("the sidebar's search and filter row", () => {
     expect(out).toContain(en["filter.space.all"]);
   });
 
-  it("has no Space chip on a place with its own page", () => {
-    h.pathname = "/display/views";
+  it("has the shared Space chip on every place whose items live in spaces, none on Renderers", () => {
+    for (const place of ["views", "surfaces"] as const) {
+      const out = renderToStaticMarkup(
+        <DisplayToolbar
+          place={place}
+          search=""
+          onSearch={() => {}}
+          onSlot={() => {}}
+        />
+      );
+      expect(out, place).toContain(en["filter.space.all"]);
+    }
     const out = renderToStaticMarkup(
       <DisplayToolbar
-        place="views"
+        place="renderers"
         search=""
         onSearch={() => {}}
         onSlot={() => {}}
       />
     );
-    expect(inputs(out)).toHaveLength(1);
     expect(out).not.toContain(en["filter.space.all"]);
+  });
+
+  it("draws no Space chip inside a space (the scope is the space); inside a project it is the project's", () => {
+    h.search = `scope=workspace:${SPACE_A}&space=${SPACE_A}`;
+    const inSpace = renderToStaticMarkup(
+      <DisplayToolbar
+        place="cells"
+        search=""
+        onSearch={() => {}}
+        onSlot={() => {}}
+      />
+    );
+    expect(inSpace).not.toContain(en["filter.space"]);
+    h.search = `scope=project:${PROJECT}`;
+    h.projectSpaces = [SPACE_B];
+    const inProject = renderToStaticMarkup(
+      <DisplayToolbar
+        place="cells"
+        search=""
+        onSearch={() => {}}
+        onSlot={() => {}}
+      />
+    );
+    expect(inProject).toContain(en["filter.space.project"]);
+    expect(inProject).not.toContain(en["filter.space.all"]);
   });
 
   it("has no search where the place has nothing to search", () => {

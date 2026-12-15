@@ -49556,6 +49556,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				attached?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				projectId?: string | undefined;
 				search?: string | undefined;
 				type?: "document" | "html" | undefined;
 				workspaceId?: string | null | undefined;
@@ -67255,6 +67256,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rootHealth?: ProjectRootHealth | {
 					readonly status: "unavailable";
 				} | undefined;
+				spaceIds: string[];
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -72146,6 +72148,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				cursor?: string | null | undefined;
 				limit?: number | undefined;
+				projectId?: string | null | undefined;
 				slot?: string | null | undefined;
 				workspaceId?: string | null | undefined;
 			} | undefined;
@@ -74405,6 +74408,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				projectId?: string | undefined;
 				search?: string | undefined;
 				types?: string[] | undefined;
 				workspaceId?: string | null | undefined;

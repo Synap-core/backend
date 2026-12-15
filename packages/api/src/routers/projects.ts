@@ -61,6 +61,7 @@ import {
 } from "../services/projects/pillar-health.js";
 import {
   hydrateUsedWorkspaces,
+  listProjectSpaceIds,
   listWorkspacesUsedByProjects,
   USES_PURPOSE_MAX,
 } from "../utils/project-workspace.js";
@@ -280,11 +281,10 @@ export const projectsRouter = router({
         ctx.userId
       );
       const usedWorkspaceIds = usedMap.get(project.id) ?? [];
-      const usedWorkspaces = await hydrateUsedWorkspaces(
-        db,
-        usedWorkspaceIds,
-        ctx.userId
-      );
+      const [usedWorkspaces, spaceIds] = await Promise.all([
+        hydrateUsedWorkspaces(db, usedWorkspaceIds, ctx.userId),
+        listProjectSpaceIds(db, project, ctx.userId, usedWorkspaceIds),
+      ]);
       return {
         project,
         subject: subjects.get(project.id) ?? null,
@@ -296,6 +296,10 @@ export const projectsRouter = router({
         // Additive INDEX: workspaces this project uses. Not an ACL.
         usedWorkspaceIds,
         usedWorkspaces,
+        // Every space the project spans for this viewer, its home first
+        // (`listProjectSpaceIds`, the rule a project lens reads with): what
+        // a list narrowed to the project matches.
+        spaceIds,
         // Asked with `include: ["pillars"]`: where it stands, pillar by
         // pillar (derived, never stored): `mainGoal`, `pillars`,
         // `rootHealth` — a failed part is `{ status: "unavailable" }`.

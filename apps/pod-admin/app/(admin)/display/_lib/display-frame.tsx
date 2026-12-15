@@ -10,7 +10,12 @@
  * which a place puts in the row's slot with `DisplayFilters`), then the
  * three sections, Looks, Cells and Pages, each with its count, and under
  * them, quietly, the places that keep their own pages (Views and boards,
- * Single objects, Renderers). From `lg` it is FIXED beside the scrolling
+ * Single objects, Renderers).
+ *
+ * Opened inside a space or a project (`?scope=`, its sidebar's links), every
+ * place lists that scope's items and every count is the scope's
+ * (`useDisplayWhere`, the one rule); every link keeps the scope, except
+ * Renderers, which is the pod's by nature and says so. From `lg` it is FIXED beside the scrolling
  * place (founder, 7 Dec 2026): sticky, at most the window's height, and it
  * scrolls on its own when it is taller. Under `lg` it stacks above the place
  * and the sections are a row.
@@ -40,11 +45,17 @@ import {
   ListSearch,
   useDebouncedQuery,
 } from "../../components/list-search-box";
-import { PageHeader, PageShell } from "../../components/page-header";
+import {
+  PageFallback,
+  PageHeader,
+  PageShell,
+} from "../../components/page-header";
+import { SCOPE_PARAM } from "../../components/scope-nav/scope";
 import { StatusPill } from "../../components/status-pill";
 import { attentionStrip, type AttentionItem } from "./attention";
-import { POD_WIDE_SPACE, sharedFilters } from "./console/console-filters";
-import { useConsoleQuery } from "./console/use-console-query";
+import { spaceChipOptions, spaceChipShown } from "./console/display-where";
+import { useConsoleQuery, useKeptFilters } from "./console/use-console-query";
+import { useDisplayWhere } from "./console/use-display-where";
 import { CATALOGS } from "./copy";
 import type { CountRead } from "./display-counts";
 import { DisplayShellContext } from "./display-shell";
@@ -92,8 +103,12 @@ export function DisplayFrame({ children }: { children: ReactNode }) {
   if (displayItemOf(pathname)) {
     return <PageShell width="wide">{children}</PageShell>;
   }
+  // The frame reads the address's query (the scope, the Space chip):
+  // `useSearchParams` waits under a Suspense boundary.
   return (
-    <DisplayBrowseFrame pathname={pathname}>{children}</DisplayBrowseFrame>
+    <Suspense fallback={<PageFallback />}>
+      <DisplayBrowseFrame pathname={pathname}>{children}</DisplayBrowseFrame>
+    </Suspense>
   );
 }
 
@@ -174,7 +189,6 @@ export function DisplayToolbar({
 }) {
   const t = useT(CATALOGS);
   const label = placeSearch(place);
-  const section = consoleSectionOf(place);
   return (
     <div className="flex flex-col gap-2">
       {label && (
@@ -190,7 +204,7 @@ export function DisplayToolbar({
         wrap
         filters={
           <>
-            {section && (
+            {placeHasSpaces(place) && (
               <Suspense fallback={null}>
                 <SpaceChip />
               </Suspense>
@@ -203,24 +217,42 @@ export function DisplayToolbar({
   );
 }
 
-/** Where the items live: a space, or the whole pod (pod-wide and built-in). */
+/**
+ * Whether a place's items live in spaces (the Space chip narrows them):
+ * every place but Renderers, which is the pod's.
+ */
+export function placeHasSpaces(place: DisplayPlaceKey): boolean {
+  return place !== "renderers";
+}
+
+/**
+ * Where the items live: a space, or the whole pod (pod-wide and built-in).
+ * Inside a space it is not drawn (the scope IS the space); inside a project
+ * it offers the project's spaces only (`display-where.ts`).
+ */
 function SpaceChip() {
   const t = useT(CATALOGS);
   const { space } = useConsoleQuery();
+  const { scope, where, projectSpaces } = useDisplayWhere();
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
+    enabled: spaceChipShown(scope),
   });
+  if (!spaceChipShown(scope)) return null;
   return (
     <FilterChip<string>
       label={t("filter.space")}
-      allLabel={t("filter.space.all")}
+      allLabel={t(
+        scope?.kind === "project" ? "filter.space.project" : "filter.space.all"
+      )}
       param={SPACE_PARAM}
-      value={space}
+      // Inside a project, a chip naming another space is no filter.
+      value={where.kind === "space" || where.kind === "pod-wide" ? space : null}
       showCount={false}
-      options={[
-        { id: POD_WIDE_SPACE, label: t("filter.space.pod") },
-        ...(spaces.data ?? []).map((s) => ({ id: s.id, label: s.name })),
-      ]}
+      options={spaceChipOptions(scope, spaces.data ?? [], projectSpaces, {
+        offered: true,
+        label: t("filter.space.pod"),
+      })}
     />
   );
 }
@@ -232,6 +264,7 @@ function SpaceChip() {
  */
 export function AttentionRow({ items }: { items: AttentionItem[] }) {
   const t = useT(CATALOGS);
+  const keep = useKeptFilters();
   const [top, ...rest] = items;
   if (!top) return null;
   return (
@@ -248,7 +281,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
         {t("attention.title")}
       </span>
       <Link
-        href={displayTabHref(top.tab, top.query)}
+        href={placeHref(top.tab, keep, top.query)}
         className={`min-w-0 flex-1 truncate rounded-sm text-foreground/80 hover:text-foreground hover:underline ${FOCUS_OUTLINE}`}
       >
         {top.text}
@@ -271,7 +304,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
               <DropdownItem
                 key={item.key}
                 as={Link}
-                href={displayTabHref(item.tab, item.query)}
+                href={placeHref(item.tab, keep, item.query)}
                 endContent={<StatusPill kind={item.tone} label={item.mark} />}
               >
                 {item.text}
@@ -299,6 +332,8 @@ export function DisplaySideNav({
 }) {
   const t = useT(CATALOGS);
   const active = consoleSectionOf(place);
+  const keep = useKeptFilters();
+  const inScope = SCOPE_PARAM in keep;
   return (
     <nav
       aria-label={t("tabs.label")}
@@ -310,27 +345,14 @@ export function DisplaySideNav({
           const mark = SECTION_MARKS[section.key];
           return (
             <li key={section.key} className="shrink-0">
-              <Suspense
-                fallback={
-                  <SectionLink
-                    href={displayTabHref(section.place)}
-                    selected={selected}
-                    Icon={mark.Icon}
-                    color={mark.color}
-                    label={t(section.label)}
-                    count={counts[SECTION_COUNTS[section.key]]}
-                  />
-                }
-              >
-                <SectionLinkKeepingSpace
-                  place={section.place}
-                  selected={selected}
-                  Icon={mark.Icon}
-                  color={mark.color}
-                  label={t(section.label)}
-                  count={counts[SECTION_COUNTS[section.key]]}
-                />
-              </Suspense>
+              <SectionLink
+                href={placeHref(section.place, keep)}
+                selected={selected}
+                Icon={mark.Icon}
+                color={mark.color}
+                label={t(section.label)}
+                count={counts[SECTION_COUNTS[section.key]]}
+              />
             </li>
           );
         })}
@@ -340,32 +362,43 @@ export function DisplaySideNav({
         className="mx-2 my-1 hidden border-t border-foreground/[0.08] lg:block"
       />
       <ul className="-mx-0.5 flex shrink-0 gap-px px-0.5 py-0.5 lg:flex-col">
-        {OTHER_PLACES.map((other) => (
-          <li key={other.place} className="shrink-0">
-            <SectionLink
-              href={displayTabHref(other.place)}
-              selected={other.place === place}
-              label={t(other.label)}
-              count={other.place === "views" ? counts.views : null}
-              quiet
-            />
-          </li>
-        ))}
+        {OTHER_PLACES.map((other) => {
+          const podOnly = !placeHasSpaces(other.place);
+          return (
+            <li key={other.place} className="shrink-0">
+              <SectionLink
+                // Renderers are the pod's: its link carries no scope, and
+                // says so inside one.
+                href={placeHref(other.place, keep)}
+                selected={other.place === place}
+                label={t(
+                  podOnly && inScope ? "part.renderers.pod" : other.label
+                )}
+                count={other.place === "views" ? counts.views : null}
+                quiet
+              />
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );
 }
 
-function SectionLinkKeepingSpace({
-  place,
-  ...rest
-}: Omit<Parameters<typeof SectionLink>[0], "href"> & {
-  place: DisplayPlaceKey;
-}) {
-  const { query } = useConsoleQuery();
-  return (
-    <SectionLink href={displayTabHref(place, sharedFilters(query))} {...rest} />
-  );
+/**
+ * The ONE spelling of a link from Display's frame to a place: the kept
+ * filters (the place's own query on top), none to a place that is the pod's
+ * (Renderers).
+ */
+export function placeHref(
+  place: DisplayPlaceKey,
+  keep: Record<string, string>,
+  query?: Record<string, string>
+): string {
+  return displayTabHref(place, {
+    ...(placeHasSpaces(place) ? keep : {}),
+    ...(query ?? {}),
+  });
 }
 
 function SectionLink({
