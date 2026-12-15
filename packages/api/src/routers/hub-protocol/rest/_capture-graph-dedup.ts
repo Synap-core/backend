@@ -24,6 +24,13 @@ export interface CaptureGraphEntity {
   properties?: Record<string, unknown>;
   existingEntityId?: string;
   /**
+   * Record ids the caller declares this item is NOT the same as (founder
+   * decision a74280cf): an agent's item of a kind with a near-twin policy
+   * (`finding`) is refused onto an open near-twin, unless that twin is named
+   * here. Name only the ids a previous answer showed you.
+   */
+  distinctFrom?: string[];
+  /**
    * PLAN: the `ref` of a `projects[]` step in the same call — the entity is
    * filed into the project that step creates. Threaded to the composite
    * `create_entity` op's `projectRef`.

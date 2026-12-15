@@ -13,6 +13,10 @@
  *     never blocked. One exception: an agent capture graph whose every new entity
  *     already waits in the caller's own queue returns that proposal instead
  *     (`submit-capture-graph.ts`, founder decision D3, 2026-10-29).
+ * Near-twins (founder decision a74280cf): a kind with a near-twin policy
+ * (`finding-loop/policy.ts`, today `finding`) also gets the records that say
+ * the same thing in other words (`similar_claim`, `nearTwins` on the answer);
+ * the capture and entity doors refuse an agent's create onto an OPEN one.
  * Legs: records (strong identity + exact same-kind name via `resolveIdentity`, the
  * project matcher, the pod-wide kind slug probe) and pending (the caller's own pending
  * creates, same kind, same normalized name or an overlapping strong atom).
@@ -57,6 +61,11 @@ import {
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { createLogger } from "@synap-core/core";
 import { authoredByUser } from "../agent-identity-service.js";
+import {
+  findNearTwins,
+  nearTwinBody,
+  type NearTwinAnswer,
+} from "../finding-loop/near-twin.js";
 import {
   EVENT_KIND,
   eventStartOf,
@@ -327,6 +336,11 @@ export type DuplicateQuery =
       forRef?: string;
       /** Preloaded pending queue (a capture checks many items against one read). */
       pending?: PendingQueue;
+      /**
+       * The create's short body (its description), read only by the near-twin
+       * leg of a kind with a near-twin policy (`finding-loop/policy.ts`).
+       */
+      description?: string | null;
     }
   | {
       subject: "playbook";
@@ -350,6 +364,13 @@ export interface DuplicateAnswer {
   identity?: IdentityResolution | null;
   /** Projects: the record whose normalized name IS this project's identity (reuse it). */
   sameIdentity?: { id: string; name: string };
+  /**
+   * Entities of a kind with a near-twin policy: the records saying the same
+   * thing in other words (`finding-loop/near-twin.ts`), each named in `check`
+   * as `similar_claim`. What a door refuses on them is the door's. Absent for
+   * every other kind, and when a strong identity matched.
+   */
+  nearTwins?: NearTwinAnswer;
 }
 
 async function pendingLeg(
@@ -593,9 +614,49 @@ export async function findDuplicateCandidates(
         fail("pending", err);
       }
     }
+    // The near-twin leg (founder decision a74280cf): the same claim in other
+    // words, among the records the caller sees. A leg that could not look is
+    // `unchecked`, never `clear`.
+    let nearTwins: NearTwinAnswer | null = null;
+    if (identity?.match !== "strong" && query.recordScope) {
+      nearTwins = await findNearTwins(database, {
+        kind: query.profileSlug,
+        title: query.title ?? null,
+        body: nearTwinBody({
+          description: query.description ?? null,
+          properties: query.properties ?? null,
+        }),
+        recordScope: query.recordScope,
+      });
+      if (nearTwins?.status === "unchecked") {
+        fail("near_twin", new Error(nearTwins.reason));
+      }
+      // Only an OPEN twin is a duplicate; a near-match of a fixed or dropped
+      // record is advice (a possible regression), carried on `nearTwins` only,
+      // so it never sends a write to review.
+      const open =
+        nearTwins?.status === "checked"
+          ? nearTwins.twins.filter((t) => t.refusable)
+          : [];
+      for (const t of open) {
+        if (candidates.some((c) => c.ref === "record" && c.id === t.id)) {
+          continue;
+        }
+        candidates.push({
+          ref: "record",
+          id: t.id,
+          kind: t.kind,
+          title: t.title,
+          why: "similar_claim",
+          similarity: t.similarity,
+          ...tag,
+        });
+      }
+    }
     return {
       check: toDuplicateCheck("entity", candidates, failed),
       identity,
+      ...(nearTwins ? { nearTwins } : {}),
     };
   }
 

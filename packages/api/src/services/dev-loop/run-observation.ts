@@ -27,6 +27,13 @@
  * so pg-boss retries the job: the sweep is idempotent (a settled slot is
  * skipped), and no producer replays a fact it already delivered.
  *
+ * FIXES-FINDING (founder decision a74280cf): a `dev.pr_merged` whose body
+ * names findings on a `Fixes-finding:` line moves them to fixed
+ * (`finding-loop/fixes-finding.ts`), also the pod's own act, outside the
+ * grant, after the session sweep; what it did is said in the room of the
+ * session the PR names. A `failed` one throws like a failed sweep (retried;
+ * what settled is skipped).
+ *
  * VISIBLE: every verdict that says something (delivered, withdrawn, waiting
  * on review, DENIED by the grant) is posted to the session's room as the pod,
  * outside the grant, before a failure throws (`sweep-notice.ts`). A key that
@@ -45,10 +52,19 @@ import {
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
-import { postSweepNotices } from "./sweep-notice.js";
+import { postFixesFindingNotice, postSweepNotices } from "./sweep-notice.js";
+import {
+  applyFixesFinding,
+  type FixesFindingOutcome,
+} from "../finding-loop/fixes-finding.js";
 
 export type DevLoopRunResult =
-  | { status: "swept"; outcomes: MergeSweepOutcome[] }
+  | {
+      status: "swept";
+      outcomes: MergeSweepOutcome[];
+      /** What the PR's `Fixes-finding:` lines did (merged facts only). */
+      findings?: FixesFindingOutcome[];
+    }
   | { status: "ignored"; eventType: string }
   /** The payload no longer parses (the door validated it; a replay may not). */
   | { status: "invalid"; error: string };
@@ -92,13 +108,35 @@ export async function runDevLoopObservation(
     eventId: job.eventId,
     outcomes,
   });
+  // Outside the grant too: the merged body is the proof (fixes-finding.ts).
+  const findings =
+    entry.kind === "merged"
+      ? await applyFixesFinding({ userId: job.userId, event: parsed.data })
+      : [];
+  if (findings.length > 0) {
+    await postFixesFindingNotice({
+      event: parsed.data,
+      eventId: job.eventId,
+      outcomes: findings,
+    });
+  }
   const failed = outcomes.filter((o) => o.result === "failed");
-  if (failed.length > 0) {
+  const failedFindings = findings.filter((f) => f.result === "failed");
+  if (failed.length > 0 || failedFindings.length > 0) {
     throw new Error(
-      `dev-loop sweep of ${job.eventType} (event ${job.eventId}) failed for ${failed
-        .map((o) => `${o.sessionId}/${o.slotKey}: ${o.reason ?? "unknown"}`)
-        .join("; ")}`
+      `dev-loop sweep of ${job.eventType} (event ${job.eventId}) failed for ${[
+        ...failed.map(
+          (o) => `${o.sessionId}/${o.slotKey}: ${o.reason ?? "unknown"}`
+        ),
+        ...failedFindings.map(
+          (f) => `finding ${f.findingId ?? f.named}: ${f.reason ?? "unknown"}`
+        ),
+      ].join("; ")}`
     );
   }
-  return { status: "swept", outcomes };
+  return {
+    status: "swept",
+    outcomes,
+    ...(findings.length > 0 ? { findings } : {}),
+  };
 }

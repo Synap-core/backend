@@ -13,6 +13,39 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { sql } from "drizzle-orm";
+
+// The near-twin read (pgvector, its own tests): a test may set its answer.
+const nt = vi.hoisted(() => ({
+  answer: undefined as unknown,
+  asked: [] as Array<Record<string, unknown>>,
+  /** The record leg answers "nothing" instead of failing on the stub db. */
+  recordsEmpty: false,
+}));
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    resolveIdentity: async (...args: unknown[]) =>
+      nt.recordsEmpty
+        ? { match: null, candidates: [], crossKindCandidates: [] }
+        : (actual.resolveIdentity as (...a: unknown[]) => unknown)(...args),
+  };
+});
+vi.mock("../finding-loop/near-twin.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    findNearTwins: async (db: unknown, query: Record<string, unknown>) => {
+      nt.asked.push(query);
+      return nt.answer === undefined
+        ? (actual.findNearTwins as (a: unknown, b: unknown) => unknown)(
+            db,
+            query
+          )
+        : nt.answer;
+    },
+  };
+});
 import {
   findDuplicateCandidates,
   findPendingIdentityMatches,
@@ -319,5 +352,108 @@ describe("toDuplicateCheck", () => {
     ]);
     expect(clipped.candidates).toHaveLength(6);
     expect(clipped.truncated).toBe(true);
+  });
+});
+
+describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)", () => {
+  const recordScope = sql`true`;
+  const twin = (id: string, category: string, similarity: number) => ({
+    id,
+    title: `Finding ${id}`,
+    kind: "finding",
+    status: category === "done" ? "fixed" : "open",
+    statusCategory: category,
+    similarity,
+    band: similarity >= 0.75 ? "twin" : "possible",
+    refusable:
+      similarity >= 0.75 && (category === "open" || category === "active"),
+    evidence: null,
+  });
+  async function finding(answer: unknown) {
+    nt.answer = answer;
+    nt.asked = [];
+    nt.recordsEmpty = true;
+    try {
+      return await findDuplicateCandidates({} as never, {
+        subject: "entity",
+        userId: "user-1",
+        profileSlug: "finding",
+        title: "A merged PR never closes its finding",
+        signals: [],
+        properties: { evidence: "session 42" },
+        description: "the body",
+        recordScope,
+        forRef: "f1",
+        pending: { creates: [], truncated: false },
+      });
+    } finally {
+      nt.answer = undefined;
+      nt.recordsEmpty = false;
+    }
+  }
+
+  it("an OPEN near-twin is a possible similar_claim twin; a fixed one is advice only", async () => {
+    const answer = {
+      status: "checked",
+      twins: [twin("open-1", "open", 0.93), twin("fixed-1", "done", 0.9)],
+    };
+    const { check, nearTwins } = await finding(answer);
+    expect(nt.asked).toEqual([
+      expect.objectContaining({
+        kind: "finding",
+        title: "A merged PR never closes its finding",
+        body: "the body",
+        recordScope,
+      }),
+    ]);
+    expect(check.candidates).toEqual([
+      {
+        ref: "record",
+        id: "open-1",
+        kind: "finding",
+        title: "Finding open-1",
+        why: "similar_claim",
+        similarity: 0.93,
+        forRef: "f1",
+        forTitle: "A merged PR never closes its finding",
+      },
+    ]);
+    expect(check.status).toBe("possible");
+    expect(nearTwins).toBe(answer);
+  });
+
+  it("a fixed near-twin, or an open POSSIBLE one, sends nothing to review", async () => {
+    const { check } = await finding({
+      status: "checked",
+      twins: [twin("fixed-1", "done", 0.95), twin("open-2", "open", 0.72)],
+    });
+    expect(check).toEqual({ status: "clear", subject: "entity", candidates: [] });
+  });
+
+  it("a near-twin read that could not look is unchecked, never clear", async () => {
+    const { check } = await finding({
+      status: "unchecked",
+      reason: "embedding_unavailable",
+    });
+    expect(check.status).toBe("unchecked");
+  });
+
+  it("a kind with no near-twin policy carries no nearTwins answer", async () => {
+    nt.recordsEmpty = true;
+    try {
+      const answer = await findDuplicateCandidates({} as never, {
+        subject: "entity",
+        userId: "user-1",
+        profileSlug: "task",
+        title: "x",
+        signals: [],
+        recordScope,
+        pending: { creates: [], truncated: false },
+      });
+      expect(answer.check.status).toBe("clear");
+      expect("nearTwins" in answer).toBe(false);
+    } finally {
+      nt.recordsEmpty = false;
+    }
   });
 });

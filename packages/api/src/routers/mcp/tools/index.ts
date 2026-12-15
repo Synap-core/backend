@@ -4956,6 +4956,10 @@ export function toolDefinitions() {
                 .describe(
                   "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped)."
                 ),
+              distinctFrom: z
+                .array(z.string())
+                .optional()
+                .describe("Ids this is NOT a twin of (see `warnings`)."),
               updateExisting: z
                 .boolean()
                 .optional()

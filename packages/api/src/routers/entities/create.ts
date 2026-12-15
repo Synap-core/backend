@@ -659,6 +659,8 @@ export const createProcs = {
           signals: dedupSignals,
           // An event's start is part of its identity (title + start).
           properties: input.properties ?? null,
+          // A finding's body: what its near-twin leg compares (similar_claim).
+          description: input.description ?? null,
           alsoKinds: roleApplicableKinds ?? undefined,
           recordScope: ownerPrivateVisibleWhere(
             entities.workspaceId,
@@ -1031,8 +1033,12 @@ export const createProcs = {
         // ── A possible twin (B2): same kind, same name or identity ──────────
         // Strong visible matches returned above; what is left is `possible`.
         if (duplicateCheck.status === "possible") {
+          // A `similar_claim` twin (a finding saying the same thing in other
+          // words) never blocks an APPROVAL: the agent's filing was already
+          // floored to review on it, or the agent declared it distinct
+          // (`distinctFrom`, capture graph); the person approving decides.
           const twinRecords = duplicateCheck.candidates
-            .filter((c) => c.ref === "record")
+            .filter((c) => c.ref === "record" && c.why !== "similar_claim")
             .map((c) => ({ id: c.id, title: c.title, type: c.kind }));
           // Twins the reviewer saw on the card and approved past = keep both.
           const reviewed = new Set(

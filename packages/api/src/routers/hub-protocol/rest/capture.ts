@@ -953,8 +953,10 @@ export function registerCaptureRoutes(app: HubHono): void {
             ? { duplicateCheck: graph.duplicateCheck }
             : {}),
           ...(graph.requiredLinks
-            ? { requiredLinks: graph.requiredLinks, warnings: graph.warnings }
+            ? { requiredLinks: graph.requiredLinks }
             : {}),
+          // Near-twin refusals and missing required links, one sentence each.
+          ...(graph.warnings ? { warnings: graph.warnings } : {}),
           ...(graph.relationsFailed
             ? { relationsFailed: graph.relationsFailed }
             : {}),
@@ -1669,6 +1671,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         content?: string;
         properties?: Record<string, unknown>;
         existingEntityId?: string;
+        /** Records this item is not the same as (near-twin refusal, `finding`). */
+        distinctFrom?: string[];
         facets?: Array<{
           profileSlug: string;
           status?: string;

@@ -41,10 +41,17 @@ export type DuplicateSubjectType = "entity" | "playbook" | "project" | "kind";
  *  - `same_identity` — a strong identity atom (email, phone, url, handle,
  *                      external id) the door could not merge onto;
  *  - `same_name`     — the same normalized name, same kind;
- *  - `similar_name`  — near-identical name tokens (projects only, today).
+ *  - `similar_name`  — near-identical name tokens (projects only, today);
+ *  - `similar_claim` — the same claim in other words: the item's text is
+ *                      close to the record's stored embedding (kinds with a
+ *                      near-twin policy only, today `finding`; api
+ *                      `services/finding-loop/policy.ts`).
  */
 export type DuplicateMatchReason =
-  "same_identity" | "same_name" | "similar_name";
+  | "same_identity"
+  | "same_name"
+  | "similar_name"
+  | "similar_claim";
 
 export interface DuplicateCandidate {
   /** A live record, or a pending proposal that would create one. */
@@ -67,6 +74,8 @@ export interface DuplicateCandidate {
    * a row every list hides.
    */
   sample?: true;
+  /** `similar_claim` only: the cosine similarity (0-1) that matched. */
+  similarity?: number;
 }
 
 export interface DuplicateCheck {
@@ -92,6 +101,7 @@ const REASONS: ReadonlySet<string> = new Set([
   "same_identity",
   "same_name",
   "similar_name",
+  "similar_claim",
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -117,6 +127,10 @@ function readCandidate(value: unknown): DuplicateCandidate | null {
     ...(typeof row.forRef === "string" ? { forRef: row.forRef } : {}),
     ...(typeof row.forTitle === "string" ? { forTitle: row.forTitle } : {}),
     ...(row.sample === true ? { sample: true as const } : {}),
+    ...(typeof row.similarity === "number" &&
+    Number.isFinite(row.similarity)
+      ? { similarity: row.similarity }
+      : {}),
   };
 }
 

@@ -155,6 +155,17 @@ import {
   type StoredCaptureScope,
 } from "./stored-capture-scope.js";
 import {
+  nearTwinAdvice,
+  nearTwinAdviceWarnings,
+  nearTwinEvidenceOps,
+  nearTwinRefusal,
+  nearTwinWarnings,
+  withoutDeclaredDistinct,
+  type NearTwinAdvice,
+  type NearTwinRefusal,
+} from "./capture-near-twin.js";
+import { refusingTwins } from "../finding-loop/near-twin.js";
+import {
   collapseDuplicateEntities,
   type CaptureGraphEntity,
   type CaptureGraphRelation,
@@ -620,7 +631,12 @@ export interface SubmitCaptureGraphResult {
    * refused (D3.2). Omitted when nothing is missing (`clear`).
    */
   requiredLinks?: RequiredLinkCheck;
-  /** One sentence per missing required link (`requiredLinkWarnings`). */
+  /**
+   * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
+   * founder decision a74280cf), one per record an item may be the same as
+   * (`nearTwinAdviceWarnings`, never refused), then one per missing required
+   * link (`requiredLinkWarnings`).
+   */
   warnings?: string[];
   /**
    * Per-coordinate PROJECT outcome — `linked` when a real pin stamped
@@ -1474,6 +1490,8 @@ export async function submitCaptureGraph(
   // owner-private, and a bare `isNull(workspaceId)` admitted every user's
   // pod-personal rows — their titles then rode the proposal and the receipt.
   const itemChecks: DuplicateCheck[] = [];
+  const nearTwinRefusals: NearTwinRefusal[] = [];
+  const nearTwinAdvised: NearTwinAdvice[] = [];
   const toResolve = graphEntities.filter((e) => !e.existingEntityId);
   if (toResolve.length > 0) {
     const weakScope = and(
@@ -1503,6 +1521,7 @@ export async function submitCaptureGraph(
           kind: e.profileSlug,
         }),
         properties: e.properties,
+        description: e.description ?? null,
         recordScope: weakScope,
         forRef: e.ref,
         ...(pending ? { pending } : {}),
@@ -1529,7 +1548,53 @@ export async function submitCaptureGraph(
           continue;
         }
       }
-      itemChecks.push(answer.check);
+      // NEAR-TWIN (founder decision a74280cf, "refuse twins"): an AGENT's
+      // item that says what an OPEN record of its kind already says is not
+      // filed beside it. It is linked onto that record (its relations land
+      // there, none of its fields are written) and its evidence is appended
+      // to the record by an `update_entity` op of this same graph, governed
+      // with it. The caller reads why in `warnings`; `distinctFrom` naming
+      // the twin files it as new. A person's own capture is never refused.
+      const refusing =
+        input.agentUserId && answer.nearTwins?.status === "checked"
+          ? refusingTwins(answer.nearTwins.twins, e.distinctFrom)
+          : [];
+      const twin = refusing[0];
+      if (twin && (await grantMayLinkRecord(twin.id))) {
+        nearTwinRefusals.push(nearTwinRefusal(e, twin));
+        logger.info(
+          {
+            userId,
+            agentUserId: input.agentUserId,
+            forRef: e.ref,
+            kind: e.profileSlug,
+            twinId: twin.id,
+            similarity: twin.similarity,
+          },
+          "capture/graph: near-twin refused onto the existing record"
+        );
+        e.existingEntityId = twin.id;
+        e.properties = {};
+        delete e.description;
+        delete e.content;
+        delete e.facets;
+        continue;
+      }
+      // A twin the caller declared distinct is not a duplicate question.
+      const distinct = new Set(
+        (e.distinctFrom ?? []).map((id) => id.toLowerCase())
+      );
+      // What it may be the same as, without being refused: said, not reviewed.
+      if (answer.nearTwins?.status === "checked") {
+        nearTwinAdvised.push(
+          ...nearTwinAdvice(e, answer.nearTwins.twins, distinct)
+        );
+      }
+      itemChecks.push(
+        distinct.size === 0
+          ? answer.check
+          : withoutDeclaredDistinct(answer.check, distinct)
+      );
     }
   }
   const duplicateCheck =
@@ -1584,6 +1649,8 @@ export async function submitCaptureGraph(
     workspaceId,
     ...(planInput ? { plan: planInput } : {}),
   });
+  // A refused near-twin's evidence, appended to the record it was linked onto.
+  builtOperations.push(...nearTwinEvidenceOps(nearTwinRefusals));
   // A key limited to spaces captures only inside its grant, on BOTH terminals
   // (auto-apply and pending): each record pinned to the graph's space and
   // checked by the gate's rung 0, every other op refused.
@@ -1696,10 +1763,17 @@ export async function submitCaptureGraph(
   const requiredLinks = await checkRequiredLinksForGraph(operations, db);
   const requiredLinkAdvisory =
     requiredLinks.status !== "clear" ? { requiredLinks } : {};
-  const requiredLinkReply =
-    requiredLinks.status !== "clear"
-      ? { requiredLinks, warnings: requiredLinkWarnings(requiredLinks) }
-      : {};
+  const replyWarnings = [
+    ...nearTwinWarnings(nearTwinRefusals),
+    ...nearTwinAdviceWarnings(nearTwinAdvised),
+    ...(requiredLinks.status !== "clear"
+      ? requiredLinkWarnings(requiredLinks)
+      : []),
+  ];
+  const requiredLinkReply = {
+    ...(requiredLinks.status !== "clear" ? { requiredLinks } : {}),
+    ...(replyWarnings.length > 0 ? { warnings: replyWarnings } : {}),
+  };
 
   // Reusable proposal-provenance block (rawSource is bounded, proposal-data-only).
   const proposalProvenance = input.rawSource
