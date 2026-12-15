@@ -219,12 +219,26 @@ export const DEVICE_MAX_AGENTS = 8;
 export const AGENT_SEATS_FEATURE = "agent-seats";
 
 /**
+ * The pod's feature mark for ONE AGENT PER PROGRAM PER COMPUTER (0530): a
+ * role is worn by the engine's agent on this computer and OS user, never a
+ * second agent. A CLI reads it before `synap agents add --as`:
+ * - present: ask `POST /setup/agent` for the ENGINE with `role` and
+ *   `idempotent`, on the engine's own instance: when this OS user's key for
+ *   it already works, the pod mints nothing and the agent wears the role;
+ * - absent: the pod makes a second agent for the role (0395), with its own
+ *   key and instance.
+ * The string is a wire contract: never rename it, add a new mark instead.
+ */
+export const ONE_AGENT_PER_PROGRAM_FEATURE = "one-agent-per-program";
+
+/**
  * Every feature mark `GET /health` serves (`features`): agents inside a
- * computer, and the console pages a released pod may not serve yet
+ * computer, one agent per program, and the console pages a released pod may not serve yet
  * (`CONSOLE_PAGE_FEATURES`, read by a client through `consolePageServed`).
  */
 export const POD_FEATURES: readonly string[] = [
   AGENT_SEATS_FEATURE,
+  ONE_AGENT_PER_PROGRAM_FEATURE,
   ...CONSOLE_FEATURE_MARKS,
 ];
 

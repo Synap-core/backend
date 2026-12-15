@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_SEATS_FEATURE,
+  ONE_AGENT_PER_PROGRAM_FEATURE,
   DEVICE_IN_USE_WINDOW_MS,
   POD_FEATURES,
   approveDecision,
@@ -369,6 +370,11 @@ describe("the pod's feature mark (a CLI reads it before it mints)", () => {
     // this pod as an older one.
     expect(AGENT_SEATS_FEATURE).toBe("agent-seats");
     expect(POD_FEATURES).toContain("agent-seats");
+  });
+
+  it("serves one-agent-per-program under its wire name (0530)", () => {
+    expect(ONE_AGENT_PER_PROGRAM_FEATURE).toBe("one-agent-per-program");
+    expect(POD_FEATURES).toContain("one-agent-per-program");
   });
 
   it("serves the console page marks, so an app links only to pages the pod has", () => {
