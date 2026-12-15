@@ -30473,11 +30473,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	 */
 	backingSkillExecutable?: boolean;
 	/**
-	 * The backing skill's AUTHORED `metadata.readOnly` declaration, when it
-	 * declares one. The gate short-circuits to `run` on it, so every door's
-	 * `governance` must see it too — without this the registry displayed
-	 * `propose` for a verb the gate would RUN (observed live on `exa_search`).
-	 * Absent = the skill declares nothing, never `false`.
+	 * The backing skill's AUTHORED `metadata.readOnly` declaration AS THE GATE
+	 * HONOURS IT (`declaredReadRunsUnasked`): `true` only for a declared read
+	 * whose call sends no body it wrote; a declared read that POSTs one (a code
+	 * verb such as `exa_search`, a GraphQL call) reads `false` here because the
+	 * gate asks for it (H1). Every door's `governance` must see what the gate
+	 * does. Absent = the skill declares nothing.
 	 */
 	declaredReadOnly?: boolean;
 	/**
@@ -30539,6 +30540,14 @@ export type RegistryCapability = Omit<Capability, "verbs"> & {
 	match?: TermMatch;
 	/** Skill lifecycle: false for an inactive/errored skill (not launchable). */
 	runnable?: boolean;
+	/**
+	 * Does a run of this `skill` row send a body it wrote to a third party
+	 * (`readCallSendsBody`, read off `skills.kind` + `provider_spec` when the
+	 * row is built)? A declared read that does is outward: the gate asks for it
+	 * (H1), so every door's posture reads this beside `skillMetadata`. Absent on
+	 * every other kind.
+	 */
+	skillCallSendsBody?: boolean;
 	/**
 	 * `skills.kind` (`builtin` | `code` | `declarative`) and `skills.metadata` of
 	 * a runnable `skill` row — the facts `runPosture` classifies a verb from.

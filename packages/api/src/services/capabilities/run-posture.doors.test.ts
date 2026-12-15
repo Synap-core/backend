@@ -569,16 +569,18 @@ describe("the authored readOnly declaration is honoured by every door", () => {
   });
 
   it("a skill-only row reads the declaration off its own metadata bag", () => {
+    // A builtin: a declared read that sends no body runs at the gate. (A code
+    // verb declaring it is outward, H1: see the next case.)
     const skillRow = (metadata: Record<string, unknown> | null) =>
       ({
         kind: "skill",
-        id: "skill-exa_search",
-        name: "exa_search",
+        id: "skill-custom-lookup",
+        name: "custom.lookup",
         inputSchema: {},
         executor: "is-agent",
         governance: "none",
         enabled: true,
-        skillKind: "code",
+        skillKind: "builtin",
         skillMetadata: metadata,
       }) as unknown as ProjectableCapability;
 
@@ -595,22 +597,44 @@ describe("the authored readOnly declaration is honoured by every door", () => {
     ).toBe("auto");
   });
 
+  it("H1: a code verb declaring readOnly (exa_search POSTs the query) is listed as asking, as the gate asks", () => {
+    const exaSkill = {
+      kind: "skill",
+      id: "skill-exa_search",
+      name: "exa_search",
+      inputSchema: {},
+      executor: "is-agent",
+      governance: "none",
+      enabled: true,
+      runnable: true,
+      skillKind: "code",
+      skillMetadata: { readOnly: true },
+    } as unknown as ProjectableCapability;
+    expect(capabilityRowPosture(exaSkill as never)).toBe("propose");
+    expect(projectRunnableActions([exaSkill])[0]?.governance).toBe("propose");
+    const skill = sectionCapabilities([exaSkill] as never).skills?.find(
+      (s) => s.name === "exa_search"
+    );
+    expect(skill, "the MCP section dropped the row").toBeDefined();
+    expect(skill?.governance).toBe("propose");
+  });
+
   it("sectionCapabilities (MCP synap_list_capabilities) honours it too", () => {
     const sectioned = sectionCapabilities([
       {
         kind: "skill",
-        id: "skill-exa_search",
-        name: "exa_search",
+        id: "skill-custom-lookup",
+        name: "custom.lookup",
         inputSchema: {},
         executor: "is-agent",
         governance: "none",
         enabled: true,
         runnable: true,
-        skillKind: "code",
+        skillKind: "builtin",
         skillMetadata: { readOnly: true },
       },
     ] as never);
-    const skill = sectioned.skills?.find((s) => s.name === "exa_search");
+    const skill = sectioned.skills?.find((s) => s.name === "custom.lookup");
     expect(
       skill,
       "the MCP section dropped the row — the scan is broken"
