@@ -10,6 +10,7 @@ import { roomIdentity, roomPlacement } from "./channel-room";
 import {
   createModuleFrameHost,
   moduleFrameHostIdentity,
+  type ModuleFrameIdentity,
 } from "../../_lib/object/content/module-frame";
 import {
   moduleFrameAnchor,
@@ -80,7 +81,8 @@ describe("roomPlacement", () => {
  * chain, as `ModuleFrame` runs it: anchor, context, filters, identity, init.
  */
 describe("the room's channel reaches its frame", () => {
-  async function initOf(identity: ReturnType<typeof roomIdentity>) {
+  // Typed as the frame's identity, as `ModuleFrame` takes it.
+  async function initOf(identity: ModuleFrameIdentity) {
     const anchor = moduleFrameAnchor(identity);
     // No anchor: `useFrameContext` reads nothing and answers "none".
     const read: FrameContextState = anchor
