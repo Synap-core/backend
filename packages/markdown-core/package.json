@@ -7,7 +7,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org"
   },
-  "license": "FSL-1.1-ALv2",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Synap-core/backend.git",

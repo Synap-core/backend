@@ -41,7 +41,7 @@
     "data-pod",
     "intelligence-hub"
   ],
-  "license": "FSL-1.1-ALv2",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/synaptik-ai/synap.git",

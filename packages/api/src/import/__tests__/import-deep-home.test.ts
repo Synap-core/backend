@@ -3,6 +3,8 @@ import {
   matchWorkspaceFromPath,
   resolveItemHome,
   deepStructureImportItems,
+  splitForStructure,
+  STRUCTURE_TEXT_MAX,
   type StructureCapableClient,
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
@@ -396,5 +398,88 @@ describe("deepStructureImportItems: a named run space, a failed note, same-title
         targetRef: "src2",
       },
     ]);
+  });
+});
+
+describe("a note longer than the structure door reads", () => {
+  it("is cut between sections, never over the limit, nothing lost", () => {
+    const section = (h: string) => `## ${h}\n` + "word ".repeat(700);
+    const body = [section("A"), section("B"), section("C")].join("\n");
+    const parts = splitForStructure(body, 4000);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(4000);
+    expect(parts[1]!.startsWith("## B")).toBe(true);
+    const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+    expect(parts.reduce((n, p) => n + words(p), 0)).toBe(words(body));
+    // One unbroken paragraph is cut at a space.
+    const long = "x ".repeat(5000);
+    for (const p of splitForStructure(long, 3000))
+      expect(p.length).toBeLessThanOrEqual(3000);
+    expect(splitForStructure("short", 3000)).toEqual(["short"]);
+  });
+
+  it("is read part by part and its parts' records join the note's graph", async () => {
+    const seen: number[] = [];
+    let n = 0;
+    const client: StructureCapableClient = {
+      async structure({ text }) {
+        seen.push(text.length);
+        const k = n++;
+        return {
+          entities: [
+            {
+              tempId: "t1",
+              profileSlug: "task",
+              title: `Task ${k}`,
+              confidence: 1,
+            },
+            {
+              tempId: "t2",
+              profileSlug: "note",
+              title: `Idea ${k}`,
+              confidence: 1,
+            },
+          ],
+          relations: [
+            {
+              sourceTempId: "t1",
+              targetTempId: "t2",
+              relationType: "relates_to",
+            },
+          ],
+        };
+      },
+    };
+    const body = [
+      "## One",
+      "a ".repeat(3000),
+      "## Two",
+      "b ".repeat(3000),
+    ].join("\n");
+    const result = await deepStructureImportItems(
+      [item({ title: "Long", body, sourceFile: "Long.md" })],
+      client,
+      { validSlugs: new Set(["note", "task"]) },
+      { logger: { warn: () => {} } }
+    );
+    expect(seen.length).toBe(2);
+    for (const len of seen) expect(len).toBeLessThanOrEqual(STRUCTURE_TEXT_MAX);
+    const titles = result.operations.flatMap((o) =>
+      o.op === "create_entity" ? [o.title] : []
+    );
+    expect(titles).toEqual(
+      expect.arrayContaining(["Long", "Task 0", "Idea 0", "Task 1", "Idea 1"])
+    );
+    const note = result.operations.find(
+      (o) => o.op === "create_entity" && o.ref === "src0"
+    );
+    expect(note?.op === "create_entity" && note.content).toBe(body);
+    // Each part's own link survived the merge.
+    expect(
+      result.operations.filter(
+        (o) => o.op === "create_relation" && o.type === "relates_to"
+      )
+    ).toHaveLength(2);
+    expect(result.stats.notStructured).toEqual([]);
   });
 });
