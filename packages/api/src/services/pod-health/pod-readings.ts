@@ -13,6 +13,7 @@
 import { createLogger } from "@synap-core/core";
 import { db, drizzleSql, readBackupStatus } from "@synap/database";
 import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
+import { readConsoleHealth } from "./console-reading.js";
 import type { PodOwnReadings } from "./evaluate.js";
 
 const logger = createLogger({ module: "pod-health-readings" });
@@ -109,11 +110,12 @@ function eventLoopP99Ms(): number | null {
 }
 
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
-  const [pg, size, bk, sr] = await Promise.all([
+  const [pg, size, bk, sr, cons] = await Promise.all([
     postgresConnections(),
     databaseSizeBytes(),
     backup(),
     search(),
+    readConsoleHealth(),
   ]);
   return {
     postgresConnections: pg,
@@ -121,5 +123,6 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     eventLoopP99Ms: eventLoopP99Ms(),
     backup: bk,
     search: sr,
+    console: cons,
   };
 }
