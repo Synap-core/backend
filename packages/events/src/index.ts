@@ -113,6 +113,7 @@ export {
   dispatchDueOwedEvents,
   type OwedFact,
   type OwedEvent,
+  type OweExecutor,
 } from "./owed-events.js";
 
 // Reactor registry — a new reaction = registerReactor(...), never an edit to

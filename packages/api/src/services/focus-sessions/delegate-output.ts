@@ -73,7 +73,7 @@ import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
-import type { oweEvent } from "@synap/events";
+import type { OweExecutor } from "@synap/events";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
@@ -82,9 +82,6 @@ import { gateAgentHandOff } from "./agent-hand-off.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { carrySlotKeys } from "./slot-keys.js";
-
-/** A transaction a fact can be owed in (`oweEvent`). */
-type OweExecutor = Parameters<typeof oweEvent>[0];
 
 const logger = createLogger({ module: "focus-sessions/delegate-output" });
 

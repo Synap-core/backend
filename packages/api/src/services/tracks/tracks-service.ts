@@ -1204,6 +1204,9 @@ export async function startTrack(
   }
 
   const snapshot = playbook ? buildTrackSnapshot(playbook) : null;
+  // The fact's id and time, shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row (no second).
+  const createdFact = { id: randomUUID(), at: new Date() };
   const { track, created } = await (
     await repo()
   ).createOrGet(
@@ -1225,7 +1228,8 @@ export async function startTrack(
         : null,
       ...(goalPatch ? { goal: goalPatch } : {}),
     },
-    actor.userId
+    actor.userId,
+    createdFact
   );
 
   // A concurrent start of ANOTHER method under the same name won the insert.
@@ -1259,6 +1263,8 @@ export async function startTrack(
     // Owed once the write is in (durable-events E2, FULL): its history
     // row, then every reactor. Durable from here; never throws.
     await oweAndDispatch({
+      id: createdFact.id,
+      at: createdFact.at,
       subjectType: "track",
       action: "create",
       subjectId: track.id,
@@ -2080,6 +2086,9 @@ export async function applyTrackStatus(
         "A verdict is required.",
     });
   }
+  // The fact's id and time, shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row (no second).
+  const statusFact = { id: randomUUID(), at: new Date() };
   const updated = await (
     await repo()
   ).transitionStatus(
@@ -2109,7 +2118,8 @@ export async function applyTrackStatus(
           }
         : {}),
     },
-    userId
+    userId,
+    statusFact
   );
   if (!updated) {
     throw new TRPCError({
@@ -2120,6 +2130,8 @@ export async function applyTrackStatus(
   // Owed once the write is in (durable-events E2, FULL): its history
   // row, then every reactor. Durable from here; never throws.
   await oweAndDispatch({
+    id: statusFact.id,
+    at: statusFact.at,
     subjectType: "track",
     action: "update",
     subjectId: track.id,
@@ -3098,6 +3110,9 @@ export async function applyTrackDirection(
             resolveTrackKpi(track.kpi, patch.kpi, who.statedBy),
             patch.kpi
           );
+  // The echo's id and time, shared with the loop's owed fact when the patch
+  // switches it on: the delivery adopts the echo as the ONE events row.
+  const directionFact = { id: randomUUID(), at: new Date() };
   const updated = await (
     await repo()
   ).patchDirection(
@@ -3113,7 +3128,8 @@ export async function applyTrackDirection(
         ? { expectedCriteria: track.criteria ?? null }
         : {}),
     },
-    who.userId
+    who.userId,
+    directionFact
   );
   if (!updated) {
     const db = await getDb();
@@ -3148,6 +3164,8 @@ export async function applyTrackDirection(
     // Owed once the write is in (durable-events E2, FULL): its history
     // row, then every reactor. Durable from here; never throws.
     await oweAndDispatch({
+      id: directionFact.id,
+      at: directionFact.at,
       subjectType: "track",
       action: "update",
       subjectId: updated.id,
