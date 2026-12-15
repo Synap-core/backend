@@ -293,6 +293,8 @@ describe("a repeating thing closed makes its next one (built-in rule)", () => {
     const out = await handleReactions({ transitionId: await closed(id) });
     expect(out).toEqual({ applied: 0, proposed: 0, skipped: 0 });
     expect(await nextItems(id)).toEqual([]);
+    // Planned nothing: no write reached the door, so nothing is logged.
+    expect(await logCodes()).toEqual([]);
   });
 
   it("a close ANOTHER rule made without `chains` still makes the next one (its act hears it)", async () => {
