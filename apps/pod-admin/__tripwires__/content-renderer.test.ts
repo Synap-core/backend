@@ -458,6 +458,10 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "view-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
+        // A conversation's room (frame contract 34): one `room` cell per
+        // conversation page or beside panel, with today's transcript as its
+        // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
+        join("app", "open", "_views", "channel-room.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
