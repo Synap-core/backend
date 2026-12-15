@@ -83,6 +83,13 @@ export const AUTOMATION_MATCHER_REACTOR_ID = "automation-trigger-match";
 
 /** One fact a door owes. */
 export interface OwedFact {
+  /**
+   * The fact's id, when its door already appended the fact's ONE `events`
+   * row under it (a repository echo, `emitCompleted`'s `echo`), with `at` its
+   * time: the delivery adopts that row instead of appending a second.
+   * Default: a fresh id.
+   */
+  id?: string;
   /** The fan-out's subject and verb: the type is `<subjectType>.<action>.completed`. */
   subjectType: string;
   subjectId: string;
@@ -116,7 +123,8 @@ export interface OwedEvent {
   duplicate: boolean;
 }
 
-type OweExecutor = Parameters<typeof insertEventOutbox>[0];
+/** What a fact is owed on: the caller's transaction (or the pool, post-commit). */
+export type OweExecutor = Parameters<typeof insertEventOutbox>[0];
 
 /** The type a fact is emitted, logged and catalogued as. */
 export function owedEventType(
@@ -162,7 +170,7 @@ export async function oweEvents(
       );
     }
     return {
-      id: randomUUID(),
+      id: fact.id ?? randomUUID(),
       type,
       subjectKey: `${fact.subjectType}:${fact.subjectId}`,
       payload: {
@@ -198,12 +206,13 @@ export async function oweEvents(
 
 /**
  * Owe a fact whose write ALREADY COMMITTED, in its own transaction, then
- * deliver it. For a door whose writes span several transactions (a question
- * stamped, then a slot handed back), where no one transaction holds the
- * fact: the delivery is durable from here on, but a crash between the
- * write's commit and this owe still loses the fact (as the older log row
- * did). A door with ONE write transaction owes in it (`oweEvent`) instead.
- * Never throws: a failed owe is logged and `null` comes back.
+ * deliver it. INTERIM DEBT, held to an exact ledger
+ * (`owe-after-commit-ledger.test.ts`): only the goal writes of
+ * `tracks-service.ts`, whose repository does not yet hand its transaction
+ * out. The delivery is durable from here on, but a crash between the
+ * write's commit and this owe still loses the fact. Every other door owes
+ * in its write's transaction (`oweEvent`). Never throws: a failed owe is
+ * logged and `null` comes back.
  */
 export async function oweAndDispatch(
   fact: OwedFact

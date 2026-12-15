@@ -467,7 +467,6 @@ export async function ensureDecisionAsk(
   // The ask AS POSED (`focus_session.slot_asked`), owed in the write's own
   // transaction (durable events E2) and delivered after it.
   let askedOwed: OwedEvent[] = [];
-  const sessionId = homeId;
   await updateExpectedOutputsLocked(
     homeId,
     (current) => {
@@ -523,7 +522,7 @@ export async function ensureDecisionAsk(
       owe: async (tx, slots) => {
         askedOwed = await oweSlotsAsked(tx, {
           userId: decision.userId,
-          sessionId,
+          sessionId: homeId,
           before: slots.before,
           after: slots.after,
           agentUserId: decision.agentUserId,

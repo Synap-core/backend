@@ -23,7 +23,7 @@ import {
   type AskCardSlot,
 } from "@synap-core/types/ask";
 import { eq, focusSessions } from "@synap/database";
-import { oweEvent, type OwedEvent } from "@synap/events";
+import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { storedTwins } from "./slot-keys.js";
@@ -221,9 +221,6 @@ export function slotAskedEventData(
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
   };
 }
-
-/** A transaction a fact can be owed in (`oweEvent`). */
-type OweExecutor = Parameters<typeof oweEvent>[0];
 
 /**
  * One `focus_session.slot_asked` fact per newly posed ask, OWED in `tx`: the
