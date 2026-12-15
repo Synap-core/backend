@@ -11,17 +11,29 @@
 import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../boss.js", () => ({ getBoss: () => ({ send: vi.fn() }) }));
-// TOTAL mock, as in side-effects.sync-origin.test.ts: the real core loads and
-// validates the full pod config at module load.
-vi.mock("@synap-core/core", () => ({
-  createLogger: () => ({
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    debug: vi.fn(),
-  }),
-  config: { server: { vectorSearchEnabled: true } },
-}));
+// The real core (no wholesale mock: scripts/ci/database-mock-wholesale
+// tripwire). It validates its config at import, which needs a database URL;
+// nothing here connects. side-effects.ts reads two names: the logger and
+// `config.server.vectorSearchEnabled`.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://u:p@127.0.0.1:1/none";
+});
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@synap-core/core")>();
+  return {
+    ...real,
+    createLogger: () => ({
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    }),
+    config: {
+      ...real.config,
+      server: { ...real.config.server, vectorSearchEnabled: true },
+    },
+  };
+});
 
 const { getReactors } = await import("../side-effects.js");
 const { automationTriggerMatchReactor } =
