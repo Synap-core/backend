@@ -3008,6 +3008,22 @@ export interface AgentTemplateRef {
 	 * the official template's when built in; `null` = it declares none.
 	 */
 	run: AgentTemplateRun | null;
+	/**
+	 * One of Synap's own templates (`agent_templates.official`, 0526: installed
+	 * from the official source AND published by the official vendor) whose
+	 * wake is still the catalog's (equal to the update baseline's): a local
+	 * edit of the wake, or "Keep mine" over a catalog update, serves false
+	 * until it equals the baseline again; an Undo of an applied wake update
+	 * serves false until the catalog's wake is applied again. A row installed
+	 * before 0526 serves false until the catalog pass settles it, and a
+	 * definition a person supplied is never official. Built in
+	 * (`version: null`) runs the official template's own wake, so true. A
+	 * computer's worker re-pins a changed wake of an official template (its
+	 * update the person applied on the pod) without asking at a terminal;
+	 * anything else still asks. Absent (an older pod) = not known to be
+	 * official: ask.
+	 */
+	official?: boolean;
 }
 /** What a person can choose: Synap AI, or one of their agents. */
 export type RunChoice = {
@@ -31278,6 +31294,24 @@ export interface ReactionWhen {
 	 * slug; a role's move, on its facet, is not the kind's). Absent: any.
 	 */
 	profileSlug?: readonly string[];
+	/**
+	 * Things only: the kind's OWN lifecycle, whatever the kind (a role's move,
+	 * on its facet, is not the thing's). `profileSlug` implies it.
+	 */
+	ownLifecycle?: true;
+	/**
+	 * The move does NOT start in one of these categories: a close is a move
+	 * INTO done or lost from an open one, never between two closed options.
+	 */
+	notFromCategory?: readonly LifecycleCategory[];
+	/**
+	 * Things only: the rule is about a thing that CARRIES this property (a
+	 * `repeat`). NOT a move filter: a move's payload holds no properties, so
+	 * the matcher cannot read it; the effect's plan reads it on the row, and a
+	 * reader that holds the row (the status panel) lists the rule only on a
+	 * thing that carries it.
+	 */
+	carries?: string;
 }
 /**
  * VIA: the ONE existing link a reaction walks from what moved to what it
@@ -31385,6 +31419,15 @@ export type ReactionDo =
  | {
 	effect: "start_playbook";
 	playbookId: string;
+}
+/**
+ * Make the target's next occurrence: a repeating thing (its `repeat`
+ * property) closed gets its ONE next item through THE next-item door
+ * (`createNextOccurrence`, @synap/database), whose unique index (0523)
+ * lets exactly one exist. It moves nothing itself.
+ */
+ | {
+	effect: "create_next_occurrence";
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -31398,6 +31441,14 @@ export interface ReactionDeclaration {
 	order: number;
 	/** A move this reaction makes may fire further reactions (off by default). */
 	chains?: boolean;
+	/**
+	 * This rule also hears a move that ANOTHER rule made without `chains`
+	 * (a stage's approved work moving its thing to done, a roll-up closing a
+	 * parent). Honoured for its ACTS only (`PlannedWrite.kind: "act"`): an act
+	 * moves no status, so it cannot extend a chain of moves; a move it plans is
+	 * still skipped `not_chained`, and the depth cap applies to both.
+	 */
+	hearsUnchained?: true;
 	/**
 	 * D3: a move into done or lost is PROPOSED unless this says `apply`. The
 	 * reason it is safe to apply goes in `terminalWhy`.
