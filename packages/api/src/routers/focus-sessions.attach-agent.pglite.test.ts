@@ -307,7 +307,7 @@ describe("focusSessions.attachAgent — the role the agent wears (role)", () => 
   });
 
   it("the agent a hand-over takes off loses its role; the new one wears its own", async () => {
-    const id = await session([]);
+    const id = await session(USER, []);
     await caller(USER).attachAgent({ id, agentId: OLD, role: "reviewer" });
     await caller(USER).attachAgent({
       id,
@@ -320,7 +320,7 @@ describe("focusSessions.attachAgent — the role the agent wears (role)", () => 
   });
 
   it("the last role going leaves no key behind", async () => {
-    const id = await session([]);
+    const id = await session(USER, []);
     await caller(USER).attachAgent({ id, agentId: OLD, role: "reviewer" });
     await caller(USER).attachAgent({ id, agentId: NEW, removeAgentId: OLD });
     expect(await meta(id)).not.toHaveProperty("handedRole");

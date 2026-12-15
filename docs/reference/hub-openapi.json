@@ -35846,6 +35846,12 @@
                     "format": "uuid",
                     "description": "Hand the run to this agent (an agent user id, as synap_list_agents returns it): it does the work and the playbook's own executor is not started. An unknown, paused or foreign agent is refused by name."
                   },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "With handToAgentId: the role (a personality slug you can wear, GET /personalities) the agent wears for this run. Unknown: refused (UNKNOWN_ROLE)."
+                  },
                   "runOn": {
                     "type": "string",
                     "enum": ["synap_ai"],
@@ -48043,6 +48049,11 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
                   "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
