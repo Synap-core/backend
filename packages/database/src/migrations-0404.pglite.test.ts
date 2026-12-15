@@ -26,10 +26,11 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const FILE = "0404_agent_templates.sql";
 const M0404 = read(FILE);
-// The later columns of the same table (0407, 0496, 0512): the chain a pod runs.
+// The later columns of the same table (0407, 0496, 0512, 0526): the chain a pod runs.
 const M0407 = read("0407_agent_template_tool_surface.sql");
 const M0496 = read("0496_agent_template_run_fields.sql");
 const M0512 = read("0512_agent_template_home.sql");
+const M0526 = read("0526_agent_templates_official.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const PRE_0404 = `CREATE TABLE users (id text PRIMARY KEY, agent_type text);`;
@@ -45,6 +46,8 @@ beforeAll(async () => {
   await pg.exec(M0496);
   await pg.exec(M0512);
   await pg.exec(M0512);
+  await pg.exec(M0526);
+  await pg.exec(M0526);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
@@ -114,6 +117,33 @@ describe("migration 0404 — agent templates", () => {
       expect(REQUIRED_COLUMNS).toContainEqual(
         expect.objectContaining({ table, column, addedBy: FILE })
       );
+  });
+
+  it("0526: official is nullable with no default (NULL = installed before 0526), in the chain and the baseline", async () => {
+    const shape = async (client: PGlite) =>
+      (
+        await client.query<{ is_nullable: string; column_default: unknown }>(
+          `SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'agent_templates' AND column_name = 'official'`
+        )
+      ).rows;
+    expect(await shape(pg)).toEqual([
+      { is_nullable: "YES", column_default: null },
+    ]);
+    const base = new PGlite();
+    await base.exec(PRE_0404);
+    await base.exec(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_template_slug text;`
+    );
+    await base.exec(
+      BASELINE.slice(
+        BASELINE.indexOf("-- ─── 33b. agent_templates (0404)"),
+        BASELINE.indexOf("-- ─── 34. intelligence_services")
+      )
+    );
+    expect(await shape(base)).toEqual([
+      { is_nullable: "YES", column_default: null },
+    ]);
+    await base.close();
   });
 
   it("one installed template per slug", async () => {
