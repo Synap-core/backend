@@ -813,6 +813,12 @@ async function resolveAgentActions(args: {
         message: `Not asked for by this computer: ${a.agentType}`,
       });
     if (a.action === "skip") continue;
+    // The duty the row asks: worn by the agent reconnected or moved (0530),
+    // which otherwise keeps its own. Only a duty the pod lists.
+    const asked =
+      a.action !== "add" && a.role
+        ? await resolveAgentDutyForTrpc({ role: a.role })
+        : null;
     if (a.action === "reconnect") {
       const target = hosted.find((h) => h.id === a.agentId);
       if (!target || target.agentType !== a.agentType)
@@ -825,8 +831,8 @@ async function resolveAgentActions(args: {
       reconnected.add(target.id);
       out.push({
         agentType: a.agentType,
-        role: target.role,
-        roleLabel: null,
+        role: asked?.slug ?? target.role,
+        roleLabel: asked?.label ?? null,
         action: "reconnect",
         agentId: target.id,
         writeMode: a.writeMode ?? null,
@@ -854,8 +860,8 @@ async function resolveAgentActions(args: {
       reconnected.add(target.id);
       out.push({
         agentType: a.agentType,
-        role: target.role,
-        roleLabel: null,
+        role: asked?.slug ?? target.role,
+        roleLabel: asked?.label ?? null,
         action: "move",
         agentId: target.id,
         writeMode: a.writeMode ?? null,

@@ -219,6 +219,11 @@ beforeAll(async () => {
   // a branch without the migration: the identity tests then fail).
   if (existsSync(MIGRATION))
     await h.client!.exec(readFileSync(MIGRATION, "utf8"));
+  // What the plain DDL above leaves out: agent_personalities' primary key
+  // (0506), the target a concurrent wear's ON CONFLICT DO NOTHING meets.
+  await h.client!.exec(
+    `create unique index if not exists agent_personalities_pk on agent_personalities (agent_user_id, personality_id);`
+  );
   // The duty catalog (0469): the official duties, and the dev worker's
   // value as 0469 backfills it (a pod-local duty, same slug).
   await h.client!.exec(officialAgentDutiesSeedSql());

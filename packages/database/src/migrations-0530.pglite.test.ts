@@ -30,6 +30,15 @@ const USERS_BLOCK = BASELINE.slice(
   BASELINE.indexOf("-- ─── 2. workspaces")
 );
 
+/** What 0038 / 0228 / 0320 added to users that the baseline's block predates (as migrations-0395's test). */
+const AGENT_COLUMNS = `
+  ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_type" text;
+  ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_template" text;
+  ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "is_personal_agent" boolean DEFAULT false;
+  ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "created_by_user_id" text;
+  ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_user_id" text;
+`;
+
 const indexes = async (pg: PGlite) =>
   (
     await pg.query<{ indexname: string }>(
@@ -41,6 +50,7 @@ const indexes = async (pg: PGlite) =>
 async function podAt0395(): Promise<PGlite> {
   const pg = new PGlite();
   await pg.exec(USERS_BLOCK);
+  await pg.exec(AGENT_COLUMNS);
   await pg.exec(M0395_INDEX);
   await pg.exec(`
     INSERT INTO users (id, email, user_type, agent_type, created_by_user_id, host_user_id, host_seat, agent_role) VALUES
