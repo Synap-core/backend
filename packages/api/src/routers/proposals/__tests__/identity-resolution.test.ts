@@ -804,6 +804,171 @@ describe("composite materialize: one answer for every twin (identityResolutionFo
   });
 });
 
+// Finding 27dd4762 (proposal 59631338): an import of two files that share a
+// title ("Writings/All/IA.md" and "Info/IA.md") stopped at the second one on a
+// "twin" that was the first, made by the SAME approval a second earlier; the
+// offered "use existing" then merged the two notes into one.
+describe("composite materialize: a record this approval made is a sibling, never a twin", () => {
+  const OUTSIDE = "55555555-5555-4555-8555-555555555555";
+  const relationCaller = {
+    create: vi.fn(async (input: { sourceEntityId: string }) => ({
+      id: `rel-${input.sourceEntityId}`,
+    })),
+  };
+
+  /**
+   * A create door with the real gate's shape: an approval create
+   * (`ask_reviewer`) whose title an existing record already has refuses with
+   * those records (`pod`: records before the approval; then each it makes).
+   */
+  function podGate(pod: Array<{ id: string; title: string }> = []) {
+    const records = [...pod];
+    const creates: Array<Record<string, unknown>> = [];
+    let n = 0;
+    return {
+      creates,
+      caller: {
+        create: async (input: Record<string, unknown>) => {
+          creates.push(input);
+          const twins = records.filter((r) => r.title === input.title);
+          if (twins.length > 0 && input.approvalDuplicate === "ask_reviewer") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: `An entity named ${String(input.title)} already exists.`,
+              cause: buildWeakDedupCause(
+                twins.map((t) => ({ id: t.id, title: t.title, type: "note" }))
+              ),
+            });
+          }
+          n++;
+          const id = `6666666${n}-6666-4666-8666-666666666666`;
+          records.push({ id, title: String(input.title) });
+          return { id };
+        },
+        get: async ({ id }: { id: string }) => ({
+          entity: { id, title: "IA", description: null, properties: {} },
+        }),
+        update: async () => ({}),
+      },
+    };
+  }
+  const twoNotes = [
+    {
+      op: "create_entity" as const,
+      ref: "writings-ia",
+      profileSlug: "note",
+      title: "IA",
+      content: "Writings body",
+    },
+    {
+      op: "create_entity" as const,
+      ref: "info-ia",
+      profileSlug: "note",
+      title: "IA",
+      content: "Info body",
+    },
+  ];
+
+  it("a plain approve makes both same-titled notes", async () => {
+    const gate = podGate();
+    const result = await materializeCompositeGraph(
+      twoNotes,
+      gate.caller,
+      relationCaller,
+      undefined,
+      { askReviewerOnDuplicate: true }
+    );
+    expect(result.created).toBe(2);
+    expect(result.entities.map((e) => e.linked)).toEqual([false, false]);
+    expect(new Set(result.entities.map((e) => e.entityId)).size).toBe(2);
+    expect(gate.creates.at(-1)).toMatchObject({
+      content: "Info body",
+      approvalDuplicate: "keep_both",
+    });
+  });
+
+  it("'use existing' never links a note to its sibling", async () => {
+    const gate = podGate();
+    const result = await materializeCompositeGraph(
+      twoNotes,
+      gate.caller,
+      relationCaller,
+      undefined,
+      {
+        askReviewerOnDuplicate: true,
+        identityResolutionForTwins: "keep_existing",
+      }
+    );
+    expect(result.created).toBe(2);
+    expect(result.entities[1]).toMatchObject({ linked: false });
+    expect(result.entities[1]?.identity).toBeUndefined();
+  });
+
+  it("a resumed approval counts the note its earlier attempt made as a sibling", async () => {
+    const first = "77777777-7777-4777-8777-777777777777";
+    const gate = podGate([{ id: first, title: "IA" }]);
+    const result = await materializeCompositeGraph(
+      twoNotes,
+      gate.caller,
+      relationCaller,
+      undefined,
+      {
+        askReviewerOnDuplicate: true,
+        idempotency: {
+          namespace: "approval",
+          provider: "test",
+          lookup: async (_p, externalId) =>
+            externalId === "approval:writings-ia" ? first : null,
+          register: async () => {},
+          ownsRetry: async (id) => id === first,
+        },
+      }
+    );
+    expect(result.entities[0]).toMatchObject({ entityId: first, linked: true });
+    expect(result.entities[1]).toMatchObject({ linked: false });
+    expect(result.entities[1]?.entityId).not.toBe(first);
+  });
+
+  it("a twin from before the approval still asks the reviewer", async () => {
+    const gate = podGate([{ id: OUTSIDE, title: "IA" }]);
+    await expect(
+      materializeCompositeGraph(
+        twoNotes,
+        gate.caller,
+        relationCaller,
+        undefined,
+        { askReviewerOnDuplicate: true }
+      )
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      cause: { code: "ENTITY_WEAK_DEDUP", opRef: "writings-ia" },
+    });
+  });
+
+  it("'use existing' still links the twin from before, never the sibling", async () => {
+    const gate = podGate([{ id: OUTSIDE, title: "IA" }]);
+    const result = await materializeCompositeGraph(
+      twoNotes,
+      gate.caller,
+      relationCaller,
+      undefined,
+      {
+        askReviewerOnDuplicate: true,
+        identityResolutionForTwins: "keep_existing",
+        // The first is kept apart, so the second's twins are the record
+        // from before AND that sibling: only the one from before is a twin.
+        identityResolutionByRef: { "writings-ia": { verb: "separate" } },
+      }
+    );
+    expect(result.entities[0]).toMatchObject({ linked: false });
+    expect(result.entities[1]).toMatchObject({
+      entityId: OUTSIDE,
+      linked: true,
+    });
+    expect(result.entitiesSkipped).toBeUndefined();
+  });
+});
+
 describe("source seams", () => {
   const createSrc = entitySrc.slice(
     entitySrc.indexOf('key: "entity/create"'),
