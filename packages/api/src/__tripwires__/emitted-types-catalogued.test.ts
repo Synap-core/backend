@@ -635,9 +635,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.closed.completed")).not.toContain("logEvent");
-    // A ternary of literals (`messaging-account-service.ts`).
+    // A ternary of literals (`messaging-account-service.ts`), owed since W-b.
     expect(at("messaging_account.reconnection_required.completed")).toContain(
-      "emitSideEffects"
+      "oweEvent"
     );
     // An `auditLog` with its phase.
     expect(at("workspaceMember.add.completed")).toContain("auditLog");
