@@ -371,9 +371,14 @@ async function orUnavailable<T>(p: Promise<T>): Promise<T | Unavailable> {
  * (`when.carries`). The column is spelled qualified: inside the subquery a
  * bare name would be drizzle's single-table print (`read-patterns` rule 5).
  */
-export const thingPropertyKeysSql = drizzleSql<
-  string[]
->`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`;
+export function thingPropertyKeysSql() {
+  // Built on call, never at import: a builder run at module load runs inside
+  // every importer's `@synap/database` mock (a test that stubs `drizzleSql`
+  // without `identifier` then fails to import anything that reaches here).
+  return drizzleSql<
+    string[]
+  >`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`;
+}
 
 /**
  * What `statusOf` selects for a thing's property keys: the keys only when the
@@ -381,7 +386,7 @@ export const thingPropertyKeysSql = drizzleSql<
  * reads no column.
  */
 export function thingPropertyKeysSelect(wanted: boolean) {
-  return wanted ? thingPropertyKeysSql : drizzleSql<string[] | null>`null`;
+  return wanted ? thingPropertyKeysSql() : drizzleSql<string[] | null>`null`;
 }
 
 export async function readStatusOf(

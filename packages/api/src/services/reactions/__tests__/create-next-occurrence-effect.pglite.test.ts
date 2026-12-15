@@ -344,7 +344,7 @@ describe("the status panel lists the rule only on a thing that carries a repeat"
       };
     };
     const rows = await db
-      .select({ id: entities.id, keys: thingPropertyKeysSql })
+      .select({ id: entities.id, keys: thingPropertyKeysSql() })
       .from(entities)
       .where(inArray(entities.id, [repeating, plain]));
     const keysOf = (id: string) => rows.find((r) => r.id === id)?.keys ?? [];
