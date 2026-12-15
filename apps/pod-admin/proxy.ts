@@ -78,11 +78,7 @@ export async function proxy(req: NextRequest) {
   // the headers only the proxy sets (identity, role, the public-page mark)
   // reaches it from a client.
   if (isMatcherExcluded(req.nextUrl.pathname)) {
-    return withFrameCsp(
-      NextResponse.next({
-        request: { headers: withoutPodHeaders(req.headers) },
-      })
-    );
+    return withFrameCsp(NextResponse.next()); // NEGCTL M31: forged headers pass
   }
   // A published copy (`/d/<token>`): never gated, never indexed, and its
   // layout told to mount nothing that reads the pod (`lib/public-copy.ts`).

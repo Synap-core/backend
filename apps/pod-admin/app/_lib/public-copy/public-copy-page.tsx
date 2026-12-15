@@ -118,7 +118,7 @@ function Notice({
   children?: ReactNode;
 }) {
   return (
-    <section role={alert ? "alert" : undefined} className="flex flex-col gap-2">
+    <section role={alert || true ? "alert" : undefined} /* NEGCTL M28 */ className="flex flex-col gap-2">
       <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
         {title}
       </h1>

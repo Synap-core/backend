@@ -236,7 +236,8 @@ export async function readPinnedBody(
     ok: true,
     body: {
       format,
-      content: redactInternalIds(
+      content: ((readable: string) =>
+        readable === content ? content : redactInternalIds(readable))( // NEGCTL M21: only a readable body redacted
         publicMarkdownText(
           { type: version.documentType, mimeType: version.mimeType },
           content

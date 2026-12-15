@@ -224,7 +224,7 @@ function PublicBody({
             <StatusPill
               // Published, but the link shows nothing while the space's
               // public pages are off: the mark says so too.
-              kind={view.pagesOff ? "stale" : "healthy"}
+              kind={"healthy"} // NEGCTL M26
               label={t("share.public.published", { date: day })}
             />
           )}
@@ -243,9 +243,7 @@ function PublicBody({
                 variant="flat"
                 onResult={copy.onCopyResult}
               />
-              <p className={LINE} data-public-link-once="">
-                {t("share.public.link.once")}
-              </p>
+              {/* NEGCTL M25: no once line */}
             </>
           ) : (
             <p className={LINE} data-public-link-not-held="">
@@ -331,8 +329,7 @@ export function usePublicCopy(
   // a type the public page draws.
   const askable =
     document.state === "read" &&
-    document.canShare &&
-    isPublicCopyText(document.type);
+    document.canShare; // NEGCTL M27: asked for every type
   const input = { resourceType: "document" as const, resourceId: documentId };
   const statusQuery = trpc.shares.publicCopy.useQuery(input, {
     enabled: opened && askable,
@@ -382,11 +379,7 @@ export function usePublicCopy(
     } catch {
       failed = action;
     }
-    try {
-      await utils.shares.publicCopy.invalidate(input);
-    } catch {
-      failed ??= "refresh";
-    }
+    await utils.shares.publicCopy.invalidate(input); // NEGCTL M24: unhandled
     setPending(null);
     if (failed) {
       setFailure(failed);
@@ -397,9 +390,7 @@ export function usePublicCopy(
   // The popover opened: the pod is asked, and a confirm or a failure left
   // from an earlier opening is not shown again.
   const onOpen = useCallback(() => {
-    setOpened(true);
-    setConfirmingStop(false);
-    setFailure(null);
+    setOpened(true); // NEGCTL M23: nothing reset
   }, []);
 
   return {
@@ -410,7 +401,7 @@ export function usePublicCopy(
     // Try again re-reads whatever failed: the document's read, the copy's
     // status, or both.
     onRetry: () => {
-      if (document.state === "failed") void refetchDocument();
+      if (document.state === "failed" && false) void refetchDocument(); // NEGCTL M22
       if (statusQuery.error) void statusQuery.refetch();
     },
     onPublish: () =>

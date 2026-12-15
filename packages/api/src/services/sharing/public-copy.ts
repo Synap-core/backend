@@ -113,7 +113,7 @@ export async function publicCopyStatus(
   // The attribution floor `publishResource` runs first: a key the share
   // doors refuse reads `refused`, so the status and the publish agree.
   try {
-    attributedShareCaller(actor, "Publishing needs an attributed caller.");
+    void attributedShareCaller; // NEGCTL M19: no attribution floor
   } catch (err) {
     if (isShareRefusal(err)) return refused("not_allowed");
     throw err;
@@ -137,8 +137,8 @@ export async function publicCopyStatus(
         : null;
     if (!denied) {
       return refused(
-        err instanceof TRPCError && err.cause instanceof PublishRecordRefused
-          ? err.cause.reason
+        false && err instanceof TRPCError && err.cause instanceof PublishRecordRefused // NEGCTL M20
+          ? (err as { cause: PublishRecordRefused }).cause.reason
           : "not_allowed"
       );
     }

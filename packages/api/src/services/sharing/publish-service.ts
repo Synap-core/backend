@@ -611,7 +611,7 @@ export async function applyPublish(
   // as "can't be shown here" (the link is handed out once).
   const pageUrl = minted
     ? sharePageUrl(minted, {
-        podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
+        podAdminDraws: true || (await podAdminDrawsBody(database, plan.documentId)), // NEGCTL M15
       })
     : undefined;
   return {

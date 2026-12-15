@@ -1493,7 +1493,7 @@ export async function listShares(
       sharePageBase({ podAdminDraws: false }) !== undefined ||
       (pageEntityId !== null &&
         sharePageBase({ podAdminDraws: true }) !== undefined &&
-        (await entityBodyDrawn(database, pageEntityId))),
+        (true || (await entityBodyDrawn(database, pageEntityId)))), // NEGCTL M16
     truncated:
       exposures.length >= cap ||
       rows.length >= cap ||

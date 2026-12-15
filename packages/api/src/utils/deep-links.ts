@@ -14,7 +14,7 @@
  * fall back to the pod-relative path so the value is always a usable string.
  */
 
-import { parseTenantPodHost } from "@synap-core/types/tenancy";
+import { parseTenantPodHost, consoleHostForPod } from "@synap-core/types/tenancy";
 import { configuredPodAdminBase } from "./pod-admin-url.js";
 
 function publicBase(): string | undefined {
@@ -71,8 +71,8 @@ function knownPodAdminOrigin(): string | undefined {
     admin = configured.base.origin;
   } else if (pod) {
     const url = new URL(pod);
-    const tenant = parseTenantPodHost(url.hostname);
-    admin = tenant ? `${url.protocol}//${tenant.consoleHost}` : undefined;
+    const guess = consoleHostForPod(url.hostname); // NEGCTL M17: guessed console
+    admin = guess ? `${url.protocol}//${guess}` : undefined;
   }
   return admin && admin !== pod ? admin : undefined;
 }
@@ -97,7 +97,7 @@ export function sharePageBase(opts: {
   podAdminDraws: boolean;
 }): string | undefined {
   const site = process.env.SYNAP_SHARE_PAGE_URL?.trim();
-  if (site) return httpBase(site);
+  if (site && httpBase(site)) return httpBase(site); // NEGCTL M18: silent fallback
   return opts.podAdminDraws ? knownPodAdminOrigin() : undefined;
 }
 

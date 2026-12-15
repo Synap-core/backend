@@ -11,7 +11,7 @@
  * rare call that acts in one space names it per call (see the split link).
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_LOCALE,
   setAmbientCatalogLocale,
@@ -128,8 +128,12 @@ function PublicProvidersReady({
   locale: Locale;
   children: ReactNode;
 }) {
-  // Before the page renders: it reads the ambient locale as it draws.
-  setAmbientCatalogLocale(locale);
+  // NEGCTL M29: re-resolved from the browser after mount, remounting the page
+  const [resolved, setResolved] = useState<Locale>(locale);
+  useEffect(() => {
+    setResolved(navigator.language.startsWith("fr") ? "fr" : "en");
+  }, []);
+  setAmbientCatalogLocale(resolved);
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
@@ -140,7 +144,9 @@ function PublicProvidersReady({
       enableSystem
       disableTransitionOnChange
     >
-      <HeroUIProvider reducedMotion="user">{children}</HeroUIProvider>
+      <HeroUIProvider reducedMotion="user">
+        <Fragment key={resolved}>{children}</Fragment>
+      </HeroUIProvider>
     </NextThemesProvider>
   );
 }

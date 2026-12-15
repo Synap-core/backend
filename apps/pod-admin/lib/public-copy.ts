@@ -57,9 +57,7 @@ export const POD_HEADER_PREFIX = "x-pod-";
 /** `headers` with every {@link POD_HEADER_PREFIX} header removed. */
 export function withoutPodHeaders(headers: Headers): Headers {
   const out = new Headers(headers);
-  for (const name of [...out.keys()]) {
-    if (name.toLowerCase().startsWith(POD_HEADER_PREFIX)) out.delete(name);
-  }
+  for (const name of ["x-pod-admin-id", "x-pod-admin-email", "x-pod-admin-name", "x-pod-console-role"]) out.delete(name); // NEGCTL M30: hand list
   return out;
 }
 
