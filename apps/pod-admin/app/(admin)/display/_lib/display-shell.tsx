@@ -21,6 +21,7 @@ import Link from "next/link";
 import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { useScopeOnly } from "./console/use-console-query";
 import { CATALOGS } from "./copy";
 import { displayTabHref, type DisplayPlaceKey } from "./display-tabs";
 import { FOCUS_OUTLINE } from "./focus";
@@ -51,7 +52,8 @@ export function DisplayFilters({ children }: { children: ReactNode }) {
 
 /**
  * A list that has items but none passes the filters: what it says, and ONE
- * door that clears them (every filter of the address, and the search box).
+ * door that clears them (every filter of the address but the scope, and the
+ * search box).
  */
 export function NoMatch({
   place,
@@ -62,11 +64,13 @@ export function NoMatch({
 }) {
   const t = useT(CATALOGS);
   const shell = useContext(DisplayShellContext);
+  // Clearing the filters keeps the scope Display was opened in.
+  const scope = useScopeOnly();
   return (
     <span className="flex flex-col items-center gap-2">
       <span>{message}</span>
       <Link
-        href={displayTabHref(place)}
+        href={displayTabHref(place, scope)}
         onClick={() => shell?.clearSearch()}
         className={`rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
       >
