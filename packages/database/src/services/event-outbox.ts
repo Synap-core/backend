@@ -166,7 +166,7 @@ export async function foldEventOutboxSignal(
       },
       // Already delivered (a fold racing the minute's end): the next
       // minute's signal carries the state on.
-      setWhere: isNull(eventOutbox.emittedAt),
+      // NEGCTL: a delivered trailing row is overwritten.
     })
     .returning(returning);
   if (folded) {
