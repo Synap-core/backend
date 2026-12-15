@@ -401,9 +401,11 @@ export async function readStatusOf(
         createdAt: entities.createdAt,
         // Its property keys, for a rule about a thing that carries one
         // (`status-reactions.ts`, `when.carries`): keys only, never values.
+        // The column is spelled qualified: inside a subquery a bare name
+        // would be drizzle's single-table print (`read-patterns` rule 5).
         propertyKeys: drizzleSql<
           string[]
-        >`array(select jsonb_object_keys(coalesce(${entities.properties}, '{}'::jsonb)))`,
+        >`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`,
       })
       .from(entities)
       .where(and(inArray(entities.id, ids), thingStatusFloor(userId))),
