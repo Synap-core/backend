@@ -40,6 +40,10 @@ const messagesRead = {
 let bounceAsked = false;
 /** The pod's renderer status (`renderers.status`). */
 let rendererStatus: Read;
+/** Its refetch: what the room's Retry asks. */
+const statusRefetch = vi.fn();
+/** The Retry a failed room was handed (the stub below keeps it). */
+let failedRetry: (() => void) | undefined;
 const NO_BUNDLE: Read = {
   data: { bundle: null, installed: [] },
   error: null,
@@ -76,7 +80,7 @@ vi.mock("../../../lib/trpc", () => ({
     workspaces: { list: { useQuery: () => ({ data: [] }) } },
     renderers: {
       status: {
-        useQuery: () => ({ ...rendererStatus, refetch: () => {} }),
+        useQuery: () => ({ ...rendererStatus, refetch: statusRefetch }),
       },
     },
   },
@@ -94,6 +98,23 @@ vi.mock("../../_lib/object/content/rendered-object", () => ({
       {props.identity.filters?.channelId}
     </p>
   ),
+  // The failed draw (its own tests): here, that it is asked, with a Retry,
+  // and what it keeps under it.
+  FailedWithDoor: (props: {
+    failure: { step: string };
+    retry?: () => void;
+    content?: import("react").ReactNode;
+  }) => {
+    failedRetry = props.retry;
+    return (
+      <div>
+        <p>
+          FAILED {props.failure.step} {props.retry ? "RETRY" : "NO-RETRY"}
+        </p>
+        {props.content}
+      </div>
+    );
+  },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -212,14 +233,31 @@ describe("where the person talks: the bundle's room cell", () => {
     expect(html).toContain('aria-label="Latest messages"');
   });
 
-  it("a failed read of the renderer status keeps the transcript, never a blank", () => {
+  it("a failed read of the renderer status says so, with Retry, above the transcript", () => {
     loaded();
+    failedRetry = undefined;
+    statusRefetch.mockClear();
     rendererStatus = {
       data: undefined,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
       isLoading: false,
     };
     const html = renderToStaticMarkup(<ChannelView id={ID} frame={FRAME} />);
+    // Never silently the read-only transcript (review of the renderers wave,
+    // ui-podadmin #2): the failure is said, then the transcript under it.
+    expect(html).toContain("FAILED resolve RETRY");
+    expect(html.indexOf("FAILED resolve")).toBeLessThan(
+      html.indexOf('aria-label="Latest messages"')
+    );
+    failedRetry?.();
+    expect(statusRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pod with no room cell is quiet: the transcript alone, no failure", () => {
+    loaded();
+    rendererStatus = NO_BUNDLE;
+    const html = renderToStaticMarkup(<ChannelView id={ID} frame={FRAME} />);
+    expect(html).not.toContain("FAILED");
     expect(html).toContain('aria-label="Latest messages"');
   });
 });
