@@ -43,7 +43,9 @@
  * LOG (W-b, lead decision 15 Dec 2026): a fact the catalog keeps `reach:
  * "log"` (one row per message sent or received...) is owed `delivery: "log"`:
  * owed in its write's transaction like any fact, its delivery appends the ONE
- * `events` row, retried, and reaches NO reactor.
+ * `events` row, retried, and reaches NO reactor. The message facts
+ * (`message.received` / `message.sent`) are owed by @synap/database's
+ * message writers through `MESSAGE_FACT_DOOR` below, registered at load.
  *
  * SIGNAL (plan decision E2): a `projection-signal` (sync progress) is owed
  * `delivery: "signal"`: no `events` row, the fan-out only, MERGED per subject
@@ -85,8 +87,10 @@ import {
   orderOwedEvents,
   owedEventLogged,
   pruneOwedEvents,
+  registerMessageFactDoor,
   settleOwedEvent,
   type EventOutboxRow,
+  type MessageFactDoor,
   type OwedEventPayload,
 } from "@synap/database";
 import { createLogger, EVENT_SOURCES } from "@synap-core/core";
@@ -114,6 +118,12 @@ export interface OwedFact {
   subjectType: string;
   subjectId: string;
   action: string;
+  /**
+   * The type, named outright: ONLY a catalogued type that predates the
+   * naming grammar (`message.sent`, whose subject is the channel). Absent =
+   * `<subjectType>.<action>.completed`, as every other fact.
+   */
+  type?: string;
   /** The person the fact is about or for (the events row's user, the read floor). */
   userId: string;
   workspaceId?: string | null;
@@ -155,9 +165,9 @@ export type OweExecutor = Parameters<typeof insertEventOutbox>[0];
 
 /** The type a fact is emitted, logged and catalogued as. */
 export function owedEventType(
-  fact: Pick<OwedFact, "subjectType" | "action">
+  fact: Pick<OwedFact, "subjectType" | "action" | "type">
 ): string {
-  return `${fact.subjectType}.${fact.action}.completed`;
+  return fact.type ?? `${fact.subjectType}.${fact.action}.completed`;
 }
 
 const CATALOGUED: ReadonlySet<string> = new Set(
@@ -607,6 +617,34 @@ export async function dispatchDueOwedEvents(limit = 100): Promise<{
     parkedTypes: [...parkedTypes],
   };
 }
+
+/**
+ * THE MESSAGE FACT DOOR (W-b, lead decision 15 Dec 2026): a message writer
+ * of @synap/database (`oweMessageEvent`, `utils/emit-message-event.ts`) owes
+ * `message.received` / `message.sent` here, in its insert's transaction,
+ * `delivery: "log"` (catalogued `reach: "log"`). The type predates the naming
+ * grammar (its subject is the channel), so the fact names it outright.
+ * Registered at module load below: any process that imports @synap/events
+ * owes its message facts.
+ */
+export const MESSAGE_FACT_DOOR: MessageFactDoor = {
+  owe: (tx, m) =>
+    oweEvent(tx, {
+      type: m.type === "message.received" ? "message.received" : "message.sent",
+      subjectType: "channel",
+      subjectId: m.channelId,
+      action: m.type === "message.received" ? "received" : "sent",
+      userId: m.userId,
+      workspaceId: m.workspaceId,
+      data: m.data,
+      source: "api",
+      ...(m.at ? { at: m.at } : {}),
+      delivery: "log",
+    }),
+  dispatch: (owed) => dispatchOwed(owed as OwedEvent),
+};
+
+registerMessageFactDoor(MESSAGE_FACT_DOOR);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

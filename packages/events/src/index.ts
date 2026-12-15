@@ -111,6 +111,7 @@ export {
   oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
+  MESSAGE_FACT_DOOR,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,
