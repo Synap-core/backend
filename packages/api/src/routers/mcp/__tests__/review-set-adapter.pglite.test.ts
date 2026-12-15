@@ -218,7 +218,12 @@ async function seedPending(
   return ids;
 }
 
-/** Older pending UPDATES by AGENT in SESSION: one per target, oldest first. */
+/**
+ * Older pending changes by AGENT in SESSION: one per target, oldest first.
+ * Filed as `<kind>.patch`, never the write's own `<kind>.update`: the insert
+ * door SUPERSEDES an earlier pending change of the same agent, session, target
+ * and type, so a seed of the write's type would be retired by the write.
+ */
 async function seedUpdates(
   targets: Array<{ type: string; id: string }>
 ): Promise<string[]> {
@@ -231,7 +236,7 @@ async function seedUpdates(
          created_by, agent_user_id, subject_user_id, session_id, created_at)
        values ($1, 'pending', $2, $3, $4, '{}'::jsonb, $5, $5, $6, $7,
          now() - make_interval(mins => $8::int))`,
-      [id, `${t.type}.update`, t.type, t.id, AGENT, OWNER, SESSION, 60 - i]
+      [id, `${t.type}.patch`, t.type, t.id, AGENT, OWNER, SESSION, 60 - i]
     );
   }
   return ids;
