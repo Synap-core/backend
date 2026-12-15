@@ -80,6 +80,7 @@ import {
   focusSessions,
   healthSnapshots,
   lifecycleTransitionOutbox,
+  podSettings,
   projectTracks,
   projects,
   proposals,
@@ -99,7 +100,7 @@ import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { HOLD_RESUME_SAFETY_LAPSE_DAYS } from "@synap/database";
 import {
   AI_HOLD_RETRY_AFTER_S,
-  HOLD_RESUME_EVALUATION_ENV,
+  HOLD_RESUME_EVALUATION_SETTING,
   HOLD_RESUME_OFF_CLEAN_DAYS,
   HOLDS_WITHOUT_WAIT_METRIC,
   handleHoldResume,
@@ -292,6 +293,8 @@ beforeAll(async () => {
     focusSessions,
     healthSnapshots,
     lifecycleTransitionOutbox,
+    // hold-resume's switch-off is asked by a pod setting.
+    podSettings,
     // A session's end fences its worker runs (0510, `fenceSessionRuns`).
     sessionRunners,
     projects,
@@ -1713,6 +1716,14 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
       ]
     );
   }
+  /** The pod's owner asks the switch (the pod setting; null = no row). */
+  async function ask(value: unknown) {
+    await q(`delete from pod_settings`);
+    if (value === null) return;
+    await q(`insert into pod_settings (settings) values ($1::jsonb)`, [
+      JSON.stringify({ [HOLD_RESUME_EVALUATION_SETTING]: value }),
+    ]);
+  }
   /** A clean week: one 0 a day, the oldest 8 days back. */
   async function cleanWeek(now = new Date()) {
     for (let d = 0; d <= HOLD_RESUME_OFF_CLEAN_DAYS; d++) {
@@ -1724,30 +1735,30 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     resetHoldResumeSwitchForTests();
     await q(`delete from health_snapshots`);
   });
-  afterEach(() => {
-    delete process.env[HOLD_RESUME_EVALUATION_ENV];
+  afterEach(async () => {
+    await q(`delete from pod_settings`);
     resetHoldResumeSwitchForTests();
   });
 
   it("not asked: on, whatever the readings say", async () => {
     await cleanWeek();
-    expect(await holdResumeSwitch(new Date(), {})).toMatchObject({
+    expect(await holdResumeSwitch(new Date(), null)).toMatchObject({
       off: false,
     });
   });
 
   it("asked, but the rule is not met: stays on (fail closed: too young a record, a gap, a reading not 0, a reading not measured)", async () => {
-    const env = { [HOLD_RESUME_EVALUATION_ENV]: "off" };
+    const asked = "off";
     // No record at all.
-    expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
     // Read daily for 3 days only: nothing before the window.
     for (let d = 0; d < 3; d++) await reading(d + 0.01, 0);
-    expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
     // A clean week, but one reading was not 0.
     await q(`delete from health_snapshots`);
     await cleanWeek();
     await reading(2.5, 1);
-    expect(await holdResumeSwitch(new Date(), env)).toMatchObject({
+    expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
       off: false,
       reason: expect.stringContaining("not 0"),
     });
@@ -1755,13 +1766,13 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     await q(`delete from health_snapshots`);
     await cleanWeek();
     await reading(2.5, null);
-    expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
     // An old record, but a day with no reading inside the week: a gap.
     await q(`delete from health_snapshots`);
     for (let d = 0; d <= HOLD_RESUME_OFF_CLEAN_DAYS; d++) {
       if (d !== 3) await reading(d + 0.01, 0);
     }
-    expect(await holdResumeSwitch(new Date(), env)).toMatchObject({
+    expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
       off: false,
       reason: expect.stringContaining("a gap is not a 0"),
     });
@@ -1770,15 +1781,15 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     for (let d = 2; d <= HOLD_RESUME_OFF_CLEAN_DAYS + 1; d++) {
       await reading(d + 0.01, 0);
     }
-    expect((await holdResumeSwitch(new Date(), env)).off).toBe(false);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
     // The rule met.
     await q(`delete from health_snapshots`);
     await cleanWeek();
-    expect((await holdResumeSwitch(new Date(), env)).off).toBe(true);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(true);
   });
 
   it("asked before its rule is met, hold-resume still resumes a hold", async () => {
-    process.env[HOLD_RESUME_EVALUATION_ENV] = "off";
+    await ask("off");
     for (let d = 0; d < 3; d++) await reading(d + 0.01, 0);
     const waiter = await session();
     await pause(waiter, { date: at(30_000) });
@@ -1787,7 +1798,7 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
   });
 
   it("switched off: hold-resume resumes nothing, and every kind of hold resumes through its Waits alone (move, PR, main, job, answer, proposal, date, AI); a depth-capped pause stays paused with its notice", async () => {
-    process.env[HOLD_RESUME_EVALUATION_ENV] = "off";
+    await ask("off");
     await cleanWeek();
     expect((await holdResumeSwitch()).off).toBe(true);
     const later = offSweep(new Date(Date.now() + 60_000));
@@ -1966,27 +1977,33 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
   it("the switch is asked in any case: OFF, Off and off (spaces trimmed) all ask it; anything else does not", async () => {
     await cleanWeek();
     for (const v of ["OFF", "Off", " off "]) {
-      expect(
-        (
-          await holdResumeSwitch(new Date(), {
-            [HOLD_RESUME_EVALUATION_ENV]: v,
-          })
-        ).off
-      ).toBe(true);
+      expect((await holdResumeSwitch(new Date(), v)).off).toBe(true);
     }
     for (const v of ["", "no", "of", "0"]) {
-      expect(
-        (
-          await holdResumeSwitch(new Date(), {
-            [HOLD_RESUME_EVALUATION_ENV]: v,
-          })
-        ).off
-      ).toBe(false);
+      expect((await holdResumeSwitch(new Date(), v)).off).toBe(false);
     }
   });
 
+  it("the ask is a pod setting, read at runtime (never the env): no row, a value that is not a string, or anything but off keeps it on; the owner's off takes without a restart", async () => {
+    await cleanWeek();
+    await ask(null);
+    expect(await holdResumeSwitch()).toMatchObject({
+      off: false,
+      reason: "the switch-off was not asked",
+    });
+    for (const v of [true, 0, { off: true }, "on"]) {
+      await ask(v);
+      expect((await holdResumeSwitch()).off).toBe(false);
+    }
+    await ask("off");
+    expect((await holdResumeSwitch()).off).toBe(true);
+    // The owner turns it back on: the next read (no restart) answers on.
+    await ask("on");
+    expect((await holdResumeSwitch()).off).toBe(false);
+  });
+
   it("switched off, a hold with NO Wait (its bind refused or failed) still resumes through hold-resume, never stranded; a hold with its Wait is left to the Wait", async () => {
-    process.env[HOLD_RESUME_EVALUATION_ENV] = "OFF";
+    await ask("OFF");
     await cleanWeek();
     expect((await holdResumeSwitch()).off).toBe(true);
     const unbound = await session();
@@ -2047,7 +2064,7 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
       expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
 
       // Switched off: both are their Waits'; hold-resume touches neither.
-      process.env[HOLD_RESUME_EVALUATION_ENV] = "off";
+      await ask("off");
       resetHoldResumeSwitchForTests();
       await cleanWeek();
       const later = new Date(Date.now() + (AI_HOLD_RETRY_AFTER_S + 60) * 1000);

@@ -427,6 +427,13 @@ export interface PodSettingsBlob {
   reactionRules?: {
     rules: Record<string, { ruleId: string; retired?: true }>;
   };
+  /**
+   * The owner's ask to switch hold-resume's evaluation off (jobs
+   * `workers/hold-resume.ts`, `holdResumeSwitch`): `off`, any case, asks it;
+   * it takes only once the pod went 7 days with no paused thing lacking a
+   * Wait. Anything else, or unset, keeps it on.
+   */
+  holdResumeEvaluation?: string;
   [k: string]: unknown;
 }
 

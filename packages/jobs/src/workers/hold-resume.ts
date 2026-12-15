@@ -64,6 +64,7 @@ import {
   lt,
   lte,
   healthSnapshots,
+  podSettings,
   claimWait,
   readPodAiAvailability,
   db,
@@ -656,8 +657,14 @@ async function subjectHoldsMet(
 
 // ── THE SWITCH-OFF (W-off, founder decision F3) ───────────────────────────
 
-/** `off` asks for hold-resume's evaluation to stop; anything else keeps it. */
-export const HOLD_RESUME_EVALUATION_ENV = "HOLD_RESUME_EVALUATION";
+/**
+ * THE ASK: a POD SETTING (`pod_settings.settings.holdResumeEvaluation`),
+ * read at runtime, never an env var (founder, 29 Nov 2026: behaviour is
+ * configurable without reloading the backend; tripwire `env-config`). `off`
+ * (any case, spaces trimmed) asks hold-resume's evaluation to stop; anything
+ * else, or no row, keeps it.
+ */
+export const HOLD_RESUME_EVALUATION_SETTING = "holdResumeEvaluation";
 /**
  * The pod health metric that counts the live holds no Wait can resume
  * (api `services/health/metrics/work/holds-without-wait.ts`).
@@ -680,9 +687,40 @@ export interface HoldResumeSwitch {
   reason: string;
 }
 
+/** The pod setting's `off`, in any case ("OFF" too), spaces trimmed. */
+export function holdResumeOffAsked(
+  setting: string | null | undefined
+): boolean {
+  return setting?.trim().toLowerCase() === "off";
+}
+
+/**
+ * The pod setting {@link HOLD_RESUME_EVALUATION_SETTING}, or null (no row,
+ * not a string). A read that fails answers null: the evaluation stays ON
+ * (fail closed).
+ */
+export async function readHoldResumeEvaluation(): Promise<string | null> {
+  try {
+    const [row] = await db
+      .select({ settings: podSettings.settings })
+      .from(podSettings)
+      .orderBy(asc(podSettings.createdAt))
+      .limit(1);
+    const value = row?.settings?.[HOLD_RESUME_EVALUATION_SETTING];
+    return typeof value === "string" ? value : null;
+  } catch (err) {
+    logger.warn(
+      { err },
+      "hold-resume: the evaluation setting could not be read — it stays on"
+    );
+    return null;
+  }
+}
+
 /**
  * IS HOLD-RESUME'S EVALUATION OFF? Only when BOTH hold:
- *  1. it was asked (`HOLD_RESUME_EVALUATION=off`, set by whoever deploys);
+ *  1. it was asked: the pod setting {@link HOLD_RESUME_EVALUATION_SETTING}
+ *     is `off` (set by the pod's owner, read at runtime);
  *  2. the pod's own record says no paused thing lacked a Wait for
  *     {@link HOLD_RESUME_OFF_CLEAN_DAYS} days: the health metric
  *     {@link HOLDS_WITHOUT_WAIT_METRIC} was read before that window began,
@@ -699,18 +737,14 @@ export interface HoldResumeSwitch {
  * daily reading turns it back on. Its queue, sweep and wakes stay until a
  * later PR retires them.
  */
-/** `HOLD_RESUME_EVALUATION=off`, in any case ("OFF" too), spaces trimmed. */
-export function holdResumeOffAsked(
-  env: Record<string, string | undefined>
-): boolean {
-  return env[HOLD_RESUME_EVALUATION_ENV]?.trim().toLowerCase() === "off";
-}
-
 export async function holdResumeSwitch(
   now: Date = new Date(),
-  env: Record<string, string | undefined> = process.env
+  /** The pod setting's value; omitted, it is read (`readHoldResumeEvaluation`). */
+  setting?: string | null
 ): Promise<HoldResumeSwitch> {
-  if (!holdResumeOffAsked(env)) {
+  const asked =
+    setting === undefined ? await readHoldResumeEvaluation() : setting;
+  if (!holdResumeOffAsked(asked)) {
     return { off: false, reason: "the switch-off was not asked" };
   }
   const since = new Date(
@@ -775,9 +809,10 @@ let switchCache: { until: number; value: HoldResumeSwitch } | null = null;
 /** The switch, kept {@link SWITCH_CACHE_MS} per process (a job reads it). */
 async function cachedHoldResumeSwitch(now: Date): Promise<HoldResumeSwitch> {
   if (switchCache && switchCache.until > Date.now()) return switchCache.value;
-  const value = await holdResumeSwitch(now);
+  const setting = await readHoldResumeEvaluation();
+  const value = await holdResumeSwitch(now, setting);
   switchCache = { until: Date.now() + SWITCH_CACHE_MS, value };
-  if (holdResumeOffAsked(process.env)) {
+  if (holdResumeOffAsked(setting)) {
     if (value.off) {
       logger.info(
         { reason: value.reason },
