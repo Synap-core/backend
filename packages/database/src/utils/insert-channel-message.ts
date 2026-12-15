@@ -139,7 +139,7 @@ export async function insertChannelMessage(
   // entityId unless the caller passes it: this writer doesn't load the
   // channel's contextObjectType, and that lookup would be a new query for
   // every producer post — an honest absence beats a per-write lookup.
-  const { msg, existing, owed } = await database.transaction(async (tx) => {
+  const { msg, existing, owed } = /* NEGCTL: no transaction, a failed owe leaves the message */ await (async <T>(fn: (tx: typeof database) => Promise<T>) => fn(database))(async (tx) => {
     const [row] = await tx
       .insert(messages)
       .values({
