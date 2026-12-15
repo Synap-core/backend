@@ -2447,7 +2447,14 @@ export async function relaySessionAnswer(p: {
   const facts = await readRelayPodFacts(session.id, slot);
 
   if (p.disposition === "withdrawn") {
-    return withdrawRelayedQuestion({ ...p, now, question, slot, facts });
+    return withdrawRelayedQuestion({
+      ...p,
+      workspaceId: session.workspaceId ?? null,
+      now,
+      question,
+      slot,
+      facts,
+    });
   }
 
   // A REFUSAL is the person's own tap for now (plan d717d6ac §3, phase 2
@@ -2638,6 +2645,8 @@ function isOpenAsk(slot: ExpectedOutput): boolean {
 /** WITHDRAWN — close the agent's own question; hand its slot back; record why. */
 async function withdrawRelayedQuestion(p: {
   sessionId: string;
+  /** The session's space: the withdraw's fact carries it, as every slot fact does. */
+  workspaceId: string | null;
   userId: string;
   agentUserId: string;
   note?: string;
@@ -2701,6 +2710,7 @@ async function withdrawRelayedQuestion(p: {
       action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
       subjectId: p.sessionId,
       userId: p.userId,
+      workspaceId: p.workspaceId,
       sessionId: p.sessionId,
       agentUserId: p.agentUserId,
       source: "api",
