@@ -949,9 +949,7 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
-    // The person's answer and words: listed subscriptions only (decision
-    // 1539f6d5: a catch-all no longer receives it, deliberately).
-    webhookOptIn: true,
+    // NEGCTL: the answer and the correction reach a catch-all again.
     waitable: true,
   },
   // Owed FULL since E-wave W-a (it was logged only before).
@@ -1025,9 +1023,7 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
-    // The person's answer and words: listed subscriptions only (decision
-    // 1539f6d5: a catch-all no longer receives it, deliberately).
-    webhookOptIn: true,
+    // NEGCTL: the answer and the correction reach a catch-all again.
     waitable: true,
   },
   FOCUS_SESSION_TRIAGE_ACCEPTED: {
