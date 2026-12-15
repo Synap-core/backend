@@ -426,6 +426,8 @@ describe("the owner shares ONE document with a person by email", () => {
     );
     expect(seats.rows[0]).toEqual({ n: 0 });
     expect(await seenEntities(G)).toEqual(new Set());
+    // Not a space invite: the recipient's invite inbox does not list it.
+    expect(await invitesAs(G).listMyInvites()).toEqual([]);
     // Spending is a MUTATION, which tRPC never serves on a GET.
     const procs = (
       workspacesRouter as unknown as {

@@ -20,6 +20,7 @@ import {
   inArray,
   or,
   gt,
+  ne,
   workspaces,
   workspaceMembers,
   invites,
@@ -637,7 +638,11 @@ export const inviteProcedures = {
     }),
 
   /**
-   * List invites addressed to the current user email (recipient inbox).
+   * List invites addressed to the current user email (recipient inbox): the
+   * invites to a space or to the pod. A record shared with this person by
+   * email (type `project`) is not one: the apps would draw it as "Join this
+   * pod"; it reaches the person by its email and link (the population the
+   * needs-you space-invite signal reads, `services/signals/space-invites.ts`).
    */
   listMyInvites: protectedProcedure.query(async ({ ctx }) => {
     const me = await db.query.users.findFirst({
@@ -646,7 +651,10 @@ export const inviteProcedures = {
     });
     if (!me?.email) return [];
     return db.query.invites.findMany({
-      where: eq(invites.email, me.email.toLowerCase()),
+      where: and(
+        eq(invites.email, me.email.toLowerCase()),
+        ne(invites.type, "project")
+      ),
       // The recipient's own links (the apps accept by token); never a digest.
       columns: { tokenDigest: false },
       with: { workspace: { columns: { name: true } } },
