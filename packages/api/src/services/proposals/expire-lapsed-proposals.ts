@@ -624,7 +624,10 @@ export async function expireUnansweredRequests(
       .orderBy(proposals.createdAt, proposals.id)
       .limit(UNANSWERED_PAGE);
     if (page.length === 0) break;
-    const last = page[page.length - 1]!;
+    // Typed apart from `page`: the cursor feeds the next page's read, so an
+    // inferred `last` would make `page` reference itself (TS7022).
+    const last: { createdAt: Date | string; id: string } =
+      page[page.length - 1]!;
     after = { createdAt: last.createdAt, id: last.id };
     const due = new Set(selectUnansweredIds(page, now));
     const rows = page.filter((r) => due.has(r.id));
