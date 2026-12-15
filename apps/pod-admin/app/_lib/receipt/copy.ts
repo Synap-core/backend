@@ -61,6 +61,8 @@ export const en = {
   "batchApprove.none": "Nothing approved",
   "batchApprove.failedHint":
     "{n, plural, one {# couldn’t be approved: the reason is listed on the page.} other {# couldn’t be approved: the reasons are listed on the page.}}",
+  "batchApprove.needsInputHint":
+    "{n, plural, one {# needs your input: it is listed on the page.} other {# need your input: they are listed on the page.}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -113,6 +115,8 @@ export const fr: Catalog<typeof en> = {
   "batchApprove.none": "Aucune demande approuvée",
   "batchApprove.failedHint":
     "{n, plural, one {# n’a pas pu être approuvée : la raison est indiquée sur la page.} other {# n’ont pas pu être approuvées : les raisons sont indiquées sur la page.}}",
+  "batchApprove.needsInputHint":
+    "{n, plural, one {# attend votre réponse : elle est indiquée sur la page.} other {# attendent votre réponse : elles sont indiquées sur la page.}}",
 };
 
 /** The receipt's translator, in the ambient catalog locale. */

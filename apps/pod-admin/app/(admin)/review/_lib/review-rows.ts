@@ -60,6 +60,7 @@ import { askSlotOf, askView, type AskSlot } from "./ask-detail";
 import { consolePath } from "@synap-core/types/console";
 import {
   REVIEW_SET_MAX_IDS,
+  proposalNeedsInput,
   proposalNeedsItsPage,
   proposalOpenPath,
   proposalRequester,
@@ -178,6 +179,12 @@ export interface ProposalFacts {
   requestData?: unknown;
   /** Its fate on silence, as the pod stamps it: when it ends unanswered. */
   fate?: ProposalFate | null;
+  /**
+   * The revision the list read (`revisionHistory.length`): a batch approve
+   * is bound to it, so an item that acts on its own passes the pod and one
+   * changed since is refused (decision d3bf0b7b).
+   */
+  revision?: number;
 }
 
 /** What the row's one verb opens. */
@@ -356,12 +363,21 @@ function iso(at: string | Date | null | undefined): string | null {
 }
 
 /**
- * A proposal only its own page can decide, so no row approves it inline and
- * no batch sweeps it in: THE rule every surface and the pod's batch door read
+ * A proposal only its own page can decide, so no row approves it inline
  * (`proposalNeedsItsPage`, `@synap-core/types` page-only.ts).
  */
 function needsItsPage(f: ProposalFacts | undefined): boolean {
   return f !== undefined && proposalNeedsItsPage(f);
+}
+
+/**
+ * A proposal the person must answer before it can apply (a twin's choice):
+ * the one thing a batch leaves out. "Approve all" takes everything else
+ * (founder, 15 Dec 2026, decision d3bf0b7b: "I can approve really all in one
+ * click"); until then every page-only proposal was left out here too.
+ */
+function needsInput(f: ProposalFacts | undefined): boolean {
+  return f !== undefined && proposalNeedsInput(f);
 }
 
 /** The members a cluster row decides, when the sample IS the whole cluster. */
@@ -406,9 +422,9 @@ function proposalRow(
     members !== null &&
     members.every((id) => facts.get(id)?.viewerCanReview === true);
   const changes = group === "changes";
-  const onItsPage = (members ?? (sampleId ? [sampleId] : [])).some((id) =>
-    needsItsPage(facts.get(id))
-  );
+  const ids = members ?? (sampleId ? [sampleId] : []);
+  const onItsPage = ids.some((id) => needsItsPage(facts.get(id)));
+  const asksInput = ids.some((id) => needsInput(facts.get(id)));
   return {
     nounKind: sample
       ? proposalSubjectKind(sample, sample.requestData ?? sample.data) ||
@@ -438,7 +454,7 @@ function proposalRow(
       !onItsPage &&
       sample !== undefined &&
       !isRemoval(sample),
-    batchIds: changes && approvable && !onItsPage ? members : null,
+    batchIds: changes && approvable && !asksInput ? members : null,
     inlineAllow: false,
     ids: [s.id, ...(s.proposalIds ?? (sampleId ? [sampleId] : []))],
   };
@@ -701,8 +717,9 @@ export function agentGroups(rows: readonly ReviewRow[]): RowGroup[] {
 /**
  * What "Keep all" / "Allow all" over a set of rows approves: the batchable
  * rows, in order, while their members fit ONE batch (`BATCH_MAX`). A row the
- * viewer may not approve whole, an access row, a page-only proposal or an
- * expired one is never swept in (`batchIds` is null for each). `left` is how
+ * viewer may not approve whole, an access row, a proposal that needs the
+ * person's input or an expired one is never swept in (`batchIds` is null for
+ * each). `left` is how
  * many rows the action does NOT take.
  */
 export function keepAllOf(rows: readonly ReviewRow[]): {
@@ -883,4 +900,21 @@ export function summarizeBatch(
     } else approved += 1;
   }
   return { approved, failures };
+}
+
+/**
+ * Each id's revision as the list read it, for a batch approve
+ * (`expectedRevisions`). An id whose revision was not read is left out, never
+ * a made-up 0 (the pod then binds nothing for it).
+ */
+export function expectedRevisionsOf(
+  proposalIds: readonly string[],
+  facts: ReadonlyMap<string, Pick<ProposalFacts, "revision">>
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const id of proposalIds) {
+    const revision = facts.get(id)?.revision;
+    if (revision !== undefined) out[id] = revision;
+  }
+  return out;
 }
