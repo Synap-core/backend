@@ -25,7 +25,11 @@ import {
 } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { createCapabilityFromDefinition } from "../services/capabilities/create-from-definition.js";
-import { fetchCPCapabilityTemplate } from "../services/capabilities/cp-template-client.js";
+import {
+  fetchCPCapabilityTemplate,
+  fetchCPCapabilityTemplates,
+} from "../services/capabilities/cp-template-client.js";
+import { pickProviderTemplate } from "./provider-template.js";
 import { capabilityContainersRouter } from "../routers/capability-containers.js";
 import type { Context } from "../types/context.js";
 
@@ -117,41 +121,6 @@ export interface MaterializableConnector {
       }
     | { ok: false; reason: string; error: string }
   >;
-}
-
-/**
- * Provider → capability-template family key: explicit OVERRIDES only.
- *
- * The default is the CONVENTION `nango-<provider>` (see `providerTemplateKey`),
- * so a new provider needs NO code change here — only a `nango-<provider>`
- * `CapabilityDefinition` in the Control Plane catalog (data, not code). This map
- * exists solely for the rare provider whose template key does NOT follow the
- * convention. `google` matches the convention (`nango-google`) and is listed
- * only to document its multi-API shape: ONE `google` integration (Gmail +
- * Calendar + Drive via OAuth scopes); Gmail rides a Base-Url-Override to
- * gmail.googleapis.com, Calendar/Drive use the provider-default host.
- *
- * `github` is the one capability `github` (design 26e884d9, slice B1): GitHub
- * is connected in several ways (Synap's App through the broker, a personal
- * token), so its template is named after the service, not the broker. A
- * GitHub connection applies `github`; without this entry it would look for a
- * `nango-github` that does not exist and attach the App's way-to-connect row
- * to a stray "GitHub" container.
- */
-export const PROVIDER_TEMPLATE_KEY: Record<string, string> = {
-  google: "nango-google",
-  github: "github",
-};
-
-/**
- * Resolve the family-template key for a connected provider. Returns the explicit
- * override if one exists, else the `nango-<provider>` convention. Never null: an
- * unknown provider yields a candidate key that `fetchCPCapabilityTemplate`
- * simply fails to find in the CP catalog, and materialize degrades to the bare
- * tool.
- */
-export function providerTemplateKey(provider: string): string {
-  return PROVIDER_TEMPLATE_KEY[provider] ?? `nango-${provider}`;
 }
 
 export interface MaterializeResult {
@@ -282,6 +251,12 @@ export async function materializeConnectorTools(
   const unlocked: MaterializeResult["unlocked"] = [];
   const pendingInstall: MaterializeResult["pendingInstall"] = [];
 
+  // The official catalog, read once: each provider's capability is the one
+  // whose tool connects through it (`pickProviderTemplate`). Never throws;
+  // an unread catalog finds no capability, as a missing template did.
+  const catalog =
+    connectedProviders.length > 0 ? await fetchCPCapabilityTemplates() : [];
+
   for (const provider of connectedProviders) {
     const credentialRef = `nango://${provider}`;
     const displayName = displayNameByProvider.get(provider) ?? provider;
@@ -359,14 +334,22 @@ export async function materializeConnectorTools(
     // applier reuses the same pod-wide tool by credentialRef (idempotent),
     // derives + writes its verb catalog, and seeds skill grants. Providers
     // WITHOUT a family template degrade gracefully to the bare tool.
-    const templateKey = providerTemplateKey(provider);
+    const resolved = pickProviderTemplate(provider, catalog);
+    if (resolved.status === "ambiguous") {
+      logger.warn(
+        { provider, keys: resolved.keys },
+        "connect↔apply: several catalog capabilities declare this provider; none applied"
+      );
+    }
+    const templateKey = resolved.status === "found" ? resolved.key : null;
     try {
-      // Null (not throw) when this provider has no family template in the CP
-      // catalog — the common, expected case for a provider added by convention
-      // that the CP hasn't declared verbs for yet. Degrade quietly to the bare
-      // tool; only real apply failures below are warn-worthy.
-      const def = await fetchCPCapabilityTemplate(templateKey);
-      if (!def) {
+      // Null when no catalog capability declares this provider — a provider
+      // the catalog has no verbs for yet. Degrade quietly to the bare tool;
+      // only real apply failures below are warn-worthy.
+      const def = templateKey
+        ? await fetchCPCapabilityTemplate(templateKey)
+        : null;
+      if (!templateKey || !def) {
         // No family template — this connection will never go through
         // `createCapabilityFromDefinition`'s container step, so it must get
         // one here or it stays an accidental orphan forever.

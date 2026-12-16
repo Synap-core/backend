@@ -180,7 +180,7 @@ import {
   type SessionWorkedBy,
 } from "../services/focus-sessions/session-worked-by.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import {
@@ -3179,9 +3179,14 @@ export const focusSessionsRouter = router({
         input.capabilityKind === "capability"
           ? await getCapabilityMemberParts([input.capabilityId])
           : [{ kind: input.capabilityKind, id: input.capabilityId }];
-      if (grantParts.length > 0) {
-        const workspaceId = session.workspaceId;
-        await db.transaction(async (tx) => {
+      // The grant's rows and its event (durable-events E2, FULL) commit
+      // together: the fact is OWED in the grant's transaction and delivered
+      // after commit (its history row, then every reactor). An empty
+      // container writes no grant row: its transaction owes the fact alone,
+      // after the `grants` edge above (the link door has no executor yet).
+      const workspaceId = session.workspaceId;
+      const granted = await db.transaction(async (tx) => {
+        if (grantParts.length > 0) {
           await tx.insert(vaultGrants).values(
             grantParts.map((p) => ({
               grantableType: p.kind,
@@ -3198,20 +3203,22 @@ export const focusSessionsRouter = router({
             sessionId: session.id,
             partIds: grantParts.map((p) => p.id),
           });
+        }
+        return oweEvent(tx, {
+          subjectType: "focus_session",
+          action: "grant_capability",
+          subjectId: session.id,
+          userId: ctx.userId,
+          workspaceId,
+          sessionId: session.id,
+          data: {
+            capabilityKind: input.capabilityKind,
+            capabilityId: input.capabilityId,
+          },
+          delivery: "full",
         });
-      }
-
-      emitSideEffects({
-        subjectType: "focus_session",
-        action: "grant_capability",
-        subjectId: session.id,
-        userId: ctx.userId,
-        workspaceId: session.workspaceId,
-        data: {
-          capabilityKind: input.capabilityKind,
-          capabilityId: input.capabilityId,
-        },
       });
+      await dispatchOwed(granted);
 
       return { granted: true, status: "granted" as const };
     }),

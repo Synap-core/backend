@@ -101,6 +101,7 @@ import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
   runSweep,
+  sweepMarkOf,
   sweepPlan,
   type SweepPlan,
   type SweepRow,
@@ -835,6 +836,9 @@ export function ProposedChangesSection({
         plan.sweep.length > 0 && (
           <ApproveAllButton
             plan={plan}
+            needsInput={
+              plan.apart.filter((a) => a.reason === "needs_input").length
+            }
             titleOf={(id) => headingOf.get(id) ?? id}
             onDone={(failed) => {
               setFailures(failed);
@@ -864,9 +868,17 @@ export function ProposedChangesSection({
       )}
       {sweepable.length > 0 && (
         <ul className="flex flex-col">
-          {shown.map((p) => (
-            <ProposedRow key={p.id} proposal={p} />
-          ))}
+          {shown.map((p) => {
+            // Taken by Approve all; the mark is for the reader only.
+            const mark = sweepMarkOf(p);
+            return (
+              <ProposedRow
+                key={p.id}
+                proposal={p}
+                note={mark ? t(`sweep.hold.${mark}`) : undefined}
+              />
+            );
+          })}
         </ul>
       )}
       {!all && sweepable.length > PROPOSALS_SHOWN && (
@@ -985,10 +997,13 @@ function ProposedRow({
  */
 function ApproveAllButton({
   plan,
+  needsInput,
   titleOf,
   onDone,
 }: {
   plan: SweepPlan<SweepRow>;
+  /** Left out because each needs the person's input: said in the receipt. */
+  needsInput: number;
   titleOf: (id: string) => string;
   onDone: (failures: FailedItem[]) => void;
 }) {
@@ -1013,6 +1028,7 @@ function ApproveAllButton({
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          needsInput,
         })
       );
     }

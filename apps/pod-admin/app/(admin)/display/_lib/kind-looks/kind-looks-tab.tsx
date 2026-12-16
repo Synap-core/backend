@@ -85,7 +85,11 @@ function KindLooksInner() {
   const start = offset < listed.length ? offset : 0;
   const page = listed.slice(start, start + PAGE_SIZE);
   // Which kinds have a look of their own is known once every look is read.
-  const reading = looks.profiles.isLoading || looks.pending.length > 0;
+  const reading =
+    looks.profiles.isLoading ||
+    looks.pending.length > 0 ||
+    looks.whereState === "loading";
+  const failed = looks.profiles.isError || looks.whereState === "failed";
 
   return (
     <>
@@ -106,10 +110,17 @@ function KindLooksInner() {
         title={shell("section.looks")}
         hint={t("section.hint")}
         count={looks.profiles.isSuccess && !reading ? listed.length : null}
-        loading={reading && !looks.profiles.isError}
-        isError={looks.profiles.isError}
-        onRetry={() => void looks.profiles.refetch()}
-        errorMessage={t("list.failed")}
+        loading={reading && !failed}
+        isError={failed}
+        onRetry={() => {
+          if (looks.whereState === "failed") looks.retryWhere();
+          if (looks.profiles.isError) void looks.profiles.refetch();
+        }}
+        errorMessage={
+          looks.whereState === "failed"
+            ? shell("scope.failed")
+            : t("list.failed")
+        }
         rowCount={page.length}
         emptyMessage={
           looks.rows.length === 0 ? (

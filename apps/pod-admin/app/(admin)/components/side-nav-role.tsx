@@ -9,7 +9,11 @@
  */
 
 import { createContext, useContext, type ReactNode } from "react";
-import type { ConsoleRole, OperationsChoice } from "../../../lib/route-policy";
+import {
+  consoleGate,
+  type ConsoleRole,
+  type OperationsChoice,
+} from "../../../lib/route-policy";
 
 // Default to the smaller console: a component rendered outside the provider
 // must never offer admin pages.
@@ -58,4 +62,14 @@ export function OwnerOperationsProvider({
 
 export function useOwnerOperations(): OperationsChoice | null {
   return useContext(OwnerOperationsContext);
+}
+
+/**
+ * What the viewer may OPEN (`consoleGate`): the console role, except for a
+ * pod owner who keeps operations off, who is shown the member console and
+ * still opens every admin page. The nav lists a page only when this lets
+ * the viewer open it: no dead doors, and no hidden powers.
+ */
+export function useConsoleGate(): ConsoleRole {
+  return consoleGate(useConsoleRole(), useOwnerOperations());
 }

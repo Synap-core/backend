@@ -382,3 +382,20 @@ export function consoleShown(
     settled: true,
   };
 }
+
+/**
+ * What the viewer may OPEN, from what the proxy stamped: the console shown
+ * and the owner's operations choice. Only the pod owner is ever stamped a
+ * choice, and only after the admin gate let them through (`consoleShown`: a
+ * gate member gets none), so "shown the member console with operations
+ * `off`" is exactly the owner who keeps operations off and keeps every
+ * admin power. Everyone else opens what they are shown. An admin's member
+ * preview (`effectiveConsoleRole`) shrinks the shown role while the choice
+ * is `on` or absent, so a preview opens what a member opens.
+ */
+export function consoleGate(
+  shown: ConsoleRole,
+  operations: OperationsChoice | null
+): ConsoleRole {
+  return shown === "admin" || operations === "off" ? "admin" : "member";
+}

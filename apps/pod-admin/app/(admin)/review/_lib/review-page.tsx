@@ -74,6 +74,7 @@ import {
   reviewRowMembers,
   type RowGroup,
   batchOf,
+  expectedRevisionsOf,
   focusedRow,
   liveAskSlot,
   reviewChipCounts,
@@ -216,6 +217,9 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         workspaceName: p.workspaceName,
         data: p.data,
         requestData: p.request?.data,
+        ...(Array.isArray(p.revisionHistory)
+          ? { revision: p.revisionHistory.length }
+          : {}),
       });
     }
     return map;
@@ -342,6 +346,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     try {
       res = await batchApprove.mutateAsync({
         proposalIds,
+        // Bound to the revision the list read: an item that acts on its own
+        // passes the pod only so, one changed since is refused alone
+        // (decision d3bf0b7b).
+        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
         // The sensitive ones are proved up front (proof of presence, W3).
         upFrontIds: proposalIds.filter((id) => {
           const f = facts.get(id);

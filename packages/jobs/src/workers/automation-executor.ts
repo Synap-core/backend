@@ -1523,7 +1523,11 @@ async function executeAutomationFlow(params: {
                           },
                           context,
                           ownerId,
-                          { workspaceId, producerAgentUserId }
+                          {
+                            workspaceId,
+                            producerAgentUserId,
+                            governedAgentUserId: runContext.actorAgentUserId,
+                          }
                         );
                         break;
                       case "transform":
@@ -1623,6 +1627,7 @@ async function executeAutomationFlow(params: {
               output = await executeFetchStep(data, context, ownerId, {
                 workspaceId,
                 producerAgentUserId,
+                governedAgentUserId: runContext.actorAgentUserId,
               });
               break;
             }

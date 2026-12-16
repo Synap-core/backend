@@ -844,8 +844,9 @@ export interface ExpectedOutput {
    */
   /**
    * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
-   * the same question in another session is found. Optional for an agent,
-   * derived when missing, required for a system producer (O6).
+   * the same question in another session is found. The asker's word
+   * (declarable, A4); none is derived when missing (a key from the `ref`
+   * would give two questions about one object the same subject).
    */
   subjectKey?: string;
   /**
@@ -861,6 +862,14 @@ export interface ExpectedOutput {
   resolvedBy?: AskResolvedBy;
   /** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
   mergedInto?: AskMergedInto;
+  /**
+   * PARKED (A4 check 3, lead decision 14 Dec): ISO — when a ROUTINE question
+   * waiting on a machine fact (`resolvesWhen` on a PR, a thing, a proposal)
+   * was filed with no card and no push. Still owed: its Wait closes it when
+   * the fact arrives, or it lapses back to the asker. Counted ("N parked"),
+   * never invisible. SERVER-STAMPED by the question door.
+   */
+  parkedAt?: string;
 }
 
 /** See {@link ExpectedOutput.lands}. */
@@ -2523,13 +2532,19 @@ export interface Capability {
    * — a distinction the read-model previously omitted, leaving agents to infer it
    * from `governance`, which is an approval fact, not a connection fact.
    *
-   * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-   * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-   * authoritative live state and the connect/disconnect actions live behind the
-   * connectors door. Absent for capabilities that need no external connection
-   * (builtins, skills, commands, verb-less non-provider tools).
+   * `connected` for a brokered provider is the broker's LIVE list for the
+   * person (the same read as the connectors door and dispatch); for a
+   * vault-backed one, whether its stored secret exists. `unverified` is set
+   * when the broker could not be read: `connected: false` then means "not
+   * seen", never "not connected". Absent for capabilities that need no external
+   * connection (builtins, skills, commands, verb-less non-provider tools).
    */
-  connection?: { required: boolean; connected: boolean; provider: string };
+  connection?: {
+    required: boolean;
+    connected: boolean;
+    provider: string;
+    unverified?: { reason: string; message: string };
+  };
 }
 
 /**

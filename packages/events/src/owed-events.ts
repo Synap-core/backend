@@ -83,6 +83,13 @@ export const AUTOMATION_MATCHER_REACTOR_ID = "automation-trigger-match";
 
 /** One fact a door owes. */
 export interface OwedFact {
+  /**
+   * The fact's id, when its door already appended the fact's ONE `events`
+   * row under it (a repository echo, `emitCompleted`'s `echo`), with `at` its
+   * time: the delivery adopts that row instead of appending a second.
+   * Default: a fresh id.
+   */
+  id?: string;
   /** The fan-out's subject and verb: the type is `<subjectType>.<action>.completed`. */
   subjectType: string;
   subjectId: string;
@@ -116,7 +123,8 @@ export interface OwedEvent {
   duplicate: boolean;
 }
 
-type OweExecutor = Parameters<typeof insertEventOutbox>[0];
+/** What a fact is owed on: the caller's transaction (or the pool, post-commit). */
+export type OweExecutor = Parameters<typeof insertEventOutbox>[0];
 
 /** The type a fact is emitted, logged and catalogued as. */
 export function owedEventType(
@@ -162,7 +170,7 @@ export async function oweEvents(
       );
     }
     return {
-      id: randomUUID(),
+      id: fact.id ?? randomUUID(),
       type,
       subjectKey: `${fact.subjectType}:${fact.subjectId}`,
       payload: {
@@ -194,6 +202,33 @@ export async function oweEvents(
     type: rows[i].type,
     duplicate: s.duplicate,
   }));
+}
+
+/**
+ * Owe a fact whose write ALREADY COMMITTED, in its own transaction, then
+ * deliver it. INTERIM DEBT, held to an exact ledger
+ * (`owe-after-commit-ledger.test.ts`): only the goal writes of
+ * `tracks-service.ts`, whose repository does not yet hand its transaction
+ * out. The delivery is durable from here on, but a crash between the
+ * write's commit and this owe still loses the fact. Every other door owes
+ * in its write's transaction (`oweEvent`). Never throws: a failed owe is
+ * logged and `null` comes back.
+ */
+export async function oweAndDispatch(
+  fact: OwedFact
+): Promise<OwedEvent | null> {
+  let owed: OwedEvent;
+  try {
+    owed = await oweEvent(db, fact);
+  } catch (err) {
+    logger.error(
+      { err, type: owedEventType(fact), subjectId: fact.subjectId },
+      "a committed write's event could not be owed — it is lost"
+    );
+    return null;
+  }
+  await dispatchOwed(owed);
+  return owed;
 }
 
 /** What earlier attempts already did (the row's progress). */
@@ -228,6 +263,9 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     // The fact's id, top-level (never in `data`): the matcher's fingerprint.
     eventId: row.id,
     durable: true,
+    // Only this fan-out says which delivery the fact was owed with: the
+    // door's older emit carries `durable` and the same id, never this.
+    owedDelivery: p.delivery,
     ...(row.cause ? { cause: row.cause } : {}),
   };
 }

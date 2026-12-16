@@ -8,7 +8,7 @@
  * Run against a fake window: the SDK reads its globals through `window`.
  */
 import { describe, expect, it } from "vitest";
-import { SYNAP_VIEW_SDK } from "./frame-sdks.js";
+import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 
 type Handler = (e: { data: unknown }) => void;
 
@@ -87,5 +87,68 @@ describe("the frame SDK's init context", () => {
     };
     const context = await frameWith({ workspaceId: "w1", proposed });
     expect(context.proposed).toEqual(proposed);
+  });
+});
+
+/**
+ * A renderer opened on nothing says so with `needs-subject` (the bundle's
+ * `RendererFrame`): the host draws "needs input", not a failure. Its bridge
+ * IS this SDK's `window.__synap` (installed before the cell runs), so the
+ * reason must survive it; it was dropped, and the founder's pod drew "The
+ * renderer stopped" (15 Dec 2026).
+ */
+describe("the frame SDK's error", () => {
+  function sdkWindow() {
+    const posted: Array<Record<string, unknown>> = [];
+    const win: Record<string, unknown> = {
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      parent: {
+        postMessage: (m: unknown) => posted.push(m as Record<string, unknown>),
+      },
+      setTimeout,
+      clearTimeout,
+    };
+    // The order a module frame runs them in (`buildCellModuleFrameSrcdoc`).
+    const doc = { documentElement: { setAttribute: () => undefined } };
+    new Function(
+      "window",
+      "document",
+      `${SYNAP_WIDGET_SDK}\n;\n${SYNAP_VIEW_SDK}`
+    )(win, doc);
+    return { win, posted };
+  }
+
+  it("carries the reason a renderer gives, through each of its doors", () => {
+    const { win, posted } = sdkWindow();
+    const bridge = win.__synap as {
+      error(message: string, reason?: string): void;
+    };
+    bridge.error("Nothing to show.", "needs-subject");
+    (win.SynapView as { error(m: string, r?: string): void }).error(
+      "Nothing to show.",
+      "needs-subject"
+    );
+    (win.synap as { error(m: string, r?: string): void }).error(
+      "Nothing to show.",
+      "needs-subject"
+    );
+    const errors = posted.filter((m) => m.type === "synap:error");
+    expect(errors).toHaveLength(3);
+    for (const m of errors)
+      expect(m).toEqual({
+        type: "synap:error",
+        message: "Nothing to show.",
+        reason: "needs-subject",
+      });
+  });
+
+  it("sends no reason when none is given", () => {
+    const { win, posted } = sdkWindow();
+    (win.__synap as { error(message: string): void }).error("boom");
+    expect(posted.find((m) => m.type === "synap:error")).toEqual({
+      type: "synap:error",
+      message: "boom",
+    });
   });
 });

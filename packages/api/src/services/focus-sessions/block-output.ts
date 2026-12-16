@@ -37,6 +37,7 @@
  */
 
 import { db, focusSessions, and, eq, workUnitActorOf } from "@synap/database";
+import { dispatchOwed, type OwedEvent, type oweEvent } from "@synap/events";
 import {
   ASK_ANSWER_BY_PAST_MESSAGE,
   ASK_UNBLOCKS_DEFAULT,
@@ -71,7 +72,7 @@ import {
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import { archivedAnswerHistory } from "./answer-history.js";
 import {
-  logSlotsAsked,
+  oweSlotsAsked,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
 } from "./slot-asked-event.js";
@@ -79,6 +80,8 @@ import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
   fileAskList,
+  parkedBeforeFiling,
+  parkedMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -231,6 +234,11 @@ export type BlockExpectedOutputResult =
        */
       resolvesWhen?: AskResolvesWhen;
       derived?: string;
+      /**
+       * Block only: filed PARKED (A4 check 3): owed, with no card and no
+       * push until its fact, or its lapse. The person was NOT told.
+       */
+      parked?: true;
     };
 
 /**
@@ -373,9 +381,12 @@ export async function blockExpectedOutput(
 
   // Re-derived INSIDE the lock from the REQUESTED label, never from the array
   // this call read before it — the TOCTOU the delegation door documents.
-  // The locked base and result, captured for the `slot_asked` history row.
+  // The locked base and result (the deduped twin and the push read them).
   let lockedBefore: ExpectedOutput[] = [];
   let lockedAfter: ExpectedOutput[] = [];
+  // The ask AS POSED, owed in the stamp's own transaction (`oweSlotsAsked`):
+  // the answer's hand-back clears it from the slot, its record stays.
+  let askedOwed: OwedEvent[] = [];
   // ONE CARD PER QUESTION: judged UNDER the lock, on the slot as it would be
   // stamped, against the session's other open questions. An agent only (a
   // person handing themselves a card is not asking twice); re-blocking a slot
@@ -423,12 +434,24 @@ export async function blockExpectedOutput(
           askedBy: params.agentUserId,
           askCause: params.askCause,
         },
+        // The checks that need no read (A4 check 3: parked on a machine
+        // fact); the ones that read the pod run on the list doors.
+        context: { now: new Date() },
       });
       return lockedAfter;
     },
     {
       actor: workUnitActorOf(params.userId, params.agentUserId),
       reason: params.why ?? null,
+      owe: async (tx, slots) => {
+        askedOwed = await oweSlotsAsked(tx, {
+          userId: params.userId,
+          sessionId: params.sessionId,
+          before: slots.before,
+          after: slots.after,
+          agentUserId: params.agentUserId ?? null,
+        });
+      },
     }
   );
   if (!stamped) return { status: "not_found" };
@@ -450,39 +473,40 @@ export async function blockExpectedOutput(
     };
   }
 
-  // The ask AS POSED, durably — the answer's hand-back clears it from the slot.
-  await logSlotsAsked({
-    userId: params.userId,
-    sessionId: params.sessionId,
-    before: lockedBefore,
-    after: lockedAfter,
-    agentUserId: params.agentUserId ?? null,
-  });
+  // Its record, owed with the stamp: delivered now (never throws; the
+  // sweeper retries what fails).
+  await dispatchOwed(askedOwed);
+
+  // Filed parked (A4 check 3): owed, but no push until its fact.
+  const parkedAdvice = parkedBeforeFiling(lockedBefore, lockedAfter).map(
+    parkedMessage
+  );
 
   // AFTER the stamp: tell the person (once per session window) that an agent
   // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
   // a slot that was already theirs is not a second hand-off.
-  await notifySessionNeedsYou({
-    sessionId: params.sessionId,
-    byAgent: !!params.agentUserId,
-    agentUserId: params.agentUserId,
-    reason: {
-      kind: "slots",
-      before: [slot],
-      after: [
-        {
-          ...slot,
-          owner: "human",
-          blockedReason: params.blockedReason,
-          ...(params.why?.trim() ? { why: params.why.trim() } : {}),
-          // The ask as stamped: the push builds its lock-screen quick answer
-          // (and the fingerprint it answers against) from it. Without it a
-          // typed ask pushed as a bare "open the app".
-          ...(params.ask ? { ask: params.ask } : {}),
-        },
-      ],
-    },
-  });
+  if (parkedAdvice.length === 0)
+    await notifySessionNeedsYou({
+      sessionId: params.sessionId,
+      byAgent: !!params.agentUserId,
+      agentUserId: params.agentUserId,
+      reason: {
+        kind: "slots",
+        before: [slot],
+        after: [
+          {
+            ...slot,
+            owner: "human",
+            blockedReason: params.blockedReason,
+            ...(params.why?.trim() ? { why: params.why.trim() } : {}),
+            // The ask as stamped: the push builds its lock-screen quick answer
+            // (and the fingerprint it answers against) from it. Without it a
+            // typed ask pushed as a bare "open the app".
+            ...(params.ask ? { ask: params.ask } : {}),
+          },
+        ],
+      },
+    });
 
   // THE QUESTION ENVELOPE (A3, `file-ask.ts`): what else a full question
   // carries, said to the agent that asked it (a system cause names its own),
@@ -520,11 +544,16 @@ export async function blockExpectedOutput(
     ...(blockGuidelines ? { blockGuidelines } : {}),
     ...(hint ? { hint } : {}),
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
-    ...(unblocksAdvice || lifeWarning || envelopeAdvice.length > 0
+    ...(parkedAdvice.length > 0 ? { parked: true as const } : {}),
+    ...(unblocksAdvice ||
+    lifeWarning ||
+    envelopeAdvice.length > 0 ||
+    parkedAdvice.length > 0
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
             ...(lifeWarning ? [lifeWarning] : []),
+            ...parkedAdvice,
             ...envelopeAdvice,
           ],
         }
@@ -541,7 +570,17 @@ export async function blockExpectedOutput(
 }
 
 export async function unblockExpectedOutput(
-  params: UnblockExpectedOutputParams
+  params: UnblockExpectedOutputParams,
+  /**
+   * The facts the hand-back owes, in its own transaction (durable events
+   * E2): `updateExpectedOutputsLocked`'s `owe`, given the slot as it was.
+   */
+  opts: {
+    owe?: (
+      tx: Parameters<typeof oweEvent>[0],
+      before: ExpectedOutput | undefined
+    ) => Promise<unknown>;
+  } = {}
 ): Promise<BlockExpectedOutputResult> {
   const loaded = await loadSlot(
     params.sessionId,
@@ -561,7 +600,11 @@ export async function unblockExpectedOutput(
       );
       return stampUnblocked(current, slot.label);
     },
-    { actor: workUnitActorOf(params.userId, null), reason: "Handed back." }
+    {
+      actor: workUnitActorOf(params.userId, null),
+      reason: "Handed back.",
+      ...(opts.owe ? { owe: (tx) => opts.owe!(tx, locked.before) } : {}),
+    }
   );
   if (!stamped) return { status: "not_found" };
 

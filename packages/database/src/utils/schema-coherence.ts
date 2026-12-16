@@ -2554,6 +2554,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
   },
+  // The scheduled jobs' run ledger (0532). Absence never fails a job (the
+  // write is best-effort and logged), but the pod health tick then cannot
+  // say that a scheduled job keeps failing.
+  {
+    table: "scheduled_job_runs",
+    column: "consecutive_failures",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
+  {
+    table: "scheduled_job_runs",
+    column: "last_success_at",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -3833,6 +3846,25 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Ownership floor (0528): a pod has exactly one owner. Without this trigger
+  // a second `owner` row in the pod-admin space is accepted silently, and
+  // "who owns this pod" has two answers (founder, 15 Dec 2026).
+  const oneOwner = await sql<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_trigger
+       WHERE tgname = 'trg_pod_admin_one_owner'
+         AND NOT tgisinternal
+    ) AS present
+  `;
+  if (!oneOwner[0]?.present) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the one-owner trigger " +
+        "'trg_pod_admin_one_owner' is missing (migration " +
+        "0528_pod_admin_one_owner.sql). A pod could get a second owner; the " +
+        "pod refuses to start."
     );
   }
 

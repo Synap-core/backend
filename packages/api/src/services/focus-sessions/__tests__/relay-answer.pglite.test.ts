@@ -63,6 +63,8 @@ const h = vi.hoisted(() => ({
   }>,
   /** Decisions a relay PROPOSED (`proposeRelayedDecision`). */
   proposals: [] as Array<Record<string, unknown>>,
+  /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
+  failOwe: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -102,10 +104,14 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
-    ...captureOwedFacts(actual, (f) => {
-      h.effects.push(f);
-      h.events.push({ type: f.type, data: f.data });
-    }),
+    ...captureOwedFacts(
+      actual,
+      (f) => {
+        h.effects.push(f);
+        h.events.push({ type: f.type, data: f.data });
+      },
+      { failType: () => h.failOwe }
+    ),
     emitSideEffects: async (p: Record<string, unknown>) => {
       h.effects.push(p);
     },
@@ -382,6 +388,7 @@ describe("the relay door", () => {
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {
+    h.failOwe = null;
     h.events.length = 0;
     h.effects.length = 0;
     h.triggers.length = 0;
@@ -755,6 +762,48 @@ describe("the relay door", () => {
     expect(s.status).toBeUndefined();
   });
 
+  it("WITHDRAW owes its event in its own transaction: a failed owe closes nothing and hands nothing back (W-a)", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
+    h.failOwe = FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE;
+    const res = await relay(sessionId, {
+      disposition: "withdrawn",
+      messageId: qid,
+      note: "found it myself",
+    });
+    expect(res.status).not.toBe(200);
+    // Rolled back with the owe: the question is open, the slot the person's.
+    expect((await roomPost(qid)).closed).toBeUndefined();
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect(
+      h.events.filter(
+        (e) => e.type === FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE
+      )
+    ).toEqual([]);
+  });
+
+  it("NOT WHAT I SAID owes its correction in its own transaction: a failed owe leaves the relay as it was (W-a)", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await ask(channelId, { slotLabel: LABEL, ask: DEPLOY });
+    await relay(sessionId, {
+      disposition: "answered",
+      messageId: qid,
+      quote: "yes",
+      value: { type: "confirm", confirmed: true },
+    });
+    expect((await slot(sessionId)).pendingRelay).toBeDefined();
+    h.failOwe = FOCUS_SESSION_RELAY_CORRECTED_EVENT_TYPE;
+    const res = await personAnswer(sessionId, {
+      expectedLabel: LABEL,
+      rejectRelayed: true,
+    });
+    expect(res.status).not.toBe(200);
+    // The slot's half and the room's half both stand: nothing was corrected.
+    expect((await slot(sessionId)).pendingRelay).toBeDefined();
+    expect((await roomPost(qid)).pendingRelay).toBeDefined();
+    expect(corrected()).toEqual([]);
+  });
+
   it("WHO and WHICH: an exact address, the asker only, an agent key only; quote and note required", async () => {
     const { sessionId, channelId } = await seed();
     const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
@@ -1047,7 +1096,11 @@ describe("the relay door", () => {
   });
 
   it("WITHDRAW by slot, with no room question, keeps its note on the record", async () => {
+    // The fact carries the session's space, as every slot fact does (a fact
+    // with none never reaches the automation matcher).
+    const space = randomUUID();
     const { sessionId } = await seed({
+      workspaceId: space,
       outputs: [
         {
           kind: "document",
@@ -1074,6 +1127,11 @@ describe("the relay door", () => {
       (e) => e.type === FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE
     );
     expect(withdrawn).toHaveLength(1);
+    expect(
+      h.effects.find(
+        (e) => e.type === FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE
+      )?.workspaceId
+    ).toBe(space);
     expect(withdrawn[0]!.data).toMatchObject({
       sessionId,
       expectedLabel: LABEL,

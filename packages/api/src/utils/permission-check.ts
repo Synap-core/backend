@@ -2379,13 +2379,15 @@ async function evaluatePermission(
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's
         // grant refusal, so it files the key's ONE request and its owner sees
         // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
-        // could not run 21c5b6 / 2d35c3). Best-effort, never awaited.
-        if (gov.missingPermission) {
+        // could not run 21c5b6 / 2d35c3). Awaited (it never rejects): a run's
+        // turn end reads this record to fail the run, so it must land before
+        // the refused call answers. A dry run records nothing.
+        if (gov.missingPermission && !dryRun) {
           const missingPermission = gov.missingPermission;
           // An app's key: recorded, no request (an app's access is changed
           // on its page), as at the grant rung.
           const app = !!getRequestGrant()?.clientId;
-          void import("../services/access-requests/refusals.js")
+          await import("../services/access-requests/refusals.js")
             .then(({ noteAccessRefusal }) =>
               noteAccessRefusal({
                 // The calling key, read inside (`getRequestApiKeyId`).

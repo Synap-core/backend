@@ -12,7 +12,6 @@ import {
   and,
   db,
   eq,
-  focusSessions,
   getActingAgentUserId,
   getRequestGrant,
   getWorkspaceMembership,
@@ -36,7 +35,6 @@ import {
   proposalSessionIds,
   unreadableProposalSessionIds,
 } from "../../services/proposals/session-content-redaction.js";
-import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import {
   installProposalScope,
   proposalInstallsPackage,
@@ -1111,14 +1109,12 @@ export const FILER_INACTIVE_AFTER_DAYS = 14;
  * both, `agent-reject-rule.pglite.test.ts`). Report e09a9c: the tool text
  * said "Another's is REJECTED" while this floor refused every one.
  */
-export const AGENT_REJECT_RULE = `An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for ${FILER_INACTIVE_AFTER_DAYS} days; a person decides every other one.`;
+export const AGENT_REJECT_RULE = `An agent may reject its own proposals, and another agent's pending one only when its agent has been inactive for ${FILER_INACTIVE_AFTER_DAYS} days; a person decides every other one.`;
 
 /** What the reject rule reads of another agent's request ({@link readAnothersRequestStanding}). */
 export interface AnothersRequestStanding {
   /** It is still pending (a failed or decided one is a person's). */
   pending: boolean;
-  /** Its session has ended (`isTerminalSessionStatus`); false with no session. */
-  sessionEnded: boolean;
   /** The filer's latest call on any of its keys; null = never seen (not measured). */
   filerLastSeenAt: string | null;
   now: Date;
@@ -1126,13 +1122,15 @@ export interface AnothersRequestStanding {
 
 /**
  * May an agent reject ANOTHER agent's request with this standing? Only a
- * pending one, and only when nobody is left to answer for it: its session
- * ended, or its filer has been inactive {@link FILER_INACTIVE_AFTER_DAYS}
- * days. A filer never seen is not measured, never "inactive". Pure.
+ * pending one, and only when nobody is left to answer for it: its filer has
+ * been inactive {@link FILER_INACTIVE_AFTER_DAYS} days. A filer never seen is
+ * not measured, never "inactive". Its session having ended is NOT enough
+ * (founder default, 14 Dec 2026, decision proposal 95ba16f9): agents file a
+ * request and then close their session, and the person decides it later, so
+ * "session ended" would hand nearly every request to any agent. Pure.
  */
 export function anothersRequestIsOrphaned(s: AnothersRequestStanding): boolean {
   if (!s.pending) return false;
-  if (s.sessionEnded) return true;
   if (!s.filerLastSeenAt) return false;
   const seen = Date.parse(s.filerLastSeenAt);
   return (
@@ -1145,9 +1143,9 @@ export function anothersRequestIsOrphaned(s: AnothersRequestStanding): boolean {
  * Read the standing of another agent's request, ONLY when the reject rule
  * needs it: an agent key that is not full access, rejecting (never reopening)
  * a request another agent filed. Null otherwise, so a person's reject and an
- * agent's own withdraw read nothing more. Two point reads (its session's
- * status, its filer's key use); a failed read throws: "orphaned" and "could
- * not tell" are different facts, and the floor then refuses.
+ * agent's own withdraw read nothing more. One read (its filer's key use); a
+ * failed read throws: "orphaned" and "could not tell" are different facts,
+ * and the floor then refuses.
  */
 export async function readAnothersRequestStanding(
   proposal: {
@@ -1166,26 +1164,15 @@ export async function readAnothersRequestStanding(
   if (!filer || filer === actingAgentUserId) return null;
   const pending = proposal.status === "pending";
   if (!pending) {
-    return { pending, sessionEnded: false, filerLastSeenAt: null, now };
+    return { pending, filerLastSeenAt: null, now };
   }
   // Lazy: suites that mock `@synap/database` load this module without the
   // presence read's exports.
   const { loadAgentPresence } =
     await import("../../services/agent-presence.js");
-  const [session, presence] = await Promise.all([
-    proposal.sessionId
-      ? db
-          .select({ status: focusSessions.status })
-          .from(focusSessions)
-          .where(eq(focusSessions.id, proposal.sessionId))
-          .limit(1)
-          .then((rows) => rows[0] ?? null)
-      : Promise.resolve(null),
-    loadAgentPresence([filer], now),
-  ]);
+  const presence = await loadAgentPresence([filer], now);
   return {
     pending,
-    sessionEnded: session ? isTerminalSessionStatus(session.status) : false,
     filerLastSeenAt: presence.get(filer)?.lastSeenAt ?? null,
     now,
   };
@@ -1196,8 +1183,8 @@ export async function readAnothersRequestStanding(
  * authored (`proposals.agentUserId` = the request's acting agent) —
  * withdrawing or discarding its own work — and, by {@link AGENT_REJECT_RULE},
  * another agent's PENDING request that nobody is left to answer for (its
- * session ended, or its filer has been inactive {@link
- * FILER_INACTIVE_AFTER_DAYS} days: `standing`, read by {@link
+ * filer has been inactive {@link FILER_INACTIVE_AFTER_DAYS} days: `standing`,
+ * read by {@link
  * readAnothersRequestStanding}). Declining a person's proposal, or another
  * agent's live one, is a review decision, and the AI's limits never include
  * review. A person's key, a signed-in session and an UNBOUNDED full-access

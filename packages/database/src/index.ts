@@ -43,6 +43,7 @@ export * from "./services/user-provisioning.js";
 export * from "./services/pod-user-access.js";
 export * from "./services/identity-keepers.js";
 export * from "./services/pod-invite-scope.js";
+export * from "./services/pod-ownership-handover.js";
 export * from "./services/capture-routing.js";
 export * from "./services/workspace-resolution-service.js";
 export * from "./services/project-resolution-service.js";
@@ -516,6 +517,11 @@ export {
   type OwedEventRow,
 } from "./services/event-outbox.js";
 export {
+  recordScheduledJobRun,
+  SCHEDULED_JOB_ERROR_MAX_CHARS,
+  type ScheduledJobRunOutcome,
+} from "./services/scheduled-job-runs.js";
+export {
   recordInboundDelivery,
   claimInboundDelivery,
   settleInboundDelivery,
@@ -562,6 +568,7 @@ export {
 export {
   createNextOccurrence,
   findNextOccurrence,
+  countOpenInSeries,
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
@@ -618,14 +625,18 @@ export {
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
+  claimWait,
   createWait,
   createWaitProblem,
+  deferWait,
+  releaseWaitClaim,
   fireWait,
   lapseWait,
   settleWait,
   supersedeWait,
   waitRecordOf,
   type CreateWaitInput,
+  type ClaimWaitResult,
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
@@ -640,6 +651,7 @@ export {
   currentHoldOf,
   holdStillWaits,
   holdsWithoutWaits,
+  waitingResumeWaitsOf,
   isCheckGateHold,
   lockHeldSubject,
   type HoldsWithoutWaits,

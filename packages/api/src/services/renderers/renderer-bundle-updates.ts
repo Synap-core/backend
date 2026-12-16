@@ -58,6 +58,7 @@ import {
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import {
   RENDERER_BUNDLE_KIND,
+  effectiveDefaultPack,
   readRendererBundleChanges,
   rendererBundleChangesSince,
   type RendererBundleChange,
@@ -94,7 +95,6 @@ import {
   SYNAP_RENDERERS_SLUG,
 } from "./official-renderer-bundle.js";
 import {
-  effectiveDefaultPack,
   readRendererPackChoices,
   readRendererPacks,
 } from "./renderer-pack-choices.js";
@@ -217,7 +217,7 @@ async function recordHold(
   });
 }
 
-/** The pod's default pack (the chosen default, else the only pack), if any. */
+/** The pod's default pack (`effectiveDefaultPack`: the chosen one, else the oldest install), if any. */
 async function defaultPackSlug(): Promise<string | null> {
   const [packs, choices] = await Promise.all([
     readRendererPacks(),
@@ -302,9 +302,11 @@ export async function syncRendererBundleUpdates(input: {
   const synapInstalled = packs.some((p) => p.slug === SYNAP_RENDERERS_SLUG);
   let synap: RendererBundleSyncOutcome;
   if (!synapInstalled && packs.length > 0) {
-    const holder =
-      effectiveDefaultPack(packs, await readRendererPackChoices())?.slug ??
-      packs[0]!.slug;
+    // `packs` is not empty here, so the one rule names a pack.
+    const holder = effectiveDefaultPack(
+      packs,
+      await readRendererPackChoices()
+    )!.slug;
     synap = { kind: "other-bundle", holder };
   } else {
     synap = await syncOneRendererBundle(SYNAP_RENDERERS_SLUG, input);

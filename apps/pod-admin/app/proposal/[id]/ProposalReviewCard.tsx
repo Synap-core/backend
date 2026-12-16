@@ -47,6 +47,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Check, Clock, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   deriveDuplicateReview,
+  isItemPackProposal,
   needsIdentityChoice,
   proposalRequesterParts,
   type ProposalPrincipalView,
@@ -99,6 +100,7 @@ import { proposalPageT, type OutcomeKey } from "./copy";
 import { DeferredWritesList } from "./DeferredWritesList";
 import { CleanupPackReview } from "./CleanupPackReview";
 import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
+import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
 import {
@@ -767,11 +769,14 @@ export function ProposalReviewBody({
   /* A cleanup pack (pod health): each item reviewed on its own, its
      decision written through the pod's per-item doors, its outcome and Undo
      once applied (`CleanupPackReview`). The pack's own Approve / Reject stay
-     the decision bar's. */
-  const cleanupPack =
-    !appConnect && isCleanupPack(p)
+     the decision bar's. An update pack (a batch update's items) is reviewed
+     the same way; its target is the pack's own id, no object to read. */
+  const itemPack = !appConnect && isItemPackProposal(p);
+  const cleanupPack = !itemPack
+    ? null
+    : isCleanupPack(p)
       ? deriveCleanupPackReview({ status, data: p.data }, new Date())
-      : null;
+      : deriveUpdatePackReview({ status, data: p.data });
   const deferredWrites =
     appConnect || cleanupPack
       ? null
@@ -803,7 +808,7 @@ export function ProposalReviewBody({
   const defs = useRecordDefinitions({
     createKind,
     targetEntityId:
-      graph || action === "create"
+      graph || itemPack || action === "create"
         ? null
         : p.targetType === "entity"
           ? (p.targetId ?? null)
@@ -1231,7 +1236,7 @@ export function ProposalReviewBody({
      slot, a removal struck. While it is to decide, the entity as it is now
      is read on the reader's floor: a reader it refuses sees only what the
      request sets. A capture draws one frame per item, each with Leave out. */
-  const entityTarget = !graph && p.targetType === "entity";
+  const entityTarget = !graph && !itemPack && p.targetType === "entity";
   const target = actionable ? defs.target : null;
   const sourceByRef = new Map(
     graphItems.flatMap((item) =>

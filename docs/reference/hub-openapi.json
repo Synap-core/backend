@@ -3020,7 +3020,7 @@
           "class": { "$ref": "#/components/schemas/ProposalClass" },
           "lifetimeHours": {
             "type": ["number", "null"],
-            "description": "Hours this proposal stays answerable once its context is gone. `null` for every class that never expires; only `ephemeral` has one."
+            "description": "Hours this proposal stays answerable once its context is gone. `null` for every class with no class lifetime; only `ephemeral` has one. A pending `objectWork` request still ends unanswered 14 days after its last touch (its `fate.endsAt`)."
           },
           "setup": { "$ref": "#/components/schemas/ProposalSetup" },
           "fate": { "$ref": "#/components/schemas/ProposalFate" },
@@ -3169,7 +3169,8 @@
           {
             "type": "object",
             "properties": {
-              "kind": { "type": "string", "enum": ["until_decided"] }
+              "kind": { "type": "string", "enum": ["until_decided"] },
+              "endsAt": { "type": "string" }
             },
             "required": ["kind"]
           },
@@ -3177,7 +3178,8 @@
             "type": "object",
             "properties": {
               "kind": { "type": "string", "enum": ["review_later"] },
-              "since": { "type": "string" }
+              "since": { "type": "string" },
+              "endsAt": { "type": "string" }
             },
             "required": ["kind", "since"]
           }
@@ -3235,7 +3237,7 @@
           "class": { "$ref": "#/components/schemas/ProposalClass" },
           "lifetimeHours": {
             "type": ["number", "null"],
-            "description": "Hours this proposal stays answerable once its context is gone. `null` for every class that never expires; only `ephemeral` has one."
+            "description": "Hours this proposal stays answerable once its context is gone. `null` for every class with no class lifetime; only `ephemeral` has one. A pending `objectWork` request still ends unanswered 14 days after its last touch (its `fate.endsAt`)."
           },
           "package": {
             "type": "string",
@@ -43598,6 +43600,7 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "subjectKey": { "type": "string", "maxLength": 200 },
                         "ref": {
                           "anyOf": [
                             {
@@ -44569,6 +44572,11 @@
                           },
                           "required": ["sessionId", "key"],
                           "additionalProperties": false
+                        },
+                        "parkedAt": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
@@ -48136,6 +48144,7 @@
                           "minLength": 1,
                           "maxLength": 200
                         },
+                        "subjectKey": { "type": "string", "maxLength": 200 },
                         "ref": {
                           "anyOf": [
                             {
@@ -49107,6 +49116,11 @@
                           },
                           "required": ["sessionId", "key"],
                           "additionalProperties": false
+                        },
+                        "parkedAt": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },

@@ -27,6 +27,15 @@ export interface RepositoryConfig {
  * Handles automatic event emission for completed operations
  * Uses UnifiedEvent system for type safety
  */
+/**
+ * The id and time a repository echo is appended under, when its caller owes
+ * the same fact (see `emitCompleted`).
+ */
+export interface EchoReceipt {
+  id: string;
+  at: Date;
+}
+
 export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
   constructor(
     protected db: any, // Drizzle DB instance
@@ -38,10 +47,17 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
    * Emit a completed event after successful DB operation
    * Uses UnifiedEvent system for type safety
    */
+  /**
+   * `echo`: the id and time to append the row under, when the caller OWES the
+   * same fact through the event outbox (`oweEvent` with that id and `at`): the
+   * owed delivery then adopts this row as the fact's ONE `events` row instead
+   * of appending a second (durable events W-a).
+   */
   protected async emitCompleted(
     action: EventAction,
     data: Partial<TEntity> & { id: string },
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<void> {
     const subjectType = this.config.subjectType as SubjectType;
 
@@ -58,6 +74,10 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
 
     // Convert to SynapEvent format for database storage
     const synapEvent = unifiedEventToSynapEvent(unifiedEvent);
+    if (echo) {
+      synapEvent.id = echo.id;
+      synapEvent.timestamp = echo.at;
+    }
 
     // WHO wrote it. Inside an agent key's request (`runWithActingAgent`, the
     // key-auth doors) this write is the agent's, so the echo names it.

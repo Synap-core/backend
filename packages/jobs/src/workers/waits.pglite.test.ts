@@ -13,7 +13,15 @@
  * fact and an answer through `wakeWaits`, a date and a lapse through the
  * minute tick, and every pause through its birth check.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  afterEach,
+  beforeAll,
+  beforeEach,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,6 +33,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   sent: [] as Array<{ queue: string; data: unknown; options: unknown }>,
+  /** Every send, never drained (a delayed job is read off it). */
+  history: [] as Array<{ queue: string; data: unknown; options: unknown }>,
   latest: null as null | { availableSince: string | null; checkedAt: string },
   followUps: [] as Array<Record<string, unknown>>,
 }));
@@ -55,6 +65,7 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({
     send: async (queue: string, data: unknown, options: unknown) => {
       h.sent.push({ queue, data, options });
+      h.history.push({ queue, data, options });
       return "job";
     },
   }),
@@ -67,7 +78,9 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   events,
   focusSessions,
+  healthSnapshots,
   lifecycleTransitionOutbox,
+  podSettings,
   projectTracks,
   projects,
   proposals,
@@ -85,13 +98,24 @@ import {
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { HOLD_RESUME_SAFETY_LAPSE_DAYS } from "@synap/database";
-import { handleHoldResume, registerHoldResumeFollowUp } from "./hold-resume.js";
+import {
+  AI_HOLD_RETRY_AFTER_S,
+  HOLD_RESUME_EVALUATION_SETTING,
+  HOLD_RESUME_OFF_CLEAN_DAYS,
+  HOLDS_WITHOUT_WAIT_METRIC,
+  handleHoldResume,
+  holdResumeSwitch,
+  registerAiHeldGateRegrader,
+  registerHoldResumeFollowUp,
+  resetHoldResumeSwitchForTests,
+} from "./hold-resume.js";
 import {
   WAITS_QUEUE,
   WAITS_SWEEP_MINUTE,
   evaluateWait,
   handleWaits,
   registerWaitEffect,
+  regradeGateWaitEffect,
   waitsReactor,
   type WaitEffectInput,
   type WaitsJobData,
@@ -174,6 +198,8 @@ const movesOf = async (id: string) =>
       [id]
     )
   ).rows.map((r) => r.transition);
+const waitRow = async (id: string) =>
+  (await q<WaitRow>(`select * from waits where id = $1`, [id])).rows[0]!;
 const waitEvents = async (waitId: string) =>
   (
     await q<{ type: string }>(
@@ -265,7 +291,10 @@ beforeAll(async () => {
   for (const t of [
     events,
     focusSessions,
+    healthSnapshots,
     lifecycleTransitionOutbox,
+    // hold-resume's switch-off is asked by a pod setting.
+    podSettings,
     // A session's end fences its worker runs (0510, `fenceSessionRuns`).
     sessionRunners,
     projects,
@@ -1132,8 +1161,6 @@ describe("W-seam: an effect registered from outside fires for any origin", () =>
     if (r.status !== "created") throw new Error(`fixture wait: ${r.status}`);
     return r.wait.id;
   }
-  const waitRow = async (id: string) =>
-    (await q<WaitRow>(`select * from waits where id = $1`, [id])).rows[0]!;
   const goalOf = async (id: string) =>
     (
       await q<{ goal: string }>(
@@ -1400,6 +1427,653 @@ describe("W-seam: an effect registered from outside fires for any origin", () =>
         subjectId: waiter,
       });
       expect((await resumeWaitOf(waiter))!.state).toBe("fired");
+    } finally {
+      registerWaitEffect("regrade_gate", null);
+    }
+  });
+});
+
+describe("W-off-a/b: a check gate's Wait re-grades it, once, beside hold-resume", () => {
+  /** What the api's regrader does for each session (default: still held). */
+  let grade: (sessionId: string) => Promise<"passed" | "held" | "not_gate">;
+  let graded: string[] = [];
+  const gradesOf = (id: string) => graded.filter((g) => g === id).length;
+
+  beforeAll(() => {
+    registerAiHeldGateRegrader(async (held) => {
+      graded.push(held.sessionId);
+      return grade(held.sessionId);
+    });
+  });
+  beforeEach(() => {
+    graded = [];
+    grade = async () => "held";
+    h.history = [];
+    registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+    // AI back by the pull, checked after every pause below.
+    h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
+  });
+  afterEach(() => {
+    registerWaitEffect("regrade_gate", null);
+  });
+
+  async function gate(): Promise<{ id: string; waitId: string }> {
+    const id = await session();
+    await pause(id, { moves: "ai:available" }, { ref: "check:review" });
+    const wait = await resumeWaitOf(id);
+    expect(wait!.then).toEqual({ kind: "regrade_gate" });
+    return { id, waitId: wait!.id };
+  }
+  /** The fan-out AI coming back makes, drained: the Wait's grade. */
+  async function aiBack(now = new Date()): Promise<string[]> {
+    await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
+    return drain(now);
+  }
+
+  it("the Wait grades first: hold-resume, woken by the same fact, finds it claimed and does not grade again", async () => {
+    const { id, waitId } = await gate();
+    expect(await aiBack()).toContain("deferred");
+    expect(gradesOf(id)).toBe(1);
+    await handleHoldResume({ devFact: "ai:available" });
+    expect(gradesOf(id)).toBe(1);
+    expect(await statusOf(id)).toBe("paused");
+    expect((await waitRow(waitId)).state).toBe("waiting");
+  });
+
+  it("the race: the Wait and hold-resume, woken by the same fact at once, run the judge exactly once", async () => {
+    const { id } = await gate();
+    await Promise.all([
+      aiBack(),
+      handleHoldResume({ devFact: "ai:available" }),
+    ]);
+    expect(gradesOf(id)).toBe(1);
+    expect(await statusOf(id)).toBe("paused");
+  });
+
+  it("hold-resume grades first: the Wait, woken by the same fact, finds it claimed and does not grade again", async () => {
+    const { id } = await gate();
+    await handleHoldResume({ devFact: "ai:available" });
+    expect(gradesOf(id)).toBe(1);
+    expect(await aiBack()).toContain("deferred");
+    expect(gradesOf(id)).toBe(1);
+  });
+
+  it("still held on the same hold: the Wait is judged again after the AI service's cache (its own delayed job), and a pass then fires it, with no hold-resume", async () => {
+    const { id, waitId } = await gate();
+    const now = new Date();
+    await aiBack(now);
+    expect(gradesOf(id)).toBe(1);
+    const again = h.history.find(
+      (x) =>
+        x.queue === WAITS_QUEUE &&
+        (x.data as { waitId?: string }).waitId === waitId &&
+        (x.options as { startAfter?: number } | null)?.startAfter != null
+    );
+    expect(again).toMatchObject({
+      data: { waitId, eventId: null, why: "due" },
+      options: {
+        startAfter: AI_HOLD_RETRY_AFTER_S,
+        singletonSeconds: AI_HOLD_RETRY_AFTER_S,
+      },
+    });
+    expect(new Date((await waitRow(waitId)).until_at!).getTime()).toBe(
+      now.getTime() + AI_HOLD_RETRY_AFTER_S * 1000
+    );
+    // Before its time, a wake grades nothing.
+    expect(
+      await handleWaits(
+        again!.data as WaitsJobData,
+        new Date(now.getTime() + 60_000)
+      )
+    ).toBe("deferred");
+    expect(gradesOf(id)).toBe(1);
+    // Its time: the AI service caught up, the check passes.
+    grade = async (sessionId) => {
+      await setSessionStatus(db, {
+        sessionId,
+        from: "paused",
+        to: "active",
+        actor: { kind: "system" },
+      });
+      return "passed";
+    };
+    expect(
+      await handleWaits(
+        again!.data as WaitsJobData,
+        new Date(now.getTime() + (AI_HOLD_RETRY_AFTER_S + 1) * 1000)
+      )
+    ).toBe("fired");
+    expect(gradesOf(id)).toBe(2);
+    expect(await statusOf(id)).toBe("active");
+    expect(await waitRow(waitId)).toMatchObject({
+      state: "fired",
+      outcome_code: "met",
+    });
+  });
+
+  it("a grade that replaced the hold (re-held at the check) ends the old Wait as replaced; the new hold has its own", async () => {
+    const { id, waitId } = await gate();
+    grade = async (sessionId) => {
+      await setSessionStatus(db, {
+        sessionId,
+        from: "paused",
+        to: "paused",
+        rehold: true,
+        actor: { kind: "system" },
+        hold: {
+          on: "thing",
+          ref: "check:review",
+          until: { date: at(DAY) },
+        },
+      });
+      return "held";
+    };
+    // The re-hold is a pause door: it ends the Wait of the hold it replaces
+    // (cancelled, hold_replaced) in its own transaction, so the grade's
+    // fire finds it ended.
+    expect(await aiBack()).toContain("ended");
+    expect(gradesOf(id)).toBe(1);
+    expect(await waitRow(waitId)).toMatchObject({
+      state: "cancelled",
+      outcome_code: "hold_replaced",
+    });
+    const fresh = await resumeWaitOf(id);
+    expect(fresh).toMatchObject({
+      state: "waiting",
+      then: { kind: "regrade_gate" },
+    });
+    expect(fresh!.id).not.toBe(waitId);
+  });
+
+  it("no longer at its gate (not_gate): the Wait ends superseded, left_pause", async () => {
+    const { id, waitId } = await gate();
+    grade = async () => "not_gate";
+    expect(await aiBack()).toContain("superseded");
+    expect(gradesOf(id)).toBe(1);
+    expect(await waitRow(waitId)).toMatchObject({
+      state: "superseded",
+      outcome_code: "left_pause",
+    });
+  });
+
+  it.each(["passes", "is re-held"] as const)(
+    "the Wait ends first while hold-resume grades another gate (it %s): hold-resume finds its listed hold stale and does not grade it (review of #1952)",
+    async (how) => {
+      const a = await gate();
+      const b = await gate();
+      const seen: { first?: string } = {};
+      grade = async (sessionId) => {
+        if (!seen.first) {
+          seen.first = sessionId;
+          // Meanwhile the OTHER gate's own Wait grades it (this gate's Wait
+          // is claimed by hold-resume: deferred).
+          await aiBack();
+          return "held";
+        }
+        if (how === "passes") {
+          await setSessionStatus(db, {
+            sessionId,
+            from: "paused",
+            to: "active",
+            actor: { kind: "system" },
+          });
+          return "passed";
+        }
+        await setSessionStatus(db, {
+          sessionId,
+          from: "paused",
+          to: "paused",
+          rehold: true,
+          actor: { kind: "system" },
+          hold: {
+            on: "thing",
+            ref: "check:review",
+            until: { date: at(DAY) },
+          },
+        });
+        return "held";
+      };
+      await handleHoldResume({ devFact: "ai:available" });
+      const other = seen.first === a.id ? b : a;
+      expect(gradesOf(seen.first!)).toBe(1);
+      // Graded once, by its Wait: hold-resume's claim found the Wait ended
+      // and the hold it listed gone, so the judge was not called again.
+      expect(gradesOf(other.id)).toBe(1);
+      expect(await waitRow(other.waitId)).toMatchObject(
+        how === "passes"
+          ? { state: "fired" }
+          : { state: "cancelled", outcome_code: "hold_replaced" }
+      );
+    }
+  );
+
+  it("a slow sweep: each claim's lease counts from the claim, not the job's start, so the Wait's own job cannot grade the same gate in parallel (review of #1952)", async () => {
+    const a = await gate();
+    const b = await gate();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const seen: { first?: string } = {};
+      grade = async (sessionId) => {
+        if (!seen.first) {
+          seen.first = sessionId;
+          // This judge call took longer than a whole lease.
+          vi.setSystemTime(Date.now() + (AI_HOLD_RETRY_AFTER_S + 30) * 1000);
+        }
+        return "held";
+      };
+      await handleHoldResume({ devFact: "ai:available" }, new Date());
+      const second = seen.first === a.id ? b : a;
+      expect(gradesOf(second.id)).toBe(1);
+      const leaseEnd = new Date(
+        (await waitRow(second.waitId)).until_at!
+      ).getTime();
+      expect(leaseEnd).toBeGreaterThanOrEqual(
+        Date.now() + (AI_HOLD_RETRY_AFTER_S - 1) * 1000
+      );
+      // The Wait's own job, right now: the second gate is still claimed.
+      await aiBack(new Date());
+      expect(gradesOf(second.id)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a claim that ran out on a Wait whose fact is no longer in is released: the minute tick stops sending it every minute (review of #1952)", async () => {
+    const { id, waitId } = await gate();
+    const now = new Date();
+    await handleHoldResume({ devFact: "ai:available" }, now);
+    expect(gradesOf(id)).toBe(1);
+    expect((await waitRow(waitId)).until_at).not.toBeNull();
+    // AI went away again; the claim ran out; the tick sends it.
+    h.latest = null;
+    const after = new Date(now.getTime() + (AI_HOLD_RETRY_AFTER_S + 1) * 1000);
+    expect(
+      await handleWaits({ waitId, eventId: null, why: "due" }, after)
+    ).toBe("waiting");
+    expect(await waitRow(waitId)).toMatchObject({
+      state: "waiting",
+      until_at: null,
+    });
+    expect(gradesOf(id)).toBe(1);
+  });
+});
+
+describe("W-off: hold-resume's evaluation switched off, only once its rule is met", () => {
+  /** One reading of the metric `daysAgo` days back (value null = not measured). */
+  async function reading(
+    daysAgo: number,
+    value: number | null,
+    now = new Date()
+  ) {
+    await q(
+      `insert into health_snapshots (id, metric_key, section, value, exact, mark, reason, detail, at)
+       values ($1, $2, 'work', $3, true, 'ok', 'r', '{}'::jsonb, $4)`,
+      [
+        randomUUID(),
+        HOLDS_WITHOUT_WAIT_METRIC,
+        value,
+        new Date(now.getTime() - daysAgo * DAY).toISOString(),
+      ]
+    );
+  }
+  /** The pod's owner asks the switch (the pod setting; null = no row). */
+  async function ask(value: unknown) {
+    await q(`delete from pod_settings`);
+    if (value === null) return;
+    // The test DDL gives the uuid key no default: the row names its id.
+    await q(`insert into pod_settings (id, settings) values ($1, $2::jsonb)`, [
+      randomUUID(),
+      JSON.stringify({ [HOLD_RESUME_EVALUATION_SETTING]: value }),
+    ]);
+  }
+  /** A clean week: one 0 a day, the oldest 8 days back. */
+  async function cleanWeek(now = new Date()) {
+    for (let d = 0; d <= HOLD_RESUME_OFF_CLEAN_DAYS; d++) {
+      await reading(d + 0.01, 0, now);
+    }
+  }
+
+  beforeEach(async () => {
+    resetHoldResumeSwitchForTests();
+    await q(`delete from health_snapshots`);
+  });
+  afterEach(async () => {
+    await q(`delete from pod_settings`);
+    resetHoldResumeSwitchForTests();
+  });
+
+  it("not asked: on, whatever the readings say", async () => {
+    await cleanWeek();
+    expect(await holdResumeSwitch(new Date(), null)).toMatchObject({
+      off: false,
+    });
+  });
+
+  it("asked, but the rule is not met: stays on (fail closed: too young a record, a gap, a reading not 0, a reading not measured)", async () => {
+    const asked = "off";
+    // No record at all.
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
+    // Read daily for 3 days only: nothing before the window.
+    for (let d = 0; d < 3; d++) await reading(d + 0.01, 0);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
+    // A clean week, but one reading was not 0.
+    await q(`delete from health_snapshots`);
+    await cleanWeek();
+    await reading(2.5, 1);
+    expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
+      off: false,
+      reason: expect.stringContaining("not 0"),
+    });
+    // ...or could not be measured.
+    await q(`delete from health_snapshots`);
+    await cleanWeek();
+    await reading(2.5, null);
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
+    // An old record, but a day with no reading inside the week: a gap.
+    await q(`delete from health_snapshots`);
+    for (let d = 0; d <= HOLD_RESUME_OFF_CLEAN_DAYS; d++) {
+      if (d !== 3) await reading(d + 0.01, 0);
+    }
+    expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
+      off: false,
+      reason: expect.stringContaining("a gap is not a 0"),
+    });
+    // The tick stopped: the newest reading is 2 days old.
+    await q(`delete from health_snapshots`);
+    for (let d = 2; d <= HOLD_RESUME_OFF_CLEAN_DAYS + 1; d++) {
+      await reading(d + 0.01, 0);
+    }
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
+    // The rule met.
+    await q(`delete from health_snapshots`);
+    await cleanWeek();
+    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(true);
+  });
+
+  it("asked before its rule is met, hold-resume still resumes a hold", async () => {
+    await ask("off");
+    for (let d = 0; d < 3; d++) await reading(d + 0.01, 0);
+    const waiter = await session();
+    await pause(waiter, { date: at(30_000) });
+    await handleHoldResume({}, new Date(Date.now() + 60_000));
+    expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("switched off: hold-resume resumes nothing, and every kind of hold resumes through its Waits alone (move, PR, main, job, answer, proposal, date, AI); a depth-capped pause stays paused with its notice", async () => {
+    await ask("off");
+    await cleanWeek();
+    expect((await holdResumeSwitch()).off).toBe(true);
+    const later = offSweep(new Date(Date.now() + 60_000));
+    const soon = (ms: number) => new Date(Date.now() + ms);
+    const fact = async (type: string, data: unknown, when: Date) => {
+      const id = randomUUID();
+      await q(
+        `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
+         values ($1, $2, 'u1', $3, 'observation', $4::jsonb, $5)`,
+        [id, type, randomUUID(), JSON.stringify(data), when.toISOString()]
+      );
+      return id;
+    };
+    const REPO = "acme/switch-off";
+    h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
+
+    // The pauses, each on one kind.
+    const thing = await session();
+    const onMove = await session();
+    await pause(onMove, { moves: `focus_session:${thing}` });
+    const onPr = await session();
+    await pause(onPr, { moves: `pr:${REPO}#5` });
+    const onMain = await session();
+    await pause(onMain, { moves: `main:${REPO}` });
+    const onJob = await session();
+    await pause(onJob, { moves: "job:switch-off" });
+    const onAnswer = await session("active", "u1", [
+      { key: "host", label: "Host", owner: "human" },
+    ]);
+    await pause(onAnswer, { moves: `answer:${onAnswer}/host` });
+    const onProposal = await session();
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, target_type, proposal_type, data, status, session_id, created_at, updated_at)
+       values ($1, 'entity', 'create', '{}'::jsonb, 'pending', $2, now(), now())`,
+      [proposalId, onProposal]
+    );
+    await pause(onProposal, { moves: `proposal:${proposalId}` });
+    const onDate = await session();
+    await pause(onDate, { date: at(30_000) });
+    const onAi = await session();
+    await pause(onAi, { moves: "ai:available" });
+    const capped = await session();
+    const deepThing = await session();
+    await pause(capped, { moves: `focus_session:${deepThing}` });
+    const all = [
+      onMove,
+      onPr,
+      onMain,
+      onJob,
+      onAnswer,
+      onProposal,
+      onDate,
+      onAi,
+    ];
+    h.sent = [];
+
+    // The facts.
+    const moved = (
+      await setSessionStatus(db, {
+        sessionId: thing,
+        from: "active",
+        to: "closed",
+        actor: HUMAN,
+      })
+    ).transitions[0]!;
+    const prFact = await fact(
+      "dev.pr_merged",
+      {
+        repo: REPO,
+        number: 5,
+        url: `https://github.com/${REPO}/pull/5`,
+        intoDefault: true,
+      },
+      soon(1_000)
+    );
+    const mainFact = await fact(
+      "dev.repo_snapshot",
+      {
+        repo: REPO,
+        observedAt: soon(2_000).toISOString(),
+        main: { health: "ok" },
+      },
+      soon(2_000)
+    );
+    const jobFact = await fact(
+      "ci.finished",
+      {
+        repo: REPO,
+        sha: "b".repeat(40),
+        status: "success",
+        workflow: "devbox switch-off",
+      },
+      soon(3_000)
+    );
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        onAnswer,
+        JSON.stringify([
+          {
+            key: "host",
+            label: "Host",
+            owner: "human",
+            answer: { text: "Hetzner", answeredBy: "u1", answeredAt: at(0) },
+          },
+        ]),
+      ]
+    );
+    await q(`update proposals set status = 'approved' where id = $1`, [
+      proposalId,
+    ]);
+    const decided = {
+      transitionId: randomUUID(),
+      subjectType: "proposal",
+      subjectId: proposalId,
+      to: "approved",
+      category: "done",
+    } as unknown as AnyTransitionPayload;
+    const deep = (
+      await setSessionStatus(db, {
+        sessionId: deepThing,
+        from: "active",
+        to: "closed",
+        actor: { kind: "system" },
+        cause: {
+          by: "reaction",
+          reactionId: "r",
+          transitionId: "t-off-deep",
+          chainId: "off-deep",
+          depth: MAX_AUTOMATION_CHAIN_DEPTH,
+        },
+      })
+    ).transitions[0]!;
+
+    // hold-resume, every way it is woken: switched off, it resumes nothing.
+    await handleHoldResume({}, later);
+    await handleHoldResume({ devFact: `pr:${REPO}#5` }, later);
+    await handleHoldResume({ devFact: "ai:available" }, later);
+    await handleHoldResume({ waits: { sessionId: onAnswer } }, later);
+    for (const id of [...all, capped]) {
+      expect(await statusOf(id)).toBe("paused");
+    }
+
+    // The Waits, woken as production wakes them.
+    await deliver(moved);
+    await wakeWaits({ refs: [`pr:${REPO}#5`] }, { eventId: prFact });
+    await wakeWaits({ refs: [`main:${REPO}`] }, { eventId: mainFact });
+    await wakeWaits({ refs: ["job:switch-off"] }, { eventId: jobFact });
+    await wakeWaits({ answerSessionId: onAnswer }, { eventId: null });
+    await deliver(decided);
+    await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
+    await deliver(deep);
+    await handleWaits({}, later);
+    await drain(later);
+    for (const id of all) {
+      expect({ id, status: await statusOf(id) }).toEqual({
+        id,
+        status: "active",
+      });
+    }
+    // The depth-capped pause: never resumed (terminal), its owner's notice
+    // is the durable wait.superseded row (chain_depth).
+    expect(await statusOf(capped)).toBe("paused");
+    const cappedWait = await resumeWaitOf(capped);
+    expect(cappedWait).toMatchObject({
+      state: "superseded",
+      outcome_code: "chain_depth",
+    });
+    expect(await waitEvents(cappedWait!.id)).toEqual([
+      "wait.created",
+      "wait.superseded",
+    ]);
+  });
+
+  it("the switch is asked in any case: OFF, Off and off (spaces trimmed) all ask it; anything else does not", async () => {
+    await cleanWeek();
+    for (const v of ["OFF", "Off", " off "]) {
+      expect((await holdResumeSwitch(new Date(), v)).off).toBe(true);
+    }
+    for (const v of ["", "no", "of", "0"]) {
+      expect((await holdResumeSwitch(new Date(), v)).off).toBe(false);
+    }
+  });
+
+  it("the ask is a pod setting, read at runtime (never the env): no row, a value that is not a string, or anything but off keeps it on; the owner's off takes without a restart", async () => {
+    await cleanWeek();
+    await ask(null);
+    expect(await holdResumeSwitch()).toMatchObject({
+      off: false,
+      reason: "the switch-off was not asked",
+    });
+    for (const v of [true, 0, { off: true }, "on"]) {
+      await ask(v);
+      expect((await holdResumeSwitch()).off).toBe(false);
+    }
+    await ask("off");
+    expect((await holdResumeSwitch()).off).toBe(true);
+    // The owner turns it back on: the next read (no restart) answers on.
+    await ask("on");
+    expect((await holdResumeSwitch()).off).toBe(false);
+  });
+
+  it("switched off, a hold with NO Wait (its bind refused or failed) still resumes through hold-resume, never stranded; a hold with its Wait is left to the Wait", async () => {
+    await ask("OFF");
+    await cleanWeek();
+    expect((await holdResumeSwitch()).off).toBe(true);
+    const unbound = await session();
+    await pause(unbound, { date: at(30_000) });
+    // As a hold that lost its Wait after the switch: no Wait, no waitId.
+    await q(`delete from waits where subject_id = $1`, [unbound]);
+    await q(
+      `update lifecycle_transition_outbox
+          set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId')
+        where transition->>'subjectId' = $1`,
+      [unbound]
+    );
+    expect((await movesOf(unbound)).at(-1)!.hold!.waitId).toBeUndefined();
+    const bound = await session();
+    await pause(bound, { date: at(30_000) });
+    expect(await resumeWaitOf(bound)).toMatchObject({ state: "waiting" });
+
+    await handleHoldResume({}, new Date(Date.now() + 60_000));
+    expect(await statusOf(unbound)).toBe("active");
+    // The bound one is the Wait's: hold-resume left it.
+    expect(await statusOf(bound)).toBe("paused");
+    expect(await resumeWaitOf(bound)).toMatchObject({ state: "waiting" });
+  });
+
+  it("a hold recorded before W2 (no waitId) but served by a backfilled Wait is its Wait's: switched off, hold-resume neither grades nor resumes it; switched on, it claims that Wait before grading (review of #1953)", async () => {
+    const graded: string[] = [];
+    registerAiHeldGateRegrader(async (held) => {
+      graded.push(held.sessionId);
+      return "held";
+    });
+    registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+    h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
+    try {
+      /** As a pod whose hold predates W2: the Wait stands (backfilled), the hold names none. */
+      const preW2 = async (id: string) => {
+        await q(
+          `update lifecycle_transition_outbox
+              set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId')
+            where transition->>'subjectId' = $1`,
+          [id]
+        );
+        expect((await movesOf(id)).at(-1)!.hold!.waitId).toBeUndefined();
+        expect(await resumeWaitOf(id)).toMatchObject({ state: "waiting" });
+      };
+      const gateOn = await session();
+      await pause(gateOn, { moves: "ai:available" }, { ref: "check:review" });
+      await preW2(gateOn);
+      const dated = await session();
+      await pause(dated, { date: at(30_000) });
+      await preW2(dated);
+
+      // Switched on (the dual-run): hold-resume claims the found Wait, so
+      // the Wait, woken by the same fact, does not grade again.
+      await handleHoldResume({ devFact: "ai:available" });
+      expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
+      await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
+      expect(await drain()).toContain("deferred");
+      expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
+
+      // Switched off: both are their Waits'; hold-resume touches neither.
+      await ask("off");
+      resetHoldResumeSwitchForTests();
+      await cleanWeek();
+      const later = new Date(Date.now() + (AI_HOLD_RETRY_AFTER_S + 60) * 1000);
+      await handleHoldResume({ devFact: "ai:available" }, later);
+      await handleHoldResume({}, later);
+      expect(graded.filter((g) => g === gateOn)).toHaveLength(1);
+      expect(await statusOf(dated)).toBe("paused");
     } finally {
       registerWaitEffect("regrade_gate", null);
     }

@@ -1,16 +1,19 @@
 "use client";
 
 /**
- * The Views tab's reads of the pod-wide census (`views.adminList` layoutCounts)
- * and the installed renderers (`renderers.status`), and its source for the
- * Display page's "Needs attention" strip (`../../_lib/use-display-attention.ts`).
- * The tab's notice and the strip share these queries, so the strip costs no
- * extra request.
+ * The Views tab's reads of the census (`views.adminList` layoutCounts) of
+ * the scope Display was opened in (the whole pod, a space or a project:
+ * `useDisplayWhere`), and the installed renderers (`renderers.status`), and
+ * its source for the Display page's "Needs attention" strip
+ * (`../../_lib/use-display-attention.ts`). The tab's notice, the strip and
+ * the sidebar's count share these queries, so they cost no extra request.
  */
 import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import type { AttentionItem } from "../../_lib/attention";
+import { viewsCensusInput } from "../../_lib/console/display-where";
+import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { CATALOGS } from "./copy";
 import {
   undrawnSummary,
@@ -18,12 +21,12 @@ import {
   type UndrawnRead,
 } from "./views-model";
 
-/** The census (`limit: 1`: only its counts are read) and the renderers. */
+/** The scope's census and the renderers. */
 export function useUndrawnViews(): UndrawnRead & { retry: () => void } {
-  const census = trpc.views.adminList.useQuery(
-    { limit: 1 },
-    { staleTime: 60_000 }
-  );
+  const { scoped } = useDisplayWhere();
+  const census = trpc.views.adminList.useQuery(viewsCensusInput(scoped), {
+    staleTime: 60_000,
+  });
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const parsed = readRenderersStatus(status.data);
   const retry = () => {

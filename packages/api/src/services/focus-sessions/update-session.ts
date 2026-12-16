@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
 import {
   db,
   focusSessions,
@@ -181,7 +182,8 @@ import {
   type HandedRole,
 } from "./hand-role.js";
 import {
-  logSlotsAsked,
+  oweSlotsAsked,
+  posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
@@ -190,8 +192,19 @@ import {
   envelopeAdvisedMessage,
   envelopeShortfalls,
   fileAskList,
+  parkedBeforeFiling,
+  parkedMessage,
+  fieldsOnFileMessage,
+  formFieldsOnFile,
+  notAskedBeforeFiling,
+  notAskedMessage,
   type EnvelopeShortfall,
+  type FileAskContext,
 } from "./file-ask-list.js";
+import {
+  readFileAskContext,
+  tellRoomNotAskedAgain,
+} from "./file-ask-context.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -973,6 +986,12 @@ export const CLIENT_DECLARABLE_OUTPUT_FIELDS = [
   // DECLARED by the author, read only by the generate run, like
   // `relationToSubject`.
   "lands",
+  // WHICH subject the question is about, '<namespace>:<what>' (plan b4e8769a
+  // §11.4, lead decision 14 Dec): the asker's word, its format checked by
+  // the wire (`AskSubjectKeySchema`). It closes nothing and receipts
+  // nothing: the question door's checks (A4) read it, and only a ROUTINE
+  // question folds or reuses an answer on it, never a commitment.
+  "subjectKey",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 export const SERVER_STAMPED_OUTPUT_FIELDS = [
@@ -1038,14 +1057,13 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
-  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable,
-  // until the question door (`fileAsk`, A3) is their one writer: it checks an
-  // envelope first (a key's format, a wait on the asker's OWN session, a lapse
-  // at most 14 days out), which a wholesale patch would skip. An agent that
+  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable:
+  // the doors vet them first (a wait on the asker's OWN session, a lapse at
+  // most 14 days out), which a wholesale patch would skip. An agent that
   // could author them through a patch would keep its question alive past its
-  // lapse, close it on an event of another person's session, or file it under
-  // another question's subject.
-  "subjectKey",
+  // lapse or close it on an event of another person's session. (`subjectKey`
+  // is declarable: its format is the wire's, and what it may do is the
+  // question door's checks, A4.)
   "resolvesWhen",
   "lapsesAt",
   "onLapse",
@@ -1054,6 +1072,9 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // "merged" with no event and no question behind it.
   "resolvedBy",
   "mergedInto",
+  // Filed parked (A4 check 3): an agent that could author it would file a
+  // question with no card the person ever sees, or bring a parked one back.
+  "parkedAt",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -1110,6 +1131,9 @@ export const SERVER_OWNED_OUTPUT_FIELDS = [
   // Same erasure reason: renaming a sibling must not drop where a one-shot
   // playbook's draft lands.
   "lands",
+  // Same erasure reason: renaming a sibling must not drop the subject a
+  // question was filed under (the checks before filing read it, A4).
+  "subjectKey",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -2093,7 +2117,12 @@ export function applyOutputMutations(
    * `askedBy`: the agent the same callers name — stamped on every slot this
    * patch newly hands to the person (`stampAskProvenance`).
    */
-  opts: { keepUnlisted?: boolean; askedBy?: string | null } = {}
+  opts: {
+    keepUnlisted?: boolean;
+    askedBy?: string | null;
+    /** What the door read for the checks before filing (A4, `file-ask-context.ts`). */
+    context?: FileAskContext;
+  } = {}
 ): OutputMutationResult {
   // Wholesale replace goes through the ONE merge, so a client that sends back
   // the four fields it knows about cannot erase a delegation, a return note or
@@ -2219,6 +2248,7 @@ export function applyOutputMutations(
       fileAskList(current, next, {
         door: "output_mutations",
         provenance: { askedBy: opts.askedBy },
+        ...(opts.context ? { context: opts.context } : {}),
       })
     ),
     ...(completeOutput ? { completeOutput } : {}),
@@ -3166,6 +3196,28 @@ export async function updateFocusSession(
     }
   }
 
+  // THE CHECKS BEFORE FILING (A4): what they read, ONCE, before the lock
+  // (`file-ask-context.ts`); the step under the lock only reads this.
+  const askContext =
+    params.expectedOutputs !== undefined || params.addOutput
+      ? await readFileAskContext({
+          userId,
+          sessionId,
+          // The lives this door vetted and stamps after the step (check 3).
+          lives: params.askLife,
+          // Only what this write newly POSES is read for.
+          stored: Array.isArray(existing.expectedOutputs)
+            ? (existing.expectedOutputs as ExpectedOutput[])
+            : [],
+          slots: [
+            ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
+            ...(params.addOutput
+              ? [params.addOutput as unknown as ExpectedOutput]
+              : []),
+          ],
+        })
+      : undefined;
+
   // A title is ONE line of at most SESSION_TITLE_MAX — refused, never clipped.
   if (
     params.title !== undefined &&
@@ -3856,6 +3908,8 @@ export async function updateFocusSession(
   // The same locked base + result, for the needs-you notification below.
   let outputsBefore: OutputItem[] = [];
   let outputsAfter: OutputItem[] = [];
+  // The `slot_asked` facts this patch (and its grade slots) owed.
+  let askedOwed: OwedEvent[] = [];
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -3907,8 +3961,13 @@ export async function updateFocusSession(
             completeOutput: params.completeOutput,
             retireOutput: changedMeanwhile ? undefined : params.retireOutput,
           },
-          // An agent's list adds and updates, never deletes (C6).
-          { keepUnlisted: !!agentUserId, askedBy: agentUserId }
+          // An agent's list adds and updates, never deletes (C6). The checks
+          // before filing read what was read once, before the lock (A4).
+          {
+            keepUnlisted: !!agentUserId,
+            askedBy: agentUserId,
+            ...(askContext ? { context: askContext } : {}),
+          }
         );
         // The questions' lives the door vetted, before the transition step
         // below binds their Waits (`stampAskLife`).
@@ -3940,6 +3999,15 @@ export async function updateFocusSession(
           before: current,
           after: applied.outputs,
           actor: workUnitActorOf(userId, agentUserId),
+        });
+        // The asks this patch POSED, owed with it (`slot-asked-event.ts`):
+        // diffed on the same locked base, so only its own asks are recorded.
+        askedOwed = await oweSlotsAsked(tx, {
+          userId,
+          sessionId,
+          before: current,
+          after: applied.outputs,
+          agentUserId: agentUserId ?? null,
         });
       }
       // The one session status write when `set` carries a status.
@@ -3982,7 +4050,10 @@ export async function updateFocusSession(
     params.expectedOutputs !== undefined
   ) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    const grades = await fileDeclaredGradeSlots(sessionId);
+    const grades = await fileDeclaredGradeSlots(sessionId, {
+      asked: { userId, agentUserId: agentUserId ?? null },
+    });
+    askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
         outputsBefore = Array.isArray(existing.expectedOutputs)
@@ -4268,28 +4339,69 @@ export async function updateFocusSession(
     ...(params.expectedOutputs ?? []),
     ...(params.addOutput ? [params.addOutput] : []),
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
+  // The questions the checks answered before filing (A4): said, never silent.
+  const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  const notAskedLabels = new Set(
+    notAsked.map((q) => normalizeExpectedLabel(q.label))
+  );
+  // Check 2's fields already on file, said with their values and who wrote
+  // them (review of #1941, item 4): on the questions this write posed.
+  const posedLabels = new Set(
+    outputsAfter
+      .filter(posedBy(outputsBefore, outputsAfter))
+      .map((o) => normalizeExpectedLabel(o.label))
+  );
+  const onFile = askContext
+    ? [
+        ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
+        ...(params.addOutput
+          ? [params.addOutput as unknown as ExpectedOutput]
+          : []),
+      ].flatMap((item) => {
+        const label = normalizeExpectedLabel(item?.label);
+        if (!label || !(posedLabels.has(label) || notAskedLabels.has(label)))
+          return [];
+        const fields = formFieldsOnFile(item, askContext);
+        return fields.length
+          ? [{ label: item.label, fields, skipped: notAskedLabels.has(label) }]
+          : [];
+      })
+    : [];
+  const onFileSkipped = new Set(
+    onFile.filter((f) => f.skipped).map((f) => normalizeExpectedLabel(f.label))
+  );
   const warnings = mutatesOutputs
     ? [
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
+        ...notAsked
+          .filter((q) => !onFileSkipped.has(normalizeExpectedLabel(q.label)))
+          .map(notAskedMessage),
+        ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
+        ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
-            (s) => !dedupedLabels.has(normalizeExpectedLabel(s.label))
+            (s) =>
+              !dedupedLabels.has(normalizeExpectedLabel(s.label)) &&
+              !notAskedLabels.has(normalizeExpectedLabel(s.label))
           )
         ),
         ...dedupedQuestions.map(dedupedQuestionWarning),
       ]
     : [];
 
-  // The ask AS POSED, durably (`slot-asked-event.ts`) — diffed on the same
-  // locked base, so only asks this patch posed are recorded.
-  await logSlotsAsked({
-    userId,
-    sessionId,
-    before: outputsBefore,
-    after: outputsAfter,
-    agentUserId: agentUserId ?? null,
+  // The asks AS POSED, owed with their writes above: delivered now (never
+  // throws; the sweeper retries what fails).
+  await dispatchOwed(askedOwed);
+
+  // A question NOT asked again (A4 check 1a) is said in the room, where the
+  // person sees when they answered and what, and can answer anew.
+  await tellRoomNotAskedAgain({
+    session: { id: sessionId, userId, channelId: existing.channelId ?? null },
+    notAsked,
+    context: askContext,
+    onFile: onFile.filter((f) => f.skipped),
   });
 
   // An AGENT that handed the person a slot tells them — once per session

@@ -90,8 +90,9 @@
  *   - THE HOST'S FALLBACK, for a host that draws through renderer PACKS
  *     (pod admin; decision d69849d3): `resolvePackFallback`, re-exported
  *     here, walks the pod's pack for the subject's content type
- *     (`subjectContentType`, re-exported too), then the default pack, then
- *     the only installed pack (a pod with one pack and no choice), then
+ *     (`subjectContentType`, re-exported too), then the default pack
+ *     (`effectiveDefaultPack`, re-exported too: the chosen one, else the
+ *     oldest install, the one rule every surface marks "Default" by), then
  *     nothing. Its answer IS the host's `localFallback`; the cases carrying
  *     `packs` pin that walk. Written beside the choices it reads
  *     (renderables/renderer-packs.ts); a host imports it from HERE, the one
@@ -107,6 +108,7 @@ import type {
 // The host's fallback through packs: ONE door for every host (rules
 // `renderer-work`), written beside the choices it reads.
 export {
+  effectiveDefaultPack,
   resolvePackFallback,
   type PackFallback,
   type PackFallbackVia,
@@ -2199,17 +2201,22 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
     },
   },
   {
-    name: "pack: two packs and no default chosen: an unchosen type gets the basic look",
+    name: "pack: two packs and no default chosen: the oldest install (marked Default) draws an unchosen type",
     input: {
       subject: view(undefined, "kanban"),
       installed: packCells,
-      localFallback: null,
+      localFallback: cellRef(synapBoard.key),
       packs: {
         packs: bothPacks,
         choices: { default: null, types: { "views.table": ACME_PACK } },
       },
     },
-    expected: { kind: "none", readFailed: false },
+    expected: {
+      kind: "cell",
+      ref: cellRef(synapBoard.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
   },
   {
     name: "pack: the view's own bound cell beats the pod's packs",

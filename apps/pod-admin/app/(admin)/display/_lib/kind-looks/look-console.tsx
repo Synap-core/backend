@@ -44,6 +44,7 @@ import {
   type ConsoleMenuItem,
 } from "../console/object-console";
 import { PreviewState } from "../console/preview-state";
+import { useKeptFilters } from "../console/use-console-query";
 import { consoleItemHref } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
 import { kindLooksT } from "./copy";
@@ -85,6 +86,8 @@ export function LookConsole({
   back: ConsoleBack;
 }) {
   const t = kindLooksT();
+  // A link to a cell keeps the scope Display was opened in.
+  const keep = useKeptFilters();
   const [view, setView] = useState<LookView>("preview");
   /** The sheet is open (on a part, when one was chosen from the canvas). */
   const [changing, setChanging] = useState<{ part: LookPart | null } | null>(
@@ -126,7 +129,7 @@ export function LookConsole({
   const cellLink = (p: PartLook) =>
     p.cellKey ? (
       <Link
-        href={consoleItemHref("cells", p.cellKey)}
+        href={consoleItemHref("cells", p.cellKey, keep)}
         className={`rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
       >
         {p.name}

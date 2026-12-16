@@ -192,6 +192,8 @@ export {
   type SpaceHealthTier,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
+  CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
+  isCellBridgeSynapOnlyReadOp,
 } from "./read-ops.js";
 export {
   CELL_BRIDGE_ANY_VALUE,

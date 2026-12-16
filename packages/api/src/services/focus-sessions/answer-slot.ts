@@ -57,6 +57,7 @@ import {
   workUnitActorOf,
 } from "@synap/database";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type {
   ExpectedOutput,
   SlotAnswer,
@@ -94,6 +95,13 @@ export const SLOT_ANSWER_TEXT_MAX = 4000;
 
 export interface AnswerExpectedOutputParams {
   sessionId: string;
+  /**
+   * The move that caused this answer (a reaction, a Wait): recorded on its
+   * slot transitions AND on its owed `slot_answered` fact, so a rule that
+   * hears the fact counts one link deeper. Absent: a person's answer starts
+   * a chain.
+   */
+  cause?: TransitionCause | null;
   /** Owner floor AND the answering identity — they are the same person. */
   userId: string;
   expectedLabel: string;
@@ -386,6 +394,7 @@ export async function answerExpectedOutput(
         actor: workUnitActorOf(params.userId, null),
         reason: "The person answered.",
         occurredAt: now,
+        cause: params.cause ?? null,
       });
 
       // The answer's event is OWED in its transaction (durable-events plan
@@ -407,6 +416,7 @@ export async function answerExpectedOutput(
           before.owner === "human" && handBack
         ),
         at: now,
+        cause: params.cause ?? null,
         delivery: "full",
       });
 

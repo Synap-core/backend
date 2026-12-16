@@ -1082,4 +1082,32 @@ export function presenceActionSubject(path: string, digest: string): string {
   return `action:${path}:${digest}`;
 }
 
+/**
+ * The approvals ONE bulk approve proves at once: proposal id → the revision
+ * the person saw (`revisionHistory.length`). One passkey assertion signs the
+ * whole set (founder, 15 Dec 2026, decision d3bf0b7b: Approve all is one
+ * click), and the pod accepts it only for an item of the set approved at
+ * that same revision, in that same request. Never "proved recently".
+ */
+export type PresenceApprovalSet = Readonly<Record<string, number>>;
+
+/**
+ * The set's digest: sha256 over its sorted `<id>@<revision>` lines, so the
+ * order a client lists them in never changes it, and any change to an id or
+ * a revision does.
+ */
+export async function presenceApprovalSetDigest(
+  set: PresenceApprovalSet
+): Promise<string> {
+  const lines = Object.entries(set)
+    .map(([id, revision]) => `${id.toLowerCase()}@${revision}`)
+    .sort();
+  return sha256Hex(`approval-set\n${lines.join("\n")}`);
+}
+
+/** The challenge subject of an approval set: `approvals:<digest>`. */
+export function presenceApprovalSetSubject(digest: string): string {
+  return `approvals:${digest}`;
+}
+
 export * from "./authenticators.js";

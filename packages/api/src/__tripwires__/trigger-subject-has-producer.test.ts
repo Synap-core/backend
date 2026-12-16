@@ -21,7 +21,8 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  * anyone maintains by hand:
  *
  *   1. A PRODUCER exists — an `emitSideEffects()` / `recordDomainMutation()`
- *      call carrying that `subjectType`.
+ *      call, or an owed fact (`oweEvent(tx, …)` / `oweEvents` /
+ *      `oweAndDispatch`), carrying that `subjectType`.
  *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
  *      `automation-trigger-match` reactor matches on
  *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
@@ -141,6 +142,14 @@ function scanProducers(): Producer[] {
     const opens: number[] = [];
     const call = /\b(?:emitSideEffects|recordDomainMutation)\s*\(\s*\{/g;
     for (const c of src.matchAll(call)) opens.push(c.index! + c[0].length - 1);
+    // The DURABLE door: an owed fact is fanned out from its outbox row to
+    // every reactor, the matcher included (`events/owed-events.ts`
+    // `skippedReactors`: even a shadow fact reaches the matcher). The fact is
+    // the object after the executor (`oweEvent(tx, {`, `oweEvents(tx, [{`),
+    // or the first argument of the post-commit form (`oweAndDispatch({`).
+    const owe =
+      /\b(?:oweEvents?\s*\(\s*[\w$.]+\s*,\s*\[?\s*|oweAndDispatch\s*\(\s*)\{/g;
+    for (const c of src.matchAll(owe)) opens.push(c.index! + c[0].length - 1);
     const builder =
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*\{/g;
     for (const b of src.matchAll(builder)) {
@@ -246,7 +255,10 @@ describe("every offered rule subject can actually fire", () => {
     // process). `user` is still workspace-gated; `entity_facet` is still not a
     // picker subject (pinned below). The window now covers the reactor's comment.
     const src = fs.readFileSync(
-      path.join(REPO, "packages/events/src/side-effects.ts"),
+      path.join(
+        REPO,
+        "packages/events/src/automation-trigger-match-reactor.ts"
+      ),
       "utf8"
     );
     const reactor =

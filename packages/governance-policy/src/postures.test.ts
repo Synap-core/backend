@@ -7,9 +7,14 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  GATE_DOOR_REACH,
+  OWN_ORGANISE_EVENT_KEYS,
+  POD_CLASS_REACHABLE_EVENT_KEYS,
+  POD_CLASS_REACHES,
   REVERSIBLE_EVENT_KEYS,
   decideAgentPolicy,
   isReversibleWrite,
+  type DoorReach,
 } from "./index.js";
 import {
   AGENT_POSTURE_NAMES,
@@ -29,7 +34,7 @@ describe("create-with-undo (stricter preset)", () => {
     expect(posture.autoApproveFor).toEqual([]);
   });
 
-  it("proposes exactly the reversible writes that are edits — derived from the class", () => {
+  it("proposes exactly the pod-class-reachable writes that are edits — derived from the reach", () => {
     // Non-vacuity: the class really carries edits today.
     expect(posture.proposeFor).toEqual(
       expect.arrayContaining([
@@ -39,14 +44,14 @@ describe("create-with-undo (stricter preset)", () => {
         "document.update",
       ])
     );
-    for (const k of REVERSIBLE_EVENT_KEYS) {
+    for (const k of POD_CLASS_REACHABLE_EVENT_KEYS) {
       expect(posture.proposeFor.includes(k), k).toBe(
         classifyFloorEntry(k) === "write"
       );
     }
-    // It only ever takes back pod-default lanes, never names a disruptive key.
+    // It only ever takes back lanes a pod class row can open.
     for (const k of posture.proposeFor)
-      expect(isReversibleWrite(k), k).toBe(true);
+      expect(POD_CLASS_REACHABLE_EVENT_KEYS, k).toContain(k);
   });
 
   it("keeps creates and the agent's own orchestration on the direct lane", () => {
@@ -97,7 +102,7 @@ describe("ask-first (the per-agent 'Require approval for writes' override)", () 
         "document.update",
       ])
     );
-    for (const k of REVERSIBLE_EVENT_KEYS) {
+    for (const k of POD_CLASS_REACHABLE_EVENT_KEYS) {
       const c = classifyFloorEntry(k);
       expect(posture.proposeFor.includes(k), k).toBe(
         c === "create" || c === "write"
@@ -124,5 +129,106 @@ describe("the write modes a person chooses map onto the pod's postures", () => {
       (p): p is NonNullable<typeof p> => p !== null
     );
     expect([...stored].sort()).toEqual([...AGENT_POSTURE_NAMES].sort());
+  });
+});
+
+/**
+ * ASK-FIRST KEEPS ASKING when a pod switch opens more than `@reversible`
+ * (C1 of the Simple/Careful wave). A posture is an agent's own `propose` rows;
+ * a pod class row is less specific, so a door the pod row opens and the
+ * posture does not name would silently start acting for an "ask first" agent.
+ * The set is DERIVED from the typed door reach, so the scan cannot fall behind.
+ */
+describe("a posture covers every door a pod class row can open", () => {
+  const askFirst = resolveAgentPosture("ask-first");
+
+  it("non-vacuity: the reachable set reaches past @reversible into structure, schema and own-organise", () => {
+    expect(POD_CLASS_REACHABLE_EVENT_KEYS.length).toBeGreaterThan(
+      REVERSIBLE_EVENT_KEYS.length + 20
+    );
+    for (const k of [
+      "automation.create",
+      "automation.activate",
+      "playbook.update",
+      "workspace.create",
+      "profile.create",
+      "property_def.update",
+      "project.file_entities",
+      "entity.delete",
+    ])
+      expect(POD_CLASS_REACHABLE_EVENT_KEYS, k).toContain(k);
+    // An outward, scope or governance door is never a pod class row's to open.
+    for (const k of [
+      "channel.create_external",
+      "share.create",
+      "rule.create",
+      "tool.create",
+      "relation.delete",
+    ])
+      expect(POD_CLASS_REACHABLE_EVENT_KEYS, k).not.toContain(k);
+  });
+
+  it("every create or edit a pod class row can open is an ask-first propose row", () => {
+    const reachable = (
+      Object.keys(GATE_DOOR_REACH) as Array<keyof typeof GATE_DOOR_REACH>
+    )
+      .filter((door) =>
+        (POD_CLASS_REACHES as readonly DoorReach[]).includes(
+          GATE_DOOR_REACH[door]
+        )
+      )
+      .map((door) => door.replace("/", "."));
+    const missing = [...reachable, ...OWN_ORGANISE_EVENT_KEYS].filter((k) => {
+      const c = classifyFloorEntry(k);
+      return (
+        (c === "create" || c === "write") && !askFirst.proposeFor.includes(k)
+      );
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it("the only reachable keys ask-first leaves direct are the agent's own orchestration and the engine's pure reads", () => {
+    const direct = POD_CLASS_REACHABLE_EVENT_KEYS.filter(
+      (k) => !askFirst.proposeFor.includes(k)
+    );
+    expect(direct.length).toBeGreaterThan(0);
+    for (const k of direct)
+      expect(["orchestration", "read"], k).toContain(classifyFloorEntry(k));
+    // The reads it leaves direct are the ones the engine already treats as
+    // pure reads (`context.link`, left direct by the @reversible-derived set
+    // on main too), never a write the reach added.
+    const reads = direct.filter((k) => classifyFloorEntry(k) === "read");
+    for (const k of reads) expect(REVERSIBLE_EVENT_KEYS, k).toContain(k);
+    // A NEW goal is not bookkeeping: it asks.
+    expect(askFirst.proposeFor).toContain("track.create");
+  });
+
+  it("with a structure floor yielding and a pod auto row, the ENGINE still proposes for an ask-first agent", () => {
+    for (const [subjectType, action] of [
+      ["automation", "create"],
+      ["automation", "activate"],
+      ["profile", "create"],
+      ["project", "create"],
+    ] as const) {
+      const key = `${subjectType}.${action}`;
+      const run = (proposeFor: readonly string[]) =>
+        decideAgentPolicy({
+          subjectType,
+          action,
+          writesRequireProposal: true,
+          // Both floor families switched on: the floors yield to the rules.
+          floorsYield: {
+            agentDefinesKinds: true,
+            agentBuildsStructure: true,
+          },
+          // Most specific row wins: the agent's own propose row, else the
+          // pod-wide auto row a Simple-mode class would write.
+          governanceRuleVerdict: proposeFor.includes(key) ? "propose" : "auto",
+          governanceRuleNamesWrite: true,
+        }).verdict;
+      // Control: with no posture row, the pod row would act.
+      expect(run([]), key).toBe("execute");
+      expect(run(askFirst.proposeFor), key).toBe("propose");
+    }
   });
 });

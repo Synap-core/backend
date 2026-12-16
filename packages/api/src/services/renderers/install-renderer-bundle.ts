@@ -37,7 +37,11 @@
  * page's document, the person's own power, not a proposal) only in a bundle
  * from source `synap` (`FRAME_ROOM_SOURCE`, design 03ceae14 §2): from any
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
- * nothing written. The room-ticket door checks it again.
+ * nothing written. The room-ticket door checks it again. The same holds for
+ * a conversation's READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
+ * `chat.messages`, `chat.members` in `requires.bridgeOps`): from any other
+ * source the install is refused RENDERER_BUNDLE_ROOM_NOT_SYNAP, and the
+ * frame read door refuses them again.
  *
  * DECLARED READS: a bundle declares the bridge ops its cells call
  * (`requires.bridgeOps`, part of the definition its digest covers), and the
@@ -105,6 +109,7 @@ import {
   isCellBridgeLiveOp,
   isCellBridgePersonWriteOp,
   isCellBridgeReadOp,
+  isCellBridgeSynapOnlyReadOp,
   parseDeclaredWrites,
   unmetRendererBundleRequirements,
   type CellBridgeDeclaredReads,
@@ -365,6 +370,19 @@ async function installTimed(
       code: "FORBIDDEN",
       message: `Only a renderer bundle from Synap may join a document's live room, send in a channel or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
+    });
+  }
+  // A conversation's reads (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: a channel, its
+  // messages, its members) come only from a bundle from Synap, the same
+  // fence as `chat.send`; the frame read door refuses them again (rule 14).
+  const chatReads = reads
+    .map((r) => r.op)
+    .filter((op) => isCellBridgeSynapOnlyReadOp(op));
+  if (chatReads.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a renderer bundle from Synap may read a conversation (${chatReads.join(", ")}): "${def._meta.slug}" (source "${options.source}") declares it in requires.bridgeOps. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, reads: chatReads },
     });
   }
   const mismatches = await timer.time("hashCheck", () =>

@@ -22,6 +22,7 @@ import {
   REQUEST_LINES_SHOWN,
   accessRequestHref,
   allowAnswerOf,
+  allowPendingProposalId,
   allowRefusal,
   lineNoun,
   refusedRowsView,
@@ -398,6 +399,31 @@ describe("what Allow answered", () => {
     expect(allowAnswerOf({ status: "applied" })).toBe("allowed");
     expect(allowAnswerOf({ status: "already" })).toBe("already");
     expect(allowAnswerOf({ status: "proposed" })).toBe("proposed");
+  });
+
+  it("an Allow whose key widened while its agent's limit waits says what changed, and links what waits", () => {
+    expect(allowAnswerOf({ status: "proposed", keyChanged: true })).toBe(
+      "partly"
+    );
+    expect(allowAnswerOf({ status: "proposed", keyChanged: false })).toBe(
+      "proposed"
+    );
+    expect(
+      allowPendingProposalId({
+        pendingProposalId: "p-limit",
+        change: { proposalId: null },
+      })
+    ).toBe("p-limit");
+    expect(allowPendingProposalId({ change: { proposalId: "p-key" } })).toBe(
+      "p-key"
+    );
+    expect(allowPendingProposalId({ change: null })).toBeNull();
+    expect(t("access.request.partly", { key: "Mac worker" })).toBe(
+      "Its key Mac worker has it now. Its agent’s limit waits for approval."
+    );
+    expect(tf("access.request.partly", { key: "Mac worker" })).toContain(
+      "Mac worker"
+    );
   });
 
   it("a row's Allow the pod holds back sends the person to the page", () => {
