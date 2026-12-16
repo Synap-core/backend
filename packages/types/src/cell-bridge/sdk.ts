@@ -150,7 +150,16 @@ export const CELL_BRIDGE_SDK = `(function () {
     delete pending[msg.id];
     clearTimeout(call.timer);
     for (var r = 0; r < call.retries.length; r++) clearTimeout(call.retries[r]);
-    if (typeof msg.error === "string") call.reject(new Error(msg.error));
+    if (typeof msg.error === "string") {
+      // The code the host typed the refusal with (frame contract 35), on
+      // the Error as \`code\` and \`data.code\`; none from an older host.
+      var failure = new Error(msg.error);
+      if (typeof msg.code === "string") {
+        failure.code = msg.code;
+        failure.data = { code: msg.code };
+      }
+      call.reject(failure);
+    }
     else call.resolve(msg.data);
   });
   // The host's channel came up. A read that has waited more than a second

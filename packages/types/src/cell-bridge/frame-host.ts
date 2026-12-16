@@ -71,10 +71,12 @@ import {
   cellBridgeAnswer,
   cellBridgeContextAnswer,
   cellBridgeErrorText,
+  cellBridgeFailure,
   cellBridgeReadKey,
   type CellBridgeEventLike,
   type CellBridgeTarget,
 } from "./host.js";
+import { cellBridgeErrorCode, isCellBridgeErrorCode } from "./error-codes.js";
 import { cellBridgeUnknownOp, type CellBridgeHostMessage } from "./protocol.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
 import { frameExternalLink, type FrameExternalLink } from "./frame-links.js";
@@ -249,6 +251,10 @@ function mutateAnswer(
     message.proposalId = result.proposalId;
   if (typeof result?.error === "string" && result.error.trim())
     message.error = cellBridgeErrorText(new Error(result.error));
+  // A denial the door typed keeps its code (frame contract 35); never on an
+  // approved or proposed answer, and never a code outside the bridge's set.
+  if (message.status === "denied" && isCellBridgeErrorCode(result?.code))
+    message.code = result.code;
   else if (status === "denied" && !STATUSES.has(result?.status))
     message.error = "The pod did not say whether the change was made.";
   return message;
@@ -385,7 +391,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
               : await sample!(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data, msg.operation));
         } catch (err) {
-          fail(cellBridgeErrorText(err));
+          post(cellBridgeFailure(msg.id, err));
         } finally {
           measured?.end();
           inFlight -= 1;
@@ -450,7 +456,14 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           } as CellFrameWriteRequest);
           post(mutateAnswer(msg.id, result));
         } catch (err) {
-          deny(cellBridgeErrorText(err));
+          const code = cellBridgeErrorCode(err);
+          post({
+            type: "synap:mutate:result",
+            id: msg.id,
+            status: "denied",
+            error: cellBridgeErrorText(err),
+            ...(code ? { code } : {}),
+          });
         } finally {
           inFlight -= 1;
         }

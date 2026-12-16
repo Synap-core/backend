@@ -20,8 +20,14 @@
  *                     `set-project-icon` → projects.update `icon`;
  *                     `set-space-icon` → workspaces.setIdentityIcon (only
  *                     `settings.identity.icon`: `workspaces.update` replaces
- *                     the whole settings). Only a frame its host lets
- *                     act sends it (`CellFrameHostOptions.acts`).
+ *                     the whole settings);
+ *                     `approve-proposal` → proposals.approve, bound to the
+ *                     revision the card showed (`expectedRevision`, read
+ *                     off the fingerprint): the ONE approve door, where an
+ *                     AI's key is refused and the review ladder re-checked;
+ *                     `reject-proposal` → proposals.reject (`reason`).
+ *                     Only a frame its host lets act sends it
+ *                     (`CellFrameHostOptions.acts`).
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -41,7 +47,9 @@
  *   create_relation → the relation record (`id`, both ends, `type`)
  *   act             → `{ result }` (`blockActionAnswer`): `applied`, or a
  *                     denial whose `data.result` says `denied`, `stale` or
- *                     `failed` (`blockActionErrorResult`); never thrown on
+ *                     `failed` (`blockActionErrorResult`), with the code the
+ *                     door typed it with (`cellBridgeErrorCode`, frame
+ *                     contract 35); never thrown on
  *   run_playbook    → `{ sessionId, runId }` of the run that started
  *   run_capability  → `{ result }`, what the run answered
  *
@@ -55,10 +63,12 @@ import {
   blockActionErrorResult,
   pickBlockActionInput,
 } from "@synap-core/types/actions";
-import type {
-  CellBridgeMutateResult,
-  CellFrameWriteRequest,
+import {
+  cellBridgeErrorCode,
+  type CellBridgeMutateResult,
+  type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
+import { proposalRevisionOf } from "@synap-core/types/proposals/card";
 import { readableError } from "../../../../lib/format";
 import type { BridgeClient } from "./html-bridge-reads";
 
@@ -222,6 +232,19 @@ function lensContext(request: CellFrameWriteRequest) {
   return ws ? { context: { workspaceId: ws } } : undefined;
 }
 
+/** A door's thrown refusal → the person's result, its words and its code. */
+function actRefusal(err: unknown): CellBridgeMutateResult {
+  const code = cellBridgeErrorCode(err);
+  return blockActionAnswer(blockActionErrorResult(err), {
+    error: readableError((err as WriteError)?.message),
+    ...(code ? { code } : {}),
+  });
+}
+
+/** What the frame reads when an approval names no revision it was shown. */
+export const ACT_NEEDS_REVISION =
+  "This request could not be approved here: the card did not say which version it showed.";
+
 /**
  * A block's action (`act`) → the one door the action table names. The input
  * is checked against that action's own rule first (nothing is sent on a
@@ -254,9 +277,7 @@ async function actForFrame(
           requireOpen: true,
         });
       } catch (err) {
-        return blockActionAnswer(blockActionErrorResult(err), {
-          error: readableError((err as WriteError)?.message),
-        });
+        return actRefusal(err);
       }
       return blockActionAnswer("applied");
     }
@@ -282,10 +303,38 @@ async function actForFrame(
               });
         return iconActAnswer(answer);
       } catch (err) {
-        return blockActionAnswer(blockActionErrorResult(err), {
-          error: readableError((err as WriteError)?.message),
-        });
+        return actRefusal(err);
       }
+    }
+    case "approve-proposal": {
+      // The revision the card showed: an approval never lands on a version
+      // the person did not see (the door refuses it: stale).
+      const expectedRevision = proposalRevisionOf(payload.fingerprint);
+      if (expectedRevision === null)
+        return blockActionAnswer("denied", { error: ACT_NEEDS_REVISION });
+      try {
+        await client.proposals.approve.mutate({
+          proposalId: payload.subjectId,
+          expectedRevision,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      // A large request is applied in the background after the same gates:
+      // the decision is taken, the card reads its status again.
+      return blockActionAnswer("applied");
+    }
+    case "reject-proposal": {
+      const { reason } = picked.input;
+      try {
+        await client.proposals.reject.mutate({
+          proposalId: payload.subjectId,
+          ...(reason !== undefined ? { reason } : {}),
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
     }
   }
 }

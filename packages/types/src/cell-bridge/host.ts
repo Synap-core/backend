@@ -25,7 +25,7 @@
  * its own frame away would still receive (security review H1, 27 Nov 2026).
  *
  * A failed read is answered as an ERROR the page can show, never as an empty
- * answer. An answer too large to hand over is an error too, never a cut list.
+ * answer, with the code the door typed it with (`error-codes.ts`). An answer too large to hand over is an error too, never a cut list.
  * A read the page asks again while it runs (the SDK's retry) is read and
  * counted once, and answered once (`cellBridgeReadKey`).
  *
@@ -60,6 +60,7 @@ import {
   type CellBridgeReadOp,
 } from "./read-ops.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
+import { cellBridgeErrorCode } from "./error-codes.js";
 import { GRAPH_SKELETON_ANSWER_MAX_CHARS } from "./graph-skeleton.js";
 import {
   cellFrameReviewRead,
@@ -175,6 +176,24 @@ export function cellBridgeErrorText(err: unknown): string {
   return message.length > MAX_ERROR_CHARS
     ? `${message.slice(0, MAX_ERROR_CHARS - 1)}…`
     : message;
+}
+
+/**
+ * A failed read's answer: its words, and the code the door typed it with
+ * (`cellBridgeErrorCode`, frame contract 35) when it is one a frame may read.
+ * No code: any other failure, as before.
+ */
+export function cellBridgeFailure(
+  id: string,
+  err: unknown
+): Extract<CellBridgeHostMessage, { type: "synap:query:result" }> {
+  const code = cellBridgeErrorCode(err);
+  return {
+    type: "synap:query:result",
+    id,
+    error: cellBridgeErrorText(err),
+    ...(code ? { code } : {}),
+  };
 }
 
 /**
@@ -298,11 +317,7 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
         : await sample!(msg.operation, params);
       reply(cellBridgeAnswer(msg.id, data, msg.operation));
     } catch (err) {
-      reply({
-        type: "synap:query:result",
-        id: msg.id,
-        error: cellBridgeErrorText(err),
-      });
+      reply(cellBridgeFailure(msg.id, err));
     } finally {
       measured?.end();
       inFlight -= 1;
