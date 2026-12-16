@@ -772,6 +772,7 @@ export class ImportOrchestrator {
       validateEntity,
       profileCatalog,
       csvPlannerProfiles,
+      availableRelationTypes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
 
@@ -947,7 +948,7 @@ export class ImportOrchestrator {
       // The pod's projects the model may file a note into. Read before the
       // model call: a failed read is this import's failure, never "the AI is
       // unavailable".
-      const availableProjects = await readProjectsForModel(userId);
+      const availableProjects = await readProjectsForModel(userId, workspaceId);
       try {
         const { client } = await resolveIntelligenceService({
           userId,
@@ -962,6 +963,7 @@ export class ImportOrchestrator {
             validSlugs,
             availableWorkspaces,
             availableProjects,
+            ...(availableRelationTypes ? { availableRelationTypes } : {}),
             runWorkspaceId: workspaceId,
             resolveExisting: makeGraphResolver(searchService, {
               userId,
@@ -1917,6 +1919,7 @@ export class ImportOrchestrator {
       validSlugs,
       availableWorkspaces,
       validateEntity,
+      availableRelationTypes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
     let items = withNamedHomes(
@@ -2003,7 +2006,7 @@ export class ImportOrchestrator {
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
-    const availableProjects = await readProjectsForModel(userId);
+    const availableProjects = await readProjectsForModel(userId, workspaceId);
     for (let c = 0; c < totalChunks; c++) {
       const chunk = items.slice(c * chunkSize, (c + 1) * chunkSize);
       if (chunk.length === 0) continue;
@@ -2026,6 +2029,7 @@ export class ImportOrchestrator {
           validSlugs,
           availableWorkspaces,
           availableProjects,
+          ...(availableRelationTypes ? { availableRelationTypes } : {}),
           runWorkspaceId: workspaceId,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
