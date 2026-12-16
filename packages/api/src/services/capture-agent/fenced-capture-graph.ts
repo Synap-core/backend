@@ -575,8 +575,10 @@ export function needsAHomeOf(
  *    the import's record that links it (else the import's space).
  *  - `create_relation`: `relation.create` in the space of each end and in the
  *    import's space, between records of this import, never a raw record id.
- *  - `create_view` (a folder's list): `view.create` where it lives, listing
- *    records of this import only.
+ *  - `create_view` (an import's list or saved filter): `view.create` where
+ *    it lives, listing records of this import only when it lists ids.
+ *  - `create_project` (a vault folder proposed as a project, `resilient`):
+ *    `project.create`.
  *
  * Unlike a capture, roles and links are allowed: an import places people and
  * companies in a space, and its identity step links those the pod already
@@ -686,8 +688,8 @@ export async function fenceImportGraphOperations(
       );
       continue;
     }
-    // A folder's list (`planFolderViews`): over records of this import only,
-    // `view.create` where it lives.
+    // An import's list (`planVaultStructure`): a saved filter, or records of
+    // this import only; `view.create` where it lives.
     if (op.op === "create_view") {
       if (
         op.workspaceRef ||
@@ -700,6 +702,12 @@ export async function fenceImportGraphOperations(
         action: "create",
         workspaceId: op.workspaceId ?? workspaceId,
       });
+      continue;
+    }
+    // A vault folder proposed as a project (`resilient`, decision
+    // 99b638b1): `project.create`, which the approving person runs.
+    if (op.op === "create_project" && op.resilient === true) {
+      await deny({ subjectType: "project", action: "create", workspaceId: null });
       continue;
     }
     if (op.op !== "create_entity")

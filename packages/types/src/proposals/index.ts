@@ -10,6 +10,7 @@ import type { ProposalPartReach } from "./reach.js";
 import type { ProposalToolRun } from "./capability-run.js";
 import type { ProposalOutbound } from "./readings/outbound.js";
 import type { CompositeViewType } from "../renderables/views.js";
+import type { EntityFilter } from "../views/query.js";
 import type { RuleSentenceValue } from "../automations/sentence.js";
 export { isLikelyUUID };
 
@@ -128,6 +129,13 @@ export type ProposalRejectionReasonCode =
 export const PROPOSAL_ITEM_REJECTION_REASONS = [
   ...PROPOSAL_REJECTION_REASONS,
   "accepted",
+  /**
+   * Filed OFF by the producer, not denied by a reviewer: an import's project
+   * whose folder nothing confirms starts unticked (decision 99b638b1). Not a
+   * denial (`countRejectedDispositions` skips it); ticking it is
+   * `restoreItem`.
+   */
+  "not_confirmed",
 ] as const;
 
 export type ProposalItemRejectionReasonCode =
@@ -1321,6 +1329,25 @@ export interface CompositeCreateViewOp {
   containerRef?: string;
   /** Render config overrides, validated by the views door. */
   config?: Record<string, unknown>;
+  /**
+   * A SAVED FILTER instead of a fixed set (an import's views, decision
+   * 99b638b1): stored as `query.filters`, so the list grows with the next
+   * import. Never together with `entityRefs`.
+   */
+  filters?: EntityFilter[];
+  /**
+   * PIN the view to a project (`views.projectId`): a `create_project` ref of
+   * this batch or an existing project id. A view pinned to a project that did
+   * not apply (unticked, failed) is not made.
+   */
+  projectRef?: string;
+  projectId?: string;
+  /**
+   * The view's stable identity (`views.metadata.importKey`): a view the pod
+   * already holds under this key in the same space is reused, never made
+   * twice (a re-import finds the views its first run made).
+   */
+  stableKey?: string;
 }
 
 // The view types a `create_view` op may ask for live in the renderables
@@ -1507,6 +1534,16 @@ export interface CompositeCreateProjectOp {
   evidenceEntityIds?: string[];
   /** Server-stamped — any caller-supplied value is overwritten. */
   evidence?: PlanProjectEvidence;
+  /**
+   * An IMPORT's proposed project (a vault folder, decision 99b638b1): per-op
+   * RESILIENT like the records beside it, never a plan. A reviewer may untick
+   * it (a `reject` disposition on its `ref`); then, or when it does not
+   * apply, its members are filed without it and its views are not made. A
+   * project of the same name that already exists is reused, its subject
+   * untouched. A batch whose only plan-kind ops are resilient projects is
+   * not a plan (`isPlanOperation`).
+   */
+  resilient?: true;
 }
 
 /**
@@ -1791,6 +1828,8 @@ export type CompositePlanOperation =
 export function isPlanOperation(
   op: CompositeProposalOperation
 ): op is CompositePlanOperation {
+  // An import's proposed project applies on its own (`resilient`).
+  if (op.op === "create_project" && op.resilient === true) return false;
   return (PLAN_OPERATION_KINDS as readonly string[]).includes(op.op);
 }
 
@@ -2128,7 +2167,9 @@ export function countRejectedDispositions(data: unknown): number {
     if (
       value &&
       typeof value === "object" &&
-      (value as { status?: unknown }).status === "reject"
+      (value as { status?: unknown }).status === "reject" &&
+      // Filed off by the producer: nobody denied it.
+      (value as { reasonCode?: unknown }).reasonCode !== "not_confirmed"
     ) {
       rejected += 1;
     }
