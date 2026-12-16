@@ -7637,7 +7637,7 @@
                 "wake": {
                   "type": "object",
                   "properties": {
-                    "state": { "type": "string", "enum": ["can_wake"] }
+                    "state": { "type": "string", "enum": ["can_wake", "awake"] }
                   },
                   "required": ["state"],
                   "additionalProperties": {}
@@ -7649,7 +7649,9 @@
                     "properties": {
                       "id": { "type": "string" },
                       "resume": { "type": "boolean", "enum": [true] },
-                      "running": { "type": "boolean" }
+                      "running": { "type": "boolean" },
+                      "handedAt": { "type": "string" },
+                      "quietSince": { "type": ["string", "null"] }
                     },
                     "required": ["id", "running"]
                   }
@@ -61013,7 +61015,7 @@
       "get": {
         "tags": ["Computers"],
         "summary": "Which agents this computer's waker starts now",
-        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that can wake and have work handed to them; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
+        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that it can start (can wake, or awake through a runner) and that have work handed to them, each session saying whether a run of that agent is on it now; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {

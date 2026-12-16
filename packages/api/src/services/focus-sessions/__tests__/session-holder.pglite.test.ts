@@ -495,7 +495,7 @@ describe("the packet's holder", () => {
 });
 
 describe("nobody is running it (0497)", () => {
-  it("the rule: at once when it cannot be woken; after the lease and the claim window when it can; never while a runner serves it", () => {
+  it("the rule: at once when it cannot be woken; after the lease and the claim window when it can, or a runner stamped it awake", () => {
     const handedAt = new Date("2026-12-09T10:00:00Z");
     const at = (ms: number) => new Date(handedAt.getTime() + ms);
     expect(
@@ -515,9 +515,22 @@ describe("nobody is running it (0497)", () => {
         now: at(NOBODY_RUNNING_AFTER_MS),
       })
     ).toEqual(at(NOBODY_RUNNING_AFTER_MS));
+    // A runner's stamp says when a process running the agent last called,
+    // never that a run works THIS session (be72c0ea): as due as can_wake.
     expect(
-      nobodyRunningSince({ wake: "awake", handedAt, now: at(3_600_000) })
+      nobodyRunningSince({
+        wake: "awake",
+        handedAt,
+        now: at(NOBODY_RUNNING_AFTER_MS - 1),
+      })
     ).toBeNull();
+    expect(
+      nobodyRunningSince({
+        wake: "awake",
+        handedAt,
+        now: at(NOBODY_RUNNING_AFTER_MS),
+      })
+    ).toEqual(at(NOBODY_RUNNING_AFTER_MS));
   });
 
   it("surfaces in needs-you: one session-permission row, wait kind agent_not_running, counted", async () => {
@@ -526,7 +539,8 @@ describe("nobody is running it (0497)", () => {
     });
     const mine = sessions.filter((r) => r.id === S_NOBODY_RUNS);
     expect(mine).toHaveLength(1);
-    // S_RUNNER_ENDED's agent is served (awake): its runner takes it, no row.
+    // S_RUNNER_ENDED was handed just now to an agent a runner serves: not
+    // due yet, no row.
     expect(sessions.map((r) => r.id)).not.toContain(S_RUNNER_ENDED);
     // A session with a live run of its agent never waits on the person.
     expect(sessions.map((r) => r.id)).not.toContain(S_RUNNING);
@@ -585,6 +599,113 @@ describe("nobody is running it (0497)", () => {
       await q(`update focus_sessions set started_at = now() where id = $1`, [
         S_NOBODY_RUNS,
       ]);
+    }
+  });
+});
+
+describe("nobody is running it: the SESSION decides, never the agent's served stamp (be72c0ea)", () => {
+  /** An agent on DEVBOX whose runner stamped it 30 s ago: the roster reads it awake. */
+  const stampedAgent = async (name: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id) values ($1, $2, $3, 'agent', 'claude-code', $4, $5)`,
+      [id, `${id}@x.test`, name, OWNER, DEVBOX]
+    );
+    await q(
+      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, instance_label, worker_served_at, created_at)
+       values ($1, $2, 'hub_inbound', $3, true, $4, 'devbox', $4, now())`,
+      [randomUUID(), id, OWNER, ago(30_000)]
+    );
+    return id;
+  };
+  /** A run of `agent` on `sessionId`, seen just now, in `state`. */
+  const runOf = (sessionId: string, agent: string, state: string) => {
+    const conv = randomUUID();
+    return q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, 'claude-code', $6, '', $7, now(), now(), now(), now())`,
+      [
+        sessionId,
+        `key:${randomUUID()}|conv:claude-code:${conv}`,
+        OWNER,
+        agent,
+        randomUUID(),
+        conv,
+        state,
+      ]
+    );
+  };
+  /** A session handed to `agent` longer ago than the window. */
+  const handedPastWindow = async (agent: string) => {
+    const id = randomUUID();
+    await session(id, { agentIds: [agent] });
+    await q(
+      `update focus_sessions set started_at = now() - make_interval(secs => $2) where id = $1`,
+      [id, NOBODY_RUNNING_AFTER_MS / 1000 + 60]
+    );
+    return id;
+  };
+  const cleanUp = async (ids: string[]) => {
+    for (const id of ids) {
+      await q(`delete from session_runners where session_id = $1`, [id]);
+      await q(`update focus_sessions set status = 'closed' where id = $1`, [
+        id,
+      ]);
+    }
+  };
+  const nobodyRuns = async (id: string) => {
+    const { sessions } = await listSessionsNobodyRuns({
+      userId: OWNER,
+      sessionIds: [id],
+    });
+    return sessions.map((r) => [r.id, r.agentUserId]);
+  };
+
+  it("a session handed to an agent a runner stamped awake, no run of it live anywhere, past the window: the person is told", async () => {
+    // Hermes, 16 Dec 2026: a one-shot run ended, its stamp stayed fresh
+    // (`awake`, nobodyRuns false) while no process ran; the session handed to
+    // it waited 13 minutes and the person saw nothing.
+    const HERMES = await stampedAgent("Hermes");
+    const DONE = randomUUID();
+    await session(DONE, { status: "closed", agentIds: [HERMES] });
+    await runOf(DONE, HERMES, "ended");
+    const S = await handedPastWindow(HERMES);
+    try {
+      expect(await nobodyRuns(S)).toEqual([[S, HERMES]]);
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: { kind: "person", waitKind: "agent_not_running" },
+      });
+      // A live run of it on the session: somebody runs it, no row.
+      await runOf(S, HERMES, "busy");
+      expect(await nobodyRuns(S)).toEqual([]);
+    } finally {
+      await cleanUp([S, DONE]);
+    }
+  });
+
+  it("an agent stamped awake that a run is on now, on ANOTHER session, is busy, not gone: no row until that run ends (review of #2033)", async () => {
+    // A worker runs one session at a time (`--max-parallel 1`): busy on A, it
+    // takes B after. B has no live run of its own, yet nothing waits on the
+    // person.
+    const SVC = await stampedAgent("Codex service");
+    const A = randomUUID();
+    await session(A, { agentIds: [SVC] });
+    await runOf(A, SVC, "busy");
+    const B = await handedPastWindow(SVC);
+    try {
+      expect(await nobodyRuns(B)).toEqual([]);
+      expect(await read(B)).not.toMatchObject({
+        holder: { waitKind: "agent_not_running" },
+      });
+      // Its run on A ends: only the stamp is left, and B waits on the person.
+      await q(
+        `update session_runners set state = 'ended' where session_id = $1`,
+        [A]
+      );
+      expect(await nobodyRuns(B)).toEqual([[B, SVC]]);
+    } finally {
+      await cleanUp([A, B]);
     }
   });
 });

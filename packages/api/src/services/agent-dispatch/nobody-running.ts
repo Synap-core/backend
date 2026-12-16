@@ -22,11 +22,19 @@
  *   names that same one: `withNobodyRunning`), waits on the person:
  *     - at once when the agent cannot be woken (`wake.state` `cant_wake`:
  *       nothing on its computer can start it);
- *     - when it can be woken (`can_wake`), once {@link NOBODY_RUNNING_AFTER_MS}
- *       passed since it was handed: the waker's lease (it polls well inside
- *       it) plus the live claim window (a started run calls the pod within
- *       it). Principled default, named so it can be overridden;
- *     - never while a runner serves the agent (`awake`): that runner takes it.
+ *     - when it can be woken (`can_wake`), or reads `awake` through a runner
+ *       (`how: "runner"`), once {@link NOBODY_RUNNING_AFTER_MS} passed since
+ *       it was handed: the waker's lease (it polls well inside it) plus the
+ *       live claim window (a started run calls the pod within it).
+ *       Principled default, named so it can be overridden. A runner's stamp
+ *       (`awake`) is when a process running the agent last called, and it
+ *       outlives that process by `PULL_LIVE_WINDOW_MS`: it never says this
+ *       SESSION is run. The live runner rows do (finding be72c0ea: a session
+ *       handed to an agent stamped awake waited 13 minutes, the person told
+ *       nothing). An agent `awake` through a runner that has a live runner
+ *       row on ANY session is BUSY, not gone ({@link agentsWithLiveRun}): a
+ *       worker runs one session at a time (`--max-parallel 1` by default)
+ *       and takes the next one after, so nothing waits on the person.
  * Handed at: when the NAMED agent was last put on the roster,
  * `sessionHandedAtSql`, the very clock orient's `handedToYou` gives the
  * worker. Never the run's `holder.assignedAt`: that is when the RUN's holder
@@ -54,6 +62,7 @@ import {
   focusSessionColumnSql,
   inArray,
   runnerLiveSql,
+  sessionRunners,
   sessionHandedAgentsSql,
   sessionHandedAtSql,
   sessionHandedToAgentSql,
@@ -86,9 +95,56 @@ export function nobodyRunningSince(p: {
   now: Date;
 }): Date | null {
   if (p.wake === "cant_wake") return p.handedAt ?? p.now;
-  if (p.wake !== "can_wake" || !p.handedAt) return null;
+  // `can_wake`, or `awake` through a runner (`waitsOnPerson`): a run is due
+  // as soon as either can start one.
+  if (!p.handedAt) return null;
   const due = p.handedAt.getTime() + NOBODY_RUNNING_AFTER_MS;
   return p.now.getTime() >= due ? new Date(due) : null;
+}
+
+/**
+ * Whether a session handed to this agent, with no live run of it and no
+ * claim still counted, can wait on the person: a pull agent of the person
+ * that can take their work and is not paused, whatever its wake, except
+ * `awake` through something other than a runner (the pod itself, a
+ * connector: those take the work, they leave no runner row to read). One
+ * `awake` through a runner is then kept only when no run of it is live
+ * anywhere ({@link agentsWithLiveRun}, read by the caller).
+ */
+export function waitsOnPerson(a: {
+  reach: string;
+  canTakeYourWork: boolean;
+  paused: boolean;
+  wake: Pick<AgentWake, "state" | "how">;
+}): boolean {
+  if (a.reach !== "pull" || !a.canTakeYourWork || a.paused) return false;
+  return a.wake.state !== "awake" || a.wake.how === "runner";
+}
+
+/**
+ * Which of these agents a run is on now, on ANY session: ONE grouped read of
+ * the live runner rows (THE runner rule, `runnerLiveSql`). Read for the
+ * agents `awake` through a runner only, by "nobody is running it" and by the
+ * waker's list (`GET /computers/me/wakes`): such an agent with a live run is
+ * busy, and its worker takes the next session when it is done. The ids come
+ * from the person's own roster. THROWS on a failed read.
+ */
+export async function agentsWithLiveRun(
+  agentUserIds: readonly string[],
+  database: typeof db = db
+): Promise<Set<string>> {
+  if (agentUserIds.length === 0) return new Set();
+  const rows = await database
+    .select({ agentUserId: sessionRunners.agentUserId })
+    .from(sessionRunners)
+    .where(
+      and(
+        inArray(sessionRunners.agentUserId, [...agentUserIds]),
+        runnerLiveSql()
+      )
+    )
+    .groupBy(sessionRunners.agentUserId);
+  return new Set(rows.flatMap((r) => (r.agentUserId ? [r.agentUserId] : [])));
 }
 
 /** One session nobody runs, as the needs-you row and the holder read it. */
@@ -215,15 +271,18 @@ export async function listSessionsNobodyRuns(q: {
   ]);
   const waiting = new Map(
     [...agentRows.values()]
-      .filter(
-        (a) =>
-          a.reach === "pull" &&
-          a.canTakeYourWork &&
-          !a.paused &&
-          (a.wake.state === "cant_wake" || a.wake.state === "can_wake")
-      )
+      .filter(waitsOnPerson)
       .map((a) => [a.agentUserId, a] as const)
   );
+  // An agent `awake` through a runner with a live run on ANY session is busy:
+  // its worker takes these after. ONE grouped read, for those agents only.
+  const busy = await agentsWithLiveRun(
+    [...waiting.values()]
+      .filter((a) => a.wake.state === "awake")
+      .map((a) => a.agentUserId),
+    database
+  );
+  for (const id of busy) waiting.delete(id);
   if (waiting.size === 0) return { sessions: [], truncated: false };
   // The agent named: the latest handed one that could be waited on.
   const handed = scanned.flatMap((c) => {
