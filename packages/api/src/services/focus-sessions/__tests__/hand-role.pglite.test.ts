@@ -11,12 +11,18 @@
  * placement and spawn lineage.
  *
  * Asserted, per door: the role is stored with the hand
- * (`metadata.handedRole[agent]`), a proposed hand carries it and its approval
- * stores it, a role nobody can wear is refused (`UNKNOWN_ROLE`) and a role
- * with no hand is refused, both with nothing written; an agent taken off the
- * roster (one detach, or a wholesale roster replace) loses its role.
- * The tRPC door is `routers/focus-sessions.attach-agent.pglite.test.ts`; the
- * run doors `routers/playbooks.run-hand-off.pglite.test.ts`; the patch bags
+ * (`metadata.handedRole[agent]`), a proposed hand carries it
+ * (`handedRole: {slug, label}`) and its approval stores it, a role nobody can
+ * wear is refused (`UNKNOWN_ROLE`) and a role with no hand is refused, both
+ * with nothing written; an approval whose role was archived since DROPS it
+ * and says so, applying the rest (`roleAtApproval`, every executor); an
+ * agent taken off the roster (one detach, or a wholesale roster replace)
+ * loses its role. The readers: `readSessionRoster` (`synap_get_session`) and
+ * orient's `handedToYou` name each role once, an archived one
+ * `available: false`, and a failed role read degrades per item.
+ * The tRPC attach door is `routers/focus-sessions.attach-agent.pglite.test.ts`;
+ * the run doors `routers/playbooks.run-hand-off.pglite.test.ts`; the Hub doors
+ * `rest/focus-sessions.hand-role.test.ts`; the patch bags
  * `rest/focus-sessions.server-owned-metadata.test.ts`.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -27,6 +33,8 @@ const h = vi.hoisted(() => ({
   channel: null as string | null,
   /** The playbook the start's facts bind (`bindOnFacts`); null: none. */
   bindTo: null as string | null,
+  /** True: the personalities read fails (a failed role read). */
+  failRoles: false,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -98,6 +106,20 @@ vi.mock("../bind-on-facts.js", async (importOriginal) => ({
     return { decision: "bind", line: "Bound on the facts." };
   },
 }));
+// A FAILED role read, on demand (`h.failRoles`): the readers must degrade.
+vi.mock("../../personalities/personalities.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const read = actual.wearablePersonalityRows as (
+    ...a: unknown[]
+  ) => Promise<unknown>;
+  return {
+    ...actual,
+    wearablePersonalityRows: async (...a: unknown[]) => {
+      if (h.failRoles) throw new Error("personalities unreadable");
+      return read(...a);
+    },
+  };
+});
 vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
@@ -107,6 +129,9 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { createFocusSession } from "../create-session.js";
+import { readSessionRoster } from "../hand-role.js";
+import { readHandedToYou } from "../../discover/start-here.js";
+import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 import { updateFocusSession } from "../update-session.js";
 import { registerFocusSessionExecutors } from "../../../routers/proposals/executors/focus-session.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
@@ -241,13 +266,22 @@ beforeAll(async () => {
             ($2, 'their-role', 'Theirs', 'Not yours', ARRAY[]::text[], 'person', $3, 'person')`,
     [randomUUID(), randomUUID(), OTHER_PERSON]
   );
+  // Archived: proposed while live, archived before the approval.
+  await h.client!.query(
+    `insert into personalities (id, slug, name, instructions, skills, scope, owner_user_id, origin, archived_at)
+     values ($1, 'retired-role', 'Retired', 'Gone', ARRAY[]::text[], 'pod', null, 'system', now())`,
+    [randomUUID()]
+  );
   registerFocusSessionExecutors();
 }, 120_000);
 
 beforeEach(() => {
   permSpy.mockReset();
   ladderDefault();
+  h.failRoles = false;
 });
+
+const REVIEWER = { slug: "reviewer", label: "Reviewer" };
 
 describe("start_session: the role the handed agents wear", () => {
   it("a person's start stores it for each agent it is handed to", async () => {
@@ -277,7 +311,11 @@ describe("start_session: the role the handed agents wear", () => {
     const sessionId = res.session.id;
     expect(await rolesOf(sessionId)).toBeUndefined();
     const [gate] = gateCalls("assign_agent");
-    expect(gate!.data).toMatchObject({ addAgentId: WORKER, role: "reviewer" });
+    expect(gate!.data).toMatchObject({
+      addAgentId: WORKER,
+      handedRole: REVIEWER,
+    });
+    expect(gate!.data).not.toHaveProperty("role");
     await approve("assign_agent", sessionId, gate!.data!);
     expect((await row(sessionId)).agent_ids).toEqual([AGENT, WORKER]);
     expect(await rolesOf(sessionId)).toEqual({ [WORKER]: "reviewer" });
@@ -323,7 +361,8 @@ describe("start_session: the role the handed agents wear", () => {
     });
     expect(res.status).toBe("proposed");
     const [create] = gateCalls("create");
-    expect(create!.data).toMatchObject({ role: "reviewer" });
+    expect(create!.data).toMatchObject({ handedRole: REVIEWER });
+    expect(create!.data).not.toHaveProperty("role");
     const targetId = randomUUID();
     await approve("create", targetId, { ...create!.data!, goal });
     expect(await rolesOf(targetId)).toEqual({ [WORKER]: "reviewer" });
@@ -395,7 +434,11 @@ describe("update_session addAgentId: the role the added agent wears", () => {
     expect(res.status).toBe("proposed");
     expect(await rolesOf(sessionId)).toBeUndefined();
     const [gate] = gateCalls("assign_agent");
-    expect(gate!.data).toMatchObject({ addAgentId: WORKER, role: "reviewer" });
+    expect(gate!.data).toMatchObject({
+      addAgentId: WORKER,
+      handedRole: REVIEWER,
+    });
+    expect(gate!.data).not.toHaveProperty("role");
     await approve("assign_agent", sessionId, gate!.data!);
     expect(await rolesOf(sessionId)).toEqual({ [WORKER]: "reviewer" });
   });
@@ -405,24 +448,90 @@ describe("update_session addAgentId: the role the added agent wears", () => {
     await approve("update", sessionId, {
       id: sessionId,
       addAgentId: WORKER,
-      role: "reviewer",
+      handedRole: REVIEWER,
     });
     expect((await row(sessionId)).agent_ids).toEqual([WORKER]);
     expect(await rolesOf(sessionId)).toEqual({ [WORKER]: "reviewer" });
   });
 
-  it("an approval whose role is no longer wearable is refused; nothing attached", async () => {
+  it("an approved hand-off whose role was archived since hands the agent without it, and says so", async () => {
     const sessionId = await seedSession();
-    expect(
-      await refusal(
-        approve("assign_agent", sessionId, {
-          id: sessionId,
-          addAgentId: WORKER,
-          role: "ghost-role",
-        })
-      )
-    ).toMatchObject({ reasonCode: "UNKNOWN_ROLE" });
-    expect((await row(sessionId)).agent_ids).toEqual([AGENT]);
+    const out = await approve("assign_agent", sessionId, {
+      id: sessionId,
+      addAgentId: WORKER,
+      handedRole: { slug: "retired-role", label: "Retired" },
+    });
+    expect(out).toMatchObject({
+      success: true,
+      refusals: [expect.stringContaining('without its role "retired-role"')],
+    });
+    expect((await row(sessionId)).agent_ids).toEqual([AGENT, WORKER]);
+    expect(await rolesOf(sessionId)).toBeUndefined();
+  });
+
+  it("an approved UPDATE whose role was archived since applies the rest of the patch and the add, without the role, and says so", async () => {
+    const sessionId = await seedSession([]);
+    const out = await approve("update", sessionId, {
+      id: sessionId,
+      title: "Renamed with the hand",
+      progress: 40,
+      addAgentId: WORKER,
+      handedRole: { slug: "retired-role", label: "Retired" },
+    });
+    expect(out).toMatchObject({
+      refusals: [expect.stringContaining('without its role "retired-role"')],
+    });
+    const { rows } = await h.client!.query<{
+      title: string;
+      progress: number;
+      agent_ids: string[];
+    }>(`select title, progress, agent_ids from focus_sessions where id = $1`, [
+      sessionId,
+    ]);
+    expect(rows[0]).toMatchObject({
+      title: "Renamed with the hand",
+      progress: 40,
+      agent_ids: [WORKER],
+    });
+    expect(await rolesOf(sessionId)).toBeUndefined();
+  });
+
+  it("an approved START whose role was archived since starts handed, without it, and says so", async () => {
+    const goal = `Archived role start ${randomUUID()}`;
+    permSpy.mockImplementation(async (args: PermArgs) =>
+      args.action === "create"
+        ? {
+            granted: false,
+            proposalId: randomUUID(),
+            proposalType: "create",
+            summary: "Start a session",
+            reviewPath: "/open/x",
+            reviewUrl: "https://pod.test/open/x",
+          }
+        : { granted: true }
+    );
+    await createFocusSession({
+      userId: USER,
+      goal,
+      agentUserId: AGENT,
+      agentIds: [WORKER],
+      role: "reviewer",
+      matchTemplate: false,
+      forceCreate: true,
+    });
+    const [create] = gateCalls("create");
+    const targetId = randomUUID();
+    // The role was archived between the proposal and its approval.
+    const out = await approve("create", targetId, {
+      ...create!.data!,
+      goal,
+      handedRole: { slug: "retired-role", label: "Retired" },
+    });
+    expect(out).toMatchObject({
+      refusals: [expect.stringContaining('without its role "retired-role"')],
+    });
+    expect((await row(targetId)).agent_ids).toContain(WORKER);
+    expect(await rolesOf(targetId)).toBeUndefined();
   });
 
   it("an unknown role is refused before anything is asked or written", async () => {
@@ -489,5 +598,156 @@ describe("taken off the roster, an agent loses its role", () => {
       actor: workUnitActorOf(USER, null),
     });
     expect(await rolesOf(sessionId)).toEqual({ [AGENT]: "reviewer" });
+  });
+});
+
+describe("tRPC focusSessions.create: role rides with agentIds", () => {
+  const caller = () =>
+    focusSessionsRouter.createCaller({
+      db,
+      authenticated: true,
+      userId: USER,
+    } as never);
+
+  it("stores the role for the agents it hands the session to", async () => {
+    const res = (await caller().create({
+      goal: `tRPC start ${randomUUID()}`,
+      agentIds: [WORKER],
+      role: "reviewer",
+      forceCreate: true,
+    })) as { id: string };
+    expect(await rolesOf(res.id)).toEqual({ [WORKER]: "reviewer" });
+  });
+
+  it("a role nobody can wear is refused (UNKNOWN_ROLE); nothing is started", async () => {
+    const goal = `tRPC refused ${randomUUID()}`;
+    expect(
+      await refusal(
+        caller().create({
+          goal,
+          agentIds: [WORKER],
+          role: "ghost-role",
+          forceCreate: true,
+        })
+      )
+    ).toMatchObject({ reasonCode: "UNKNOWN_ROLE" });
+    const { rows } = await h.client!.query(
+      `select id from focus_sessions where goal = $1`,
+      [goal]
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe("the readers: each role named once, an archived one unavailable", () => {
+  const sessionRow = async (id: string) =>
+    (
+      await h.client!.query<{
+        user_id: string;
+        agent_ids: string[];
+        metadata: unknown;
+      }>(
+        `select user_id, agent_ids, metadata from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+  const rosterOf = async (id: string) => {
+    const r = await sessionRow(id);
+    return readSessionRoster({
+      userId: r.user_id,
+      agentIds: r.agent_ids,
+      metadata: r.metadata,
+    });
+  };
+
+  it("readSessionRoster: each agent names its role; the role's words are served once", async () => {
+    const sessionId = await seedSession([]);
+    for (const agentId of [WORKER, AGENT]) {
+      await updateFocusSession({
+        sessionId,
+        userId: USER,
+        addAgentId: agentId,
+        role: "reviewer",
+      });
+    }
+    await updateFocusSession({ sessionId, userId: USER, addAgentId: AGENT });
+    expect(await rosterOf(sessionId)).toEqual({
+      agents: [
+        { agentId: WORKER, role: REVIEWER },
+        { agentId: AGENT, role: REVIEWER },
+      ],
+      roles: {
+        reviewer: {
+          instructions: "Review it",
+          skills: ["code-review"],
+          available: true,
+        },
+      },
+    });
+  });
+
+  it("a role archived after the hand reads available: false, the slug kept, no instructions", async () => {
+    await h.client!.query(
+      `insert into personalities (id, slug, name, instructions, skills, scope, owner_user_id, origin)
+       values ($1, 'fleeting', 'Fleeting', 'Brief', ARRAY['x']::text[], 'pod', null, 'system')`,
+      [randomUUID()]
+    );
+    const sessionId = await seedSession([]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: WORKER,
+      role: "fleeting",
+    });
+    await h.client!.query(
+      `update personalities set archived_at = now() where slug = 'fleeting'`
+    );
+    expect(await rosterOf(sessionId)).toEqual({
+      agents: [
+        { agentId: WORKER, role: { slug: "fleeting", label: "fleeting" } },
+      ],
+      roles: {
+        fleeting: { instructions: null, skills: [], available: false },
+      },
+    });
+  });
+
+  it("a failed role read degrades each item's role to unavailable, never the roster", async () => {
+    const sessionId = await seedSession([]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: WORKER,
+      role: "reviewer",
+    });
+    h.failRoles = true;
+    expect(await rosterOf(sessionId)).toEqual({
+      agents: [
+        { agentId: WORKER, role: { slug: "reviewer", status: "unavailable" } },
+      ],
+      roles: {},
+    });
+  });
+
+  it("orient handedToYou: a failed role read degrades the item's role, never the section", async () => {
+    const sessionId = await seedSession([]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: WORKER,
+      role: "reviewer",
+    });
+    h.failRoles = true;
+    const handed = (await readHandedToYou(USER, WORKER)) as {
+      count?: number;
+      roles?: unknown;
+      items?: Array<{ id: string; role?: unknown }>;
+    };
+    expect(handed).not.toHaveProperty("status");
+    expect(handed).not.toHaveProperty("roles");
+    expect(handed.items!.find((i) => i.id === sessionId)!.role).toEqual({
+      slug: "reviewer",
+      status: "unavailable",
+    });
   });
 });

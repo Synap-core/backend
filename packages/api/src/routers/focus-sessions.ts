@@ -2198,6 +2198,13 @@ export const focusSessionsRouter = router({
         expectedOutputs: z.array(expectedOutputItemSchema).default([]),
         channelId: z.string().uuid().optional(),
         agentIds: z.array(z.string()).default([]),
+        /**
+         * With `agentIds`: the ROLE the agents it is handed to wear for its
+         * work (a personality slug the person can wear, `hand-role.ts`).
+         * Checked by `createFocusSession` (`UNKNOWN_ROLE`; refused with no
+         * agent handed), never dropped.
+         */
+        role: z.string().min(1).max(200).optional(),
         // Optional project association. The active work context stays
         // independent from this persisted association.
         projectId: z.string().uuid().nullish(),
@@ -2255,6 +2262,7 @@ export const focusSessionsRouter = router({
         expectedOutputs: input.expectedOutputs,
         channelId: input.channelId ?? null,
         agentIds: input.agentIds,
+        ...(input.role !== undefined ? { role: input.role } : {}),
         parentSessionId: input.parentSessionId ?? null,
         forOutput: input.forOutput ?? null,
         blockedBySessionIds: input.blockedBySessionIds ?? [],
@@ -2374,7 +2382,7 @@ export const focusSessionsRouter = router({
         sessionId: input.id,
         agentId: input.agentId,
         userId,
-        role,
+        role: role?.slug ?? null,
       });
       if (result.status === "not_found") {
         throw new TRPCError({

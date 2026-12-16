@@ -54,6 +54,7 @@ import {
   workMisfit,
 } from "../agent-dispatch/work-fit.js";
 import type { SessionWorkShape } from "@synap-core/types/agents";
+import type { HandedRole } from "./hand-role.js";
 import {
   resolveRouteRefusalLine,
   type RouteRefusalReason,
@@ -216,11 +217,12 @@ export async function gateAgentHandOff(p: {
   reasoning?: string;
   /**
    * The ROLE the agent wears for this session's work, already checked by the
-   * door (`resolveHandRole`): carried on the proposal so the person sees it
-   * and approving it stores it (`focus_session/assign_agent` → `attachSessionAgent`).
-   * Session hand-offs only.
+   * door (`resolveHandRole`): carried on the proposal as `handedRole` so the
+   * person sees it (the review title names its label) and approving it
+   * stores it (`focus_session/assign_agent` → `roleAtApproval`). Session
+   * hand-offs only.
    */
-  role?: string | null;
+  handedRole?: HandedRole | null;
   /**
    * A declared deliverable handed on with the session (`delegateExpectedOutput`):
    * carried on the proposal so approving it finishes the delegation (the
@@ -277,7 +279,7 @@ export async function gateAgentHandOff(p: {
           ...sessionNameField({ title: p.title, goal: p.goal }),
           addAgentId: p.agentId,
           agentName,
-          ...(p.role ? { role: p.role } : {}),
+          ...(p.handedRole ? { handedRole: p.handedRole } : {}),
           ...(p.slot ?? {}),
         },
       });

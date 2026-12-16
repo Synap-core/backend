@@ -32,6 +32,7 @@ import { TRPCError } from "@trpc/server";
 import {
   assertHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
 } from "../services/focus-sessions/hand-role.js";
 import {
   compactPlaybookMatches,
@@ -3496,6 +3497,7 @@ export const playbooksRouter = router({
       }
       // THE ROLE the run's agent wears (`hand-role.ts`): only with a hand,
       // checked against what the person can wear, before anything is filed.
+      let handRole: HandedRole | null = null;
       if (input.role !== undefined) {
         if (!input.handToAgentId) {
           throw new TRPCError({
@@ -3503,8 +3505,7 @@ export const playbooksRouter = router({
             message: ROLE_WITHOUT_HAND_SENTENCE,
           });
         }
-        input.role =
-          (await assertHandRole(ctx.userId, input.role)) ?? undefined;
+        handRole = await assertHandRole(ctx.userId, input.role);
       }
 
       const database = await getDb();
@@ -3826,8 +3827,9 @@ export const playbooksRouter = router({
           ...(input.handToAgentId
             ? { handToAgentId: input.handToAgentId }
             : {}),
-          // ...in the role it was asked to wear (re-checked by the replay).
-          ...(input.handToAgentId && input.role ? { role: input.role } : {}),
+          // ...in the role it was asked to wear (`handedRole`; the approval
+          // drops one archived since and says so: `roleAtApproval`).
+          ...(input.handToAgentId && handRole ? { handedRole: handRole } : {}),
           ...(input.runOn ? { runOn: input.runOn } : {}),
           ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
           // A gated trial stays a trial once approved.
@@ -3894,7 +3896,7 @@ export const playbooksRouter = router({
           : {}),
         ...(input.agentType ? { agentType: input.agentType } : {}),
         ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
-        ...(input.handToAgentId && input.role ? { handRole: input.role } : {}),
+        ...(input.handToAgentId && handRole ? { handRole: handRole.slug } : {}),
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),

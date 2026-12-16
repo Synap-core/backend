@@ -1073,10 +1073,12 @@ export const sessionHandlers = {
       );
     }
     // THE ROSTER with the role each agent was handed the work in
-    // (`hand-role.ts`, one read): a woken agent reads what it wears here.
+    // (`hand-role.ts`, one read): a woken agent reads what it wears here,
+    // each role's words once (`roster.roles`), as the session's own person
+    // can wear them.
     const rosterOf = () =>
       import("../../../services/focus-sessions/hand-role.js").then((m) =>
-        m.readSessionRoster(session, userId)
+        m.readSessionRoster(session)
       );
     if (detail === "lean") {
       const [lean, roster] = await Promise.all([

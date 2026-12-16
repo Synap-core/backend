@@ -345,14 +345,12 @@ export function registerFocusSessionExecutors(): void {
         (id): id is string =>
           typeof id === "string" && id !== proposal.agentUserId
       );
-      let approvedRole: string | null = null;
-      if (typeof innerData.role === "string" && proposedRoster.length > 0) {
-        const { resolveHandRole } =
-          await import("../../../services/focus-sessions/hand-role.js");
-        const r = await resolveHandRole(userId, innerData.role);
-        if (r.ok) approvedRole = r.slug;
-        else criteriaRefusals.push(`The role was not applied: ${r.message}`);
-      }
+      const approvedRole =
+        proposedRoster.length > 0
+          ? await (
+              await import("../../../services/focus-sessions/hand-role.js")
+            ).roleAtApproval(userId, innerData, criteriaRefusals)
+          : null;
       const insertProposedSession = async (
         database: typeof db,
         correlationHolder: unknown
@@ -1165,14 +1163,15 @@ export function registerFocusSessionExecutors(): void {
           Object.assign(set, trackFiling.set);
         }
 
-        // The role the add is handed in, re-checked BEFORE any write: it may
-        // have been archived since it was proposed (`UNKNOWN_ROLE`).
+        // The role the add is handed in, THE approval rule (`roleAtApproval`):
+        // one archived since it was proposed is dropped and said on
+        // `refusals`; the agent is still added, the rest of the patch applied.
+        const roleRefusals: string[] = [];
         const approvedHandRole =
-          typeof innerData.addAgentId === "string" &&
-          typeof innerData.role === "string"
+          typeof innerData.addAgentId === "string"
             ? await (
                 await import("../../../services/focus-sessions/hand-role.js")
-              ).assertHandRole(session.userId, innerData.role)
+              ).roleAtApproval(session.userId, innerData, roleRefusals)
             : null;
 
         // DELIVERABLES. Carried into the gate payload by both proposing doors
@@ -1199,6 +1198,7 @@ export function registerFocusSessionExecutors(): void {
           }
         );
         if (goalChange.refusal) outputRefusals.push(goalChange.refusal);
+        outputRefusals.push(...roleRefusals);
 
         // CRITERIA. Carried by the proposing doors and, until now, applied by
         // none — an approved criteria change returned success and changed
@@ -1590,14 +1590,13 @@ export function registerFocusSessionExecutors(): void {
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });
       }
-      // The role it is handed in, re-checked: it may have been archived
-      // since the hand-off was proposed (`UNKNOWN_ROLE`, nothing attached).
-      const { assertHandRole } =
+      // The role it is handed in, THE approval rule (`roleAtApproval`): one
+      // archived since the hand-off was proposed is dropped and said on
+      // `refusals`; the agent is still handed.
+      const refusals: string[] = [];
+      const { roleAtApproval } =
         await import("../../../services/focus-sessions/hand-role.js");
-      const role = await assertHandRole(
-        session.userId,
-        typeof innerData.role === "string" ? innerData.role : null
-      );
+      const role = await roleAtApproval(session.userId, innerData, refusals);
 
       const { attachSessionAgent } =
         await import("../../../services/focus-sessions/attach-session-agent.js");
@@ -1614,7 +1613,6 @@ export function registerFocusSessionExecutors(): void {
           message: `Focus session ${sessionId} not found`,
         });
       }
-      const refusals: string[] = [];
       if (typeof innerData.expectedLabel === "string") {
         const { delegateExpectedOutput } =
           await import("../../../services/focus-sessions/delegate-output.js");

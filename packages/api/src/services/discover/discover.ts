@@ -249,6 +249,16 @@ export interface StartHere {
     | {
         count: number;
         countIsLowerBound: boolean;
+        /**
+         * The words of each role an item names (`items[].role.slug`), ONCE
+         * per slug: the instructions to wear and the skills to load.
+         * `available: false` = the person can no longer wear it (archived):
+         * no instructions. Absent when no item names a readable role.
+         */
+        roles?: Record<
+          string,
+          { instructions: string | null; skills: string[]; available: boolean }
+        >;
         items: Array<{
           id: string;
           goal: string | null;
@@ -263,17 +273,13 @@ export interface StartHere {
           /**
            * The ROLE this agent was handed the work in (a personality the
            * person can wear, `hand-role.ts`): wear its instructions and load
-           * its skills for this session. Absent when the hand named none.
-           * `available: false` = the person can no longer wear it (archived):
-           * the slug and name stay, the instructions are null.
+           * its skills (`roles[slug]`) for this session. Absent when the hand
+           * named none. `status: "unavailable"` = the roles could not be
+           * read: the slug is known, its words are not.
            */
-          role?: {
-            slug: string;
-            label: string;
-            instructions: string | null;
-            skills: string[];
-            available: boolean;
-          };
+          role?:
+            | { slug: string; label: string }
+            | { slug: string; status: "unavailable" };
           /**
            * A stale session: continue its existing conversation, never
            * launch it fresh (with no record of one, launch nothing).

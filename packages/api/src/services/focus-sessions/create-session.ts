@@ -123,7 +123,11 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
-import { assertHandRole, ROLE_WITHOUT_HAND_SENTENCE } from "./hand-role.js";
+import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "./hand-role.js";
 import { readStartOffers, type StartOffersRead } from "./start-offers.js";
 import { PLAYBOOK_OFFERED_AT_KEY } from "./session-nudges.js";
 import { PARENT_PLAYBOOK_DECLINED_AT_METADATA_KEY } from "./follow-markers.js";
@@ -727,7 +731,7 @@ export async function createFocusSession(
   // hand-offs carry it through their gate. Checked before anything is read
   // or written further.
   const roleHandedAgentIds = agentUserId ? [] : directAgentIds;
-  let handRole: string | null = null;
+  let handRole: HandedRole | null = null;
   if (params.role?.trim()) {
     if (roleHandedAgentIds.length === 0 && handedOff.length === 0) {
       throw new TRPCError({
@@ -1239,7 +1243,7 @@ export async function createFocusSession(
         : {}),
       ...(agentIds.length > 0 ? { agentIds } : {}),
       // The role its agents are handed in (re-checked at approval).
-      ...(handRole ? { role: handRole } : {}),
+      ...(handRole ? { handedRole: handRole } : {}),
       // Detour lineage must survive the PROPOSED path too, or an agent-opened
       // detour silently loses its parent on approval (the plumbed-field-with-
       // no-producer shape this whole slice exists to retire). Applied by
@@ -1480,7 +1484,7 @@ export async function createFocusSession(
               ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
               ...workspacePlacementPatch(workspacePlacement),
               // The role its agents are handed in (`handedRole`).
-              ...handedRolePatch(roleHandedAgentIds, handRole),
+              ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
               // What this run was actually given — same key, same meaning as
               // the run funnel's (`RUN_PARAMS_METADATA_KEY`). Only when a
               // playbook resolved; an ad-hoc session has no params to store.
@@ -1549,7 +1553,7 @@ export async function createFocusSession(
           // The agent that starts it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(agentUserId),
           // The role the agents it starts handed to wear (`handedRole`).
-          ...handedRolePatch(roleHandedAgentIds, handRole),
+          ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
           ...(params.governance ? { governance: params.governance } : {}),
           ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),
@@ -1919,14 +1923,14 @@ export async function createFocusSession(
         goal: sessionOut.goal,
         title: sessionOut.title,
         agentId,
-        ...(handRole ? { role: handRole } : {}),
+        ...(handRole ? { handedRole: handRole } : {}),
       });
       if (decision.status === "granted") {
         const attached = await attachSessionAgent({
           sessionId: sessionOut.id,
           agentId,
           userId,
-          role: handRole,
+          role: handRole?.slug ?? null,
         });
         if (attached.status === "attached") {
           sessionOut = { ...sessionOut, agentIds: attached.agentIds };

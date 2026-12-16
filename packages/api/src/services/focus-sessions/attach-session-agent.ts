@@ -80,7 +80,9 @@ export interface AttachSessionAgentParams {
    * The ROLE the agent wears for this work (a personality slug, already
    * checked by the door: `resolveHandRole`); absent = the hand names none.
    * Stored with its hand time (`handedRole`). An agent already on the list
-   * handed in a DIFFERENT role is handed again: new role, new hand time.
+   * handed in a DIFFERENT role is handed again: new role, new hand time, on
+   * purpose even mid-run (its worker reads the moved hand time as a hand-back
+   * and takes the work up again wearing the new role).
    */
   role?: string | null;
 }

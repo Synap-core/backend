@@ -454,25 +454,21 @@ describe("a run that names nobody goes to the agent assigned to its playbook", (
  * THE ROLE travels with the hand (founder, 15 Dec 2026): a run handed to an
  * agent may name the role it wears (`role`, a personality the person can
  * wear). Stored on the run's session from birth (`metadata.handedRole`) and
- * served on the agent's orient (`handedToYou[].role`), resolved to the
- * personality's name, instructions and skills. A role nobody can wear, or a
- * role with no hand, is refused before the gate; a gated run keeps its role
- * through the approval.
+ * served on the agent's orient: the item names it (`handedToYou.items[].role`:
+ * slug and name) and the section carries its instructions and skills ONCE
+ * (`handedToYou.roles[slug]`). A role nobody can wear, or a role with no
+ * hand, is refused before the gate; a gated run keeps its role through the
+ * approval (`handedRole`), and one archived since is dropped and said.
  */
 describe("the role a handed run's agent wears (role)", () => {
-  const REVIEWER = {
-    slug: "reviewer",
-    label: "Reviewer",
-    instructions: "Review the change, then say what must change.",
-    skills: ["code-review"],
-    available: true,
-  };
+  const INSTRUCTIONS = "Review the change, then say what must change.";
   beforeAll(async () => {
     await q(
       `insert into personalities (id, slug, name, instructions, skills, scope, owner_user_id, origin, archived_at)
        values ($1, 'reviewer', 'Reviewer', $3, ARRAY['code-review'], 'pod', null, 'system', null),
-              ($2, 'their-role', 'Theirs', 'Not yours', ARRAY[]::text[], 'person', $4, 'person', null)`,
-      [randomUUID(), randomUUID(), REVIEWER.instructions, OTHER]
+              ($2, 'their-role', 'Theirs', 'Not yours', ARRAY[]::text[], 'person', $4, 'person', null),
+              ($5, 'retired-role', 'Retired', 'Gone', ARRAY[]::text[], 'pod', null, 'system', now())`,
+      [randomUUID(), randomUUID(), INSTRUCTIONS, OTHER, randomUUID()]
     );
   });
   const handedRoles = () =>
@@ -488,9 +484,23 @@ describe("the role a handed run's agent wears (role)", () => {
     });
     expect(res.status).toBe("running");
     expect(await handedRoles()).toEqual([{ [AGENT]: "reviewer" }]);
-    expect(await handedTo(AGENT)).toMatchObject({
-      count: 1,
-      items: [{ role: REVIEWER }],
+    const handed = (await handedTo(AGENT)) as {
+      count: number;
+      roles?: Record<string, unknown>;
+      items: Array<Record<string, unknown>>;
+    };
+    expect(handed.count).toBe(1);
+    // The item names the role; its words are served once, in `roles`.
+    expect(handed.items[0]!.role).toEqual({
+      slug: "reviewer",
+      label: "Reviewer",
+    });
+    expect(handed.roles).toEqual({
+      reviewer: {
+        instructions: INSTRUCTIONS,
+        skills: ["code-review"],
+        available: true,
+      },
     });
   });
 
@@ -502,6 +512,7 @@ describe("the role a handed run's agent wears (role)", () => {
     expect(
       (handed as { items: Array<Record<string, unknown>> }).items[0]
     ).not.toHaveProperty("role");
+    expect(handed).not.toHaveProperty("roles");
   });
 
   it.each([
@@ -545,7 +556,11 @@ describe("the role a handed run's agent wears (role)", () => {
     });
     expect(res.status).toBe("proposed");
     const data = h.gate[0]!.data as Record<string, unknown>;
-    expect(data).toMatchObject({ handToAgentId: AGENT, role: "reviewer" });
+    expect(data).toMatchObject({
+      handToAgentId: AGENT,
+      handedRole: { slug: "reviewer", label: "Reviewer" },
+    });
+    expect(data).not.toHaveProperty("role");
 
     h.propose = false;
     await q(`insert into proposals (id, status) values ($1, 'pending')`, [
@@ -571,5 +586,47 @@ describe("the role a handed run's agent wears (role)", () => {
     } as never)) as unknown as Record<string, unknown>;
     expect(out).toMatchObject({ success: true });
     expect(await handedRoles()).toEqual([{ [AGENT]: "reviewer" }]);
+  });
+
+  it("an approved run whose role was archived since still runs, handed, without it; the approval says so", async () => {
+    h.propose = true;
+    await asPerson().run({
+      playbookId: PLAYBOOK,
+      handToAgentId: AGENT,
+      role: "reviewer",
+    });
+    h.propose = false;
+    // The role was archived between the proposal and its approval.
+    const data = {
+      ...(h.gate[0]!.data as Record<string, unknown>),
+      handedRole: { slug: "retired-role", label: "Retired" },
+    };
+    await q(`insert into proposals (id, status) values ($1, 'pending')`, [
+      PROPOSAL,
+    ]);
+    const executor = proposalExecRegistry.resolveExact("playbook/run")!;
+    const out = (await executor.execute({
+      proposal: {
+        id: PROPOSAL,
+        workspaceId: WS,
+        targetType: "playbook",
+        proposalType: "run",
+        agentUserId: null,
+        sourceMessageId: null,
+        data: { data },
+      },
+      userId: USER,
+      input: { proposalId: PROPOSAL },
+      deps: {
+        reportProposalOutcome: vi.fn(),
+        emitProposalReviewed: vi.fn(),
+      },
+    } as never)) as unknown as Record<string, unknown>;
+    expect(out).toMatchObject({
+      success: true,
+      refusals: [expect.stringContaining('without its role "retired-role"')],
+    });
+    expect((await sessions()).map((r) => r.agent_ids)).toEqual([[AGENT]]);
+    expect(await handedRoles()).toEqual([null]);
   });
 });

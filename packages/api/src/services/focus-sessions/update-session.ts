@@ -175,7 +175,11 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { archivedAnswerHistory } from "./answer-history.js";
-import { assertHandRole, ROLE_WITHOUT_HAND_SENTENCE } from "./hand-role.js";
+import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "./hand-role.js";
 import {
   logSlotsAsked,
   slotsMissingUnblocks,
@@ -3346,7 +3350,7 @@ export async function updateFocusSession(
   let handOff: AgentHandOffDecision | undefined;
   // THE ROLE the hand names (`hand-role.ts`): checked against what the
   // session's person can wear, before any hand is asked or written.
-  let handRole: string | null = null;
+  let handRole: HandedRole | null = null;
   if (params.role !== undefined && params.role.trim() !== "") {
     if (params.addAgentId === undefined) {
       throw new TRPCError({
@@ -3379,7 +3383,7 @@ export async function updateFocusSession(
         goal: existing.goal,
         title: existing.title,
         agentId: handedTo,
-        ...(handRole ? { role: handRole } : {}),
+        ...(handRole ? { handedRole: handRole } : {}),
       });
       if (handOff.status === "denied") {
         return { status: "denied", reason: handOff.reason };
@@ -3724,7 +3728,7 @@ export async function updateFocusSession(
             : {}),
           // The role it is handed in rides with it (re-checked at approval).
           ...(params.addAgentId !== undefined && handRole
-            ? { role: handRole }
+            ? { handedRole: handRole }
             : {}),
           // Carried for the same reason as `addAgentId`: without it on the proposal
           // the PROPOSED path is a silent no-op — the human approves "re-point the
@@ -3828,7 +3832,7 @@ export async function updateFocusSession(
       sessionId,
       agentId: params.addAgentId,
       userId,
-      role: handRole,
+      role: handRole?.slug ?? null,
     });
   }
 

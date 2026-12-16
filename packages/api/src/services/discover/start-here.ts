@@ -95,8 +95,10 @@ export const HANDED_STALE_RESUME_DAYS = workClockIn("stuck", "days");
  * running it" reads too. Each item says when the agent was last put on
  * the session's roster (`handedAt`, `sessionHandedAtSql`): a worker compares
  * it with its run's claim to tell a session handed back to it, and the role
- * it was handed the work in (`role`, `hand-role.ts`: one read for the page),
- * so it wears that role's instructions and skills. Owner-floored
+ * it was handed the work in (`role: {slug, label}`; each role's instructions
+ * and skills ONCE in the section's `roles`, keyed by slug: `hand-role.ts`,
+ * one read for the page). A failed role read marks each such item's role
+ * unavailable, never the section. Owner-floored
  * (`focus_sessions` is owner-private); `scheduled` is excluded for the same
  * reason `listOpenFocusSessions` excludes it (future work, not now).
  */
@@ -173,15 +175,14 @@ export async function readHandedToYou(
       .orderBy(asc(drizzleSql`(${stale})`), desc(focusSessions.startedAt))
       .limit(HANDED_TO_YOU_READ_CAP);
     // The roles the agent was handed these sessions in, ONE read for all
-    // (`readHandedRoleViews`), beside the quiet times: independent reads.
-    const { readHandedRoleViews } =
-      await import("../focus-sessions/hand-role.js");
-    const [quietSince, roles] = await Promise.all([
+    // (`readHandedRoles`, never throws), beside the quiet times.
+    const { readHandedRoles } = await import("../focus-sessions/hand-role.js");
+    const [quietSince, { refs, roles }] = await Promise.all([
       readQuietSince(
         userId,
         rows.filter((r) => r.status === "stale")
       ),
-      readHandedRoleViews(
+      readHandedRoles(
         userId,
         rows.map((r) => r.handedRole)
       ),
@@ -189,15 +190,17 @@ export async function readHandedToYou(
     return {
       count: rows.length,
       countIsLowerBound: rows.length >= HANDED_TO_YOU_READ_CAP,
+      ...(Object.keys(roles).length > 0 ? { roles } : {}),
       items: rows.map((r) => ({
         id: r.id,
         goal: r.goal,
         startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
         // When THIS agent was last put on the roster (`sessionHandedAtSql`).
         handedAt: new Date(r.handedAt).toISOString(),
-        // The role it was handed this work in (`handedRole`), resolved.
-        ...(r.handedRole && roles.get(r.handedRole)
-          ? { role: roles.get(r.handedRole)! }
+        // The role it was handed this work in (`handedRole`): its words are
+        // in `roles`, once per slug.
+        ...(r.handedRole && refs.get(r.handedRole)
+          ? { role: refs.get(r.handedRole)! }
           : {}),
         ...(r.status === "stale"
           ? { resume: true as const, quietSince: quietSince.get(r.id) ?? null }
