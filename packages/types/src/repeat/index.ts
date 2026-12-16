@@ -35,7 +35,7 @@
  *    time the fall-back repeats takes its first instant.
  */
 
-import { isWholeDayValue } from "../time/zone.js";
+import { dateOfDayNumber, dayNumber, isWholeDayValue } from "../time/zone.js";
 
 // ── Setting: what happens to a LATE item ───────────────────────────────────
 
@@ -366,10 +366,9 @@ export function repeatSentence(rule: RepeatRule): string {
 const DAY_MS = 86_400_000;
 
 function isCalendarDate(date: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (!m) return false;
-  const d = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!));
-  return d.toISOString().slice(0, 10) === date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  // A real day reads back the same (31 Feb does not).
+  return dateOfDayNumber(dayNumber(date)) === date;
 }
 
 function dayNum(date: string): number {
@@ -378,7 +377,7 @@ function dayNum(date: string): number {
 }
 
 function dateOf(n: number): string {
-  return new Date(n * DAY_MS).toISOString().slice(0, 10);
+  return dateOfDayNumber(n);
 }
 
 function ymd(date: string): { y: number; m: number; d: number } {
@@ -538,7 +537,7 @@ function instantOfWall(wall: number, tz: string): number {
 /** The local date and time-of-day (ms since local midnight) of `ms` in `tz`. */
 function localParts(ms: number, tz: string): { date: string; timeMs: number } {
   const wall = wallMs(ms, tz);
-  const date = new Date(wall).toISOString().slice(0, 10);
+  const date = dateOfDayNumber(Math.floor(wall / DAY_MS));
   return { date, timeMs: wall - dayNum(date) * DAY_MS };
 }
 
