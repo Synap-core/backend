@@ -19,7 +19,7 @@
  * card says how many unverified connections stay live under a stricter one.
  */
 
-import { Button, Input, addToast } from "@heroui/react";
+import { Button, Input, Radio, RadioGroup, addToast } from "@heroui/react";
 import Link from "next/link";
 import { useState } from "react";
 import { SquareCode } from "lucide-react";
@@ -29,10 +29,6 @@ import { useApprovePodApp } from "../../../_lib/presence/use-request-doors";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FormModal } from "../../components/form-modal";
-import {
-  SegmentedChoice,
-  type SegmentedOption,
-} from "../../components/segmented-choice";
 import { HostName } from "../../../_lib/host-name";
 import {
   ResourceRowEmpty,
@@ -53,6 +49,21 @@ import {
 } from "./pod-approval-model";
 
 type PodAppsMode = "all" | "synap_only" | "approved_only";
+
+/**
+ * The pod setting's three values, in the order the card offers them. A
+ * setting, not a filter: each is a radio with what it lets in under it, as
+ * Settings › Security draws the pod's other access choices.
+ */
+const POD_APPS_MODES: readonly PodAppsMode[] = [
+  "all",
+  "synap_only",
+  "approved_only",
+];
+
+function isPodAppsMode(v: string): v is PodAppsMode {
+  return (POD_APPS_MODES as readonly string[]).includes(v);
+}
 
 export function PodAppsCard() {
   const t = applicationsT();
@@ -155,12 +166,16 @@ export function PodAppsCard() {
   const approvedIds = new Set(
     approvals.flatMap((a) => (a.clientId ? [a.clientId] : []))
   );
-  const modeOptions: SegmentedOption<PodAppsMode>[] = [
-    { key: "all", label: t("podApps.mode.all") },
-    { key: "synap_only", label: t("podApps.mode.synap_only") },
-    { key: "approved_only", label: t("podApps.mode.approved_only") },
-  ];
   const addTarget = adding === null ? null : podApprovalTarget(adding);
+  // Under the radios: why the mode is what it is, and what it leaves live.
+  const modeNotes = [
+    ...(policy.data?.modeIsDefault && policy.data.managed
+      ? [t("podApps.mode.managed")]
+      : []),
+    ...(mode !== null && mode !== "all"
+      ? [t("podApps.mode.stillLive", { n: stillLive })]
+      : []),
+  ];
 
   return (
     <SectionCard
@@ -178,26 +193,31 @@ export function PodAppsCard() {
           />
         ) : (
           <>
-            <SegmentedChoice
-              radio
-              options={modeOptions}
-              active={mode}
-              ariaLabel={t("podApps.mode.label")}
-              onSelect={(next) => {
-                if (next !== mode && !setPolicy.isPending) {
+            <RadioGroup
+              aria-label={t("podApps.mode.label")}
+              value={mode}
+              isDisabled={setPolicy.isPending}
+              onValueChange={(next) => {
+                if (isPodAppsMode(next) && next !== mode) {
                   setPolicy.mutate({ mode: next });
                 }
               }}
-            />
-            <p className="max-w-2xl text-pretty text-xs leading-5 text-foreground/65">
-              {t(`podApps.mode.${mode}.hint`)}
-              {policy.data?.modeIsDefault && policy.data.managed
-                ? ` ${t("podApps.mode.managed")}`
-                : ""}
-              {mode !== "all"
-                ? ` ${t("podApps.mode.stillLive", { n: stillLive })}`
-                : ""}
-            </p>
+            >
+              {POD_APPS_MODES.map((m) => (
+                <Radio
+                  key={m}
+                  value={m}
+                  description={t(`podApps.mode.${m}.hint`)}
+                >
+                  {t(`podApps.mode.${m}`)}
+                </Radio>
+              ))}
+            </RadioGroup>
+            {modeNotes.length > 0 ? (
+              <p className="max-w-2xl text-pretty text-xs leading-5 text-foreground/65">
+                {modeNotes.join(" ")}
+              </p>
+            ) : null}
           </>
         )}
       </div>

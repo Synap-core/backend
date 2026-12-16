@@ -27,11 +27,6 @@ import { stripComments } from "../../../scripts/strip-comments.mjs";
  * for a `SegmentedChoice` it is the element plus the `const` its `options`
  * names in the same file.
  *
- * A SETTING whose value is spelled like a sign (a mode named `all`) is let
- * off that ONE sign, for that ONE `SegmentedChoice` (its file and the
- * `const` its `options` names), in `SETTINGS` below, with why. Any other
- * sign on it still fails, and an entry that no longer matches fails too.
- *
  * NOT covered, measured: a row of HeroUI `Chip`s or `Tabs` used as a filter
  * (no `aria-pressed`), a pressed row drawn through another local component
  * (`<ChoiceCard selected>` mapped), and options imported from another file
@@ -88,37 +83,6 @@ interface RowSite {
   kind: "hand-made pressed row" | "SegmentedChoice";
   line: number;
   signs: string[];
-  /** A SegmentedChoice: the root name its `options` reads, when it has one. */
-  options?: string;
-}
-
-/**
- * Segmented choices that are SETTINGS, not filters (page-grammar §9: "Not a
- * filter: … a choice inside a form or a step"), whose values happen to show
- * a filter's sign. Each names its file, the `const` its `options` reads, the
- * ONE sign it is let off, and why.
- */
-const SETTINGS: ReadonlyArray<{
-  file: string;
-  options: string;
-  sign: string;
-  why: string;
-}> = [
-  {
-    file: "app/(admin)/applications/_lib/pod-apps-card.tsx",
-    options: "modeOptions",
-    sign: 'an "all" key',
-    why: "podApps.mode, the pod setting all | synap_only | approved_only (which apps members may connect, decision 15a58e96): a stored choice that narrows no list",
-  },
-];
-
-/** The signs a site still shows once a listed setting's one sign is let off. */
-function unexcusedSigns(path: string, site: RowSite): string[] {
-  if (site.kind !== "SegmentedChoice") return site.signs;
-  const kept = SETTINGS.filter(
-    (k) => k.file === path && k.options === site.options
-  ).map((k) => k.sign);
-  return site.signs.filter((sign) => !kept.includes(sign));
 }
 
 function hasPressedJsx(node: ts.Node): boolean {
@@ -185,13 +149,11 @@ function rowSites(source: string, fileName = "x.tsx"): RowSite[] {
       const attrs = (n as ts.JsxSelfClosingElement | ts.JsxOpeningElement)
         .attributes;
       let evidence = n.getText(sf);
-      let options: string | undefined;
       for (const a of attrs.properties) {
         if (!ts.isJsxAttribute(a) || a.name.getText() !== "options") continue;
         const init = a.initializer;
         if (init && ts.isJsxExpression(init) && init.expression) {
           const root = init.expression.getText(sf).match(/^[A-Za-z_$][\w$]*/);
-          if (root) options = root[0];
           if (root && consts.has(root[0])) evidence += consts.get(root[0]);
         }
       }
@@ -199,7 +161,6 @@ function rowSites(source: string, fileName = "x.tsx"): RowSite[] {
         kind: "SegmentedChoice",
         line: lineOf(n),
         signs: filterSigns(evidence),
-        ...(options ? { options } : {}),
       });
     }
     ts.forEachChild(n, visit);
@@ -267,46 +228,13 @@ describe("pod admin: one chip per filter", () => {
   it("no filter is drawn as a row of pressed chips", () => {
     const offenders = SCANNED.flatMap((f) =>
       f.sites
-        .map((s) => ({ s, signs: unexcusedSigns(f.path, s) }))
-        .filter(({ signs }) => signs.length > 0)
+        .filter((s) => s.signs.length > 0)
         .map(
-          ({ s, signs }) =>
-            `${f.path}:${s.line} ${s.kind} shows ${signs.join(", ")}: a filter is ONE FilterChip (components/filter-chip.tsx)`
+          (s) =>
+            `${f.path}:${s.line} ${s.kind} shows ${s.signs.join(", ")}: a filter is ONE FilterChip (components/filter-chip.tsx)`
         )
     );
     expect(offenders).toEqual([]);
-  });
-
-  it("a listed setting is let off its one sign only, and every entry still matches", () => {
-    // A stale entry is a hole with a reason attached.
-    for (const k of SETTINGS) {
-      const sites = SCANNED.find((f) => f.path === k.file)?.sites ?? [];
-      const hit = sites.filter(
-        (s) => s.kind === "SegmentedChoice" && s.options === k.options
-      );
-      expect(hit.length, `${k.file} ${k.options}`).toBeGreaterThan(0);
-      for (const s of hit) expect(s.signs).toContain(k.sign);
-      expect(k.why.length).toBeGreaterThan(20);
-    }
-    // Only that sign, and only for that options const: a second sign on the
-    // same element, or another element of the file, still fails.
-    const [k] = SETTINGS;
-    const site = (options: string, signs: string[]): RowSite => ({
-      kind: "SegmentedChoice",
-      line: 1,
-      signs,
-      options,
-    });
-    expect(unexcusedSigns(k!.file, site(k!.options, [k!.sign]))).toEqual([]);
-    expect(
-      unexcusedSigns(k!.file, site(k!.options, [k!.sign, "a count per value"]))
-    ).toEqual(["a count per value"]);
-    expect(unexcusedSigns(k!.file, site("statusOptions", [k!.sign]))).toEqual([
-      k!.sign,
-    ]);
-    expect(
-      unexcusedSigns("app/other.tsx", site(k!.options, [k!.sign]))
-    ).toEqual([k!.sign]);
   });
 
   it("the retired FilterChips row does not come back", () => {

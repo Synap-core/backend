@@ -1132,8 +1132,10 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     // the read in Brand, nothing in Shared (OWNER's), and no write.
     const grants = await liveGrantSpaces(await keyIdOf(body.access_token));
     expect(grants).toEqual([{ spaces: [BRAND], permissions: [READ] }]);
+    // Space-scoped (the wire's explicit scope, c3be55f40e), never pod-wide:
+    // pod-wide reads stay the owner's.
     expect((await connection(TEAM, MEMBER)).approved_requests).toEqual([
-      { permission: READ, workspaceId: BRAND },
+      { permission: READ, workspaceId: BRAND, scope: "space" },
     ]);
   });
 
