@@ -16,6 +16,7 @@ import { SPACE_MAP_CATALOGS } from "../../../../_lib/space-map/copy";
 
 import {
   SPACE_TABS,
+  spaceHistoryHref,
   spacePageWidth,
   spaceReadMissing,
   spaceTabHref,
@@ -34,6 +35,7 @@ describe("the space page's tabs", () => {
       "api-keys",
       "connections",
       "governance",
+      "history",
       "home",
       "members",
       "overview",
@@ -61,6 +63,15 @@ describe("the space page's tabs", () => {
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
     expect(home.indexOf("<ScopeHome")).toBeLessThan(home.indexOf("<SpaceMap"));
+    // What happened is the Home's LAST section (Hub order: the past after
+    // the present), its "Show all" the History tab on the same range.
+    expect(home.indexOf("<SpaceMap")).toBeLessThan(
+      home.indexOf("<HappenedSection")
+    );
+    expect(home).toContain("spaceHistoryHref(ws.id, range");
+    expect(page).toContain(
+      "<HappenedHistory scope={{ workspaceId: ws.id }} />"
+    );
     expect(home).toContain("layer={layer}");
     expect(page).toContain('parseMapLayer(searchParams.get("layer"))');
     // An old map link stays on this page (no redirect to Data any more).
@@ -103,6 +114,15 @@ describe("a link to one tab of a space", () => {
   it("names the tab, the first one by omitting ?tab=", () => {
     expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
     expect(spaceTabHref("w1", "home")).toBe("/workspaces/w1");
+  });
+
+  it("the History tab keeps the Happened range, the default by omission", () => {
+    expect(spaceHistoryHref("w1", "last-7-days", "last-7-days")).toBe(
+      "/workspaces/w1?tab=history"
+    );
+    expect(spaceHistoryHref("w1", "this-month", "last-7-days")).toBe(
+      "/workspaces/w1?tab=history&range=this-month"
+    );
   });
 
   it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {
@@ -166,6 +186,7 @@ describe("the space page says every word through its catalog", () => {
       expect(page).not.toContain(word);
     }
     for (const key of [
+      "space.tab.history",
       "space.tab.overview",
       "space.tab.members",
       "space.tab.apiKeys",

@@ -4,7 +4,9 @@
  * last backup (`readBackupStatus`, the same rule `/status/backup` reads) and
  * the event-loop delay `/health` reports (backend#734), and whether search
  * (Typesense) is ready (`checkSearchReadiness`, the read /health's `search`
- * makes) and its index holds every record (`readSearchIndexRejected`).
+ * makes) and its index holds every record (`readSearchIndexRejected`), and
+ * TimescaleDB's background jobs and extension version (what `synap doctor`
+ * reads on the host, here so a failing job becomes a card).
  *
  * Each read is independent and reports `null` = unavailable when it fails:
  * one failed probe never hides the others, and never reads as 0.
@@ -14,7 +16,8 @@ import { createLogger } from "@synap-core/core";
 import { db, drizzleSql, readBackupStatus } from "@synap/database";
 import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
 import { readConsoleHealth } from "./console-reading.js";
-import type { PodOwnReadings } from "./evaluate.js";
+import type { PodOwnReadings, TimescaleJobReading } from "./evaluate.js";
+import { num, timescaleJobsFromRows } from "./timescale-rows.js";
 
 const logger = createLogger({ module: "pod-health-readings" });
 
@@ -100,6 +103,123 @@ async function search(): Promise<PodOwnReadings["search"]> {
   }
 }
 
+/**
+ * TimescaleDB reads change on a scale of hours (a job's period, an image
+ * update), so one read serves TIMESCALE_READ_TTL_MS of 2-minute ticks.
+ * Measured on the live pod (15 Dec 2026, 3 jobs): the jobs read 5.6 ms plus
+ * 12 ms planning, the extension read 48 ms (`pg_available_extensions` reads
+ * every control file). A failed read is never kept: the next tick retries.
+ */
+export const TIMESCALE_READ_TTL_MS = 15 * 60 * 1000;
+
+function cachedRead<T>(
+  ttlMs: number,
+  read: () => Promise<T | null>
+): { (): Promise<T | null>; reset(): void } {
+  let kept: { at: number; value: T } | null = null;
+  const fn = async () => {
+    const now = Date.now();
+    if (kept && now - kept.at < ttlMs) return kept.value;
+    const value = await read();
+    kept = value === null ? null : { at: now, value };
+    return value;
+  };
+  fn.reset = () => {
+    kept = null;
+  };
+  return fn;
+}
+
+/**
+ * The scheduled TimescaleDB jobs and their stats; [] when this database has
+ * no TimescaleDB. Telemetry is left out: it fails on a pod with no way out,
+ * and nothing of the pod depends on it.
+ */
+export const readTimescaleJobs = cachedRead(
+  TIMESCALE_READ_TTL_MS,
+  async (): Promise<TimescaleJobReading[] | null> => {
+    try {
+      const [present] = (await db.execute(drizzleSql`
+        SELECT to_regclass('timescaledb_information.job_stats') IS NOT NULL AS ok
+      `)) as unknown as Array<{ ok: boolean }>;
+      if (!present?.ok) return [];
+      const rows = (await db.execute(drizzleSql`
+        SELECT j.job_id,
+               j.proc_name AS proc,
+               j.hypertable_name AS hypertable,
+               (extract(epoch FROM j.schedule_interval) * 1000)::bigint AS interval_ms,
+               CASE WHEN isfinite(s.last_successful_finish)
+                    THEN (extract(epoch FROM s.last_successful_finish) * 1000)::bigint
+               END AS last_success_ms,
+               s.last_run_status,
+               s.total_runs,
+               s.total_failures
+        FROM timescaledb_information.jobs j
+        LEFT JOIN timescaledb_information.job_stats s ON s.job_id = j.job_id
+        WHERE j.scheduled AND j.proc_name <> 'policy_telemetry'
+      `)) as unknown as Array<Record<string, unknown>>;
+      const jobs = timescaleJobsFromRows(rows);
+      // The newest error of each failing job (its card's why). Older
+      // TimescaleDB has no job_errors: the card then says none was recorded.
+      const failing = jobs.filter((j) => j.lastRunFailed).map((j) => j.jobId);
+      if (failing.length > 0) {
+        try {
+          const errs = (await db.execute(drizzleSql`
+            SELECT DISTINCT ON (job_id) job_id, left(err_message, 240) AS message
+            FROM timescaledb_information.job_errors
+            WHERE finish_time > now() - interval '7 days'
+              AND job_id IN (${drizzleSql.join(
+                failing.map((id) => drizzleSql`${id}`),
+                drizzleSql`, `
+              )})
+            ORDER BY job_id, finish_time DESC
+          `)) as unknown as Array<{
+            job_id: number | string;
+            message: unknown;
+          }>;
+          for (const e of errs) {
+            const job = jobs.find((j) => j.jobId === num(e.job_id));
+            if (job && typeof e.message === "string") job.lastError = e.message;
+          }
+        } catch (err) {
+          logger.warn({ err }, "Could not read the TimescaleDB job errors");
+        }
+      }
+      return jobs;
+    } catch (err) {
+      logger.warn({ err }, "Could not read the TimescaleDB jobs");
+      return null;
+    }
+  }
+);
+
+/** The TimescaleDB extension's version and the newest the image ships. */
+export const readTimescaleExtension = cachedRead(
+  TIMESCALE_READ_TTL_MS,
+  async (): Promise<NonNullable<
+    PodOwnReadings["timescaleExtension"]
+  > | null> => {
+    try {
+      const rows = (await db.execute(drizzleSql`
+        SELECT e.extversion AS installed,
+               (SELECT a.default_version FROM pg_available_extensions a
+                 WHERE a.name = 'timescaledb') AS available
+        FROM pg_extension e
+        WHERE e.extname = 'timescaledb'
+      `)) as unknown as Array<{ installed: unknown; available: unknown }>;
+      const r = rows[0];
+      if (!r) return { installed: null, available: null };
+      return {
+        installed: typeof r.installed === "string" ? r.installed : null,
+        available: typeof r.available === "string" ? r.available : null,
+      };
+    } catch (err) {
+      logger.warn({ err }, "Could not read the TimescaleDB extension version");
+      return null;
+    }
+  }
+);
+
 function eventLoopP99Ms(): number | null {
   try {
     const v = eventLoopP99Reader?.() ?? null;
@@ -110,12 +230,14 @@ function eventLoopP99Ms(): number | null {
 }
 
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
-  const [pg, size, bk, sr, cons] = await Promise.all([
+  const [pg, size, bk, sr, cons, jobs, ext] = await Promise.all([
     postgresConnections(),
     databaseSizeBytes(),
     backup(),
     search(),
     readConsoleHealth(),
+    readTimescaleJobs(),
+    readTimescaleExtension(),
   ]);
   return {
     postgresConnections: pg,
@@ -124,5 +246,7 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     backup: bk,
     search: sr,
     console: cons,
+    timescaleJobs: jobs,
+    timescaleExtension: ext,
   };
 }

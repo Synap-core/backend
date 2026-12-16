@@ -117,6 +117,8 @@ export const TRANSITION_EVENT_TYPES = {
   playbook_run: "playbook_run.transition.completed",
   proposal: "proposal.transition.completed",
   slot: "slot.transition.completed",
+  // A link's release or void (links plan L3): the types reactions use.
+  link: "link.transition.completed",
 } as const satisfies Record<TransitionSubjectType, string>;
 
 export const LIFECYCLE_TRANSITION_EVENT_TYPE = TRANSITION_EVENT_TYPES.entity;
@@ -307,8 +309,8 @@ export async function emitLifecycleTransition(
       } as SideEffectPayload);
     }
   } else {
-    // A goal's, a session's, a run's, a proposal's or a slot's move: the
-    // transition alone. No rule ever read their status off an update event,
+    // A goal's, a session's, a run's, a proposal's, a slot's or a link's move:
+    // the transition alone. No rule ever read their status off an update event,
     // so there is nothing to keep working. (A proposal's `approved` /
     // `rejected` events stay, emitted by `emitProposalReviewed`: a different
     // event type, so a rule on either fires once.)

@@ -673,6 +673,62 @@ export async function guardProducerEffect(opts: {
 }
 
 /**
+ * OUTWARD STEPS OF AN AGENT'S AUTOMATION (H2 of the Simple/Careful research).
+ *
+ * `guardProducerEffect` covers a PERSON's automation set off by an agent. It
+ * says nothing about a run judged under its AGENT's rules
+ * (`resolveAutomationPrincipal`: an agent's automation the owner never
+ * approved in this exact definition, edited since, asked for by an agent, or
+ * fired by its own agent's event). Such a run executes as its owner (the
+ * webhook resolves the owner's vault references, the channel post is under the
+ * owner's name), so before this guard its outward steps sent with no rung of
+ * the agent's ladder consulted at all: the entity writes of the same run were
+ * judged, the webhook beside them was not.
+ *
+ * Governed here as outward, the way a capability run is: the keys are on the
+ * engine's outward floor (`NAMED_RULE_ONLY_EVENT_KEYS`), so only a rule that
+ * NAMES the send (`webhook.send`, `channel_message.send` for this agent)
+ * lets it go without a person; a broad "Everything, always" never does. A
+ * `propose` or `deny` blocks the step and the caller fails closed, exactly as
+ * a capability step of the same run does on a propose verdict (automations
+ * have no interactive review surface).
+ *
+ * `governedAgentUserId` null (a person's own automation, or an agent's one the
+ * owner approved in this exact definition) → `{ proceed }`, unchanged.
+ */
+export async function guardAgentOutwardEffect(opts: {
+  /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
+  governedAgentUserId?: string | null;
+  workspaceId: string;
+  /** An outward key only: each is on the engine's outward floor. */
+  subjectType: "webhook" | "channel_message";
+  action: "send";
+}): Promise<ProducerEffectGuardResult> {
+  const { governedAgentUserId, workspaceId, subjectType, action } = opts;
+  if (!governedAgentUserId) return { proceed: true };
+  const gov = await resolveAgentGovernanceDecision({
+    db,
+    agentUserId: governedAgentUserId,
+    workspaceId,
+    subjectType,
+    action,
+    preferAgentMetadataAutoApproveFor: false,
+  });
+  if (gov.decision === "execute") return { proceed: true };
+  if (gov.decision === "deny") {
+    return { block: true, kind: "deny", reason: gov.reason };
+  }
+  // `propose`, or a governed id that no longer resolves as an agent: fail
+  // closed. The principal resolver named this agent; an unreadable one is not
+  // "the owner".
+  return {
+    block: true,
+    kind: "review",
+    reason: gov.decision === "propose" ? gov.reason : undefined,
+  };
+}
+
+/**
  * Tell the person a NEW proposal is waiting: the realtime `proposal:created`
  * nudge plus the side-effect event. The Reactions queue itself is DB-driven,
  * so a failed broadcast never blocks governance — it is logged, not thrown.

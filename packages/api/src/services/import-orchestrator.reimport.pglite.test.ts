@@ -543,4 +543,59 @@ describe("a folder imported again on the AI path (the vault default, founder 14 
     expect(run.proposalId).toBeTruthy();
     expect(run.quality?.findings?.map((f) => f.id)).toContain("ai-unavailable");
   }, 120_000);
+
+  // The vault holds notes that share a name (two "IA.md" in two folders). The
+  // AI path filed no identity plan, so the approval met the same-name gate:
+  // live, proposal 59631338 stopped on its own second "IA" (finding 27dd4762)
+  // and re-import 9f87d016 would have stopped on the note an earlier run made
+  // from another file (finding a19f7e22).
+  const readTwins = (
+    root: string,
+    items: Array<{ path: string; content: string }>
+  ) =>
+    new ImportOrchestrator(ctx()).analyzeLarge({
+      source: "markdown",
+      items,
+      sourceRootId: root,
+      aiStructure: true,
+    }) as Promise<Analyzed & { proposalId: string | null }>;
+  const bodiesOf = async (title: string) =>
+    (await live())
+      .filter((n) => n.title === title)
+      .map((n) => n.properties.content)
+      .sort();
+
+  it("two files with the same name in one run make two notes", async () => {
+    const run = await readTwins("vault-twins-1", [
+      { path: "tw/one/IA.md", content: "First IA" },
+      { path: "tw/two/IA.md", content: "Second IA" },
+    ]);
+    await apply(run.proposalId!);
+    expect(await bodiesOf("IA")).toEqual(["First IA", "Second IA"]);
+  }, 120_000);
+
+  it("a new file named like another file's note of an earlier run is a note of its own", async () => {
+    const first = await readTwins("vault-twins-2", [
+      { path: "ib/one/IB.md", content: "Ib one" },
+    ]);
+    await apply(first.proposalId!);
+
+    const second = await readTwins("vault-twins-2", [
+      { path: "ib/one/IB.md", content: "Ib one" },
+      { path: "ib/two/IB.md", content: "Ib two" },
+    ]);
+    const data = (
+      await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [second.proposalId]
+      )
+    ).rows[0]!.data;
+    expect(
+      Object.values(
+        (data.proposedIdentityResolutionByRef ?? {}) as Record<string, unknown>
+      )
+    ).toEqual([{ verb: "separate" }]);
+    await apply(second.proposalId!);
+    expect(await bodiesOf("IB")).toEqual(["Ib one", "Ib two"]);
+  }, 120_000);
 });

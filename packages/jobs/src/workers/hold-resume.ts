@@ -59,6 +59,12 @@ import {
   TrackRepository,
   and,
   applyStatusMove,
+  asc,
+  gte,
+  lt,
+  lte,
+  healthSnapshots,
+  podSettings,
   claimWait,
   readPodAiAvailability,
   db,
@@ -77,6 +83,7 @@ import {
   setRunStatus,
   setSessionStatus,
   sql,
+  waitingResumeWaitsOf,
   type CurrentHold,
 } from "@synap/database";
 import {
@@ -648,10 +655,192 @@ async function subjectHoldsMet(
   });
 }
 
+// ── THE SWITCH-OFF (W-off, founder decision F3) ───────────────────────────
+
+/**
+ * THE ASK: a POD SETTING (`pod_settings.settings.holdResumeEvaluation`),
+ * read at runtime, never an env var (founder, 29 Nov 2026: behaviour is
+ * configurable without reloading the backend; tripwire `env-config`). `off`
+ * (any case, spaces trimmed) asks hold-resume's evaluation to stop; anything
+ * else, or no row, keeps it.
+ */
+export const HOLD_RESUME_EVALUATION_SETTING = "holdResumeEvaluation";
+/**
+ * The pod health metric that counts the live holds no Wait can resume
+ * (api `services/health/metrics/work/holds-without-wait.ts`).
+ */
+export const HOLDS_WITHOUT_WAIT_METRIC = "work.holds_without_wait";
+/** How long that count must have read 0 before the switch-off takes. */
+export const HOLD_RESUME_OFF_CLEAN_DAYS = 7;
+/**
+ * The longest gap allowed between two readings (and from the newest to now):
+ * the metric is read daily, every 24 h and at most one 15-minute tick late;
+ * a longer silence is a gap, and a gap is not a 0.
+ */
+export const HOLD_RESUME_OFF_MAX_GAP_HOURS = 26;
+/** How long one process keeps the switch's answer. */
+const SWITCH_CACHE_MS = 10 * 60_000;
+
+export interface HoldResumeSwitch {
+  off: boolean;
+  /** Why, in words (logged when the switch-off was asked and refused). */
+  reason: string;
+}
+
+/** The pod setting's `off`, in any case ("OFF" too), spaces trimmed. */
+export function holdResumeOffAsked(
+  setting: string | null | undefined
+): boolean {
+  return setting?.trim().toLowerCase() === "off";
+}
+
+/**
+ * The pod setting {@link HOLD_RESUME_EVALUATION_SETTING}, or null (no row,
+ * not a string). A read that fails answers null: the evaluation stays ON
+ * (fail closed).
+ */
+export async function readHoldResumeEvaluation(): Promise<string | null> {
+  try {
+    const [row] = await db
+      .select({ settings: podSettings.settings })
+      .from(podSettings)
+      .orderBy(asc(podSettings.createdAt))
+      .limit(1);
+    const value = row?.settings?.[HOLD_RESUME_EVALUATION_SETTING];
+    return typeof value === "string" ? value : null;
+  } catch (err) {
+    logger.warn(
+      { err },
+      "hold-resume: the evaluation setting could not be read — it stays on"
+    );
+    return null;
+  }
+}
+
+/**
+ * IS HOLD-RESUME'S EVALUATION OFF? Only when BOTH hold:
+ *  1. it was asked: the pod setting {@link HOLD_RESUME_EVALUATION_SETTING}
+ *     is `off` (set by the pod's owner, read at runtime);
+ *  2. the pod's own record says no paused thing lacked a Wait for
+ *     {@link HOLD_RESUME_OFF_CLEAN_DAYS} days: the health metric
+ *     {@link HOLDS_WITHOUT_WAIT_METRIC} was read before that window began,
+ *     the window has NO GAP (no two readings, nor the newest and now, more
+ *     than {@link HOLD_RESUME_OFF_MAX_GAP_HOURS} apart), and every reading in
+ *     it is exactly 0.
+ * FAIL CLOSED: no reading, a gap, a reading that could not be measured
+ * (`null`) or any reading above 0 keeps it ON. So it cannot take before the
+ * rule is met, however early it is asked, and a hold that loses its Wait
+ * afterwards turns it back on by itself (its next reading is not 0). While
+ * off, the Waits resume every hold bound to one; hold-resume still resumes a
+ * hold that has NO Wait (`hold.waitId` null: a bind refused or failed), so a
+ * hold that loses its Wait after the switch is never stranded until the next
+ * daily reading turns it back on. Its queue, sweep and wakes stay until a
+ * later PR retires them.
+ */
+export async function holdResumeSwitch(
+  now: Date = new Date(),
+  /** The pod setting's value; omitted, it is read (`readHoldResumeEvaluation`). */
+  setting?: string | null
+): Promise<HoldResumeSwitch> {
+  const asked =
+    setting === undefined ? await readHoldResumeEvaluation() : setting;
+  if (!holdResumeOffAsked(asked)) {
+    return { off: false, reason: "the switch-off was not asked" };
+  }
+  const since = new Date(
+    now.getTime() - HOLD_RESUME_OFF_CLEAN_DAYS * 86_400_000
+  );
+  const maxGapMs = HOLD_RESUME_OFF_MAX_GAP_HOURS * 3_600_000;
+  // The last reading before the window, then every reading in it.
+  const [before] = await db
+    .select({ at: healthSnapshots.at })
+    .from(healthSnapshots)
+    .where(
+      and(
+        eq(healthSnapshots.metricKey, HOLDS_WITHOUT_WAIT_METRIC),
+        lt(healthSnapshots.at, since)
+      )
+    )
+    .orderBy(desc(healthSnapshots.at))
+    .limit(1);
+  if (!before) {
+    return {
+      off: false,
+      reason: `${HOLDS_WITHOUT_WAIT_METRIC} has not been read for ${HOLD_RESUME_OFF_CLEAN_DAYS} days yet`,
+    };
+  }
+  const recent = await db
+    .select({ value: healthSnapshots.value, at: healthSnapshots.at })
+    .from(healthSnapshots)
+    .where(
+      and(
+        eq(healthSnapshots.metricKey, HOLDS_WITHOUT_WAIT_METRIC),
+        gte(healthSnapshots.at, since),
+        lte(healthSnapshots.at, now)
+      )
+    )
+    .orderBy(asc(healthSnapshots.at));
+  const times = [before.at, ...recent.map((r) => r.at), now].map((t) =>
+    t.getTime()
+  );
+  for (let i = 1; i < times.length; i++) {
+    if (times[i]! - times[i - 1]! > maxGapMs) {
+      return {
+        off: false,
+        reason: `${HOLDS_WITHOUT_WAIT_METRIC} was not read for more than ${HOLD_RESUME_OFF_MAX_GAP_HOURS} hours in the last ${HOLD_RESUME_OFF_CLEAN_DAYS} days (a gap is not a 0)`,
+      };
+    }
+  }
+  const notZero = recent.filter((r) => r.value !== 0).length;
+  if (notZero > 0) {
+    return {
+      off: false,
+      reason: `${notZero} reading(s) of ${HOLDS_WITHOUT_WAIT_METRIC} in ${HOLD_RESUME_OFF_CLEAN_DAYS} days were not 0`,
+    };
+  }
+  return {
+    off: true,
+    reason: `no paused thing lacked a Wait for ${HOLD_RESUME_OFF_CLEAN_DAYS} days`,
+  };
+}
+
+let switchCache: { until: number; value: HoldResumeSwitch } | null = null;
+
+/** The switch, kept {@link SWITCH_CACHE_MS} per process (a job reads it). */
+async function cachedHoldResumeSwitch(now: Date): Promise<HoldResumeSwitch> {
+  if (switchCache && switchCache.until > Date.now()) return switchCache.value;
+  const setting = await readHoldResumeEvaluation();
+  const value = await holdResumeSwitch(now, setting);
+  switchCache = { until: Date.now() + SWITCH_CACHE_MS, value };
+  if (holdResumeOffAsked(setting)) {
+    if (value.off) {
+      logger.info(
+        { reason: value.reason },
+        "hold-resume evaluation is OFF: the Waits resume holds"
+      );
+    } else {
+      logger.warn(
+        { reason: value.reason },
+        "hold-resume evaluation was asked off and stays ON"
+      );
+    }
+  }
+  return value;
+}
+
+/** Tests only: forget the cached switch. */
+export function resetHoldResumeSwitchForTests(): void {
+  switchCache = null;
+}
+
 export async function handleHoldResume(
   data: HoldResumeJobData = {},
   now: Date = new Date()
 ): Promise<{ resumed: number; skipped: number }> {
+  // W-off: once switched off (and only once its rule is met), the Waits
+  // resume every hold bound to one; this job resumes only the holds that
+  // have NO Wait (below), so none is stranded.
+  const evaluationOff = (await cachedHoldResumeSwitch(now)).off;
   const moved = data.awaiting;
   const devFact = data.devFact ? parseHoldDevRef(data.devFact) : null;
   // The job's clock, read at each claim: `now` moved on by the time this job
@@ -768,6 +957,21 @@ export async function handleHoldResume(
       ...(things.status === "fulfilled" ? things.value : []),
     ];
   }
+  // A hold that carries no `waitId` (recorded before W2 and backfilled, or
+  // bound late) may still be served by a Wait: found by the evaluator's own
+  // match, one indexed read for all of them.
+  const servedBy = await waitingResumeWaitsOf(
+    db,
+    held.filter(({ h }) => !h.hold.waitId).map(({ h }) => h)
+  );
+  const waitOf = (h: CurrentHold): string | null =>
+    h.hold.waitId ?? servedBy.get(h.transitionId)?.id ?? null;
+  if (evaluationOff) {
+    // A hold with NO live Wait (its bind was refused or failed, or it lost
+    // it) has nothing else to resume it: hold-resume keeps it until the next
+    // reading turns the switch back on. Every other hold is its Wait's.
+    held = held.filter(({ h }) => waitOf(h) == null);
+  }
   const woken = Boolean(moved || data.devFact || data.waits || data.pausedOn);
   let resumed = 0;
   let failure: unknown = null;
@@ -781,14 +985,16 @@ export async function handleHoldResume(
         // (`regrade_gate`), so the judge runs only for whoever claims that
         // Wait; another claim still running leaves it to its holder. The
         // claim holds until the AI service's cache could have caught up (the
-        // retry's delay), counted from the claim itself. A hold with no Wait
-        // (none bound yet) is graded as before.
-        if (h.hold.waitId) {
+        // retry's delay), counted from the claim itself. The Wait is the
+        // hold's `waitId`, or the one found for a hold that carries none; a
+        // hold with no Wait at all is graded as before.
+        const waitId = waitOf(h);
+        if (waitId) {
           const claimAt = clock();
           const claim = await claimWait(
             db,
             {
-              id: h.hold.waitId,
+              id: waitId,
               until: new Date(claimAt.getTime() + AI_HOLD_RETRY_AFTER_S * 1000),
             },
             claimAt
@@ -1092,9 +1298,10 @@ export async function resumeHeldThing(
         },
       };
     }
-    // A proposal or a slot never pauses: nothing of theirs is held.
+    // A proposal, a slot or a link never pauses: nothing of theirs is held.
     case "proposal":
     case "slot":
+    case "link":
       return none;
   }
 }

@@ -195,7 +195,9 @@ describe("console nav", () => {
       ["projects/page.tsx", "projects.adminList"],
       ["processes/page.tsx", "workspaces.adminListAll"],
       ["automations/page.tsx", "workspaces.adminListAll"],
-      ["members/_lib/pod-admins-section.tsx", "workspaces.adminListAll"],
+      // The pod admins section and the member drawer read it through
+      // `usePodRoles`.
+      ["members/_lib/use-pod-roles.ts", "workspaces.adminListAll"],
       // The ⌘K palette searches Spaces for a member too (a member page).
       ["components/search-modal.tsx", "workspaces.adminListAll"],
     ];

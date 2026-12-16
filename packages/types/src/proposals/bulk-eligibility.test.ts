@@ -1,63 +1,53 @@
+/**
+ * "Approve all" takes everything a reader may decide, except an item that
+ * needs their input (founder, 15 Dec 2026, decision d3bf0b7b).
+ */
 import { describe, expect, it } from "vitest";
 import { bulkEligibility, type BulkFacts } from "./bulk-eligibility.js";
-import { proposalNeedsItsPage } from "./page-only.js";
-import { sensitiveApprovalReason } from "../presence/index.js";
+import { proposalNeedsInput } from "./page-only.js";
 
-/** An ordinary, undoable write the reader loaded and may decide. */
+/** A row the reader loaded and may decide. */
 const ok: BulkFacts = {
   proposalId: "p-1",
   count: 1,
   revisionKnown: true,
   undecidable: false,
-  pageOnly: false,
-  sensitive: false,
-  highRisk: false,
-  irreversible: false,
+  needsInput: false,
 };
 
-describe("bulkEligibility — what one Approve all press may sweep in", () => {
-  it("sweeps an ordinary document create", () => {
+const sweep = { selectable: true, sweep: true };
+
+describe("bulkEligibility — what one Approve all press takes", () => {
+  it("takes an ordinary write", () => {
     const doc = { targetType: "document", proposalType: "create", data: {} };
     expect(
-      bulkEligibility({
-        ...ok,
-        pageOnly: proposalNeedsItsPage(doc),
-        sensitive: sensitiveApprovalReason(doc) !== null,
-      })
-    ).toEqual({ selectable: true, sweep: true });
+      bulkEligibility({ ...ok, needsInput: proposalNeedsInput(doc) })
+    ).toEqual(sweep);
   });
 
-  it("never sweeps a page-only item: a skill create is decided on its page", () => {
-    const skill = { targetType: "skill", proposalType: "create", data: {} };
-    expect(proposalNeedsItsPage(skill)).toBe(true);
-    expect(
-      bulkEligibility({ ...ok, pageOnly: proposalNeedsItsPage(skill) })
-    ).toEqual({ selectable: false, reason: "page_only" });
+  it("takes what used to be held apart: a skill create, a delete, an update pack", () => {
+    for (const p of [
+      // Page-only (acts on its own): swept in, bound to the revision seen.
+      { targetType: "skill", proposalType: "create", data: {} },
+      // Sensitive and high risk: the pod still asks its proof, per item.
+      { targetType: "entity", proposalType: "delete", data: {} },
+      // Irreversible (the pod says it can't be undone).
+      {
+        targetType: "entity",
+        proposalType: "update_pack",
+        data: { data: { schema: 1, batchId: "b-1", items: [] } },
+      },
+    ]) {
+      expect(
+        bulkEligibility({ ...ok, needsInput: proposalNeedsInput(p) })
+      ).toEqual(sweep);
+    }
   });
 
-  it("never sweeps a sensitive item: an entity delete asks its own proof", () => {
-    const del = { targetType: "entity", proposalType: "delete" };
-    expect(
-      bulkEligibility({
-        ...ok,
-        sensitive: sensitiveApprovalReason(del) !== null,
-      })
-    ).toEqual({ selectable: true, sweep: false, reason: "sensitive" });
-  });
-
-  it("never sweeps a removal or an access grant", () => {
-    expect(bulkEligibility({ ...ok, highRisk: true })).toEqual({
-      selectable: true,
-      sweep: false,
-      reason: "high_risk",
-    });
-  });
-
-  it("never sweeps what can't be undone", () => {
-    expect(bulkEligibility({ ...ok, irreversible: true })).toEqual({
-      selectable: true,
-      sweep: false,
-      reason: "irreversible",
+  it("leaves out an item that needs the person's input", () => {
+    expect(bulkEligibility({ ...ok, needsInput: true })).toEqual({
+      selectable: false,
+      reason: "needs_input",
     });
   });
 

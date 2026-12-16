@@ -144,7 +144,7 @@ import {
 } from "./builtin-verbs.js";
 import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { filingRefusalOf } from "../proposals/can-apply.js";
-import { declaredReadOnly } from "./capability-drift.js";
+import { declaredReadOnly, readCallSendsBody } from "./capability-drift.js";
 import { holdDeclaredRunMedia } from "./run-media.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
 import { meterCapabilityRun } from "./capability-metering.js";
@@ -748,10 +748,17 @@ export async function executeCapability(input: {
   // would widen the auto path by accident. A name is not a permission; the
   // declaration is. See `SKILL_METADATA_READ_ONLY` for the trust argument and
   // for the re-approval demotion that guards widening it.
+  //
+  // ...but NOT when the declared read sends a body it wrote to a third party
+  // (`readCallSendsBody`: a code verb, a POST, a GraphQL call). That read is
+  // OUTWARD (H1, founder 15 Dec 2026), so it meets the full ladder: it runs
+  // without asking only under an approval row that names it. `readOnly` here
+  // is the GATE's short-circuit; the at-most-once router below still reads the
+  // declaration alone (`capabilityVerbHasExternalEffect`: it mutates nothing).
   const readOnly =
     (skillRow.kind === "builtin" &&
       READ_ONLY_BUILTIN_VERBS.has(skillRow.name)) ||
-    verbDeclaresReadOnly(skillRow);
+    (verbDeclaresReadOnly(skillRow) && !readCallSendsBody(skillRow));
   // A DE-ESCALATION builtin (pausing an automation) takes the same auto-run
   // path at the gate: it only reduces activity, so it must not wait for review
   // (ticket 68aeb326). Origin trust still applies there.
@@ -1505,9 +1512,6 @@ export function capabilityVerbHasExternalEffect(
   if (verbDeclaresReadOnly(skill)) {
     return false;
   }
-  if (skill.kind === "builtin") {
-    return false;
-  }
   if (skill.kind === "declarative") {
     const spec = skill.providerSpec;
     // GraphQL keys read/write off its OPERATION (all GraphQL is a POST), not the
@@ -1517,9 +1521,12 @@ export function capabilityVerbHasExternalEffect(
     if (spec?.transport === "graphql") {
       return (spec.graphql?.operation ?? "mutation") !== "query";
     }
-    return !/^(GET|HEAD)$/i.test(String(spec?.method ?? ""));
   }
-  return true;
+  // Every other shape is the ONE wire classification of kind + method that the
+  // gate's read short-circuit also reads (`readCallSendsBody`): builtin → no;
+  // declarative GET/HEAD → no; any other method, or code → yes (fail closed).
+  // A body sent IS the external effect here, so the two cannot drift.
+  return readCallSendsBody(skill);
 }
 
 /**

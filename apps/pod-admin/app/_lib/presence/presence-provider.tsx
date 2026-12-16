@@ -482,7 +482,10 @@ function PresenceDialog({
         : phase,
     passkeySupported: isPasskeyAssertionSupported(),
     progress,
-    inBrowserOnly: doing !== null,
+    // A set of approvals (one Approve all) is signed here: Relay approves
+    // one request at a time.
+    inBrowserOnly:
+      doing !== null || (ask !== null && "approvalSet" in ask.subject),
     addPasskeyOpened: ours && opened.addPasskey,
     typed: challenge ? canType(challenge) : false,
     codeMode,

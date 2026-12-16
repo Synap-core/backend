@@ -484,6 +484,10 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // could add one would widen a scope the person never saw.
   "requiredToolIds",
   "requiredToolNames",
+  // `__editBase` — the base a governed edit was filed on (`edit-base.ts`):
+  // its approval writes only if the touched fields still hold it. A revise
+  // that could clear it would re-arm the lost update (finding 3e98af1b).
+  "__editBase",
   // `asPerson` / `instanceLabel` (W3): a request the CLI filed AS THE PERSON
   // needs a proof of presence in every mode, and the audit names the computer
   // it came from. A revise that could clear `asPerson` would drop that proof
@@ -664,6 +668,8 @@ const PROTECTED_FIELD_REASON: Record<
     "it names the computer the request came from, stamped from that computer's own key",
   askLife:
     "it is the question lives the door vetted when it filed the update (server-only); file the update again to change them",
+  __editBase:
+    "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
 
 export interface ComputeRevisedEnvelopeParams {

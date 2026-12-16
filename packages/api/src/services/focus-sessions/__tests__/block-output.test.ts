@@ -442,6 +442,7 @@ describe("addOutput — declaring a blocked slot stamps its clock", () => {
       blocks: { entityId: "33333333-3333-4333-8333-333333333333" },
       blockerKey: "not_connected",
       clearedBy: { answer: true },
+      subjectKey: "deploy-target:eu",
     };
     // The MCP door and the approval executor both parse through this schema
     // before `applyOutputMutations`: the path under test is wire → store.

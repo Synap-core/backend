@@ -304,18 +304,30 @@ export function undoFailureReceipt(err: DecisionError): Receipt {
 /**
  * A batch approve's receipt, counted per ROW like the page shows them
  * (`summarizeBatch`): a row is approved when every request in it landed. The
- * rows that did not are listed on the page with the pod's reason.
+ * rows that did not are listed on the page with the pod's reason; so are the
+ * ones Approve all left out because each needs the person's input
+ * (`needsInput`, decision d3bf0b7b). One line: N applied, M refused, K need
+ * your input.
  */
 export function batchApproveReceipt(outcome: {
   approved: number;
   failed: number;
+  needsInput?: number;
 }): Receipt {
   const t = receiptT();
   const { approved, failed } = outcome;
+  const needsInput = outcome.needsInput ?? 0;
+  const hints = [
+    ...(failed > 0 ? [t("batchApprove.failedHint", { n: failed })] : []),
+    ...(needsInput > 0
+      ? [t("batchApprove.needsInputHint", { n: needsInput })]
+      : []),
+  ];
+  const description = hints.length > 0 ? hints.join(" ") : undefined;
   if (approved === 0) {
     return {
       title: t("batchApprove.none"),
-      description: t("batchApprove.failedHint", { n: failed }),
+      ...(description ? { description } : {}),
       tone: "danger",
       undo: false,
     };
@@ -323,13 +335,14 @@ export function batchApproveReceipt(outcome: {
   if (failed === 0) {
     return {
       title: t("batchApprove.all", { n: approved }),
+      ...(description ? { description } : {}),
       tone: "success",
       undo: false,
     };
   }
   return {
     title: t("batchApprove.some", { approved, picked: approved + failed }),
-    description: t("batchApprove.failedHint", { n: failed }),
+    ...(description ? { description } : {}),
     tone: "default",
     undo: false,
   };

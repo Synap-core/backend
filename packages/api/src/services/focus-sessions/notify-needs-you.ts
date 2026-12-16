@@ -66,6 +66,7 @@ import {
   type NeedsYouPriority,
 } from "@synap-core/types/needs-you";
 import type { NotificationPriority } from "@synap/database";
+import { isParked } from "@synap-core/types/needs-you";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { NOTIFICATION_REGISTRY } from "../../notifications/registry.js";
@@ -183,6 +184,8 @@ export function newlyOwedSlots(
       !!o &&
       typeof o === "object" &&
       isOwedSlot(o, now) &&
+      // Filed parked (A4 check 3): owed, but no push until its fact.
+      !isParked(o) &&
       !owedBefore.has(normalizeExpectedLabel(o.label) ?? "")
   );
 }
