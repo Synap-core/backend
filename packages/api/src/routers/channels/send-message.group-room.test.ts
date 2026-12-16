@@ -203,6 +203,8 @@ vi.mock(
     ...(await importOriginal<
       typeof import("../../services/chat-turns/chat-turn-store.js")
     >()),
+    // A first send: no turn holds this request yet.
+    getChatTurnByRequest: vi.fn(async () => undefined),
     createOrGetChatTurnWithUserMessage: vi.fn(
       async (p: { turn: Record<string, unknown> }) => ({
         turn: { id: "turn-1", ...p.turn },
