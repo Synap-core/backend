@@ -74,12 +74,16 @@ describe("decidedLine: who decided it, and whether Undo is offered", () => {
   });
   const RULE = { kind: "rule" as const, name: null, text: "" };
 
+  const ME = "e418d146-e495-4b8a-8e8b-985f9f885431";
+  const OTHER = "0e0403a8-7fc4-43da-8d59-b9d2d13b4dd1";
+
   it("the reader's own decision is 'you', with Undo while the pod can take it back", () => {
     expect(
       decidedLine({
         status: "approved",
         who: decidedBy("Grace Hopper"),
-        identity: " Grace Hopper ",
+        viewerUserId: ME,
+        deciderUserId: ME,
         revertable: true,
       })
     ).toEqual({
@@ -95,7 +99,8 @@ describe("decidedLine: who decided it, and whether Undo is offered", () => {
       decidedLine({
         status: "approved",
         who: decidedBy("Ada"),
-        identity: "Grace Hopper",
+        viewerUserId: ME,
+        deciderUserId: OTHER,
         revertable: true,
       })?.by
     ).toEqual({ kind: "person", name: "Ada" });
@@ -127,6 +132,27 @@ describe("decidedLine: who decided it, and whether Undo is offered", () => {
         rule: { id: "rule-1", name: "x" },
       })?.rule
     ).toBeNull();
+  });
+
+  // Review 0d30741a: the page held the reader's email and compared it with
+  // the decider's display name, so "you" could never be said.
+  it("'you' is the same user id, never a name matched against an email", () => {
+    const line = (viewerUserId: string | null, deciderUserId: string | null) =>
+      decidedLine({
+        status: "approved",
+        who: decidedBy("Antoine Servant"),
+        viewerUserId,
+        deciderUserId,
+        revertable: true,
+      })?.by;
+    expect(line(ME, ME)).toEqual({ kind: "you" });
+    expect(line(ME, OTHER)).toEqual({
+      kind: "person",
+      name: "Antoine Servant",
+    });
+    // Unknown on either side: named, never a guessed "you".
+    expect(line(null, null)?.kind).toBe("person");
+    expect(line(ME, null)?.kind).toBe("person");
   });
 
   it("no Undo when the pod cannot take it back, the viewer may not decide, or it was refused", () => {

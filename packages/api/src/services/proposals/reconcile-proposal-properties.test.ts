@@ -180,3 +180,35 @@ describe("reconcileApprovedProperties — never a slug where an id belongs", () 
     }
   );
 });
+
+describe("reconcileApprovedProperties — an import's own provenance keys", () => {
+  it("keeps sourcePath, contentHash, importFieldHashes and importSourceDocumentId verbatim and mints no def for them", async () => {
+    getById.mockResolvedValue({ id: CANON, slug: "note", scope: "system" });
+    // The pod that met it already had the lowercased defs from that approval.
+    getEffective.mockResolvedValue([
+      { slug: "folder" },
+      { slug: "contenthash" },
+      { slug: "sourcepath" },
+    ]);
+    const provenance = {
+      sourcePath: "3. 2nd Brain/Physic/The weak force.md",
+      contentHash: "d5abac29",
+      importFieldHashes: { body: "7f6c", title: "4fb8" },
+      importSourceDocumentId: "28fefc5f-f419-4c32-a629-adcc310bfef4",
+    };
+
+    const r = await reconcileApprovedProperties({
+      properties: { folder: "3. 2nd Brain/Physic", ...provenance },
+      profileId: CANON,
+      workspaceId: WS,
+      userId: USER,
+    });
+
+    expect(r.properties).toEqual({
+      folder: "3. 2nd Brain/Physic",
+      ...provenance,
+    });
+    expect(createAndLink).not.toHaveBeenCalled();
+    expect(r.createdDefSlugs).toEqual([]);
+  });
+});

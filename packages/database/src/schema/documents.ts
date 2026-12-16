@@ -89,7 +89,7 @@ export const documents = pgTable(
      */
     refreshAutomationId: uuid("refresh_automation_id"),
     /**
-     * The document's current RELEASE (0528; versions plan b24e4f1a): the
+     * The document's current RELEASE (0533; versions plan b24e4f1a): the
      * `document_versions` ROW id it names, never a version number (numbers
      * repeat). NULL = never released. No FK on purpose: a peer receives the
      * document before its version rows. A trigger refuses a row of another
@@ -185,8 +185,8 @@ export const documentVersions = pgTable(
     authorId: text("author_id").notNull(), // Agent or user id that AUTHORED this version
     message: text("message"), // Optional commit message (for UI display in version history)
 
-    // Release (0528; versions plan b24e4f1a). A release MARKS this row; it
-    // never adds one. NULL or 'draft' = a draft (every row before 0528). A
+    // Release (0533; versions plan b24e4f1a). A release MARKS this row; it
+    // never adds one. NULL or 'draft' = a draft (every row before 0533). A
     // release carries its number (unique per document), who promoted it and
     // when; a CHECK refuses a half-release, and a trigger freezes a released
     // row and refuses its delete while its document exists.
@@ -212,7 +212,7 @@ export const documentVersions = pgTable(
     storageKeyIdx: index("document_versions_storage_key_idx").on(
       table.storageKey
     ),
-    // One release number per document (0528); drafts (NULL) repeat.
+    // One release number per document (0533); drafts (NULL) repeat.
     releaseNumberUnique: uniqueIndex("document_versions_release_number_uidx")
       .on(table.documentId, table.releaseNumber)
       .where(sql`release_number IS NOT NULL`),
@@ -281,7 +281,7 @@ export const documentReadColumns = (() => {
 })();
 
 /**
- * The release fields (0528) left out of a version read that answers a tRPC
+ * The release fields (0533) left out of a version read that answers a tRPC
  * client: `db.query.documentVersions.findMany({ columns:
  * documentVersionPreReleaseColumns })`. Versions slice 2 exposes releases on
  * purpose; until then the version answers keep the shape dependents were

@@ -376,6 +376,13 @@ function someRuleListens(payload: {
     subjectType: payload.subjectType as TransitionSubjectType,
     to: d.to,
     category: d.category as AnyTransitionPayload["category"],
+    // The WHEN's own-lifecycle and not-from filters, so a role's move or a
+    // move between two closed options queues no job for a rule that skips it.
+    role: typeof d.role === "string" ? d.role : null,
+    fromCategory:
+      typeof d.fromCategory === "string"
+        ? (d.fromCategory as AnyTransitionPayload["category"])
+        : null,
   };
   return (
     BUILT_IN_REACTIONS.some((r) => reactionMatches(r, move)) ||

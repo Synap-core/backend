@@ -1585,8 +1585,9 @@ export async function submitCaptureGraph(
     ...(planInput ? { plan: planInput } : {}),
   });
   // A key limited to spaces captures only inside its grant, on BOTH terminals
-  // (auto-apply and pending): each record pinned to the graph's space and
-  // checked by the gate's rung 0, every other op refused.
+  // (auto-apply and pending): each record and plan step pinned to the graph's
+  // space and checked by the gate's rung 0; a skill, automation or playbook,
+  // a new space, project or goal, and any arm not decided yet are refused.
   await fenceCaptureGraphOperations(builtOperations, {
     workspaceId,
     bindingCount: bindings.length,

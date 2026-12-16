@@ -366,6 +366,9 @@ export function registerPlaybookExecutors(): void {
         "requires",
         "work",
         "metadata",
+        // The base it was proposed on: the update writes only what still
+        // holds it, and merges stages onto the current list (4f3db0c9).
+        "__editBase",
       ] as const;
       const patch: Record<string, unknown> = { id: playbookId };
       for (const key of REPLAYED) {

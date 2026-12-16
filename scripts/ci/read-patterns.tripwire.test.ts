@@ -827,9 +827,11 @@ const KNOWN_POSITIVE: Record<ReadPattern, string> = {
     "packages/database/src/repositories/proposal-repository.ts",
   // The room load is the one justified reader of `working_state` (a marker).
   "document-working-state": "packages/realtime/src/yjs-server.ts",
-  // Correct by luck: proposal_snoozes has no `id` (allowlisted with why).
+  // Correct by luck: focus_sessions has no `session_id` (allowlisted with
+  // why). expire-lapsed-proposals.ts was the pin until its Later read became
+  // a join (fix/access-refusals-lifetime).
   "subquery-unqualified-column":
-    "packages/api/src/services/proposals/expire-lapsed-proposals.ts",
+    "packages/jobs/src/utils/automation-parent-settle.ts",
 };
 
 describe("read-patterns: the scan reaches the tree (non-vacuity)", () => {

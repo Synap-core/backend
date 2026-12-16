@@ -261,39 +261,39 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "refresh_automation_id",
     addedBy: "0387_document_scope_refresher.sql",
   },
-  // Document releases (0528, versions plan b24e4f1a). Every document read
+  // Document releases (0533, versions plan b24e4f1a). Every document read
   // selects `documentReadColumns`, which names `released_version_id`: without
   // it every document get and list 500s. The version history reads every
   // `document_versions` column (`getVersionPreview` spreads the row).
   {
     table: "documents",
     column: "released_version_id",
-    addedBy: "0528_document_releases.sql",
+    addedBy: "0533_document_releases.sql",
   },
   {
     table: "document_versions",
     column: "kind",
-    addedBy: "0528_document_releases.sql",
+    addedBy: "0533_document_releases.sql",
   },
   {
     table: "document_versions",
     column: "release_number",
-    addedBy: "0528_document_releases.sql",
+    addedBy: "0533_document_releases.sql",
   },
   {
     table: "document_versions",
     column: "label",
-    addedBy: "0528_document_releases.sql",
+    addedBy: "0533_document_releases.sql",
   },
   {
     table: "document_versions",
     column: "released_by",
-    addedBy: "0528_document_releases.sql",
+    addedBy: "0533_document_releases.sql",
   },
   {
     table: "document_versions",
     column: "released_at",
-    addedBy: "0528_document_releases.sql",
+    addedBy: "0533_document_releases.sql",
   },
   // notification_preferences — per-person push categories (0289). The
   // producer reads it on every os-channel notification; missing, the push
@@ -3164,6 +3164,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "home",
     addedBy: "0512_agent_template_home.sql",
   },
+  // Whether a template is Synap's own (0526): the roster and the agent
+  // templates door read it, so its absence would 500 both.
+  {
+    table: "agent_templates",
+    column: "official",
+    addedBy: "0526_agent_templates_official.sql",
+  },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {
     table: "agent_duties",
@@ -3860,6 +3867,25 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Ownership floor (0528): a pod has exactly one owner. Without this trigger
+  // a second `owner` row in the pod-admin space is accepted silently, and
+  // "who owns this pod" has two answers (founder, 15 Dec 2026).
+  const oneOwner = await sql<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_trigger
+       WHERE tgname = 'trg_pod_admin_one_owner'
+         AND NOT tgisinternal
+    ) AS present
+  `;
+  if (!oneOwner[0]?.present) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the one-owner trigger " +
+        "'trg_pod_admin_one_owner' is missing (migration " +
+        "0528_pod_admin_one_owner.sql). A pod could get a second owner; the " +
+        "pod refuses to start."
     );
   }
 

@@ -214,6 +214,12 @@ export interface NeedsYouSlotFacts {
    * on the slot because an owed ask has exactly one person.
    */
   laterUntil?: unknown;
+  /**
+   * Filed PARKED (A4 check 3, `ExpectedOutput.parkedAt`): a routine question
+   * waiting on a machine fact. Still owed, in no list: no card, no push; the
+   * session read counts it ("N parked").
+   */
+  parkedAt?: unknown;
 }
 
 /** The session facts the rule reads, measured by the pod in one batched read. */
@@ -400,6 +406,11 @@ export function needsYouAgentWorking(
   return work !== null && work >= at - NEEDS_YOU_WORKING_WINDOW_MS;
 }
 
+/** Filed parked (A4 check 3): a non-empty `parkedAt` stamp. */
+export function isParked(slot: { parkedAt?: unknown }): boolean {
+  return typeof slot.parkedAt === "string" && slot.parkedAt.length > 0;
+}
+
 /**
  * THE rule for one slot on its session. `null` when the slot is not owed by
  * the person at all (done, retired, optional, the agent's) or its session is
@@ -414,6 +425,8 @@ export function classifyOwedAsk(
 ): NeedsYouSlotClass | null {
   if (!isOwed(slot, session.expectedOutputs)) return null;
   if (isPlannedSessionStatus(session.status)) return null;
+  // Parked (A4 check 3): owed, but no card until its fact or its lapse.
+  if (isParked(slot)) return null;
   if (!needsYouHasRealAsker(slot)) return "from_system";
   const at = now instanceof Date ? now.getTime() : now;
   // The person's own Later wins until its time, like a request's

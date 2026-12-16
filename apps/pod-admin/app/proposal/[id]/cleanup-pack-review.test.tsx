@@ -10,7 +10,11 @@
  *             item was applied and its action has an undo, wired to
  *             `proposals.revertItem`;
  *   failed    a pack whose items cannot be read says so, with Retry, and
- *             draws no item as fine.
+ *             draws no item as fine;
+ *   update    an update pack (`entity/update_pack`, a batch update's items)
+ *             is the same review on its request page: its target is the
+ *             batch id, no entity, so it never opens on it (finding
+ *             01d02cdc: "This entity couldn't be found").
  *
  * What it does NOT see: the menu opening and the row re-reading after a
  * write (a browser's job) — NEEDS-DOGFOOD.
@@ -170,6 +174,7 @@ import {
   sessionItem,
   widenItem,
 } from "./cleanup-pack-fixture";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 
 const AT = "2026-12-01T00:00:00.000Z";
 
@@ -415,5 +420,100 @@ describe("a cleanup pack whose items cannot be read", () => {
     const html = packSection(render());
     expect(html).toContain("data-pack-unreadable");
     expect(text(html)).toContain("1 item could not be read");
+  });
+});
+
+describe("an update pack (a batch update's items) on its request page", () => {
+  /** The batch id: the pack's targetId, no entity. */
+  const BATCH = "88888888-8888-4888-8888-888888888888";
+  const itemId = (n: number) =>
+    `99999999-9999-4999-8999-${String(n).padStart(12, "0")}`;
+  const item = (n: number) => ({
+    id: itemId(n),
+    ref: itemId(n),
+    patch: { properties: { status: "superseded" }, expectedStatus: "open" },
+    before: { properties: { status: "open" } },
+    subject: { kind: "finding", name: `Twin finding ${n}` },
+  });
+  /** As `proposals.get` returns it: the items inside the request envelope. */
+  const updatePack = (extra: Record<string, unknown> = {}) => {
+    const data = {
+      data: {
+        id: BATCH,
+        type: "finding",
+        items: [1, 2, 3, 4, 5, 6, 7].map(item),
+        schema: 1,
+        batchId: BATCH,
+      },
+      summary: "Update pack",
+      targetId: BATCH,
+      changeType: "update_pack",
+      targetType: "entity",
+      ...extra,
+    };
+    return {
+      ...packProposal(data),
+      targetType: "entity",
+      targetId: BATCH,
+      proposalType: "update_pack",
+      request: { targetType: "entity", targetId: BATCH, data: data.data },
+      review: {
+        reasoning: "Findings sweep: supersede twins",
+        changes: [
+          {
+            path: "type",
+            label: "Type",
+            operation: "update",
+            after: "finding",
+          },
+        ],
+      },
+    };
+  };
+
+  it("draws the pack's items, never opens on its batch id", () => {
+    state.proposal = updatePack();
+    const html = render();
+    // Without the fix the page hopped to `/open/entity/<batch id>`.
+    expect(html).not.toContain(`/open/entity/${BATCH}`);
+    const section = packSection(html);
+    expect(section).not.toBe("");
+    expect(section.match(/data-pack-item=/g)).toHaveLength(5);
+    expect(presses.has("Show all 7 items")).toBe(true);
+    expect(text(section)).toContain("Applies 7 of 7");
+    const first = row(section, itemId(1));
+    expect(text(first)).toContain("Twin finding 1");
+    expect(text(first)).toContain(
+      `Status: ${resolveStatusLabel("open")} → ${resolveStatusLabel("superseded")}`
+    );
+    expect(first).toContain(`href="/open/entity/${itemId(1)}"`);
+    expect(first).toContain('data-pack-decision="apply"');
+  });
+
+  it("each item is applied or left out through the pod's per-item door", () => {
+    state.proposal = updatePack({
+      dispositions: { [itemId(2)]: { status: "reject" } },
+    });
+    const html = packSection(render());
+    expect(row(html, itemId(2))).toContain('data-pack-decision="leave_out"');
+    expect(text(html)).toContain("Applies 6 of 7");
+    expect(text(html)).toContain("1 left out");
+    const menu = (name: string) => {
+      const act = actions.get(`What to do with ${name}`);
+      if (!act) throw new Error(`no menu for ${name}`);
+      return act;
+    };
+    menu("Twin finding 1")("leave_out");
+    menu("Twin finding 2")("apply");
+    expect(calls).toEqual([
+      {
+        door: "rejectItem",
+        input: { proposalId: PACK_IDS.PROPOSAL, itemRef: itemId(1) },
+      },
+      {
+        door: "restoreItem",
+        input: { proposalId: PACK_IDS.PROPOSAL, itemRef: itemId(2) },
+      },
+    ]);
   });
 });

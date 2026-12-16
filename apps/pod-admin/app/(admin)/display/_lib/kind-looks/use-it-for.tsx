@@ -40,6 +40,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { navHref } from "../../../../../lib/console-nav";
 import { trpc } from "../../../../../lib/trpc";
 import { ResourceRowError } from "../../../components/resource-row";
+import { useKeptFilters } from "../console/use-console-query";
 import { consoleItemHref } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
 import { kindLooksT } from "./copy";
@@ -881,6 +882,8 @@ function LookName({
   label: string;
   struck: boolean;
 }) {
+  // A link to a cell keeps the scope Display was opened in.
+  const keep = useKeptFilters();
   const text = struck ? (
     <s className="text-foreground/65">{label}</s>
   ) : (
@@ -888,7 +891,7 @@ function LookName({
   );
   return look.cellKey ? (
     <Link
-      href={consoleItemHref("cells", look.cellKey)}
+      href={consoleItemHref("cells", look.cellKey, keep)}
       data-current={struck ? "struck" : "kept"}
       className={`rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
     >

@@ -44,6 +44,8 @@ import {
 } from "@synap-core/types/lifecycle";
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
+import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
 
 /**
  * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
@@ -64,6 +66,24 @@ export interface ReactionWhen {
    * slug; a role's move, on its facet, is not the kind's). Absent: any.
    */
   profileSlug?: readonly string[];
+  /**
+   * Things only: the kind's OWN lifecycle, whatever the kind (a role's move,
+   * on its facet, is not the thing's). `profileSlug` implies it.
+   */
+  ownLifecycle?: true;
+  /**
+   * The move does NOT start in one of these categories: a close is a move
+   * INTO done or lost from an open one, never between two closed options.
+   */
+  notFromCategory?: readonly LifecycleCategory[];
+  /**
+   * Things only: the rule is about a thing that CARRIES this property (a
+   * `repeat`). NOT a move filter: a move's payload holds no properties, so
+   * the matcher cannot read it; the effect's plan reads it on the row, and a
+   * reader that holds the row (the status panel) lists the rule only on a
+   * thing that carries it.
+   */
+  carries?: string;
 }
 
 /**
@@ -144,7 +164,14 @@ export type ReactionDo =
    * Start this playbook on the target thing through the one run door
    * (`runPlaybook`), at most one live run per thing. It moves nothing itself.
    */
-  | { effect: "start_playbook"; playbookId: string };
+  | { effect: "start_playbook"; playbookId: string }
+  /**
+   * Make the target's next occurrence: a repeating thing (its `repeat`
+   * property) closed gets its ONE next item through THE next-item door
+   * (`createNextOccurrence`, @synap/database), whose unique index (0523)
+   * lets exactly one exist. It moves nothing itself.
+   */
+  | { effect: "create_next_occurrence" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -160,6 +187,14 @@ export interface ReactionDeclaration {
   order: number;
   /** A move this reaction makes may fire further reactions (off by default). */
   chains?: boolean;
+  /**
+   * This rule also hears a move that ANOTHER rule made without `chains`
+   * (a stage's approved work moving its thing to done, a roll-up closing a
+   * parent). Honoured for its ACTS only (`PlannedWrite.kind: "act"`): an act
+   * moves no status, so it cannot extend a chain of moves; a move it plans is
+   * still skipped `not_chained`, and the depth cap applies to both.
+   */
+  hearsUnchained?: true;
   /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.
@@ -185,6 +220,14 @@ export interface ReactionDeclaration {
     userId: string | null;
   };
 }
+
+/**
+ * A session that ENDED while its work stood: every done or lost status but
+ * `cancelled` (cancelling ends the obligation, so it is never news).
+ */
+const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
+  (s) => s !== "cancelled"
+);
 
 /**
  * The pod's built-in rules: defaults 3 (an outcome is met wherever it was
@@ -253,7 +296,55 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     source: "built_in",
     enabled: true,
   },
+  {
+    // R5d: was the `session-criteria-unmet-notify` reactor on the close
+    // door's event. The notice re-derives the verdict from the session's
+    // rows (api `session-criteria-unmet-notice.ts`) and says nothing when
+    // every required criterion is met; `cancelled` is not in WHEN on
+    // purpose (cancelling ends the obligation).
+    id: "builtin:ended-with-criteria-unmet-told",
+    title: "A session that ends with required criteria unmet tells you",
+    when: { subjectType: "focus_session", to: ENDED_NOT_CANCELLED },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "session.closed.criteria_unmet" },
+    order: 50,
+    source: "built_in",
+    enabled: true,
+  },
+  {
+    // Recurring items, the close half: was the `repeat-next` reactor on the
+    // status door's event. The effect reads the thing again (it must still
+    // carry a `repeat` and stand closed) and the door makes at most one next
+    // item, so a redelivered move answers `exists`. The past-due half stays
+    // the hourly sweep (`workers/repeat-next.ts`).
+    id: "builtin:closed-repeat-makes-next",
+    title: "A repeating item that is closed makes its next one",
+    when: {
+      subjectType: "entity",
+      category: ["done", "lost"],
+      ownLifecycle: true,
+      notFromCategory: ["done", "lost"],
+      // The effect re-reads it (`create-next-occurrence-effect.ts`).
+      carries: REPEAT_PROPERTY,
+    },
+    via: { link: "subject" },
+    do: { effect: "create_next_occurrence" },
+    order: 60,
+    // The reactor it replaces heard every close, whoever made it: a stage's
+    // approved work or a roll-up closing a repeating thing must still make
+    // its next one. Safe: the effect is an act and moves no status.
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+  },
 ];
+
+/** Pod rule: a repeating item that is closed makes its next one. */
+export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
+
+/** Pod rule: an ended session with required criteria unmet tells its owner. */
+export const CRITERIA_UNMET_REACTION_ID =
+  "builtin:ended-with-criteria-unmet-told";
 
 /** A step's own advance is fired by a grade too (not a transition). */
 export const STAGE_MET_REACTION_ID = "builtin:stage-met-advances";
@@ -339,6 +430,7 @@ export function reactionMatches(
   t: Pick<AnyTransitionPayload, "subjectType" | "to" | "category"> & {
     profileSlug?: string | null;
     role?: string | null;
+    fromCategory?: LifecycleCategory | null;
   }
 ): boolean {
   if (r.when.subjectType !== t.subjectType) return false;
@@ -348,6 +440,10 @@ export function reactionMatches(
     if (t.role || !t.profileSlug || !kinds.includes(t.profileSlug)) {
       return false;
     }
+  }
+  if (r.when.ownLifecycle && t.role) return false;
+  if (t.fromCategory && r.when.notFromCategory?.includes(t.fromCategory)) {
+    return false;
   }
   const byTo = r.when.to && r.when.to.length > 0;
   const byCategory = r.when.category && r.when.category.length > 0;
@@ -707,21 +803,40 @@ function decideReactions(input: {
       skipAll("paused", "rule disabled");
       continue;
     }
+    let heard = writes;
     if (ruleCause && !(input.causedBy?.chains === true)) {
-      skipAll(
-        "not_chained",
-        `caused by ${input.causedBy?.id ?? ruleCause.reactionId ?? "unknown"}, which does not chain`
-      );
-      continue;
+      const detail = `caused by ${input.causedBy?.id ?? ruleCause.reactionId ?? "unknown"}, which does not chain`;
+      // An opted-in rule's acts still go on (see `hearsUnchained`).
+      heard = reaction.hearsUnchained
+        ? writes.filter((w) => w.kind === "act")
+        : [];
+      for (const write of writes) {
+        if (heard.includes(write)) continue;
+        skipped.push({
+          reaction,
+          write,
+          code: "not_chained",
+          reason: reactionReason("not_chained", write.say.name),
+          detail,
+          cause,
+        });
+      }
+      if (heard.length === 0) continue;
     }
     if (!chainAllowsNextLink(sourceCause)) {
-      skipAll(
-        "chain_depth",
-        `depth ${cause.depth} > ${MAX_REACTION_DEPTH}, chain ${cause.chainId}`
-      );
+      for (const write of heard) {
+        skipped.push({
+          reaction,
+          write,
+          code: "chain_depth",
+          reason: reactionReason("chain_depth", write.say.name),
+          detail: `depth ${cause.depth} > ${MAX_REACTION_DEPTH}, chain ${cause.chainId}`,
+          cause,
+        });
+      }
       continue;
     }
-    for (const write of writes) live.push({ reaction, write, cause });
+    for (const write of heard) live.push({ reaction, write, cause });
   }
 
   // Conflicts: two rules writing one target with different values (an act

@@ -9,6 +9,9 @@
  */
 export const SPACE_TABS = [
   "home",
+  // What happened in the space over a range: the Home's Happened "Show all"
+  // (time plan 298c8e20 slice 10).
+  "history",
   "overview",
   "members",
   "api-keys",
@@ -36,6 +39,21 @@ export function spacePageWidth(
 ): "wide" | "console" {
   const tab = spaceTabShown(raw);
   return tab === "home" ? "wide" : "console";
+}
+
+/**
+ * The space's History tab on one range: the Home's Happened "Show all". The
+ * default range is encoded by omitting `?range=` (the chip's own rule).
+ */
+export function spaceHistoryHref(
+  id: string,
+  range: string,
+  defaultRange: string
+): string {
+  const tab = spaceTabHref(id, "history");
+  return range === defaultRange
+    ? tab
+    : `${tab}&range=${encodeURIComponent(range)}`;
 }
 
 /** A link to one tab of a space's page; the first tab omits `?tab=`. */

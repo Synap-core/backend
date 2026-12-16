@@ -71,7 +71,7 @@ export interface FillNode {
  * means what sits above the frame grew or shrank (a request above it that
  * read again and folded, a section that opened): the frame is measured again
  * then, so it never keeps a height measured under content that is gone
- * (founder, 7 Dec 2026: the approved page cut short at its minimum).
+ * (an approved page was cut short at its minimum).
  */
 export function fillAncestors<T extends FillNode>(el: T): T[] {
   const out: T[] = [];

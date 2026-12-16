@@ -1440,6 +1440,57 @@ describe("declared reads: the bundle's read ops", () => {
     ]);
   });
 
+  // Review of the renderers wave (oversights #2, founder default): a
+  // conversation is read only by Synap's own renderers, as chat.send.
+  it("a conversation's reads (chat.channel / messages / members) install from Synap and are refused from any other source, nothing written", async () => {
+    const chatting = {
+      ...bundle(),
+      requires: {
+        bridgeOps: ["entities.get", "chat.messages", "chat.members"],
+      },
+    };
+    const err = await installRendererBundle(chatting, {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { reads?: string[] } }).cause?.reads).toEqual([
+      "chat.members",
+      "chat.messages",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    // The same bundle without them installs from that source.
+    await installRendererBundle(
+      { ...bundle(), requires: { bridgeOps: ["entities.get"] } },
+      { userId: "user-1", source: "acme", version: "1.0.0" }
+    );
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(2);
+    // From Synap: stored as the cells' declared reads.
+    await installRendererBundle(chatting, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.1",
+    });
+    const reads = [
+      { op: "chat.members" },
+      { op: "chat.messages" },
+      { op: "entities.get" },
+    ];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
   it("a bundle that declares no bridge ops: its cells read nothing (never undeclared)", async () => {
     await installRendererBundle(bundle(), {
       userId: "user-1",

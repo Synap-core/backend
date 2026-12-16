@@ -586,7 +586,6 @@ export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
-export { registerRepeatNextReactor } from "./services/repeat/repeat-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
 export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
 export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
@@ -599,8 +598,8 @@ export { recordAppliedApprovalFailure } from "./services/proposals/record-applie
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
 // Same close event, different news: the session ENDED with required criteria
-// still unmet. See session-criteria-unmet-reactor.ts.
-export { registerSessionCriteriaUnmetReactor } from "./notifications/session-criteria-unmet-reactor.js";
+// still unmet: the words of the built-in rule's notice (R5d).
+export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
 // The goal loop (W4): a run closing in a goal, or the goal moving / its loop
 // switched on, makes the goal look for its next run (goal-loop-reactor.ts);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
@@ -612,6 +611,8 @@ export { registerImportRunDeclinedReactor } from "./services/import/import-run-d
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// A decision's timeout as a Wait's effect (W5c), registered at boot.
+export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
 // gate held because AI was not available grades again when AI is back.
 export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
@@ -649,6 +650,11 @@ export {
   startPlaybookEffect,
   startPlaybookReactionEffect,
 } from "./services/reactions/start-playbook-effect.js";
+// Recurring items, the close half (was the repeat-next reactor).
+export {
+  nextItemEffect,
+  createNextOccurrenceReactionEffect,
+} from "./services/reactions/create-next-occurrence-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,

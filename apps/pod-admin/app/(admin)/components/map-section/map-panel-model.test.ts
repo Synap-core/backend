@@ -465,10 +465,14 @@ describe("the panel at rest", () => {
     automationsInError: { state: "ready", value: false },
   } as unknown as SectionReads;
 
-  const restFor = (id: "data" | "engine", role: "admin" | "member") =>
+  const restFor = (
+    id: "data" | "engine",
+    role: "admin" | "member",
+    opens: "admin" | "member" = role
+  ) =>
     panelRest(
       buildSectionDashboard({
-        pages: sectionFor(navSection(id), role)?.pages ?? [],
+        pages: sectionFor(navSection(id), role, opens)?.pages ?? [],
         reads,
         audience: role,
         now: Date.parse("2026-12-09T12:00:00Z"),
@@ -488,14 +492,25 @@ describe("the panel at rest", () => {
     ]);
   });
 
-  it("a member: no card of a section that is not theirs, no Earlier door", () => {
-    // Engine is out of a member's menu (founder, 15 Dec 2026, managed pods
-    // U3): its pages open by link, but its map is the pod runner's.
+  it("a member: only the cards of pages a member opens, no Earlier door", () => {
+    // Engine is in the member console (founder, 15 Dec 2026): its pages
+    // are a member's to open (route-policy MEMBER_CONSOLE_PATHS).
     const engine = restFor("engine", "member");
-    expect(engine.cards).toEqual([]);
+    expect(engine.cards.map((c) => c.page.id)).toEqual([
+      "processes",
+      "automations",
+    ]);
     expect(engine.earlier).toBeNull();
     // Kinds and Entities are admin pages: a member's Data holds no card.
     expect(restFor("data", "member").cards).toEqual([]);
+  });
+
+  it("an owner who keeps operations off: every card of Data, no Earlier door", () => {
+    // Shown the member console, the admin gate kept: the pages they open
+    // are all of Data's; the Audit log (Running the pod) is not offered.
+    const data = restFor("data", "member", "admin");
+    expect(data.cards.map((c) => c.page.id)).toEqual(["kinds", "entities"]);
+    expect(data.earlier).toBeNull();
   });
 });
 

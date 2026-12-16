@@ -37,7 +37,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
 
-import { sql } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -460,6 +460,23 @@ export const LINK_UNIQUE_EDGE_CONFLICT = {
   ],
   where: sql`state = 'active'`,
 };
+
+/**
+ * THE live-link predicate (plan "Links keep their history" L4): the link
+ * still holds. A released or voided link, or one a newer link replaced,
+ * never reads as live. The same rule as `isLiveEdgeRow` / `EdgeView.live`
+ * (`@synap-core/types/connections`, `edge-view.ts`), in SQL.
+ *
+ * Every reader that asks "what is linked now" filters on it; a reader that
+ * wants the history (a timeline, an audit) reads the rows unfiltered and
+ * derives each one's `EdgeView`. The tripwire `links-reads-live` counts the
+ * reads that do neither.
+ *
+ * `table`: an aliased `links` (a self-join) — default the table itself.
+ */
+export function liveLinkWhere(table: typeof links = links): SQL {
+  return and(eq(table.state, "active"), isNull(table.replacedByLinkId)) as SQL;
+}
 
 export type Link = typeof links.$inferSelect;
 export type NewLink = typeof links.$inferInsert;

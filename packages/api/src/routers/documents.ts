@@ -19,6 +19,7 @@ import {
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -260,6 +261,11 @@ export const documentsAdminListPagesInput = z.object({
   attached: z.boolean().optional(),
   /** One space; `null` = pod-wide documents (no space). Omitted = all. */
   workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * One project: the pages of its spaces, read as Data and Engine read a
+   * project (`projectLensSpaceIds`). Ignored when `workspaceId` is given.
+   */
+  projectId: z.string().uuid().optional(),
 });
 
 export type DocumentsAdminListPagesInput = z.input<
@@ -286,7 +292,10 @@ const isAttachedDocument = () =>
   );
 
 /** One page of the pod's pages, its total, and each row's attachment count. */
-async function listAdminPages(input: DocumentsAdminListPagesOutput) {
+async function listAdminPages(
+  input: DocumentsAdminListPagesOutput,
+  caller: { userId: string; agentUserId?: string | null }
+) {
   const isHtml = eq(documents.type, "html");
   const isAttached = isAttachedDocument();
   // A page is an HTML artifact OR an attached document; the filters narrow.
@@ -300,6 +309,14 @@ async function listAdminPages(input: DocumentsAdminListPagesOutput) {
   if (input.workspaceId === null) where.push(isNull(documents.workspaceId));
   else if (input.workspaceId)
     where.push(eq(documents.workspaceId, input.workspaceId));
+  else if (input.projectId) {
+    const spaces = await projectLensSpaceIds(caller, input.projectId);
+    where.push(
+      spaces.length === 0
+        ? drizzleSql`false`
+        : inArray(documents.workspaceId, spaces)
+    );
+  }
   const filter = and(...where);
 
   const [rows, [totalRow]] = await Promise.all([
@@ -610,7 +627,7 @@ export const documentsRouter = router({
       // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
       // Spread: the output type stays the row's plain shape in the generated
       // API types (the named `DocumentRow` alias would drag the whole drizzle
-      // table type into them). The release pointer (0528) stays out until
+      // table type into them). The release pointer (0533) stays out until
       // versions slice 2 exposes releases on purpose: dependents `satisfies`
       // this answer (synap-app's sample world).
       const { releasedVersionId: _releasedVersionId, ...readable } = document;
@@ -1098,7 +1115,7 @@ export const documentsRouter = router({
       const { items, pagination } = buildPaginatedResponse(docs, input);
 
       return {
-        // The release pointer (0528) stays out, as in `get`.
+        // The release pointer (0533) stays out, as in `get`.
         documents: items.map(
           ({ releasedVersionId: _releasedVersionId, ...doc }) => doc
         ),
@@ -1245,7 +1262,7 @@ export const documentsRouter = router({
   /** Pod admin › Display › Pages: HTML pages and attached documents. */
   adminListPages: podAdminProcedure
     .input(documentsAdminListPagesInput)
-    .query(({ input }) => listAdminPages(input)),
+    .query(({ ctx, input }) => listAdminPages(input, ctx)),
 
   /**
    * Pod-admin document listing across all workspaces.

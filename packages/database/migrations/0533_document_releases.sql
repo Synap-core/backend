@@ -1,4 +1,4 @@
--- 0528 — document releases (versions plan b24e4f1a, Track 2 slice 1: schema only).
+-- 0533 — document releases (versions plan b24e4f1a, Track 2 slice 1: schema only).
 --
 -- Additive + idempotent: every statement is IF NOT EXISTS / IF EXISTS, guarded
 -- by pg_constraint, or CREATE OR REPLACE, so a second run is a no-op. Every new

@@ -124,7 +124,7 @@ export const whiteboardsRouter = router({
           where: eq(documentVersions.documentId, view.documentId),
           orderBy: desc(documentVersions.createdAt),
           limit: input.limit,
-          // Release fields (0528) stay out until versions slice 2.
+          // Release fields (0533) stay out until versions slice 2.
           columns: documentVersionPreReleaseColumns,
         }),
         db.query.documents.findFirst({
@@ -221,7 +221,7 @@ export const whiteboardsRouter = router({
     .query(async ({ input, ctx }) => {
       const version = await db.query.documentVersions.findFirst({
         where: eq(documentVersions.id, input.versionId),
-        // Release fields (0528) stay out until versions slice 2.
+        // Release fields (0533) stay out until versions slice 2.
         columns: documentVersionPreReleaseColumns,
       });
 

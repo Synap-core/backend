@@ -8,6 +8,9 @@
  *       session of theirs (metadata `podCareFor`), kept up to date, never
  *       twinned; and the watcher: a running fix reads the host's answer and
  *       runs its next step, then ends done or failed;
+ *     and, for a failure the pod cannot fix itself (a backup, a TimescaleDB
+ *     job, the TimescaleDB extension: `notices.ts`), ONE notice card that
+ *     says what failed and the steps that fix it, retired when it clears;
  *   the owner's answer (`slot_answered`)
  *     → `applyPodCareAnswer`: re-reads the stored answer, runs NOTHING unless
  *       the pod owner tapped it themselves, then asks the host for the
@@ -73,6 +76,12 @@ import {
   type DiskCondition,
 } from "./plan.js";
 import {
+  noticeAsk,
+  noticeConditionsOf,
+  noticeSignature,
+  type NoticeCondition,
+} from "./notices.js";
+import {
   declarationFor,
   POD_CARE_DECLARATIONS,
   type PodCareRemedy,
@@ -82,6 +91,11 @@ const logger = createLogger({ module: "pod-care" });
 
 /** The card's kind: the answer reactor matches on it. */
 export const POD_CARE_SLOT_KIND = "pod_care_choice";
+/**
+ * A notice card's kind (an `act` ask: steps for the person). The answer
+ * reactor does not match it: nothing runs on its answer.
+ */
+export const POD_CARE_NOTICE_KIND = "pod_care_notice";
 /** The running fix's output (the agent's, never the person's). */
 export const POD_CARE_RUN_KIND = "pod_care_run";
 /** Marks the owner's pod-care session (value = the owner's id). */
@@ -146,7 +160,7 @@ type SlotOp =
   | { op: "runDone"; label: string; doneLabel: string; why: string };
 
 const isOpenCard = (o: ExpectedOutput) =>
-  o?.kind === POD_CARE_SLOT_KIND &&
+  (o?.kind === POD_CARE_SLOT_KIND || o?.kind === POD_CARE_NOTICE_KIND) &&
   deliverableOwedBy(o) === "you" &&
   !o.answer &&
   !o.retiredAt;
@@ -177,7 +191,11 @@ function applySlotOps(
         ...(op.ask ? { ask: op.ask as unknown as ExpectedOutput["ask"] } : {}),
       };
     } else if (op.op === "retire") {
-      if (o.retiredAt || (o.kind === POD_CARE_SLOT_KIND && !isOpenCard(o)))
+      if (
+        o.retiredAt ||
+        ((o.kind === POD_CARE_SLOT_KIND || o.kind === POD_CARE_NOTICE_KIND) &&
+          !isOpenCard(o))
+      )
         continue;
       next[i] = {
         ...o,
@@ -367,16 +385,20 @@ function cardSlot(p: {
   why: string;
   ask: Record<string, unknown>;
   now: Date;
+  notice?: boolean;
 }): ExpectedOutput {
   return reconcileOwedSince(
     {
-      kind: POD_CARE_SLOT_KIND,
+      kind: p.notice ? POD_CARE_NOTICE_KIND : POD_CARE_SLOT_KIND,
       label: p.label,
       status: "pending",
       owner: "human",
-      blockedReason: "decision",
+      // A notice is a step only the person can take on the host.
+      blockedReason: p.notice ? "capability" : "decision",
       why: p.why,
-      unblocks: podCareText("podCare.disk.unblocks"),
+      unblocks: podCareText(
+        p.notice ? "podCare.notice.unblocks" : "podCare.disk.unblocks"
+      ),
       ask: p.ask as unknown as ExpectedOutput["ask"],
     } as ExpectedOutput,
     p.now
@@ -604,6 +626,7 @@ export async function runPodCare(
     if (!owner) return report;
     const seen = diskConditionsOf(read);
     const facts = seen.facts;
+    const notices = noticeConditionsOf(read.evaluation, now);
     const needsCard = (c: DiskCondition) =>
       facts !== null &&
       c.level !== "ok" &&
@@ -611,7 +634,11 @@ export async function runPodCare(
 
     let sessionId = await openCareSession(owner);
     if (!sessionId) {
-      if (!seen.conditions.some(needsCard)) return report;
+      if (
+        !seen.conditions.some(needsCard) &&
+        !notices.some((n) => n.level !== "ok" && n.card)
+      )
+        return report;
       sessionId = await createCareSession(owner);
     }
     report.sessionId = sessionId;
@@ -730,6 +757,8 @@ export async function runPodCare(
           };
         }
       }
+      // 3. Notices: one card per failure the pod cannot fix itself.
+      out.push(...noticeOps(state, notices, s.outputs, report, now));
       return { state, result: out };
     });
     await writeSlots(sessionId, owner, ops ?? [], now);
@@ -751,6 +780,104 @@ export async function runPodCare(
   )
     logger.info(report, "Pod care");
   return report;
+}
+
+/**
+ * The notice cards of one pass, kept like the disk cards: one per condition,
+ * never twinned; its words refreshed while it is open; retired when the alert
+ * clears. A card the owner answered ("done") or that was withdrawn while the
+ * failure goes on settles its level: it asks again only at a HIGHER level or
+ * in a new episode (the alert cleared first), never every tick.
+ */
+function noticeOps(
+  state: CareState,
+  notices: NoticeCondition[],
+  outputs: ExpectedOutput[],
+  report: PodCareReport,
+  now: Date
+): SlotOp[] {
+  const out: SlotOp[] = [];
+  const slots = (): ExpectedOutput[] => [
+    ...outputs,
+    ...out.flatMap((o) => (o.op === "file" ? [o.slot] : [])),
+  ];
+  for (const n of notices) {
+    const c = state.conditions[n.metric];
+    const open =
+      c?.cardLabel != null &&
+      slots().some((o) => o?.label === c.cardLabel && isOpenCard(o));
+    if (n.level === "ok") {
+      if (!c) continue;
+      if (open) {
+        out.push({ op: "retire", label: c.cardLabel! });
+        report.retired.push(c.cardLabel!);
+      }
+      delete state.conditions[n.metric];
+      continue;
+    }
+    if (open) {
+      // Unread this time (n.card null): the card stays as it is.
+      if (n.card) {
+        const signature = noticeSignature(n.level, n.card.steps);
+        out.push({
+          op: "refresh",
+          label: c!.cardLabel!,
+          why: n.card.why,
+          ...(signature !== c!.cardSignature
+            ? { ask: noticeAsk(n.card.steps) }
+            : {}),
+        });
+        c!.cardSignature = signature;
+      }
+      c!.level = n.level;
+      continue;
+    }
+    // Its card was answered or withdrawn while the failure goes on: settled.
+    // (A card that is not there at all, a write that never landed, is filed
+    // again below.)
+    if (
+      c?.cardLabel &&
+      !c.settledAt &&
+      slots().some((o) => o?.label === c.cardLabel)
+    )
+      c.settledAt = c.level;
+    if (c?.settledAt && !levelAbove(n.level, c.settledAt)) {
+      c.level = n.level;
+      continue;
+    }
+    if (!n.card) continue;
+    const label = uniqueNoticeLabel(n.card.label, slots());
+    out.push({
+      op: "file",
+      slot: cardSlot({
+        label,
+        why: n.card.why,
+        ask: noticeAsk(n.card.steps),
+        now,
+        notice: true,
+      }),
+    });
+    report.filed.push(label);
+    state.conditions[n.metric] = {
+      level: n.level,
+      cardLabel: label,
+      cardSignature: noticeSignature(n.level, n.card.steps),
+      appliedAnswerAt: null,
+      settledAt: c?.settledAt ?? null,
+      failure: null,
+      run: null,
+    };
+  }
+  return out;
+}
+
+function uniqueNoticeLabel(base: string, outputs: ExpectedOutput[]): string {
+  const taken = new Set(outputs.map((o) => o?.label));
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const l = podCareText("podCare.notice.labelAgain", { label: base, n });
+    if (!taken.has(l)) return l;
+  }
 }
 
 // ── The answer ─────────────────────────────────────────────────────────────

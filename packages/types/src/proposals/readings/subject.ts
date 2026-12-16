@@ -48,11 +48,22 @@ function surfaceSubjectKind(payload: unknown): string | null {
 }
 
 export function proposalSubjectKind(
-  p: { targetType: string },
+  p: {
+    targetType: string;
+    /**
+     * The changed entity's own kind, when the pod read it
+     * (`targetProfileSlug`): an update's payload names no kind.
+     */
+    targetProfileSlug?: string | null;
+  },
   payload: unknown
 ): string {
   if (p.targetType === "entity") {
-    return proposalProfileSlug(payload) ?? p.targetType;
+    return (
+      proposalProfileSlug(payload) ??
+      nonEmpty(p.targetProfileSlug) ??
+      p.targetType
+    );
   }
   if (p.targetType === "surface") {
     return surfaceSubjectKind(payload) ?? p.targetType;

@@ -141,7 +141,8 @@ import type {
   SlotAnswerValue,
   SlotAsk,
 } from "@synap/playbooks";
-import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isOwedSlot, projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isParked } from "@synap-core/types/needs-you";
 import { deriveSlotKeys, slotLabelForKey } from "./slot-keys.js";
 import {
   listSessionOutputs,
@@ -883,6 +884,12 @@ export interface ContinuationPacket {
   userMustDecide: {
     owedSlots: PacketSection<PacketSlotItem>;
     pendingProposals: PacketSection<PacketProposalItem>;
+    /**
+     * How many of `owedSlots` were filed PARKED (A4 check 3): owed, with no
+     * card or push until their machine fact or their lapse. Absent when none,
+     * so a parked question is never invisible to the agent.
+     */
+    parked?: number;
   };
   aiCanDo: PacketSection<PacketSlotItem>;
   blockers: PacketSection<PacketSlotItem>;
@@ -3302,6 +3309,10 @@ export async function projectContinuationPacket(
     a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
   );
   const owedSlots = section(owed.map(owedItem));
+  // Filed parked (A4 check 3): owed, counted, never a card.
+  const parkedCount = all.filter(
+    (o) => isParked(o) && isOwedSlot(o, all)
+  ).length;
   const blockers = section(
     owed.filter((s) => s.blockedReason !== undefined).map(owedItem)
   );
@@ -3763,7 +3774,11 @@ export async function projectContinuationPacket(
       progress: row.progress ?? null,
     },
     project,
-    userMustDecide: { owedSlots, pendingProposals },
+    userMustDecide: {
+      owedSlots,
+      pendingProposals,
+      ...(parkedCount > 0 ? { parked: parkedCount } : {}),
+    },
     aiCanDo,
     blockers,
     externalAgent,

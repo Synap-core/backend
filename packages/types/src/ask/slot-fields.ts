@@ -42,7 +42,12 @@ export const ASK_SUBJECT_KEY_MAX_CHARS = 200;
  * case-insensitively, the rest as written ({@link normalizeAskSubjectKey}):
  * a branch, a path or a secret name can differ by case alone.
  */
-const SUBJECT_KEY_RE = /^[a-z][a-z0-9_-]{0,39}:\S+$/i;
+/**
+ * The subject key's format, as a pattern string (no flags), so a JSON Schema
+ * (the MCP tools) states exactly what the wire accepts.
+ */
+export const ASK_SUBJECT_KEY_PATTERN = "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$";
+const SUBJECT_KEY_RE = new RegExp(ASK_SUBJECT_KEY_PATTERN);
 
 /** True for a well-formed subject key. */
 export function isAskSubjectKey(value: unknown): value is string {

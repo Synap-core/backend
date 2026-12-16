@@ -142,6 +142,7 @@ import {
   type SessionParent,
   type SessionRoom,
   type SessionStarter,
+  primaryMoveFilled,
 } from "../session-status";
 import { objectViewsT } from "./copy";
 import {
@@ -430,9 +431,17 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             radius="md"
             color="primary"
             // One filled button: when nobody runs it, getting it run is the
-            // next move (Who runs it), or reviewing an import run's items is,
-            // so the status move steps back.
-            variant={runIsTheNextMove || reviewButton ? "flat" : "solid"}
+            // next move (Who runs it), reviewing an import run's items is,
+            // or an open change's Approve is, so the status move steps back.
+            variant={
+              !reviewButton &&
+              primaryMoveFilled({
+                runIsTheNextMove,
+                changeOpen: proposed.open,
+              })
+                ? "solid"
+                : "flat"
+            }
             isLoading={moves.pending === primary.key}
             isDisabled={moves.pending !== null && moves.pending !== primary.key}
             onPress={() => pick(primary)}

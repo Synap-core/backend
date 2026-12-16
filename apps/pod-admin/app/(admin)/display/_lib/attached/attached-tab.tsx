@@ -13,6 +13,10 @@
  * row: "Sent for review") or `absent` are each said as they are.
  *
  * Adding one is not here: an attachment is made on the object it is for.
+ *
+ * Opened inside a space or a project, the list is the attachments made in
+ * that scope (`useDisplayWhere`, the rule every Display place reads); the
+ * Space chip is the frame's, shared with the other places.
  */
 
 import { useMemo, useState } from "react";
@@ -41,6 +45,8 @@ import { ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill, type StatusKind } from "../../../components/status-pill";
+import { whereInput } from "../console/display-where";
+import { useDisplayWhere } from "../console/use-display-where";
 import { DisplayFilters } from "../display-shell";
 import { useDisplayLayout } from "../use-display-layout";
 import { attachedT } from "./copy";
@@ -63,7 +69,7 @@ export function AttachedSurfacesTab() {
   const router = useRouter();
   const utils = trpc.useUtils();
   const [slot, setSlot] = useState<Slot | null>(null);
-  const [space, setSpace] = useState<string | null>(null);
+  const { where, scoped } = useDisplayWhere();
   const [confirming, setConfirming] = useState<AttachedListRow | null>(null);
   const [states, setStates] = useState<Record<string, RowState>>({});
   const { layout } = useDisplayLayout();
@@ -72,7 +78,7 @@ export function AttachedSurfacesTab() {
     staleTime: 60_000,
   });
   const list = trpc.surfaces.listAttached.useInfiniteQuery(
-    { limit: PAGE, slot, workspaceId: space },
+    { limit: PAGE, slot, ...whereInput(where) },
     {
       getNextPageParam: (last) => last.nextCursor ?? undefined,
       retry: false,
@@ -93,7 +99,8 @@ export function AttachedSurfacesTab() {
       ),
     [list.data, spaceNames, locale]
   );
-  const filtered = slot !== null || space !== null;
+  // The Space chip narrows only when it moves the place off the scope's.
+  const filtered = slot !== null || where.kind !== scoped.kind;
   const nameOf = (row: AttachedListRow) => row.surfaceName || t("row.untitled");
 
   const detach = trpc.surfaces.detach.useMutation();
@@ -140,16 +147,6 @@ export function AttachedSurfacesTab() {
             { id: "detail", label: t("slot.detail") },
             { id: "card", label: t("slot.card") },
           ]}
-        />
-        <FilterChip<string>
-          label={t("filter.space")}
-          value={space}
-          onChange={setSpace}
-          showCount={false}
-          options={(spaces.data ?? []).map((w) => ({
-            id: w.id,
-            label: w.name,
-          }))}
         />
       </DisplayFilters>
       <ListCard

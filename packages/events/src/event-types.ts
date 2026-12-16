@@ -437,6 +437,32 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  // A LINK's state moved (links plan L3, the seventh subject): the link door
+  // owes this when it releases or voids a link of a type reactions use
+  // (`blocked_by`, `replaces`, `assigned_to`, `serves`). Subject: the row.
+  LINK_TRANSITIONED: {
+    type: "link.transition.completed",
+    label: "Link released or voided",
+    domain: "Links",
+    description:
+      "Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).",
+    filterKeys: [
+      "from",
+      "to",
+      "fromCategory",
+      "category",
+      "actorKind",
+      "linkType",
+      "fromType",
+      "toType",
+    ],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 
   // ── Proposal governance ──────────────────────────────────────────────────
   PROPOSAL_CREATED: {

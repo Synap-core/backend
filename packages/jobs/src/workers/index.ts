@@ -392,8 +392,9 @@ const ALL_QUEUES = [
   // widen-lane scanner). `queues-are-created.tripwire.test.ts` derives THIS list from
   // source and cross-checks it against every worked and scheduled queue.
   BLOCKED_SLOT_RECURRENCE_QUEUE,
-  // Recurring items (time plan slice 11): one item's next item (enqueued by
-  // the api's repeat-next transition reactor) and the hourly past-due sweep.
+  // Recurring items (time plan slice 11): one item's next item (drained
+  // only: its producer is now the built-in rule's `create_next_occurrence`
+  // effect) and the hourly past-due sweep.
   REPEAT_NEXT_QUEUE,
   REPEAT_PAST_DUE_SCAN_QUEUE,
   // The daily structure-guideline scanner. Files PENDING
@@ -1430,7 +1431,8 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: blocked-slot.recurrence-scan");
 
-  // Recurring items: one item's next item (enqueued on its close), and the
+  // Recurring items: one item's next item (jobs queued on a close before
+  // the built-in rule took over; drained, then removed a release later), and the
   // hourly sweep for late ones (cron :07). Exactly one next item is the
   // door's unique index, so a retried job answers `exists`.
   await boss.work(REPEAT_NEXT_QUEUE, async ([job]: any[]) =>

@@ -14,8 +14,18 @@
  * timestamps, `'{}'` for jsonb). Enums and other non-basic types map to `text`.
  * NOT emitted: NOT NULL, foreign keys, indexes, checks — a test that needs a
  * constraint asserts it on purpose, by adding it itself.
+ *
+ * ONE EXCEPTION, `waits`: its one-waiting-row unique index
+ * (`uq_waits_waiting`) is emitted with it, read from the migration that made
+ * it (never a hand copy), because the Waits write door's dedup IS that index
+ * (`INSERT … ON CONFLICT DO NOTHING`): without it a second bind silently makes
+ * a second waiting Wait, and a uniqueness bug never shows in a test (finding
+ * 38fe083b).
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as schema from "@synap/database/schema";
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -88,6 +98,33 @@ const OWING_TABLES: readonly PgTable[] = [
  */
 const WAIT_TABLES: readonly PgTable[] = [schema.waits, schema.events];
 
+const WAITS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0499_waits.sql"
+);
+
+/**
+ * The migration's `uq_waits_waiting` statement, as written there. Throws when
+ * the migration no longer has it (the fixture would silently lose the dedup).
+ */
+export function waitsUniqueIndexDdl(): string {
+  const sql = readFileSync(WAITS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "uq_waits_waiting"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${WAITS_MIGRATION} has no uq_waits_waiting index statement.`
+    );
+  }
+  return m[0];
+}
+
+/** A table's DDL, plus its index when the fixture must carry one (`waits`). */
+function tableWithIndexDdl(table: PgTable, ddl: string): string {
+  return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;
+}
+
 /**
  * The tables whose reads also read `space_access` (a playbook or skill is
  * usable and readable where it is shared: `usableInSpaceWhere`,
@@ -110,7 +147,7 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
     ...(needs(SHARED_TABLES, schema.spaceAccess) ? [schema.spaceAccess] : []),
     ...WAIT_TABLES.filter((t) => needs([schema.focusSessions], t)),
   ]
-    .map(pgliteTableDdl)
+    .map((t) => tableWithIndexDdl(t, pgliteTableDdl(t)))
     .join("\n");
 }
 
@@ -122,7 +159,10 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
  */
 export function pgliteWaitsDdl(): string {
   return WAIT_TABLES.map((t) =>
-    pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
+    tableWithIndexDdl(
+      t,
+      pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
+    )
   ).join("\n");
 }
 

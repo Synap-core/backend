@@ -14,8 +14,8 @@ import type { LensScope } from "../lens/scope.js";
 export type ProvenanceKind = "human" | "ai_agent" | "system";
 
 /**
- * What a `document_versions` row is (0528): a draft, or a release a person
- * promoted. NULL on the row means a draft (every row written before 0528).
+ * What a `document_versions` row is (0533): a draft, or a release a person
+ * promoted. NULL on the row means a draft (every row written before 0533).
  */
 export type DocumentVersionKind = "draft" | "release";
 
@@ -41,7 +41,7 @@ export interface Document {
   scope: LensScope | null;
   /** The automation bound to refresh it (0387, decision D4), or null. */
   refreshAutomationId: string | null;
-  /** The current release: a `document_versions` row id (0528), or null. */
+  /** The current release: a `document_versions` row id (0533), or null. */
   releasedVersionId: string | null;
   createdByKind: ProvenanceKind | null;
   createdByUserId: string | null;

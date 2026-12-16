@@ -132,10 +132,11 @@ for (const path of SENSITIVE_PATHS) {
  * presence on the pod", section "As built".
  */
 const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
-  // `presenceProofSchema` is read 4 times: approve, batchApprove,
-  // approveSession, and the service args' `presence` type (not an input).
+  // `presenceProofSchema` is read 5 times: approve, batchApprove (per item,
+  // and its ONE set proof `presenceSet`, decision d3bf0b7b), approveSession,
+  // and the service args' `presence` type (not an input).
   "proposals.ts": {
-    inputs: 4,
+    inputs: 5,
     doors: [
       "tRPC proposals.approve",
       "tRPC proposals.batchApprove",

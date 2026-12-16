@@ -72,14 +72,27 @@ const HEADLINES: Record<string, Record<Level, string>> = {
     warning: "Your pod’s host stopped reporting its readings",
     critical: "Your pod’s host stopped reporting its readings",
   },
+  backup: {
+    warning: "Your pod has not backed up for over a day",
+    critical: "Your pod’s backups are failing",
+  },
+  job: {
+    warning: "A background job on your pod keeps failing",
+    critical: "A background job on your pod keeps failing",
+  },
+  extension: {
+    warning: "Your pod’s database extension is behind its image",
+    critical: "Your pod’s database extension is behind its image",
+  },
 };
 
 const DETAIL =
-  "Open Pod health in pod admin to see the readings and what frees room.";
+  "Open Pod health in pod admin to see the readings and what to do.";
 
 /** The headline for one alert. Pure. */
 export function describeResourceAlert(metric: string, level: Level): string {
-  const family = metric.startsWith("disk:") ? "disk" : metric;
+  // A family of metrics shares its words: `disk:data`, `job:timescaledb:3`.
+  const family = metric.split(":")[0]!;
   return (
     HEADLINES[family]?.[level] ??
     (level === "critical"

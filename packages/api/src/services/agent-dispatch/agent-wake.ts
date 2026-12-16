@@ -70,6 +70,7 @@ export function resolveAgentTemplate(
     wake: t.wake,
     run: t.run,
     accepts: t.accepts,
+    official: t.official,
   });
   if (agent.templateSlug) {
     const linked = installed.find((t) => t.slug === agent.templateSlug);
@@ -91,6 +92,8 @@ export function resolveAgentTemplate(
     wake,
     run: official?.run ?? null,
     accepts: official?.accepts ?? null,
+    // Built in: the official template's own wake and run.
+    official: true,
   };
 }
 

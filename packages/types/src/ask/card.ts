@@ -670,6 +670,51 @@ export function askNotAskedLine(
   );
 }
 
+/**
+ * The room's line of a question NOT asked again (A4 check 1a): the person
+ * answered the same question on the same subject recently. Says when and
+ * what, so they can answer anew if it changed.
+ */
+export function askNotAskedAgainRoomLine(
+  question: string,
+  answer: string,
+  answeredAt: string,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string {
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const when = new Date(answeredAt);
+  const date = Number.isFinite(when.getTime())
+    ? when.toLocaleDateString(locale, {
+        day: "numeric",
+        month: "short",
+        ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+      })
+    : answeredAt;
+  return askT(locale)("ask.notAskedAgain.room", { question, date, answer });
+}
+
+/**
+ * The room's line of a form NOT asked because every field is already on
+ * file (A4 check 2): the values, each marked when an agent wrote it, so the
+ * person can correct one.
+ */
+export function askNotAskedOnFileRoomLine(
+  question: string,
+  fields: ReadonlyArray<{ label: string; value: string; byAgent: boolean }>,
+  opts: { locale?: Locale } = {}
+): string {
+  const t = askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale());
+  const values = fields
+    .map((f) =>
+      t(f.byAgent ? "ask.onFile.byAgent" : "ask.onFile.value", {
+        label: f.label,
+        value: f.value,
+      })
+    )
+    .join("; ");
+  return t("ask.notAskedOnFile.room", { question, values });
+}
+
 /** The room's line of a question that lapsed back to the agent. */
 export function askLapsedRoomLine(
   question: string,
