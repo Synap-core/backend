@@ -149,6 +149,9 @@ describe("deepStructureImportItems multi-home stamping", () => {
       {
         validSlugs: new Set(["task", "note"]),
         availableWorkspaces: available,
+        availableProjects: [
+          { id: "55555555-5555-5555-5555-555555555555", name: "P" },
+        ],
       },
       { logger: { warn: () => {} } }
     );

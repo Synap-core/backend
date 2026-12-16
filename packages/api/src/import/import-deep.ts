@@ -75,6 +75,12 @@ export interface StructureCapableClient {
         name: string;
         description?: string;
       }>;
+      /** The pod's projects: the model may file a note into one. */
+      availableProjects?: Array<{
+        id: string;
+        name: string;
+        description?: string;
+      }>;
       routingMemory?: RoutingMemory;
     };
     timeoutMs?: number;
@@ -172,6 +178,15 @@ interface DeepStructureOptions {
   }>;
   /** The user's workspaces — lets the model suggest where entities belong. */
   availableWorkspaces?: Array<{
+    id: string;
+    name: string;
+    description?: string;
+  }>;
+  /**
+   * The pod's projects (decision 99b638b1): the model files a note into one
+   * it names (`targetProjectId`); a pick outside this list is dropped.
+   */
+  availableProjects?: Array<{
     id: string;
     name: string;
     description?: string;
@@ -491,6 +506,9 @@ export async function deepStructureImportItems(
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
               availableWorkspaces: opts.availableWorkspaces,
+              ...(opts.availableProjects
+                ? { availableProjects: opts.availableProjects }
+                : {}),
               routingMemory: opts.routingMemory,
             },
             timeoutMs,
@@ -590,11 +608,18 @@ export async function deepStructureImportItems(
     // Multi-home pin for this note (structure id → path/title name match → omit).
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
+    // The model's project pick counts only when it names a pod project the
+    // import sent it (never an invented id).
+    const projectPick =
+      res?.targetProjectId &&
+      opts.availableProjects?.some((p) => p.id === res.targetProjectId)
+        ? res.targetProjectId
+        : null;
     const itemHome = resolveItemHome(
       items[i],
       opts.runWorkspaceId
-        ? { targetProjectId: res?.targetProjectId }
-        : (res ?? {}),
+        ? { targetProjectId: projectPick }
+        : { ...(res ?? {}), targetProjectId: projectPick },
       homeCandidates
     );
 

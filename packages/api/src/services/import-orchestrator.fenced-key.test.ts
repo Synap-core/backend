@@ -665,6 +665,50 @@ describe("the record-level fence", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("a vault folder proposed as a project needs project.create; a plan's project stays refused", async () => {
+    const withProject = (
+      resilient: boolean
+    ): Parameters<typeof fenceImportGraphOperations>[0] => [
+      {
+        op: "create_entity",
+        ref: "a",
+        profileSlug: "note",
+        targetWorkspaceId: WS,
+        projectRef: "vproject0",
+      },
+      {
+        op: "create_project",
+        ref: "vproject0",
+        name: "WineSafe",
+        ...(resilient ? { resilient: true as const } : {}),
+      },
+    ];
+    // A project is pod-level: a scope over the whole pod may make one.
+    const one = (permissions: string[]): KeyGrant => ({
+      scopes: [
+        { permissions, workspaceIds: null, projectIds: null, entityIds: null },
+      ],
+      clientId: null,
+    });
+    const fenceIt = (grant: KeyGrant, resilient = true) =>
+      fenceImportGraphOperations(
+        withProject(resilient),
+        { workspaceId: WS, projectId: null },
+        grant
+      );
+    await expect(fenceIt(one(["entity.note.create"]))).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("project.create"),
+    });
+    await expect(
+      fenceIt(one(["entity.note.create", "project.create"]))
+    ).resolves.toBeUndefined();
+    // Not an import's project (no `resilient`): still refused.
+    await expect(
+      fenceIt(one(["entity.note.create", "project.create"]), false)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("an op with no space and no item home is refused, named by its label", async () => {
     await expect(
       fenceImportGraphOperations(

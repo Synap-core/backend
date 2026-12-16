@@ -4584,6 +4584,7 @@ export const FILTER_OPERATOR_LABELS: Readonly<Record<FilterOperator, string>> =
     not_equals: "is not",
     contains: "contains",
     not_contains: "does not contain",
+    starts_with: "starts with",
     in: "is any of",
     not_in: "is none of",
     greater_than: "is greater than",

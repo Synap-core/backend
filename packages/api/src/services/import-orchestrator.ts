@@ -18,7 +18,13 @@ import {
   ProfileResolutionService,
 } from "@synap/database";
 import { grantDeniedKey } from "../utils/grant-write-check.js";
-import { planFolderViews } from "../import/folder-views.js";
+import { planVaultStructure } from "../import/vault-structure.js";
+import {
+  readProjectsForModel,
+  readVaultStructureContext,
+} from "./import/vault-structure-context.js";
+import type { VaultStructure } from "@synap-core/types/imports";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import {
   adaptItems,
@@ -65,13 +71,18 @@ import {
   buildCorpusMap,
   orderItemsByCorpusMap,
   planFolderHandling,
+  type CorpusFolderEntry,
+  type CorpusMap,
   type CorpusMapSummary,
 } from "../import/corpus-map.js";
 import { buildImportQualityReport } from "../import/quality-report.js";
 import { SharedGraphResolver } from "../import/shared-graph-resolver.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { searchService } from "@synap/search";
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import type {
+  CompositeProposalOperation,
+  ProposalItemDisposition,
+} from "@synap-core/types/proposals";
 import { createEventBackedProposal } from "../utils/event-backed-proposal.js";
 import { materializeCompositeGraph } from "../utils/materialize-composite.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
@@ -569,48 +580,66 @@ export class ImportOrchestrator {
   }
 
   /**
-   * A folder import's lists (`planFolderViews`): on a folder's first import
-   * of a vault source, and only when the key may create a list there (a key
-   * that may not still imports its notes, with no list). Returns `ops` with
-   * the lists appended; with `operations`, only the lists planned over them.
+   * A vault import's projects and views (`planVaultStructure`, decision
+   * 99b638b1): its project folders proposed as projects (their notes and the
+   * records drawn from them filed into each), and its views as saved filters
+   * with a stable key. Markdown / Obsidian sources only. Returns the ops with
+   * both added (entity ops filed into their project), what the review shows
+   * (`structure`) and the dispositions of what is filed unticked; with
+   * `operations`, only what was planned over them is returned as `operations`
+   * (the caller appends).
    */
-  private static async withFolderViews(
+  private static async withVaultStructure(
     ops: CompositeProposalOperation[],
     args: {
+      userId: string;
       source: string;
-      root: ImportSourceRoot | null;
-      items: ReadonlyArray<{ path: ReadonlyArray<string> }>;
+      items: ReadonlyArray<{
+        path: ReadonlyArray<string>;
+        metadata?: Record<string, unknown>;
+      }>;
       refOfItem: (i: number) => string | undefined;
       workspaceId: string | null;
-      operations?: ReadonlyArray<CompositeProposalOperation>;
+      corpusMap: CorpusMap;
+      folderHandling: ReadonlyArray<CorpusFolderEntry> | undefined;
     }
-  ): Promise<CompositeProposalOperation[]> {
-    if (args.source !== "markdown" && args.source !== "obsidian") return ops;
-    if (args.root && args.root.known.size > 0) return ops;
-    const grant = getRequestGrant();
-    if (
-      grant &&
-      (await grantDeniedKey(
-        {
-          subjectType: "view",
-          action: "create",
-          workspaceId: args.workspaceId,
-        },
-        grant
-      ))
-    )
-      return ops;
-    const over = args.operations ?? ops;
-    if (!over.some((o) => o.op === "create_entity")) return ops;
-    return [
-      ...ops,
-      ...planFolderViews({
-        items: args.items,
-        refOfItem: args.refOfItem,
-        operations: over,
-        workspaceId: args.workspaceId,
-      }),
-    ];
+  ): Promise<{
+    operations: CompositeProposalOperation[];
+    structure: VaultStructure | null;
+    dispositions: Record<string, ProposalItemDisposition>;
+  }> {
+    const none = { operations: ops, structure: null, dispositions: {} };
+    if (args.source !== "markdown" && args.source !== "obsidian") return none;
+    if (!ops.some((o) => o.op === "create_entity")) return none;
+    const context = await readVaultStructureContext({
+      userId: args.userId,
+      workspaceId: args.workspaceId,
+    });
+    const plan = planVaultStructure({
+      items: args.items,
+      refOfItem: args.refOfItem,
+      operations: ops,
+      corpusMap: args.corpusMap,
+      folderHandling: args.folderHandling ?? [],
+      workspaceId: args.workspaceId,
+      existingProjects: context.existingProjects,
+      heldViewKeys: context.heldViewKeys,
+      kindPlural: (slug) => {
+        const noun = resolveObjectNounPlural(slug);
+        return noun ? noun.charAt(0).toUpperCase() + noun.slice(1) : slug;
+      },
+      withheld: context.withheld,
+    });
+    const { structure } = plan;
+    const empty =
+      structure.projects.length === 0 &&
+      structure.views.length === 0 &&
+      !structure.withheld;
+    return {
+      operations: plan.operations,
+      structure: empty ? null : structure,
+      dispositions: plan.dispositions,
+    };
   }
 
   /** Item paths the deep path should read: new files and files with no key. */
@@ -875,6 +904,7 @@ export class ImportOrchestrator {
             availableProfiles,
             validSlugs,
             availableWorkspaces,
+            availableProjects: await readProjectsForModel(userId),
             runWorkspaceId: workspaceId,
             resolveExisting: makeGraphResolver(searchService, {
               userId,
@@ -1079,13 +1109,19 @@ export class ImportOrchestrator {
     // unchanged file, every dropped item named by its entity id.
     if (reimport)
       operations = settleReimportRelations(operations ?? [], reimport);
-    operations = await ImportOrchestrator.withFolderViews(operations ?? [], {
-      source: input.source,
-      root,
-      items,
-      refOfItem: (i) => itemRefs[i],
-      workspaceId,
-    });
+    const vault = await ImportOrchestrator.withVaultStructure(
+      operations ?? [],
+      {
+        userId,
+        source: input.source,
+        items,
+        refOfItem: (i) => itemRefs[i],
+        workspaceId,
+        corpusMap,
+        folderHandling: corpusMapSummary?.folderHandling,
+      }
+    );
+    operations = vault.operations;
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -1351,6 +1387,12 @@ export class ImportOrchestrator {
           quality,
           homes,
           corpusMap: corpusMapSummary,
+          ...(vault.structure
+            ? {
+                vaultStructure: vault.structure,
+                dispositions: vault.dispositions,
+              }
+            : {}),
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
@@ -1871,6 +1913,8 @@ export class ImportOrchestrator {
     const homesByWorkspace: Record<string, number> = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
+    // The pod's projects the model may file a note into, read once.
+    const availableProjects = await readProjectsForModel(userId);
     for (let c = 0; c < totalChunks; c++) {
       const chunk = items.slice(c * chunkSize, (c + 1) * chunkSize);
       if (chunk.length === 0) continue;
@@ -1892,6 +1936,7 @@ export class ImportOrchestrator {
           availableProfiles,
           validSlugs,
           availableWorkspaces,
+          availableProjects,
           runWorkspaceId: workspaceId,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
@@ -2046,15 +2091,20 @@ export class ImportOrchestrator {
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
-    for (const view of await ImportOrchestrator.withFolderViews([], {
-      source: input.source,
-      root,
-      items,
-      refOfItem: (i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
-      workspaceId,
-      operations,
-    }))
-      operations.push(view);
+    const vault = await ImportOrchestrator.withVaultStructure(
+      [...operations],
+      {
+        userId,
+        source: input.source,
+        items,
+        refOfItem: (i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
+        workspaceId,
+        corpusMap,
+        folderHandling: folders.corpusMap.folderHandling,
+      }
+    );
+    operations.length = 0;
+    for (const op of vault.operations) operations.push(op);
     const nothingChanged =
       reimport !== null &&
       !reimport.filesSomething &&
@@ -2287,6 +2337,12 @@ export class ImportOrchestrator {
           quality,
           homes,
           corpusMap: stats.corpusMap,
+          ...(vault.structure
+            ? {
+                vaultStructure: vault.structure,
+                dispositions: vault.dispositions,
+              }
+            : {}),
           identities,
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
