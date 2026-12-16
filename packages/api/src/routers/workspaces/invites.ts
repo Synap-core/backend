@@ -838,7 +838,8 @@ export const inviteProcedures = {
    */
   acceptInvite: protectedProcedure
     .input(z.object({ token: z.string() }))
-    .mutation(async ({ input, ctx }) => {
+    .query( // NEGCTL
+async ({ input, ctx }) => {
       const invite = await findInviteByToken(input.token);
       if (!invite)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
