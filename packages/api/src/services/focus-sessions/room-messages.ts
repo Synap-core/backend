@@ -128,12 +128,19 @@ function cap(text: string): { text: string; truncated: boolean } {
 /**
  * The room section for one session. Throws on a failed read (the packet turns
  * that into `unavailable`); a room the viewer cannot see throws too — the gate
- * says NOT_FOUND, which is not "no messages".
+ * says NOT_FOUND, which is not "no messages". `limit`: the newest messages
+ * read (default and most {@link ROOM_TOP_N}).
  */
 export async function readSessionRoom(
   database: typeof db,
-  input: { channelId: string | null; sessionUserId: string; viewerId: string }
+  input: {
+    channelId: string | null;
+    sessionUserId: string;
+    viewerId: string;
+    limit?: number;
+  }
 ): Promise<PacketRoomSection> {
+  const top = Math.max(1, Math.min(input.limit ?? ROOM_TOP_N, ROOM_TOP_N));
   if (!input.channelId) {
     return {
       status: "ok",
@@ -147,7 +154,7 @@ export async function readSessionRoom(
     channelId: input.channelId,
     userId: input.viewerId,
     order: "desc",
-    limit: ROOM_TOP_N + 1,
+    limit: top + 1,
     columns: {
       id: true,
       role: true,
@@ -158,7 +165,7 @@ export async function readSessionRoom(
       routedTeammateId: true,
     },
   });
-  const page = rows.slice(0, ROOM_TOP_N);
+  const page = rows.slice(0, top);
   return {
     status: "ok",
     channelId: input.channelId,
@@ -179,7 +186,7 @@ export async function readSessionRoom(
         fenced: fenceUntrustedData(body.text, `synap session room (${author})`),
       };
     }),
-    hasMore: rows.length > ROOM_TOP_N,
+    hasMore: rows.length > top,
     cursor: page[0]?.id ?? null,
   };
 }

@@ -29558,6 +29558,8 @@ export interface PacketEvaluationItem {
 	rationale: string | null;
 	createdAt: string;
 }
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
 export interface SessionsOwingGrade {
 	count: number;
 	/** True when the read cap was hit — "at least this many". */
@@ -37000,6 +37002,105 @@ export type StructureAgainResult = {
 	sourceDocumentId: string;
 	status: "structured";
 } & Omit<RerunItemResult, "door" | "sourceDocumentIds">);
+export type ReviewSection<T> = ({
+	status: "ok";
+} & T) | {
+	reason: string;
+	status: "unavailable";
+};
+/** A proposal that claims the output: what approving it does, and where it stands. */
+export interface ReviewProposalItem {
+	id: string;
+	/** Imperative, through the vocabulary: what approving it WILL do. */
+	title: string;
+	proposalType: string;
+	/** pending | approved | rejected | … (the proposal's own status). */
+	status: string;
+	createdAt: string | null;
+	reviewedAt: string | null;
+}
+/** Proposals of the output: `total` counts every match, `items` the first ones. */
+export type ReviewProposalsSection = ReviewSection<{
+	items: ReviewProposalItem[];
+	total: number;
+	/** More claim-bearing proposals than {@link REVIEW_CLAIMS_READ}: totals are a floor. */
+	truncated: boolean;
+}>;
+/** The newest run of the session, as its runner said. */
+export interface ReviewRunItem {
+	harness: string;
+	agentUserId: string | null;
+	/** Where it ran, as a person reads it; null = unknown. */
+	computer: string | null;
+	model: string | null;
+	provider: string | null;
+	/** What it says it is doing now (`ended` once over). */
+	state: string | null;
+	live: boolean;
+	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
+	verdict: string | null;
+	exitCode: string | null;
+	lastSeenAt: string;
+}
+export interface SessionReviewBundle {
+	version: 1;
+	sessionId: string;
+	/** The output under review: its key and declared label (from the row). */
+	output: {
+		key: string;
+		kind: string;
+		label: string;
+		/** The outcome as every surface reads it (met, metBy, state, evidence). */
+		outcome: ReviewSection<{
+			outcome: SessionOutcome | null;
+		}>;
+		/**
+		 * `code` = the output is a pull request or branch the session recorded;
+		 * `pod_data` = anything else (records, documents, decisions).
+		 */
+		reviewKind: "code" | "pod_data";
+	};
+	changed: {
+		/** Every proposal that claims it, pending first, newest first. */
+		proposals: ReviewProposalsSection;
+		/** The records produced for it (the outcome's evidence). */
+		records: ReviewSection<{
+			items: SessionOutcome["evidence"];
+		}>;
+		/** The output's work unit with the pod's PR facts; `total: 0` for pod data. */
+		workUnits: PacketSection<PacketWorkUnitItem>;
+	};
+	checks: {
+		/** The criteria that check this output, each with its current verdict. */
+		criteria: ReviewSection<{
+			items: OutcomeCriterion[];
+		}>;
+		/** The session's check jobs (session-wide: jobs name no output). */
+		gates: PacketCheckJobsSection;
+	};
+	run: {
+		/** The session's completion record; null = never completed. */
+		completion: ContinuationPacket["lastCompletion"];
+		/** The newest runner; `run: null` = none ever attached. */
+		latest: ReviewSection<{
+			run: ReviewRunItem | null;
+		}>;
+		room: ReviewSection<{
+			channelId: string | null;
+			hasMore: boolean;
+			/** Newest first, at most {@link REVIEW_ROOM_LAST}. */
+			last: PacketRoomMessage[];
+		}>;
+	};
+	decision: {
+		/** Grades and inputs owed to the person on this output. */
+		owed: ReviewSection<{
+			items: SessionInput[];
+		}>;
+		/** The pending proposals that claim the output (their titles say what Approve does). */
+		pending: ReviewProposalsSection;
+	};
+}
 export interface LeanRoomMessage {
 	id: string;
 	at: string;
@@ -54194,6 +54295,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				reverted: true;
 			};
+		}>;
+		reviewBundle: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				outputKey: string;
+				sessionId: string;
+			};
+			meta: object;
+			output: SessionReviewBundle;
 		}>;
 		runSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
