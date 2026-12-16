@@ -124,6 +124,25 @@ export const PERSISTED_MESSAGE_TYPES = [
   "message.sent",
 ] as const;
 
+/**
+ * The physical message rows that are TWINS of a `message.*` row. Since W-b
+ * (durable events) every producer of these two types owes them `delivery:
+ * "full"` (an `events` row) in the SAME transaction as the message's
+ * `message.received` / `message.sent` fact (`send-message.ts` user and
+ * assistant halves, `inbound-recorder.ts`), so one message is TWO rows from
+ * the deploy on, and ONE (`message.*` only) before it.
+ *
+ * The replay counts ONE row per message: the `message.*` one, the only row a
+ * message has on both sides of the deploy, so a window spanning it counts
+ * each message once. Not paired by id, because the rows share none: the
+ * external row's `data.messageId` is the PROVIDER's id, the `message.*` row's
+ * is the pod's message row.
+ */
+export const TWINNED_PHYSICAL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  PHYSICAL_EXTERNAL_MESSAGE,
+  PHYSICAL_CHANNEL_MESSAGE,
+]);
+
 /** One stored row, in the only shape the replay reads. */
 export interface StoredEventRow {
   id: string;
@@ -266,6 +285,9 @@ export type ProjectIdsResolver = typeof resolveEventProjectIds;
  *
  * `unreadableCount` counts rows whose membership could not be read — they are
  * NOT counted as matches (a failed read is never a match), and the caller says so.
+ *
+ * A message counts ONCE: its physical twin rows are skipped
+ * ({@link TWINNED_PHYSICAL_MESSAGE_TYPES}), even when a caller hands them in.
  */
 export async function matchStoredRows<
   R extends {
@@ -287,6 +309,8 @@ export async function matchStoredRows<
     : config;
 
   for (const row of rows) {
+    // One row per message: a physical twin's `message.*` row is the one counted.
+    if (TWINNED_PHYSICAL_MESSAGE_TYPES.has(row.type)) continue;
     if (!eventMatchesTrigger(row, withoutProject)) continue;
     if (!projectScoped) {
       matched.push(row);
@@ -454,14 +478,10 @@ export function prefilterTypesFor(eventPattern: string): EventTypePrefilter {
     first === "channel_message" ||
     first === "message"
   ) {
-    return {
-      kind: "in",
-      types: [
-        ...PERSISTED_MESSAGE_TYPES,
-        PHYSICAL_EXTERNAL_MESSAGE,
-        PHYSICAL_CHANNEL_MESSAGE,
-      ],
-    };
+    // The persisted spellings ONLY: the two physical types are twins of a
+    // `message.*` row ({@link TWINNED_PHYSICAL_MESSAGE_TYPES}), and reading
+    // them would count every message since W-b twice.
+    return { kind: "in", types: [...PERSISTED_MESSAGE_TYPES] };
   }
 
   return { kind: "prefix", prefix: `${first}.` };
