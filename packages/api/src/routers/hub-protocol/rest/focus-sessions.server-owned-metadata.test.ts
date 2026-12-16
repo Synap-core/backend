@@ -203,12 +203,27 @@ describe("Hub PATCH — server-owned session metadata is never the caller's", ()
     expect(mergedMetadata()).toEqual({ note: "kept" });
   });
 
+  it("a forged hand role is dropped: only a hand names the role an agent wears (handedRole)", async () => {
+    // A forged role dresses the worker in instructions nobody handed it.
+    await patch({
+      metadata: {
+        handedRole: { [AGENT_ID]: "forged-role" },
+        note: "kept",
+      },
+    });
+    expect((h.gated[0]!.data as Record<string, unknown>).metadata).toEqual({
+      note: "kept",
+    });
+    expect(mergedMetadata()).toEqual({ note: "kept" });
+  });
+
   it("the shared merge (MCP update, the approval replay) never writes nor removes a server-owned key", async () => {
     const { mergeSessionMetadataSql } =
       await import("../../../services/focus-sessions/update-session.js");
     const { sql, params } = new PgDialect().sqlToQuery(
       mergeSessionMetadataSql({
         handedAt: { [AGENT_ID]: "2099-01-01T00:00:00.000Z" },
+        handedRole: { [AGENT_ID]: "forged-role" },
         startedByAgentId: null,
         titleSource: "agent",
       })

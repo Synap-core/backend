@@ -131,6 +131,11 @@ import { listNeedsYouOwed } from "../../../services/signals/needs-you-owed.js";
 import { sessionStarterNames } from "../../../services/focus-sessions/draft-asks.js";
 import { withoutServerOwnedSessionMetadata } from "../../../services/focus-sessions/session-metadata.js";
 import {
+  resolveHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "../../../services/focus-sessions/hand-role.js";
+import {
   resolveSessionSubject,
   type SessionSubject,
 } from "../../../services/focus-sessions/session-subject.js";
@@ -572,6 +577,13 @@ const CreateBodySchema = z
     channelId: z.string().uuid().optional(),
     agentIds: z.array(z.string()).optional(),
     /**
+     * With `agentIds`: the ROLE the agents it is handed to wear for its work
+     * (a personality slug the person can wear, `hand-role.ts`). Checked by
+     * `createFocusSession`: unknown → 400 `UNKNOWN_ROLE`; with no agent
+     * handed → 400. Never dropped.
+     */
+    role: z.string().min(1).max(200).optional(),
+    /**
      * The entity this session is ABOUT — the subject-spine anchor. Floored
      * server-side through the same `isOutputRefVisible` predicate an output's
      * ref goes through; an entity the caller cannot see is a 404.
@@ -708,6 +720,9 @@ const UpdateBodySchema = z.object({
   // cannot lose a concurrent attach; the two may be sent together, in which
   // case the wholesale assignment lands first and the append is applied on top.
   addAgentId: z.string().min(1).optional(),
+  // With `addAgentId`: the ROLE it wears for this work (a personality slug
+  // the person can wear, `hand-role.ts`); unknown → 400 `UNKNOWN_ROLE`.
+  role: z.string().min(1).max(200).optional(),
   // Take ONE agent off the roster, through the ONE detach door
   // (`detachSessionAgent`), never the wholesale `agentIds`. A person, and an
   // agent removing ITSELF, apply at once; an agent removing ANOTHER agent
@@ -2431,6 +2446,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         correlationId: body.correlationId,
         channelId: body.channelId ?? null,
         agentIds: body.agentIds,
+        ...(body.role !== undefined ? { role: body.role } : {}),
         templateId: body.templateId,
         params: body.params,
         // Session-first defaults are for AI starts only — keyed on the KEY's
@@ -2841,6 +2857,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A held (proposed) agent is dropped from this patch — approval attaches
       // it; when nothing else was asked for, the proposal IS the answer.
       const handOffs: AgentHandOffDecision[] = [];
+      // THE ROLE the added agent wears (`hand-role.ts`), checked first.
+      let handRole: HandedRole | null = null;
+      if (patch.role !== undefined) {
+        if (patch.addAgentId === undefined) {
+          return c.json({ error: ROLE_WITHOUT_HAND_SENTENCE }, 400);
+        }
+        const r = await resolveHandRole(userId, patch.role);
+        if (!r.ok) return c.json({ error: r.message, code: r.code }, 400);
+        handRole = r.role;
+      }
       if (!agentUserId && patch.addAgentId !== undefined) {
         // A PERSON's own add: no governance, but THE route's refusal for the
         // session (`sessionHandOffRefusal`, the MCP and tRPC doors' rule).
@@ -2869,6 +2895,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             title: existing.title,
             agentId,
             reasoning: patch.reasoning,
+            ...(handRole && agentId === patch.addAgentId?.trim()
+              ? { handedRole: handRole }
+              : {}),
           });
           if (decision.status === "denied") {
             return c.json({ error: decision.reason }, 403);
@@ -2891,6 +2920,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             held.includes(patch.addAgentId.trim())
           ) {
             delete patch.addAgentId;
+            delete patch.role;
           }
           if (!patchAsksForMore(patch, roster)) {
             const first = proposed[0]!;
@@ -3072,6 +3102,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           // `focus_session/update` executor re-applies it on approval.
           ...(patch.addAgentId !== undefined
             ? { addAgentId: patch.addAgentId }
+            : {}),
+          ...(patch.addAgentId !== undefined && handRole
+            ? { handedRole: handRole }
             : {}),
           // The caller's list AS SENT. An agent's list is add-or-update (C6):
           // the executor re-applies that upsert against the row as it is at
@@ -3333,6 +3366,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           sessionId: id,
           agentId: patch.addAgentId,
           userId,
+          role: handRole?.slug ?? null,
         });
         if (attached.status === "attached") {
           updated = { ...updated, agentIds: attached.agentIds };

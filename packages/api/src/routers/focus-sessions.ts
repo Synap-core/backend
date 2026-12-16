@@ -2245,6 +2245,13 @@ export const focusSessionsRouter = router({
         expectedOutputs: z.array(expectedOutputItemSchema).default([]),
         channelId: z.string().uuid().optional(),
         agentIds: z.array(z.string()).default([]),
+        /**
+         * With `agentIds`: the ROLE the agents it is handed to wear for its
+         * work (a personality slug the person can wear, `hand-role.ts`).
+         * Checked by `createFocusSession` (`UNKNOWN_ROLE`; refused with no
+         * agent handed), never dropped.
+         */
+        role: z.string().min(1).max(200).optional(),
         // Optional project association. The active work context stays
         // independent from this persisted association.
         projectId: z.string().uuid().nullish(),
@@ -2302,6 +2309,7 @@ export const focusSessionsRouter = router({
         expectedOutputs: input.expectedOutputs,
         channelId: input.channelId ?? null,
         agentIds: input.agentIds,
+        ...(input.role !== undefined ? { role: input.role } : {}),
         parentSessionId: input.parentSessionId ?? null,
         forOutput: input.forOutput ?? null,
         blockedBySessionIds: input.blockedBySessionIds ?? [],
@@ -2366,6 +2374,10 @@ export const focusSessionsRouter = router({
    * comes off the roster in the same act, through the ONE detach door
    * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
    * applies directly there too), after the append.
+   *
+   * `role` names the role the agent wears for this work (a personality slug
+   * the person can wear, `resolveHandRole`); one nobody can wear is refused
+   * (`UNKNOWN_ROLE` as `data.reasonCode`) before anything is written.
    */
   attachAgent: protectedProcedure
     .input(
@@ -2373,6 +2385,7 @@ export const focusSessionsRouter = router({
         id: z.string().uuid(),
         agentId: z.string().min(1),
         removeAgentId: z.string().min(1).optional(),
+        role: z.string().max(200).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2407,12 +2420,16 @@ export const focusSessionsRouter = router({
           cause: { reasonCode: refused.reason },
         });
       }
+      const { assertHandRole } =
+        await import("../services/focus-sessions/hand-role.js");
+      const role = await assertHandRole(userId, input.role);
       const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
       const result = await attachSessionAgent({
         sessionId: input.id,
         agentId: input.agentId,
         userId,
+        role: role?.slug ?? null,
       });
       if (result.status === "not_found") {
         throw new TRPCError({

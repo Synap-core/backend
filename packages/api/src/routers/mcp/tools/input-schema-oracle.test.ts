@@ -95,7 +95,12 @@ const TIMELINE_RANGE =
 const SUBJECT_KEY =
   "a question's subjectKey (A4, backend#1941): the subject the checks before filing compare (answered already, asked again), after the manifest was frozen";
 
+const HAND_ROLE =
+  "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_start_session.properties.role": HAND_ROLE,
+  "synap_update_session.properties.role": HAND_ROLE,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
