@@ -89,12 +89,13 @@ export async function deleteProjectGoverned(
   // fact's id and time are shared by the repository's echo and the owed
   // fact: the delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
+  // NEGCTL: the write commits on its own, before the owe.
+  await new ProjectRepository(db, new EventRepository(sql)).delete(
+    input.id,
+    input.userId,
+    fact
+  );
   const owed = await db.transaction(async (tx) => {
-    await new ProjectRepository(tx, new EventRepository(sql)).delete(
-      input.id,
-      input.userId,
-      fact
-    );
     return oweEvent(tx, {
       id: fact.id,
       at: fact.at,

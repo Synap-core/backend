@@ -2217,8 +2217,9 @@ export const skillsRouter = router({
 
       // 2. Direct DB operation: the delete and its fact commit together
       //    (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await db.delete(skills).where(eq(skills.id, input.id));
       const owed = await db.transaction(async (tx) => {
-        await tx.delete(skills).where(eq(skills.id, input.id));
         return oweEvent(tx, {
           subjectType: "skill",
           action: "delete",

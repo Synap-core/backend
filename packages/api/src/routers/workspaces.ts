@@ -650,20 +650,21 @@ const coreProcedures = {
       // columns (package_slug, provisioning_*) are never nulled by a save that
       // omitted them.
       // The write and its fact commit together (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await new WorkspaceRepository(dbConn, eventRepo).update(
+        input.id,
+        {
+          name: input.name || undefined,
+          // Blank clears (null); absent leaves it untouched.
+          ...(input.description !== undefined
+            ? { description: input.description.trim() || null }
+            : {}),
+          settings: settingsToPersist || undefined,
+          preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
+        },
+        ctx.userId
+      );
       const owed = await dbConn.transaction(async (tx) => {
-        await new WorkspaceRepository(tx, eventRepo).update(
-          input.id,
-          {
-            name: input.name || undefined,
-            // Blank clears (null); absent leaves it untouched.
-            ...(input.description !== undefined
-              ? { description: input.description.trim() || null }
-              : {}),
-            settings: settingsToPersist || undefined,
-            preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
-          },
-          ctx.userId
-        );
         return oweEvent(tx, {
           subjectType: "workspace",
           action: "update",

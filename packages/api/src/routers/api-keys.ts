@@ -674,12 +674,13 @@ export const apiKeysRouter = router({
       const eventRepo = new EventRepository(sql);
 
       // The revoke and its fact commit together (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await new ApiKeyRepository(database, eventRepo).revoke(
+        input.keyId,
+        ctx.userId,
+        input.reason
+      );
       const owed = await database.transaction(async (tx) => {
-        await new ApiKeyRepository(tx, eventRepo).revoke(
-          input.keyId,
-          ctx.userId,
-          input.reason
-        );
         return oweEvent(tx, {
           subjectType: "apiKey",
           action: "revoke",
