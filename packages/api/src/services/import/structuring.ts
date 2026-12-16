@@ -30,7 +30,10 @@ import {
   withEffectiveProperties,
   type AccessibleProfileLike,
 } from "../../routers/capture.js";
-import { completeKnowledgeProperties } from "@synap/database";
+import {
+  completeKnowledgeProperties,
+  PROJECT_PLACEMENT_EXPLICIT_ONLY,
+} from "@synap/database";
 import {
   parseCsvTable,
   type CsvTablePlan,
@@ -204,12 +207,25 @@ export function buildImportGraphProposalData(input: {
    * backed by a different strong signal). See `applyProposalApproval`.
    */
   proposedIdentityResolutionByRef?: Record<string, { verb: "separate" }>;
+  /**
+   * A vault import's projects and views (`planVaultStructure`), for the
+   * review's Projects and Views steps.
+   */
+  vaultStructure?: unknown;
+  /**
+   * What is filed UNTICKED (`not_confirmed`): the review ticks it with
+   * `restoreItem`. Read by the approval like a reviewer's dispositions.
+   */
+  dispositions?: Record<string, unknown>;
 }): Record<string, unknown> {
   const idempotencyKey = importGraphIdempotencyKey(input);
   return {
     operations: input.operations,
     source: input.source,
     sourceId: input.sourceId,
+    // An import files into a project only when its caller named one
+    // (`projectId`), never into the project of the session that ran it.
+    ...PROJECT_PLACEMENT_EXPLICIT_ONLY,
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(input.sourceDocumentIds?.length
       ? { sourceDocumentIds: input.sourceDocumentIds }
@@ -226,6 +242,10 @@ export function buildImportGraphProposalData(input: {
           proposedIdentityResolutionByRef:
             input.proposedIdentityResolutionByRef,
         }
+      : {}),
+    ...(input.vaultStructure ? { vaultStructure: input.vaultStructure } : {}),
+    ...(input.dispositions && Object.keys(input.dispositions).length > 0
+      ? { dispositions: input.dispositions }
       : {}),
   };
 }

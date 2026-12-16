@@ -51,7 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, { schema: schema as never }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {

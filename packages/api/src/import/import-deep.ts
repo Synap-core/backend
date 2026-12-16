@@ -32,7 +32,17 @@ import {
 } from "@synap/database";
 import type { RoutingMemory } from "../services/routing-memory.js";
 import type { EntitySchemaValidator } from "../services/import/structuring.js";
-import { importItemMetadataBlock, type ImportItem } from "./import-items.js";
+import {
+  importItemMetadataBlock,
+  itemAliases,
+  type ImportItem,
+} from "./import-items.js";
+import {
+  copiesSource,
+  reviewExtractedRecord,
+  sourceText,
+  type ExtractedRecordDropReason,
+} from "./extracted-records.js";
 import {
   mergeStructureRunMeta,
   type StructureRunMeta,
@@ -71,6 +81,12 @@ export interface StructureCapableClient {
       }>;
       existingEntityNames?: string[];
       availableWorkspaces?: Array<{
+        id: string;
+        name: string;
+        description?: string;
+      }>;
+      /** The pod's projects: the model may file a note into one. */
+      availableProjects?: Array<{
         id: string;
         name: string;
         description?: string;
@@ -136,6 +152,16 @@ export interface DeepStructureStats {
   degradedToNote: number;
   /** `profileSlug` → count of entities degraded away from it (diagnostics). */
   degradedByProfile: Record<string, number>;
+  /**
+   * Records the AI drew out that were NOT made (`extracted-records.ts`): a
+   * copy of a section of their source note, or nothing of their own. Their
+   * links go to the source note.
+   */
+  extractedDropped: Record<ExtractedRecordDropReason, number>;
+  /** Kept records whose copied section of the source was taken out. */
+  sectionCopiesRemoved: number;
+  /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
+  kindCorrected: Record<string, number>;
   /** Source-note provenance entities created (one per processed note). */
   sourceDocCount: number;
   /** The workspace the model most often suggested these notes belong in. */
@@ -160,6 +186,13 @@ export interface DeepStructureResult {
    * `mergeStructureRunMeta`. `null` when no answered call carried `meta`.
    */
   structureMeta: StructureRunMeta | null;
+  /**
+   * Each record drawn out of a note → the file of that note (the first one,
+   * for a record found in several). What produced it: its source document is
+   * stamped from this, so it links to ONE file, not every file of the run.
+   * Records linked to an existing entity are not listed.
+   */
+  recordSourceFileByRef: Map<string, string>;
 }
 
 interface DeepStructureOptions {
@@ -172,6 +205,15 @@ interface DeepStructureOptions {
   }>;
   /** The user's workspaces — lets the model suggest where entities belong. */
   availableWorkspaces?: Array<{
+    id: string;
+    name: string;
+    description?: string;
+  }>;
+  /**
+   * The pod's projects (decision 99b638b1): the model files a note into one
+   * it names (`targetProjectId`); a pick outside this list is dropped.
+   */
+  availableProjects?: Array<{
     id: string;
     name: string;
     description?: string;
@@ -232,6 +274,13 @@ interface DeepStructureOptions {
    * breaks ties when none is named).
    */
   runWorkspaceId?: string | null;
+  /**
+   * The first line of every structure call's `context`, before the note's
+   * path and frontmatter: what the IS matches its source guidance on
+   * (`resolveImportContextPrompt`, e.g. `/^Markdown/`). Absent → the context
+   * is the frontmatter block alone (and no source guidance matches).
+   */
+  contextLead?: string;
 }
 
 interface DeepStructureDeps {
@@ -331,6 +380,7 @@ const itemName = (item: ImportItem): string =>
  *  graph-merge resolver so "same entity" means the same thing in both. */
 export const normTitle = (s: unknown): string =>
   String(s ?? "")
+    .normalize("NFC")
     .toLowerCase()
     .trim()
     .replace(/\s+/g, " ")
@@ -481,7 +531,18 @@ export async function deepStructureImportItems(
       wave.map(async (i) => {
         const item = items[i];
         if (!item.body || !item.body.trim()) return;
-        const context = importItemMetadataBlock(item);
+        const metadataBlock = importItemMetadataBlock(item);
+        // The lead line first: the IS picks its source guidance from the
+        // context's FIRST line. Before, the context started with the
+        // frontmatter block, so a vault note never got the markdown guidance.
+        const context = opts.contextLead
+          ? [
+              `${opts.contextLead}: ${itemName(item)}`.slice(0, 300),
+              metadataBlock,
+            ]
+              .filter(Boolean)
+              .join("\n")
+          : metadataBlock;
         const call = (text: string) =>
           client.structure({
             text,
@@ -491,6 +552,9 @@ export async function deepStructureImportItems(
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
               availableWorkspaces: opts.availableWorkspaces,
+              ...(opts.availableProjects
+                ? { availableProjects: opts.availableProjects }
+                : {}),
               routingMemory: opts.routingMemory,
             },
             timeoutMs,
@@ -556,6 +620,26 @@ export async function deepStructureImportItems(
   let itemsFailed = 0;
   const notStructured: string[] = [];
   const emptySkipped: string[] = [];
+  const extractedDropped: Record<ExtractedRecordDropReason, number> = {
+    "section-copy": 0,
+    "no-own-content": 0,
+  };
+  let sectionCopiesRemoved = 0;
+  const kindCorrected: Record<string, number> = {};
+  const recordSourceFileByRef = new Map<string, string>();
+  // A note's frontmatter `aliases` name the same subject: a record drawn out
+  // under an alias takes the note's own name (so "Marie" and "Marie Dupont"
+  // are one record when the vault says so), and a `[[alias]]` link resolves
+  // to the note.
+  const aliasTitleByNorm = new Map<string, string>();
+  for (const item of items) {
+    for (const alias of itemAliases(item)) {
+      const k = normTitle(alias);
+      if (k && k !== normTitle(item.title) && !aliasTitleByNorm.has(k)) {
+        aliasTitleByNorm.set(k, item.title);
+      }
+    }
+  }
   // A named run space leaves the model's and the folders' suggestions unread.
   const homeCandidates = opts.runWorkspaceId ? [] : opts.availableWorkspaces;
 
@@ -590,11 +674,18 @@ export async function deepStructureImportItems(
     // Multi-home pin for this note (structure id → path/title name match → omit).
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
+    // The model's project pick counts only when it names a pod project the
+    // import sent it (never an invented id).
+    const projectPick =
+      res?.targetProjectId &&
+      opts.availableProjects?.some((p) => p.id === res.targetProjectId)
+        ? res.targetProjectId
+        : null;
     const itemHome = resolveItemHome(
       items[i],
       opts.runWorkspaceId
-        ? { targetProjectId: res?.targetProjectId }
-        : (res ?? {}),
+        ? { targetProjectId: projectPick }
+        : { ...(res ?? {}), targetProjectId: projectPick },
       homeCandidates
     );
 
@@ -638,19 +729,60 @@ export async function deepStructureImportItems(
       sourceDocCount++;
       // Register for wikilink resolution — links target notes by their filename/title.
       srcRefByNormTitle.set(normTitle(items[i].title), srcRef);
+      for (const alias of itemAliases(items[i])) {
+        const k = normTitle(alias);
+        if (k && !srcRefByNormTitle.has(k)) srcRefByNormTitle.set(k, srcRef);
+      }
       srcRefOfItem[i] = srcRef;
     }
     if (!res) continue;
+    const source = sourceText(items[i].body ?? "");
 
     for (const e of res.entities) {
       const rawTitle = String(e.title ?? items[i].title ?? "Untitled");
-      const titleIsBody = rawTitle.length > 120; // fallback "whole note" entity
+      // A fallback "whole note" entity, unless that text is the note itself.
+      const titleIsBody =
+        rawTitle.length > 120 && !copiesSource(rawTitle, source);
       // A whole-note fallback names itself by its first line, shortened at a
       // clause or word — never cut mid-word, never "…" (c-auto-titles).
-      const title =
+      const shortTitle =
         shortenTitle(rawTitle.split("\n")[0]) || items[i].title || "Untitled";
-      const slug = opts.validSlugs.has(e.profileSlug) ? e.profileSlug : "note";
-      const key = `${slug}|${normTitle(title)}`;
+      // An alias of a vault note is that note's subject, under its name.
+      const title = aliasTitleByNorm.get(normTitle(shortTitle)) ?? shortTitle;
+      const modelSlug = opts.validSlugs.has(e.profileSlug)
+        ? e.profileSlug
+        : "note";
+      // The contract a drawn-out record meets (`extracted-records.ts`): its
+      // kind, what of its body is its own, whether it is made at all.
+      const verdict = reviewExtractedRecord(
+        {
+          slug: modelSlug,
+          title,
+          ...(typeof e.content === "string" ? { content: e.content } : {}),
+          ...(typeof e.description === "string"
+            ? { description: e.description }
+            : {}),
+          ...(e.properties ? { properties: e.properties } : {}),
+        },
+        source,
+        opts.validSlugs
+      );
+      if (!verdict.keep) {
+        extractedDropped[verdict.dropReason ?? "no-own-content"]++;
+        // Its links (the model's relations) land on its source note.
+        if (srcRef) localToRef.set(e.tempId, srcRef);
+        continue;
+      }
+      if (verdict.copiedSection) sectionCopiesRemoved++;
+      if (verdict.retypedFrom) {
+        const k = `${verdict.retypedFrom}>${verdict.slug}`;
+        kindCorrected[k] = (kindCorrected[k] ?? 0) + 1;
+      }
+      const slug = verdict.slug;
+      // A link-only record is one per link, whatever its title.
+      const key = verdict.urlKey
+        ? `url|${verdict.urlKey}`
+        : `${slug}|${normTitle(title)}`;
 
       const existing = refByKey.get(key);
       if (existing) {
@@ -663,6 +795,7 @@ export async function deepStructureImportItems(
       const ref = `e${refCounter++}`;
       refByKey.set(key, ref);
       localToRef.set(e.tempId, ref);
+      const sourceFile = items[i].sourceFile;
 
       // Merge into the EXISTING graph: a confident title+type match against the
       // live workspace links to that entity (existingEntityId) instead of
@@ -686,28 +819,31 @@ export async function deepStructureImportItems(
         linkedToExisting++;
         continue;
       }
+      if (sourceFile) recordSourceFileByRef.set(ref, sourceFile);
 
       // Body precedence: the model's own `content` field (prompt rule 12 — the
       // entity's long-form prose) FIRST; then a "whole note" fallback title;
       // then a description long enough to deserve a document. Without the first
       // arm every model-supplied body was dropped and typed entities carried no
       // prose at all.
+      // A body or description that copies its source note was taken out by
+      // the verdict: the source note holds that text and links here.
       const longBody =
-        typeof e.content === "string" && e.content.trim()
-          ? e.content
+        verdict.content !== undefined
+          ? verdict.content
           : titleIsBody
             ? rawTitle
-            : typeof e.description === "string" &&
-                shouldMaterializeAsDocument(e.description)
-              ? e.description
+            : verdict.description !== undefined &&
+                shouldMaterializeAsDocument(verdict.description)
+              ? verdict.description
               : undefined;
       const shortDescription =
-        !longBody && e.description
-          ? String(e.description).slice(0, 2000)
+        !longBody && verdict.description
+          ? String(verdict.description).slice(0, 2000)
           : undefined;
       // Keep proposal preflight and materialization aligned with capture: old
       // ek_type inputs gain a canonical form but keep their original value.
-      let normalizedProperties = e.properties ?? {};
+      let normalizedProperties = verdict.properties;
       let knowledgeFormConflict: string | undefined;
       if (slug === "knowledge") {
         try {
@@ -794,6 +930,8 @@ export async function deepStructureImportItems(
     // cross-note duplicate therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
+        // A record not made points at the note itself: no self-link.
+        if (entRef === srcRef) continue;
         operations.push({
           op: "create_relation",
           type: "references",
@@ -920,6 +1058,7 @@ export async function deepStructureImportItems(
   return {
     operations,
     structureMeta,
+    recordSourceFileByRef,
     stats: {
       itemsProcessed,
       itemsFailed,
@@ -933,6 +1072,9 @@ export async function deepStructureImportItems(
       documentCount,
       degradedToNote,
       degradedByProfile,
+      extractedDropped,
+      sectionCopiesRemoved,
+      kindCorrected,
       sourceDocCount,
       suggestedWorkspaceId,
       byType,

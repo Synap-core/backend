@@ -1758,8 +1758,12 @@ export async function connectOAuthApp(args: {
    * The consent door already checked the person's proof of presence for THIS
    * authorization (W3 slice 2, `oauth.consent`): the `app/connect` it files
    * and approves in the same call has no proposal a client could name first.
+   * `oauth.podApproved`: an app a pod admin approved for the whole pod
+   * (decision 15a58e96): the setup act was that approval, a fresh sign-in
+   * (`apps.adminApprovePodApp`), and the consent gives only it, within the
+   * person's own spaces; the person is asked for no proof.
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The app's `synap_ask` pairs, resolved server-side within its ceiling
    * (`resolveAskPairs`): the short consent, whose approval ADDS.

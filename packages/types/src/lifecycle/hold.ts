@@ -749,6 +749,15 @@ export function resolveOccurredAt(
 }
 
 /**
+ * A `to` that names no status but the END of the awaited thing: any move
+ * into a terminal category (done or lost). A Wait on a run's child closing,
+ * cancelled or failed alike, waits `{ moves: "focus_session:<id>", to:
+ * "ended" }` (Waits plan W5a); without it a wait on a move with no `to`
+ * wakes on ANY move. Read by the Wait's rule (`subjectWaitMet`).
+ */
+export const UNTIL_TO_ENDED = "ended";
+
+/**
  * Whether the awaited thing's move wakes a hold: any move of it, or only one
  * that lands on `until.to` (a status key, or a category).
  */

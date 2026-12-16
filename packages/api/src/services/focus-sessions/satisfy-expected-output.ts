@@ -78,8 +78,7 @@ import {
   and,
   oweSlotTransitions,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
-import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import {
   askFingerprint,
@@ -103,7 +102,6 @@ import {
   type SlotAnswerValue,
 } from "@synap/playbooks";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
-import { logEvent } from "../../lib/event-helpers.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import {
   deriveSlotKeys,
@@ -116,10 +114,7 @@ import { linkSatisfiedOutputsToSubject } from "./subject-edge.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ATTEST_ACTION,
-  FOCUS_SESSION_SLOT_ATTESTED_EVENT_TYPE,
 } from "./lifecycle-events.js";
-
-const attestLogger = createLogger({ module: "attest-slot" });
 
 /** How long after close an approval still counts as satisfying this session. */
 export const RECENTLY_CLOSED_MS = 24 * 60 * 60 * 1000;
@@ -523,6 +518,7 @@ export async function attestExpectedOutput(
   const wanted = normalizeExpectedLabel(expectedLabel);
   if (!wanted) return { status: "unknown_label" };
 
+  let attestOwed: OwedEvent | undefined;
   const result = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -570,18 +566,21 @@ export async function attestExpectedOutput(
       reason: "The person attested it.",
     });
 
-    // The history row commits iff the attestation does.
-    await logEvent(
+    // The attestation's event is OWED in its transaction (durable-events
+    // E2, FULL): it commits iff the attestation does, and its delivery after
+    // commit writes the history row, then reaches every reactor.
+    attestOwed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_SLOT_ATTEST_ACTION,
+      subjectId: locked.id,
       userId,
-      FOCUS_SESSION_SLOT_ATTESTED_EVENT_TYPE,
-      slotAttestedEventData(locked.id, slot, userId, now.toISOString()),
-      {
-        subjectId: locked.id,
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        source: "api",
-      },
-      tx
-    );
+      workspaceId: locked.workspaceId ?? null,
+      sessionId: locked.id,
+      source: "api",
+      data: slotAttestedEventData(locked.id, slot, userId, now.toISOString()),
+      at: now,
+      delivery: "full",
+    });
 
     return {
       status: "attested" as const,
@@ -605,28 +604,9 @@ export async function attestExpectedOutput(
 
   if (result.status === "attested") {
     // The reactor hop — after commit, so a rule never fires on a rolled-back
-    // attestation. Best-effort: the stamp and its history row already landed.
-    try {
-      await emitSideEffects({
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        action: FOCUS_SESSION_SLOT_ATTEST_ACTION,
-        subjectId: result.session.id,
-        userId,
-        workspaceId: result.session.workspaceId ?? undefined,
-        sessionId: result.session.id,
-        data: slotAttestedEventData(
-          result.session.id,
-          result.before,
-          userId,
-          result.attestedAt
-        ),
-      });
-    } catch (err) {
-      attestLogger.warn(
-        { err, sessionId: result.session.id },
-        "slot_attested side-effect emit failed — the attestation is recorded"
-      );
-    }
+    // attestation: the owed fact's delivery. Never throws; what fails stays
+    // owed and the sweeper retries it.
+    if (attestOwed) await dispatchOwed(attestOwed);
     // "I did this" on an undecided agent draft takes the draft on — the ONE
     // acceptance door, after commit, idempotent (accept-on-engagement.ts).
     await acceptDraftOnEngagement({ sessionId: result.session.id, userId });

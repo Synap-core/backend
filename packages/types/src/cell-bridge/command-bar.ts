@@ -21,7 +21,7 @@
  * shows, for the cell to offer as context. The cell's reads are stamped by
  * the host with that same lens; the cell never chooses it.
  *
- * `query` (frame contract 35; founder, 16 Dec 2026: words handed to ⌘K open
+ * `query` (frame contract 38; founder, 16 Dec 2026: words handed to ⌘K open
  * Synap's palette with those words): the words an opening was HANDED (Home's
  * pill: Enter with what was typed). The cell opens with them typed, the
  * cursor at their end, instead of empty. Only a show carries it; a show with
@@ -73,11 +73,11 @@ export interface FrameCommandBarMessage {
   type: typeof FRAME_COMMAND_BAR_TYPE;
   open: boolean;
   context: CommandBarContext;
-  /** The words this opening was handed (frame contract 35); only on a show, never empty. */
+  /** The words this opening was handed (frame contract 38); only on a show, never empty. */
   query?: string;
 }
 
-/** The fields of the show / hide message, in their order (part of the contract's shape from 35). */
+/** The fields of the show / hide message, in their order (part of the contract's shape from 38). */
 export const COMMAND_BAR_MESSAGE_FIELDS = [
   "open",
   "context",

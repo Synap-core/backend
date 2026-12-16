@@ -94,7 +94,11 @@ export const HANDED_STALE_RESUME_DAYS = workClockIn("stuck", "days");
  * it (plan v2 S8). One rule, `sessionHandedToAgentSql`, the one "nobody is
  * running it" reads too. Each item says when the agent was last put on
  * the session's roster (`handedAt`, `sessionHandedAtSql`): a worker compares
- * it with its run's claim to tell a session handed back to it. Owner-floored
+ * it with its run's claim to tell a session handed back to it, and the role
+ * it was handed the work in (`role: {slug, label}`; each role's instructions
+ * and skills ONCE in the section's `roles`, keyed by slug: `hand-role.ts`,
+ * one read for the page). A failed role read marks each such item's role
+ * unavailable, never the section. Owner-floored
  * (`focus_sessions` is owner-private); `scheduled` is excluded for the same
  * reason `listOpenFocusSessions` excludes it (future work, not now).
  */
@@ -115,6 +119,7 @@ export async function readHandedToYou(
       focusSessions,
       users,
       sessionHandedAtSql,
+      sessionHandedRoleSql,
       sessionHandedToAgentSql,
     } = await import("@synap/database");
     const { IN_FLIGHT_SESSION_STATUSES } =
@@ -151,6 +156,7 @@ export async function readHandedToYou(
         channelId: focusSessions.channelId,
         expectedOutputs: focusSessions.expectedOutputs,
         handedAt: sessionHandedAtSql(agentUserId),
+        handedRole: sessionHandedRoleSql(agentUserId),
       })
       .from(focusSessions)
       .where(
@@ -168,19 +174,34 @@ export async function readHandedToYou(
       // person put it on is work it was given. Open work first.
       .orderBy(asc(drizzleSql`(${stale})`), desc(focusSessions.startedAt))
       .limit(HANDED_TO_YOU_READ_CAP);
-    const quietSince = await readQuietSince(
-      userId,
-      rows.filter((r) => r.status === "stale")
-    );
+    // The roles the agent was handed these sessions in, ONE read for all
+    // (`readHandedRoles`, never throws), beside the quiet times.
+    const { readHandedRoles } = await import("../focus-sessions/hand-role.js");
+    const [quietSince, { refs, roles }] = await Promise.all([
+      readQuietSince(
+        userId,
+        rows.filter((r) => r.status === "stale")
+      ),
+      readHandedRoles(
+        userId,
+        rows.map((r) => r.handedRole)
+      ),
+    ]);
     return {
       count: rows.length,
       countIsLowerBound: rows.length >= HANDED_TO_YOU_READ_CAP,
+      ...(Object.keys(roles).length > 0 ? { roles } : {}),
       items: rows.map((r) => ({
         id: r.id,
         goal: r.goal,
         startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
         // When THIS agent was last put on the roster (`sessionHandedAtSql`).
         handedAt: new Date(r.handedAt).toISOString(),
+        // The role it was handed this work in (`handedRole`): its words are
+        // in `roles`, once per slug.
+        ...(r.handedRole && refs.get(r.handedRole)
+          ? { role: refs.get(r.handedRole)! }
+          : {}),
         ...(r.status === "stale"
           ? { resume: true as const, quietSince: quietSince.get(r.id) ?? null }
           : {}),

@@ -664,6 +664,30 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           });
         }
 
+        // A view with a stable key (an import's views): the one the pod
+        // already holds under that key, in that space and project pin, is
+        // reused, never made twice (a re-import finds what its first run made).
+        if (viewOp.stableKey) {
+          const { views, and, eq, isNull, drizzleSql } =
+            await import("@synap/database");
+          const [held] = await database
+            .select({ id: views.id })
+            .from(views)
+            .where(
+              and(
+                viewWorkspaceId
+                  ? eq(views.workspaceId, viewWorkspaceId)
+                  : isNull(views.workspaceId),
+                viewOp.projectId
+                  ? eq(views.projectId, viewOp.projectId)
+                  : isNull(views.projectId),
+                drizzleSql`${views.metadata} ->> 'importKey' = ${viewOp.stableKey}`
+              )
+            )
+            .limit(1);
+          if (held) return { id: held.id, linked: true };
+        }
+
         const { viewsRouter } = await import("../routers/views.js");
         const caller = viewsRouter.createCaller({
           db: database,
@@ -679,6 +703,12 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           scopeProfileIds: [...scopeProfileIds],
           ...(viewOp.entityIds.length > 0
             ? { query: { entityIds: viewOp.entityIds } }
+            : viewOp.filters?.length
+              ? { query: { filters: viewOp.filters } }
+              : {}),
+          ...(viewOp.projectId ? { projectId: viewOp.projectId } : {}),
+          ...(viewOp.stableKey
+            ? { metadata: { importKey: viewOp.stableKey } }
             : {}),
           config: {
             ...(viewOp.config ?? {}),

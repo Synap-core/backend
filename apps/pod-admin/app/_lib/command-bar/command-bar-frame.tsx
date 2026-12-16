@@ -91,7 +91,7 @@ export function CommandBarFrame({
   open: boolean;
   /**
    * The words this opening was handed (Home's pill), told to the cell with
-   * the show (`synap:command-bar` `query`, frame contract 35): it opens with
+   * the show (`synap:command-bar` `query`, frame contract 38): it opens with
    * them typed. Empty: it opens empty.
    */
   query?: string;

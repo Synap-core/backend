@@ -18,6 +18,7 @@
  * never "not met": an empty read and a missing one are different facts.
  */
 import {
+  UNTIL_TO_ENDED,
   holdWaitSlotMatches,
   holdWokenBy,
   parseHoldMovesRef,
@@ -62,10 +63,13 @@ export function subjectWaitMet(
   const ref = parseHoldMovesRef(until.moves);
   if (!ref) return null;
   const sinceMs = Date.parse(since);
+  const ended = until.to === UNTIL_TO_ENDED;
   const woke = log.find(
     (m) =>
       Date.parse(m.recordedAt) > sinceMs &&
-      holdWokenBy(until, { ...ref, to: m.to, category: m.category })
+      (ended
+        ? isTerminalLifecycleCategory(m.category as LifecycleCategory)
+        : holdWokenBy(until, { ...ref, to: m.to, category: m.category }))
   );
   if (woke) return { by: "moved", move: woke };
   const latest = log.at(-1);
@@ -79,7 +83,7 @@ function standsWhereWaitWants(
   until: { to?: string },
   latest: { to: string; category: string }
 ): boolean {
-  return until.to != null
+  return until.to != null && until.to !== UNTIL_TO_ENDED
     ? until.to === latest.to || until.to === latest.category
     : isTerminalLifecycleCategory(latest.category as LifecycleCategory);
 }

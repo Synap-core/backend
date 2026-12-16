@@ -7,9 +7,8 @@
  * door's, never a second read path. This module only turns the tool's words
  * into the door's input: a named range or two ends, cut in the reader's zone.
  *
- * Not here yet: a project (`projectId`). How a project reads what happened is
- * the founder's choice (ask "project-activity" on session 9c36edea); events
- * carry no project, so the tool refuses one rather than guess.
+ * A project (`projectId`) reads its filed records and its sessions (founder
+ * answer "project-activity", session 9c36edea), resolved by the same door.
  */
 
 import {
@@ -49,8 +48,8 @@ export interface TimelineWindowArgs {
   cursor?: string;
   goalId?: string;
   pr?: string;
-  /** Not a range scope yet: the tool's input has no such field; refused if sent. */
-  projectId?: unknown;
+  /** A project: its filed records and its sessions. */
+  projectId?: string;
 }
 
 /** True when the call asks for a range (and so reads `events.window`). */
@@ -65,6 +64,7 @@ export function asksTimelineWindow(args: TimelineWindowArgs): boolean {
 /** The scope a range read narrows to; `events.window`'s own fields. */
 export interface TimelineWindowScope {
   workspaceId?: string;
+  projectId?: string;
   sessionId?: string;
   subjectIds?: string[];
   subjectTypes?: string[];
@@ -107,14 +107,7 @@ export function planTimelineWindow(
     return {
       ok: false,
       error:
-        "A range reads what happened in a space, a session or named things: pass `workspaceId`, `sessionId` or `subjectIds` with it, not `goalId` or `pr` (read those without a range).",
-    };
-  }
-  if (args.projectId) {
-    return {
-      ok: false,
-      error:
-        "A range cannot be narrowed to a project yet: what happened is recorded on things and spaces, not projects. Pass the project's things as `subjectIds`, or its space as `workspaceId`.",
+        "A range reads what happened in a space, a project, a session or named things: pass `workspaceId`, `projectId`, `sessionId` or `subjectIds` with it, not `goalId` or `pr` (read those without a range).",
     };
   }
   const workspaceId = args.workspaceId?.trim() || undefined;
@@ -131,6 +124,7 @@ export function planTimelineWindow(
   const subjectIds = clean(args.subjectIds);
   const scope: TimelineWindowScope = {
     workspaceId: opts.confinedWorkspaceId ?? workspaceId,
+    projectId: args.projectId?.trim() || undefined,
     sessionId: args.sessionId?.trim() || undefined,
     subjectIds,
     // Named things are read through the subject index, whose leading column
@@ -222,8 +216,13 @@ function pageOf(answer: EventsWindowAnswer) {
   return {
     items: answer.items,
     nextCursor: answer.nextCursor,
-    // More happened in the range than this page holds: page with `cursor`.
-    truncated: answer.nextCursor !== null,
+    // "scope": the project held more things than one read names (narrow
+    // it); true: more happened in the range than this page holds (page with
+    // `cursor`).
+    truncated:
+      answer.truncated === "scope"
+        ? ("scope" as const)
+        : answer.nextCursor !== null,
   };
 }
 

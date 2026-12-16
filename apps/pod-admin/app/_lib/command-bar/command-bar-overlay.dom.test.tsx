@@ -14,7 +14,7 @@
  *    failed boot is an empty bar");
  *  - the frame's own dismiss and ⌘K close the bar; another window's do not;
  *  - words handed to the bar (Home's pill) open the CELL with them when it is
- *    ready (frame contract 35: its show message carries them as `query`),
+ *    ready (frame contract 38: its show message carries them as `query`),
  *    pod admin's bar ON them when it is not (rules out "the old bar opens for
  *    handed words" and "the bar opens empty and drops them");
  *  - the real frame's show message carries the handed words, a hide none;

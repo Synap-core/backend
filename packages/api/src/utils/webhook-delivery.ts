@@ -11,7 +11,7 @@
  * `{ event, data, timestamp }`, `X-Synap-Event`, and — when the subscription
  * has a secret — `X-Synap-Signature: sha256=<hmac-hex>`. The door adds
  * `X-Synap-Webhook-Format: chat.v1` and a stable `X-Synap-Delivery-Id`.
- * Match rule: `subscriptionWantsEvent` (empty list = all events).
+ * Match rule: `subscriptionWantsEvent` (empty list = all events but the opt-in-only ones).
  *
  * AUDIENCE — a subscription belongs to ONE user (`webhook_subscriptions.user_id`)
  * and receives an event only when that user may READ what the event is about.

@@ -1343,6 +1343,10 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   [route("/runs/:id"), NARROWED("playbook", RUN_DETAIL_SUBJECTS)],
   // The row + its `session_evaluations` (subject `session`, grant-read.ts).
   [route("/focus-sessions/:id/evaluations"), READS("session")],
+  // The review bundle of one output (`readSessionReviewBundle`): a subset of
+  // the packet (outcomes and their records, the proposals that claim the
+  // output, the room, runners, PR and devbox facts), so the packet's floor.
+  [route("/focus-sessions/:id/review"), READS(...SESSION_PACKET_SUBJECTS)],
   // `listSessionAnswers`: the row (sessionReadableWhere) + the room's messages.
   [route("/focus-sessions/:id/answers"), READS("session", "channel")],
   // `waitForSessionAnswers` / `listSessionChanges`: answers + room messages +

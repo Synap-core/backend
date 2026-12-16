@@ -30,9 +30,9 @@ vi.mock(
 );
 
 vi.mock("@synap/database", async (importOriginal) => ({
-  // The real status door: it writes through the mocked `db` below.
-  transitionProposal: (await importOriginal<typeof import("@synap/database")>())
-    .transitionProposal,
+  // The real module (its status door `transitionProposal` writes through the
+  // mocked `db` below); only the names this suite fakes are overridden.
+  ...(await importOriginal<typeof import("@synap/database")>()),
   db: {
     // The proposal door's one statement (`WITH … UPDATE`).
     $with: () => ({ as: () => ({}) }),

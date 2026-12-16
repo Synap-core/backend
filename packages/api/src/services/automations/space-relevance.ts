@@ -86,6 +86,27 @@ export function spaceAutomationCandidatesWhere(workspaceId: string) {
   );
 }
 
+/**
+ * The trigger keys `reactionUsedIn` reads, projected in SQL (never the whole
+ * `triggerConfig` or flow): for a lean read that applies the rule. `filters`
+ * keeps only `profileSlug`; the scope ids and the capture `profileSlug` stay.
+ */
+export function reactionRuleTriggerSql() {
+  const of = (cfg: SQLWrapper) => drizzleSql<unknown>`jsonb_build_object(
+    'profileSlug', ${cfg}->'profileSlug',
+    'projectId', ${cfg}->'projectId',
+    'entityId', ${cfg}->'entityId',
+    'channelId', ${cfg}->'channelId',
+    'filters', jsonb_build_object('profileSlug', ${cfg}->'filters'->'profileSlug')
+  )`;
+  return {
+    triggerConfig: of(drizzleSql`${automations.triggerConfig}`),
+    flowTriggerConfig: of(
+      drizzleSql`${automations.flowDefinition}->'triggerConfig'`
+    ),
+  };
+}
+
 interface FactRow {
   fact: string;
   value: string | null;

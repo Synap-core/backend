@@ -211,14 +211,56 @@
  *      (`RENDERER_BUNDLE_MAX_PACK_BYTES`, 256 MB), where 33 held the whole
  *      bundle to 16 MB. A pod on 33 would refuse a pack past 16 MB, so it
  *      holds it; from 34 the shape also holds both limits.
- *  35  words handed to ⌘K (founder, 16 Dec 2026, finding 8ecd9ad8): the
+ *  35  never released: reserved for backend#2016 (words handed to ⌘K),
+ *      which landed after 37 and is 38.
+ *  36  a proposal card (`proposals/card.ts`, founder 16 Dec 2026: the ask
+ *      card's in-place answer, for requests): the read `proposals.get`
+ *      (`id`: the viewer's own `proposals.get`, lean through
+ *      `ProposalCardAnswer`; NOT_FOUND for a request the viewer may not
+ *      see; read only by a renderer bundle from Synap,
+ *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`) and the block actions
+ *      `approve-proposal` (`proposals.approve`, bound to the revision the
+ *      card showed) and `reject-proposal` (`proposals.reject`); and the
+ *      bridge's error CODES (`error-codes.ts`): `synap:query:result` and
+ *      `synap:mutate:result` carry `code` (`NOT_FOUND`, `FORBIDDEN`,
+ *      `BAD_REQUEST`, `FRAME_READ_UNDECLARED`) beside `error` when the door
+ *      typed its refusal, so a frame tells "not yours to see" from "failed".
+ *      An older frame ignores `code`; a bundle that relies on it, or on the
+ *      new read or actions, needs 36.
+ *  37  a channel's page (the channel wave, founder 16 Dec 2026, plan
+ *      b70cb81c, phase A; `page-cell.ts`, `chat-room.ts`): the init of a
+ *      cell that declares `presentation: page` (it IS the object's page: the
+ *      host draws no object page around it, only its window controls) may
+ *      carry `placement` (`side` | `page`, where the host placed it) and
+ *      `hostInset` (`{start, end}`, the CSS px the host's overlaid controls
+ *      take on the cell's top row), both optional and sent only to a page
+ *      cell (`pageCellInitFields`); `chat.channel` takes `includePlace` and
+ *      then answers the room's `place` (`ChatChannelPlace`: its space and
+ *      project, named on the viewer's floor); the reads `chat.mentionables`
+ *      (`channelId`, `query`, `kinds` a list param of
+ *      `CHAT_MENTIONABLE_KINDS`, `limit` at most
+ *      `CHAT_MENTIONABLES_MAX_LIMIT` a list: `chat.listMentionables`' answer,
+ *      `ChatMentionablesAnswer`, the composer's `@` and `#`) and
+ *      `chat.search` (`channelId`, `query`, `limit` at most
+ *      `CHAT_SEARCH_FRAME_MAX_LIMIT`: `chat.searchMessages` in that
+ *      channel), both read only by a renderer bundle from Synap
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`); and the live op `chat.markRead`,
+ *      declared only by a renderer bundle from Synap: the frame sends
+ *      `synap:chat:read`, the host marks the channel ITS page shows read for
+ *      the person (`chat.markChannelRead`) and answers
+ *      `synap:chat:read:done`. A bundle that declares the new reads or the op
+ *      needs 37; a pod on 36 would refuse them, so it holds the bundle. A
+ *      bundle that declares `presentation: page` needs 37 too (a pod on 36
+ *      refuses the value as invalid, so it holds the bundle). An older cell
+ *      ignores the two init fields.
+ *  38  words handed to ⌘K (founder, 16 Dec 2026, finding 8ecd9ad8): the
  *      command bar's show message `synap:command-bar` gains `query`, the
  *      words an opening was handed (Home's pill), at most
  *      `COMMAND_BAR_QUERY_MAX` characters (`parseCommandBarMessage`); the
  *      cell opens with them typed instead of empty, so pod admin opens the
- *      cell for a handed opening too. A bundle built for 35 reads it; a pod
- *      on 34 would never send it (the cell would open empty and drop the
- *      words), so it holds the bundle. From 35 the shape also holds the
+ *      cell for a handed opening too. A bundle built for 38 reads it; a pod
+ *      on 37 would never send it (the cell would open empty and drop the
+ *      words), so it holds the bundle. From 38 the shape also holds the
  *      message's fields (`COMMAND_BAR_MESSAGE_FIELDS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 35;
+export const CELL_BRIDGE_CONTRACT_VERSION = 38;

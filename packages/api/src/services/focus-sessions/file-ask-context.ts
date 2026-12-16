@@ -21,6 +21,7 @@
 
 import {
   db,
+  events,
   entities,
   focusSessions,
   and,
@@ -37,6 +38,13 @@ import {
   askNotAskedOnFileRoomLine,
 } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  ASK_OPEN_PER_SESSION_CAP,
+  ASK_PER_AGENT_PER_DAY_CAP,
+  type AskCost,
+} from "@synap-core/types/ask/envelope";
+import { questionCountsOf } from "./question-counts.js";
+import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
@@ -66,6 +74,8 @@ export async function readFileAskContext(input: {
   sessionId?: string | null;
   /** The slots the write may pose. */
   slots: readonly (ExpectedOutput | null | undefined)[];
+  /** The asking agent: its asks today are read for the fold's day cap (A5). */
+  agentUserId?: string | null;
   /**
    * The session's stored slots, when the caller holds them: only a slot the
    * write newly POSES is read for (an echo of a stored question reads
@@ -112,6 +122,11 @@ export async function readFileAskContext(input: {
       : {}),
   };
   if (asks.length === 0) return context;
+
+  if (input.agentUserId) {
+    const today = await askedTodayBy(input.agentUserId, context.now!);
+    if (today !== null) context.askedTodayByAgent = today;
+  }
 
   const keys = [
     ...new Set(
@@ -279,4 +294,103 @@ export async function tellRoomNotAskedAgain(input: {
       "not-asked-again room line failed (the question was not asked)"
     );
   }
+}
+
+/**
+ * WHAT ASKING COSTS (A5 friction, §11.4): said back to the agent on every
+ * write that poses a question. `openInSession` is read off the list the
+ * write stored; `askedTodayByAgent` from the durable record of posed asks
+ * (`focus_session.slot_asked.completed`, today in UTC), this write's own
+ * included: the write OWES its asks in its transaction (`oweSlotsAsked`) and
+ * delivers them before this reads (`dispatchOwed`), and `owedAskIds` names
+ * them, so one whose delivery is still owed (left for the sweeper) is
+ * counted all the same. A failed read is said as unknown (null), never as
+ * zero.
+ */
+export async function readAskCost(input: {
+  agentUserId: string;
+  outputs: readonly ExpectedOutput[];
+  /** The ids of the `slot_asked` facts THIS write owed (`OwedEvent.id`). */
+  owedAskIds?: readonly string[];
+  now?: Date;
+}): Promise<AskCost | null> {
+  try {
+    const asked = await countAskedToday(
+      input.agentUserId,
+      input.now ?? new Date(),
+      input.owedAskIds ?? []
+    );
+    return {
+      openInSession: questionCountsOf(input.outputs).open,
+      openPerSessionCap: ASK_OPEN_PER_SESSION_CAP,
+      askedTodayByAgent: asked,
+      perAgentPerDayCap: ASK_PER_AGENT_PER_DAY_CAP,
+    };
+  } catch (err) {
+    logger.warn({ err }, "ask cost not read (the question is filed)");
+    return null;
+  }
+}
+
+/** The line for a cost over a soft cap, or null under both. Pure. */
+export function askCostWarning(cost: AskCost): string | null {
+  const over: string[] = [];
+  if (cost.openInSession > cost.openPerSessionCap)
+    over.push(
+      `${cost.openInSession} questions are open in this session (soft cap ${cost.openPerSessionCap})`
+    );
+  if (cost.askedTodayByAgent > cost.perAgentPerDayCap)
+    over.push(
+      `you asked ${cost.askedTodayByAgent} questions today (soft cap ${cost.perAgentPerDayCap})`
+    );
+  if (over.length === 0) return null;
+  return `Asking costs the person: ${over.join("; ")}. Fold what you can into one question, answer what the pod already knows, and ask only what blocks you.`;
+}
+
+/** The asks this agent posed today (UTC), from their durable record; null when unread. */
+async function askedTodayBy(
+  agentUserId: string,
+  now: Date
+): Promise<number | null> {
+  try {
+    return await countAskedToday(agentUserId, now, []);
+  } catch (err) {
+    logger.warn({ err }, "asks today not read (no day cap for this write)");
+    return null;
+  }
+}
+
+/**
+ * The `slot_asked` rows of `events` this agent posed today (UTC), plus every
+ * fact of `owed` (this write's own, `OwedEvent.id` = its `events` row id)
+ * not delivered yet: owed in the write's transaction, its row appears only
+ * when `dispatchOwed` delivers it, which a failure leaves to the sweeper.
+ * Throws what the read throws.
+ */
+async function countAskedToday(
+  agentUserId: string,
+  now: Date,
+  owed: readonly string[]
+): Promise<number> {
+  const dayStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  const owedIds = [...new Set(owed)];
+  const [row] = await db
+    .select({
+      n: drizzleSql<number>`count(*)::int`,
+      delivered:
+        owedIds.length > 0
+          ? drizzleSql<number>`(count(*) filter (where ${inArray(events.id, owedIds)}))::int`
+          : drizzleSql<number>`0`,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
+        gte(events.timestamp, dayStart),
+        drizzleSql`${events.data} ->> 'askedByAgentUserId' = ${agentUserId}`
+      )
+    );
+  return Number(row?.n ?? 0) + owedIds.length - Number(row?.delivered ?? 0);
 }

@@ -1,5 +1,5 @@
 /**
- * The command bar's contract (frame contract 22; the handed words, 35): the
+ * The command bar's contract (frame contract 22; the handed words, 38): the
  * messages between the host and the warm frame, and the lean answers of what
  * a bar reads.
  */
@@ -55,7 +55,7 @@ describe("the command bar's messages", () => {
     ).toEqual({ workspaceId: null, projectId: null, anchor: null });
   });
 
-  it("a show carries the words handed to it (frame contract 35); a hide, or no words, carries none", () => {
+  it("a show carries the words handed to it (frame contract 38); a hide, or no words, carries none", () => {
     const page = { workspaceId: "w-1", projectId: null, anchor: null };
     expect(commandBarMessage(true, page, "crm")).toEqual({
       type: FRAME_COMMAND_BAR_TYPE,

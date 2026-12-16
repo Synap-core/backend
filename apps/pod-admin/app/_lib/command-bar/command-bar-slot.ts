@@ -127,7 +127,7 @@ export function commandBarScopeOf(
  *
  * An opening that was HANDED words (Home's pill: Enter with what was typed)
  * picks its bar the same way: each bar opens on them (the cell is told them
- * as the show message's `query`, frame contract 35; pod admin's bar takes
+ * as the show message's `query`, frame contract 38; pod admin's bar takes
  * them as `initialQuery`).
  */
 export function barForOpening(input: {

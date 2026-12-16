@@ -320,3 +320,7 @@ export * from "./waits.js";
 // owes; the door is `oweEvent` (@synap/events), the store
 // services/event-outbox.ts.
 export * from "./event-outbox.js";
+
+// The scheduled jobs' run ledger (0532): one row per scheduled pg-boss queue;
+// the write is services/scheduled-job-runs.ts.
+export * from "./scheduled-job-runs.js";

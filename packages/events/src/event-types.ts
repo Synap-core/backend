@@ -107,6 +107,16 @@ export interface EventDefinition {
    */
   reachesMatcher?: false;
   /**
+   * `true` = an outbound webhook receives it ONLY when its subscription
+   * LISTS the type: a catch-all subscription (an empty `eventTypes`, legacy
+   * rows only) never does (`WEBHOOK_OPT_IN_ONLY_TYPES`, the match rule in
+   * `jobs/workers/webhook-worker.ts`). For a type that carries what a person
+   * was asked or said, or a Wait's internals (plan decision W7): sending it
+   * to an outside URL takes someone opting in to that type. Absent = a
+   * catch-all receives it.
+   */
+  webhookOptIn?: true;
+  /**
    * Reserved for event-keyed Waits (Waits plan): the type is a `fact` that
    * reaches the `fan-out`, so a Wait MAY key on it once the event-keyed form
    * exists. Today a Wait keys on a status move, a dev fact, an answer or a
@@ -965,7 +975,57 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // The person's answer and words: listed subscriptions only (decision
+    // 1539f6d5: a catch-all no longer receives it, deliberately).
+    webhookOptIn: true,
     waitable: true,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_SLOT_ASKED: {
+    type: "focus_session.slot_asked.completed",
+    label: "Question asked",
+    domain: "Focus sessions",
+    description:
+      "An agent asked the person something about one of a session's slots.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotAskedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    // The person's question and words: listed subscriptions only.
+    webhookOptIn: true,
+    waitable: false,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_QUESTION_WITHDRAWN: {
+    type: "focus_session.question_withdrawn.completed",
+    label: "Question withdrawn",
+    domain: "Focus sessions",
+    description: "An agent withdrew a question it had asked the person.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.QuestionWithdrawnPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    // The person's question and words: listed subscriptions only.
+    webhookOptIn: true,
+    waitable: false,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_SLOT_HANDED_BACK: {
+    type: "focus_session.slot_handed_back.completed",
+    label: "Handed back",
+    domain: "Focus sessions",
+    description:
+      'The person said "Not mine" about a slot an agent handed them.',
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotHandedBackPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    // The person's question and words: listed subscriptions only.
+    webhookOptIn: true,
+    waitable: false,
   },
   FOCUS_SESSION_SLOT_ATTESTED: {
     type: "focus_session.slot_attested.completed",
@@ -991,6 +1051,9 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // The person's answer and words: listed subscriptions only (decision
+    // 1539f6d5: a catch-all no longer receives it, deliberately).
+    webhookOptIn: true,
     waitable: true,
   },
   FOCUS_SESSION_TRIAGE_ACCEPTED: {
@@ -1567,6 +1630,16 @@ void catalogHalvesDisjoint;
 
 export type OperationalEventType =
   (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
+
+/**
+ * The types a webhook receives only by LISTING them (`webhookOptIn`): never
+ * through a catch-all subscription. Derived from the catalog.
+ */
+export const WEBHOOK_OPT_IN_ONLY_TYPES: ReadonlySet<string> = new Set(
+  Object.values(OperationalEventTypes as Record<string, EventDefinition>)
+    .filter((e) => e.webhookOptIn === true)
+    .map((e) => e.type)
+);
 
 /**
  * Convenience: get the type string from a catalog key.

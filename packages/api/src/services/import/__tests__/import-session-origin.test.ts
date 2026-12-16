@@ -18,6 +18,16 @@ const { ensureIntakeSessionMock } = vi.hoisted(() => ({
   ensureIntakeSessionMock: vi.fn(),
 }));
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("../vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("../../intake/ensure-intake-session.js", () => ({
   ensureIntakeSession: ensureIntakeSessionMock,
 }));

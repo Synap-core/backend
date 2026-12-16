@@ -88,6 +88,7 @@ export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
+export { backfillManagedPodSynapAiReach } from "./services/synap-ai-ceiling.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,
@@ -580,7 +581,7 @@ export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposa
 export { registerSessionUnblockReactor } from "./notifications/session-unblock-reactor.js";
 // Same close event: a child run that works a step of another run (a stage that
 // `uses` a playbook) hands its outputs back and moves that run on.
-export { registerStageChildReactor } from "./services/playbooks/stage-child.js";
+export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
 export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup.js";
 // A `proposed` decision is a question for the person: the decision-ask
 // reactor opens ONE owed ask slot for it, and retires it once the decision is

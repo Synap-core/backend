@@ -54,6 +54,7 @@ import {
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
 import { isImportSourceProvider } from "../import/import-stable-identity.js";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
+import type { EntityFilter } from "@synap-core/types/views";
 import {
   advanceExistingFacet,
   type AdvanceableFacet,
@@ -814,7 +815,13 @@ export type ViewCreateCaller = {
     /** The group container (real entity id), recorded on the view config. */
     containerEntityId?: string;
     config?: Record<string, unknown>;
-  }) => Promise<{ id: string }>;
+    /** A saved filter (`query.filters`) instead of a fixed set. */
+    filters?: EntityFilter[];
+    /** Pin to a project (`views.projectId`). */
+    projectId?: string;
+    /** Reuse the view held under this key in the same space, else stamp it. */
+    stableKey?: string;
+  }) => Promise<{ id: string; linked?: boolean }>;
 };
 
 /**
@@ -1831,11 +1838,24 @@ export async function materializeCompositeGraph(
     // filed into a project this same plan creates. The subject binding waits
     // for the entities (pass P0b below) — a subject may be an entity the plan
     // creates.
-    if (planCallers) {
-      for (let i = 0; i < operations.length; i++) {
-        const op = operations[i];
-        if (op.op !== "create_project") continue;
-        currentOpIndex = i;
+    //
+    // An import's proposed project (`resilient`) is per-op: one that does not
+    // apply (or a call site with no project door) is named and skipped, and
+    // its members are filed into no project (below), never a refused batch.
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "create_project") continue;
+      currentOpIndex = i;
+      if (!planCallers) {
+        // Unreachable for a plan (refused at the preflight); a resilient
+        // project with no project door is skipped, named.
+        logger.warn(
+          { ref: op.ref, name: op.name },
+          "Skipping create_project op: this call site wired no project door (batch continues)"
+        );
+        continue;
+      }
+      try {
         const project = await planCallers.projectCaller.create({
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
@@ -1847,8 +1867,22 @@ export async function materializeCompositeGraph(
           projectId: project.id,
           linked: project.linked,
         });
+      } catch (err) {
+        if (op.resilient !== true) throw err;
+        logger.warn(
+          { err, ref: op.ref, name: op.name },
+          "Skipping create_project op (batch continues, its members file into no project)"
+        );
       }
     }
+    // The refs of resilient projects that did not apply: what is filed into
+    // one is filed into none, and a view pinned to one is not made.
+    const projectNotMade = (ref: string | undefined): boolean =>
+      !!ref &&
+      refToRealId[ref] === undefined &&
+      operations.some(
+        (o) => o.op === "create_project" && o.ref === ref && o.resilient
+      );
 
     for (let i = 0; i < operations.length; i++) {
       const op = operations[i];
@@ -1885,7 +1919,7 @@ export async function materializeCompositeGraph(
         // A plan entity filed into a project the SAME plan creates.
         const opProjectId =
           op.projectId ??
-          (op.projectRef
+          (op.projectRef && !projectNotMade(op.projectRef)
             ? resolveCompositeRef(refToRealId, op.projectRef)
             : undefined);
 
@@ -2400,17 +2434,28 @@ export async function materializeCompositeGraph(
         // somebody's live project: rebinding its subject from this plan would
         // silently retitle it — the same reason `projects.create` skips the
         // bind on a dedup. The step fails instead of doing half of itself.
+        // An import's project reused by name keeps its subject: its members
+        // are filed into it, nothing else is touched.
         if (project.linked) {
           failPlanStep(
             project.opIndex,
             `an active project named "${op.name}" already exists (${project.projectId}); the plan would rebind its subject — rename the project step or drop its subject`
           );
+          continue;
         }
-        await planCallers.projectCaller.setSubject({
-          projectId: project.projectId,
-          subjectEntityId,
-        });
-        project.subjectEntityId = subjectEntityId;
+        try {
+          await planCallers.projectCaller.setSubject({
+            projectId: project.projectId,
+            subjectEntityId,
+          });
+          project.subjectEntityId = subjectEntityId;
+        } catch (err) {
+          if (op.resilient !== true) throw err;
+          logger.warn(
+            { err, ref: op.ref, projectId: project.projectId },
+            "create_project: subject not bound (the project stays, with no subject)"
+          );
+        }
       }
     }
 
@@ -2842,6 +2887,19 @@ export async function materializeCompositeGraph(
         const containerEntityId = op.containerRef
           ? resolveCompositeRef(refToRealId, op.containerRef)
           : undefined;
+        // Pinned to an import's project that was not made: not made either.
+        if (projectNotMade(op.projectRef)) {
+          logger.warn(
+            { ref: op.ref, projectRef: op.projectRef },
+            "Skipping create_view op: its project was not made (batch continues)"
+          );
+          continue;
+        }
+        const pinnedProjectId =
+          op.projectId ??
+          (op.projectRef
+            ? resolveCompositeRef(refToRealId, op.projectRef)
+            : undefined);
         const viewWorkspaceId = spaceOf(op);
         const created = await options.viewCaller.create({
           name: op.name,
@@ -2853,6 +2911,9 @@ export async function materializeCompositeGraph(
           entityIds,
           ...(containerEntityId ? { containerEntityId } : {}),
           ...(op.config ? { config: op.config } : {}),
+          ...(op.filters?.length ? { filters: op.filters } : {}),
+          ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
+          ...(op.stableKey ? { stableKey: op.stableKey } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, created.id, false);
         viewResults.push({

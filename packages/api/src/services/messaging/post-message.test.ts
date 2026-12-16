@@ -49,6 +49,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("@synap/database")>()),
     db: {
+      // The insert and its owed fact run in ONE transaction (W-b).
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       select: vi.fn(() => makeSelectChain()),
       insert: vi.fn(() => {
         state.insertCalls += 1;
@@ -71,12 +75,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       timestamp: "timestamp",
     },
     MessageRole: { USER: "user", ASSISTANT: "assistant", SYSTEM: "system" },
-    // PRE-EXISTING GAP (not from the attribution change): the module has
-    // imported `emitMessageEvent` since the keystone fact-write landed, but this
-    // mock never exported it — so every test reaching the INSERT path (3 of 5)
-    // was already failing at HEAD. The 2 that passed return early on the dedup
-    // path before the call. Added so the ack-integrity suite runs for real.
-    emitMessageEvent: async () => undefined,
+    // The message fact door (W-b) is not under test here: stubbed so the
+    // INSERT path runs.
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
     // Attribution: the insert stamps authorType (agent vs human) from the
     // acting principal — see `agentUserId` on PostChannelMessageParams.
     // A comment post stamps `message_category` (Documents v2).

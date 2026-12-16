@@ -1,12 +1,14 @@
 /**
  * A conversation is read only by Synap's own renderers (frame read door rule
  * 14, `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`; founder default of the renderers
- * wave review, 15 Dec 2026): `chat.channel`, `chat.messages` and
- * `chat.members` are answered for an installed cell of a renderer bundle
- * from Synap, or the person's own draft (a local pack), and refused for any
- * other surface even when it declares them. Driven through the REAL Hub
- * route `POST /frame/read` and the REAL `frameRead` (surface load, the
- * fence, the log), on PGlite.
+ * wave review, 15 Dec 2026): every `chat.*` read of that set (`chat.channel`,
+ * `chat.messages`, `chat.members`, and from frame contract 37 the room's
+ * `chat.mentionables` and `chat.search`; DERIVED from the set, never
+ * hand-listed, so a new room read joins these rows by existing) is answered
+ * for an installed cell of a renderer bundle from Synap, or the person's own
+ * draft (a local pack), and refused for any other surface even when it
+ * declares them. Driven through the REAL Hub route `POST /frame/read` and
+ * the REAL `frameRead` (surface load, the fence, the log), on PGlite.
  *
  * Rows, each ruling out a wrong outcome:
  *  - Synap's room cell reads a channel's messages (rules out "the fence
@@ -103,6 +105,7 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { CELL_BRIDGE_SYNAP_ONLY_READ_OPS } from "@synap-core/types/cell-bridge";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
@@ -135,6 +138,11 @@ function read(surface: Record<string, unknown>, op: string) {
 
 const cell = (typeKey: string) => ({ kind: "cell", typeKey });
 
+/** The room's reads: every `chat.*` op the Synap-only set names. */
+const CHAT_READS = [...CELL_BRIDGE_SYNAP_ONLY_READ_OPS]
+  .filter((op) => op.startsWith("chat."))
+  .sort();
+
 beforeAll(async () => {
   await h.init();
   const tables = (Object.values(schema) as unknown[]).filter(
@@ -154,12 +162,8 @@ beforeAll(async () => {
             ('acme-pack','2.0.0','b','19','acme',$1)`,
     [ME]
   );
-  // Each cell declares the three chat reads (and Acme's also a lean list).
-  const chat = [
-    { op: "chat.channel" },
-    { op: "chat.messages" },
-    { op: "chat.members" },
-  ];
+  // Each cell declares every chat read (and Acme's also a lean list).
+  const chat = CHAT_READS.map((op) => ({ op }));
   for (const [key, trust, reads] of [
     [SYNAP_ROOM, "installed", chat],
     [ACME_ROOM, "installed", [...chat, { op: "entities.recent" }]],
@@ -174,8 +178,18 @@ beforeAll(async () => {
 });
 
 describe("a conversation is read only by Synap's own renderers", () => {
-  it("Synap's room cell reads the channel, its messages and its members", async () => {
-    for (const op of ["chat.channel", "chat.messages", "chat.members"]) {
+  it("the set names the room's reads, the channel's page ones included (frame contract 37)", () => {
+    expect(CHAT_READS).toEqual([
+      "chat.channel",
+      "chat.members",
+      "chat.mentionables",
+      "chat.messages",
+      "chat.search",
+    ]);
+  });
+
+  it("Synap's room cell reads the channel, its messages, its members, its @ and #, and its search", async () => {
+    for (const op of CHAT_READS) {
       h.ran.length = 0;
       const res = await read(cell(SYNAP_ROOM), op);
       expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
@@ -184,7 +198,7 @@ describe("a conversation is read only by Synap's own renderers", () => {
   });
 
   it("a third-party pack's cell that declares them: 403, nothing read, logged refused", async () => {
-    for (const op of ["chat.channel", "chat.messages", "chat.members"]) {
+    for (const op of CHAT_READS) {
       h.ran.length = 0;
       const res = await read(cell(ACME_ROOM), op);
       expect(res.status).toBe(403);
@@ -197,11 +211,7 @@ describe("a conversation is read only by Synap's own renderers", () => {
       `select op, allowed from frame_read_log where surface_key = $1 order by op`,
       [ACME_ROOM]
     );
-    expect(rows).toEqual([
-      { op: "chat.channel", allowed: false },
-      { op: "chat.members", allowed: false },
-      { op: "chat.messages", allowed: false },
-    ]);
+    expect(rows).toEqual(CHAT_READS.map((op) => ({ op, allowed: false })));
   });
 
   it("the same pack's other declared read is answered", async () => {
@@ -212,19 +222,20 @@ describe("a conversation is read only by Synap's own renderers", () => {
   });
 
   it("a cell under Synap's bundle key whose row was demoted (generated): refused", async () => {
-    h.ran.length = 0;
-    const res = await read(cell(DEMOTED), "chat.messages");
-    expect(res.status).toBe(403);
-    expect(h.ran).toEqual([]);
+    for (const op of CHAT_READS) {
+      h.ran.length = 0;
+      const res = await read(cell(DEMOTED), op);
+      expect(res.status).toBe(403);
+      expect(h.ran).toEqual([]);
+    }
   });
 
   it("the person's own draft (a local pack on their computer) reads it", async () => {
-    h.ran.length = 0;
-    const res = await read(
-      { kind: "draft", draftId: randomUUID() },
-      "chat.messages"
-    );
-    expect(res.status).toBe(200);
-    expect(h.ran).toEqual(["chat.messages"]);
+    for (const op of CHAT_READS) {
+      h.ran.length = 0;
+      const res = await read({ kind: "draft", draftId: randomUUID() }, op);
+      expect(res.status).toBe(200);
+      expect(h.ran).toEqual([op]);
+    }
   });
 });

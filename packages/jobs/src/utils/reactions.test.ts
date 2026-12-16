@@ -17,7 +17,11 @@ import {
   decideDispatch,
   decideReactionWrites,
   declaredSubjectTypes,
+  factReactionMatches,
+  isFactWhen,
+  isReactableFactType,
   isReactionEnabled,
+  listenedFactTypes,
   listReactions,
   nextCause,
   reactionMatches,
@@ -168,9 +172,18 @@ describe("the built-in rules", () => {
   });
 
   it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
-    expect(
-      [...new Set(BUILT_IN_REACTIONS.map((r) => r.when.subjectType))].sort()
-    ).toEqual(["entity", "focus_session", "playbook_run", "proposal", "slot"]);
+    // A fact rule (R4) has no subjectType: a built-in that became one shows
+    // here as `fact:<types>`, never silently drops out of the list.
+    const heard = BUILT_IN_REACTIONS.map((r) =>
+      isFactWhen(r.when) ? `fact:${r.when.type.join(",")}` : r.when.subjectType
+    );
+    expect([...new Set(heard)].sort()).toEqual([
+      "entity",
+      "focus_session",
+      "playbook_run",
+      "proposal",
+      "slot",
+    ]);
   });
 });
 
@@ -795,5 +808,63 @@ describe("THE dispatcher, shared with the automation matcher (R2)", () => {
     });
     expect(out.reactions.decided).toHaveLength(1);
     expect(out.runs).toHaveLength(1);
+  });
+});
+
+describe("R4: a durable fact as a trigger", () => {
+  const onFact = rule("on-closed", {
+    when: { on: "fact", type: ["focus_session.closed.completed"] },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "n.x" },
+  });
+
+  it("only a catalogued fact that reaches the fan-out may be listened to", () => {
+    expect(isReactableFactType("focus_session.closed.completed")).toBe(true);
+    expect(isReactableFactType("entity.create.completed")).toBe(true);
+    // Logged only: no reactor ever receives it.
+    expect(isReactableFactType("focus_session.update.completed")).toBe(false);
+    // A projection signal is a refresh hint, never a trigger.
+    expect(isReactableFactType("connection_sync.progress.completed")).toBe(
+      false
+    );
+    // Not in the catalog at all.
+    expect(isReactableFactType("made.up.completed")).toBe(false);
+  });
+
+  it("a fact rule matches its types only, and never a move", () => {
+    expect(
+      factReactionMatches(onFact, { type: "focus_session.closed.completed" })
+    ).toBe(true);
+    expect(
+      factReactionMatches(onFact, { type: "proposal.created.completed" })
+    ).toBe(false);
+    expect(
+      reactionMatches(onFact, {
+        subjectType: "focus_session",
+        to: "closed",
+        category: "done",
+      })
+    ).toBe(false);
+    // A move rule never matches a fact.
+    expect(
+      factReactionMatches(BUILT_IN_REACTIONS[0]!, {
+        type: "proposal.created.completed",
+      })
+    ).toBe(false);
+  });
+
+  it("the reactor listens to the fact types its sources declare", () => {
+    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
+      false
+    );
+    registerReactionSource({
+      id: "facts",
+      subjectTypes: [],
+      factTypes: ["focus_session.closed.completed"],
+      list: async () => [onFact],
+    });
+    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
+      true
+    );
   });
 });

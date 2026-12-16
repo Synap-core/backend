@@ -44,19 +44,12 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import type { FocusSession } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
-import { logEvent } from "../../lib/event-helpers.js";
 import { createLinks } from "../links/links-service.js";
 import { writeGovernedProject } from "../projects/create-project.js";
 import {
   recordConversion,
   type ConversionReceipt,
 } from "./session-conversion.js";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_SPAWN_PROJECT_ACTION,
-  FOCUS_SESSION_SPAWNED_PROJECT_EVENT_TYPE,
-} from "./lifecycle-events.js";
 
 const logger = createLogger({ module: "focus-sessions/spawn-project" });
 
@@ -192,42 +185,28 @@ export async function spawnProjectFromSession(
   }
 
   // Rename + receipt (the ONE conversion recorder, shared with promote).
+  // The conversion's stamp owes its event (durable-events E2, FULL): one
+  // fact, its history row and its reactors, delivered after commit.
   const receipt = await recordConversion({
     session,
     kind: "project",
     createdId: created.id,
     createdName: created.name,
     userId: input.userId,
-  });
-
-  const data = {
-    sessionId: session.id,
-    workspaceId: session.workspaceId,
-    userId: input.userId,
-    projectId: created.id,
-    projectName: created.name,
-    deduped: !!created.deduped,
-    renamedFrom: receipt.renamedFrom,
-    goal: receipt.renamedTo,
-  };
-  // BOTH halves — persisted history row AND the transient reactor hop. The
-  // promote door emitted NEITHER before this wave; see lifecycle-events.ts.
-  await logEvent(input.userId, FOCUS_SESSION_SPAWNED_PROJECT_EVENT_TYPE, data, {
-    subjectId: session.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: input.agentUserId ? "intelligence" : "api",
-    ...(input.agentUserId
-      ? { metadata: { agentUserId: input.agentUserId } }
-      : {}),
-  });
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_SPAWN_PROJECT_ACTION,
-    subjectId: session.id,
-    userId: input.userId,
-    workspaceId: session.workspaceId,
-    sessionId: session.id,
-    data,
+    event: {
+      agentUserId: input.agentUserId ?? null,
+      source: input.agentUserId ? "intelligence" : "api",
+      data: (r) => ({
+        sessionId: session.id,
+        workspaceId: session.workspaceId,
+        userId: input.userId,
+        projectId: created.id,
+        projectName: created.name,
+        deduped: !!created.deduped,
+        renamedFrom: r.renamedFrom,
+        goal: r.renamedTo,
+      }),
+    },
   });
 
   return {

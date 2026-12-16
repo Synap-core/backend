@@ -19,11 +19,15 @@ import {
   ApiKeyRepository,
   asc,
   db,
+  drizzleSql,
   EventRepository,
   eq,
   gt,
   isNull,
   or,
+  podMembers,
+  podSettings,
+  readPodManagedMark,
   sql,
   type KeyGrant,
 } from "@synap/database";
@@ -36,6 +40,7 @@ import {
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
+import { replaceKeyGrants } from "./key-grant-change.js";
 
 /** The `client` a Synap AI turn acts as (attribution only; the grants themselves carry no client). */
 export const SYNAP_AI_CLIENT_ID = "synap-ai";
@@ -275,4 +280,107 @@ export async function synapAiGate(
       connectUrl,
     },
   };
+}
+
+/**
+ * What a person's Synap AI may do from the day they join (founder, 15 Dec 2026, C5: "AI that reaches the member's
+ * spaces, without deletes"): read, create and update records and documents in every space the person can reach
+ * (`workspaceIds` left out = null, which follows their memberships), and nothing else. No `*`, no delete, no review verb
+ * (`proposal.approve` / `reject`), no secret, key or governance subject. Its writes still follow the review rules.
+ */
+export const SYNAP_AI_DEFAULT_PERMISSIONS = [
+  "entity.*.read",
+  "entity.*.create",
+  "entity.*.update",
+  "document.read",
+  "document.create",
+  "document.update",
+] as const;
+
+/**
+ * Give a person's Synap AI its default reach (`SYNAP_AI_DEFAULT_PERMISSIONS`), so chat from a pod app works without a
+ * trip to "Your AI" first. Idempotent and never a widening of a choice: when the person's AI already holds a live grant
+ * (they set one, or this ran before), nothing changes (`kept`). Written through the ONE grant writer (`replaceKeyGrants`,
+ * behind `apiKeys.setGrants`), as the person: the key is their AI's.
+ */
+export async function grantSynapAiDefaultReach(
+  personUserId: string
+): Promise<"granted" | "kept"> {
+  const { agentUserId, keyId } = await ensureSynapAiKey(personUserId);
+  if ((await liveSynapAiScopes(agentUserId)).length > 0) return "kept";
+  await replaceKeyGrants({
+    keyId,
+    grants: [{ permissions: [...SYNAP_AI_DEFAULT_PERMISSIONS] }],
+    actorId: personUserId,
+  });
+  return "granted";
+}
+
+/** `pod_settings.settings` key stamped once the managed-pod backfill ran. */
+export const SYNAP_AI_DEFAULT_REACH_SETTING = "synapAiDefaultReach" as const;
+
+/**
+ * A MANAGED pod (`managedBy`, "Change the owner") gives every member's Synap AI the default reach ONCE: the people who
+ * were members before the pod was handed over (or before this shipped). Stamped in `pod_settings` after the run, so a
+ * person who later takes their AI's access away is never given it back; a self-serve pod is left as it is. A member
+ * whose AI already holds a grant keeps it (`grantSynapAiDefaultReach`). Run at boot and right after a hand-over.
+ * One member's failure is returned (the caller logs it) and does not stop the others; a failed read throws.
+ */
+export async function backfillManagedPodSynapAiReach(): Promise<
+  | { skipped: "not-managed" | "already-ran" }
+  | {
+      granted: number;
+      kept: number;
+      failed: Array<{ userId: string; error: string }>;
+    }
+> {
+  if (!(await readPodManagedMark(db))) return { skipped: "not-managed" };
+  const [pod] = await db
+    .select({ id: podSettings.id, settings: podSettings.settings })
+    .from(podSettings)
+    .orderBy(asc(podSettings.createdAt))
+    .limit(1);
+  const stamp = (pod?.settings as Record<string, unknown> | undefined)?.[
+    SYNAP_AI_DEFAULT_REACH_SETTING
+  ];
+  if (stamp) return { skipped: "already-ran" };
+  const members = await db
+    .select({ userId: podMembers.userId })
+    .from(podMembers)
+    .innerJoin(users, eq(users.id, podMembers.userId))
+    .where(and(isNull(podMembers.removedAt), eq(users.userType, "human")));
+  let granted = 0;
+  let kept = 0;
+  const failed: Array<{ userId: string; error: string }> = [];
+  for (const { userId } of members) {
+    try {
+      if ((await grantSynapAiDefaultReach(userId)) === "granted") granted++;
+      else kept++;
+    } catch (err) {
+      // Reported to the caller (the boot hook logs it); the stamp waits for a run with none.
+      failed.push({
+        userId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  // Stamped only when every member was handled: a failure is retried at the next boot (the grant is idempotent).
+  if (failed.length === 0 && pod) {
+    await db
+      .update(podSettings)
+      .set({
+        settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            [SYNAP_AI_DEFAULT_REACH_SETTING]: {
+              backfilledAt: new Date().toISOString(),
+              granted,
+              kept,
+            },
+          }
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(podSettings.id, pod.id));
+  }
+  return { granted, kept, failed };
 }
