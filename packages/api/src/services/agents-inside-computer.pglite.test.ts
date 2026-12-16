@@ -388,7 +388,7 @@ describe("2. two jobs, one engine, one seat", () => {
     ]);
     expect(body.agents[0]!.notWorn).toBeUndefined();
     const [key] = await q<{ name: string }>(
-      `select name from api_keys where id = $1`,
+      `select key_name as name from api_keys where id = $1`,
       [body.agents[0]!.keyId]
     );
     expect(key!.name).toBe("CRM keeper · Claude Code on devbox-2 Hub Key");

@@ -1683,7 +1683,9 @@ async function mintForApprovedRequest(
       agentUserId: provisioned.agentUserId,
       name: label,
       displayName: shown,
-      role,
+      // The job the computer asked, which it saves the agent under; its
+      // name above follows the agent's default.
+      role: asked ?? role,
       seat: target.seat,
       // The wire keeps two words: a moved agent is an existing agent with a
       // new key, which is what "reconnected" tells the CLI.

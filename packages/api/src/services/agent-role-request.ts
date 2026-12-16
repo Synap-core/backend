@@ -113,31 +113,35 @@ export async function requestAgentRole(input: {
       reviewUrl: openLink(waiting.id),
     };
 
-  const { proposal } = await insertPendingProposal({
-    workspaceId: null,
-    // Literals, so the approval-half tripwire's pair scan sees this filing.
-    targetType: "agent",
-    targetId: input.agentUserId,
-    proposalType: "wear_role",
-    data: {
-      agentUserId: input.agentUserId,
-      name: input.agentName,
-      role: asked,
-      // What the person gives it, read by the shared duty reading.
-      duty: {
-        label: duty.label,
-        sentence: duty.sentence,
-        skills: duty.skills,
-        writeMode: duty.writeMode,
-        worker: duty.worker,
+  // The pod's own db handle, named: never the package's internal default.
+  const { proposal } = await insertPendingProposal(
+    {
+      workspaceId: null,
+      // Literals, so the approval-half tripwire's pair scan sees this filing.
+      targetType: "agent",
+      targetId: input.agentUserId,
+      proposalType: "wear_role",
+      data: {
+        agentUserId: input.agentUserId,
+        name: input.agentName,
+        role: asked,
+        // What the person gives it, read by the shared duty reading.
+        duty: {
+          label: duty.label,
+          sentence: duty.sentence,
+          skills: duty.skills,
+          writeMode: duty.writeMode,
+          worker: duty.worker,
+        },
+        summary: `${input.agentName} asks to also be ${duty.label}`,
+        reasoning: `A computer asked for ${input.agentName} to be ${duty.label} too. One agent per program on a computer: approving gives it this role, nothing else changes.`,
       },
-      summary: `${input.agentName} asks to also be ${duty.label}`,
-      reasoning: `A computer asked for ${input.agentName} to be ${duty.label} too. One agent per program on a computer: approving gives it this role, nothing else changes.`,
+      createdBy: input.ownerUserId,
+      proposedByUserId: null,
+      subjectUserId: input.ownerUserId,
     },
-    createdBy: input.ownerUserId,
-    proposedByUserId: null,
-    subjectUserId: input.ownerUserId,
-  });
+    db
+  );
   return {
     ...asked,
     state: "proposed",
