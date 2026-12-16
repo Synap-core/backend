@@ -1,0 +1,93 @@
+"use client";
+
+/**
+ * Side panel first (founder, 16 Dec 2026, the channel wave, plan b70cb81c):
+ * a door that opens an object which reads beside a page (a conversation)
+ * asks the beside door FIRST (`useBeside().open`), and opens the object's
+ * page only when it answers false (the person switched it off, a window
+ * under 1024 px, no beside host on this page).
+ *
+ * A door stays a real link to the page (`href`): a copied link, a middle
+ * click, ⌘/Ctrl-click or Shift-click open the page as any link does; only a
+ * plain click goes beside (`opensBesideOnClick`).
+ */
+
+import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useBeside } from "./beside-host";
+
+/** The slice of a click the decision reads (a DOM or React event is one). */
+export interface DoorClick {
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  defaultPrevented: boolean;
+}
+
+/**
+ * Whether a click on a door may open its object beside instead of following
+ * the link: a plain primary click nobody handled yet. Pure.
+ */
+export function opensBesideOnClick(click: DoorClick): boolean {
+  return (
+    click.button === 0 &&
+    !click.metaKey &&
+    !click.ctrlKey &&
+    !click.shiftKey &&
+    !click.altKey &&
+    !click.defaultPrevented
+  );
+}
+
+/**
+ * The act behind a button-shaped door: beside first, else the page at
+ * `href`. Outside a beside host it is the page.
+ */
+export function useOpenBesideFirst(): (
+  kind: string,
+  id: string,
+  href: string
+) => void {
+  const beside = useBeside();
+  const router = useRouter();
+  return (kind, id, href) => {
+    if (beside?.open(kind, id)) return;
+    router.push(href);
+  };
+}
+
+/**
+ * A link to an object's page that opens it beside the page on a plain click
+ * (`useBeside().open`), and follows the link when the panel does not open.
+ */
+export function BesideFirstLink({
+  kind,
+  id,
+  href,
+  onNavigate,
+  children,
+  ...anchor
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick"> & {
+  kind: string;
+  id: string;
+  /** The object's page: where the link leads when it does not open beside. */
+  href: string;
+  /** Called on every click, beside or not (a nav closing its drawer). */
+  onNavigate?: () => void;
+  children: ReactNode;
+}) {
+  const beside = useBeside();
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    onNavigate?.();
+    if (!opensBesideOnClick(event)) return;
+    if (beside?.open(kind, id)) event.preventDefault();
+  };
+  return (
+    <Link href={href} onClick={onClick} {...anchor}>
+      {children}
+    </Link>
+  );
+}

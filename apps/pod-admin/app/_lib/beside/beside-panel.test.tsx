@@ -15,18 +15,25 @@ vi.mock("next/navigation", () => ({
 
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { BesidePanel } from "./beside-panel-view";
-import { BesideObject } from "./beside-frame";
+import {
+  BESIDE_FRAME,
+  BESIDE_PAGE_PLACE,
+  BesideObject,
+  BesidePageContext,
+  type BesidePageWindow,
+} from "./beside-frame";
 import { BESIDE_KINDS, besideObject, type BesideKind } from "./beside-model";
 import { en } from "./copy";
 
 const ID = "44444444-4444-4444-8444-444444444444";
 const noop = () => {};
 
-function panel(kind: BesideKind) {
+function panel(kind: BesideKind, pageBody = false) {
   return renderToStaticMarkup(
     <BesidePanel
       target={{ kind, id: ID }}
       placement="shell"
+      pageBody={pageBody}
       on
       canSwitchOff
       onClose={noop}
@@ -100,5 +107,82 @@ describe("BESIDE_FRAME's page", () => {
     );
     // The facts stay on the page, above the body.
     expect(html.indexOf("Started")).toBeLessThan(html.indexOf("REPORT-HERE"));
+  });
+});
+
+/**
+ * A body that is a page cell (frame contract 37: the room): the panel draws
+ * no head of its own, only the window controls over the cell (Full screen,
+ * Close), which are the host's and work in every state of the frame.
+ */
+describe("a page cell in the panel", () => {
+  const esc = (word: string) => word.replace(/[()]/g, "\\$&");
+
+  it("the panel draws no head row, no More and no Open as a page; its heading still names it", () => {
+    const html = panel("channel", true);
+    expect(html).not.toContain(`aria-label="${en["panel.more"]}"`);
+    expect(html).not.toContain(`aria-label="${en["panel.openPage"]}"`);
+    expect(html).not.toMatch(
+      new RegExp(`<button[^>]*aria-label="${esc(en["panel.close"])}"`)
+    );
+    const aside = html.match(/<aside[^>]*aria-labelledby="([^"]+)"[^>]*>/);
+    expect(aside).not.toBeNull();
+    const heading = html.match(
+      new RegExp(`<h2[^>]*id="${aside![1]}"[^>]*>([^<]*)<`)
+    );
+    expect(heading![1]).toBe(resolveObjectNoun("channel", "en"));
+    expect(heading![0]).toContain("sr-only");
+    // The cell owns the scroll and the whole width: no padding, no scroll here.
+    expect(aside![0]).toContain("overflow-hidden");
+    expect(aside![0]).not.toContain("overflow-y-auto");
+    expect(html).not.toContain("px-4 py-5");
+    expect(html).toContain("BODY-HERE");
+  });
+
+  it("any other body keeps the panel's head", () => {
+    const html = panel("channel");
+    expect(html).toContain(`aria-label="${en["panel.more"]}"`);
+    expect(html).toContain("px-4 py-5");
+  });
+
+  it("BESIDE_FRAME places it with Full screen and Close over it, and tells the cell its place", () => {
+    const pressed: string[] = [];
+    const win: BesidePageWindow = {
+      onClose: () => pressed.push("close"),
+      onFullScreen: () => pressed.push("full"),
+      register: () => () => {},
+    };
+    const places: unknown[] = [];
+    const html = renderToStaticMarkup(
+      <BesidePageContext.Provider value={win}>
+        {BESIDE_FRAME.page!({
+          kind: "channel",
+          id: ID,
+          title: "Founder doors",
+          cell: (place) => {
+            places.push(place);
+            return <p>ROOM-CELL</p>;
+          },
+        })}
+      </BesidePageContext.Provider>
+    );
+    expect(places).toEqual([BESIDE_PAGE_PLACE]);
+    expect(BESIDE_PAGE_PLACE).toEqual({
+      placement: "side",
+      hostInset: { start: 0, end: 84 },
+    });
+    const controls = html.slice(
+      html.indexOf("data-window-controls"),
+      html.indexOf("ROOM-CELL")
+    );
+    expect(controls).toContain(`aria-label="${en["panel.fullScreen"]}"`);
+    expect(controls).toMatch(
+      new RegExp(`aria-label="${esc(en["panel.close"])}"`)
+    );
+    // The window's controls come before the cell: Tab reaches them first.
+    expect(html.indexOf(en["panel.fullScreen"])).toBeLessThan(
+      html.indexOf("ROOM-CELL")
+    );
+    expect(html).toContain('aria-label="Founder doors"');
   });
 });

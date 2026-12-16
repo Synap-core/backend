@@ -157,7 +157,7 @@ import {
   NeedsYouSection,
   ProposedChangesSection,
 } from "./session-needs-you";
-import { useBeside } from "../../beside/beside-host";
+import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
 import {
@@ -1102,17 +1102,15 @@ function RoomSection({
   name: string | null;
   onRetry: () => void;
 }) {
-  const beside = useBeside();
-  const router = useRouter();
+  const openBesideFirst = useOpenBesideFirst();
   if (room.state === "none") return null;
   const channelId = room.channelId;
   const href = channelId ? objectPage("channel", channelId) : null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
+  // Side panel first: beside the session, else its page.
   const openRoom = () => {
-    if (!channelId) return;
-    if (beside?.open("channel", channelId)) return;
-    if (href) router.push(href);
+    if (channelId && href) openBesideFirst("channel", channelId, href);
   };
   return (
     <SectionCard
@@ -1139,13 +1137,15 @@ function RoomSection({
           />
           <div className="flex min-w-0 flex-col gap-0.5">
             <p className="flex flex-wrap items-baseline gap-x-2">
-              {href ? (
-                <Link
+              {href && channelId ? (
+                <BesideFirstLink
+                  kind="channel"
+                  id={channelId}
                   href={href}
                   className="break-words rounded-sm text-[13px] font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {label}
-                </Link>
+                </BesideFirstLink>
               ) : (
                 <span className="text-[13px] font-medium text-foreground">
                   {label}

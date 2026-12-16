@@ -17,7 +17,11 @@
  *             which sets its own reading measure and keeps its table of
  *             contents in sight while the text scrolls), and a stored HTML
  *             page, which reads FULL SIZE by default (founder, 4 Dec 2026:
- *             the Full size state is the page, never a button in its body)
+ *             the Full size state is the page, never a button in its body),
+ *             and any object drawn by a cell that IS its page (frame
+ *             contract 37, `presentation: page`: a channel's room, an entity
+ *             drawn by its own renderer), which reads with NO bar: the host
+ *             keeps only its window controls over the cell (`PageReader`)
  *   document  80% of the window from 1024px, at most 72rem, running text at
  *             the prose measure (page grammar §2): a document the console's
  *             own renderer reads (markdown, text)
@@ -37,8 +41,10 @@ export interface ReaderSubject {
   /** The object's content is drawn on this page (a renderer runs it, or its body reads here). */
   drawn: boolean;
   /**
-   * A document that brings its own page: drawn by the renderers' document
-   * page (Synap's editor), or a stored HTML page run full size.
+   * The object brings its own page: a document drawn by the renderers'
+   * document page (Synap's editor), a stored HTML page run full size, or a
+   * cell that declares `presentation: page` (a channel's room, an entity's
+   * own renderer).
    */
   page?: boolean;
 }
@@ -49,7 +55,8 @@ export function readerLayout(
   object: ReaderSubject
 ): ReaderLayout | null {
   if (!object.drawn) return null;
-  if (type === "document" && object.page) return "fill";
+  // Whatever its kind, an object whose drawing IS its page fills the window.
+  if (object.page) return "fill";
   return READER_LAYOUTS.get(type) ?? null;
 }
 

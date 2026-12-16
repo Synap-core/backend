@@ -9,6 +9,13 @@
  * (`views/*`) fetches, decides and composes the `ObjectPage`; the frame only
  * says how loading, a failed read and the loaded page are presented, which
  * crumbs lead back, and where another object of a kind opens in it.
+ *
+ * A cell that IS the object's page (`presentation: page`, frame contract 37:
+ * the room, an entity drawn by its own renderer) is placed by `page`: the
+ * frame draws no object page around it (no header, facts, Advanced, linked
+ * object or fixed-height box), only its WINDOW controls overlaid on the
+ * cell's top row (`page-window.ts`), and tells the cell where it sits and
+ * how much of that row the controls take (`PageCellPlace`).
  */
 
 import type { ReactNode } from "react";
@@ -21,6 +28,18 @@ import type { LoadFailure } from "../load-failure";
 import type { ObjectCrumb } from "../object-header";
 import { ObjectPage, type ObjectPageProps } from "../object-page";
 import { objectReadsWide } from "../object-width";
+import type { PageCellPlace } from "./page-window";
+
+/** A page cell, as a view hands it to its frame. */
+export interface ObjectFramePage {
+  /** The object it is the page of (the window controls' Side panel, Share). */
+  kind: string;
+  id: string;
+  /** Its name: the frame's accessible name while the cell draws its own header. */
+  title: string;
+  /** The cell, told where it is placed (`placement`, `hostInset` in its init). */
+  cell: (place: PageCellPlace) => ReactNode;
+}
 
 export interface ObjectFrame {
   loading: (label: string) => ReactNode;
@@ -30,6 +49,12 @@ export interface ObjectFrame {
     failure: LoadFailure;
   }) => ReactNode;
   object: (props: ObjectPageProps) => ReactNode;
+  /**
+   * A page cell as the whole region, with only the window controls. A frame
+   * without it (the console's) is never handed one: the view draws the cell
+   * inside `object` there, as for an older bundle.
+   */
+  page?: (page: ObjectFramePage) => ReactNode;
   /** Crumbs above the title. A receiver has none; the console names its list. */
   breadcrumb?: (title: string) => ObjectCrumb[];
   /** Where another object of `kind` opens in this frame ("Run again" lands there). */

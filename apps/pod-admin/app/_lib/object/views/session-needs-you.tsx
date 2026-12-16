@@ -42,6 +42,7 @@ import { Button, Input, Textarea, addToast } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ASK_COPY, classifyAskRefusal } from "@synap-core/types/ask";
 import Link from "next/link";
+import { BesideFirstLink } from "../../beside/beside-door";
 import {
   resolveActionLabel,
   resolveStatusLabel,
@@ -713,8 +714,8 @@ function CriterionVerdict({
 
 /**
  * A capture that needs an answer to finish filing: what it is, and its
- * conversation's own page in pod admin. Its structured answer
- * (`capture.answerFollowUp`) is not drawn here yet.
+ * conversation, beside the page first, else its own page in pod admin. Its
+ * structured answer (`capture.answerFollowUp`) is not drawn here yet.
  */
 function RoomDoor({ channelId }: { channelId: string | null }) {
   const t = objectViewsT();
@@ -722,10 +723,15 @@ function RoomDoor({ channelId }: { channelId: string | null }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <ActLine text={t("act.room")} />
-      {href && (
-        <Link href={href} className={DOOR}>
+      {href && channelId && (
+        <BesideFirstLink
+          kind="channel"
+          id={channelId}
+          href={href}
+          className={DOOR}
+        >
           {t("act.room.open")}
-        </Link>
+        </BesideFirstLink>
       )}
     </div>
   );

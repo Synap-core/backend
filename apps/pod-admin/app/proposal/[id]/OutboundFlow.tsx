@@ -20,6 +20,8 @@
  */
 
 import Link from "next/link";
+import type { ReactNode } from "react";
+import { BesideFirstLink } from "../../_lib/beside/beside-door";
 import { ArrowDown, ArrowLeft, ArrowRight, Server } from "lucide-react";
 import { formatRelative } from "@synap-core/types/value-format";
 import type { OutboundFlow as Flow } from "@synap-core/types/proposals/readings";
@@ -75,6 +77,43 @@ function Origin({
   );
 }
 
+/**
+ * A door to what the flow names: a conversation opens beside the page first
+ * (side panel first, 16 Dec 2026), any other object on its page.
+ */
+function RefLink({
+  refTo,
+  href,
+  className,
+  children,
+  ...data
+}: {
+  refTo: { kind: string; id: string };
+  href: string;
+  className: string;
+  children: ReactNode;
+  "data-outbound-recipient"?: string;
+}) {
+  if (refTo.kind === "channel") {
+    return (
+      <BesideFirstLink
+        kind="channel"
+        id={refTo.id}
+        href={href}
+        className={className}
+        {...data}
+      >
+        {children}
+      </BesideFirstLink>
+    );
+  }
+  return (
+    <Link href={href} className={className} {...data}>
+      {children}
+    </Link>
+  );
+}
+
 function Destination({ to }: { to: Flow["to"] }) {
   const t = proposalPageT();
   const recipient = to.recipient;
@@ -92,14 +131,15 @@ function Destination({ to }: { to: Flow["to"] }) {
         <ServiceMark service={to.serviceId ?? to.name} size={18} decorative />
         <span className="truncate">
           {recipient ? (
-            recipientHref ? (
-              <Link
+            recipientHref && recipient.ref ? (
+              <RefLink
+                refTo={recipient.ref}
                 href={recipientHref}
                 data-outbound-recipient=""
                 className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
               >
                 {recipient.name}
-              </Link>
+              </RefLink>
             ) : (
               <span data-outbound-recipient="">{recipient.name}</span>
             )
@@ -170,12 +210,13 @@ function Returns({ returns }: { returns: Flow["returns"] }) {
             <span>· {formatRelative(got.at, Date.now(), { locale })}</span>
           )}
           {got.ref && (
-            <Link
+            <RefLink
+              refTo={got.ref}
               href={`/open/${got.ref.kind}/${got.ref.id}`}
               className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
             >
               {t("outbound.openConversation")}
-            </Link>
+            </RefLink>
           )}
         </>
       ) : (

@@ -16,6 +16,17 @@
  * session's room reads next to its session. In the panel, a conversation
  * the viewer cannot see is the frame's own failure (it says so), not the
  * receiver's full-page card.
+ *
+ * A room cell that IS the conversation's page (frame contract 37, the cell
+ * declares `presentation: page`, read through `cellPresentation`) is placed
+ * by `frame.page`: no object page around it (no header, "Updated", Advanced,
+ * "Belongs to" chip or fixed-height box), the cell draws all of it and the
+ * frame keeps only its window controls (the side panel's Full screen and
+ * Close; full screen's mark, Side panel and Share). An older bundle's room,
+ * a pod with no room cell, and a frame with no `page` member keep today's
+ * object page around the room. While the room's place or its declaration is
+ * read, the frame's own loading is drawn, never an object page that would
+ * then vanish.
  */
 
 import { trpc } from "../../../lib/trpc";
@@ -24,7 +35,11 @@ import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 import { OPEN_FRAME } from "../open-shell";
-import { ChannelRoom } from "./channel-room";
+import { ChannelRoom, useRoomPlacement } from "./channel-room";
+import {
+  WithCellPresentation,
+  isPageCell,
+} from "../../_lib/object/content/page-cell-read";
 import { BounceView } from "./bounce-view";
 import { Pill } from "../../_lib/object/provenance-chips";
 import { kindIcon } from "../../_lib/object/kind-icon";
@@ -44,8 +59,12 @@ export function ChannelView({
     { retry: false }
   );
   useReauthOnUnauthorized(channel.error);
+  // Where the room cell comes from: read with the channel (one cached read,
+  // the room draws from the same), so a page cell is known before drawing.
+  const room = useRoomPlacement();
+  const loadingLabel = "Loading conversation…";
 
-  if (channel.isLoading) return frame.loading("Loading conversation…");
+  if (channel.isLoading) return frame.loading(loadingLabel);
   const code = channel.error?.data?.code;
   // The receiver page names what it cannot show (`BounceView`); any other
   // frame says it in its own failure.
@@ -62,33 +81,63 @@ export function ChannelView({
     });
   }
 
-  return frame.object({
-    header: {
-      kind: "channel",
-      title: row.title?.trim() || "Untitled conversation",
-    },
-    facts: row.updatedAt
-      ? [{ label: "Updated", value: formatRelative(row.updatedAt) }]
-      : undefined,
-    advanced: {
-      ids: [
-        { label: "Conversation id", value: row.id },
-        ...(row.workspaceId
-          ? [{ label: "Space id", value: row.workspaceId }]
-          : []),
-      ],
-    },
-    children: (
-      <>
-        <LinkedObject linked={channel.data?.linkedObject} />
-        <ChannelRoom
-          channelId={id}
-          workspaceId={row.workspaceId ?? null}
-          title={row.title?.trim() || "Untitled conversation"}
-        />
-      </>
-    ),
-  });
+  const title = row.title?.trim() || "Untitled conversation";
+  const workspaceId = row.workspaceId ?? null;
+  // Today's page around the room: an older bundle's room, a pod with no
+  // room cell, a failed read, or a frame with no `page` member.
+  const objectPage = () =>
+    frame.object({
+      header: { kind: "channel", title },
+      facts: row.updatedAt
+        ? [{ label: "Updated", value: formatRelative(row.updatedAt) }]
+        : undefined,
+      advanced: {
+        ids: [
+          { label: "Conversation id", value: row.id },
+          ...(row.workspaceId
+            ? [{ label: "Space id", value: row.workspaceId }]
+            : []),
+        ],
+      },
+      children: (
+        <>
+          <LinkedObject linked={channel.data?.linkedObject} />
+          <ChannelRoom channelId={id} workspaceId={workspaceId} title={title} />
+        </>
+      ),
+    });
+
+  const page = frame.page;
+  // A frame that can place a page cell waits for the room's place.
+  if (page && room.placement.state === "loading") {
+    return frame.loading(loadingLabel);
+  }
+  if (page && room.placement.state === "cell") {
+    return (
+      <WithCellPresentation cellKey={room.placement.cellKey}>
+        {(read) =>
+          read.state === "loading"
+            ? frame.loading(loadingLabel)
+            : isPageCell(read)
+              ? page({
+                  kind: "channel",
+                  id,
+                  title,
+                  cell: (place) => (
+                    <ChannelRoom
+                      channelId={id}
+                      workspaceId={workspaceId}
+                      title={title}
+                      page={place}
+                    />
+                  ),
+                })
+              : objectPage()
+        }
+      </WithCellPresentation>
+    );
+  }
+  return objectPage();
 }
 
 /** The door to what this conversation belongs to: its session, entity, … */

@@ -19,9 +19,18 @@ describe("readerLayout: big content reads in the window", () => {
 
   it("a document drawn by the renderers' document page fills: the page sets its own measure", () => {
     expect(readerLayout("document", { drawn: true, page: true })).toBe("fill");
-    // Only a drawn one, and only a document.
+    // Only a drawn one.
     expect(readerLayout("document", { drawn: false, page: true })).toBeNull();
-    expect(readerLayout("entity", { drawn: true, page: true })).toBeNull();
+  });
+
+  it("a cell that IS its object's page fills, whatever the kind (frame contract 37)", () => {
+    // The channel wave (plan b70cb81c): the room on `/open/channel/<id>`,
+    // and an entity drawn by its own renderer (the founder's addition).
+    expect(readerLayout("channel", { drawn: true, page: true })).toBe("fill");
+    expect(readerLayout("entity", { drawn: true, page: true })).toBe("fill");
+    // Not drawn (loading, failed, an older bundle): the card, as before.
+    expect(readerLayout("channel", { drawn: false, page: true })).toBeNull();
+    expect(readerLayout("channel", { drawn: true })).toBeNull();
   });
 
   it("small objects keep the card, drawn or not", () => {

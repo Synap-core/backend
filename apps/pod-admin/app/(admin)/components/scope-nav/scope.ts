@@ -190,6 +190,17 @@ export function scopeHref(
 }
 
 /**
+ * The object a row of the scope's nav opens BESIDE the page first (side
+ * panel first, founder 16 Dec 2026): a chat is a conversation; every other
+ * row leads to its page (`scopeHref`).
+ */
+export function scopeBesideObject(
+  target: SpaceNavTarget
+): { kind: "channel"; id: string } | null {
+  return target.kind === "chat" ? { kind: "channel", id: target.id } : null;
+}
+
+/**
  * A project's goals as a map (`/projects/<id>/goals`, the work map): where
  * the Goals heading of its sidebar leads. A space has no such page: null.
  */

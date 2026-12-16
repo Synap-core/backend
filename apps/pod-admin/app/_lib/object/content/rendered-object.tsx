@@ -58,9 +58,11 @@ import {
   cellDeclaresInput,
   cellMayAct,
   cellPresentation,
+  pageCellInitFields,
   type CellFrameProposed,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
+import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -80,6 +82,7 @@ import {
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
+  type CellFramePageInit,
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules, type HostModuleSource } from "./use-host-modules";
@@ -181,6 +184,21 @@ export function FailedWithDoor({
   );
 }
 
+/**
+ * What a placed cell's init is told of its place (frame contract 37): the
+ * place a page gave it (`ObjectFrame.page`), only when the cell's installed
+ * definition declares `presentation: page` (`pageCellInitFields`, the one
+ * rule); null for any other cell, or a cell no page placed. Pure.
+ */
+export function cellPageInit(
+  definition: unknown,
+  place: PageCellPlace | null | undefined
+): CellFramePageInit | null {
+  if (!place) return null;
+  const fields = pageCellInitFields(cellPresentation(definition), place);
+  return Object.keys(fields).length > 0 ? fields : null;
+}
+
 /** A module cell's source + the bundle's host modules → the running frame. */
 export function ModuleCell({
   source,
@@ -204,6 +222,7 @@ export function ModuleCell({
   initialHeight,
   local,
   bundleSlug,
+  pageInit,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -261,6 +280,8 @@ export function ModuleCell({
    * that pack's host modules. Absent: the default pack's set.
    */
   bundleSlug?: string;
+  /** A page cell's place, for its init (`ModuleFrame`). */
+  pageInit?: CellFramePageInit | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
@@ -328,6 +349,7 @@ export function ModuleCell({
           initialHeight={initialHeight}
           readOnly={local?.readOnly ?? false}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
+          {...(pageInit ? { pageInit } : {})}
         />
       );
   }
@@ -366,6 +388,7 @@ export function CellByKey({
   bundleSlug,
   failedContent = fallback,
   review,
+  page,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -426,6 +449,12 @@ export function CellByKey({
    * edits). Absent: the cell runs as installed.
    */
   review?: CellFrameReview | null;
+  /**
+   * Where a page placed it (`ObjectFrame.page`): a cell that declared
+   * `presentation: page` is told `placement` and `hostInset` in its init
+   * (`pageCellInitFields`, the one rule); any other cell, nothing.
+   */
+  page?: PageCellPlace | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -435,6 +464,8 @@ export function CellByKey({
   // a content cell wears the card. A call site only places (fill, fit,
   // initialHeight), never picks the chrome.
   const chrome = cellPresentation(query.data) === "control" ? "none" : "card";
+  // A page cell's place rides its init: only a page cell gets it.
+  const pageInit = cellPageInit(query.data, page);
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
   // A local cell with writes on joins the room under its OWN key, never the
   // installed cell's (`roomCellKey`); with writes off it declares none.
@@ -488,7 +519,8 @@ export function CellByKey({
   const read = source
     ? null
     : cellEmbedRead({ isLoading: false, error: null, data: query.data });
-  const page = read?.state === "page" && !read.tooLarge ? read : null;
+  // (`htmlPage`, not `page`: `page` is the place a page gave the cell.)
+  const htmlPage = read?.state === "page" && !read.tooLarge ? read : null;
   // A proposed state goes ONLY to a cell that declared it can draw one.
   if (proposed && !cellDeclaresInput(query.data, "proposed"))
     return <>{fallback}</>;
@@ -507,13 +539,13 @@ export function CellByKey({
       </div>
     );
   }
-  if (page) {
+  if (htmlPage) {
     return (
       <div className="flex flex-col gap-2">
         <HtmlFrame
-          html={page.html}
+          html={htmlPage.html}
           // The host's lens (the record's space); else the cell's own.
-          workspaceId={workspaceId ?? page.workspaceId}
+          workspaceId={workspaceId ?? htmlPage.workspaceId}
           title={title}
           fill={fill}
           surface={{ kind: "cell", typeKey: cellKey }}
@@ -556,6 +588,7 @@ export function CellByKey({
         initialHeight={initialHeight}
         local={query.local}
         {...(bundleSlug ? { bundleSlug } : {})}
+        {...(pageInit ? { pageInit } : {})}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}

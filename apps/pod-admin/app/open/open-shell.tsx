@@ -18,6 +18,7 @@ import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
 import { OpenReader, type ReaderModes } from "./open-reader";
+import { PageReader } from "./open-page";
 import type { ReaderLayout } from "./reader-model";
 
 export function OpenCard({
@@ -154,12 +155,17 @@ export function openPath(kind: string, id: string): string {
   return `/open/${kind}/${encodeURIComponent(id)}`;
 }
 
-/** The receiver card as an object page's frame — every hosted kind draws in it. */
+/**
+ * The receiver card as an object page's frame — every hosted kind draws in
+ * it. A cell that IS its object's page reads in the whole window instead,
+ * with only the window controls (`PageReader`): full screen.
+ */
 export const OPEN_FRAME: ObjectFrame = {
   loading: (label) => <OpenLoading label={label} />,
   failure: ({ kind, id, failure }) => (
     <OpenFailure kind={kind} id={id} failure={failure} />
   ),
   object: (props) => <OpenObject width={openWidth(props)} {...props} />,
+  page: (page) => <PageReader {...page} />,
   pathFor: openPath,
 };

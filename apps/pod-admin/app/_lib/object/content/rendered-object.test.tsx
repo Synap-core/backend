@@ -76,6 +76,7 @@ vi.mock("../../../../lib/trpc", () => ({
 import {
   CellByKey,
   ModuleCell,
+  cellPageInit,
   RenderedObject,
   RendererNotice,
   frameAnchorIdentity,
@@ -808,6 +809,33 @@ describe("a cell's declared presentation: the host reads it once, call sites onl
       reads.cell = { data };
       expect(drawCell()).toContain(RING);
     }
+  });
+});
+
+describe("a page cell's place rides its init (frame contract 37)", () => {
+  const PLACE = {
+    placement: "page" as const,
+    hostInset: { start: 48, end: 84 },
+  };
+
+  it("a cell that declared page, placed by a page: told where it sits", () => {
+    expect(
+      cellPageInit({ ...CELL, defaultConfig: { presentation: "page" } }, PLACE)
+    ).toEqual(PLACE);
+  });
+
+  it("any other cell, or a page cell no page placed, is told nothing", () => {
+    for (const presentation of [undefined, "content", "control", "bogus"]) {
+      const data = {
+        ...CELL,
+        ...(presentation ? { defaultConfig: { presentation } } : {}),
+      };
+      expect(cellPageInit(data, PLACE), String(presentation)).toBeNull();
+    }
+    expect(
+      cellPageInit({ ...CELL, defaultConfig: { presentation: "page" } }, null)
+    ).toBeNull();
+    expect(cellPageInit(undefined, PLACE)).toBeNull();
   });
 });
 

@@ -378,6 +378,11 @@ describe("content is drawn, never injected", () => {
         join("app", "_lib", "look-picker", "look-picker.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): the page slot's cell, placed by `frame.page`
+        // through `CellByKey`, ONE frame per page, only when that cell
+        // declares `presentation: page` (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         join("app", "proposal", "[id]", "ProposedObject.tsx"),
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
@@ -468,6 +473,12 @@ describe("content is drawn, never injected", () => {
         // conversation page or beside panel, with today's transcript as its
         // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-room.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): its page slot's cell placed by `frame.page`,
+        // one frame per page, only for a cell that declares `presentation:
+        // page`; any other cell stays in `entity-body.tsx`
+        // (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
