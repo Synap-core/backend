@@ -499,7 +499,7 @@ export async function blockExpectedOutput(
         // Check 3 (parked on a machine fact) and the fold, with what was
         // read above; the checks that read other questions run on the list
         // doors.
-        context: askContext,
+        context: { now: askContext.now },
       });
       return lockedAfter;
     },
