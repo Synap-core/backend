@@ -77,6 +77,27 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => {
   };
 });
 
+// The broker: a provider is connected when the broker lists a live connection
+// for the person (capability-registry reads the live list, not a stored
+// pointer row). Google is the only provider tool here, and it is connected.
+vi.mock("../../connectors/index.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    resolveBroker: async () => ({
+      ok: true,
+      source: "env",
+      broker: {
+        listConnectionsResult: async () => ({
+          ok: true,
+          connections: [{ provider: "google", connectionId: "conn-google" }],
+        }),
+        listIntegrationsResult: async () => ({ ok: true, integrations: [] }),
+      },
+    }),
+  };
+});
+
 import * as schema from "@synap/database/schema";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { gateCapabilityExecution } from "@synap/capability-gate";
