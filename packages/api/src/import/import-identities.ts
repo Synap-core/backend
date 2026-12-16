@@ -305,7 +305,7 @@ export function planImportIdentities(args: {
       const folded: ImportIdentityDecision = {
         ref: earlierOp.ref!,
         // Rows reach here only with a title (the loop skips untitled ones).
-        title: earlierOp.title ?? op.title,
+        title: earlierOp.title ?? op.title ?? "",
         target: op.ref!,
         matchedBy,
       };
