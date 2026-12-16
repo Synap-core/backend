@@ -18,7 +18,8 @@ import {
   transitionProposal,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { auditLog } from "../../../utils/audit-log.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { projectsRouter } from "../../projects.js";
@@ -572,17 +573,33 @@ export function registerProjectExecutors(): void {
       const gravityAppeared = Number(linkCount) > 0 || Number(memberCount) > 0;
 
       if (!gravityAppeared && project.status !== "archived") {
-        const eventRepo = new EventRepository(sql);
-        const projectRepo = new ProjectRepository(db, eventRepo);
-        // Act as the OWNER — ProjectRepository.update gates on userId, and
-        // pod-wide projects are owned by their creator.
-        await projectRepo.update(
-          projectId,
-          { status: "archived" },
-          project.userId
-        );
+        // The archive and its fact commit together (durable events W-d1).
+        // The fact's id and time are shared by the repository's echo and the
+        // owed fact: the delivery adopts the echo as its ONE events row.
+        const fact = { id: randomUUID(), at: new Date() };
+        const owed = await db.transaction(async (tx) => {
+          // Act as the OWNER — ProjectRepository.update gates on userId, and
+          // pod-wide projects are owned by their creator.
+          await new ProjectRepository(tx, new EventRepository(sql)).update(
+            projectId,
+            { status: "archived" },
+            project.userId,
+            fact
+          );
+          return oweEvent(tx, {
+            id: fact.id,
+            at: fact.at,
+            subjectType: "project",
+            action: "update",
+            subjectId: projectId,
+            userId: project.userId,
+            workspaceId: project.workspaceId ?? null,
+            data: {},
+            delivery: "full",
+          });
+        });
 
-        auditLog({
+        await auditLog({
           subjectType: "project",
           action: "update",
           phase: "completed",
@@ -591,13 +608,7 @@ export function registerProjectExecutors(): void {
           workspaceId: project.workspaceId ?? undefined,
         });
 
-        emitSideEffects({
-          subjectType: "project",
-          action: "update",
-          subjectId: projectId,
-          userId: project.userId,
-          workspaceId: project.workspaceId ?? undefined,
-        });
+        await dispatchOwed(owed);
       }
 
       await transitionProposal(db, {

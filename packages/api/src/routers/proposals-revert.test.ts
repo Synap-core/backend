@@ -89,7 +89,23 @@ vi.mock("@synap/database/schema", async (importOriginal) => {
   };
 });
 vi.mock("@synap/storage", () => ({ storage: {} }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+// The door owes its facts (`oweEvent`) and delivers them (`dispatchOwed`);
+// both are captured here (the db is a fake, so the real door cannot run).
+const { oweEventSpy } = vi.hoisted(() => ({
+  oweEventSpy: vi.fn(
+    async (_tx: unknown, f: { subjectType: string; action: string }) => ({
+      id: "owed-1",
+      at: new Date(),
+      type: `${f.subjectType}.${f.action}.completed`,
+      duplicate: false,
+    })
+  ),
+}));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: vi.fn(),
+  oweEvent: oweEventSpy,
+  dispatchOwed: vi.fn(async () => 1),
+}));
 vi.mock("./channels.js", () => ({ channelsRouter: {} }));
 // Shared spy on the entity delete caller so a test can assert whether the
 // revert inverse was (or was NOT) attempted.
@@ -455,6 +471,12 @@ describe("proposalsRouter.revert — restoring an approved delete proposal", () 
       })),
     }));
     (db as any).update = vi.fn(() => makeUpdateChain([{ id: proposalId }]));
+    // The entity restore runs in its own transaction (it owes its fact
+    // there): its writes go through the same `db.update` spy.
+    (db as any).transaction = vi.fn(async (fn: (tx: unknown) => unknown) =>
+      fn({ update: (...a: unknown[]) => (db as any).update(...a) })
+    );
+    oweEventSpy.mockClear();
   }
 
   it("clears deletedAt on the target entity and flips the proposal to reverted", async () => {
@@ -481,6 +503,14 @@ describe("proposalsRouter.revert — restoring an approved delete proposal", () 
       }
     ).mock.calls;
     expect(restoreSetCalls[0]?.[0]).toMatchObject({ deletedAt: null });
+    // The restore owed its fact in its own transaction (durable events W-d1).
+    expect(oweEventSpy).toHaveBeenCalledTimes(1);
+    expect(oweEventSpy.mock.calls[0]?.[1]).toMatchObject({
+      subjectType: "entity",
+      action: "restore",
+      subjectId: entityId,
+      delivery: "full",
+    });
   });
 
   it("is idempotent when the entity was already restored (deletedAt already null)", async () => {
@@ -498,6 +528,8 @@ describe("proposalsRouter.revert — restoring an approved delete proposal", () 
     // Only the proposal status flip should call db.update — no redundant
     // entity write when deletedAt is already null.
     expect((db.update as any).mock.calls.length).toBe(1);
+    // ...and nothing restored, so no fact is owed.
+    expect(oweEventSpy).not.toHaveBeenCalled();
   });
 
   it("fails loud when the entity row no longer exists (permanently purged)", async () => {

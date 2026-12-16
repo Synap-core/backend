@@ -151,7 +151,7 @@ import {
 } from "./proposals/scope-conditions.js";
 import { createLogger } from "@synap-core/core";
 import { documentsRouter } from "./documents.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import {
   collapseProposalsToClusters,
@@ -4051,14 +4051,43 @@ export const proposalsRouter = router({
           userId;
 
         try {
-          unmerged = await unmergeEntities(db, {
-            winnerId: plan.winnerId,
-            loserId: plan.loserId,
+          const workspaceId = proposal.workspaceId ?? null;
+          const loserId = plan.loserId;
+          const winnerId = plan.winnerId;
+          const result = await unmergeEntities(db, {
+            winnerId,
+            loserId,
             userId: ownerUserId,
             previousWinnerSnapshot: existingData.previousWinnerSnapshot,
             previousLoserSnapshot: existingData.previousLoserSnapshot,
             materialized: mergeStamp as MergeMaterializedStamp,
+            // The winner's update and the loser's restore are owed in the
+            // unmerge's own transaction (durable events W-d1).
+            alsoOwe: async (tx): Promise<OwedEvent[]> => [
+              await oweEvent(tx, {
+                subjectType: "entity",
+                action: "update",
+                subjectId: winnerId,
+                userId: ownerUserId,
+                workspaceId,
+                data: { reason: "entity.unmerge", loserId },
+                delivery: "full",
+              }),
+              await oweEvent(tx, {
+                subjectType: "entity",
+                action: "restore",
+                subjectId: loserId,
+                userId,
+                workspaceId,
+                data: { reason: "entity.unmerge", winnerId },
+                delivery: "full",
+              }),
+            ],
           });
+          unmerged = { winnerId: result.winnerId, loserId: result.loserId };
+          await dispatchOwed(
+            (result.alsoOwed as OwedEvent[] | undefined) ?? []
+          );
         } catch (err) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -4068,16 +4097,6 @@ export const proposalsRouter = router({
         }
 
         restoredEntityId = plan.loserId;
-        // Winner update side-effect now; loser restore is emitted below via
-        // restoredEntityId (shared path with restore-delete).
-        emitSideEffects({
-          subjectType: "entity",
-          action: "update",
-          subjectId: plan.winnerId,
-          userId: ownerUserId,
-          workspaceId: proposal.workspaceId ?? undefined,
-          data: { reason: "entity.unmerge", loserId: plan.loserId },
-        });
       } else if (plan.kind === "restore-delete") {
         const [entityRow] = await db
           .select({ id: entities.id, deletedAt: entities.deletedAt })
@@ -4094,10 +4113,29 @@ export const proposalsRouter = router({
         }
 
         if (entityRow.deletedAt !== null) {
-          await db
-            .update(entities)
-            .set({ deletedAt: null, updatedAt: new Date() })
-            .where(eq(entities.id, plan.entityId));
+          // The restore and its fact commit together (durable events W-d1),
+          // and only a row this call really restored owes one.
+          const entityId = plan.entityId;
+          const owed = await db.transaction(async (tx) => {
+            const restored = await tx
+              .update(entities)
+              .set({ deletedAt: null, updatedAt: new Date() })
+              .where(
+                and(eq(entities.id, entityId), isNotNull(entities.deletedAt))
+              )
+              .returning({ id: entities.id });
+            if (restored.length === 0) return null;
+            return oweEvent(tx, {
+              subjectType: "entity",
+              action: "restore",
+              subjectId: entityId,
+              userId,
+              workspaceId: proposal.workspaceId ?? null,
+              data: {},
+              delivery: "full",
+            });
+          });
+          if (owed) await dispatchOwed(owed);
         }
         // else: already restored (e.g. a concurrent revert won) — idempotent no-op.
 
@@ -4400,23 +4438,7 @@ export const proposalsRouter = router({
         source: "api",
       });
 
-      if (restoredEntityId) {
-        emitSideEffects({
-          subjectType: "entity",
-          action: "restore",
-          subjectId: restoredEntityId,
-          userId,
-          workspaceId: proposal.workspaceId ?? undefined,
-          ...(unmerged
-            ? {
-                data: {
-                  reason: "entity.unmerge",
-                  winnerId: unmerged.winnerId,
-                },
-              }
-            : {}),
-        });
-      }
+      // The restored entity's fact was owed with its restore, above.
 
       // Feedback signal — a human reverted an auto-approved capture, i.e.
       // rejected the whole AI decision behind it (not just one field). Only

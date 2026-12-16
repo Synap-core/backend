@@ -152,7 +152,12 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+} from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -1797,8 +1802,9 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    const claimed = await db.transaction((tx) =>
-      claimDocumentRevision(
+    // The new text and its fact commit together (durable events W-d1).
+    const { claimed, owed } = await db.transaction(async (tx) => {
+      const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
         baseRevision,
@@ -1815,8 +1821,20 @@ async function applyProposalApprovalInner(
               : "Edit accepted",
           },
         }
-      )
-    );
+      );
+      return {
+        claimed: revision,
+        owed: await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: revision.documentId,
+          userId,
+          workspaceId: revision.workspaceId,
+          data: { id: revision.documentId, title: document.title },
+          delivery: "full",
+        }),
+      };
+    });
 
     // Open editors hold the pre-approval text and would autosave it over this
     // edit; tell them (D-open: they block their autosave and offer reload).
@@ -1833,15 +1851,8 @@ async function applyProposalApprovalInner(
       );
     }
     // Re-index the new text (search reads the stored body) — the same
-    // side effect a person's save emits.
-    void emitSideEffects({
-      subjectType: "document",
-      action: "update",
-      subjectId: claimed.documentId,
-      userId,
-      workspaceId: claimed.workspaceId,
-      data: { id: claimed.documentId, title: document.title },
-    });
+    // side effect a person's save emits: the owed fact's delivery.
+    await dispatchOwed(owed);
 
     await transitionProposal(db, {
       to: ProposalStatus.APPROVED,
