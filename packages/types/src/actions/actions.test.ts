@@ -28,6 +28,12 @@ import {
   type EmbedAskRead,
 } from "../ask/index.js";
 import { CELL_BRIDGE_WRITE_OPS } from "../cell-bridge/index.js";
+import {
+  proposalEmbedRead,
+  proposalRevisionOf,
+  type EmbedProposalRead,
+  type ProposalCardAnswer,
+} from "../proposals/card.js";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const ASK = { mode: "confirm", prompt: "Spend 2k on ads?" } as const;
@@ -106,11 +112,13 @@ describe("the icon actions: the picker's choice, one rule each", () => {
 });
 
 describe("the action table", () => {
-  it("is one action today, to one door, with an input of the bridge's field rules", () => {
+  it("is one door per action, with an input of the bridge's field rules", () => {
     expect(BLOCK_ACTION_SLUGS).toEqual([
       "answer-ask",
       "set-project-icon",
       "set-space-icon",
+      "approve-proposal",
+      "reject-proposal",
     ]);
     expect(BLOCK_ACTIONS["answer-ask"].door).toBe("focusSessions.answerOutput");
     expect(BLOCK_ACTION_RESULTS).toEqual([
@@ -362,5 +370,128 @@ describe("the seam: the frame's lean read draws what the whole session read draw
     twice.expectedOutputs[0] = { ...twice.expectedOutputs[1]! };
     expect(askSlotAnswer(twice, "Budget")).toBeNull();
     expect(askSlotAnswer(null, "Budget")).toBeNull();
+  });
+});
+
+describe("the proposal card's actions: approve and reject in place (frame contract 35)", () => {
+  const PROPOSAL = "22222222-2222-4222-8222-222222222222";
+  const answer = (
+    over: Partial<ProposalCardAnswer> = {}
+  ): ProposalCardAnswer => ({
+    id: PROPOSAL,
+    status: "pending",
+    heading: 'Update Decision "Pricing"',
+    title: 'Update "Pricing"',
+    askedBy: "Claude Code",
+    createdAt: null,
+    revision: 3,
+    viewerCanReview: true,
+    viewerCanReviewReason: null,
+    needsInput: false,
+    ...over,
+  });
+  const card = (over: Partial<ProposalCardAnswer> = {}) =>
+    proposalEmbedRead({ isLoading: false, error: null, data: answer(over) });
+
+  it("each names the ONE door every surface approves and rejects through", () => {
+    expect(BLOCK_ACTIONS["approve-proposal"]).toMatchObject({
+      door: "proposals.approve",
+      subjectKind: "proposal",
+      input: {},
+    });
+    expect(BLOCK_ACTIONS["reject-proposal"]).toMatchObject({
+      door: "proposals.reject",
+      subjectKind: "proposal",
+      input: { reason: "text" },
+    });
+  });
+
+  it("an open request: approve and reject on it, bound to the revision the card shows", () => {
+    const actions = blockActions({ kind: "proposal", read: card() });
+    expect(actions.map((a) => a.action)).toEqual([
+      "approve-proposal",
+      "reject-proposal",
+    ]);
+    for (const a of actions) {
+      expect(a.subject).toEqual({ kind: "proposal", id: PROPOSAL });
+      expect(a.canAct).toBe(true);
+      expect(proposalRevisionOf(a.fingerprint)).toBe(3);
+      expect(a.bound).toEqual({});
+    }
+    // The payload: the action, the request, what the person gave, the revision.
+    expect(blockActPayload(actions[1]!, { reason: "Not now" })).toEqual({
+      action: "reject-proposal",
+      subjectId: PROPOSAL,
+      input: { reason: "Not now" },
+      fingerprint: "3",
+    });
+  });
+
+  it("a viewer the pod says may not decide it, or a read-only host: drawn, not theirs to act", () => {
+    for (const a of blockActions({
+      kind: "proposal",
+      read: card({ viewerCanReview: false }),
+    }))
+      expect(a.canAct).toBe(false);
+    for (const a of blockActions(
+      { kind: "proposal", read: card() },
+      { readOnly: true }
+    ))
+      expect(a.canAct).toBe(false);
+  });
+
+  it("nothing to do on a request that is decided, needs its page, hidden, failed or loading", () => {
+    const reads: EmbedProposalRead[] = [
+      card({ status: "approved" }),
+      card({ status: "rejected" }),
+      card({ needsInput: true }),
+      { state: "hidden" },
+      { state: "failed", retrying: false },
+      { state: "loading" },
+    ];
+    for (const read of reads)
+      expect(blockActions({ kind: "proposal", read })).toEqual([]);
+  });
+
+  it("approve takes no input; reject keeps only its reason", () => {
+    expect(
+      pickBlockActionInput("approve-proposal", { proposalId: "x", door: "y" })
+    ).toEqual({ ok: true, action: "approve-proposal", input: {} });
+    expect(
+      pickBlockActionInput("reject-proposal", {
+        reason: "Wrong client",
+        status: "approved",
+      })
+    ).toEqual({
+      ok: true,
+      action: "reject-proposal",
+      input: { reason: "Wrong client" },
+    });
+    expect(pickBlockActionInput("reject-proposal", {})).toEqual({
+      ok: true,
+      action: "reject-proposal",
+      input: {},
+    });
+    expect(pickBlockActionInput("reject-proposal", { reason: "" }).ok).toBe(
+      false
+    );
+  });
+
+  it("a refusal's code rides a denial only (frame contract 35)", () => {
+    expect(
+      blockActionAnswer("denied", {
+        error: "Not authorized",
+        code: "FORBIDDEN",
+      })
+    ).toEqual({
+      status: "denied",
+      data: { result: "denied" },
+      error: "Not authorized",
+      code: "FORBIDDEN",
+    });
+    expect(blockActionAnswer("applied", { code: "FORBIDDEN" })).toEqual({
+      status: "approved",
+      data: { result: "applied" },
+    });
   });
 });

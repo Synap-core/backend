@@ -1,0 +1,320 @@
+/**
+ * The proposal card's read and its approval, through the real doors (frame
+ * contract 35): the frame read `proposals.get` (`runFrameReadOp` → the
+ * viewer's own `proposals.get` → `proposalCardAnswer`) and the ONE approve
+ * door (`proposals.approve`) the card's action reaches.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - an editor of the space reads the card: its status, the ONE title's
+ *    words, the revision COUNT and the pod's review verdict, never the
+ *    payload (rules out "the frame gets the request's data");
+ *  - a viewer of the space, a stranger, and an id that matches nothing all
+ *    answer the SAME NOT_FOUND (rules out "a FORBIDDEN tells a stranger the
+ *    request exists");
+ *  - a non-uuid id is the frame's error (BAD_REQUEST), never a 500;
+ *  - the seam: the revision the card answers, sent back through the
+ *    action's fingerprint, is the one the approve door accepts; one revision
+ *    behind is CONFLICT, which the host reads as stale (rules out an
+ *    off-by-one between the read and the door);
+ *  - an agent's key never approves, whatever revision it names;
+ *  - a second approval of the same request is refused CONFLICT by the
+ *    door's status gate: the request is approved once.
+ *
+ * Real: PGlite, the proposals router (`get`, `approve`), the visibility
+ * floor, the review ladder, the revision binding, the status gate
+ * (`assertProposalMayBeApproved`). Stubbed: the executor dispatch after the
+ * gates (`applyProposalApproval` runs the real status gate, then marks the
+ * row approved), and `db.transaction` runs on the one PGlite connection.
+ */
+
+import { describe, it, expect, vi, beforeAll } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  applied: [] as string[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema: schema as never });
+  (db as unknown as { transaction: unknown }).transaction = async (
+    fn: (tx: unknown) => Promise<unknown>
+  ) => fn(db);
+  return { ...actual, db, getDb: async () => db };
+});
+
+vi.mock("../../utils/split-brain-service.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, isPodReadOnly: async () => false };
+});
+
+// The executor dispatch AFTER every gate. It keeps the door's own status
+// gate (the real `assertProposalMayBeApproved`), then lands the approval the
+// way an executor does: the row reads approved.
+vi.mock("../../routers/proposals/apply-approval.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../routers/proposals/apply-approval.js")
+    >();
+  return {
+    ...actual,
+    applyProposalApproval: async (args: {
+      proposal: { id: string; status: string };
+    }) => {
+      actual.assertProposalMayBeApproved(args.proposal);
+      await h.client!.query(
+        `update proposals set status = 'approved' where id = $1`,
+        [args.proposal.id]
+      );
+      h.applied.push(args.proposal.id);
+      return { success: true };
+    },
+  };
+});
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { TRPCError } from "@trpc/server";
+import * as schema from "@synap/database/schema";
+import { blockActions } from "@synap-core/types/actions";
+import {
+  proposalEmbedRead,
+  proposalRevisionOf,
+} from "@synap-core/types/proposals/card";
+import { proposalsRouter } from "../../routers/proposals.js";
+import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
+import type { Context } from "../../types/context.js";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
+  });
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+}
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const EDITOR = randomUUID();
+const VIEWER = randomUUID();
+const STRANGER = randomUUID();
+const AGENT = randomUUID();
+const WS = randomUUID();
+
+const person = (userId: string) =>
+  ({ authenticated: true, userId }) as unknown as Context;
+/** An agent key: remapped to its person, the agent travelling beside it. */
+const agentKey = () =>
+  ({
+    authenticated: true,
+    userId: EDITOR,
+    agentUserId: AGENT,
+  }) as unknown as Context;
+
+const readCard = (ctx: Context, id: string) =>
+  runFrameReadOp(ctx, "proposals.get", { id }, null);
+
+/** A pending entity update the agent filed, revised `revisions` times. */
+async function fileProposal(revisions: number): Promise<string> {
+  const id = randomUUID();
+  const entityId = randomUUID();
+  const history = Array.from({ length: revisions }, (_, i) => ({
+    at: new Date(Date.UTC(2026, 11, 16, 9, i)).toISOString(),
+    by: AGENT,
+    before: { title: `v${i}` },
+    patch: { title: `v${i + 1}` },
+  }));
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'update', 'entity', $2, $3, $4, $4, $5::jsonb, $6::jsonb, now(), now())`,
+    [
+      id,
+      entityId,
+      WS,
+      AGENT,
+      JSON.stringify({
+        targetType: "entity",
+        targetId: entityId,
+        changeType: "update",
+        sourceId: AGENT,
+        source: "agent",
+        data: { id: entityId, title: "Pricing v2", secret: "payload-only" },
+      }),
+      JSON.stringify(history),
+    ]
+  );
+  return id;
+}
+
+async function codeOf(p: Promise<unknown>): Promise<string> {
+  const err = await p.then(
+    () => null,
+    (e: unknown) => e
+  );
+  expect(err).toBeInstanceOf(TRPCError);
+  return (err as TRPCError).code;
+}
+
+beforeAll(async () => {
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  for (const t of tables) await h.client!.exec(ddlFor(t));
+  for (const u of [EDITOR, VIEWER, STRANGER])
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);
+  await q(`insert into users (id, user_type) values ($1, 'agent')`, [AGENT]);
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, $3::jsonb)`,
+    [
+      WS,
+      randomUUID(), // nobody in the cast owns W: no pod-admin shortcut
+      JSON.stringify({
+        aiGovernance: { proposalApprovalPolicy: "any_editor" },
+      }),
+    ]
+  );
+  for (const [u, role] of [
+    [EDITOR, "editor"],
+    [VIEWER, "viewer"],
+  ] as const) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+      [randomUUID(), WS, u, role]
+    );
+  }
+}, 120_000);
+
+describe("the frame read proposals.get: the card, on the viewer's floor", () => {
+  it("an editor reads the card: status, words, revision count and the pod's verdict, never the payload", async () => {
+    const id = await fileProposal(2);
+    const card = (await readCard(person(EDITOR), id)) as Record<
+      string,
+      unknown
+    >;
+    expect(card).toMatchObject({
+      id,
+      status: "pending",
+      revision: 2,
+      viewerCanReview: true,
+      viewerCanReviewReason: null,
+      needsInput: false,
+    });
+    expect(typeof card.heading).toBe("string");
+    expect((card.heading as string).length).toBeGreaterThan(0);
+    // Only the card's own fields: no payload, no revision bodies.
+    expect(Object.keys(card).sort()).toEqual(
+      [
+        "askedBy",
+        "createdAt",
+        "heading",
+        "id",
+        "needsInput",
+        "revision",
+        "status",
+        "title",
+        "viewerCanReview",
+        "viewerCanReviewReason",
+      ].sort()
+    );
+    expect(JSON.stringify(card)).not.toContain("payload-only");
+  });
+
+  it("a viewer, a stranger and an id that matches nothing: the SAME NOT_FOUND", async () => {
+    const id = await fileProposal(0);
+    const refusals = await Promise.all(
+      [
+        readCard(person(VIEWER), id),
+        readCard(person(STRANGER), id),
+        readCard(person(EDITOR), randomUUID()),
+      ].map((p) =>
+        p.then(
+          () => null,
+          (e: unknown) => e as TRPCError
+        )
+      )
+    );
+    for (const err of refusals) {
+      expect(err).toBeInstanceOf(TRPCError);
+      expect(err!.code).toBe("NOT_FOUND");
+      expect(err!.message).toBe("Proposal not found");
+    }
+  });
+
+  it("an id that is not one is the frame's error, never a 500", async () => {
+    expect(await codeOf(readCard(person(EDITOR), "not-an-id"))).toBe(
+      "BAD_REQUEST"
+    );
+  });
+});
+
+describe("the card's approval reaches the ONE approve door, bound to what it showed", () => {
+  it("the seam: the revision the card answers is the one the door accepts; one behind is CONFLICT", async () => {
+    const id = await fileProposal(1);
+    const read = proposalEmbedRead({
+      isLoading: false,
+      error: null,
+      data: await readCard(person(EDITOR), id),
+    });
+    const [approve] = blockActions({ kind: "proposal", read });
+    expect(approve?.action).toBe("approve-proposal");
+    expect(approve?.canAct).toBe(true);
+    const expectedRevision = proposalRevisionOf(approve!.fingerprint);
+    expect(expectedRevision).toBe(1);
+    // One revision behind (the card was drawn before an agent revised it).
+    expect(
+      await codeOf(
+        proposalsRouter
+          .createCaller(person(EDITOR))
+          .approve({ proposalId: id, expectedRevision: 0 })
+      )
+    ).toBe("CONFLICT");
+    expect(h.applied).not.toContain(id);
+    await proposalsRouter
+      .createCaller(person(EDITOR))
+      .approve({ proposalId: id, expectedRevision: expectedRevision! });
+    expect(h.applied.filter((a) => a === id)).toHaveLength(1);
+  });
+
+  it("an agent's key never approves, whatever revision it names", async () => {
+    const id = await fileProposal(0);
+    expect(
+      await codeOf(
+        proposalsRouter
+          .createCaller(agentKey())
+          .approve({ proposalId: id, expectedRevision: 0 })
+      )
+    ).toBe("FORBIDDEN");
+    expect(h.applied).not.toContain(id);
+  });
+
+  it("a second approval of the same request is refused: it is approved once", async () => {
+    const id = await fileProposal(0);
+    const door = proposalsRouter.createCaller(person(EDITOR));
+    await door.approve({ proposalId: id, expectedRevision: 0 });
+    expect(
+      await codeOf(door.approve({ proposalId: id, expectedRevision: 0 }))
+    ).toBe("CONFLICT");
+    expect(h.applied.filter((a) => a === id)).toHaveLength(1);
+    // The card reads it decided: nothing left to act on.
+    const read = proposalEmbedRead({
+      isLoading: false,
+      error: null,
+      data: await readCard(person(EDITOR), id),
+    });
+    expect(read.state).toBe("decided");
+    expect(blockActions({ kind: "proposal", read })).toEqual([]);
+  });
+});
