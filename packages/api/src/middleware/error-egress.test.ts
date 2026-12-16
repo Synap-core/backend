@@ -27,6 +27,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
 const { sanitizeErrorEgress } = await import("./error-egress.js");
 const { resetServerFaultBudget } =
   await import("../services/server-faults/record.js");
+const { hubTimeoutBody } = await import("./hub-request-guard.js");
 
 // The literal shape DrizzleQueryError produces (drizzle-orm/errors.ts):
 //   super(`Failed query: ${query}\nparams: ${params}`)
@@ -133,6 +134,71 @@ describe("sanitizeErrorEgress (production)", () => {
 
   it("leaves 2xx untouched", async () => {
     expect(await (await prod.request("/ok")).json()).toEqual({ fine: true });
+  });
+});
+
+describe("sanitizeErrorEgress keeps a timed-out write's outcome (finding 3cbfd0fa)", () => {
+  beforeEach(() => resetServerFaultBudget());
+
+  // The request guard's 503 (`hub-request-guard.ts`): the work may still
+  // finish. Rewritten to "An unexpected server error occurred", an agent read
+  // a capture that had landed as failed and retried part of it: duplicates.
+  function guarded() {
+    const a = new Hono();
+    a.use("*", sanitizeErrorEgress({ isDev: false, log: noopLog }));
+    a.post("/api/hub/capture", (c) => c.json(hubTimeoutBody(30_000), 503));
+    // MCP's JSON-RPC timeout (`http-handler.ts` `jsonRpcTimedOut`).
+    a.post("/mcp", (c) =>
+      c.json(
+        {
+          jsonrpc: "2.0",
+          id: 7,
+          code: "REQUEST_TIMEOUT",
+          error: {
+            code: -32000,
+            message: "The pod did not answer within 30 s.",
+            data: { code: "REQUEST_TIMEOUT", timeoutMs: 30_000 },
+          },
+        },
+        503
+      )
+    );
+    a.post("/api/hub/leaky", (c) =>
+      c.json({ code: "REQUEST_TIMEOUT", message: DRIZZLE_LEAK }, 503)
+    );
+    return a;
+  }
+
+  it("says the write may still finish, with outcome unknown", async () => {
+    const res = await guarded().request("/api/hub/capture", { method: "POST" });
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.code).toBe("REQUEST_TIMEOUT");
+    expect(body.outcome).toBe("unknown");
+    expect(body.message).toMatch(/may still finish: check before retrying/);
+    expect(body.errorId).toEqual(expect.any(String));
+  });
+
+  it("keeps an MCP timeout a JSON-RPC error, with outcome unknown", async () => {
+    const res = await guarded().request("/mcp", { method: "POST" });
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as {
+      jsonrpc: string;
+      id: unknown;
+      error: { message: string; data: Record<string, unknown> };
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.id).toBe(7);
+    expect(body.error.message).toMatch(/may still finish/);
+    expect(body.error.data.outcome).toBe("unknown");
+    expect(body.error.data.errorId).toEqual(expect.any(String));
+  });
+
+  it("never copies a body's own message: the guard's constant is rebuilt", async () => {
+    const res = await guarded().request("/api/hub/leaky", { method: "POST" });
+    const text = await res.text();
+    expect(text).not.toContain("Failed query");
+    expect(text).not.toContain("11111111-2222-3333-4444-555555555555");
   });
 });
 

@@ -1112,8 +1112,9 @@ export function commandsListAnswer(
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
  * decides which of them are kinds of its space. At most 30. THE rule: the
  * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it,
- * and so does the space health check `produced-vs-declared`
- * (`services/space-contract/space-health-sources.ts`).
+ * and so do the space health check `produced-vs-declared`
+ * (`services/space-contract/space-health-sources.ts`) and the space-relevance
+ * facts (`services/automations/space-relevance.ts`).
  */
 export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
