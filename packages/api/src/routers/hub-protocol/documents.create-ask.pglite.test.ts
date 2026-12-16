@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   deny: false,
   atCap: false,
   gate: [] as Array<Record<string, unknown>>,
+  /** A person's own app sign-in (`hubWriteSource` "user"), else an unattributed key. */
+  appSignIn: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -94,6 +96,11 @@ vi.mock("../../middleware/api-key-auth.js", async (importOriginal) => {
     await vi.importActual<typeof import("../../trpc.js")>("../../trpc.js");
   return { ...actual, scopedProcedure: () => t.procedure };
 });
+// Who the key is when no agent acts: a person's app sign-in, or an unattributed key.
+vi.mock("../../services/app-sign-in-policy.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  appSignInPublicId: () => h.appSignIn,
+}));
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
@@ -219,6 +226,7 @@ beforeEach(async () => {
   h.gate = [];
   h.askSlots = [];
   h.askSession = "active";
+  h.appSignIn = null;
 });
 
 const documentCount = async () =>
@@ -292,7 +300,8 @@ describe("hub documents.createDocument — an agent's question definition", () =
     expect(h.askSlots).toEqual([]);
   });
 
-  it("a person's create is stored as written", async () => {
+  it("a person's create (their own app sign-in) is stored as written", async () => {
+    h.appSignIn = "app_person";
     const res = await create({});
     expect(await stored(res.documentId!)).toContain("```json");
     expect(h.askSlots).toEqual([]);
@@ -344,8 +353,62 @@ describe("hub documents.createDocument — an agent's question definition", () =
   });
 
   it("a person's write of the same bare ask is stored as written", async () => {
+    h.appSignIn = "app_person";
     const res = await create({}, `Plan.\n\n${BARE}\n`);
     expect(await stored(res.documentId!)).toContain(BARE);
     expect(h.askSlots).toEqual([]);
+  });
+});
+
+// An unattributed hub key (no agent, not a person's app sign-in) is AI on the
+// gate's ladder, and has no agent session to file a question on: refused,
+// never stored raw (it was: the "person" branch above stored it as written).
+describe("hub document doors — an unattributed key's question definition", () => {
+  it("createDocument refuses a well-formed definition with the fix: no row, no slot", async () => {
+    await expect(create({})).rejects.toThrow(/acts as no agent.*synap_start_session/);
+    expect(await documentCount()).toBe(0);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("createDocument refuses a bare-JSON ask too", async () => {
+    await expect(
+      create({}, `Plan.\n\n${[":::synap-ask", '{"mode":"confirm","prompt":"Go?"}', ":::"].join("\n")}\n`)
+    ).rejects.toThrow(/acts as no agent/);
+    expect(await documentCount()).toBe(0);
+  });
+
+  it("the patch, proposal and section doors refuse it before anything is read or written", async () => {
+    const caller = hubDocumentsRouter.createCaller({
+      userId: USER,
+      scopes: [],
+    } as never);
+    const missing = randomUUID();
+    await expect(
+      caller.patchDocument({
+        documentId: missing,
+        ops: [{ op: "append", body: DEFINITION }],
+      })
+    ).rejects.toThrow(/acts as no agent/);
+    await expect(
+      caller.createDocumentProposal({
+        documentId: missing,
+        userId: USER,
+        proposedContent: DEFINITION,
+      })
+    ).rejects.toThrow(/acts as no agent/);
+    await expect(
+      caller.upsertSessionSection({
+        sessionId: missing,
+        sectionId: "q",
+        title: "Q",
+        body: DEFINITION,
+        baseVersion: null,
+      })
+    ).rejects.toThrow(/acts as no agent/);
+  });
+
+  it("an unattributed key's write with no question is not refused by it", async () => {
+    const res = await create({}, "Plan, no question.\n");
+    expect(res.status).toBe("created");
   });
 });

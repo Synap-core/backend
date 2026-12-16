@@ -342,3 +342,49 @@ describe("an agent's question definition is filed or refused at every write door
     expect(g2).toBeLessThan(text.indexOf("try {"));
   });
 });
+
+/**
+ * The CALLER CLASS the scan above cannot see: a hub key that acts as NO agent
+ * (not a person's app sign-in) is AI on the gate's ladder, yet the
+ * materializer files only for an agent and the shared writers refuse only an
+ * agent, so its definition was stored raw as "a person's" write. Derived: every
+ * hub-protocol mutation that reaches a markdown write door must refuse that
+ * class (`refuseUnattributedAskDefinition(`) before it calls the door.
+ */
+describe("an unattributed hub key's question definition is refused at every hub markdown door", () => {
+  const HUB = join(PACKAGES, "api/src/routers/hub-protocol");
+  const DOORS =
+    /\b(?:applyDocumentPatch|upsertSessionDocumentSection|materializeAskDefinitions|createDocumentWithContent)\s*\(/;
+  const chunks = readdirSync(HUB)
+    .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+    .flatMap((f) => {
+      const src = readFileSync(join(HUB, f), "utf8");
+      const starts = [...src.matchAll(/\n {2}(\w+): scopedProcedure\(/g)];
+      return starts.map((m, i) => ({
+        id: `${f}:${m[1]}`,
+        body: src.slice(m.index ?? 0, starts[i + 1]?.index ?? src.length),
+      }));
+    })
+    .filter((c) => c.body.includes(".mutation(") && DOORS.test(c.body));
+
+  it("non-vacuity: the create, patch, proposal and section doors are found", () => {
+    expect(chunks.map((c) => c.id).sort()).toEqual(
+      expect.arrayContaining([
+        "documents.ts:createDocument",
+        "documents.ts:patchDocument",
+        "documents.ts:createDocumentProposal",
+        "documents.ts:upsertSessionSection",
+      ])
+    );
+  });
+
+  it("each refuses the unattributed class before its door", () => {
+    const missing = chunks
+      .filter((c) => {
+        const guard = c.body.search(/\brefuseUnattributedAskDefinition\s*\(/);
+        return guard === -1 || guard > c.body.search(DOORS);
+      })
+      .map((c) => c.id);
+    expect(missing).toEqual([]);
+  });
+});

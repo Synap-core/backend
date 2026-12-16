@@ -21,6 +21,7 @@ import {
   actingAgentUserId,
   ambientSessionOf,
   createHubProtocolCallerContext,
+  hubWriteSource,
 } from "./utils.js";
 import {
   db,
@@ -65,7 +66,10 @@ import {
   loadPatchDocument,
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
-import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
+import {
+  materializeAskDefinitions,
+  opsHoldAskDefinition,
+} from "../../services/document-patch/materialize-asks.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
 import {
   podDocumentScopeFloor,
@@ -81,6 +85,25 @@ import {
 } from "../../services/document-patch/read-document.js";
 
 const logger = createLogger({ module: "hub-documents" });
+
+/**
+ * A hub key that acts as NO agent and is not a person's own app sign-in is AI
+ * on the gate's ladder (`hubWriteSource`): its question definition has no
+ * agent session to be filed on, so it is refused with the fix, never stored
+ * as a block nobody can answer. `actingAgent` set: the materializer files it
+ * (or refuses); a person's app sign-in keeps its bytes.
+ */
+function refuseUnattributedAskDefinition(
+  actingAgent: string | null | undefined,
+  holds: () => boolean
+): void {
+  if (actingAgent || hubWriteSource() !== "intelligence" || !holds()) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This write holds a question (`:::synap-ask`), and this key acts as no agent, so there is no session to file it on. Nothing was written. Write it with an agent key: start a session first (synap_start_session), then write again; the question is filed on it. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId=\"…\" slot=\"…\"}`).",
+  });
+}
 
 export const documentsRouter = router({
   /**
@@ -415,6 +438,16 @@ export const documentsRouter = router({
       // the agent's proposal cap) does not refuse the write; a replay that
       // already landed returned above and files nothing.
       if (
+        !input.url &&
+        normalizeDocumentType(input.type, "markdown") === "markdown" &&
+        input.content
+      ) {
+        const content = input.content;
+        refuseUnattributedAskDefinition(actingAgent, () =>
+          holdsAskDefinition([content])
+        );
+      }
+      if (
         actingAgent &&
         !input.url &&
         normalizeDocumentType(input.type, "markdown") === "markdown" &&
@@ -735,11 +768,15 @@ export const documentsRouter = router({
         sourceMessageId: z.string().uuid().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) =>
-      applyDocumentPatch({
+    .mutation(async ({ input, ctx }) => {
+      const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
+      refuseUnattributedAskDefinition(actingAgent, () =>
+        opsHoldAskDefinition(input.ops)
+      );
+      return applyDocumentPatch({
         userId: ctx.userId!,
         // The authenticated agent key's identity when the body names none.
-        agentUserId: (await actingAgentUserId(ctx, input.agentUserId)) ?? null,
+        agentUserId: actingAgent ?? null,
         documentId: input.documentId,
         ...(input.baseRevision !== undefined
           ? { baseRevision: input.baseRevision }
@@ -751,8 +788,8 @@ export const documentsRouter = router({
           input.sourceMessageId ?? ctx.sourceMessageId ?? undefined,
         provenanceSessionId: ctx.sessionId ?? null,
         ambientSessionId: ambientSessionOf(ctx),
-      })
-    ),
+      });
+    }),
 
   /**
    * Full-replacement edit — an ALIAS onto `patchDocument` with one
@@ -778,12 +815,16 @@ export const documentsRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const userId = ctx.userId!;
+      const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
+      refuseUnattributedAskDefinition(actingAgent, () =>
+        holdsAskDefinition([input.proposedContent])
+      );
       const baseRevision =
         input.baseRevision ??
         (await loadPatchDocument(input.documentId)).contentRevision;
       return applyDocumentPatch({
         userId,
-        agentUserId: (await actingAgentUserId(ctx, input.agentUserId)) ?? null,
+        agentUserId: actingAgent ?? null,
         documentId: input.documentId,
         baseRevision,
         ops: [{ op: "replace_all", content: input.proposedContent }],
@@ -825,12 +866,16 @@ export const documentsRouter = router({
         sourceMessageId: z.string().uuid().optional(),
       })
     )
-    .mutation(async ({ input, ctx }) =>
-      upsertSessionDocumentSection({
+    .mutation(async ({ input, ctx }) => {
+      const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
+      refuseUnattributedAskDefinition(actingAgent, () =>
+        holdsAskDefinition([input.body])
+      );
+      return upsertSessionDocumentSection({
         userId: ctx.userId!,
         // The authenticated agent key's identity when the body names none — a
         // body-only agent id is how agent writes previously ran as the human.
-        agentUserId: (await actingAgentUserId(ctx, input.agentUserId)) ?? null,
+        agentUserId: actingAgent ?? null,
         sessionId: input.sessionId,
         ambientSessionId: ambientSessionOf(ctx),
         sectionId: input.sectionId,
@@ -843,6 +888,6 @@ export const documentsRouter = router({
         reasoning: input.reasoning,
         sourceMessageId:
           input.sourceMessageId ?? ctx.sourceMessageId ?? undefined,
-      })
-    ),
+      });
+    }),
 });
