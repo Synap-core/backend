@@ -213,19 +213,32 @@ describe("what a run loses or blurs is counted, so a high score cannot hide it",
   });
 
   it("podHoldsFileText: the stored hash decides, else the body as the pod stores it", () => {
-    const file = { contentHash: "h1", body: "# Atlas\n\nThe body.\r\n", title: "Atlas" };
-    const pod = (properties: Record<string, unknown>, body?: string | null) => ({
+    const file = {
+      contentHash: "h1",
+      body: "# Atlas\n\nThe body.\r\n",
+      title: "Atlas",
+    };
+    const pod = (
+      properties: Record<string, unknown>,
+      body?: string | null
+    ) => ({
       title: "Atlas",
       properties,
       ...(body !== undefined ? { body } : {}),
     });
     expect(podHoldsFileText(file, pod({ contentHash: "h1" }))).toBe("same");
-    expect(podHoldsFileText(file, pod({ contentHash: "h0" }))).toBe("different");
+    expect(podHoldsFileText(file, pod({ contentHash: "h0" }))).toBe(
+      "different"
+    );
     // No stored hash: the body must be read first, then compared.
     expect(podHoldsFileText(file, pod({}))).toBe("unknown");
     expect(podHoldsFileText(file, pod({}, "The body."))).toBe("same");
-    expect(podHoldsFileText(file, pod({}, "A summary of it."))).toBe("different");
-    expect(podHoldsFileText(file, pod({ content: "The body." }, null))).toBe("same");
+    expect(podHoldsFileText(file, pod({}, "A summary of it."))).toBe(
+      "different"
+    );
+    expect(podHoldsFileText(file, pod({ content: "The body." }, null))).toBe(
+      "same"
+    );
     expect(podHoldsFileText(file, pod({}, null))).toBe("different");
   });
 

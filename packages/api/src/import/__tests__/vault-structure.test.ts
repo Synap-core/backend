@@ -364,11 +364,43 @@ describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () =
     ...n(IDEAS, "Notes data storage"),
     ...n(`${IDEAS}/In dev`, "Dev A", "Dev B", "Dev C"),
     ...n(`${IDEAS}/General Optimisation`, "Optim"),
-    ...n(`${IDEAS}/Small projects/Smart contract dev`, "Smart contract dev", "Solidity", "Audits", "Gas"),
-    ...n(`${IDEAS}/Smart live revolution`, "Smart live revolution", "Smart city", "Co-living smart home", "Real estate owning", "Home to smart home", "Smart home creation", "Projet service (smart) home"),
-    ...n("5. Projects/2 - Process", "Project creation steps", "Build a product", "Create a team", "The 3 product rule"),
-    ...n("5. Projects/Started projects/Hashguard", "Hashguard", "Hashguard Cahier des charges", "Hashguard white"),
-    ...n("5. Projects/Started projects/WineSafe", "Pitch", "Pricing", "Market", "Roadmap"),
+    ...n(
+      `${IDEAS}/Small projects/Smart contract dev`,
+      "Smart contract dev",
+      "Solidity",
+      "Audits",
+      "Gas"
+    ),
+    ...n(
+      `${IDEAS}/Smart live revolution`,
+      "Smart live revolution",
+      "Smart city",
+      "Co-living smart home",
+      "Real estate owning",
+      "Home to smart home",
+      "Smart home creation",
+      "Projet service (smart) home"
+    ),
+    ...n(
+      "5. Projects/2 - Process",
+      "Project creation steps",
+      "Build a product",
+      "Create a team",
+      "The 3 product rule"
+    ),
+    ...n(
+      "5. Projects/Started projects/Hashguard",
+      "Hashguard",
+      "Hashguard Cahier des charges",
+      "Hashguard white"
+    ),
+    ...n(
+      "5. Projects/Started projects/WineSafe",
+      "Pitch",
+      "Pricing",
+      "Market",
+      "Roadmap"
+    ),
     ...n(`${WRIT}/Optimisation d'un monde`, "Intro", "Plan"),
     ...n(`${WRIT}/Optimisation d'un monde/All`, "A1", "A2", "A3", "A4", "A5"),
     ...n(RN, "RN 1", "RN 2", "RN 3", "RN 4"),
@@ -380,7 +412,14 @@ describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () =
     ...n(`${BRAIN}/Cheat sheet`, "Maths cheat sheet"),
     ...n(`${BRAIN}/Cheat sheet/Productivity`, "P1", "P2", "P3", "P4"),
     ...n(`${BRAIN}/Cheat sheet/Tech`, "Tech cheat sheet"),
-    ...n(`${BRAIN}/Cheat sheet/Tech/IA prompt`, "IA prompt", "Prompt 1", "Prompt 2", "Prompt 3", "Prompt 4"),
+    ...n(
+      `${BRAIN}/Cheat sheet/Tech/IA prompt`,
+      "IA prompt",
+      "Prompt 1",
+      "Prompt 2",
+      "Prompt 3",
+      "Prompt 4"
+    ),
     ...n(`${BRAIN}/Physic`, "Physic", "Waves", "Optics", "Mechanics"),
   ];
   // As on the pod: three folder notes match records it already held by name.
@@ -429,7 +468,9 @@ describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () =
       (o) => o.op === "create_entity" && o.title === "Hashguard"
     );
     expect(note).toMatchObject({ existingEntityId: expect.any(String) });
-    expect(op).toMatchObject({ subjectRef: note && "ref" in note ? note.ref : "" });
+    expect(op).toMatchObject({
+      subjectRef: note && "ref" in note ? note.ref : "",
+    });
     // The record the pod holds is not filed again; the new notes are.
     expect(note && "projectRef" in note ? note.projectRef : undefined).toBe(
       undefined
@@ -519,7 +560,9 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
     const ops = plan.operations.flatMap((o) =>
       o.op === "create_view" ? [o] : []
     );
-    const kind = ops.find((o) => o.scopeProfileSlugs?.[0] === "person" && o.viewType === "list");
+    const kind = ops.find(
+      (o) => o.scopeProfileSlugs?.[0] === "person" && o.viewType === "list"
+    );
     expect(kind).toMatchObject({
       filters: [fromSource],
       stableKey: vaultViewKey("kind", `person@${SOURCE}`),

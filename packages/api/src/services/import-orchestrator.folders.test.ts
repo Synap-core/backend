@@ -363,7 +363,6 @@ describe("a folder is path data, a folder note is the parent", () => {
     expect(parentOf(out.operations)).toHaveLength(2);
     expect(corpusMapOf(out.stats).folderNotes).toBe(1);
   });
-
 });
 
 describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", () => {
@@ -389,7 +388,12 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
   const run = async (large: boolean) =>
     large
       ? orchestrator().analyzeLarge(
-          { source: "obsidian", items: vault, aiStructure: true, previewOnly: true },
+          {
+            source: "obsidian",
+            items: vault,
+            aiStructure: true,
+            previewOnly: true,
+          },
           { analyzeChunkSize: 2 }
         )
       : orchestrator().analyze({

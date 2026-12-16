@@ -291,7 +291,9 @@ export function planVaultStructure(
         name: folder.name.trim(),
         signal,
         // Created by this import, or the pod record it was linked to.
-        ...(noteRef && entityOpByRef.has(noteRef) ? { subjectRef: noteRef } : {}),
+        ...(noteRef && entityOpByRef.has(noteRef)
+          ? { subjectRef: noteRef }
+          : {}),
         ...(goal ? { description: goal.slice(0, 500) } : {}),
       });
     }
