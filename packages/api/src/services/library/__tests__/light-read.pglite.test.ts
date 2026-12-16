@@ -346,6 +346,34 @@ describe("light read", () => {
     expect(calls.summarize).toBe(1);
   });
 
+  it("the AI is handed the OWNER's today, not UTC's; an unreadable zone falls back to UTC", async () => {
+    // NOW is 13 Oct 09:00 UTC: still 12 Oct, 23:00, in Honolulu.
+    const todays: string[] = [];
+    const summarize: LightReadDeps["summarize"] = async (input) => {
+      todays.push(input.today);
+      return { summary: "A conference on local-first software." };
+    };
+    const page = () =>
+      stageItem({
+        item: { source: { kind: "url", url: "https://conf.example/zone" } },
+      });
+    await read(
+      await page(),
+      makeDeps({ summarize, timeZone: async () => "Pacific/Honolulu" }).deps
+    );
+    await read(
+      await page(),
+      makeDeps({
+        summarize,
+        timeZone: async () => {
+          throw new Error("users read failed");
+        },
+      }).deps
+    );
+    await read(await page(), makeDeps({ summarize }).deps);
+    expect(todays).toEqual(["2026-10-12", "2026-10-13", "2026-10-13"]);
+  });
+
   it("the owner is told when the read is WRITTEN (with the item's groups), never for a skip", async () => {
     const id = await stageItem({
       item: { source: { kind: "text" } },
