@@ -455,7 +455,7 @@ export const messagingProcedures = {
         }
         return facts;
       });
-      void dispatchOwed(owed);
+      await dispatchOwed(owed);
 
       return { ok: true };
     }),
@@ -611,7 +611,7 @@ export const messagingProcedures = {
         });
         return { updated: row, owed: fact };
       });
-      void dispatchOwed(owed);
+      await dispatchOwed(owed);
 
       return { message: updated };
     }),
@@ -662,7 +662,7 @@ export const messagingProcedures = {
           }),
         ];
       });
-      void dispatchOwed(owed);
+      await dispatchOwed(owed);
 
       return { success: true as const };
     }),
