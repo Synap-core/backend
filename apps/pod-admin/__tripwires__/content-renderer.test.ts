@@ -610,7 +610,8 @@ describe("content is drawn, never injected", () => {
         // A conversation's page and beside panel draw its room
         // (`ChannelRoom`, frame contract 34: `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-view.tsx"),
-        join("app", "open", "_views", "entity-view.tsx"),
+        // (`entity-view.tsx` is a first-order site now: it places the page
+        // cell itself, frame contract 37.)
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted
