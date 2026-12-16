@@ -657,6 +657,15 @@ export {
   lockHeldSubject,
   type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
+// A step's child run settles on a Wait (Waits plan W5a).
+export {
+  STAGE_CHILD_WAIT_ORIGIN,
+  backfillStageChildWaits,
+  bindStageChildWait,
+  stageChildWaitInput,
+  type StageChildWaitBackfillCounts,
+  type StageChildWaitSubject,
+} from "./services/waits/stage-child-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
