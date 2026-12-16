@@ -93,7 +93,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // label, as a `:::synap-ask` directive names it. A session or a slot the
   // viewer cannot read is an error, never an empty answer.
   "sessions.ask": ["id", "slot"],
-  // One REQUEST (frame contract 35, `proposals/card.ts`): the read a
+  // One REQUEST (frame contract 36, `proposals/card.ts`): the read a
   // proposal card draws from, the viewer's own `proposals.get` (its
   // visibility floor and review verdict) projected lean by the pod to a
   // `ProposalCardAnswer`, never the request's payload. A request the viewer
@@ -468,7 +468,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
-  // One request by its id (frame contract 35).
+  // One request by its id (frame contract 36).
   "proposals.get": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",

@@ -211,7 +211,9 @@
  *      (`RENDERER_BUNDLE_MAX_PACK_BYTES`, 256 MB), where 33 held the whole
  *      bundle to 16 MB. A pod on 33 would refuse a pack past 16 MB, so it
  *      holds it; from 34 the shape also holds both limits.
- *  35  a proposal card (`proposals/card.ts`, founder 16 Dec 2026: the ask
+ *  35  taken by backend#2016 (words handed to ⌘K, `synap:command-bar`
+ *      `query`): recorded by that change, never by this one.
+ *  36  a proposal card (`proposals/card.ts`, founder 16 Dec 2026: the ask
  *      card's in-place answer, for requests): the read `proposals.get`
  *      (`id`: the viewer's own `proposals.get`, lean through
  *      `ProposalCardAnswer`; NOT_FOUND for a request the viewer may not
@@ -224,6 +226,6 @@
  *      `BAD_REQUEST`, `FRAME_READ_UNDECLARED`) beside `error` when the door
  *      typed its refusal, so a frame tells "not yours to see" from "failed".
  *      An older frame ignores `code`; a bundle that relies on it, or on the
- *      new read or actions, needs 35.
+ *      new read or actions, needs 36.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 35;
+export const CELL_BRIDGE_CONTRACT_VERSION = 36;

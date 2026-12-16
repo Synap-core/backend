@@ -479,7 +479,7 @@ describe("act: the icon picker's choice reaches the project or space door, only 
   });
 });
 
-describe("act: a proposal card approves or rejects through the ONE door each (frame contract 35)", () => {
+describe("act: a proposal card approves or rejects through the ONE door each (frame contract 36)", () => {
   const PROPOSAL = "66666666-6666-4666-8666-666666666666";
   const act = (
     action: string,

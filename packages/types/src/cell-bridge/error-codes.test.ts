@@ -1,5 +1,5 @@
 /**
- * A refusal's CODE crosses the bridge (frame contract 35, `error-codes.ts`),
+ * A refusal's CODE crosses the bridge (frame contract 36, `error-codes.ts`),
  * end to end: the door's thrown error → the host (`createCellFrameHost`,
  * `createCellBridgeHost`) → the result message → the frame's SDK → the
  * rejected Error → the card's read (`askEmbedRead`, `proposalEmbedRead`).

@@ -7,7 +7,7 @@
  * (`blockActions`, `@synap-core/types/actions`).
  *
  * The chain:
- *   1. The frame read `proposals.get` (`id`, frame contract 35) is the
+ *   1. The frame read `proposals.get` (`id`, frame contract 36) is the
  *      viewer's own `proposals.get` (its visibility floor and its
  *      `viewerCanReview` verdict, the SAME the approve door re-checks),
  *      projected by the pod to a {@link ProposalCardAnswer}: never the
@@ -24,6 +24,8 @@
  * No React, no Intl, no I/O.
  */
 import { isProposalUndecided } from "./attention.js";
+import type { PageOnlyReason } from "./page-only.js";
+import type { ProposalActorRole } from "./requester.js";
 
 /**
  * The lean answer of the frame read `proposals.get`: what one card draws.
@@ -39,8 +41,15 @@ export interface ProposalCardAnswer {
   heading: string;
   /** The header's words beside the object's glyph (`proposalHeading(...).title`). */
   title: string;
-  /** The agent that asked, as the pod named it; null for a person's request. */
+  /**
+   * Who asked, as the ONE requester reader names them
+   * (`proposalRequesterParts`): an agent, an app, a person, an automation,
+   * or a stranger through a public form (`askedByRole: "guest"`, the form's
+   * name). A display name, never an id or an email; null when none.
+   */
   askedBy: string | null;
+  /** The role of {@link ProposalCardAnswer.askedBy}, or null. */
+  askedByRole: ProposalActorRole | null;
   /** When it was asked (ISO), or null. */
   createdAt: string | null;
   /** How many times it was revised: the revision an approval is bound to. */
@@ -62,6 +71,13 @@ export interface ProposalCardAnswer {
    * twin is a record waits for their choice): decided on its own page.
    */
   needsInput: boolean;
+  /**
+   * Why only the request's OWN page may approve it (`proposalPageOnlyReason`:
+   * code that runs, something that acts on its own, a twin to choose), or
+   * null. A card never offers Approve on one: it opens the page
+   * (`PAGE_ONLY_SENTENCE` says why), and the act is refused server-side.
+   */
+  pageOnly: PageOnlyReason | null;
 }
 
 /**
@@ -83,8 +99,16 @@ export type EmbedProposalRead =
   | { state: "hidden" }
   /** Decided already (approved, rejected, withdrawn, expired…): the status says how. */
   | { state: "decided"; answer: ProposalCardAnswer }
-  /** Open, but decided on its own page (it needs the person's input). */
-  | { state: "elsewhere"; answer: ProposalCardAnswer }
+  /**
+   * Open, but decided on its own page: only the page shows it whole
+   * (`pageOnly`), or only the person's input applies it (`needsInput`).
+   * The card opens the page; it offers no action.
+   */
+  | {
+      state: "elsewhere";
+      answer: ProposalCardAnswer;
+      reason: PageOnlyReason;
+    }
   | {
       state: "open";
       answer: ProposalCardAnswer;
@@ -94,8 +118,26 @@ export type EmbedProposalRead =
       readAt: number;
     };
 
-const str = (v: unknown): string | null =>
-  typeof v === "string" && v.trim() ? v : null;
+/** Non-blank text, or null: how the card's answer reads a text field. */
+export function cardText(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v : null;
+}
+const str = cardText;
+
+const PAGE_ONLY_REASONS: readonly PageOnlyReason[] = [
+  "identity_choice",
+  "executable_skill",
+  "acts_on_its_own",
+];
+const ACTOR_ROLES: readonly ProposalActorRole[] = [
+  "agent",
+  "app",
+  "guest",
+  "person",
+  "automation",
+];
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | null =>
+  (list as readonly unknown[]).includes(v) ? (v as T) : null;
 
 /** A lean answer, checked: null when it is not one (a broken read). */
 export function readProposalCardAnswer(
@@ -118,6 +160,7 @@ export function readProposalCardAnswer(
     heading: str(a.heading) ?? "",
     title: str(a.title) ?? "",
     askedBy: str(a.askedBy),
+    askedByRole: oneOf(a.askedByRole, ACTOR_ROLES),
     createdAt: str(a.createdAt),
     revision: a.revision,
     decidedBy: str(a.decidedBy),
@@ -125,6 +168,7 @@ export function readProposalCardAnswer(
     viewerCanReview: a.viewerCanReview === true,
     viewerCanReviewReason: str(a.viewerCanReviewReason),
     needsInput: a.needsInput === true,
+    pageOnly: oneOf(a.pageOnly, PAGE_ONLY_REASONS),
   };
 }
 
@@ -156,7 +200,11 @@ export function proposalEmbedRead(query: {
   const answer = readProposalCardAnswer(query.data);
   if (!answer) return failed();
   if (!isProposalUndecided(answer.status)) return { state: "decided", answer };
-  if (answer.needsInput) return { state: "elsewhere", answer };
+  // A twin to choose is page-only too (`identity_choice`); `needsInput`
+  // alone (an older pod's answer) names it.
+  const pageOnly =
+    answer.pageOnly ?? (answer.needsInput ? "identity_choice" : null);
+  if (pageOnly) return { state: "elsewhere", answer, reason: pageOnly };
   return {
     state: "open",
     answer,

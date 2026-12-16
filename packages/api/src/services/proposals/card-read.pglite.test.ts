@@ -1,6 +1,6 @@
 /**
  * The proposal card's read and its approval, through the real doors (frame
- * contract 35): the frame read `proposals.get` (`runFrameReadOp` → the
+ * contract 36): the frame read `proposals.get` (`runFrameReadOp` → the
  * viewer's own `proposals.get` → `proposalCardAnswer`) and the ONE approve
  * door (`proposals.approve`) the card's action reaches.
  *

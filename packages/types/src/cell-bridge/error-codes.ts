@@ -1,5 +1,5 @@
 /**
- * The CODE a refusal carries over the bridge (frame contract 35). Before it,
+ * The CODE a refusal carries over the bridge (frame contract 36). Before it,
  * a host answered a failed read or write with its words alone
  * (`cellBridgeErrorText`), so a frame could not tell "this is not yours to
  * see" from "the pod is down": every refusal drew `failed`.

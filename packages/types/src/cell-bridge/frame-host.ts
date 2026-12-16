@@ -251,12 +251,12 @@ function mutateAnswer(
     message.proposalId = result.proposalId;
   if (typeof result?.error === "string" && result.error.trim())
     message.error = cellBridgeErrorText(new Error(result.error));
-  // A denial the door typed keeps its code (frame contract 35); never on an
+  else if (status === "denied" && !STATUSES.has(result?.status))
+    message.error = "The pod did not say whether the change was made.";
+  // A denial the door typed keeps its code (frame contract 36); never on an
   // approved or proposed answer, and never a code outside the bridge's set.
   if (message.status === "denied" && isCellBridgeErrorCode(result?.code))
     message.code = result.code;
-  else if (status === "denied" && !STATUSES.has(result?.status))
-    message.error = "The pod did not say whether the change was made.";
   return message;
 }
 
