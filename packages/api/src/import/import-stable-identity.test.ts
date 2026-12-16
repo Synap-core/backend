@@ -652,3 +652,26 @@ describe("stampImportSourceDocuments", () => {
     });
   });
 });
+
+describe("paths in two Unicode forms (a macOS file name is often NFD)", () => {
+  it("a file an earlier run stored in NFD is the same file read in NFC: unchanged, not new", () => {
+    const nfc = "3. 2nd Brain/Économie/FAC - Science éco.md";
+    const nfd = nfc.normalize("NFD");
+    expect(nfd).not.toBe(nfc);
+    const known = indexImportSourceLinks([link(nfd, "e-fac", "h1")]);
+    expect(known.has(nfc)).toBe(true);
+    // The stored row keeps the path as it was stored.
+    expect(known.get(nfc)!.path).toBe(nfd);
+    const cls = classifyImportFiles([{ path: nfc, contentHash: "h1" }], known);
+    expect(cls.status.get(nfc)).toBe("unchanged");
+    expect(cls.missing).toEqual([]);
+  });
+
+  it("an entity whose sourcePath is the NFD form of its link is not a stale move", () => {
+    const nfc = "Physique/Électron.md";
+    const known = indexImportSourceLinks([
+      link(nfc, "e-el", "h2", { sourcePath: nfc.normalize("NFD") }),
+    ]);
+    expect(known.get(nfc)?.entityId).toBe("e-el");
+  });
+});

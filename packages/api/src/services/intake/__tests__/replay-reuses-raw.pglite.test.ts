@@ -25,6 +25,16 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("../../import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("@synap/storage", () => ({
   storage: {
     buildPath: (userId: string, kind: string, id: string, ext: string) =>

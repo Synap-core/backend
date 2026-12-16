@@ -18,6 +18,7 @@ import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
 import { readConsoleHealth } from "./console-reading.js";
 import type { PodOwnReadings, TimescaleJobReading } from "./evaluate.js";
 import { num, timescaleJobsFromRows } from "./timescale-rows.js";
+import { scheduledQueuesFromRows } from "./scheduled-queue-rows.js";
 
 const logger = createLogger({ module: "pod-health-readings" });
 
@@ -220,6 +221,39 @@ export const readTimescaleExtension = cachedRead(
   }
 );
 
+/** How long one read of the scheduled queues' ledger serves. */
+export const SCHEDULED_QUEUES_READ_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * The scheduled pg-boss queues that failed since their last success: the
+ * run ledger (0532, one row per queue, by primary key) joined to
+ * `pgboss.schedule` (one row per schedule) — never a scan of `pgboss.job`
+ * (773 ms on the live pod: no index on `completed_on`).
+ */
+export const readScheduledQueues = cachedRead(
+  SCHEDULED_QUEUES_READ_TTL_MS,
+  async () => {
+    try {
+      const rows = (await db.execute(drizzleSql`
+        SELECT s.name AS queue,
+               s.cron,
+               s.timezone,
+               (extract(epoch FROM r.last_success_at) * 1000)::bigint AS last_success_ms,
+               (extract(epoch FROM r.last_failure_at) * 1000)::bigint AS last_failure_ms,
+               r.consecutive_failures,
+               r.last_error
+        FROM scheduled_job_runs r
+        JOIN pgboss.schedule s ON s.name = r.queue
+        WHERE r.consecutive_failures > 0
+      `)) as unknown as Array<Record<string, unknown>>;
+      return scheduledQueuesFromRows(rows, new Date());
+    } catch (err) {
+      logger.warn({ err }, "Could not read the scheduled jobs' run ledger");
+      return null;
+    }
+  }
+);
+
 function eventLoopP99Ms(): number | null {
   try {
     const v = eventLoopP99Reader?.() ?? null;
@@ -230,7 +264,7 @@ function eventLoopP99Ms(): number | null {
 }
 
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
-  const [pg, size, bk, sr, cons, jobs, ext] = await Promise.all([
+  const [pg, size, bk, sr, cons, jobs, ext, queues] = await Promise.all([
     postgresConnections(),
     databaseSizeBytes(),
     backup(),
@@ -238,6 +272,7 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     readConsoleHealth(),
     readTimescaleJobs(),
     readTimescaleExtension(),
+    readScheduledQueues(),
   ]);
   return {
     postgresConnections: pg,
@@ -248,5 +283,6 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     console: cons,
     timescaleJobs: jobs,
     timescaleExtension: ext,
+    scheduledQueues: queues,
   };
 }

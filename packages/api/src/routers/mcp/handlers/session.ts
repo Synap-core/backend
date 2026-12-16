@@ -657,6 +657,8 @@ export const sessionHandlers = {
         correlationId: args.correlationId,
         channelId: args.channelId,
         agentIds: args.agentIds,
+        // The role the handed agents wear (checked by the service).
+        ...(args.role?.trim() ? { role: args.role } : {}),
         // `null` is the explicit opt-out of template matching; absent = match.
         templateId: readTemplateIdArg(args.templateId),
         matchTemplate: true,
@@ -1131,8 +1133,19 @@ export const sessionHandlers = {
         })
       );
     }
+    // THE ROSTER with the role each agent was handed the work in
+    // (`hand-role.ts`, one read): a woken agent reads what it wears here,
+    // each role's words once (`roster.roles`), as the session's own person
+    // can wear them.
+    const rosterOf = () =>
+      import("../../../services/focus-sessions/hand-role.js").then((m) =>
+        m.readSessionRoster(session)
+      );
     if (detail === "lean") {
-      const lean = await readLeanSession(session, { userId });
+      const [lean, roster] = await Promise.all([
+        readLeanSession(session, { userId }),
+        rosterOf(),
+      ]);
       // The session's own header, never its whole row (stages' goals,
       // metadata.prompt and runTurns made a lean read 18,987 characters), and
       // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
@@ -1142,6 +1155,7 @@ export const sessionHandlers = {
             ...projectLeanSessionHeader(await withParentSessionId(session)),
             work: await work(),
           },
+          roster,
           ...lean,
           ...(ambient?.sessionId
             ? { inferred: true, via: ambient.source }
@@ -1158,6 +1172,7 @@ export const sessionHandlers = {
       await import("../../../services/focus-sessions/continuation-packet.js");
     return ok({
       session: { ...(await withParentSessionId(session)), work: await work() },
+      roster: await rosterOf(),
       continuation: await projectContinuationPacket(session, { userId }),
       // OUTCOMES / INPUTS (A4) — the one projection every surface reads
       // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
@@ -1949,6 +1964,8 @@ export const sessionHandlers = {
         ? { retireOutput: args.retireOutput }
         : {}),
       addAgentId: args.addAgentId,
+      // The role the added agent wears (checked by the service).
+      ...(args.role !== undefined ? { role: args.role } : {}),
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
@@ -2106,6 +2123,8 @@ export const sessionHandlers = {
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),
+          // What asking costs the person (A5 friction): the soft caps.
+          ...(result.askCost ? { askCost: result.askCost } : {}),
           // What answers each question without the person: given, chosen by
           // the door (`derived`), or already happened (`notAsked`: stored
           // closed, never shown; also a top-level `warnings` line).

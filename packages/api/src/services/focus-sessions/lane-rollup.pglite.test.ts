@@ -108,7 +108,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: pg,
     getDb: async () => pg,
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {

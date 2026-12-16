@@ -228,7 +228,9 @@ export {
   type ProposalRevertPlan,
   type RevertPlannerInput,
 } from "./proposals/revert.js";
+import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import {
+  alreadyDecidedApprovalError,
   applyProposalApproval,
   emitProposalReviewed,
   reportProposalOutcome,
@@ -2230,6 +2232,24 @@ export const proposalsRouter = router({
          */
         expectedRevision: z.number().int().nonnegative().optional(),
         /**
+         * Approve only a request still undecided (pending, or a failed
+         * approval being retried). A decided one is refused CONFLICT, never
+         * re-stamped: a proposal card's Approve (frame contract 36) sends it,
+         * so a second press, or a card drawn before someone else decided,
+         * approves nothing twice. Absent ⇒ today's behaviour (an approved
+         * row may be re-stamped).
+         */
+        requireUndecided: z.boolean().optional(),
+        /**
+         * Refuse a request only its own page may approve
+         * (`proposalPageOnlyReason`: code that runs, something that acts on
+         * its own, a twin to choose): BAD_REQUEST, `reasonCode`
+         * `REVIEW_ON_ITS_PAGE`. A proposal card's Approve sends it (frame
+         * contract 36): the page shows such a request whole, a card does not.
+         * Absent ⇒ today's behaviour.
+         */
+        refusePageOnly: z.boolean().optional(),
+        /**
          * Phase 2 — per-item accept/edit/reject on a COMPOSITE (graph) proposal.
          * Keyed by item ref: an entity's `entities[].ref` ($opN / op `ref`) or a
          * relation's `$relN` ordinal. Optional — absent ⇒ apply-all (today's
@@ -2427,95 +2447,131 @@ export const proposalsRouter = router({
           message: reviewRefusalMessage(approveReason, "approve"),
         });
       }
-
-      // Composite, document-content and registry dispatch all live in the ONE
-      // shared door below — `batchApprove` calls the SAME function, so a batch
-      // approve is exactly N single approves and the two can never drift.
-      // `background`: this interactive door takes a QUEUED answer for a large
-      // graph (applied by the `proposal-approve` job after the same gates).
-      // F3: "allow today" rides ONLY a pending held-writes pack, and is
-      // refused BEFORE anything is approved when it does not apply or the
-      // caller may not raise this agent's ceiling — never half done.
-      if (input.allowToday) {
-        if (
-          proposal.targetType !== HELD_WRITES_TARGET_TYPE ||
-          proposal.proposalType !== HELD_WRITES_PROPOSAL_TYPE ||
-          !proposal.agentUserId
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "allowToday applies only to an agent's held-writes pack (writes held past its daily limit).",
-          });
-        }
-        if (proposal.status !== ProposalStatus.PENDING) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "allowToday rides the approval of a pending pack; this one was already decided.",
-          });
-        }
-        await assertCanAllowAgentToday(userId, proposal.agentUserId);
+      // Only once the caller may decide it, so a status is never told to
+      // one who may not: a decided request is not approved again.
+      if (input.requireUndecided && !isProposalUndecided(proposal.status)) {
+        throw alreadyDecidedApprovalError(proposal.status);
       }
-      // "Allow without review" rides ONLY the pending proposal of a verb an
-      // AI made, and the person who may set it: checked BEFORE anything is
-      // approved, so it is never half done. It writes a run-mode rule (a
-      // credential): an app's device token needs a fresh sign-in, as
-      // `governanceRules.setActionMode` (credentialProcedure) does.
-      if (input.allowWithoutReview) assertFreshAuthentication(ctx);
-      const allowVerb = input.allowWithoutReview
-        ? await assertMayAllowVerbWithoutReview({ ...ctx, userId }, proposal)
-        : null;
-
-      const approved = await applyProposalApproval({
-        proposal,
-        userId,
-        input,
-        ctx,
-        background: true,
-        presence: input.presence ?? null,
-        door: "trpc.proposals.approve",
-        setsActionMode: allowVerb !== null,
-      });
-      // What work can start from what it landed (D6), read off the row the
-      // approval just stamped: `none` while it is queued or did not apply.
-      // Never throws: the approval stands whatever this read does.
-      const approvedWithOffers = {
-        ...approved,
-        offers: await loadApprovedStartWorkOffers({
-          ctx: ctx as unknown as Record<string, unknown>,
-          viewer: { userId, roster: rosterReadFor(ctx) },
-          proposalId: proposal.id,
-        }),
-      };
-      if (allowVerb) {
-        const allowed = await allowVerbWithoutReview({
-          userId,
-          verb: allowVerb,
-          proposalId: proposal.id,
+      // An in-place approval (a proposal card) never decides what only the
+      // request's own page shows whole.
+      if (input.refusePageOnly && pageOnly !== null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: PAGE_ONLY_SENTENCE[pageOnly],
+          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
         });
-        // A tick that did not land is said where every receipt reads what
-        // did not land (`refusals`): the approval stands, the verb still asks.
-        return "failed" in allowed
-          ? {
-              ...approvedWithOffers,
-              allowedWithoutReview: allowed,
-              refusals: [
-                ...(approvedWithOffers.refusals ?? []),
-                allowed.failed,
-              ],
-            }
-          : { ...approvedWithOffers, allowedWithoutReview: allowed };
       }
-      if (!input.allowToday || !proposal.agentUserId) return approvedWithOffers;
-      const allowedToday = await allowAgentForRestOfUtcDay({
-        userId,
-        agentUserId: proposal.agentUserId,
-        actingAgentUserId: ctx.agentUserId,
-        sourceProposalId: proposal.id,
-      });
-      if (!allowedToday) return approvedWithOffers;
-      return { ...approvedWithOffers, allowedToday };
+      // Two presses at once both read it undecided: only one approves, the
+      // other is refused (CONFLICT) until the first has settled, after which
+      // the status check above refuses it. Per API process (`inPlaceApprovals`).
+      const releaseInPlace = input.requireUndecided
+        ? claimInPlaceApproval(proposal.id)
+        : null;
+      try {
+        // Read again once claimed: a press that read it undecided before an
+        // approval that has since settled is refused, never applied twice.
+        if (releaseInPlace) {
+          const fresh = await db.query.proposals.findFirst({
+            where: eq(proposals.id, proposal.id),
+            columns: { status: true },
+          });
+          if (!fresh || !isProposalUndecided(fresh.status)) {
+            throw alreadyDecidedApprovalError(fresh?.status ?? "");
+          }
+        }
+
+        // Composite, document-content and registry dispatch all live in the ONE
+        // shared door below — `batchApprove` calls the SAME function, so a batch
+        // approve is exactly N single approves and the two can never drift.
+        // `background`: this interactive door takes a QUEUED answer for a large
+        // graph (applied by the `proposal-approve` job after the same gates).
+        // F3: "allow today" rides ONLY a pending held-writes pack, and is
+        // refused BEFORE anything is approved when it does not apply or the
+        // caller may not raise this agent's ceiling — never half done.
+        if (input.allowToday) {
+          if (
+            proposal.targetType !== HELD_WRITES_TARGET_TYPE ||
+            proposal.proposalType !== HELD_WRITES_PROPOSAL_TYPE ||
+            !proposal.agentUserId
+          ) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "allowToday applies only to an agent's held-writes pack (writes held past its daily limit).",
+            });
+          }
+          if (proposal.status !== ProposalStatus.PENDING) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "allowToday rides the approval of a pending pack; this one was already decided.",
+            });
+          }
+          await assertCanAllowAgentToday(userId, proposal.agentUserId);
+        }
+        // "Allow without review" rides ONLY the pending proposal of a verb an
+        // AI made, and the person who may set it: checked BEFORE anything is
+        // approved, so it is never half done. It writes a run-mode rule (a
+        // credential): an app's device token needs a fresh sign-in, as
+        // `governanceRules.setActionMode` (credentialProcedure) does.
+        if (input.allowWithoutReview) assertFreshAuthentication(ctx);
+        const allowVerb = input.allowWithoutReview
+          ? await assertMayAllowVerbWithoutReview({ ...ctx, userId }, proposal)
+          : null;
+
+        const approved = await applyProposalApproval({
+          proposal,
+          userId,
+          input,
+          ctx,
+          background: true,
+          presence: input.presence ?? null,
+          door: "trpc.proposals.approve",
+          setsActionMode: allowVerb !== null,
+        });
+        // What work can start from what it landed (D6), read off the row the
+        // approval just stamped: `none` while it is queued or did not apply.
+        // Never throws: the approval stands whatever this read does.
+        const approvedWithOffers = {
+          ...approved,
+          offers: await loadApprovedStartWorkOffers({
+            ctx: ctx as unknown as Record<string, unknown>,
+            viewer: { userId, roster: rosterReadFor(ctx) },
+            proposalId: proposal.id,
+          }),
+        };
+        if (allowVerb) {
+          const allowed = await allowVerbWithoutReview({
+            userId,
+            verb: allowVerb,
+            proposalId: proposal.id,
+          });
+          // A tick that did not land is said where every receipt reads what
+          // did not land (`refusals`): the approval stands, the verb still asks.
+          return "failed" in allowed
+            ? {
+                ...approvedWithOffers,
+                allowedWithoutReview: allowed,
+                refusals: [
+                  ...(approvedWithOffers.refusals ?? []),
+                  allowed.failed,
+                ],
+              }
+            : { ...approvedWithOffers, allowedWithoutReview: allowed };
+        }
+        if (!input.allowToday || !proposal.agentUserId)
+          return approvedWithOffers;
+        const allowedToday = await allowAgentForRestOfUtcDay({
+          userId,
+          agentUserId: proposal.agentUserId,
+          actingAgentUserId: ctx.agentUserId,
+          sourceProposalId: proposal.id,
+        });
+        if (!allowedToday) return approvedWithOffers;
+        return { ...approvedWithOffers, allowedToday };
+      } finally {
+        releaseInPlace?.();
+      }
     }),
 
   /**
@@ -2887,6 +2943,12 @@ export const proposalsRouter = router({
         reason: z.string().optional(),
         /** Structured rejection taxonomy — Phase 1 reasoned-rejection loop. */
         reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        /**
+         * The `revisionHistory.length` the person saw, as on `approve`: a
+         * request revised since is refused CONFLICT before anything changes.
+         * A proposal card's Reject sends it. Omit ⇒ no version assertion.
+         */
+        expectedRevision: z.number().int().nonnegative().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2914,6 +2976,8 @@ export const proposalsRouter = router({
           // should hand the deliverable back to.
           sessionId: true,
           projectId: true,
+          // The revision a bound rejection is compared with.
+          revisionHistory: true,
         },
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -2945,6 +3009,11 @@ export const proposalsRouter = router({
           roster: rosterReadFor(ctx),
         });
       }
+
+      // Bound to the revision the person saw (a card's Reject): a request
+      // revised since is refused before anything changes. After the ladder,
+      // so a revision count is never told to one who may not decide it.
+      assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
 
       const reviewer = rejectionReviewer(ctx, userId);
       const rejected = await transitionProposal(db, {

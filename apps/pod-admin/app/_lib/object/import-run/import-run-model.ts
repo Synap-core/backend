@@ -9,6 +9,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { objectPage } from "../content/markdown-model";
 import { workItems, type WorkRead } from "../work-model";
+import type { RunOutcome } from "../../../(admin)/health/_lib/health-page-model";
 
 type RunRead = inferRouterOutputs<AppRouter>["focusSessions"]["importRun"];
 export type RunView = Extract<RunRead, { status: "import" }>;
@@ -209,4 +210,161 @@ export function runProgressOf(metadata: unknown): RunProgressLine | null {
   const chunks = count(p.chunks);
   if (chunk !== null && chunks) return { kind: "part", chunk, chunks };
   return total > 0 ? { kind: "reading", total } : null;
+}
+
+// ─── What the run made (its result page, decision 99b638b1) ─────────────────
+
+/**
+ * What an import run MADE, as the run read answers it (`made`, the server's
+ * `import-run-made.ts`): the records its approved proposals created, by kind;
+ * the projects and views they made; and the ONE invitation to have an AI draw
+ * the vault's home (null: the pod has no playbook for it, OMIT). Null until a
+ * proposal of the run is approved.
+ */
+export interface RunMade {
+  total: number;
+  byKind: Array<{ kind: string; n: number }>;
+  projects: Array<{ id: string; name: string; reused: boolean }>;
+  views: Array<{ id: string; name: string; viewType: string }>;
+  workspaceId: string | null;
+  homeInvite: { playbookId: string; params: { what: string } } | null;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const text = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() ? v : null;
+const whole = (v: unknown): number | null =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+
+/**
+ * The run read's `made`, narrowed. The door returns it typed; this reads it
+ * through a narrow until the generated router types carry it (then it is
+ * `RunView["made"]`). A malformed row is dropped, never drawn as made.
+ */
+export function runMadeOf(read: unknown): RunMade | null {
+  const made = isObj(read) && isObj(read.made) ? read.made : null;
+  if (!made) return null;
+  const total = whole(made.total) ?? 0;
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const byKind = list(made.byKind).flatMap((k) => {
+    const kind = isObj(k) ? text(k.kind) : null;
+    const n = isObj(k) ? whole(k.n) : null;
+    return kind && n ? [{ kind, n }] : [];
+  });
+  const projects = list(made.projects).flatMap((p) => {
+    const id = isObj(p) ? text(p.id) : null;
+    const name = isObj(p) ? text(p.name) : null;
+    return id && name
+      ? [{ id, name, reused: isObj(p) && p.reused === true }]
+      : [];
+  });
+  const views = list(made.views).flatMap((v) => {
+    const id = isObj(v) ? text(v.id) : null;
+    const name = isObj(v) ? text(v.name) : null;
+    return id && name
+      ? [{ id, name, viewType: (isObj(v) && text(v.viewType)) || "" }]
+      : [];
+  });
+  const invite = isObj(made.homeInvite) ? made.homeInvite : null;
+  const playbookId = invite ? text(invite.playbookId) : null;
+  const what = invite && isObj(invite.params) ? text(invite.params.what) : null;
+  return {
+    total,
+    byKind,
+    projects,
+    views,
+    workspaceId: text(made.workspaceId),
+    homeInvite: playbookId && what ? { playbookId, params: { what } } : null,
+  };
+}
+
+/** True when the run made something the section can show. */
+export function runMadeShown(made: RunMade | null): made is RunMade {
+  return (
+    !!made &&
+    (made.total > 0 || made.projects.length > 0 || made.views.length > 0)
+  );
+}
+
+/** Rows of a "What it made" list drawn before "Show all N". */
+export const MADE_ROWS_SHOWN = 5;
+
+/** The words of what the home's run answered (keys of `copy.ts`). */
+export type HomeNoticeKey =
+  | "made.home.opened"
+  | "made.home.proposed"
+  | "made.home.draft"
+  | "made.home.blocked"
+  | "made.home.notStarted"
+  | "made.home.failed";
+
+export interface HomeNotice {
+  key: HomeNoticeKey;
+  color: "default" | "success" | "warning" | "danger";
+  /** Its door: the run, the request, or the draft. */
+  href: string | null;
+  /** The pod's own reason, or the skills to enable, as a detail. */
+  detail: string | null;
+  skills: string[];
+  /** A run (or the request for one) exists: the button steps back. */
+  started: boolean;
+}
+
+/**
+ * What the page tells the person once the run door answered "Create this
+ * vault's home" (the run outcome is the health page's one reading,
+ * `runOutcome` / `runFailure`): running → its run; proposed → the request;
+ * draft → the draft; anything else says it did not start, and why.
+ */
+export function homeRunNotice(outcome: RunOutcome): HomeNotice {
+  const base = { href: null, detail: null, skills: [], started: false };
+  switch (outcome.kind) {
+    case "opened":
+      return {
+        ...base,
+        key: "made.home.opened",
+        color: "success",
+        href: outcome.href,
+        started: true,
+      };
+    case "proposed":
+      return {
+        ...base,
+        key: "made.home.proposed",
+        color: "default",
+        href: outcome.href,
+        started: true,
+      };
+    case "draft":
+      return {
+        ...base,
+        key: "made.home.draft",
+        color: "default",
+        href: outcome.href,
+        started: true,
+      };
+    case "blocked":
+      return {
+        ...base,
+        key: "made.home.blocked",
+        color: "warning",
+        skills: outcome.skills,
+        detail: outcome.skills.length > 0 ? null : outcome.detail,
+      };
+    case "notStarted":
+      return {
+        ...base,
+        key: "made.home.notStarted",
+        color: "warning",
+        detail: outcome.detail,
+      };
+    case "failed":
+      return {
+        ...base,
+        key: "made.home.failed",
+        color: "danger",
+        detail: outcome.detail,
+      };
+  }
 }

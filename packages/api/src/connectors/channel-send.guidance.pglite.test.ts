@@ -74,13 +74,19 @@ vi.mock("./index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getMessagingConnector: async () => h.connector,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (payload: Record<string, unknown>) => {
-    h.events.push(payload);
-  },
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  // `external_message.sent` is OWED with the send's row (W-b): read as owed.
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => h.events.push(f)),
+    emitSideEffects: async (payload: Record<string, unknown>) => {
+      h.events.push(payload);
+    },
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 vi.mock("../utils/domain-mutation.js", () => ({
   recordDomainMutation: async () => ({ id: "evt" }),
 }));

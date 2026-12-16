@@ -1022,7 +1022,6 @@ async function readProducedKind(
 /** Produced-kind reads in flight at once — a pod with 17 spaces stays polite. */
 export const HOME_KIND_CONCURRENCY = 6;
 
-/** `fn` over `items`, at most `limit` at once, results in input order. */
 /** The person's own Home last-seen stamp (the `user` access rule floors it). */
 async function readHomeLastSeen(ctx: HomesCtx): Promise<string | null> {
   const row = await scopedDb(AccessContext.from(ctx)).findFirst<
@@ -1031,6 +1030,7 @@ async function readHomeLastSeen(ctx: HomesCtx): Promise<string | null> {
   return row?.homeLastSeenAt ? row.homeLastSeenAt.toISOString() : null;
 }
 
+/** `fn` over `items`, at most `limit` at once, results in input order. */
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,

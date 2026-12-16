@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  CELL_FRAME_REVIEW_SANDBOX,
   CELL_FRAME_SANDBOX,
   CELL_MODULE_FRAME_SANDBOX,
   hostShowsMapSelection,
@@ -923,5 +924,37 @@ describe("several packs (decision d69849d3): a frame runs on its own pack's set"
     iframes(draw());
     expect(reads.manifestInputs.length).toBeGreaterThan(0);
     expect(reads.manifestInputs.every((i) => i === undefined)).toBe(true);
+  });
+});
+
+describe("a look previewed in review mode (the Look picker): it never acts as the live cell", () => {
+  const drawLook = (review?: boolean) =>
+    html(
+      <CellByKey
+        cellKey={BOARD}
+        identity={{ documentId: "d1" }}
+        workspaceId="ws-1"
+        title="Look"
+        fallback={FALLBACK}
+        roomDocumentId="d1"
+        {...(review
+          ? {
+              review: {
+                source: "pod" as const,
+                sample: async () => null,
+                withMyData: true,
+              },
+            }
+          : {})}
+      />
+    );
+
+  it("review: the frame runs in the review sandbox; without it, the module frame's own", () => {
+    expect(iframes(drawLook())[0]).toContain(
+      `sandbox="${CELL_MODULE_FRAME_SANDBOX}"`
+    );
+    const reviewed = iframes(drawLook(true));
+    expect(reviewed).toHaveLength(1);
+    expect(reviewed[0]).toContain(`sandbox="${CELL_FRAME_REVIEW_SANDBOX}"`);
   });
 });

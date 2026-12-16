@@ -162,11 +162,11 @@
             "enum": ["raw", "readable"]
           },
           "limit": {
-            "description": "Max content chars (slice)",
+            "description": "Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned.",
             "type": "number"
           },
           "offset": {
-            "description": "Chars to skip (nextOffset)",
+            "description": "Chars to skip (the previous `slice.nextOffset`)",
             "type": "number"
           }
         },
@@ -1042,7 +1042,7 @@
             "type": ["string", "null"]
           },
           "reads": {
-            "description": "An html page's declared reads: [{op, params?}] of window.synap.query; \"*\" = any. Others are refused.",
+            "description": "An html page's declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never \"*\"); in `params`, a value of \"*\" means any value of that param. Anything else is refused.",
             "type": "array"
           },
           "reasoning": {
@@ -1823,6 +1823,10 @@
               "type": "string"
             }
           },
+          "role": {
+            "description": "With agentIds or handToAgentId: the role (personality slug) they wear for this work.",
+            "type": "string"
+          },
           "templateId": {
             "description": "Optional playbook UUID it follows from the start (omitted: bound on facts, see the description; null skips the suggestions). With launch: the playbook to run.",
             "type": ["string", "null"]
@@ -2525,7 +2529,11 @@
             "type": "string"
           },
           "addAgentId": {
-            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
+            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
+            "type": "string"
+          },
+          "role": {
+            "description": "With addAgentId: the role (personality slug) it wears.",
             "type": "string"
           },
           "removeAgentId": {
@@ -10469,6 +10477,7 @@
         "correlationId": "sessions",
         "channelId": "sessions",
         "agentIds": "sessions",
+        "role": "sessions",
         "playbookName": "sessions",
         "handToAgentId": "sessions",
         "runner": "sessions",
@@ -10500,6 +10509,7 @@
         "expectedOutputs": "sessions",
         "addOutput": "sessions",
         "addAgentId": "sessions",
+        "role": "sessions",
         "removeAgentId": "sessions",
         "followPlaybookId": "sessions",
         "params": "sessions",

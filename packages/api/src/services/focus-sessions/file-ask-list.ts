@@ -13,6 +13,8 @@ import {
   type Ask,
 } from "@synap-core/types/ask";
 import {
+  ASK_OPEN_PER_SESSION_CAP,
+  ASK_PER_AGENT_PER_DAY_CAP,
   askEnvelopeProblems,
   FILE_ASK_REFUSAL_FIX,
   type FileAskRefusalCode,
@@ -89,6 +91,11 @@ export interface FileAskContext {
    * agent principal): check 2 says so when it reports their values.
    */
   entityWrittenByAgent?: ReadonlySet<string>;
+  /**
+   * How many questions this agent already asked today (A5): the day cap of
+   * the fold. Absent: only the session cap applies.
+   */
+  askedTodayByAgent?: number;
   /** The session the write files on (a question never matches its own slot). */
   sessionId?: string;
   /**
@@ -432,11 +439,104 @@ export function checkBeforeFiling<T extends ExpectedOutput>(
 ): T[] {
   const posedNow = posedBy(before, after);
   const at = (context.now ?? new Date()).toISOString();
-  return after.map((slot) =>
+  const checked = after.map((slot) =>
     posedNow(slot) && !slot.retiredAt
       ? (checkOne(slot, context, at) as T)
       : slot
   );
+  return foldOverCaps(before, checked, context, at);
+}
+
+/** A question the person sees now: still asked, not parked, not folded. */
+const visibleOpen = (o: ExpectedOutput) =>
+  o.owner === "human" &&
+  o.answer === undefined &&
+  !o.retiredAt &&
+  o.status !== "done" &&
+  !o.parkedAt &&
+  !o.foldedInto;
+
+export { withMoreLine } from "@synap-core/types/needs-you";
+
+/**
+ * THE FOLD (A5 friction, lead decision 14 Dec): a ROUTINE question an agent
+ * poses past a soft cap (more than {@link ASK_OPEN_PER_SESSION_CAP} open in
+ * the session, or more than {@link ASK_PER_AGENT_PER_DAY_CAP} asked today,
+ * when the door read it) is filed FOLDED under that agent's oldest open
+ * question of the session: owed, its own lapse and Wait, no card while the
+ * head is asked (`isFoldedHidden`). A commitment is never folded; with no
+ * head it is filed as asked. The current head's card says "+N more" (the
+ * owed projection derives it, `foldedBehind`). Pure.
+ */
+function foldOverCaps<T extends ExpectedOutput>(
+  before: readonly ExpectedOutput[],
+  after: T[],
+  context: FileAskContext,
+  at: string
+): T[] {
+  const posedNow = posedBy(before, after);
+  const out = [...after];
+  let open = out.filter((o) => visibleOpen(o) && !posedNow(o)).length;
+  let today = context.askedTodayByAgent;
+  let folded = false;
+  for (let i = 0; i < out.length; i++) {
+    const q = out[i]!;
+    if (!posedNow(q) || !visibleOpen(q)) continue;
+    open += 1;
+    if (today !== undefined) today += 1;
+    const over =
+      open > ASK_OPEN_PER_SESSION_CAP ||
+      (today !== undefined && today > ASK_PER_AGENT_PER_DAY_CAP);
+    const asker = q.askedBy;
+    if (!over || !asker) continue;
+    if (effectiveAskStakes({ ask: (q.ask as Ask) ?? null }) === "commitment")
+      continue;
+    const head = out
+      .filter(
+        (o, j) =>
+          j !== i &&
+          visibleOpen(o) &&
+          o.askedBy === asker &&
+          typeof o.key === "string" &&
+          o.key.length > 0 &&
+          (!posedNow(o) || j < i)
+      )
+      .sort((a, b) => {
+        const pa = posedNow(a) ? 1 : 0;
+        const pb = posedNow(b) ? 1 : 0;
+        if (pa !== pb) return pa - pb;
+        const sa = typeof a.owedSince === "string" ? a.owedSince : "";
+        const sb = typeof b.owedSince === "string" ? b.owedSince : "";
+        return sa < sb ? -1 : sa > sb ? 1 : 0;
+      })[0];
+    if (!head) continue;
+    out[i] = { ...q, foldedInto: { key: head.key!, at } } as T;
+    open -= 1;
+    folded = true;
+  }
+  // The "+N more" line is DERIVED on read (`foldedBehind`, the owed
+  // projection), never stored: whichever question is the head now says it.
+  void folded;
+  return out;
+}
+
+/** The questions this write folded, each with the head it went under. Pure. */
+export function foldedBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): Array<{ label: string; head: string }> {
+  const was = new Set(before.filter((o) => o?.foldedInto).map((o) => o.label));
+  return after
+    .filter((o) => !!o?.foldedInto && !was.has(o.label))
+    .map((o) => {
+      const head = after.find((h) => h?.key === o.foldedInto!.key);
+      return { label: o.label, head: head?.label ?? o.foldedInto!.key };
+    });
+}
+
+/** What the door says for {@link foldedBeforeFiling}. */
+export function foldedMessage(q: { label: string; head: string }): string {
+  return `"${q.label}" was folded under "${q.head}": you are past a soft cap of questions, so the person sees it once that one is answered or closed (it keeps its own lapse). Ask fewer, or fold them into one.`;
 }
 
 /** One question the pod did not ask, and why: what the door says back. */

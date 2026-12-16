@@ -35,6 +35,8 @@ export const en = {
   "toast.failed": "Couldn’t save the default: {reason}",
   "toast.noSpace": "Couldn’t save: you aren’t a member of any space.",
   "failed.basic": "Show the basic look",
+  // The chip's last item: the document's Look picker (Look picker slice 2).
+  "switch.changeLook": "Change look…",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -60,6 +62,7 @@ export const fr: Catalog<typeof en> = {
   "toast.noSpace":
     "Impossible d’enregistrer : vous n’êtes membre d’aucun espace.",
   "failed.basic": "Afficher la version basique",
+  "switch.changeLook": "Changer l’affichage…",
 };
 
 /** The switch's translator, in the ambient catalog locale. */

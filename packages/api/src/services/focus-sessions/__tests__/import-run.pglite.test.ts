@@ -47,6 +47,7 @@ const OTHER = "user-2";
 const DDL = `
   create table focus_sessions (
     id uuid primary key default gen_random_uuid(), user_id text not null,
+    title varchar(200),
     goal text not null default '', status text not null default 'active',
     workspace_id text, metadata jsonb not null default '{}'::jsonb
   );
@@ -57,6 +58,7 @@ const DDL = `
   );
   create table proposals (
     id uuid primary key default gen_random_uuid(), session_id uuid,
+    workspace_id uuid,
     status text not null, data jsonb not null default '{}'::jsonb,
     created_at timestamptz not null default now()
   );
@@ -524,6 +526,92 @@ describe("readImportRun", () => {
     expect(view.reimport).toMatchObject({ unchanged: 3, changed: 0 });
     expect(view.counts).toMatchObject({ source: 3, unchanged: 3, staged: 0 });
     expect(view.counts.unaccounted).toBe(0);
+  });
+
+  it("what an approved vault import made: records by kind, its projects and views as doors", async () => {
+    const run = await session({ intake: { door: "import" } });
+    // Pending: nothing made yet.
+    await proposal(run, "pending", {
+      operations: [{ op: "create_entity", ref: "x", profileSlug: "note" }],
+    });
+    const before = await read(run);
+    if (!before || before.status !== "import") throw new Error("not import");
+    expect(before.made).toBeNull();
+
+    await proposal(run, "approved", {
+      operations: [
+        { op: "create_entity", ref: "src0", profileSlug: "note" },
+        { op: "create_entity", ref: "src1", profileSlug: "note" },
+        { op: "create_entity", ref: "e0", profileSlug: "person" },
+        // Linked to a record the pod held: not made by this run.
+        { op: "create_entity", ref: "e1", profileSlug: "person" },
+        // Unticked: never materialized.
+        { op: "create_entity", ref: "e2", profileSlug: "task" },
+        { op: "create_project", ref: "vproject0", name: "WineSafe" },
+        { op: "create_view", ref: "vview0", name: "Notes", viewType: "list" },
+        { op: "create_view", ref: "vview1", name: "Off", viewType: "list" },
+      ],
+      vaultStructure: {
+        projects: [
+          {
+            ref: "vproject0",
+            name: "WineSafe",
+            folder: "P/WineSafe",
+            notes: 2,
+            signal: "frontmatter",
+            tickedByDefault: true,
+            existingProjectId: null,
+            viewRef: null,
+          },
+        ],
+        views: [
+          {
+            ref: "vview0",
+            name: "Notes",
+            viewType: "list",
+            basis: "kind",
+            records: 2,
+            tickedByDefault: true,
+          },
+          {
+            ref: "vview1",
+            name: "Off",
+            viewType: "list",
+            basis: "kind",
+            records: 2,
+            tickedByDefault: false,
+          },
+        ],
+      },
+      materialized: {
+        byOp: {
+          src0: { op: "create_entity", entityId: "n0" },
+          src1: { op: "create_entity", entityId: "n1" },
+          e0: { op: "create_entity", entityId: "p0" },
+          e1: { op: "create_entity", entityId: "p1", linked: true },
+          vproject0: {
+            op: "create_project",
+            projectId: "proj-1",
+            linked: false,
+          },
+          vview0: { op: "create_view", viewId: "view-1" },
+        },
+      },
+    });
+    const view = await read(run);
+    if (!view || view.status !== "import") throw new Error("not import");
+    expect(view.made).toEqual({
+      total: 3,
+      byKind: [
+        { kind: "note", n: 2 },
+        { kind: "person", n: 1 },
+      ],
+      projects: [{ id: "proj-1", name: "WineSafe", reused: false }],
+      views: [{ id: "view-1", name: "Notes", viewType: "list" }],
+      // No space: no home to invite an AI to draw.
+      workspaceId: null,
+      homeInvite: null,
+    });
   });
 
   it("answers not_import for another session, null for a session the caller cannot read", async () => {

@@ -102,6 +102,25 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
 
 /** A kind read under several keys: one real-shaped row per extra key. */
 const KEYED: Record<string, ProposalReadingRow> = {
+  // A computer's ask that an agent already working on it also wear a role
+  // (0530): the role it is given, read as a duty.
+  "agent/wear_role": {
+    targetType: "agent",
+    targetId: "00000000-0000-4000-8000-0000000000a1",
+    targetName: "Claude Code on devbox",
+    proposalType: "wear_role",
+    data: {
+      agentUserId: "00000000-0000-4000-8000-0000000000a1",
+      role: { slug: "reviewer", label: "Reviewer" },
+      duty: {
+        label: "Reviewer",
+        sentence: "Reads others’ work and says what must change; never ships.",
+        skills: [],
+        writeMode: "ask-first",
+        worker: true,
+      },
+    },
+  },
   "messaging.external.send": {
     ...FIXTURES.outbound,
     targetType: "channel",

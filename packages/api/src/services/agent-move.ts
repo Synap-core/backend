@@ -3,7 +3,8 @@
  * 29 Nov 2026, pod note 836e13e2; findings 12b90604, 36ae87bd).
  *
  * An agent's computer (`users.host_user_id`, 0320) is part of its identity
- * (creator, engine, computer, OS user, job: 0395's unique index), and it used
+ * (creator, engine, computer, OS user: 0530's unique index; the job left it
+ * in 0530, one agent per program per computer), and it used
  * to be written once: at creation, or by the one-time adoption onto a
  * person's ONLY computer (`adoptComputerlessAgent`). With two computers the
  * old computer-less agent was never moved, so every reconnect minted a
@@ -272,8 +273,8 @@ export async function moveAgentToComputer(
   const role = job ? (duty?.slug ?? null) : agent.agentRole;
   const name = agent.name;
 
-  // The place it takes must be free (0395's unique index, checked first so
-  // the refusal names the holder).
+  // The place it takes must be free (0530's unique index, checked first so
+  // the refusal names the holder). Its duty is not in it.
   const [holder] = await db
     .select({ id: users.id, name: users.name })
     .from(users)
@@ -285,12 +286,11 @@ export async function moveAgentToComputer(
         eq(users.agentType, agent.agentType),
         eq(users.isPersonalAgent, false),
         eq(users.hostUserId, machine.id),
-        seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat),
-        role ? eq(users.agentRole, role) : isNull(users.agentRole)
+        seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat)
       )
     )
     .limit(1);
-  if (holder) return taken(holder, engine, computerName, role);
+  if (holder) return taken(holder, engine, computerName);
 
   let updated: { id: string }[];
   try {
@@ -316,7 +316,7 @@ export async function moveAgentToComputer(
   } catch (err) {
     // A concurrent change took the place between the check and the write.
     if (/unique|duplicate/i.test(String((err as Error)?.message)))
-      return taken(null, engine, computerName, role);
+      return taken(null, engine, computerName);
     throw err;
   }
   if (updated.length === 0)
@@ -367,30 +367,28 @@ export async function moveAgentToComputer(
 }
 
 /**
- * The place is held. Say what frees it: a duty (same agent, same key) or
- * removing one of them. Never "retire" or "disconnect": a disconnected or
- * paused agent still holds its place (0395's index counts every row).
+ * The place is held. Say what frees it: removing one of them. A duty no
+ * longer does (0530: one agent per program per computer, whatever its duty).
+ * Never "retire" or "disconnect": a disconnected or paused agent still holds
+ * its place (0530's index counts every row).
  */
 function taken(
   holder: { id: string; name: string | null } | null,
   engine: string,
-  computerName: string,
-  role: string | null
+  computerName: string
 ): AgentMoveRefusal {
   const who = holder ? `${holder.name?.trim() || engine} (${holder.id})` : null;
   return refuse(
     "TAKEN",
-    role
-      ? `${who ?? `Another ${engine}`} already has this duty on ${computerName}. Give one of them another duty, or remove one of them.`
-      : `${who ?? `Another ${engine}`} already runs on ${computerName} in this place. To free it, give one of them a duty, or remove one of them: a duty keeps the same agent and key. Disconnecting or pausing an agent does not free its place.`,
+    `${who ?? `Another ${engine}`} already runs on ${computerName} in this place. To free it, remove one of them. Disconnecting or pausing an agent does not free its place.`,
     holder ? { agentUserId: holder.id, name: holder.name } : undefined
   );
 }
 
 /**
  * The person's agents that run on NO computer, oldest first: seat-less (a
- * seat names an OS user of a computer), of `agentType` and `role` when
- * named, never one reached through the Synap account (it runs on no
+ * seat names an OS user of a computer), of `agentType` when named, whatever
+ * their role (0530), never one reached through the Synap account (it runs on no
  * computer by design, its seat says so since 0400; this holds for one
  * whose key came before its seat). What the adoption and the device flow's
  * "Move your <engine> here" offer.
@@ -398,8 +396,6 @@ function taken(
 export async function computerlessAgentsOf(args: {
   creatorId: string;
   agentTypes?: readonly string[];
-  /** undefined = any job; null = the engine's plain agent only. */
-  role?: string | null;
 }): Promise<
   Array<{
     id: string;
@@ -431,11 +427,6 @@ export async function computerlessAgentsOf(args: {
             ? inArray(users.agentType, [...args.agentTypes])
             : drizzleSql`false`
           : undefined,
-        args.role === undefined
-          ? undefined
-          : args.role
-            ? eq(users.agentRole, args.role)
-            : isNull(users.agentRole),
         drizzleSql`NOT EXISTS (SELECT 1 FROM ${apiKeys} WHERE ${apiKeys.userId} = ${users.id} AND ${apiKeys.origin} = ${SYNAP_ACCOUNT_KEY_ORIGIN})`
       )
     )
@@ -477,8 +468,8 @@ export interface AgentMoveTargets {
     id: string;
     name: string;
     /**
-     * The agent already in its place there (same engine, OS user and job),
-     * so a move there is refused (TAKEN) unless it takes a job; null = free.
+     * The agent already in its place there (same engine and OS user, any
+     * duty: 0530), so a move there is refused (TAKEN); null = free.
      */
     holder: { id: string; name: string | null } | null;
   }>;
@@ -497,7 +488,6 @@ export async function agentMoveTargets(args: {
       createdByUserId: users.createdByUserId,
       hostUserId: users.hostUserId,
       hostSeat: users.hostSeat,
-      agentRole: users.agentRole,
     })
     .from(users)
     .where(eq(users.id, args.agentUserId))
@@ -533,7 +523,7 @@ export async function agentMoveTargets(args: {
     .map((m) => m.id)
     .filter((id) => id !== agent.hostUserId);
   // Who holds its place on each: the same check as the move's (its seat
-  // stays only when it runs on no computer; its job goes with it).
+  // stays only when it runs on no computer; its duty is not in the place).
   const seat = agent.hostUserId ? null : agent.hostSeat;
   const holders: Array<{
     id: string;
@@ -557,10 +547,7 @@ export async function agentMoveTargets(args: {
               eq(users.agentType, agent.agentType),
               eq(users.isPersonalAgent, false),
               inArray(users.hostUserId, targetIds),
-              seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat),
-              agent.agentRole
-                ? eq(users.agentRole, agent.agentRole)
-                : isNull(users.agentRole)
+              seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat)
             )
           );
   const holderOn = new Map<string, { id: string; name: string | null }>();

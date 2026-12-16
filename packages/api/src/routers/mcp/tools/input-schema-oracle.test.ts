@@ -64,6 +64,9 @@ const DECLARED_WORK =
 const DOCUMENT_ANCHOR =
   "a document carries its own look (Look picker slice 3, decisions 059ffd49 and 121fed9e, backend#1890): ANCHOR_KINDS gains `document`, after the manifest was frozen";
 
+const DOCUMENT_DOORS_HONEST =
+  "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -92,7 +95,15 @@ const TIMELINE_RANGE =
 const SUBJECT_KEY =
   "a question's subjectKey (A4, backend#1941): the subject the checks before filing compare (answered already, asked again), after the manifest was frozen";
 
+const HAND_ROLE =
+  "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_start_session.properties.role": HAND_ROLE,
+  "synap_update_session.properties.role": HAND_ROLE,
+  "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
+  "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.pr.description": TIMELINE_RANGE,

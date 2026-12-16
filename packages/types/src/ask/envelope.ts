@@ -91,6 +91,11 @@ export const AskSlotWireFieldsSchema = z.object({
   mergedInto: AskMergedIntoSchema.optional(),
   /** RECEIPT: filed parked (A4 check 3), never an asker's. */
   parkedAt: z.string().min(1).max(40).optional(),
+  /** RECEIPT: folded under the asker's head question (A5), never an asker's. */
+  foldedInto: z
+    .object({ key: z.string().min(1).max(80), at: z.string().min(1).max(40) })
+    .strict()
+    .optional(),
 });
 
 // ─── Refusals ───────────────────────────────────────────────────────────────
@@ -464,6 +469,11 @@ export function askEnvelopeProblems(
 }
 
 // ─── What the door answers ──────────────────────────────────────────────────
+
+/** The soft cap of open questions per session (§11.4 Friction; a DEFAULT). */
+export const ASK_OPEN_PER_SESSION_CAP = 3;
+/** The soft cap of questions one agent asks a day (§11.4 Friction; a DEFAULT). */
+export const ASK_PER_AGENT_PER_DAY_CAP = 8;
 
 /** What filing one more question costs, said back on every result (§11.4 Friction). */
 export interface AskCost {
