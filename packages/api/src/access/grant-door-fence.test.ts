@@ -1649,6 +1649,27 @@ describe("the needs-you door: an app reads what needs the person, narrowed", () 
     expect(restDoorAllowed("GET", "/needs-you", all)).toBe(true);
   });
 
+  it("the paging params (fold, offset, detail) widen nothing: the fence reads the tool and the route, not their arguments", () => {
+    // Paging reads through the SAME `signals.needsYou`, so the halves a
+    // narrowed key does not read stay withheld on every page (pinned by
+    // `intent-surfaces.needs-you.app-grant.pglite.test.ts`).
+    const narrowed = app("session.read");
+    expect(
+      mcpToolAllowed(toolDefinition("synap_needs_you")?.access, narrowed)
+    ).toBe(false);
+    const all = key({
+      permissions: [
+        "session.read",
+        "proposal.read",
+        "channel.read",
+        "entity.read",
+      ],
+    });
+    expect(mcpToolAllowed(toolDefinition("synap_needs_you")?.access, all)).toBe(
+      true
+    );
+  });
+
   it("the whole read: a person, a full key, a key reading every subject unbounded — never a pinned one", () => {
     expect(needsYouReadableWhole(null)).toBe(true);
     expect(needsYouReadableWhole(key({ permissions: ["*"] }))).toBe(true);

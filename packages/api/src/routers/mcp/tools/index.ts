@@ -185,6 +185,10 @@ import {
   WAIT_MAX_SECONDS,
 } from "../../../services/focus-sessions/wait-for-answers.js";
 import { SESSION_CHANGE_KINDS } from "../../../services/focus-sessions/session-changes.js";
+import {
+  NEEDS_YOU_DETAILS,
+  NEEDS_YOU_FOLD_KEYS,
+} from "../../../services/signals/needs-you-page.js";
 import { REVIEW_PACKAGES } from "@synap-core/types/proposals/review-package";
 import { TRACK_PARTICIPANT_ACTIONS } from "../handlers/track-participants.js";
 import {
@@ -3811,13 +3815,15 @@ export function toolDefinitions() {
       name: "synap_needs_you",
       group: "sessions",
       access: fence.READS(...fence.NEEDS_YOU_SUBJECTS),
+      narrow:
+        "Read one fold at a time: `fold` (needs_you first) with `detail: 'lean'`, then `offset: paging.nextOffset`; or only one session with `sessionId`.",
       annotations: {
         title: "What needs the person",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
+        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first. Too many rows for one reply: pass `fold` (one fold as a page: `rows` is then its list and `paging.nextOffset` the next `offset`), optionally `detail: 'lean'`. Each page re-reads the attention, so the queue can move between pages.",
       input: z.object({
         workspaceId: z
           .string()
@@ -3838,7 +3844,27 @@ export function toolDefinitions() {
         limit: z
           .number()
           .optional()
-          .describe("Rows per fold (default 100, max 200)."),
+          .describe(
+            "Rows per fold (default 100, max 200); with `fold`, rows per page."
+          ),
+        fold: z
+          .enum(NEEDS_YOU_FOLD_KEYS)
+          .optional()
+          .describe(
+            "Optional: read ONE fold as a page (needs_you is the headline). The reply's `rows` is then that fold's list, with `paging` {fold, total, offset, nextOffset?}; the other folds are in `count.folds`. Omit: every fold, as always."
+          ),
+        offset: z
+          .number()
+          .optional()
+          .describe(
+            "With `fold`: the row to start at; pass the reply's `paging.nextOffset` to read on."
+          ),
+        detail: z
+          .enum(NEEDS_YOU_DETAILS)
+          .optional()
+          .describe(
+            "`lean`: only what a triager reads (id = session + slot, title, why, class, priority, wait, age), about ten times more rows per page. Default `full`."
+          ),
       }),
     }),
     defineTool({
