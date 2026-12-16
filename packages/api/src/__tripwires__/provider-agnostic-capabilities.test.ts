@@ -60,10 +60,12 @@ describe("tripwire: providers are data-driven, not hardcoded", () => {
       );
       for (const p of providers) declared.push([p, t.key]);
     }
-    // Non-vacuous: Google, GitHub, Notion, Slack... connect through Nango.
+    // Non-vacuous: Google, Notion, Slack... connect through Nango. CI reads the
+    // catalog at the app-bases pin (sibling-pins.json), which can predate a
+    // capability (the 1 Dec pin has no `github`): name only long-standing ones.
     expect(declared.length).toBeGreaterThanOrEqual(5);
     expect(declared.map(([p]) => p)).toEqual(
-      expect.arrayContaining(["google", "github", "notion"])
+      expect.arrayContaining(["google", "notion"])
     );
     for (const [provider, key] of declared) {
       expect(pickProviderTemplate(provider, templates), provider).toEqual({
