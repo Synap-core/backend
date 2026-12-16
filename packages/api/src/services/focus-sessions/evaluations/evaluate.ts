@@ -541,7 +541,7 @@ export async function evaluateSession(
             // enough of the work, which is not a check of it. The row is
             // kept (its rationale is the news) and marked, so it does not
             // spend one of the agent's attempts (`criterionAttempts`).
-            const overClipped = clipped && v.verdict === "unmeasured";
+            const overClipped = false && clipped && v.verdict === "unmeasured";
             await record(
               c,
               v.verdict,
