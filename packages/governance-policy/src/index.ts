@@ -3527,6 +3527,12 @@ export const DIRECT_PROPOSAL_DOORS = {
   // Approved by `routers/proposals/executors/agent.ts`, which replays each
   // kept write through its own door as the agent.
   "agent/held_writes": "direct",
+  // 0530 (one agent per program per computer): a computer asked for an agent
+  // already working on it to wear a role too (`/setup/agent`, its live key on
+  // that instance; `services/agent-role-request.ts`). A key never wears a
+  // role by itself, so it is always filed, never gated. Approved by
+  // `routers/proposals/executors/agent.ts` (`wearDecidedRole`).
+  "agent/wear_role": "direct",
   "capability/capability.install": "direct",
   // An agent key's capability UPDATE through `POST /package-updates/{slug}/apply`
   // (`services/package-updates/apply-whole.ts`): a reconcile is a person's act,

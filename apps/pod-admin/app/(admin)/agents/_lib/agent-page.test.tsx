@@ -237,59 +237,35 @@ describe("/agents/[id] — Move to a computer", () => {
     expect(text(html)).toContain("Runs on no computer.");
   });
 
-  // The founder's dead end (29 Nov 2026): "Retire it" freed nothing, and a
-  // computer-less agent had no Job section. A held place shows the way out.
+  // The founder's dead end (29 Nov 2026): "Retire it" freed nothing. Since
+  // 0530 a duty frees nothing either (one agent per program on a computer):
+  // a held place says so and opens the holder, to move or remove it.
   const HOLDER = {
     id: "77777777-7777-4777-8777-777777777777",
     name: "Claude Code",
   };
-  const taken = (mayGiveJob: boolean) =>
-    renderToStaticMarkup(
-      <AgentMoveTaken
-        holder={HOLDER}
-        computerName="MacBook-Pro"
-        mayGiveJob={mayGiveJob}
-        jobRole={null}
-        onJobRole={() => undefined}
-        pending={false}
-        error={null}
-        onGiveJob={() => undefined}
-      />
-    );
 
-  it("a held place says what frees it, and its owner gives it a duty from the picker and moves it", () => {
+  it("a held place says one agent per program, and opens the holder to move or remove it", () => {
     h.answers.set("agentUsers.duties", { duties: OFFICIAL_AGENT_DUTIES });
-    const html = taken(true);
+    const html = renderToStaticMarkup(
+      <AgentMoveTaken holder={HOLDER} computerName="MacBook-Pro" />
+    );
     const page = text(html);
     expect(page).toContain(
-      "Claude Code already runs on MacBook-Pro in this place. To free it, give one of them a duty, or remove one of them."
+      "Claude Code already runs on MacBook-Pro: one agent per program on a computer, whatever its duties."
+    );
+    expect(page).toContain(
+      "first move Claude Code to another computer, or remove it, from its page."
     );
     expect(page).toContain("doesn’t free its place");
     expect(page).not.toMatch(/retire/i);
-    expect(page).toContain("Its duty on MacBook-Pro");
-    // The ONE picker, not free text: each duty with its sentence.
-    expect(html).toContain('data-testid="duty-picker"');
-    expect(page).toContain("Reviewer");
-    expect(page).toContain(
-      "Reads others’ work and says what must change; never ships."
-    );
-    expect(page).toContain("Add a duty…");
-    expect(html).not.toContain("e.g. CRM worker");
-    expect(page).toContain("Same agent and key: nothing is reconnected.");
-    expect(page).toContain("Give it this duty and move it");
-    // Or give the holder a duty, on its own page's Duty section.
-    expect(html).toContain(`href="/agents/${HOLDER.id}#job"`);
-    expect(page).toContain("Or give Claude Code a duty");
-    h.answers.delete("agentUsers.duties");
-  });
-
-  it("a pod admin who does not own it opens the holder, with no duty to give", () => {
-    const html = taken(false);
-    const page = text(html);
+    // No duty frees a place: no picker, no "give it this duty and move it".
+    expect(html).not.toContain('data-testid="duty-picker"');
     expect(page).not.toContain("Give it this duty and move it");
-    expect(page).not.toContain("Its duty on");
+    expect(page).not.toContain("give one of them a duty");
     expect(html).toContain(`href="/agents/${HOLDER.id}"`);
     expect(page).toContain("Open Claude Code");
+    h.answers.delete("agentUsers.duties");
   });
 });
 

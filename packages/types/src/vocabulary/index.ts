@@ -536,6 +536,10 @@ const ACTION_VERB_ROWS = {
   // taking them back out (a `belongs_to_project` link delete). One verb pair
   // for the act a person names "filing"; never "Link"/"Delete".
   file_entities: { imperative: "File", past: "Filed" },
+  // A computer's ask that an agent already working on it also wear a role
+  // (`agent/wear_role`, 0530). With the preposition below it reads "Add a
+  // role for "Claude Code on devbox"": the role itself is the reading's body.
+  wear_role: { imperative: "Add a role", past: "Added a role" },
   // An agent's held-writes pack (`agent/held_writes`, past its daily write
   // ceiling): a state the writes are in, not a verb a person performs, so both
   // moods read the same. Titled as a LEAD (`ACTION_TITLE_LEADS`): "Writes held
@@ -761,6 +765,7 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   session_narrative_update: "of",
   refresher_section_update: "in",
   widen_scopes: "for",
+  wear_role: "for",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**

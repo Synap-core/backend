@@ -64,6 +64,7 @@ export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
 export * from "./utils/reserved-profile-slugs.js";
+export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
 export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";

@@ -206,12 +206,7 @@ export const en = {
   "move.failed": "Couldn’t read the computers it can move to.",
   "move.retry": "Retry",
   "move.taken":
-    "{holder} already runs on {computer} in this place. To free it, give one of them a duty, or remove one of them. Disconnecting or pausing an agent doesn’t free its place.",
-  "move.takenJob":
-    "Another agent already has this duty on {computer}. Choose another duty.",
-  "move.job.label": "Its duty on {computer}",
-  "move.job.action": "Give it this duty and move it",
-  "move.holderJob": "Or give {holder} a duty",
+    "{holder} already runs on {computer}: one agent per program on a computer, whatever its duties. To move this one there, first move {holder} to another computer, or remove it, from its page. Disconnecting or pausing an agent doesn’t free its place.",
   "move.openHolder": "Open {holder}",
   "rules.failed": "The automations around it couldn’t be read.",
   "rules.openProposal": "Open the proposal",
@@ -512,12 +507,7 @@ export const fr: Catalog<typeof en> = {
   "move.failed": "Impossible de lire les ordinateurs où il peut aller.",
   "move.retry": "Réessayer",
   "move.taken":
-    "{holder} tourne déjà sur {computer} à cette place. Pour la libérer, donnez une fonction à l’un des deux, ou supprimez l’un d’eux. Déconnecter ou mettre en pause un agent ne libère pas sa place.",
-  "move.takenJob":
-    "Un autre agent a déjà cette fonction sur {computer}. Choisissez-en une autre.",
-  "move.job.label": "Sa fonction sur {computer}",
-  "move.job.action": "Lui donner cette fonction et le déplacer",
-  "move.holderJob": "Ou donner une fonction à {holder}",
+    "{holder} tourne déjà sur {computer} : un seul agent par programme sur un ordinateur, quelles que soient ses fonctions. Pour y déplacer celui-ci, déplacez d’abord {holder} vers un autre ordinateur, ou supprimez-le, depuis sa page. Déconnecter ou mettre en pause un agent ne libère pas sa place.",
   "move.openHolder": "Ouvrir {holder}",
   "rules.failed": "Les automatisations autour n’ont pas pu être lues.",
   "rules.openProposal": "Ouvrir la proposition",
