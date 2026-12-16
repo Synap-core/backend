@@ -30,6 +30,11 @@
  */
 
 import { presenceInput } from "../utils/presence-input.js";
+import {
+  podAppApprovalId,
+  presenceProofSchema,
+} from "@synap-core/types/presence";
+import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { AppAccessInputSchema } from "../services/app-access-input.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -531,7 +536,8 @@ export const appsRouter = router({
    * their own spaces. Named by its client id (from a member's connection, or
    * typed) or by the host it redirects to (an AI client that registers
    * itself, such as claude.ai). Its document is read again now: the approval
-   * holds for that document only. A person's act, freshly signed in.
+   * holds for that document only. A person's act, freshly signed in, with
+   * a proof of presence for this approval (`pod_app_approval`).
    */
   adminApprovePodApp: podAdminProcedure
     .use(requireFreshAuthentication)
@@ -541,12 +547,27 @@ export const appsRouter = router({
         redirectHost: z.string().min(1).max(260).optional(),
         // Narrows what it may do; omitted = everything it declares.
         permissions: z.array(z.string().min(1).max(200)).max(256).optional(),
+        /**
+         * Proof of presence (W3) for THIS approval (`pod_app_approval`,
+         * `podAppApprovalId`): every member then connects the app with no
+         * screen and no proof of their own, so the proof their consent would
+         * have asked is asked here, once.
+         */
+        presence: presenceProofSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       refuseAgentCredential(ctx, "approve an app for the pod");
+      const { presence, ...approval } = input;
+      await assertPresenceForRequest({
+        userId: ctx.userId,
+        kind: "pod_app_approval",
+        id: await podAppApprovalId(approval),
+        proof: presence ?? null,
+        door: "trpc.apps.adminApprovePodApp",
+      });
       return adminPolicyView(
-        await approvePodAppFor({ ...input, adminUserId: ctx.userId })
+        await approvePodAppFor({ ...approval, adminUserId: ctx.userId })
       );
     }),
 

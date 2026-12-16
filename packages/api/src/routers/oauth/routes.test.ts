@@ -228,6 +228,11 @@ const appConnect = vi.hoisted(() => ({
   reuse: vi.fn(),
   isPodAppAgent: vi.fn(),
 }));
+// A total factor, by choice: `importOriginal` would load the real
+// app-connect.ts, whose graph (`@synap/database/*` subpaths, the permission
+// check) this file's hand-made `@synap/database` stub cannot serve. So every
+// name consent.ts imports from it is named here, and the ratchet
+// (`total-mock-missing-export-ratchet`) fails when one is missing.
 vi.mock("../../services/app-connect.js", () => ({
   connectOAuthApp: (args: unknown) => appConnect.connect(args),
   mintAppOAuthAccessKey: (args: unknown) => appConnect.mint(args),
@@ -241,6 +246,9 @@ vi.mock("../../services/app-connect.js", () => ({
   currentOAuthApproval: async () => [],
   // The consent saves v2 (W3d): no connection yet, an empty offer.
   currentOAuthAppApproval: async () => null,
+  // A pod-approved app's held connection (decision 15a58e96): never reached
+  // here (no connection is held), named so the import resolves.
+  approvalGivesAnything: () => false,
   connectOAuthAppAccess: (args: unknown) => appConnect.connect(args),
   appAccessOffer: async () => ({
     asked: { permissions: [], templates: [] },

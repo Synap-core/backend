@@ -1657,9 +1657,9 @@ export async function decideOAuthAuthorization(
   // client's KIND is known from the pod's own record, never from the input,
   // before any code or app exists. "Sign in with Synap" (`app`: an app signing
   // the person in, no AI and no key) is unchanged. A pod-approved app asks
-  // none: the setup act is the pod admin's approval (a fresh sign-in,
-  // `apps.adminApprovePodApp`), and what the person is given is only that
-  // approval within their own spaces.
+  // none: the setup act is the pod admin's approval (a fresh sign-in and
+  // its own proof, `apps.adminApprovePodApp`), and what the person is given
+  // is only that approval within their own spaces.
   if (req.client.clientKind !== "app" && !podApproved) {
     await assertPresenceForRequest({
       userId: caller.id,
