@@ -83,6 +83,7 @@
     "playbooks.enrollments.enroll",
     "playbooks.enrollments.unenroll",
     "playbooks.setRunChoice",
+    "podHealth.setHoldResumeEvaluation",
     "preferences.setIntelligenceService",
     "preferences.updateViewMode",
     "propertyDefs.changeLifecycleOptions",
