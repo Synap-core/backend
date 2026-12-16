@@ -26,8 +26,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { podSessionIdFromBody, type PullRequestEvent } from "@synap-core/types";
-import type { FixesFindingOutcome } from "../finding-loop/fixes-finding.js";
+import type { PullRequestEvent } from "@synap-core/types";
 import type { MergeSweepOutcome } from "./merge-sweeper.js";
 
 const logger = createLogger({ module: "dev-loop/sweep-notice" });
@@ -121,79 +120,6 @@ export async function postSweepNotices(p: {
     logger.error(
       { err, eventId: p.eventId },
       "PR sweeper: posting the verdict to the session room failed"
-    );
-  }
-}
-
-/**
- * The one room line for what a merged PR's `Fixes-finding:` lines did, or
- * null when it tells nothing new (every finding already settled and its
- * evidence already named the PR: a replay). Pure.
- */
-export function fixesFindingNoticeLine(
-  event: PullRequestEvent,
-  outcomes: readonly FixesFindingOutcome[]
-): string | null {
-  // A replay (already fixed, the PR already in its evidence) says nothing new.
-  const said = outcomes.filter(
-    (o) =>
-      !(
-        o.result === "already_settled" &&
-        !o.evidenceAppended &&
-        o.fromCategory === "done"
-      )
-  );
-  if (said.length === 0) return null;
-  const name = (o: FixesFindingOutcome) =>
-    o.findingId
-      ? `${o.findingId.slice(0, 8)}${o.title ? ` "${o.title.slice(0, 80)}"` : ""}`
-      : o.named;
-  const parts = said.map((o) => {
-    switch (o.result) {
-      case "fixed":
-        return `${name(o)} moved from ${o.from ?? "?"} to fixed`;
-      case "proposed":
-        return `${name(o)}: the move to fixed waits on review`;
-      case "already_settled":
-        return o.evidenceAppended
-          ? `${name(o)} was already ${o.from ?? "settled"}: the PR was added to its evidence`
-          : `${name(o)} is ${o.from ?? "settled"}: left untouched`;
-      case "not_default_base":
-        return `${o.named}: not moved, ${clause(o.reason ?? "not merged into the default branch")}`;
-      case "not_found":
-        return `${o.named}: no finding you can see has this id`;
-      default:
-        return `${name(o)}: not moved (${o.result}${o.reason ? `: ${clause(o.reason)}` : ""})`;
-    }
-  });
-  return `${prName(event)} Fixes-finding: ${parts.join("; ")}.`;
-}
-
-/**
- * Post the Fixes-finding verdict to the room of the session the PR body
- * names (`Pod session:`), as the pod. No named session: the verdict is in the
- * job result and the log only. Never throws.
- */
-export async function postFixesFindingNotice(p: {
-  event: PullRequestEvent;
-  eventId: string;
-  outcomes: readonly FixesFindingOutcome[];
-}): Promise<void> {
-  const line = fixesFindingNoticeLine(p.event, p.outcomes);
-  const sessionId = podSessionIdFromBody(p.event.body);
-  if (!line || !sessionId) return;
-  try {
-    const { postSessionNotice } =
-      await import("../agent-dispatch/binding-call.js");
-    await postSessionNotice(
-      sessionId,
-      line,
-      `dev-loop:${p.eventId}:${sessionId}:fixes-finding`
-    );
-  } catch (err) {
-    logger.error(
-      { err, eventId: p.eventId },
-      "Fixes-finding: posting the verdict to the session room failed"
     );
   }
 }

@@ -1671,7 +1671,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         content?: string;
         properties?: Record<string, unknown>;
         existingEntityId?: string;
-        /** Records this item is not the same as (near-twin refusal, `finding`). */
+        /** Records this item is not the same as (near-twin refusal, `aiPosture.nearTwin`). */
         distinctFrom?: string[];
         facets?: Array<{
           profileSlug: string;

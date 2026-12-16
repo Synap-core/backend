@@ -44,8 +44,8 @@ export type DuplicateSubjectType = "entity" | "playbook" | "project" | "kind";
  *  - `similar_name`  — near-identical name tokens (projects only, today);
  *  - `similar_claim` — the same claim in other words: the item's text is
  *                      close to the record's stored embedding (kinds with a
- *                      near-twin policy only, today `finding`; api
- *                      `services/finding-loop/policy.ts`).
+ *                      near-twin posture only: `aiPosture.nearTwin`, api
+ *                      `services/duplicates/near-twin.ts`).
  */
 export type DuplicateMatchReason =
   "same_identity" | "same_name" | "similar_name" | "similar_claim";

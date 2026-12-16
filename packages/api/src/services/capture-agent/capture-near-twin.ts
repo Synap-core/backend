@@ -1,13 +1,15 @@
 /**
  * What a capture graph does with an item refused onto an open near-twin
- * (founder decision a74280cf; the detection is `finding-loop/near-twin.ts`,
- * asked through THE duplicate door). Pure, so the words the caller reads and
- * the op the graph files are tested without a database:
+ * (founder decision a74280cf; the detection is `duplicates/near-twin.ts`,
+ * asked through THE duplicate door, configured by the kind's
+ * `aiPosture.nearTwin`). Pure, so the words the caller reads and the op the
+ * graph files are tested without a database:
  *  - {@link nearTwinRefusal}: the refusal, recorded before the item is
  *    turned into a link onto the twin;
  *  - {@link nearTwinEvidenceOps}: one `update_entity` op per twin that
- *    appends the refused item's evidence to the twin's, filed in the SAME
- *    graph (governed with it, undone with it);
+ *    appends the refused item's evidence to the posture's `appendTo`
+ *    property of the twin, filed in the SAME graph (governed with it, undone
+ *    with it);
  *  - {@link nearTwinWarnings}: one sentence per refusal for `warnings[]`;
  *  - {@link withoutDeclaredDistinct}: a check without the twins the caller
  *    declared distinct (`distinctFrom`).
@@ -17,15 +19,17 @@ import type {
   CompositeProposalOperation,
   DuplicateCheck,
 } from "@synap-core/types/proposals";
+import type { NearTwinPosture } from "@synap-core/types/profiles/ai-posture";
 import type { CaptureGraphEntity } from "../../routers/hub-protocol/rest/_capture-graph-dedup.js";
-import { EVIDENCE_MAX_CHARS } from "../finding-loop/policy.js";
-import { nearTwinBody, type NearTwin } from "../finding-loop/near-twin.js";
+import { nearTwinBody, type NearTwin } from "../duplicates/near-twin.js";
 
 export interface NearTwinRefusal {
   forRef: string;
   forTitle: string | null;
   twin: Pick<NearTwin, "id" | "title" | "status" | "similarity">;
-  /** The twin's evidence as read, and what the refused item adds to it. */
+  /** Where the evidence goes on the twin (the posture's `appendTo`); absent: nowhere. */
+  appendTo?: NonNullable<NearTwinPosture["appendTo"]>;
+  /** The twin's value of that property as read, and what the refused item adds to it. */
   evidenceBefore: string | null;
   evidenceAdded: string | null;
 }
@@ -33,12 +37,14 @@ export interface NearTwinRefusal {
 /** The refusal of `item` onto `twin`, read BEFORE the item is emptied into a link. */
 export function nearTwinRefusal(
   item: CaptureGraphEntity,
-  twin: NearTwin
+  twin: NearTwin,
+  appendTo?: NearTwinPosture["appendTo"]
 ): NearTwinRefusal {
   const props = (item.properties ?? {}) as Record<string, unknown>;
+  const own = appendTo ? props[appendTo.property] : undefined;
   const evidence =
-    typeof props.evidence === "string" && props.evidence.trim()
-      ? props.evidence.trim()
+    typeof own === "string" && own.trim()
+      ? own.trim()
       : nearTwinBody({ description: item.description, properties: props });
   return {
     forRef: item.ref,
@@ -49,23 +55,33 @@ export function nearTwinRefusal(
       status: twin.status,
       similarity: twin.similarity,
     },
-    evidenceBefore: twin.evidence,
+    ...(appendTo ? { appendTo } : {}),
+    evidenceBefore: twin.appendValue,
     evidenceAdded: evidence ? evidence : null,
   };
 }
 
 /**
- * One op per twin appending what the refused items add: skipped when they add
- * nothing, when the twin already holds that text, or when the result would
- * pass the evidence cap (the warning then says it was not appended).
+ * One op per twin appending what the refused items add: skipped when the kind
+ * names no `appendTo`, when they add nothing, when the twin already holds that
+ * text, or when the result would pass `appendTo.maxChars` (the warning then
+ * says it was not appended).
  */
 export function nearTwinEvidenceOps(
   refusals: readonly NearTwinRefusal[]
 ): CompositeProposalOperation[] {
-  const byTwin = new Map<string, { before: string; lines: string[] }>();
+  const byTwin = new Map<
+    string,
+    {
+      appendTo: NonNullable<NearTwinRefusal["appendTo"]>;
+      before: string;
+      lines: string[];
+    }
+  >();
   for (const r of refusals) {
-    if (!r.evidenceAdded) continue;
+    if (!r.evidenceAdded || !r.appendTo) continue;
     const slot = byTwin.get(r.twin.id) ?? {
+      appendTo: r.appendTo,
       before: r.evidenceBefore ?? "",
       lines: [],
     };
@@ -78,15 +94,15 @@ export function nearTwinEvidenceOps(
     byTwin.set(r.twin.id, slot);
   }
   const ops: CompositeProposalOperation[] = [];
-  for (const [twinId, { before, lines }] of byTwin) {
+  for (const [twinId, { appendTo, before, lines }] of byTwin) {
     if (lines.length === 0) continue;
-    const evidence = [before.trim(), ...lines].filter(Boolean).join("\n");
-    if (evidence.length > EVIDENCE_MAX_CHARS) continue;
+    const value = [before.trim(), ...lines].filter(Boolean).join("\n");
+    if (value.length > appendTo.maxChars) continue;
     ops.push({
       op: "update_entity",
       ref: `near-twin-evidence:${twinId}`,
       entityId: twinId,
-      patch: { properties: { evidence } },
+      patch: { properties: { [appendTo.property]: value } },
     });
   }
   return ops;
@@ -107,7 +123,9 @@ export function nearTwinWarnings(
       ? "It carried no evidence to add."
       : appended.has(r.twin.id)
         ? "Its evidence was appended to that one."
-        : "Its evidence was NOT appended (already there, or the evidence field is full): add it with synap_update_entity if it is new.";
+        : r.appendTo
+          ? `Its evidence was NOT appended (already there, or \`${r.appendTo.property}\` is full): add it with synap_update_entity if it is new.`
+          : "Its evidence was NOT appended (this kind names no field for it): add it with synap_update_entity if it is new.";
     return (
       `Not filed as new: ${what} says what the ${r.twin.status ?? "open"} record ${twin} already says ` +
       `(similarity ${r.twin.similarity}); it was linked onto that record. ${evidence} ` +

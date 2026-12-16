@@ -14,8 +14,9 @@ import {
   nearTwinWarnings,
   withoutDeclaredDistinct,
 } from "./capture-near-twin.js";
-import { EVIDENCE_MAX_CHARS } from "../finding-loop/policy.js";
-import type { NearTwin } from "../finding-loop/near-twin.js";
+import type { NearTwin } from "../duplicates/near-twin.js";
+
+const APPEND_TO = { property: "evidence", maxChars: 2000 };
 
 const TWIN: NearTwin = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -26,11 +27,11 @@ const TWIN: NearTwin = {
   similarity: 0.93,
   band: "twin",
   refusable: true,
-  evidence: "9 Dec: 8 findings still open",
+  appendValue: "9 Dec: 8 findings still open",
 };
 
 describe("nearTwinRefusal", () => {
-  it("takes the item's evidence, else its body", () => {
+  it("takes the item's value of the posture's appendTo property, else its body", () => {
     const withEvidence = nearTwinRefusal(
       {
         ref: "f1",
@@ -38,7 +39,8 @@ describe("nearTwinRefusal", () => {
         title: "Merged PR never closes its finding",
         properties: { evidence: " session 42 " },
       },
-      TWIN
+      TWIN,
+      APPEND_TO
     );
     expect(withEvidence).toEqual({
       forRef: "f1",
@@ -49,13 +51,15 @@ describe("nearTwinRefusal", () => {
         status: "open",
         similarity: 0.93,
       },
-      evidenceBefore: TWIN.evidence,
+      appendTo: APPEND_TO,
+      evidenceBefore: TWIN.appendValue,
       evidenceAdded: "session 42",
     });
     expect(
       nearTwinRefusal(
         { ref: "f2", profileSlug: "finding", description: "the body" },
-        TWIN
+        TWIN,
+        APPEND_TO
       ).evidenceAdded
     ).toBe("the body");
     expect(
@@ -65,10 +69,15 @@ describe("nearTwinRefusal", () => {
 });
 
 describe("nearTwinEvidenceOps", () => {
-  const refusal = (added: string | null, before = TWIN.evidence) => ({
+  const refusal = (
+    added: string | null,
+    before: string | null = TWIN.appendValue,
+    appendTo: typeof APPEND_TO | undefined = APPEND_TO
+  ) => ({
     forRef: "f",
     forTitle: null,
     twin: { id: TWIN.id, title: TWIN.title, status: "open", similarity: 0.9 },
+    ...(appendTo ? { appendTo } : {}),
     evidenceBefore: before,
     evidenceAdded: added,
   });
@@ -87,19 +96,32 @@ describe("nearTwinEvidenceOps", () => {
         entityId: TWIN.id,
         patch: {
           properties: {
-            evidence: `${TWIN.evidence}\nsession 42\nsession 43`,
+            evidence: `${TWIN.appendValue}\nsession 42\nsession 43`,
           },
         },
       },
     ]);
   });
 
-  it("files nothing when the item adds nothing, the twin has it, or the cap would pass", () => {
+  it("writes the posture's property, whatever it is called", () => {
+    expect(
+      nearTwinEvidenceOps([
+        refusal("seen again", "old", { property: "notes", maxChars: 100 }),
+      ])
+    ).toEqual([
+      expect.objectContaining({
+        patch: { properties: { notes: "old\nseen again" } },
+      }),
+    ]);
+  });
+
+  it("files nothing without appendTo, when the item adds nothing, the twin has it, or the cap would pass", () => {
+    expect(nearTwinEvidenceOps([refusal("new", "old", undefined)])).toEqual([]);
     expect(nearTwinEvidenceOps([refusal(null)])).toEqual([]);
     expect(nearTwinEvidenceOps([refusal("8 findings still open")])).toEqual([]);
     expect(
       nearTwinEvidenceOps([
-        refusal("x".repeat(20), "y".repeat(EVIDENCE_MAX_CHARS - 10)),
+        refusal("x".repeat(20), "y".repeat(APPEND_TO.maxChars - 10)),
       ])
     ).toEqual([]);
     expect(nearTwinEvidenceOps([refusal("first", null)])).toEqual([
@@ -119,7 +141,8 @@ describe("nearTwinWarnings", () => {
         title: "Merged PR never closes its finding",
         properties: { evidence: "session 42" },
       },
-      TWIN
+      TWIN,
+      APPEND_TO
     );
     const [line] = nearTwinWarnings([r]);
     expect(line).toContain('"Merged PR never closes its finding"');

@@ -3,7 +3,6 @@ import {
   DEV_LOOP_EVENT_TYPES,
   OBSERVATION_NAMESPACES,
   checkDevLoopPayload,
-  parseFixesLine,
   parsePullRequestRef,
   podSessionIdFromBody,
   pullRequestOutcomeKey,
@@ -106,40 +105,6 @@ describe("podSessionIdFromBody", () => {
   it("is null when there is none", () => {
     expect(podSessionIdFromBody("no line here")).toBeNull();
     expect(podSessionIdFromBody(undefined)).toBeNull();
-  });
-});
-
-describe("parseFixesLine", () => {
-  it("reads every id on every Fixes-finding line, full or a 6+ prefix", () => {
-    const body = [
-      "## Summary",
-      "Fixes the thing. Findings: 11111111 (prose, not a line).",
-      "Fixes-finding: 630ff4f7, `48DBF93B`; 8a0b5606-4b34-46e3-968c-791dea41e4a1",
-      "- Fixes-finding: 887ed5 abc (too short, ignored)",
-      "fixes-finding: 0b401ea3.",
-      "**Fixes-finding:** c79d7be2",
-    ].join("\n");
-    expect(parseFixesLine(body, "finding")).toEqual([
-      "630ff4f7",
-      "48dbf93b",
-      "8a0b5606-4b34-46e3-968c-791dea41e4a1",
-      "887ed5",
-      "0b401ea3",
-      "c79d7be2",
-    ]);
-  });
-  it("keeps the two subjects apart (one grammar, two lines)", () => {
-    const body = "Fixes-report: aaaaaa11\nFixes-finding: bbbbbb22\n";
-    expect(parseFixesLine(body, "report")).toEqual(["aaaaaa11"]);
-    expect(parseFixesLine(body, "finding")).toEqual(["bbbbbb22"]);
-  });
-  it("names nothing without the line", () => {
-    expect(parseFixesLine(null, "finding")).toEqual([]);
-    expect(parseFixesLine("Findings: 630ff4f7", "finding")).toEqual([]);
-    expect(parseFixesLine("Fixes-finding: none yet", "finding")).toEqual([]);
-    expect(
-      parseFixesLine("See Fixes-finding: 630ff4f7 mid-line", "finding")
-    ).toEqual([]);
   });
 });
 

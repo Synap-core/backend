@@ -164,7 +164,7 @@ import {
   type NearTwinAdvice,
   type NearTwinRefusal,
 } from "./capture-near-twin.js";
-import { refusingTwins } from "../finding-loop/near-twin.js";
+import { refusingTwins } from "../duplicates/near-twin.js";
 import {
   collapseDuplicateEntities,
   type CaptureGraphEntity,
@@ -1555,13 +1555,17 @@ export async function submitCaptureGraph(
       // to the record by an `update_entity` op of this same graph, governed
       // with it. The caller reads why in `warnings`; `distinctFrom` naming
       // the twin files it as new. A person's own capture is never refused.
+      const checked =
+        answer.nearTwins?.status === "checked" ? answer.nearTwins : null;
       const refusing =
-        input.agentUserId && answer.nearTwins?.status === "checked"
-          ? refusingTwins(answer.nearTwins.twins, e.distinctFrom)
+        input.agentUserId && checked
+          ? refusingTwins(checked.twins, e.distinctFrom)
           : [];
       const twin = refusing[0];
-      if (twin && (await grantMayLinkRecord(twin.id))) {
-        nearTwinRefusals.push(nearTwinRefusal(e, twin));
+      if (checked && twin && (await grantMayLinkRecord(twin.id))) {
+        nearTwinRefusals.push(
+          nearTwinRefusal(e, twin, checked.posture.appendTo)
+        );
         logger.info(
           {
             userId,

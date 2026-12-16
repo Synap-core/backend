@@ -159,52 +159,6 @@ export function podSessionIdFromBody(
   return m ? m[1]!.toLowerCase() : null;
 }
 
-/**
- * What a PR body's `Fixes-<subject>:` line can name: `report` (an AI report,
- * resolved by the control plane, `jobs/fixes-report.ts`) or `finding` (a pod
- * finding, moved to fixed by the pod on merge, `dev-loop/fixes-finding.ts`).
- */
-export type FixesLineSubject = "report" | "finding";
-
-/** The shortest id prefix a `Fixes-…:` line may name (the control plane's `SAME_AS_MIN_PREFIX`). */
-export const FIXES_LINE_MIN_PREFIX = 6;
-
-const FIXES_LINE_RE: Record<FixesLineSubject, RegExp> = {
-  report: /^[ \t>*-]*Fixes-report:[ \t]*(.*)$/gim,
-  finding: /^[ \t>*-]*Fixes-finding:[ \t]*(.*)$/gim,
-};
-const FIXES_ID_TOKEN_RE = /^[0-9a-f][0-9a-f-]*$/;
-
-/**
- * THE `Fixes-report:` / `Fixes-finding:` line grammar: the ids a PR body
- * names, lowercased, deduplicated, in order. A line starts the line (list
- * marks and quotes allowed, any case), lists ids separated by commas,
- * semicolons or spaces, each a full uuid or a hex prefix of at least
- * {@link FIXES_LINE_MIN_PREFIX} characters; backticks, emphasis and closing
- * punctuation around an id are ignored, any other token is skipped. Prose
- * that merely mentions an id does not count.
- */
-export function parseFixesLine(
-  body: string | null | undefined,
-  subject: FixesLineSubject
-): string[] {
-  if (!body) return [];
-  const ids = new Set<string>();
-  for (const match of body.matchAll(FIXES_LINE_RE[subject])) {
-    for (const raw of (match[1] ?? "").split(/[\s,;]+/)) {
-      const token = raw.replace(/^[`*_(]+|[`*_).]+$/g, "").toLowerCase();
-      if (
-        token.length >= FIXES_LINE_MIN_PREFIX &&
-        token.length <= 36 &&
-        FIXES_ID_TOKEN_RE.test(token)
-      ) {
-        ids.add(token);
-      }
-    }
-  }
-  return [...ids];
-}
-
 const repoSchema = z.string().regex(REPO_RE, "repo must be `owner/name`");
 const shaSchema = z.string().regex(SHA_RE, "sha must be 7-40 hex characters");
 
@@ -227,7 +181,7 @@ export const pullRequestEventSchema = z
      */
     intoDefault: z.boolean().optional(),
     title: z.string().max(512).optional(),
-    /** The PR body — read for its `Pod session: <uuid>` and `Fixes-finding:` lines. */
+    /** The PR body — read for its `Pod session: <uuid>` line. */
     body: z.string().max(65_536).optional(),
     /** The session, when the producer already parsed it from the body. */
     sessionId: z.string().regex(UUID_RE, "sessionId must be a uuid").optional(),

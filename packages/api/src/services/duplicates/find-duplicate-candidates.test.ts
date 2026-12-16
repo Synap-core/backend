@@ -31,7 +31,7 @@ vi.mock("@synap/database", async (importOriginal) => {
         : (actual.resolveIdentity as (...a: unknown[]) => unknown)(...args),
   };
 });
-vi.mock("../finding-loop/near-twin.js", async (importOriginal) => {
+vi.mock("./near-twin.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
@@ -367,8 +367,15 @@ describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)"
     band: similarity >= 0.75 ? "twin" : "possible",
     refusable:
       similarity >= 0.75 && (category === "open" || category === "active"),
-    evidence: null,
+    appendValue: null,
   });
+  const posture = {
+    refuseAt: 0.75,
+    adviseAt: 0.7,
+    logFrom: 0.65,
+    refuseOntoCategories: ["open", "active"],
+    bodyChars: 500,
+  };
   async function finding(answer: unknown) {
     nt.answer = answer;
     nt.asked = [];
@@ -396,6 +403,7 @@ describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)"
     const answer = {
       status: "checked",
       twins: [twin("open-1", "open", 0.93), twin("fixed-1", "done", 0.9)],
+      posture,
     };
     const { check, nearTwins } = await finding(answer);
     expect(nt.asked).toEqual([
@@ -426,6 +434,7 @@ describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)"
     const { check } = await finding({
       status: "checked",
       twins: [twin("fixed-1", "done", 0.95), twin("open-2", "open", 0.72)],
+      posture,
     });
     expect(check).toEqual({
       status: "clear",
@@ -442,8 +451,9 @@ describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)"
     expect(check.status).toBe("unchecked");
   });
 
-  it("a kind with no near-twin policy carries no nearTwins answer", async () => {
+  it("a kind that declares no posture (the leg answers null) adds nothing", async () => {
     nt.recordsEmpty = true;
+    nt.answer = null;
     try {
       const answer = await findDuplicateCandidates({} as never, {
         subject: "entity",
@@ -458,6 +468,7 @@ describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)"
       expect("nearTwins" in answer).toBe(false);
     } finally {
       nt.recordsEmpty = false;
+      nt.answer = undefined;
     }
   });
 });

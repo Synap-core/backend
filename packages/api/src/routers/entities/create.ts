@@ -659,7 +659,7 @@ export const createProcs = {
           signals: dedupSignals,
           // An event's start is part of its identity (title + start).
           properties: input.properties ?? null,
-          // A finding's body: what its near-twin leg compares (similar_claim).
+          // The body the near-twin leg compares (`similar_claim`, a kind's aiPosture.nearTwin).
           description: input.description ?? null,
           alsoKinds: roleApplicableKinds ?? undefined,
           recordScope: ownerPrivateVisibleWhere(
@@ -1033,7 +1033,7 @@ export const createProcs = {
         // ── A possible twin (B2): same kind, same name or identity ──────────
         // Strong visible matches returned above; what is left is `possible`.
         if (duplicateCheck.status === "possible") {
-          // A `similar_claim` twin (a finding saying the same thing in other
+          // A `similar_claim` twin (a record saying the same thing in other
           // words) never blocks an APPROVAL: the agent's filing was already
           // floored to review on it, or the agent declared it distinct
           // (`distinctFrom`, capture graph); the person approving decides.

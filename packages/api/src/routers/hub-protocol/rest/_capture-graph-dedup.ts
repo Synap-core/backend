@@ -26,7 +26,7 @@ export interface CaptureGraphEntity {
   /**
    * Record ids the caller declares this item is NOT the same as (founder
    * decision a74280cf): an agent's item of a kind with a near-twin policy
-   * (`finding`) is refused onto an open near-twin, unless that twin is named
+   * (`aiPosture.nearTwin`) is refused onto an open near-twin, unless that twin is named
    * here. Name only the ids a previous answer showed you.
    */
   distinctFrom?: string[];

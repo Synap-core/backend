@@ -13,10 +13,11 @@
  *     never blocked. One exception: an agent capture graph whose every new entity
  *     already waits in the caller's own queue returns that proposal instead
  *     (`submit-capture-graph.ts`, founder decision D3, 2026-10-29).
- * Near-twins (founder decision a74280cf): a kind with a near-twin policy
- * (`finding-loop/policy.ts`, today `finding`) also gets the records that say
- * the same thing in other words (`similar_claim`, `nearTwins` on the answer);
- * the capture and entity doors refuse an agent's create onto an OPEN one.
+ * Near-twins (founder decision a74280cf): a kind that declares a near-twin
+ * posture (`aiPosture.nearTwin` on its profile, `near-twin.ts`) also gets the
+ * records that say the same thing in other words (`similar_claim`,
+ * `nearTwins` on the answer); the capture door refuses an agent's create onto
+ * an open one, the entity door files it for review.
  * Legs: records (strong identity + exact same-kind name via `resolveIdentity`, the
  * project matcher, the pod-wide kind slug probe) and pending (the caller's own pending
  * creates, same kind, same normalized name or an overlapping strong atom).
@@ -65,7 +66,7 @@ import {
   findNearTwins,
   nearTwinBody,
   type NearTwinAnswer,
-} from "../finding-loop/near-twin.js";
+} from "./near-twin.js";
 import {
   EVENT_KIND,
   eventStartOf,
@@ -338,7 +339,7 @@ export type DuplicateQuery =
       pending?: PendingQueue;
       /**
        * The create's short body (its description), read only by the near-twin
-       * leg of a kind with a near-twin policy (`finding-loop/policy.ts`).
+       * leg of a kind that declares a near-twin posture (`near-twin.ts`).
        */
       description?: string | null;
     }
@@ -366,7 +367,7 @@ export interface DuplicateAnswer {
   sameIdentity?: { id: string; name: string };
   /**
    * Entities of a kind with a near-twin policy: the records saying the same
-   * thing in other words (`finding-loop/near-twin.ts`), each named in `check`
+   * thing in other words (`near-twin.ts`), each named in `check`
    * as `similar_claim`. What a door refuses on them is the door's. Absent for
    * every other kind, and when a strong identity matched.
    */
@@ -620,6 +621,7 @@ export async function findDuplicateCandidates(
     let nearTwins: NearTwinAnswer | null = null;
     if (identity?.match !== "strong" && query.recordScope) {
       nearTwins = await findNearTwins(database, {
+        userId: query.userId,
         kind: query.profileSlug,
         title: query.title ?? null,
         body: nearTwinBody({
