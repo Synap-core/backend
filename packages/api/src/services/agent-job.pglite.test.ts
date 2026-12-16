@@ -221,6 +221,26 @@ describe("the Duty door", () => {
     await q(`delete from users where id = 'legacy-cc'`);
   });
 
+  it("a row the place index leaves out (a template's agent) holds no place (0530)", async () => {
+    // A twin/assistant row of the same program on that OS user: outside
+    // the index's predicates, so the place is free.
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, agent_template, created_by_user_id, host_user_id, host_seat, email_verified, timezone, locale, is_personal_agent)
+       values ('tmpl-cc', 'tmpl-cc@x', 'Template Claude Code', 'agent', 'claude-code', 'custom', $1, $2, 'ops', true, 'UTC', 'en', false),
+              ('legacy-ops', 'legacy-ops@x', 'Old Claude Code', 'agent', 'claude-code', null, $1, $2, null, true, 'UTC', 'en', false)`,
+      [HUMAN, MACHINE]
+    );
+    await expect(
+      setAgentJob({
+        callerId: HUMAN,
+        agentUserId: "legacy-ops",
+        role: "reviewer",
+        seat: "ops",
+      })
+    ).resolves.toMatchObject({ role: "reviewer", seat: "ops" });
+    await q(`delete from users where id in ('tmpl-cc', 'legacy-ops')`);
+  });
+
   it("refuses moving a seated agent to another OS user", async () => {
     await expect(
       setAgentJob({

@@ -585,6 +585,13 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
       const fact = (key: string) =>
         evidence.facts?.find((f) => f.key === key)?.value;
       const computer = resolveObjectNoun("machine").toLowerCase();
+      if (fact("why") === "same_place") {
+        // A second agent of the same program in one place (0530): the older
+        // one is kept; pausing this one is the first step, removing it frees
+        // the place.
+        const kept = fact("keptName");
+        return `Same program and place as ${typeof kept === "string" && kept ? kept : "an older agent"} · one agent per program on a ${computer}: pause it, then remove it from its page`;
+      }
       if (fact("why") === "host_revoked") {
         const host = fact("hostName");
         return `Its ${computer}${typeof host === "string" && host ? ` ${host}` : ""} was revoked · it cannot work`;

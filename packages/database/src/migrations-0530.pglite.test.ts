@@ -8,14 +8,22 @@
  * the (person, program, computer, seat) one; afterwards a second agent of the
  * same program in the same place is refused whatever its role, while another
  * OS user, another computer and computers themselves stay free. On a pod with
- * role-only duplicates it refuses, names each group and its agents, and
- * changes nothing.
+ * role-only duplicates it NEVER fails the update (a failed migration stops
+ * the update engine for good): it keeps 0395's index and creates nothing.
+ * The retry (`ensureAgentPlaceIndex`, run at boot and when an agent is
+ * removed) names the groups while they remain, and swaps the index, the
+ * same one the migration builds, once none does.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import {
+  agentPlaceGroups,
+  ensureAgentPlaceIndex,
+} from "./utils/agent-place-index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
@@ -122,31 +130,90 @@ describe("migration 0530 — one agent per program per computer", () => {
     await pg.close();
   });
 
-  it("refuses on a pod with role-only duplicates, naming them, and changes nothing", async () => {
+  it("on a pod with role-only duplicates it never fails: it keeps 0395's index and creates nothing", async () => {
     const pg = await podAt0395();
     // Two jobs of Claude Code for the same OS user: allowed by 0395.
     await insertAgent(pg, "a-dev", { seat: "agent", role: "dev-worker" });
     await insertAgent(pg, "a-nohost-1", { host: null, role: "crm-worker" });
     await insertAgent(pg, "a-nohost-2", { host: null, role: null });
-    let message = "";
-    try {
-      await pg.exec(M0530);
-    } catch (err) {
-      message = String((err as Error).message);
-    }
-    expect(message).toMatch(/^0530: 2 place\(s\)/);
-    expect(message).toContain(
-      "program claude-code, computer m-devbox, OS user agent: agents a-crm (role crm-worker), a-dev (role dev-worker)"
-    );
-    expect(message).toContain(
-      "computer none, OS user none: agents a-nohost-1 (role crm-worker), a-nohost-2 (no role)"
-    );
-    // Codex and the plain Claude Code of another OS user are not named.
-    expect(message).not.toContain("a-codex");
-    expect(message).not.toContain("a-cc ");
+    await pg.exec(M0530);
+    // Twice: a pod that updates again before tidying never fails either.
+    await pg.exec(M0530);
     const idx = await indexes(pg);
     expect(idx).toContain("idx_users_service_agent_identity_unique");
     expect(idx).not.toContain("idx_users_service_agent_place_unique");
+    // Nothing moved: every agent is still there, with its role.
+    const { rows } = await pg.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM users WHERE user_type = 'agent'`
+    );
+    expect(rows[0]!.n).toBe(7);
+    await pg.close();
+  });
+
+  it("the retry names the groups while they remain, then swaps for the migration's own index", async () => {
+    const pg = await podAt0395();
+    await insertAgent(pg, "a-dev", { seat: "agent", role: "dev-worker" });
+    await insertAgent(pg, "a-nohost-1", { host: null, role: "crm-worker" });
+    await insertAgent(pg, "a-nohost-2", { host: null, role: null });
+    await pg.exec(M0530);
+    const db = drizzle(pg);
+
+    const held = await ensureAgentPlaceIndex(db as never);
+    expect(held.state).toBe("held");
+    expect(held.state === "held" && held.groups).toEqual([
+      {
+        personId: "p",
+        program: "claude-code",
+        computerId: "m-devbox",
+        seat: "agent",
+        agents: [
+          { id: "a-crm", role: "crm-worker" },
+          { id: "a-dev", role: "dev-worker" },
+        ],
+      },
+      {
+        personId: "p",
+        program: "claude-code",
+        computerId: null,
+        seat: null,
+        agents: [
+          { id: "a-nohost-1", role: "crm-worker" },
+          { id: "a-nohost-2", role: null },
+        ],
+      },
+    ]);
+    // Codex and the plain Claude Code of another OS user are not named.
+    expect(JSON.stringify(held)).not.toContain("a-codex");
+    expect(JSON.stringify(held)).not.toContain('"a-cc"');
+    expect(await indexes(pg)).not.toContain(
+      "idx_users_service_agent_place_unique"
+    );
+
+    // One group tidied: still held, by the other.
+    await pg.exec(`DELETE FROM users WHERE id = 'a-dev'`);
+    expect((await agentPlaceGroups(db as never)).length).toBe(1);
+    expect((await ensureAgentPlaceIndex(db as never)).state).toBe("held");
+
+    // None left: swapped, to exactly the index the migration builds.
+    await pg.exec(`DELETE FROM users WHERE id = 'a-nohost-2'`);
+    expect((await ensureAgentPlaceIndex(db as never)).state).toBe("swapped");
+    expect((await ensureAgentPlaceIndex(db as never)).state).toBe("in_place");
+    const idx = await indexes(pg);
+    expect(idx).toContain("idx_users_service_agent_place_unique");
+    expect(idx).not.toContain("idx_users_service_agent_identity_unique");
+    const def = async (p: PGlite) =>
+      (
+        await p.query<{ indexdef: string }>(
+          `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_users_service_agent_place_unique'`
+        )
+      ).rows[0]!.indexdef;
+    const clean = await podAt0395();
+    await clean.exec(M0530);
+    expect(await def(pg)).toBe(await def(clean));
+    await expect(
+      insertAgent(pg, "a-dev-again", { seat: "agent", role: "dev-worker" })
+    ).rejects.toThrow(/idx_users_service_agent_place_unique/);
+    await clean.close();
     await pg.close();
   });
 });

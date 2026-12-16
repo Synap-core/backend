@@ -40,6 +40,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { randomUUID } from "crypto";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { computerlessAgentsOf, moveAgentToComputer } from "./agent-move.js";
+import type { WornAgentRole } from "./personalities/agent-personalities.js";
 import {
   createAndVerifyHubInboundKey,
   type RegistrationResult,
@@ -573,11 +574,11 @@ export async function insertServiceAgentUser(opts: {
  * before 0320); with `hostSeat` it is that OS user's, a distinct principal
  * from the NULL seat one (0395, plan 31470fd5 D1).
  *
- * ONE AGENT PER PROGRAM PER COMPUTER (0530): `agentRole` is NOT part of the
- * identity. The agent found (or made) WEARS it (`wearAgentRole`): a new
- * agent takes it as its default (with its skills), a found one with no
- * default too, and a found one with another default can also be it. Before
- * 0530 a role made a second agent in the same place.
+ * ONE AGENT PER PROGRAM PER COMPUTER (0530): a role is NOT part of the
+ * identity, and this door never takes one. A role asked of the agent it
+ * finds or makes is WORN only on the person's decision, through
+ * `wearDecidedRole` below (before 0530 a role made a second agent in the
+ * same place).
  *
  * Shared by `createNamedAgent` and `provisionSurfaceAgentKey` so both doors share
  * one insert shape and the same race recovery against
@@ -615,18 +616,11 @@ export async function findOrCreateServiceAgentUser(opts: {
    * is the seat-less agent (every agent before 0395), unchanged.
    */
   hostSeat?: string | null;
-  /**
-   * A role the agent wears (0530: never part of the identity): a NEW agent's
-   * default; for a found one, its default when it has none, else one it can
-   * also be (`wearAgentRole`). Omitted/null: nothing is worn.
-   */
-  agentRole?: string | null;
   logger?: ProvisionLogger;
 }): Promise<{ agentUserId: string; email: string }> {
   const { creatorId, agentType, label, logger } = opts;
   const hostUserId = opts.hostUserId ?? null;
   const hostSeat = opts.hostSeat ?? null;
-  const agentRole = opts.agentRole ?? null;
   const sameIdentity = and(
     eq(users.userType, "agent"),
     eq(users.agentType, agentType),
@@ -635,22 +629,6 @@ export async function findOrCreateServiceAgentUser(opts: {
     hostUserId ? eq(users.hostUserId, hostUserId) : isNull(users.hostUserId),
     hostSeat ? eq(users.hostSeat, hostSeat) : isNull(users.hostSeat)
   );
-  // The role asked is WORN by the agent found (0530); a new one is made with it.
-  const wear = async (agentUserId: string) => {
-    if (!agentRole) return;
-    const { wearAgentRole } =
-      await import("./personalities/agent-personalities.js");
-    const worn = await wearAgentRole({
-      agentUserId,
-      ownerUserId: creatorId,
-      role: agentRole,
-    });
-    logger?.info(
-      { agentUserId, agentRole, worn },
-      "findOrCreateServiceAgentUser: the agent wears the role asked"
-    );
-  };
-
   // Deterministic: if a race produced more than one row for this pair, reuse the
   // OLDEST so the singleton is stable across calls.
   const existing = await db.query.users.findFirst({
@@ -676,13 +654,12 @@ export async function findOrCreateServiceAgentUser(opts: {
       { agentUserId: existing.id, agentType, createdByUserId: creatorId },
       "findOrCreateServiceAgentUser: reusing existing agent user for creator×type"
     );
-    await wear(existing.id);
     return { agentUserId: existing.id, email: existing.email };
   }
 
   // Adoption moves an agent made before computers onto its only computer —
   // into the seat-less identity only (0395): a seat's agent is always its own
-  // new principal. Whatever its role (0530): it then wears the one asked.
+  // new principal. Whatever its role (0530).
   if (hostUserId && !hostSeat) {
     const adopted = await adoptComputerlessAgent({
       creatorId,
@@ -694,7 +671,6 @@ export async function findOrCreateServiceAgentUser(opts: {
         { agentUserId: adopted.agentUserId, agentType, hostUserId },
         "findOrCreateServiceAgentUser: adopted the creator's computer-less agent onto its only computer"
       );
-      await wear(adopted.agentUserId);
       return adopted;
     }
   }
@@ -708,22 +684,11 @@ export async function findOrCreateServiceAgentUser(opts: {
       createdVia: opts.createdVia,
       hostUserId,
       hostSeat,
-      agentRole,
     });
     logger?.info(
       { agentUserId, agentType, createdByUserId: creatorId },
       "findOrCreateServiceAgentUser: created agent user for creator×type"
     );
-    // A new agent's role is its default: its skills ride with it (the
-    // door checked the role first; one its person cannot wear brings none).
-    if (agentRole) {
-      const { listAgentDuties, syncAgentDutyPractices } =
-        await import("./agent-duties.js");
-      const duty = (await listAgentDuties(db, { ownerUserId: creatorId })).find(
-        (d) => d.slug === agentRole
-      );
-      if (duty) await syncAgentDutyPractices(db, agentUserId, duty);
-    }
     // No posture is applied here: a new agent follows the POD default
     // ("reversible writes act", founder 2026-09-28 — the reversible-default
     // rule). A stricter named posture is an explicit operator choice
@@ -742,9 +707,51 @@ export async function findOrCreateServiceAgentUser(opts: {
       { agentUserId: raced.id, agentType, createdByUserId: creatorId },
       "findOrCreateServiceAgentUser: lost provision race — reusing existing agent user"
     );
-    await wear(raced.id);
     return { agentUserId: raced.id, email: raced.email };
   }
+}
+
+/**
+ * The agent `agentUserId` WEARS `role` because a PERSON decided it (0530:
+ * one agent per program per computer; a role is worn, never a second
+ * agent): its default when it has none (with its skills as the `duty`
+ * preset), else one it can also be (`wearAgentRole`). The ONE caller of
+ * `wearAgentRole`, and its callers are each a person's decision, never a
+ * key's request (tripwire `personality-writes-person-only`):
+ *   - pod admin's add click (`addAgentToComputer`, signed in, with presence);
+ *   - the device flow's mint, once the person approved the computer's
+ *     request on its page (`mintForApprovedRequest`);
+ *   - the approval of an agent's connection that carried the role
+ *     (`approvePendingAgentKey`, `agent/connect`);
+ *   - the approval of a "wear this role" request (`agent/wear_role`);
+ *   - `/setup/agent` asked by an operator credential (an issuer JWT or the
+ *     provisioning token), never by a key: a key's ask is one of the two
+ *     requests above.
+ * The owner checked is the agent's own person (`created_by_user_id`).
+ */
+export async function wearDecidedRole(input: {
+  agentUserId: string;
+  role: string;
+  logger?: ProvisionLogger;
+}): Promise<WornAgentRole> {
+  const [agent] = await db
+    .select({ owner: users.createdByUserId })
+    .from(users)
+    .where(and(eq(users.id, input.agentUserId), eq(users.userType, "agent")))
+    .limit(1);
+  if (!agent?.owner) return "not_wearable";
+  const { wearAgentRole } =
+    await import("./personalities/agent-personalities.js");
+  const worn = await wearAgentRole({
+    agentUserId: input.agentUserId,
+    ownerUserId: agent.owner,
+    role: input.role,
+  });
+  input.logger?.info(
+    { agentUserId: input.agentUserId, role: input.role, worn },
+    "wearDecidedRole: the agent wears the role its person decided"
+  );
+  return worn;
 }
 
 /**
@@ -1121,11 +1128,6 @@ export interface ProvisionSurfaceAgentKeyOpts {
    * Omitted/null: the seat-less agent.
    */
   hostSeat?: string | null;
-  /**
-   * A role the agent wears ("crm-worker"; 0530: never part of the identity,
-   * see `findOrCreateServiceAgentUser`). A NEW agent is named `agentLabel`.
-   */
-  agentRole?: string | null;
   /** Provenance of a NEW agent user (`users.created_via`). Default "cli". */
   createdVia?: AgentCreatedVia;
   /**
@@ -1238,7 +1240,6 @@ export async function provisionSurfaceAgentKey(
     },
     hostUserId: opts.hostUserId ?? null,
     hostSeat: opts.hostSeat ?? null,
-    agentRole: opts.agentRole ?? null,
     ...(opts.createdVia ? { createdVia: opts.createdVia } : {}),
     logger,
   });

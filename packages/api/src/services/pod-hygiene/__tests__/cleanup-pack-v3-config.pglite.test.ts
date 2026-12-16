@@ -228,6 +228,8 @@ import {
   NEEDS_A_PERSON,
 } from "../actions/index.js";
 import { profileRelationId } from "../actions/propose-reaction.js";
+import { olderAgentInPlace } from "../actions/retire-agent.js";
+import { samePlaceCandidates } from "../cleanup-pack.js";
 import { registerPodHygieneExecutors } from "../../../routers/proposals/executors/pod-hygiene.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 
@@ -659,6 +661,57 @@ describe("retire_agent", () => {
       ok: false,
       reason: expect.stringMatching(/^Made less than/),
     });
+  });
+
+  it("offers the second agent of a place (0530), recent and active, naming the one kept; the scan files it, never the oldest", async () => {
+    await hostMachine("live");
+    await idleAgent({ agentType: "claude-code" });
+    // The place's oldest: the same person, program, computer and OS user.
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, host_seat, created_at, updated_at)
+       values ('agent-kept', 'kept@x.test', 'Claude Code', 'agent', 'claude-code', $1, $2, 'antoine', $3, $3)`,
+      [A, HOST, ago(300)]
+    );
+    // The second one 0395 made for a role: recent, and used an hour ago.
+    await q(
+      `update users set host_user_id = $2, host_seat = 'antoine', agent_role = 'crm-worker', created_at = $3 where id = $1`,
+      [AG, HOST, ago(5)]
+    );
+    await q(`update api_keys set last_used_at = $2 where user_id = $1`, [
+      AG,
+      ago(1),
+    ]);
+    const out = await inspect("retire_agent", AG, {});
+    expect(out).toMatchObject({ ok: true });
+    if (!out.ok) return;
+    const facts = Object.fromEntries(
+      out.evidence.facts!.map((f) => [f.key, f.value])
+    );
+    expect(facts).toEqual({ why: "same_place", keptName: "Claude Code" });
+    expect(await olderAgentInPlace(AG)).toEqual({
+      id: "agent-kept",
+      name: "Claude Code",
+    });
+    // The oldest is the one kept, never the extra.
+    expect(await olderAgentInPlace("agent-kept")).toBeNull();
+    // Another OS user's agent of the program is its own place.
+    await q(`update users set host_seat = 'ops' where id = 'agent-kept'`);
+    expect(await olderAgentInPlace(AG)).toBeNull();
+    await q(`update users set host_seat = 'antoine' where id = 'agent-kept'`);
+
+    // The scan files exactly the extra, for its person.
+    const found = await samePlaceCandidates();
+    expect(found).toEqual([
+      expect.objectContaining({
+        ownerUserId: A,
+        item: expect.objectContaining({
+          ref: RETIRE_REF,
+          action: "retire_agent",
+          subject: expect.objectContaining({ id: AG }),
+          origin: "scan",
+        }),
+      }),
+    ]);
   });
 
   it("offers a pull agent no runner ever served whose keys sat unused for 30 days, whatever else it did", async () => {

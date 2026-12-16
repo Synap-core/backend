@@ -78,7 +78,10 @@ import {
   getDeviceRequest,
   resetDeviceCodeMissesForTests,
 } from "./machine-connect.js";
-import { findOrCreateServiceAgentUser } from "./agent-identity-service.js";
+import {
+  findOrCreateServiceAgentUser,
+  wearDecidedRole,
+} from "./agent-identity-service.js";
 import {
   officialAgentDutiesSeedSql,
   podDutySql,
@@ -328,6 +331,11 @@ describe("2. two jobs, one engine, one seat", () => {
     expect(body.agents.map((a) => a.displayName)).toEqual([
       "CRM keeper · Claude Code on devbox-2",
     ]);
+    // The second row's duty was not given, and the computer is told so
+    // (never dropped in silence): the person gives it on the agent's page.
+    expect(body.agents.map((a) => a.notWorn)).toEqual([
+      [{ role: "dev-worker", roleLabel: "Dev worker" }],
+    ]);
     const [crm] = body.agents;
     expect(await liveKeysOf(crm!.agentUserId)).toHaveLength(1);
     const [row] = await q<{ agent_role: string | null }>(
@@ -368,14 +376,22 @@ describe("2. two jobs, one engine, one seat", () => {
     ]);
     await approvePageDefaults(res, machine!.id);
     const body = await collect(res.device_code);
-    // The CLI saves it under the job it asked for.
+    // The CLI saves it under the job it asked for; its key and name follow
+    // its DEFAULT role, never a duty it can only also be.
     expect(body.agents).toEqual([
       expect.objectContaining({
         agentUserId: cc!.id,
         role: "dev-worker",
         action: "reconnected",
+        displayName: "CRM keeper · Claude Code on devbox-2",
       }),
     ]);
+    expect(body.agents[0]!.notWorn).toBeUndefined();
+    const [key] = await q<{ name: string }>(
+      `select name from api_keys where id = $1`,
+      [body.agents[0]!.keyId]
+    );
+    expect(key!.name).toBe("CRM keeper · Claude Code on devbox-2 Hub Key");
     const [row] = await q<{ agent_role: string | null }>(
       `select agent_role from users where id = $1`,
       [cc!.id]
@@ -400,15 +416,19 @@ describe("2. two jobs, one engine, one seat", () => {
     const [machine] = await q<{ id: string }>(
       `select id from users where agent_type = 'machine' and agent_metadata->>'hostname' = 'devbox-2'`
     );
-    const one = (role: string) =>
-      findOrCreateServiceAgentUser({
+    // The identity door takes no role (0530); each caller then wears the
+    // one its person decided (`wearDecidedRole`), compare-and-set.
+    const one = async (role: string) => {
+      const found = await findOrCreateServiceAgentUser({
         creatorId: HUMAN,
         agentType: "codex",
         label: role,
         hostUserId: machine!.id,
         hostSeat: "antoine",
-        agentRole: role,
       });
+      await wearDecidedRole({ agentUserId: found.agentUserId, role });
+      return found;
+    };
     const got = await Promise.all([
       one("crm-worker"),
       one("crm-worker"),

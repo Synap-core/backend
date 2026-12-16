@@ -62,6 +62,7 @@ import { auditLog } from "../utils/audit-log.js";
 import {
   findOrCreateServiceAgentUser,
   provisionSurfaceAgentKey,
+  wearDecidedRole,
 } from "./agent-identity-service.js";
 import { resolveAgentDutyForTrpc } from "./agent-duties.js";
 import { linkAgentToTemplate } from "./agent-templates/link.js";
@@ -305,26 +306,27 @@ export async function addAgentToComputer(args: {
     seat,
   };
   // The SAME identity the key door resolves at collect (same metadata), so
-  // the agent made here is the one its key is minted for. An agent already
-  // here is found again and WEARS the duty asked (0530: one agent per program
-  // per computer); a new one takes it as its default, with its skills.
-  const identityDoor = async () =>
-    (
-      await findOrCreateServiceAgentUser({
-        creatorId: args.personId,
-        agentType,
-        label: resolveServiceName(agentType),
-        metadata: {
-          description: `${shown} — added from pod admin`,
-          capabilities: aiDefaultCapabilities(),
-        },
-        createdVia: "ui",
-        hostUserId: machine.id,
-        hostSeat: seat,
-        agentRole: role,
-        logger,
-      })
-    ).agentUserId;
+  // the agent made here is the one its key is minted for. The click is the
+  // person's decision: the agent found or made WEARS the duty asked (0530:
+  // one agent per program per computer), its default when it has none (with
+  // its skills), else one it can also be.
+  const identityDoor = async () => {
+    const { agentUserId } = await findOrCreateServiceAgentUser({
+      creatorId: args.personId,
+      agentType,
+      label: resolveServiceName(agentType),
+      metadata: {
+        description: `${shown} — added from pod admin`,
+        capabilities: aiDefaultCapabilities(),
+      },
+      createdVia: "ui",
+      hostUserId: machine.id,
+      hostSeat: seat,
+      logger,
+    });
+    if (role) await wearDecidedRole({ agentUserId, role, logger });
+    return agentUserId;
+  };
 
   const existing = await agentOnComputer(identity);
   if (existing) {
@@ -529,7 +531,6 @@ export async function collectAgentAddKey(input: {
     linkedUserId: job.userId,
     hostUserId: job.machineUserId,
     hostSeat: spec.seat,
-    agentRole: spec.role,
     createdVia: "ui",
     agentLabel: resolveServiceName(spec.agentType),
     ensureRegistryRow: true,

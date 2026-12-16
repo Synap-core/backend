@@ -8,16 +8,24 @@
 -- computer and OS user. From here the identity is (person, program,
 -- computer, OS user): the same index without `agent_role`.
 --
--- Guarded: the swap needs no two agents in one place. A pod where two agents
--- differ ONLY by their role (its role-only duplicates) cannot take the new
--- index; the migration then REFUSES with an error that names each group and
--- its agents, and changes nothing (the runner rolls the file back). Merge or
--- remove one agent of each group, then update again. The founder's pod had
--- none on 15 Dec 2026 (one agent with a role, alone in its place).
+-- Guarded, and it NEVER fails the update: the swap needs no two agents in
+-- one place. A pod where two agents differ ONLY by their role (its role-only
+-- duplicates) cannot take the new index yet; the migration then raises a
+-- NOTICE naming each group and its agents, KEEPS 0395's index and creates
+-- nothing. A RAISE EXCEPTION here would stop the update engine on that pod
+-- for good (the runner retries the same file on every update, and a compose
+-- pod's api waits on the migrations before it starts). The code works with
+-- the old index: every finder takes the oldest agent of a place, and wearing
+-- a role is compare-and-set. The person is shown each group as a roster
+-- cleanup item (`retire_agent`, why `same_place`), and the swap is retried
+-- at every boot (`ensureAgentPlaceIndex`, @synap/database, the same check and
+-- the same index) and when an agent is removed, once no group remains.
+-- The founder's pod had none on 15 Dec 2026 (one agent with a role, alone in
+-- its place).
 --
--- Idempotent: once swapped, a second run finds the new index and the old one
--- gone, and only re-checks that the place is still unique (it is: the index
--- holds it). The role column stays: it is the agent's default role.
+-- Idempotent: once swapped, a second run finds no group (the index holds the
+-- place) and IF [NOT] EXISTS makes both statements no-ops. The role column
+-- stays: it is the agent's default role.
 
 DO $$
 DECLARE
@@ -59,10 +67,12 @@ BEGIN
     ) groups;
 
   IF places > 0 THEN
-    RAISE EXCEPTION
-      '0530: % place(s) (person, program, computer, OS user) hold several agents that differ only by their role. Keep one agent per place (merge or remove the others), then update again. %',
-      places, dupes
-      USING ERRCODE = 'unique_violation';
+    -- Kept as it was: the pod reports these places to its person and swaps
+    -- the index once none remains (`ensureAgentPlaceIndex`).
+    RAISE NOTICE
+      '0530: % place(s) (person, program, computer, OS user) hold several agents that differ only by their role; the identity index stays as 0395 made it until one agent per place is kept. %',
+      places, dupes;
+    RETURN;
   END IF;
 
   DROP INDEX IF EXISTS idx_users_service_agent_identity_unique;

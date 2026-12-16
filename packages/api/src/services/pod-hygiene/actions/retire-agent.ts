@@ -10,7 +10,17 @@
  * the pack (apply) or who undoes the item (revert), so a person who may not
  * pause this agent is refused by the door itself.
  *
- * Three measured reasons, each said as the item's `why` fact:
+ * Four measured reasons, each said as the item's `why` fact:
+ *   `same_place`    another, OLDER agent of the same person and program runs
+ *                   in its place (the same computer and OS user): a second
+ *                   agent 0395 made for a role (0530: one agent per program
+ *                   per computer). On a pod that has such places, 0530 keeps
+ *                   0395's identity index and the place index waits for
+ *                   none to remain (`ensureAgentPlaceIndex`). Every finder
+ *                   takes the oldest, so this one is the extra; the item
+ *                   names the one kept (`keptName`) and tells its person to
+ *                   remove it from its page once paused. The cron files it
+ *                   (`cleanup-pack.ts`, `samePlaceCandidates`);
  *   `host_revoked`  the computer it runs on was revoked (every key of it is
  *                   revoked): the agent cannot work, whatever it did before;
  *   `never_served`  a pull agent no runner ever served (`worker_served_at`
@@ -27,8 +37,11 @@ import { createHash } from "node:crypto";
 import {
   db,
   and,
+  asc,
   eq,
+  isNull,
   max,
+  drizzleSql,
   users,
   proposals,
   sessionRunners,
@@ -55,6 +68,55 @@ const fingerprintOf = (parts: unknown[]): string =>
 interface RetireAgentMaterialized {
   agentUserId: string;
   pausedAt: string;
+}
+
+/**
+ * The OLDER agent that shares `agentUserId`'s place (0530): the same person
+ * and program, on the same computer (or none) as the same OS user (or none),
+ * under the place index's own predicates; the oldest of the place, the one
+ * every finder takes. Null when this agent is the oldest or alone.
+ */
+export async function olderAgentInPlace(
+  agentUserId: string
+): Promise<{ id: string; name: string } | null> {
+  const [self] = await db
+    .select({
+      owner: users.createdByUserId,
+      agentType: users.agentType,
+      hostUserId: users.hostUserId,
+      hostSeat: users.hostSeat,
+      agentTemplate: users.agentTemplate,
+      isPersonalAgent: users.isPersonalAgent,
+    })
+    .from(users)
+    .where(and(eq(users.id, agentUserId), eq(users.userType, "agent")))
+    .limit(1);
+  if (
+    !self?.owner ||
+    !self.agentType ||
+    self.agentType === MACHINE_AGENT_TYPE ||
+    self.agentTemplate !== null ||
+    self.isPersonalAgent === true
+  )
+    return null;
+  const [first] = await db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(
+      and(
+        eq(users.userType, "agent"),
+        eq(users.createdByUserId, self.owner),
+        eq(users.agentType, self.agentType),
+        isNull(users.agentTemplate),
+        drizzleSql`COALESCE(${users.isPersonalAgent}, false) = false`,
+        drizzleSql`COALESCE(${users.hostUserId}, '') = ${self.hostUserId ?? ""}`,
+        drizzleSql`COALESCE(${users.hostSeat}, '') = ${self.hostSeat ?? ""}`
+      )
+    )
+    .orderBy(asc(users.createdAt), asc(users.id))
+    .limit(1);
+  if (!first || first.id === agentUserId) return null;
+  return { id: first.id, name: first.name?.trim() || first.email };
 }
 
 registerCleanupAction({
@@ -89,6 +151,33 @@ registerCleanupAction({
     if (!theirs) return { ok: false, reason: "Not this person's agent" };
 
     const now = Date.now();
+
+    // A second agent in its place (0530): it needs no idle window either.
+    const kept = await olderAgentInPlace(subjectId);
+    if (kept) {
+      return {
+        ok: true,
+        subjectName: agent.name?.trim() || agent.email,
+        evidence: {
+          createdAt: iso(agent.createdAt),
+          lastActivityAt: null,
+          facts: [
+            { key: "why", value: "same_place" },
+            { key: "keptName", value: kept.name },
+          ],
+        },
+        snapshot: {
+          updatedAt: iso(agent.updatedAt),
+          fingerprint: fingerprintOf([
+            agent.owner,
+            agent.pausedAt,
+            "same_place",
+            kept.id,
+          ]),
+        },
+        params: {},
+      };
+    }
 
     // Its computer was revoked: it cannot work, so it needs no idle window.
     let revokedHost: { name: string } | null = null;

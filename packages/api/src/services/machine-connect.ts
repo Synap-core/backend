@@ -114,6 +114,7 @@ import { attachGrantOrRevoke } from "./key-grant.js";
 import {
   insertServiceAgentUser,
   provisionSurfaceAgentKey,
+  wearDecidedRole,
 } from "./agent-identity-service.js";
 import { createAndVerifyHubInboundKey } from "./external-registration.js";
 import { ensureComputerDevice } from "./fleet/devices.js";
@@ -262,7 +263,10 @@ export async function createDeviceRequest(
         seat: input.seat ?? null,
         seatId: input.seatId ?? null,
         held: input.held?.length ? [...input.held] : null,
-        requestedRows: input.rows?.length ? rows : null,
+        // Every row as asked (labelled, not deduped): the rows read back
+        // through `rowsOf` are one per engine, and a further row's duty is
+        // told back as not given (`rolesNotWorn`).
+        requestedRows: input.rows?.length ? labelRows(input.rows) : null,
         requesterIp: input.requesterIp ?? null,
         userAgent: input.userAgent ?? null,
         pollIntervalSeconds: DEVICE_POLL_INTERVAL_SECONDS,
@@ -305,7 +309,9 @@ export async function createDeviceRequest(
  * The rows a request asks for: the CLI's `rows` (engine + job), else one
  * plain row per engine of `agents` (an older CLI). ONE row per engine (0530:
  * one agent per program per computer): a second row of an engine names the
- * same agent, so the first row's job is kept and the others are dropped.
+ * same agent, so the first row's job is the one the person reviews and the
+ * agent wears; the others are told back to the computer as not given
+ * (`rolesNotWorn`), never dropped in silence.
  */
 function normalizeRows(
   rows: readonly DeviceRequestedRow[] | null | undefined,
@@ -315,22 +321,83 @@ function normalizeRows(
     ? rows
     : agents.map((agentType) => ({ agentType }));
   const seen = new Set<string>();
-  const out: Array<{
-    agentType: string;
-    role: string | null;
-    roleLabel: string | null;
-  }> = [];
-  for (const r of source) {
-    const role = r.role ?? null;
-    if (seen.has(r.agentType)) continue;
+  return labelRows(source).filter((r) => {
+    if (seen.has(r.agentType)) return false;
     seen.add(r.agentType);
-    out.push({
+    return true;
+  });
+}
+
+/** Each row with its duty's shown name, in the order asked (not deduped). */
+function labelRows(
+  rows: readonly DeviceRequestedRow[]
+): Array<{ agentType: string; role: string | null; roleLabel: string | null }> {
+  return rows.map((r) => {
+    const role = r.role ?? null;
+    return {
       agentType: r.agentType,
       role,
       roleLabel: role ? agentRoleLabel(role, r.roleLabel) : null,
-    });
+    };
+  });
+}
+
+/**
+ * The duties a request's further rows of `agentType` asked (0530): the first
+ * row of an engine is the one reviewed and worn (`normalizeRows`), so any
+ * other duty named for it was not given. Distinct, in the order asked.
+ */
+function rolesNotWorn(
+  row: DeviceAuthRequest,
+  agentType: string,
+  worn: string | null
+): Array<{ role: string; roleLabel: string | null }> {
+  const out: Array<{ role: string; roleLabel: string | null }> = [];
+  const seen = new Set<string>(worn ? [worn] : []);
+  const ofEngine = (row.requestedRows ?? []).filter(
+    (r) => r.agentType === agentType
+  );
+  for (const r of ofEngine.slice(1)) {
+    const role = r.role ?? null;
+    if (!role || seen.has(role)) continue;
+    seen.add(role);
+    out.push({ role, roleLabel: agentRoleLabel(role, r.roleLabel) });
   }
   return out;
+}
+
+/**
+ * The default role the agent of this place holds once the duty asked is worn
+ * (0530): its own default, else the one asked (worn as its default). The
+ * agent re-keyed by id when the row names one, else the place's agent (the
+ * oldest, as the identity door finds it), else none yet: the asked one.
+ */
+async function defaultRoleAfterWear(args: {
+  machineId: string;
+  approverId: string;
+  agentType: string;
+  seat: string | null;
+  agentId: string | null;
+  asked: string | null;
+}): Promise<string | null> {
+  const [agent] = await db
+    .select({ role: users.agentRole })
+    .from(users)
+    .where(
+      args.agentId
+        ? eq(users.id, args.agentId)
+        : and(
+            eq(users.userType, "agent"),
+            eq(users.createdByUserId, args.approverId),
+            eq(users.agentType, args.agentType),
+            eq(users.isPersonalAgent, false),
+            eq(users.hostUserId, args.machineId),
+            args.seat ? eq(users.hostSeat, args.seat) : isNull(users.hostSeat)
+          )
+    )
+    .orderBy(users.createdAt)
+    .limit(1);
+  return agent?.role ?? args.asked;
 }
 
 /** A stored request's rows (0395), else one per requested engine. */
@@ -1112,6 +1179,12 @@ export interface DeviceTokenSuccess {
       seat: string | null;
       /** 0395: what collection did to it. */
       action: "added" | "reconnected";
+      /**
+       * 0530: the duties of further rows of this engine, NOT given (one agent
+       * per program per computer: the first row's duty is worn, the person
+       * gives the others on the agent's page). Absent when none.
+       */
+      notWorn?: Array<{ role: string; roleLabel: string | null }>;
     }
   >;
 }
@@ -1525,9 +1598,27 @@ async function mintForApprovedRequest(
             role: action.role,
             agentId: null,
           };
-    // The duty the row asked: the agent found or made wears it (0530); a
+    // The duty the row asked: the person approved this request on its page,
+    // so the agent found or made WEARS it (0530) once its key is minted; a
     // reconnected or moved agent with none asked keeps its own.
-    const role = action.role ?? target.role;
+    const asked = action.role;
+    // Named by the DEFAULT role the agent will hold (its own, else the one
+    // asked becomes it), never by a duty it only can also be.
+    const role = await defaultRoleAfterWear({
+      machineId,
+      approverId,
+      agentType: action.agentType,
+      seat: target.seat,
+      agentId: target.agentId,
+      asked: asked ?? target.role,
+    });
+    const roleLabel =
+      role && role === asked
+        ? action.roleLabel
+        : role
+          ? ((await resolveAgentDutyForTrpc({ role }).catch(() => null))
+              ?.label ?? null)
+          : null;
     const engine = agentTypeName(action.agentType);
     // A duty never names the agent (founder, 30 Nov 2026): it shows beside
     // it (`shown`, "Reviewer · Claude Code on devbox").
@@ -1535,7 +1626,7 @@ async function mintForApprovedRequest(
     const shown = agentInComputerName({
       agentType: action.agentType,
       role,
-      roleLabel: action.roleLabel,
+      roleLabel,
       hostName: computerName,
       seat: target.seat,
       showSeat,
@@ -1546,7 +1637,6 @@ async function mintForApprovedRequest(
       linkedUserId: approverId,
       hostUserId: machineId,
       hostSeat: target.seat,
-      agentRole: role,
       createdVia: "device",
       agentLabel: label,
       ensureRegistryRow: true,
@@ -1578,8 +1668,16 @@ async function mintForApprovedRequest(
       throw new Error("Agent key provisioning returned no fresh key");
     if (provisioned.registration.outcome !== "CONNECTED_VERIFIED")
       throw new Error(`Agent key for ${action.agentType} failed verification`);
-    // An added agent's duty brought its skills (its `duty` preset) at the
-    // identity door (`findOrCreateServiceAgentUser`), which wears it.
+    // The duty asked, worn now: the person's approval of this request is the
+    // decision (its default brings its skills as the `duty` preset).
+    if (asked)
+      await wearDecidedRole({
+        agentUserId: provisioned.agentUserId,
+        role: asked,
+      });
+    // A further row of the same engine named another duty: one agent per
+    // program per computer, so it was not given; said, never dropped.
+    const notWorn = rolesNotWorn(row, action.agentType, asked);
     agents.push({
       agentType: action.agentType,
       agentUserId: provisioned.agentUserId,
@@ -1593,6 +1691,7 @@ async function mintForApprovedRequest(
       apiKey: provisioned.plainKey,
       keyId: provisioned.keyId,
       expiresAt: provisioned.apiKey.expiresAt?.toISOString() ?? null,
+      ...(notWorn.length > 0 ? { notWorn } : {}),
     });
   }
 

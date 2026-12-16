@@ -733,6 +733,21 @@ describe("retire_agent and move_agent reasons", () => {
     expect(cleanupItemReason(agentItem("idle"), NOW)).toMatch(/^Idle 44 days/);
   });
 
+  it("says a second agent in the same place names the one kept, and how to free it (0530)", () => {
+    expect(
+      cleanupItemReason(
+        agentItem("same_place", [{ key: "keptName", value: "Claude Code" }]),
+        NOW
+      )
+    ).toBe(
+      "Same program and place as Claude Code · one agent per program on a computer: pause it, then remove it from its page"
+    );
+    // No name read: never a blank.
+    expect(cleanupItemReason(agentItem("same_place"), NOW)).toMatch(
+      /^Same program and place as an older agent · /
+    );
+  });
+
   it("reads a move_agent item back, and refuses one with no computer", () => {
     const item: CleanupPackItemV3 = {
       ...agentItem("label_names_one_computer"),

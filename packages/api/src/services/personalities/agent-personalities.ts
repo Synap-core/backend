@@ -13,9 +13,10 @@
  *    listed there a second time.
  *  - A role asked when the agent is found or made (connect, `synap agents
  *    add --as`, pod admin's add, the device flow) is WORN by the agent those
- *    doors find (`wearAgentRole`, called only by the identity door
- *    `findOrCreateServiceAgentUser`): its default when it has none, else one
- *    it can also be. Before 0530 those doors made a second agent instead.
+ *    doors find (`wearAgentRole`), once its PERSON decided it: called only by
+ *    `wearDecidedRole` (agent-identity-service.ts), whose callers are each a
+ *    person's click or approval. Its default when it has none, else one it
+ *    can also be. Before 0530 those doors made a second agent instead.
  *
  * Which personalities an agent may hold: the ones its PERSON can wear (the
  * pod-wide ones and that person's own), read through
@@ -283,6 +284,21 @@ export async function removeAgentPersonality(input: {
   };
 }
 
+/**
+ * Whether `agentUserId` already wears `role`: its default, or one it can
+ * also be. A read: a door that would ask the person to give it a role asks
+ * nothing when it already has it.
+ */
+export async function agentWearsRole(
+  agentUserId: string,
+  role: string
+): Promise<boolean> {
+  const agent = await loadAgent(agentUserId);
+  if (!agent) return false;
+  if (agent.agentRole === role) return true;
+  return (await heldRows(agentUserId)).some((p) => p.slug === role);
+}
+
 /** What wearing a role did to the agent (`wearAgentRole`). */
 export type WornAgentRole =
   /** It had no default: the role is its default now (with its skills). */
@@ -303,9 +319,9 @@ export type WornAgentRole =
  * door's own check of the role ran before (`resolveAgentDuty`); a slug its
  * person cannot wear changes nothing (`not_wearable`).
  *
- * Called ONLY by the identity door (`findOrCreateServiceAgentUser`), whose
- * callers carry the person's decision: the person's own click, an approval,
- * or the request a person's computer files for their approval (tripwire
+ * Called ONLY by `wearDecidedRole` (agent-identity-service.ts), whose
+ * callers are each the person's decision: their own click, or their approval
+ * of a request; a key's request never wears a role by itself (tripwire
  * `personality-writes-person-only`).
  */
 export async function wearAgentRole(input: {

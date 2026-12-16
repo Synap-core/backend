@@ -120,6 +120,10 @@ export async function setAgentJob(
         eq(users.createdByUserId, input.callerId),
         eq(users.agentType, agent.agentType),
         eq(users.isPersonalAgent, false),
+        // The index's own predicates: a template's row and a computer never
+        // hold a place.
+        isNull(users.agentTemplate),
+        ne(users.agentType, MACHINE_AGENT_TYPE),
         agent.hostUserId
           ? eq(users.hostUserId, agent.hostUserId)
           : isNull(users.hostUserId),

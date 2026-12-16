@@ -28,10 +28,14 @@
  *     (`toolProfile` + `toolGroups`) when the connect asks for none; an
  *     explicit `toolProfile` wins; a type whose template names none starts
  *     on `entry`, nothing unlocked;
- *   - 0530 (`synap agents add --as`): one agent per program per computer. A
- *     computer's key asking for the engine with a role, idempotent, on the
- *     instance whose key already works, mints nothing: the SAME agent wears
- *     the role (its default when it has none, else one it can also be).
+ *   - 0530 (`synap agents add --as`): one agent per program per computer,
+ *     and a role is worn only on the person's decision. A computer's key
+ *     asking for the engine with a role on the instance whose key already
+ *     works mints nothing, revokes nothing and wears nothing: it files an
+ *     `agent/wear_role` request (with or without `idempotent`, so an older
+ *     CLI never swaps the working key), and the person's approval wears it
+ *     (its default when it has none, else one it can also be). Asked with a
+ *     new connection, the role rides on its `agent/connect` request.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 
@@ -98,6 +102,8 @@ import { registerDeviceRoutes } from "./device.js";
 import { registerSetupRoutes } from "./setup.js";
 import { registerUsersRoutes } from "./users.js";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
+import { proposalExecRegistry } from "../../proposals/execution-registry.js";
+import { registerAgentExecutors } from "../../proposals/executors/agent.js";
 
 const ONE = "human-one-computer";
 const TWO = "human-two-computers";
@@ -586,6 +592,42 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
     );
     return { default: row!.agent_role, also: also.map((a) => a.slug) };
   };
+  /** The person approves an `agent/wear_role` request (its executor). */
+  const approveWear = async (proposalId: string, userId = FIVE) => {
+    const [row] = await q<{
+      data: unknown;
+      target_id: string;
+      status: string;
+    }>(`select data, target_id, status from proposals where id = $1`, [
+      proposalId,
+    ]);
+    return proposalExecRegistry.resolveExact("agent/wear_role")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "agent",
+        targetId: row!.target_id,
+        proposalType: "wear_role",
+        workspaceId: null,
+        subjectUserId: FIVE,
+        agentUserId: null,
+        data: row!.data,
+      },
+      payload: row!.data,
+      userId,
+      input: { proposalId },
+      ctx: {},
+      deps: { reportProposalOutcome: vi.fn(), emitProposalReviewed: vi.fn() },
+    } as never);
+  };
+  /** A computer with Codex on it, its key on instance `inst-codex`. */
+  const boxWithCodex = async (name: string) => {
+    const box = await connectComputer(FIVE, name, ["codex"]);
+    const codex = box.agents[0]!;
+    await q(`update api_keys set instance_id = 'inst-codex' where id = $1`, [
+      codex.keyId,
+    ]);
+    return { box, codex };
+  };
 
   beforeAll(async () => {
     await h.client!.exec(officialAgentDutiesSeedSql());
@@ -594,47 +636,78 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
        values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
       [FIVE]
     );
+    registerAgentExecutors();
   });
 
-  it("mints nothing: the SAME agent wears the role, its default first, then one it can also be", async () => {
-    const box = await connectComputer(FIVE, "one-agent-box", ["codex"]);
-    const codex = box.agents[0]!;
-    const instance = { agentType: "codex", instanceId: "inst-codex" };
-    // The engine's key this OS user already holds for that instance.
-    await q(`update api_keys set instance_id = $2 where id = $1`, [
-      codex.keyId,
-      instance.instanceId,
-    ]);
+  it("wears nothing at the key's ask: it files a request, and the person's approval wears it", async () => {
+    const { box, codex } = await boxWithCodex("one-agent-box");
     const before = await liveKeysOf(codex.agentUserId);
     expect(before).toHaveLength(1);
 
     const first = await ask(box.computer.apiKey, {
-      ...instance,
+      agentType: "codex",
+      instanceId: "inst-codex",
       role: "reviewer",
       idempotent: true,
     });
     expect(first.status).toBe(200);
-    expect(await first.json()).toMatchObject({
+    const body = (await first.json()) as {
+      alreadyValid?: boolean;
+      role?: { slug: string; state: string; proposalId?: string };
+    };
+    expect(body).toMatchObject({
       agentUserId: codex.agentUserId,
       alreadyValid: true,
+      role: { slug: "reviewer", label: "Reviewer", state: "proposed" },
     });
+    // Nothing worn at filing: the person decides.
+    expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
+    const [filed] = await q<{ target_id: string; status: string }>(
+      `select target_id, status from proposals where id = $1 and target_type = 'agent' and proposal_type = 'wear_role'`,
+      [body.role!.proposalId]
+    );
+    expect(filed).toEqual({ target_id: codex.agentUserId, status: "pending" });
+    // Asked again before the person decides: the same request, not a second.
+    const again = await ask(box.computer.apiKey, {
+      agentType: "codex",
+      instanceId: "inst-codex",
+      role: "reviewer",
+      idempotent: true,
+    });
+    expect(((await again.json()) as typeof body).role?.proposalId).toBe(
+      body.role!.proposalId
+    );
+
+    await approveWear(body.role!.proposalId!);
     expect(await roles(codex.agentUserId)).toEqual({
       default: "reviewer",
       also: [],
     });
-
+    // A second role, approved: one it can also be; the default is kept.
     const second = await ask(box.computer.apiKey, {
-      ...instance,
+      agentType: "codex",
+      instanceId: "inst-codex",
       role: "crm-worker",
       idempotent: true,
     });
-    expect(await second.json()).toMatchObject({
-      agentUserId: codex.agentUserId,
-      alreadyValid: true,
-    });
+    const secondBody = (await second.json()) as typeof body;
+    expect(secondBody.role).toMatchObject({ state: "proposed" });
+    await approveWear(secondBody.role!.proposalId!);
     expect(await roles(codex.agentUserId)).toEqual({
       default: "reviewer",
       also: ["crm-worker"],
+    });
+    // Worn already: nothing asked.
+    const worn = await ask(box.computer.apiKey, {
+      agentType: "codex",
+      instanceId: "inst-codex",
+      role: "reviewer",
+      idempotent: true,
+    });
+    expect(((await worn.json()) as typeof body).role).toEqual({
+      slug: "reviewer",
+      label: "Reviewer",
+      state: "already",
     });
     // Nothing minted, nothing revoked, no second agent of the engine here.
     expect(await liveKeysOf(codex.agentUserId)).toEqual(before);
@@ -644,5 +717,66 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
         [box.computer.id]
       )
     ).toEqual([{ id: codex.agentUserId }]);
+  });
+
+  it("an older CLI's role ask (no `idempotent`) never swaps the working key: the same request", async () => {
+    const { box, codex } = await boxWithCodex("older-cli-box");
+    const before = await liveKeysOf(codex.agentUserId);
+    const connects = h.connects.length;
+    const res = await ask(box.computer.apiKey, {
+      agentType: "codex",
+      instanceId: "inst-codex",
+      role: "reviewer",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      agentUserId: codex.agentUserId,
+      alreadyValid: true,
+      role: { slug: "reviewer", state: "proposed" },
+    });
+    // No pending key filed: an approval of one would replace this instance's.
+    expect(h.connects.length).toBe(connects);
+    expect(await liveKeysOf(codex.agentUserId)).toEqual(before);
+    const pending = await q(
+      `select id from api_keys where user_id = $1 and is_active = false and revoked_at is null`,
+      [codex.agentUserId]
+    );
+    expect(pending).toEqual([]);
+    expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
+  });
+
+  it("asked with a new connection, the role rides on its approval, never worn at filing", async () => {
+    const { box, codex } = await boxWithCodex("new-instance-box");
+    const res = await ask(box.computer.apiKey, {
+      agentType: "codex",
+      instanceId: "inst-codex-other-seat-key",
+      role: "reviewer",
+      idempotent: true,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      requiresApproval: true,
+      role: { slug: "reviewer", label: "Reviewer", state: "on_approval" },
+    });
+    expect(h.connects.at(-1)).toMatchObject({
+      agentUserId: codex.agentUserId,
+      role: { slug: "reviewer", label: "Reviewer" },
+    });
+    expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
+  });
+
+  it("only the agent's person (or a pod admin) approves the role", async () => {
+    const { box, codex } = await boxWithCodex("stranger-box");
+    const res = await ask(box.computer.apiKey, {
+      agentType: "codex",
+      instanceId: "inst-codex",
+      role: "reviewer",
+      idempotent: true,
+    });
+    const { role } = (await res.json()) as { role: { proposalId: string } };
+    await expect(approveWear(role.proposalId, ONE)).rejects.toThrow(
+      /Only the person this agent belongs to/
+    );
+    expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
   });
 });

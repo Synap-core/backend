@@ -21,6 +21,7 @@
  */
 
 import { linkAgentToTemplate } from "./agent-templates/link.js";
+import type { AskedAgentRole } from "./agent-role-request.js";
 import { assertPresenceForApproval } from "./presence/gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import { TRPCError } from "@trpc/server";
@@ -268,6 +269,11 @@ export async function fileAgentConnectProposal(args: {
    * approval links the agent to it (`approvePendingAgentKey`).
    */
   template?: string | null;
+  /**
+   * The role asked with this connection (0530): the agent wears it when the
+   * person approves (`approvePendingAgentKey`), never at filing.
+   */
+  role?: AskedAgentRole | null;
 }): Promise<{ proposalId: string }> {
   const grant = await new GrantRepository(db).resolveForKey(args.keyId);
   const requests = requestsFromGrantScopes(grant?.scopes ?? []);
@@ -300,6 +306,7 @@ export async function fileAgentConnectProposal(args: {
         ? { asPerson: true, instanceLabel: args.asPerson.instanceLabel }
         : {}),
       ...(args.template ? { template: args.template } : {}),
+      ...(args.role ? { role: args.role } : {}),
     },
     createdBy: args.ownerUserId,
     proposedByUserId: args.ownerUserId,
@@ -771,6 +778,14 @@ export async function approvePendingAgentKey(args: {
   const template = (proposal?.data as { template?: unknown } | null)?.template;
   if (typeof template === "string" && template)
     await linkAgentToTemplate(key.userId, template);
+  // The role the connection asked (0530) is worn with this same approval:
+  // the person's decision, never the key's.
+  const { readAskedAgentRole } = await import("./agent-role-request.js");
+  const role = readAskedAgentRole(proposal?.data);
+  if (role) {
+    const { wearDecidedRole } = await import("./agent-identity-service.js");
+    await wearDecidedRole({ agentUserId: key.userId, role: role.slug });
+  }
 
   // The approved key REPLACES only this computer's live key — here, at
   // approval, never when the request is filed: a pending request must not be
