@@ -165,11 +165,14 @@ import {
   useImportRunRead,
 } from "../import-run/import-run-section";
 import { ImportRunLine } from "../import-run/import-run-line";
+import { ImportRunMadeSection } from "../import-run/import-run-made";
 import { importRunT } from "../import-run/copy";
 import {
   importRunRefetchMs,
   importRunStage,
   reviewLeads,
+  runMadeOf,
+  runMadeShown,
   runProgressOf,
 } from "../import-run/import-run-model";
 import { sessionReviewHref } from "../../../proposal/[id]/proposal-session-model";
@@ -343,6 +346,16 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
         {importRunT()("items.reviewButton", { n: waitingForReview })}
       </Button>
     ) : null;
+  // What the run made, once a proposal of it is approved (decision
+  // 99b638b1): drawn at the top of its body, never while the header leads
+  // with Review. Its "Create this vault's home" is then the page's ONE
+  // filled button (the owner's), so the status move steps back.
+  const runMade =
+    importRun && !reviewButton && runRead.data?.status === "import"
+      ? runMadeOf(runRead.data)
+      : null;
+  const madeShown = runMadeShown(runMade) ? runMade : null;
+  const homeLeads = owner && !!madeShown?.homeInvite;
   const open = (OPEN_SESSION_STATUSES as readonly string[]).includes(
     session.status
   );
@@ -435,6 +448,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             // or an open change's Approve is, so the status move steps back.
             variant={
               !reviewButton &&
+              !homeLeads &&
               primaryMoveFilled({
                 runIsTheNextMove,
                 changeOpen: proposed.open,
@@ -616,6 +630,12 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           >
             {moves.notice.text}
           </p>
+        )}
+
+        {/* What an import run made leads its body: the result, and the one
+          invitation to draw its home. */}
+        {madeShown && (
+          <ImportRunMadeSection made={madeShown} canMakeHome={owner} />
         )}
 
         {/* An open import run with no agent on it runs on the pod: never "Hand it to an agent". */}

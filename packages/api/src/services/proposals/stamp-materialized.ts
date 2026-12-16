@@ -22,6 +22,7 @@ import {
   and,
   db,
   documents,
+  drizzleSql,
   entities,
   eq,
   focusSessions,
@@ -58,6 +59,8 @@ import {
   type ProposalFailureMeta,
 } from "../../routers/proposals/failure-classification.js";
 import { redactForStorage, redactSecrets } from "../../utils/redact-secrets.js";
+// The entity property naming the file an import record came from.
+import { IMPORT_SOURCE_DOCUMENT_PROPERTY } from "../../import/import-stable-identity.js";
 import { recordProposalFault } from "../server-faults/record.js";
 import type { KindMissingDetail } from "../../utils/kind-missing.js";
 import {
@@ -1585,25 +1588,50 @@ export async function writeProducedEdges(args: {
     );
   if (ownedDocuments.length === 0) return { inserted: 0 };
   const liveEntities = await database
-    .select({ id: entities.id, workspaceId: entities.workspaceId })
+    .select({
+      id: entities.id,
+      workspaceId: entities.workspaceId,
+      sourceDocumentId: drizzleSql<
+        string | null
+      >`${entities.properties} ->> ${IMPORT_SOURCE_DOCUMENT_PROPERTY}`,
+    })
     .from(entities)
     .where(inArray(entities.id, entityIds));
   if (liveEntities.length === 0) return { inserted: 0 };
 
+  // An import names, on each record, the ONE file it was read or drawn from
+  // (`importSourceDocumentId`): that file produced it, not every file of the
+  // run (a 12-file run gave every record 12 "produced" edges). When the run's
+  // records carry it, each links to its own document only and a record that
+  // names none gets no document edge. A capture (one text, no such property)
+  // links every document to every entity, as before.
+  const owned = new Set(ownedDocuments.map((d) => d.id));
+  const perRecord = liveEntities.some(
+    (e) => e.sourceDocumentId !== null && owned.has(e.sourceDocumentId)
+  );
+  const pairs = perRecord
+    ? liveEntities.flatMap((entity) =>
+        entity.sourceDocumentId !== null && owned.has(entity.sourceDocumentId)
+          ? [{ doc: { id: entity.sourceDocumentId }, entity }]
+          : []
+      )
+    : ownedDocuments.flatMap((doc) =>
+        liveEntities.map((entity) => ({ doc, entity }))
+      );
+  if (pairs.length === 0) return { inserted: 0 };
+
   const inserted = await database
     .insert(links)
     .values(
-      ownedDocuments.flatMap((doc) =>
-        liveEntities.map((entity) => ({
-          workspaceId: entity.workspaceId,
-          fromType: "document" as const,
-          fromId: doc.id,
-          toType: "entity" as const,
-          toId: entity.id,
-          linkType: "produced" as const,
-          metadata: args.proposalId ? { proposalId: args.proposalId } : {},
-        }))
-      )
+      pairs.map(({ doc, entity }) => ({
+        workspaceId: entity.workspaceId,
+        fromType: "document" as const,
+        fromId: doc.id,
+        toType: "entity" as const,
+        toId: entity.id,
+        linkType: "produced" as const,
+        metadata: args.proposalId ? { proposalId: args.proposalId } : {},
+      }))
     )
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });

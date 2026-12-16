@@ -170,6 +170,7 @@ describe("the pod's duties", () => {
       ["researcher", "official"],
       ["editor", "official"],
       ["video-render", "official"],
+      ["orchestrator", "official"],
       ["dev-worker", "pod"],
     ]);
     expect(duties.find((d) => d.slug === "dev-worker")).toMatchObject({

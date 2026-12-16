@@ -157,6 +157,14 @@ import {
   type GraphItemKey,
 } from "./composite-parts-model";
 import { recordGroups } from "./record-groups";
+import {
+  currentVaultStep,
+  nextVaultStep,
+  vaultRefs,
+  vaultReviewOf,
+  type VaultStepKey,
+} from "./vault-steps-model";
+import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import { dutyRequestRecord } from "./duty-request-model";
 import {
   MOVE_SAYS_REASON,
@@ -977,6 +985,8 @@ export function ProposalReviewBody({
   const [itemChoices, setItemChoices] = useState<
     Record<string, DuplicateItemChoice | undefined>
   >({});
+  // The step a vault import's review stands on, once the person moved.
+  const [vaultChosen, setVaultChosen] = useState<VaultStepKey | null>(null);
   const actionable = isActionable(status);
   // A large approval applies in the background: while it runs, the bar shows
   // its progress instead of the verbs, for anyone who opens the proposal.
@@ -1049,6 +1059,26 @@ export function ProposalReviewBody({
       toolRun: toolRun !== null,
       stoppedOnTwins: stoppedOnTwins(run),
     });
+  /* A vault import waiting on its own page is reviewed in the order of the
+     act (decision 99b638b1): its projects, then its views, then its records,
+     one step at a time, ONE filled button each ("Next", then the bar's
+     Approve). Anything else, or the same request decided, applying or
+     stopped, is reviewed as before (`vaultReviewOf` null: the same body). */
+  const vault =
+    place === "request" &&
+    status === "pending" &&
+    actionable &&
+    decidesHere &&
+    !applying &&
+    !stopped &&
+    !verbsInFailedCard
+      ? vaultReviewOf(p.data)
+      : null;
+  const vaultStep = vault ? currentVaultStep(vault.steps, vaultChosen) : null;
+  const vaultNext =
+    vault && vaultStep ? nextVaultStep(vault.steps, vaultStep) : null;
+  // Its projects and views are their own steps: never drawn again as records.
+  const vaultHeld = vault ? vaultRefs(vault.structure) : null;
   // The ONE head: who asked, for whom (never the reader's own name), the
   // session and the age, as one row of chips, each said once on the page.
   const viewerId = useViewerId();
@@ -1220,7 +1250,7 @@ export function ProposalReviewBody({
   // The items a person left out of a capture (`rejectItem`).
   const leftOut = leftOutRefs(p.data);
   const groups = recordGroups(
-    records,
+    vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
     (record) =>
       actingRefs.has(record.ref) ||
       itemByRef.has(record.ref) ||
@@ -1837,6 +1867,19 @@ export function ProposalReviewBody({
     );
   }
 
+  /* A vault import's step before Records: the step's tick list and its one
+     "Next" in the bar's place; Records is the body below, unchanged. */
+  const vaultIndicator =
+    vault && vaultStep ? (
+      <VaultStepIndicator
+        steps={vault.steps}
+        current={vaultStep}
+        onStep={setVaultChosen}
+      />
+    ) : null;
+  const vaultBefore =
+    vault && vaultStep && vaultStep !== "records" ? vaultStep : null;
+
   return (
     <div
       className="flex flex-col gap-5"
@@ -1861,13 +1904,30 @@ export function ProposalReviewBody({
           />
         }
         afterExtra={
-          actionable && !applying && !flat && !verbsInFailedCard ? (
+          actionable &&
+          !applying &&
+          !flat &&
+          !verbsInFailedCard &&
+          !vaultBefore ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
             </p>
           ) : undefined
         }
-        footer={footer}
+        footer={
+          vaultBefore ? (
+            <DecisionFooter
+              className={`sticky ${barClassName}`}
+              verbs={
+                vaultNext ? (
+                  <VaultNext onNext={() => setVaultChosen(vaultNext)} />
+                ) : undefined
+              }
+            />
+          ) : (
+            footer
+          )
+        }
         depth={
           place === "object" ? undefined : (
             <>
@@ -1890,70 +1950,84 @@ export function ProposalReviewBody({
           )
         }
       >
-        {/* What it landed on is drawn live below: its door is the decided
-            line's, never a "What it made" row repeating it. */}
-        {!madeSubject &&
-          !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
-            <MadeSection landed={p.landed} />
-          )}
-        {objectDoor && !docLayer && !entityFramed && (
-          <UpdatedDoor
-            updated={objectDoor}
-            kind={objectDoor.kind === "entity" ? defs.targetKind : null}
-          />
-        )}
-        {decided && (
-          <DecidedLine
-            view={decided}
+        {vaultIndicator}
+        {vault && vaultBefore ? (
+          <VaultStepBody
             proposalId={p.id}
-            decidedAt={decidedAt}
-            open={
-              place === "object"
-                ? null
-                : live
-                  ? { kind: live.kind, id: live.id }
-                  : landedDocument
-                    ? { kind: "document", id: landedDocument }
-                    : madeSubject
-                      ? { kind: madeSubject.openKind, id: madeSubject.id }
-                      : null
+            step={vaultBefore}
+            structure={vault.structure}
+            dispositions={
+              (p.data as { dispositions?: unknown } | null)?.dispositions
             }
-            // An undone decision is a new state: read the request again, the
-            // same way a decision does.
-            onUndone={onDecided}
           />
-        )}
+        ) : (
+          <>
+            {/* What it landed on is drawn live below: its door is the decided
+                line's, never a "What it made" row repeating it. */}
+            {!madeSubject &&
+              !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
+                <MadeSection landed={p.landed} />
+              )}
+            {objectDoor && !docLayer && !entityFramed && (
+              <UpdatedDoor
+                updated={objectDoor}
+                kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+              />
+            )}
+            {decided && (
+              <DecidedLine
+                view={decided}
+                proposalId={p.id}
+                decidedAt={decidedAt}
+                open={
+                  place === "object"
+                    ? null
+                    : live
+                      ? { kind: live.kind, id: live.id }
+                      : landedDocument
+                        ? { kind: "document", id: landedDocument }
+                        : madeSubject
+                          ? { kind: madeSubject.openKind, id: madeSubject.id }
+                          : null
+                }
+                // An undone decision is a new state: read the request again, the
+                // same way a decision does.
+                onUndone={onDecided}
+              />
+            )}
 
-        {/* The change first; once it landed, the object it landed on, live,
-            with the change folded under it. */}
-        {nowChange}
+            {/* The change first; once it landed, the object it landed on, live,
+                with the change folded under it. */}
+            {nowChange}
 
-        {/* Why: ONE mark (its sentence on press), then the requester's own
-          words, as theirs. Worded for every status: an approved proposal
-          still needed approval. */}
-        {whyView}
+            {/* Why: ONE mark (its sentence on press), then the requester's own
+              words, as theirs. Worded for every status: an approved proposal
+              still needed approval. */}
+            {whyView}
 
-        {/* What it needs from you (B5): the hand-over, before the verbs that
-          wait on it. A failed approval hands over in its own card below. */}
-        {setupHandOver}
+            {/* What it needs from you (B5): the hand-over, before the verbs that
+              wait on it. A failed approval hands over in its own card below. */}
+            {setupHandOver}
 
-        {/* A failed approval says why, and offers the fix the pod found
-          (decision fa6c8833), before the verbs. */}
-        {status === "approval_failed" && (
-          <FailedApproval
-            proposalId={p.id}
-            expectedRevision={renderedRevision(p) ?? 0}
-            reason={
-              typeof (p as { rejectionReason?: unknown }).rejectionReason ===
-              "string"
-                ? (p as { rejectionReason: string }).rejectionReason
-                : null
-            }
-            onDecided={onDecided}
-            data={p.data}
-            graph={reviewGraph}
-            handling={failureHandling}
-          />
+            {/* A failed approval says why, and offers the fix the pod found
+              (decision fa6c8833), before the verbs. */}
+            {status === "approval_failed" && (
+              <FailedApproval
+                proposalId={p.id}
+                expectedRevision={renderedRevision(p) ?? 0}
+                reason={
+                  typeof (p as { rejectionReason?: unknown })
+                    .rejectionReason === "string"
+                    ? (p as { rejectionReason: string }).rejectionReason
+                    : null
+                }
+                onDecided={onDecided}
+                data={p.data}
+                graph={reviewGraph}
+                handling={failureHandling}
+              />
+            )}
+          </>
         )}
       </RequestStoryView>
     </div>

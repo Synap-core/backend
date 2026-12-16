@@ -61,6 +61,8 @@ ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "timezone_chosen_at" timestamp with
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_user_id" text;
 -- 0395: the OS user an agent runs as on its computer, and its job (the
 -- (person, type, computer, seat, role) unique index lives in 0395).
+-- 0530: the role left that index: one agent per (person, type, computer,
+-- seat), its index in 0530; `agent_role` is the agent's default role.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_seat" text;
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_role" text;
 -- 0329: agent pause (agent routing W1b).
@@ -3380,6 +3382,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "onboarding_completed"              boolean NOT NULL DEFAULT false,
   "onboarding_step"                   text,
   "home_last_seen_at"                 timestamp with time zone,
+  "orchestrator_agent_id"             text,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3394,6 +3397,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "intelligence_service_pr
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_completed" boolean DEFAULT false;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────

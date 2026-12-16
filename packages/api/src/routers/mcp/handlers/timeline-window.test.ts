@@ -77,7 +77,6 @@ describe("planTimelineWindow: the tool's words to events.window's input", () => 
       return p.ok ? null : p.error;
     };
     expect(refused({ preset: "today", goalId: "g" })).toMatch(/not `goalId`/);
-    expect(refused({ preset: "today", projectId: "p" })).toMatch(/project/);
     expect(refused({ to: "2026-10-01" })).toMatch(/needs `from`/);
     expect(refused({ from: "yesterday-ish" })).toMatch(/ISO instants/);
     expect(refused({ preset: "today", from: "2026-10-01" })).toMatch(
@@ -85,6 +84,14 @@ describe("planTimelineWindow: the tool's words to events.window's input", () => 
     );
     expect(refused({ preset: "forever" })).toMatch(/Unknown preset/);
     expect(refused({ preset: "on-this-day", cursor: "c" })).toMatch(/one day/);
+  });
+
+  it("a project is a scope of its own: its filed records and its sessions", () => {
+    const plan = planTimelineWindow(
+      { preset: "today", projectId: " p1 " },
+      paris
+    );
+    expect(plan.ok && plan.scope.projectId).toBe("p1");
   });
 
   it("a key confined to a space reads that space and no other", () => {
@@ -125,6 +132,20 @@ describe("runTimelineWindow: one door, every page through it", () => {
       truncated: true,
       nextCursor: "next",
     });
+  });
+
+  it("a project with more things than one read names says its scope was cut", async () => {
+    const read = vi.fn<WindowRead>(async () =>
+      page({ truncated: "scope", nextCursor: null })
+    );
+    const plan = planTimelineWindow(
+      { preset: "today", projectId: "p1" },
+      paris
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    const answer = await runTimelineWindow(plan, read, "UTC");
+    expect(read.mock.calls[0]![0]).toMatchObject({ projectId: "p1" });
+    expect(answer).toMatchObject({ truncated: "scope" });
   });
 
   it("on this day reads each day's window; empty days are left out, counted", async () => {

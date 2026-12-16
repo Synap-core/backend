@@ -2848,6 +2848,18 @@ export function toolDefinitions() {
               )
           )
         ),
+        role: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .string()
+              .optional()
+              .describe(
+                "With agentIds or handToAgentId: the role (personality slug) they wear for this work."
+              )
+          )
+        ),
         templateId: launchInput(
           "launch",
           z
@@ -3188,8 +3200,15 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
             )
+        ),
+        role: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe("With addAgentId: the role (personality slug) it wears.")
         ),
         removeAgentId: groupedInput(
           "sessions",
@@ -4206,7 +4225,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
         goalId: z.string().optional(),
         sessionId: z.string().optional(),
@@ -4215,6 +4234,7 @@ export function toolDefinitions() {
         to: z.string().optional(),
         preset: z.enum(TIMELINE_PRESETS).optional(),
         workspaceId: z.string().optional(),
+        projectId: z.string().optional(),
         subjectIds: z.array(z.string()).max(50).optional(),
         subjectTypes: z
           .array(z.string())
@@ -4230,15 +4250,21 @@ export function toolDefinitions() {
       group: "sessions",
       // The roster of agents (+ their computers and dispatch tool) for hand-off.
       access: fence.READS("agent", "tool"),
-      narrow: "Lower `limit` and page with `offset`.",
+      narrow: "Pass `detail: 'lean'`, or lower `limit` and page with `offset`.",
       annotations: {
         title: "List agents and computers",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
+        "Who can take the person's work, and on which COMPUTER — read-only. `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask); `devices[]` their devices (`null` + `devicesError` when not granted). Each agent: `computer`, `roles` (`default`, `also`: pick the one whose role fits the piece), `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `nobodyRuns` (true = nothing runs it now; null = not measured), `orchestrator: true` on the person's orchestrator, and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves first: give them the review link), `blocked` (`handOffReason`); ready ones first. `detail:'lean'`: only what choosing needs (`role` slug and `also` per row), 50 agents in one reply. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight: `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on its `channelId`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. Every field, and how: `load_skill` `system/synap/hand-off`.",
       input: z.object({
+        detail: z
+          .enum(["lean", "full"])
+          .optional()
+          .describe(
+            "lean: what choosing needs. full (default): every field, with devices."
+          ),
         limit: z.number().optional().describe("Page size, default 50, max 200"),
         offset: z.number().optional().describe("nextOffset of the prior reply"),
       }),
@@ -4292,7 +4318,7 @@ export function toolDefinitions() {
           .enum(CONTENT_KINDS)
           .optional()
           .describe(
-            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'widget' (the default) = generic and placeable only. Only a slot other than 'widget' is offered as a profile renderer."
+            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'document' = a text document, 'command-bar' = the command bar, 'widget' (the default) = generic and placeable only. Only the first four are offered as a profile renderer."
           ),
         // Parsed as the placement the cell service takes (a view UUID and
         // nothing else), advertised as main's open `{viewId}`.

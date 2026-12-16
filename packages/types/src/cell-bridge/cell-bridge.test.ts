@@ -531,6 +531,8 @@ describe("the read allowlist", () => {
         "chat.channel",
         "chat.messages",
         "chat.members",
+        "chat.mentionables",
+        "chat.search",
       ].sort()
     );
   });

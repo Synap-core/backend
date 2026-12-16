@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -83,7 +84,11 @@ import {
 import { AccessLines } from "./AccessLines";
 import { consentT } from "./copy";
 import { AskConsent, askCurrentOf, askHeading, askViewOf } from "./AskConsent";
-import { allowPayload, showsErrorScreen } from "./allow-payload";
+import {
+  allowPayload,
+  podApprovedAllow,
+  showsErrorScreen,
+} from "./allow-payload";
 
 export interface ConsentParams {
   clientId: string;
@@ -298,23 +303,35 @@ export function ConsentForm({
     askWrite: askWriteDraft,
   });
 
+  // Approved for the whole pod by a pod admin (decision 15a58e96): what the
+  // page sends at once, or null when the person decides on the screen.
+  const podApprovedInput = podApprovedAllow(
+    params,
+    context.data?.podConsent,
+    reconfirming || podCredential
+  );
+
   const act = useCallback(
-    (approve: boolean) => {
+    (approve: boolean, opts?: { podApproved?: boolean }) => {
       setStep({ kind: "working", approve });
       decide.mutate(
-        {
-          ...params,
-          approve,
-          // Typed fields of the decide input (W3d, #1197): today's pairs, the
-          // v2 access, or a short ask's first write place (`allowPayload`).
-          ...(payload.approved ? { approved: payload.approved } : {}),
-          ...(payload.access ? { access: payload.access } : {}),
-          ...(payload.askWritePlace
-            ? { askWritePlace: payload.askWritePlace }
-            : {}),
-          // An app sign-in is approved for exactly what this screen showed.
-          appSignInFingerprint: context.data?.appSignIn?.fingerprint,
-        },
+        opts?.podApproved && podApprovedInput
+          ? // The server gives what the approval gives, in the person's own
+            // spaces; nothing was ticked here.
+            podApprovedInput
+          : {
+              ...params,
+              approve,
+              // Typed fields of the decide input (W3d, #1197): today's pairs, the
+              // v2 access, or a short ask's first write place (`allowPayload`).
+              ...(payload.approved ? { approved: payload.approved } : {}),
+              ...(payload.access ? { access: payload.access } : {}),
+              ...(payload.askWritePlace
+                ? { askWritePlace: payload.askWritePlace }
+                : {}),
+              // An app sign-in is approved for exactly what this screen showed.
+              appSignInFingerprint: context.data?.appSignIn?.fingerprint,
+            },
         {
           onSuccess: ({ redirectTo }) => {
             // Built server-side from the client's REGISTERED redirect_uri, so
@@ -332,6 +349,14 @@ export function ConsentForm({
               setStep({ kind: "pod_credential" });
               return;
             }
+            if (opts?.podApproved) {
+              // The approval stopped holding since this page was read (its
+              // document changed, an admin ended it): read the request again
+              // and let the person decide on the screen, as for any app.
+              setStep({ kind: "idle" });
+              void context.refetch();
+              return;
+            }
             if (!approve) {
               // Deny should never strand the user on an error screen; the
               // authorization simply did not happen.
@@ -343,8 +368,27 @@ export function ConsentForm({
         }
       );
     },
-    [decide, params, payload, context.data]
+    [decide, params, payload, context, podApprovedInput]
   );
+
+  // Nothing is decided here for a pod-approved app, so the page allows at
+  // once, once, and the person lands back in the app. The server re-derives
+  // the approval; `prompt=consent`, an app's ask for one more thing or a
+  // changed document show the screen.
+  const podApproved = podApprovedInput !== null;
+  const autoAllowed = useRef(false);
+  const [autoAllowing, setAutoAllowing] = useState(false);
+  useEffect(() => {
+    if (!podApproved || autoAllowed.current) return;
+    autoAllowed.current = true;
+    setAutoAllowing(true);
+    act(true, { podApproved: true });
+  }, [podApproved, act]);
+  useEffect(() => {
+    // Back on the screen: the server refused the approval (it changed).
+    if (autoAllowing && step.kind === "idle") setAutoAllowing(false);
+  }, [autoAllowing, step.kind]);
+  const podApprovalLapsed = context.data?.podConsent?.reason === "lapsed";
 
   const busy = step.kind === "working";
   // "Sign in with Synap": every sentence below comes from the server, derived
@@ -456,8 +500,13 @@ export function ConsentForm({
             name={context.data?.clientName ?? requesterName(params.clientId)}
             onContinue={signInWithPodCredential}
           />
+        ) : autoAllowing && step.kind !== "error" ? (
+          <PodApprovedNotice name={appName || params.clientId} />
         ) : (
           <>
+            {podApprovalLapsed && step.kind !== "denied" ? (
+              <PodApprovalLapsedNotice />
+            ) : null}
             {context.isLoading &&
               (consentClientKind(params.clientId) === "pod_app" ? (
                 <ConsentSkeleton />
@@ -751,6 +800,45 @@ export function ReconfirmingNotice() {
         </span>
       </div>
     </div>
+  );
+}
+
+/**
+ * An app a pod admin approved for the whole pod: the page allows it at once
+ * and sends the person back to the app; nothing is asked of them.
+ */
+export function PodApprovedNotice({ name }: { name: string }) {
+  const t = consentT();
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
+    >
+      <Spinner size="sm" />
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm font-medium text-foreground">
+          {t("podApproved.connecting", { name })}
+        </span>
+        <span className="text-xs text-foreground/65">
+          {t("podApproved.why")}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The pod admin approved this app, but its description changed since: the
+ * approval waits for the admin to look again, and the person decides here.
+ */
+export function PodApprovalLapsedNotice() {
+  return (
+    <Alert
+      color="warning"
+      variant="flat"
+      icon={<Info className="h-4 w-4" aria-hidden />}
+      description={consentT()("podApproved.lapsed")}
+    />
   );
 }
 

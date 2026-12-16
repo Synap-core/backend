@@ -329,6 +329,26 @@ export const en = {
   "playbook.start.invalid":
     "{when}: not a valid start, the step will not apply",
   "playbook.steps": "{n, plural, one {# step} other {# steps}}",
+  // A vault import reviewed in the order of the act (decision 99b638b1):
+  // its projects, its views, then its records, one step at a time.
+  "vault.steps": "Steps",
+  "vault.stepOf": "Step {n} of {total}",
+  "vault.step.records": "Records",
+  "vault.next": "Next",
+  "vault.projects.lead": "Tick the folders to make into projects.",
+  "vault.views.lead":
+    "Tick the views to make. Each lists what this import brings in, and the next import adds to it.",
+  "vault.signal.frontmatter": "Its note says it is a project",
+  "vault.signal.folder-note": "It has a folder note",
+  "vault.signal.folder": "Only its folder",
+  "vault.notes": "{n, plural, one {# note} other {# notes}}",
+  "vault.reuses": "Reuses the project {name}",
+  "vault.lists.kind": "Lists {kind}",
+  "vault.lists.folder": "Lists the folder {folder}",
+  "vault.lists.project": "Lists the project {project}",
+  "vault.records": "{n, plural, one {# record} other {# records}}",
+  "vault.projectLeftOut": "Its project is left out.",
+  "vault.showAll": "Show all {n}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -629,6 +649,24 @@ export const fr: Catalog<typeof en> = {
   "playbook.start.invalid":
     "{when}\u00a0: démarrage invalide, l’étape ne s’appliquera pas",
   "playbook.steps": "{n, plural, one {# étape} other {# étapes}}",
+  "vault.steps": "Étapes",
+  "vault.stepOf": "Étape {n} sur {total}",
+  "vault.step.records": "Fiches",
+  "vault.next": "Suivant",
+  "vault.projects.lead": "Cochez les dossiers à transformer en projets.",
+  "vault.views.lead":
+    "Cochez les vues à créer. Chacune liste ce que cet import apporte, et le prochain import la complète.",
+  "vault.signal.frontmatter": "Sa note dit que c’est un projet",
+  "vault.signal.folder-note": "Il a une note de dossier",
+  "vault.signal.folder": "Seulement son dossier",
+  "vault.notes": "{n, plural, one {# note} other {# notes}}",
+  "vault.reuses": "Réutilise le projet {name}",
+  "vault.lists.kind": "Liste\u00a0: {kind}",
+  "vault.lists.folder": "Liste le dossier {folder}",
+  "vault.lists.project": "Liste le projet {project}",
+  "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
+  "vault.projectLeftOut": "Son projet est laissé de côté.",
+  "vault.showAll": "Tout afficher ({n})",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

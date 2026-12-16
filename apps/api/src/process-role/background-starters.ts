@@ -1126,6 +1126,28 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     phase: "listening",
     why: "once per boot of the background side: a split pod must not notify twice",
     async start({ boss, log }) {
+      // 0530: the agent identity index without the role replaces 0395's once
+      // no place holds two agents (the migration kept 0395's on a pod that
+      // had some; each is shown to its person as a roster cleanup item).
+      // Non-fatal and needs no pg-boss: the code works with either index.
+      void import("@synap/database")
+        .then(({ db, ensureAgentPlaceIndex }) => ensureAgentPlaceIndex(db))
+        .then((r) => {
+          if (r.state === "held")
+            log.warn(
+              { places: r.groups.length },
+              "0530: places still hold several agents of one program; the place index waits until one agent per place is kept"
+            );
+          else if (r.state === "busy")
+            log.warn(
+              "0530: the users table stayed locked; the agent place index swap tries again at the next boot"
+            );
+          else if (r.state === "swapped")
+            log.info("0530: the agent place index replaced 0395's");
+        })
+        .catch((err) =>
+          log.warn({ err }, "0530: the agent place index check failed")
+        );
       if (!boss.started) return;
       const { getBoss } = await import("@synap/jobs");
       const { MESSAGING_WEBHOOK_ENSURE_QUEUE } =
