@@ -6317,6 +6317,20 @@ export interface GraphPreferences {
 	showMinimap?: boolean;
 }
 /**
+ * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
+ * person lets their agents push to GitHub from their computers, through a
+ * token the pod hands to one live claimed run at a time (`POST
+ * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
+ * by the person-only door (`preferences.setAgentGithubPush`); an agent never
+ * grants it.
+ */
+export interface AgentGithubPushGrant {
+	/** The repositories (`owner/name`) agents may push to, 1 to 20. */
+	repositories: string[];
+	/** When the person allowed it (ISO). */
+	grantedAt: string;
+}
+/**
  * One entry in a proposal's `revision_history` — a before/after snapshot of a
  * `reviseProposal` edit. `before` holds only the fields the patch changed, with
  * their prior values; `patch` is the applied change. `by` is the actor id.
@@ -20198,6 +20212,28 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.update.completed";
+		readonly waitable: false;
+	};
+	readonly GITHUB_PASS_MINTED: {
+		readonly class: "fact";
+		readonly description: "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).";
+		readonly domain: "Focus sessions";
+		readonly label: "GitHub pass handed to a run";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			epoch: import("zod").ZodNumber;
+			expiresAt: import("zod").ZodString;
+			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
+			process: import("zod").ZodString;
+			repositories: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
 	readonly HUB_ACCESS_LOGGED: {
@@ -65557,6 +65593,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		agentGithubPush: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				grant: AgentGithubPushGrant | null;
+			};
+		}>;
 		consoleView: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -65566,6 +65609,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				agentGithubPush: AgentGithubPushGrant | null;
 				customEntityTypes: CustomEntityType[] | null;
 				customTheme: CustomTheme | null;
 				defaultTemplates: DefaultTemplates | null;
@@ -65647,6 +65691,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				pins: RailPin[];
+			};
+		}>;
+		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				repositories: string[] | null;
+			};
+			meta: object;
+			output: {
+				grant: AgentGithubPushGrant | null;
 			};
 		}>;
 		setCompanionMode: import("@trpc/server").TRPCMutationProcedure<{

@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 180,
+  "eventCount": 181,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -5005,6 +5005,54 @@
           "outcomeCode",
           "settledEventId",
           "origin"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "GITHUB_PASS_MINTED",
+      "type": "github.pass_minted",
+      "label": "GitHub pass handed to a run",
+      "domain": "Focus sessions",
+      "description": "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "agentUserId",
+        "epoch",
+        "expiresAt",
+        "process",
+        "repositories"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": ["string", "null"] },
+          "process": { "type": "string" },
+          "epoch": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "repositories": { "type": "array", "items": { "type": "string" } },
+          "permissions": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": { "type": "string" }
+          },
+          "expiresAt": { "type": "string" }
+        },
+        "required": [
+          "agentUserId",
+          "process",
+          "epoch",
+          "repositories",
+          "permissions",
+          "expiresAt"
         ],
         "additionalProperties": {}
       }
