@@ -1413,7 +1413,10 @@ describe("a worker's run on its runner row (0497)", () => {
         "x-synap-run-verdict": "blocked",
       },
     });
-    expect(await reasonOf()).toEqual({ verdict: "blocked", verdict_reason: null });
+    expect(await reasonOf()).toEqual({
+      verdict: "blocked",
+      verdict_reason: null,
+    });
   });
 
   it("an end on a row it never named (an older worker): recorded past the window too", async () => {

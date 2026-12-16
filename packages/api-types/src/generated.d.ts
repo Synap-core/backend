@@ -28843,6 +28843,12 @@ export interface SessionRunner {
 	exitCode?: string | null;
 	verdict?: string | null;
 	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+	 * reason, at most 300 characters. `null` = it said none, or no verdict;
+	 * absent on a row not built by the loader.
+	 */
+	verdictReason?: string | null;
+	/**
 	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
 	 * claim order; `null` = not a worker's run. Absent on a row not built by
 	 * the loader.
