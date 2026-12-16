@@ -35165,19 +35165,6 @@ export interface ReimportSummary {
 	};
 }
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
-/** Entities per profile slug — what a run FOUND, not what it read. */
-export type SyncProfileCounts = Record<string, {
-	created: number;
-	merged: number;
-}>;
-export type SyncCounts = {
-	/** Absent on state written before it existed. */
-	byProfile?: SyncProfileCounts;
-	created: number;
-	fetched: number;
-	merged: number;
-	skipped: number;
-};
 export interface ProviderSyncKind {
 	kind: string;
 	profileSlugs: string[];
@@ -35218,6 +35205,19 @@ export interface EnrichmentResult {
 	confidence: number;
 	data: Record<string, unknown>;
 }
+/** Entities per profile slug — what a run FOUND, not what it read. */
+export type SyncProfileCounts = Record<string, {
+	created: number;
+	merged: number;
+}>;
+export type SyncCounts = {
+	/** Absent on state written before it existed. */
+	byProfile?: SyncProfileCounts;
+	created: number;
+	fetched: number;
+	merged: number;
+	skipped: number;
+};
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
 	"decision-blocking",
