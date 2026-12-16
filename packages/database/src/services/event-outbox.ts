@@ -13,7 +13,16 @@
  * earlier row (`seq`) of its `subject_key` is still owed and unparked. A
  * parked row stops holding its subject back.
  */
-import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  sql,
+} from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
@@ -126,6 +135,57 @@ export async function insertEventOutbox(
     out.push({ ...first, duplicate: true });
   }
   return out;
+}
+
+/**
+ * Fold a projection signal into its minute's ONE trailing row (plan decision
+ * E2, delivery `signal`): the first signal of the minute was owed and
+ * delivered on its own (`insertEventOutbox`, its `dedupeKey`); every later
+ * one lands here, on `row.dedupeKey` (the trailing key). The first fold
+ * inserts the row held until `dueAt` (the minute's end: no inline dispatch
+ * can claim it before, the sweeper delivers it after); each later fold
+ * replaces its payload with the latest, while it is still owed and no
+ * dispatcher has claimed it. Call inside the caller's transaction.
+ */
+export async function foldEventOutboxSignal(
+  tx: Db | Tx,
+  row: EventOutboxInsert & { dedupeKey: string },
+  dueAt: Date
+): Promise<OwedEventRow> {
+  const returning = { id: eventOutbox.id, createdAt: eventOutbox.createdAt };
+  const [folded] = await tx
+    .insert(eventOutbox)
+    .values({ ...row, claimedUntil: dueAt })
+    .onConflictDoUpdate({
+      target: eventOutbox.dedupeKey,
+      targetWhere: isNotNull(eventOutbox.dedupeKey),
+      set: {
+        payload: sql`excluded.payload`,
+        workspaceId: sql`excluded.workspace_id`,
+        cause: sql`excluded.cause`,
+      },
+      // Already delivered, or already TAKEN by a dispatcher (a fold racing
+      // the minute's end): the next minute's signal carries the state on.
+      // `attempts`, not `claimed_until`: the held row's `claimed_until` is
+      // its minute's end, so only a claim's `attempts + 1` says it was taken.
+      // A payload changed under a claim would be marked delivered unsent.
+      setWhere: and(isNull(eventOutbox.emittedAt), eq(eventOutbox.attempts, 0)),
+    })
+    .returning(returning);
+  if (folded) {
+    return { ...folded, duplicate: folded.id !== row.id };
+  }
+  const [held] = await tx
+    .select(returning)
+    .from(eventOutbox)
+    .where(eq(eventOutbox.dedupeKey, row.dedupeKey))
+    .limit(1);
+  if (!held) {
+    throw new Error(
+      `event outbox: ${row.dedupeKey} conflicted but no row holds it`
+    );
+  }
+  return { ...held, duplicate: true };
 }
 
 /** Take the row for one dispatch, or `null` (done, parked, held, or not its turn). */

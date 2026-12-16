@@ -4,8 +4,8 @@
  *
  * WHY THIS EXISTS. The same real-world message is recorded under TWO type
  * strings: the LIVE matcher is fed `external_message.received.completed` by the
- * transient pub/sub reactor, while the PERSISTED `events` row written by
- * `emitMessageEvent` is typed `message.received`. The rule sentence grammar can
+ * transient pub/sub reactor, while the PERSISTED `events` row owed by
+ * `oweMessageEvent` is typed `message.received`. The rule sentence grammar can
  * only ever author the PHYSICAL string (`buildEventPattern` maps
  * `subjectCategory: "external_message"` to `external_message.received.completed`),
  * so a replay that pushes stored rows straight through `matchPattern` returns a
@@ -31,6 +31,7 @@ import {
   eventMatchesTrigger,
   triggerReplayCaveats,
   prefilterTypesFor,
+  matchStoredRows,
   PHYSICAL_EXTERNAL_MESSAGE,
   PHYSICAL_CHANNEL_MESSAGE,
   PERSISTED_MESSAGE_TYPES,
@@ -66,8 +67,8 @@ function compiledTrigger(sentence: RuleSentenceValue): {
 }
 
 /**
- * A REAL inbound row as `inbound-recorder.ts` writes it through
- * `emitMessageObservation` — fact fields only, no body.
+ * A REAL inbound row as `inbound-recorder.ts` owes it through
+ * `oweMessageEvent` — fact fields only, no body.
  */
 const persistedInbound = {
   type: "message.received",
@@ -217,6 +218,8 @@ describe("rule dry run — persisted → physical mapping", () => {
       kind: "in",
       types: expect.arrayContaining([...PERSISTED_MESSAGE_TYPES]),
     });
+    // …and ONLY those: the physical twins would count each message twice.
+    expect(filter).toEqual({ kind: "in", types: [...PERSISTED_MESSAGE_TYPES] });
     expect(prefilterTypesFor("entity.create.completed")).toEqual({
       kind: "prefix",
       prefix: "entity.",
@@ -232,5 +235,30 @@ describe("rule dry run — persisted → physical mapping", () => {
     expect(
       triggerReplayCaveats({ eventPattern: PHYSICAL_EXTERNAL_MESSAGE })
     ).toHaveLength(0);
+  });
+
+  it("9. one message, two rows since W-b: counted once (its message.* row)", async () => {
+    // Since W-b the physical fact is owed `delivery: "full"` in the message
+    // insert's transaction, so the same message is also an `events` row.
+    const physicalTwin = {
+      type: PHYSICAL_EXTERNAL_MESSAGE,
+      data: {
+        channelId: CHANNEL,
+        provider: "discord",
+        threadId: "thread-1",
+        messageId: "discord-snowflake-1",
+      } as Record<string, unknown>,
+    };
+    const config: AutomationTriggerConfig = {
+      eventPattern: PHYSICAL_EXTERNAL_MESSAGE,
+    };
+    const both = await matchStoredRows(
+      [physicalTwin, persistedInbound],
+      config
+    );
+    expect(both.matched).toEqual([persistedInbound]);
+    // A window from before W-b holds only the message.* row: still counted.
+    const old = await matchStoredRows([persistedInbound], config);
+    expect(old.matched).toHaveLength(1);
   });
 });

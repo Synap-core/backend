@@ -8,7 +8,7 @@
  *      from the request body — no `resolveActingContext` — while its
  *      single-message sibling was already hardened. That is a
  *      governed-agent-write → ungoverned-operator-write IDOR, and the same
- *      unverified id also reached `emitMessageEvent` and `triggerAutoRespond`.
+ *      unverified id also reached the message fact and `triggerAutoRespond`.
  *   2. NEITHER door checked that the caller may write to `threadId`: any key
  *      holding `hub-protocol.write` plus a known channel UUID could append to
  *      that channel.
@@ -19,7 +19,7 @@
  * observe what the route *decides* (403 before any insert; which `userId` and
  * which attribution columns reach the insert). Postgres is down in CI-less dev
  * sessions, and a self-skipping live suite proves nothing when it skips. Only
- * `db` and `emitMessageEvent` are replaced — `importOriginal` keeps every other
+ * `db` and the message fact door are replaced — `importOriginal` keeps every other
  * export real, so a NEW source import cannot silently kill the mock (the
  * total-`vi.mock` failure mode).
  */
@@ -69,7 +69,12 @@ const fakeDb: any = {
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
-  return { ...actual, db: fakeDb, emitMessageEvent: vi.fn(async () => {}) };
+  return {
+    ...actual,
+    db: fakeDb,
+    oweMessageEvent: vi.fn(async () => null),
+    dispatchMessageEvent: vi.fn(async () => {}),
+  };
 });
 
 const triggerAutoRespond = vi.fn(async () => {});

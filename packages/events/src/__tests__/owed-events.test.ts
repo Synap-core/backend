@@ -8,7 +8,9 @@
  *  - the events row is the fact's (id, owed time); a row the door already
  *    logged under that id is adopted, never a second; a failed append fans
  *    out nothing and stays owed;
- *  - a retry skips what an earlier attempt delivered; a park is said loudly.
+ *  - a retry skips what an earlier attempt delivered; a park is said loudly;
+ *  - a fact naming its type outright (`message.sent`, W-b) is owed, judged and
+ *    appended under it; the message writers' door owes through here.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
@@ -36,18 +38,36 @@ const h = vi.hoisted(() => ({
   warn: vi.fn(),
   error: vi.fn(),
   order: null as string[] | null,
+  /** Dedupe keys already owed: an insert on one comes back `duplicate`. */
+  owedKeys: new Set<string>(),
+  folds: [] as Array<{ row: any; dueAt: Date }>,
 }));
 
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     db: {},
     insertEventOutbox: async (_tx: unknown, rows: any[]) => {
-      h.inserted.push(...rows);
-      return rows.map((r) => ({
-        id: r.id,
-        createdAt: r.createdAt,
-        duplicate: false,
-      }));
+      return rows.map((r) => {
+        if (r.dedupeKey && h.owedKeys.has(r.dedupeKey)) {
+          return {
+            id: "first-of-key",
+            createdAt: r.createdAt,
+            duplicate: true,
+          };
+        }
+        if (r.dedupeKey) h.owedKeys.add(r.dedupeKey);
+        h.inserted.push(r);
+        return { id: r.id, createdAt: r.createdAt, duplicate: false };
+      });
+    },
+    foldEventOutboxSignal: async (_tx: unknown, row: any, dueAt: Date) => {
+      const first = !h.folds.some((f) => f.row.dedupeKey === row.dedupeKey);
+      h.folds.push({ row, dueAt });
+      return {
+        id: first ? row.id : "trailing-1",
+        createdAt: row.createdAt,
+        duplicate: !first,
+      };
     },
     claimOwedEvent: async (_db: unknown, id: string) => h.rows.get(id) ?? null,
     settleOwedEvent: async (
@@ -120,11 +140,13 @@ vi.mock("../side-effects.js", () => ({
 
 import {
   AUTOMATION_MATCHER_REACTOR_ID,
+  deliveryMismatch,
   dispatchDueOwedEvents,
   dispatchOwed,
   oweEvent,
   owedEventType,
 } from "../owed-events.js";
+import { oweMessageEvent } from "@synap/database";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const AT = new Date("2026-12-10T10:00:00.000Z");
@@ -176,6 +198,8 @@ beforeEach(() => {
   h.staleNext = false;
   h.claims.length = 0;
   h.order = null;
+  h.owedKeys.clear();
+  h.folds.length = 0;
   h.warn.mockClear();
   h.error.mockClear();
 });
@@ -479,5 +503,281 @@ describe("THE ACTING CONTEXT is the row's (inline and sweep act the same)", () =
     expect(h.contexts).toEqual([
       { agent: undefined, probe: false, automationRun: false, grant: false },
     ]);
+  });
+});
+
+// ── W-b: the catalog decides the delivery; LOG and SIGNAL ────────────────────
+describe("the catalog decides the delivery (W-b)", () => {
+  const LOGGED = "focus_session.update.completed"; // reach "log"
+  const SIGNAL = "connection_sync.progress.completed"; // a projection signal
+  const FACT = "focus_session.closed.completed"; // fan-out
+
+  it("pairs each type with its one delivery", () => {
+    expect(deliveryMismatch(LOGGED, "log")).toBeNull();
+    expect(deliveryMismatch(SIGNAL, "signal")).toBeNull();
+    expect(deliveryMismatch(FACT, "full")).toBeNull();
+    expect(deliveryMismatch(FACT, "shadow")).toBeNull();
+    // A logged type owed FULL would start firing automations and webhooks.
+    expect(deliveryMismatch(LOGGED, "full")).toMatch(/reach "log"/);
+    expect(deliveryMismatch(SIGNAL, "full")).toMatch(/projection signal/);
+    expect(deliveryMismatch(FACT, "log")).toMatch(/fan-out fact/);
+    expect(deliveryMismatch(FACT, "signal")).toMatch(/fan-out fact/);
+    // Uncatalogued: not judged here (refused whole from P2b).
+    expect(deliveryMismatch("nobody.knows.completed", "log")).toBeNull();
+  });
+
+  it("refuses a mismatched owe before anything is written", async () => {
+    await expect(
+      oweEvent({} as never, {
+        subjectType: "focus_session",
+        action: "update",
+        subjectId: SESSION,
+        userId: "person-1",
+        data: {},
+        delivery: "full",
+      })
+    ).rejects.toThrow(/oweEvent refused/);
+    expect(h.inserted).toEqual([]);
+  });
+});
+
+describe("LOG delivery: the ONE events row, no reactor", () => {
+  it("appends the row and fans out nothing", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "focus_session.update.completed",
+        payload: { action: "update", delivery: "log" },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended.map((e) => e.id)).toEqual(["fact-1"]);
+    expect(h.fanned).toEqual([]);
+    expect(h.settled[0]).toMatchObject({
+      id: "fact-1",
+      eventId: "fact-1",
+      complete: true,
+    });
+  });
+
+  it("a failed append stays owed (retried), still with no fan-out", async () => {
+    h.appendError = new Error("db down");
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "focus_session.update.completed",
+        payload: { action: "update", delivery: "log" },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.fanned).toEqual([]);
+    expect(h.settled[0]).toMatchObject({ complete: false, eventId: null });
+  });
+});
+
+// ── W-b: a catalogued type that predates the naming grammar ──────────────────
+describe("an explicit type (message.sent: its subject is the channel)", () => {
+  const CHANNEL = "22222222-2222-4222-8222-222222222222";
+  const MESSAGE = "33333333-3333-4333-8333-333333333333";
+
+  it("is owed under that type, never `<subjectType>.<action>.completed`", async () => {
+    const fact = {
+      type: "message.sent",
+      subjectType: "channel",
+      action: "sent",
+      subjectId: CHANNEL,
+      userId: "person-1",
+      data: { channelId: CHANNEL, messageId: MESSAGE },
+      delivery: "log" as const,
+    };
+    expect(owedEventType(fact)).toBe("message.sent");
+    const owed = await oweEvent({} as never, fact);
+    expect(owed.type).toBe("message.sent");
+    expect(h.inserted[0]).toMatchObject({
+      type: "message.sent",
+      subjectKey: `channel:${CHANNEL}`,
+      payload: { subjectType: "channel", action: "sent", delivery: "log" },
+    });
+    // Catalogued (reach "log"): not said.
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
+  it("is judged by its own catalog entry: reach log refuses full", async () => {
+    await expect(
+      oweEvent({} as never, {
+        type: "message.received",
+        subjectType: "channel",
+        action: "received",
+        subjectId: CHANNEL,
+        userId: "person-1",
+        data: {},
+        delivery: "full",
+      })
+    ).rejects.toThrow(/message\.received is catalogued reach "log"/);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it("is appended under that type, and reaches no reactor", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "message.sent",
+        subjectKey: `channel:${CHANNEL}`,
+        payload: {
+          subjectType: "channel",
+          subjectId: CHANNEL,
+          action: "sent",
+          data: { channelId: CHANNEL, messageId: MESSAGE },
+          sessionId: null,
+          delivery: "log",
+        },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(1);
+    expect(h.appended[0]).toMatchObject({
+      id: "fact-1",
+      type: "message.sent",
+      subjectType: "channel",
+      subjectId: CHANNEL,
+      data: { channelId: CHANNEL, messageId: MESSAGE },
+    });
+    expect(h.fanned).toEqual([]);
+  });
+
+  it("the message writers' door (registered at load) owes message facts here, delivery log", async () => {
+    const owed = await oweMessageEvent({} as never, {
+      type: "message.received",
+      userId: "person-1",
+      channelId: CHANNEL,
+      messageId: MESSAGE,
+      workspaceId: "ws-1",
+      entityId: "person-entity",
+      data: { authorType: "external" },
+      timestamp: AT,
+    });
+    expect(owed.door).toBe("outbox");
+    expect(h.inserted).toHaveLength(1);
+    expect(h.inserted[0]).toMatchObject({
+      type: "message.received",
+      subjectKey: `channel:${CHANNEL}`,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      createdAt: AT,
+      payload: {
+        subjectType: "channel",
+        subjectId: CHANNEL,
+        action: "received",
+        source: "api",
+        delivery: "log",
+        data: {
+          authorType: "external",
+          channelId: CHANNEL,
+          messageId: MESSAGE,
+          entityId: "person-entity",
+        },
+      },
+    });
+  });
+});
+
+describe("SIGNAL delivery: merged per subject per minute, no events row", () => {
+  const CONN = "conn-1";
+  const signal = (at: Date, counts: number) =>
+    oweEvent({} as never, {
+      subjectType: "connection_sync",
+      action: "progress",
+      subjectId: CONN,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { counts },
+      at,
+      origin: "sync",
+      delivery: "signal",
+    });
+
+  it("the minute's first is its own row, in the signal lane, keyed on the minute", async () => {
+    const owed = await signal(new Date("2026-12-15T10:00:05Z"), 1);
+    expect(owed.held).toBeUndefined();
+    const minute = Math.floor(Date.parse("2026-12-15T10:00:05Z") / 60_000);
+    expect(h.inserted[0]).toMatchObject({
+      type: "connection_sync.progress.completed",
+      subjectKey: `signal:connection_sync:${CONN}`,
+      dedupeKey: `signal:connection_sync.progress.completed:${CONN}:${minute}`,
+      payload: { delivery: "signal", origin: "sync" },
+    });
+    expect(h.folds).toEqual([]);
+  });
+
+  it("every later one that minute folds into ONE trailing row, held to the minute's end, with the latest payload", async () => {
+    await signal(new Date("2026-12-15T10:00:05Z"), 1);
+    const second = await signal(new Date("2026-12-15T10:00:20Z"), 2);
+    const third = await signal(new Date("2026-12-15T10:00:50Z"), 3);
+    expect(second.held).toBe(true);
+    expect(third.held).toBe(true);
+    // Both folds target the same trailing key; the store keeps the latest.
+    const keys = new Set(h.folds.map((f) => f.row.dedupeKey));
+    expect(keys.size).toBe(1);
+    expect([...keys][0]).toMatch(/:trailing$/);
+    expect(h.folds.map((f) => f.row.payload.data.counts)).toEqual([2, 3]);
+    expect(h.folds[1]!.dueAt.toISOString()).toBe("2026-12-15T10:01:00.000Z");
+    // The next minute starts a new first row.
+    const next = await signal(new Date("2026-12-15T10:01:02Z"), 4);
+    expect(next.held).toBeUndefined();
+    expect(h.inserted).toHaveLength(2);
+  });
+
+  it("a held signal is never dispatched inline (the sweeper's, after the minute)", async () => {
+    await signal(new Date("2026-12-15T10:00:05Z"), 1);
+    const held = await signal(new Date("2026-12-15T10:00:20Z"), 2);
+    h.rows.set(held.id, stored({ id: held.id }));
+    await dispatchOwed(held);
+    expect(h.claims).toEqual([]);
+    expect(h.fanned).toEqual([]);
+  });
+
+  it("refuses a caller's dedupe key: a signal's key is its subject and minute", async () => {
+    await expect(
+      oweEvent({} as never, {
+        subjectType: "connection_sync",
+        action: "progress",
+        subjectId: CONN,
+        userId: "person-1",
+        data: {},
+        dedupeKey: "mine",
+        delivery: "signal",
+      })
+    ).rejects.toThrow(/signal's key/);
+  });
+
+  it("delivers the fan-out only, with its origin, and writes no events row", async () => {
+    h.rows.set(
+      "sig-1",
+      stored({
+        id: "sig-1",
+        type: "connection_sync.progress.completed",
+        subjectKey: `signal:connection_sync:${CONN}`,
+        payload: {
+          subjectType: "connection_sync",
+          subjectId: CONN,
+          action: "progress",
+          data: { counts: 3 },
+          delivery: "signal",
+          origin: "sync",
+        },
+      })
+    );
+    await dispatchOwed("sig-1");
+    expect(h.appended).toEqual([]);
+    expect(h.fanned).toHaveLength(1);
+    expect(h.fanned[0]!.payload).toMatchObject({
+      subjectType: "connection_sync",
+      action: "progress",
+      origin: "sync",
+      eventId: "sig-1",
+    });
+    // Every reactor: a signal is not a shadow.
+    expect(h.fanned[0]!.skip).toEqual([]);
+    expect(h.settled[0]).toMatchObject({ complete: true, eventId: null });
   });
 });

@@ -137,7 +137,7 @@ const seen = new Map<
   Array<{
     eventId?: string | null;
     durable?: boolean;
-    owedDelivery?: "full" | "shadow";
+    owedDelivery?: "full" | "shadow" | "signal" | "log";
   }>
 >();
 /** pg-boss, faked: the built-in reactors enqueue into it. */

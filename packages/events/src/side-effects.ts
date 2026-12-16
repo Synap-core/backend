@@ -98,9 +98,12 @@ export interface SideEffectPayload {
    * it, though it carries `durable` and the same `eventId`. A reactor that
    * must hear a fact only through its durable delivery (reactions, R4)
    * requires `"full"`: a `"shadow"` fact's only path to it is the older
-   * emit, which a crash between the commit and the emit loses.
+   * emit, which a crash between the commit and the emit loses. A `"signal"`
+   * fact (a projection signal, merged per minute: W-b) fans out too, but is
+   * not a rule's trigger (signal triggers come with the time plan). A `"log"`
+   * fact never fans out, so it never carries this.
    */
-  owedDelivery?: "full" | "shadow";
+  owedDelivery?: "full" | "shadow" | "signal" | "log";
   /**
    * WHERE this mutation came from, when that changes who should react to it.
    * `"sync"` = a bulk mirror of an external source (a connection sync run, or the

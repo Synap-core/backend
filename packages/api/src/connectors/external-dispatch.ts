@@ -28,7 +28,8 @@ import {
   MessageCategory,
   tools,
   computeMessageHash,
-  emitMessageEvent,
+  dispatchMessageEvent,
+  oweMessageEvent,
 } from "@synap/database";
 import {
   channels,
@@ -1307,36 +1308,40 @@ export async function sendExternalMessage(
     const msgId = randomUUID();
     const msgHash = computeMessageHash(msgId, body);
 
-    const [msg] = await db
-      .insert(messages)
-      .values({
-        id: msgId,
-        channelId: linkedChannel.id,
-        userId,
-        role: MessageRole.USER,
-        authorType: MessageAuthorType.HUMAN,
-        messageCategory: MessageCategory.CHAT,
-        content: body,
-        hash: msgHash,
-      })
-      .onConflictDoNothing()
-      .returning({ id: messages.id });
-
-    messageId = msg?.id;
-
-    // Keystone fact write: append `message.sent` to the `events` log — ONLY
-    // when the mirror insert actually landed a NEW row (`onConflictDoNothing`
-    // no-op means a redelivered producer already emitted this fact).
-    if (msg?.id) {
-      await emitMessageEvent({
+    // Keystone fact, owed with the insert (W-b): `message.sent`, in the
+    // mirror insert's own transaction, ONLY when it landed a NEW row
+    // (`onConflictDoNothing` no-op means a redelivered producer already owed
+    // this fact).
+    const channelId = linkedChannel.id;
+    const { msg, owed } = await db.transaction(async (tx) => {
+      const [msg] = await tx
+        .insert(messages)
+        .values({
+          id: msgId,
+          channelId,
+          userId,
+          role: MessageRole.USER,
+          authorType: MessageAuthorType.HUMAN,
+          messageCategory: MessageCategory.CHAT,
+          content: body,
+          hash: msgHash,
+        })
+        .onConflictDoNothing()
+        .returning({ id: messages.id });
+      if (!msg?.id) return { msg, owed: null };
+      const owed = await oweMessageEvent(tx, {
         type: "message.sent",
         userId,
-        channelId: linkedChannel.id,
+        channelId,
         messageId: msg.id,
         workspaceId: input.workspaceId ?? null,
         data: { provider, accountId },
       });
-    }
+      return { msg, owed };
+    });
+    await dispatchMessageEvent(owed);
+
+    messageId = msg?.id;
   }
 
   // Universal-sink audit append (this wave): every confirmed dispatch (owner
