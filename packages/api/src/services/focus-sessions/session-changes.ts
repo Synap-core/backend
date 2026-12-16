@@ -480,21 +480,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The first read's constant lower bound: the earliest start of the sessions
- * asked less {@link SESSION_FACT_LEAD_DAYS}, as millisecond ISO text; null
- * when a start is unknown (never on a stored session), then unbounded.
+ * asked less {@link SESSION_FACT_LEAD_DAYS}, as millisecond ISO text. A start
+ * that cannot be read (never on a stored session: `created_at` is NOT NULL)
+ * bounds from the epoch, a constant that cuts nothing.
  */
 export function sessionFactsFirstReadSince(
-  sessions: ReadonlyArray<{ createdAt?: Date | string | null }>
-): string | null {
+  sessions: ReadonlyArray<{ createdAt: Date | string }>
+): string {
   let earliest = Infinity;
   for (const s of sessions) {
-    const t = s.createdAt ? new Date(s.createdAt).getTime() : NaN;
-    if (!Number.isFinite(t)) return null;
+    const t = new Date(s.createdAt).getTime();
+    if (!Number.isFinite(t)) return new Date(0).toISOString();
     earliest = Math.min(earliest, t);
   }
   return Number.isFinite(earliest)
     ? new Date(earliest - SESSION_FACT_LEAD_DAYS * DAY_MS).toISOString()
-    : null;
+    : new Date(0).toISOString();
 }
 
 /**
@@ -512,7 +513,7 @@ export function sessionFactsFirstReadSince(
  * hypertable plans and scans only those chunks (finding aebc5c6b: unbounded,
  * this subquery was 5.9% of database time; bounded, a read is 1-2 ms).
  */
-function firstSettledRunWhere(ci: string, floor: string | null) {
+function firstSettledRunWhere(ci: string, floor: string) {
   const e = eventsTable;
   const key = (data: SQLWrapper) =>
     drizzleSql`coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '')`;
@@ -527,12 +528,8 @@ function firstSettledRunWhere(ci: string, floor: string | null) {
       select 1 from events prior
        where prior.type = ${ci}
          and prior.subject_type = ${e.subjectType}
-         and prior.subject_id = ${e.subjectId}${
-           floor
-             ? drizzleSql`
-         and prior.timestamp > ${floor}::timestamptz - ${drizzleSql.raw(`interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`)}`
-             : drizzleSql``
-         }
+         and prior.subject_id = ${e.subjectId}
+         and prior.timestamp > ${floor}::timestamptz - ${LOOKBACK}
          and lower(prior.data->>'repo') = lower(${e.data}->>'repo')
          and lower(prior.data->>'sha') = lower(${e.data}->>'sha')
          and prior.data->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
@@ -540,6 +537,11 @@ function firstSettledRunWhere(ci: string, floor: string | null) {
          and (${heard("prior")}, prior.id) < (${heard("events")}, ${e.id})
     )))`;
 }
+
+/** {@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} as an SQL interval. */
+const LOOKBACK = drizzleSql.raw(
+  `interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`
+);
 
 /** A transition row as recorded (`StatusTransition`); null when it is not one. */
 function readTransition(raw: unknown): TransitionBase | null {
@@ -589,7 +591,7 @@ export async function readSessionOutcomeFacts(p: {
   sessions: ReadonlyArray<{
     id: string;
     expectedOutputs: unknown;
-    createdAt?: Date | string | null;
+    createdAt: Date | string;
   }>;
   userId: string;
   kinds: ReadonlySet<SessionChangeKind>;
@@ -606,7 +608,9 @@ export async function readSessionOutcomeFacts(p: {
     return { events: [], hasMore: false };
   }
   const { floor, limit } = p;
-  const firstReadSince = floor ? null : sessionFactsFirstReadSince(p.sessions);
+  // A cursor's floor, else the sessions' own start (a first read): always a
+  // constant lower bound on the events read and its earlier-run probe.
+  const bound = floor ?? sessionFactsFirstReadSince(p.sessions);
   const types = prKinds.map((k) =>
     k === "pr_merged"
       ? DEV_LOOP_EVENT_TYPES.prMerged
@@ -659,15 +663,11 @@ export async function readSessionOutcomeFacts(p: {
         inArray(eventsTable.type, checksKind ? [...types, ci] : types),
         or(...ofSession.map((s) => s.where)),
         eventVisibleWhere({ userId: p.userId, roster: false }),
-        ...(checksKind
-          ? [firstSettledRunWhere(ci, floor ?? firstReadSince)]
-          : []),
+        ...(checksKind ? [firstSettledRunWhere(ci, bound)] : []),
         // No cursor: the sessions' own start bounds the read (constant).
-        ...(!floor && firstReadSince
-          ? [
-              drizzleSql`${eventsTable.timestamp} > ${firstReadSince}::timestamptz`,
-            ]
-          : []),
+        ...(floor
+          ? []
+          : [drizzleSql`${eventsTable.timestamp} > ${bound}::timestamptz`]),
         ...(floor
           ? [
               // The raw column first: it walks the timestamp index (and the
@@ -1175,6 +1175,11 @@ export async function listSessionChanges(p: {
 
   if (p.kinds.has("signal_raised")) {
     const raisedAt = msIso(drizzleSql`${eventsTable.timestamp}`);
+    // A first read (no cursor) is bounded like the dev facts' first read: a
+    // signal is raised on the session, so never before it began (less
+    // `SESSION_FACT_LEAD_DAYS`, the same constant); unbounded, it planned
+    // every events chunk.
+    const signalsSince = floor ? null : sessionFactsFirstReadSince([session]);
     const rows = await db
       .select({ id: eventsTable.id, data: eventsTable.data, at: raisedAt })
       .from(eventsTable)
@@ -1192,6 +1197,11 @@ export async function listSessionChanges(p: {
                 // millisecond cursor.
                 drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
                 drizzleSql`${raisedAt} > ${floor}`,
+              ]
+            : []),
+          ...(signalsSince
+            ? [
+                drizzleSql`${eventsTable.timestamp} > ${signalsSince}::timestamptz`,
               ]
             : [])
         )

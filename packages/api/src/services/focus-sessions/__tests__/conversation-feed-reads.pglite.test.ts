@@ -513,3 +513,57 @@ describe("the first read of a session's dev facts: bounded by the session's star
     );
   });
 });
+
+/**
+ * A session's SIGNALS (`signal_raised`) on a first read (no cursor) are
+ * bounded like its dev facts: from the session's start less
+ * `SESSION_FACT_LEAD_DAYS`, a constant, where the read planned every events
+ * chunk. A signal is raised ON the session, so after it began.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - a signal 3 days before the session's start is still read (rules out
+ *    "the bound cut what the lead allows");
+ *  - one 10 days before it is not (rules out "the first read is still
+ *    unbounded");
+ *  - the SQL carries the constant bound.
+ */
+describe("the first read of a session's signals: bounded by the session's start", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("reads from the session's start less 7 days, never the whole history", async () => {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const signal = (headline: string, daysAgo: number) =>
+      q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), $1, 'focus_session.signal.completed', $2, 'focus_session', $3::jsonb, $4)`,
+        [
+          new Date(Date.now() - daysAgo * DAY).toISOString(),
+          owner,
+          JSON.stringify({ signal: "stuck", headline }),
+          OWNER,
+        ]
+      );
+    await signal("three days before", 3);
+    await signal("ten days before", 10);
+
+    h.sent.length = 0;
+    const page = await listConversationChanges({
+      userId: OWNER,
+      conversation: CONVERSATION,
+      kinds: new Set(["signal_raised"]),
+    });
+    const headlines = page.events
+      .filter((e) => e.session.id === owner && e.kind === "signal_raised")
+      .map((e) => (e as { signal?: { headline: string } }).signal?.headline);
+    expect(headlines).toEqual(["three days before"]);
+
+    const read = h.sent.filter(
+      (s) =>
+        /from "events"/.test(s.sql) &&
+        s.params.includes("focus_session.signal.completed") &&
+        s.params.includes(owner)
+    );
+    expect(read).toHaveLength(1);
+    expect(read[0]!.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);
+  });
+});
