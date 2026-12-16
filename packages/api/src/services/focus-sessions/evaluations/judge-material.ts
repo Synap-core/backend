@@ -684,7 +684,7 @@ function packEvidence(
   const kept = all.slice(0, n);
   const more = fairShares(
     kept.map((l) =>
-      l.detail ? Math.min(l.detail.length, EVIDENCE_DETAIL_MAX) - l.least : 0
+      l.detail ? l.detail.length - l.least : 0
     ),
     budget - floor(n)
   );
@@ -804,7 +804,7 @@ export function buildJudgeMaterial(
   // What each content section asks of the budget: evidence never more than
   // EVIDENCE_MAX, however much budget is left.
   const wants = texts.map((t, i) =>
-    i === evidenceAt ? Math.min(t.length, EVIDENCE_MAX) : t.length
+    t.length
   );
   // The head's own facts. They are kept whole while they and the content fit;
   // only then are they cut, to their fair share of HEAD_SHARE of the budget,
