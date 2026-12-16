@@ -105,7 +105,7 @@ export default async function RootLayout({
     : undefined;
   // The optional theme file (lib/theme-file.ts): one validated, compiled
   // stylesheet of custom properties, or null for the console's own look.
-  const themeCss = themeStylesheet();
+  const themeCss = await themeStylesheet();
   return (
     <html
       lang={publicLocale ?? "en"}

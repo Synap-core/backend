@@ -1,8 +1,10 @@
 # Pod-admin theme files
 
-ONE css file re-skins the console. Point `POD_ADMIN_THEME_FILE` at it (a path on the pod's volume); unset keeps the
-default look. Edit the file and the next request shows it (re-read on mtime change, no restart).
-`menteo.theme.css` is the worked example (Menteo's paper-and-ink, rounded type, big radii, iOS easing, glass).
+ONE css file re-skins the console. A pod admin loads it in **Settings › Appearance** (choose a file, paste it, or start from
+an example; Check shows what is wrong; Apply keeps it on the pod, so it covers every page, the sign-in page included; "Back to
+the default look" removes it). The pod stores the text (`consoleTheme`); every page read re-validates it. An operator can also
+point `POD_ADMIN_THEME_FILE` at a path on the host, which wins over the pod's file (re-read on mtime change, no restart).
+`menteo.theme.css` is the worked example; `starter.theme.css` is a commented file to start your own from.
 
 ## Format
 
