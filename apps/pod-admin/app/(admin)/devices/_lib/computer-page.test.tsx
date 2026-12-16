@@ -195,7 +195,9 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     expect(mac.page).not.toContain("loginctl");
 
     const win = render({ platform: "win32", waker: null });
-    expect(card(win.html)).toContain(">npx @synap-core/cli@latest waker</code>");
+    expect(card(win.html)).toContain(
+      ">npx @synap-core/cli@latest waker</code>"
+    );
     expect(win.page).toContain("On Windows, it can’t start on its own");
     expect(win.page).not.toContain("synap waker install");
   });
