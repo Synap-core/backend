@@ -71,11 +71,21 @@ vi.mock("../../utils/audit-log.js", () => ({
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(async (a: Record<string, unknown>) => {
-    h.effects.push(a);
-  }),
-}));
+// The door OWES its fact (`oweEvent`, real, into `event_outbox`), captured
+// here without its id (fresh per call, so two doors compare equal); the
+// after-commit delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, ({ eventId: _id, ...fact }) =>
+      h.effects.push(fact)
+    ),
+    emitSideEffects: vi.fn(async () => undefined),
+    dispatchOwed: async () => 0,
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";

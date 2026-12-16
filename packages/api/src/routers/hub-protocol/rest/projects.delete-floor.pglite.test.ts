@@ -43,13 +43,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   }
   return { ...actual, db: h.db, getDb: async () => h.db, EventRepository };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: (e: unknown) => {
-    h.sideEffects.push(e);
-    return Promise.resolve();
-  },
-}));
+// The delete OWES its fact (`oweEvent`, real, into `event_outbox`), captured
+// here; the after-commit delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => h.sideEffects.push(f)),
+    emitSideEffects: () => Promise.resolve(),
+    dispatchOwed: async () => 0,
+  };
+});
 vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: (e: unknown) => h.audit.push(e),
@@ -157,7 +162,7 @@ describe("DELETE /projects/:id — floor + gate scope", () => {
     expect(await exists(p)).toBe(true);
   });
 
-  it("CONTROL — the owner deletes their own project, audited + side effects", async () => {
+  it("CONTROL — the owner deletes their own project, audited + its fact owed", async () => {
     const personal = await seedProject(OWNER, null);
     const res = await del(OWNER, personal);
     expect(res.status).toBe(200);
