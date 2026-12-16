@@ -3634,7 +3634,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The person answered your question HERE, in this chat, instead of in Synap: relay their answer to the question you asked (a room question you posted, or a slot you handed them). Name the EXACT question — `messageId` (the id synap_post_message returned) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask you marked stakes 'commitment' — mark deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap — do not act on it yet. When your question is overtaken (you no longer need it), disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
+        "The person answered a pod question HERE, in this chat, instead of in Synap: relay their answer to it, yours or another agent's (a room question, or a slot handed to them). Name the EXACT question: `messageId` (its id, or `Q-<id8>`) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask marked stakes 'commitment': deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap; do not act on it yet. When YOUR question is overtaken, disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
       input: z.object({
         sessionId: z.string().describe("The focus session you asked in."),
         disposition: z
@@ -3646,7 +3646,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Your room question's message id (from synap_post_message)."
+            "The room question's id (from synap_post_message), or `Q-<id8>`."
           ),
         slotLabel: z
           .string()

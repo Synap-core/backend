@@ -510,6 +510,17 @@ export function withMoreLine(why: string | undefined, n: number): string {
   return base ? `${base}\n\n${line}` : line;
 }
 
+/**
+ * `why` without a "+N more" line (review of #2014, F6): the line is derived
+ * on read, never stored, so a write that copied a card's `why` back drops it.
+ * `undefined` stays `undefined`; a `why` with no such line is returned as is.
+ * Pure.
+ */
+export function stripMoreLine<W extends string | undefined | null>(why: W): W {
+  if (typeof why !== "string" || !MORE_LINE_RE.test(why)) return why;
+  return why.replace(MORE_LINE_RE, "") as W;
+}
+
 /** Filed parked (A4 check 3): a non-empty `parkedAt` stamp. */
 export function isParked(slot: { parkedAt?: unknown }): boolean {
   return typeof slot.parkedAt === "string" && slot.parkedAt.length > 0;

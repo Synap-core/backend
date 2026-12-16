@@ -86,6 +86,7 @@ import {
   foldedMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
+import { readBlockAskContext } from "./file-ask-context.js";
 import {
   DECLINED_REASK_MESSAGE,
   isIdenticalReaskOfDecline,
@@ -383,6 +384,28 @@ export async function blockExpectedOutput(
     }
   }
 
+  // What the checks under the lock read (F5, F6), ONCE, before it: the pod's
+  // facts that make this question a commitment (never parked or folded), and
+  // the asking agent's asks today (the fold's day cap holds here too).
+  const askContext = await readBlockAskContext({
+    sessionId: params.sessionId,
+    agentUserId: params.agentUserId ?? null,
+    slot: {
+      ...stampBlocked(
+        [slot],
+        slot.label,
+        params.blockedReason,
+        params.why,
+        undefined,
+        params.ref,
+        params.ask,
+        params.unblocks
+      )[0]!,
+      // A gate's ask is a commitment whatever it declares.
+      ...(params.askCause ? { askCause: params.askCause } : {}),
+    },
+  });
+
   // Re-derived INSIDE the lock from the REQUESTED label, never from the array
   // this call read before it — the TOCTOU the delegation door documents.
   // The locked base and result (the deduped twin and the push read them).
@@ -438,9 +461,10 @@ export async function blockExpectedOutput(
           askedBy: params.agentUserId,
           askCause: params.askCause,
         },
-        // The checks that need no read (A4 check 3: parked on a machine
-        // fact); the ones that read the pod run on the list doors.
-        context: { now: new Date() },
+        // Check 3 (parked on a machine fact) and the fold, with what was
+        // read above; the checks that read other questions run on the list
+        // doors.
+        context: askContext,
       });
       return lockedAfter;
     },

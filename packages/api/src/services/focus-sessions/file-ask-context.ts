@@ -11,7 +11,11 @@
  *   - the properties of each entity a form's `ref` names (2);
  *   - the owner's questions under the subject keys the write names, in
  *     their sessions touched in the last 30 days (1a, 4);
- *   - the lives the door vetted and stamps after the step (3).
+ *   - the lives the door vetted and stamps after the step (3);
+ *   - the pod's facts that force a commitment (a pending gate, a pending
+ *     human-only move): a commitment is never answered, parked or folded
+ *     (review of #2014, F5);
+ *   - this agent's asks today, for the fold's day cap (A5).
  *
  * OWNER-FLOORED: only the owner's own entities are read (`entities.user_id`).
  * Anything else is simply absent, and a check with nothing to read files the
@@ -48,6 +52,7 @@ import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
+import { readPodStakesFacts } from "./ask-stakes.js";
 import {
   SAME_SUBJECT_WINDOW_DAYS,
   type FieldOnFile,
@@ -123,10 +128,15 @@ export async function readFileAskContext(input: {
   };
   if (asks.length === 0) return context;
 
-  if (input.agentUserId) {
-    const today = await askedTodayBy(input.agentUserId, context.now!);
-    if (today !== null) context.askedTodayByAgent = today;
-  }
+  Object.assign(
+    context,
+    await readFoldContext({
+      sessionId: input.sessionId,
+      agentUserId: input.agentUserId,
+      slots: asks,
+      now: context.now!,
+    })
+  );
 
   const keys = [
     ...new Set(
@@ -237,6 +247,50 @@ export async function readFileAskContext(input: {
 const logger = createLogger({ module: "file-ask-context" });
 
 /**
+ * What the fold and the stakes rule read for a write that poses `slots`
+ * (F5, F6): the pod's facts that force a commitment, and this agent's asks
+ * today (UTC) for the fold's day cap. Shared by every door that files a
+ * question, the block door included, so the day cap holds there too.
+ */
+async function readFoldContext(input: {
+  sessionId?: string | null;
+  agentUserId?: string | null;
+  slots: readonly ExpectedOutput[];
+  now: Date;
+}): Promise<Pick<FileAskContext, "podFacts" | "askedTodayByAgent">> {
+  const [podFacts, today] = await Promise.all([
+    readPodStakesFacts(input.sessionId, input.slots),
+    input.agentUserId
+      ? askedTodayBy(input.agentUserId, input.now)
+      : Promise.resolve(null),
+  ]);
+  return { podFacts, ...(today !== null ? { askedTodayByAgent: today } : {}) };
+}
+
+/**
+ * THE BLOCK DOOR's read (`blockExpectedOutput`), before its lock: the
+ * checks that need no read of the session's other questions (check 3 parks,
+ * the fold), with the effective stakes (F5) and the day cap (F6).
+ */
+export async function readBlockAskContext(input: {
+  sessionId: string;
+  agentUserId?: string | null;
+  slot: ExpectedOutput;
+  now?: Date;
+}): Promise<FileAskContext> {
+  const now = input.now ?? new Date();
+  return {
+    now,
+    ...(await readFoldContext({
+      sessionId: input.sessionId,
+      agentUserId: input.agentUserId,
+      slots: [input.slot],
+      now,
+    })),
+  };
+}
+
+/**
  * The room line of each question NOT asked again (A4 check 1a, lead
  * decision 14 Dec): "Not asked again: … You answered this on <date>:
  * <answer>". Auditable by the person, who can answer anew. After the write;
@@ -306,20 +360,30 @@ export async function tellRoomNotAskedAgain(input: {
  * them, so one whose delivery is still owed (left for the sweeper) is
  * counted all the same. A failed read is said as unknown (null), never as
  * zero.
+ *
+ * ONE COUNT PER ASKING WRITE (F6): a door that already read this agent's
+ * asks today before its write (the fold's day cap, `askedTodayBefore`)
+ * passes it, and the cost is that count plus this write's own asks, with no
+ * second read of `events`.
  */
 export async function readAskCost(input: {
   agentUserId: string;
   outputs: readonly ExpectedOutput[];
   /** The ids of the `slot_asked` facts THIS write owed (`OwedEvent.id`). */
   owedAskIds?: readonly string[];
+  /** This agent's asks today as read BEFORE this write, when the door read it. */
+  askedTodayBefore?: number;
   now?: Date;
 }): Promise<AskCost | null> {
   try {
-    const asked = await countAskedToday(
-      input.agentUserId,
-      input.now ?? new Date(),
-      input.owedAskIds ?? []
-    );
+    const asked =
+      input.askedTodayBefore !== undefined
+        ? input.askedTodayBefore + new Set(input.owedAskIds ?? []).size
+        : await countAskedToday(
+            input.agentUserId,
+            input.now ?? new Date(),
+            input.owedAskIds ?? []
+          );
     return {
       openInSession: questionCountsOf(input.outputs).open,
       openPerSessionCap: ASK_OPEN_PER_SESSION_CAP,

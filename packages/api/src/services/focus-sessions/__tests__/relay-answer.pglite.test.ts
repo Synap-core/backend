@@ -17,9 +17,11 @@
  *     unconfirmed routine relay (archived, re-asked), on a slot or a slotless
  *     question, and emits ONE `focus_session.relay_corrected.completed`;
  *   - withdraw closes the agent's own question and hands its slot back;
- *   - who may relay: only the asker, only an agent key, only an exact
- *     address, only inside the key's grant (MCP too); and `/outputs/unblock`
- *     refuses an agent key;
+ *   - who may relay: the asker, or any agent of the owner relaying the
+ *     person's ANSWER to a question it names exactly (A8: its id or
+ *     `Q-<id8>`); a withdraw stays the asker's; only an agent key, only an
+ *     exact address, only inside the key's grant (MCP too); and
+ *     `/outputs/unblock` refuses an agent key;
  *   - only an OPEN question: never over the person's tap, never a slot
  *     nobody asked them; a withdraw never takes back a step only the person
  *     may take, and always leaves its note on the record;
@@ -805,16 +807,27 @@ describe("the relay door", () => {
     expect(corrected()).toEqual([]);
   });
 
-  it("WHO and WHICH: an exact address, the asker only, an agent key only; quote and note required", async () => {
+  it("WHO and WHICH: an exact address, a withdraw by the asker only, an agent key only; quote and note required", async () => {
     const { sessionId, channelId } = await seed();
     const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
     const base = { disposition: "answered", quote: "EU", value: EU };
     // No address: never "the newest open question".
     expect((await relay(sessionId, base)).status).toBe(400);
-    // Another agent's question.
+    // Another agent's question: it may not take it back (A8 lets it relay
+    // the person's answer, never withdraw).
     expect(
-      (await relay(sessionId, { ...base, messageId: qid }, OTHER_AGENT)).status
+      (
+        await relay(
+          sessionId,
+          { disposition: "withdrawn", messageId: qid, note: "not needed" },
+          OTHER_AGENT
+        )
+      ).status
     ).toBe(403);
+    // A short id that names no question of this room.
+    expect(
+      (await relay(sessionId, { ...base, messageId: "Q-00000000" })).status
+    ).toBe(404);
     // A person's key cannot relay.
     expect(
       (
@@ -936,7 +949,7 @@ describe("the relay door", () => {
       ],
     });
 
-  it("the agent that asked a slot relays it, on the session's roster or not; another agent may not", async () => {
+  it("the agent that asked a slot relays it, on the session's roster or not; another agent may not withdraw it", async () => {
     const { sessionId } = await askedOffRoster();
     const body = {
       disposition: "answered",
@@ -944,8 +957,12 @@ describe("the relay door", () => {
       quote: "the EU one",
       value: EU,
     };
-    // AGENT is on the roster but did not ask this slot.
-    const notAsker = await relay(sessionId, body, AGENT);
+    // AGENT is on the roster but did not ask this slot: no withdraw.
+    const notAsker = await relay(
+      sessionId,
+      { disposition: "withdrawn", slotLabel: LABEL, note: "not needed" },
+      AGENT
+    );
     expect(notAsker.status).toBe(403);
     expect((await slot(sessionId)).answer).toBeUndefined();
     // The asker is not on the roster, and relays it.
@@ -956,6 +973,59 @@ describe("the relay door", () => {
       via: "relayed",
       relayedBy: OTHER_AGENT,
     });
+  });
+
+  it("A8: ANOTHER agent of the owner relays the person's verbatim answer, naming the question by Q-<id8>; a commitment still waits for the tap", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
+    const res = await relay(
+      sessionId,
+      {
+        disposition: "answered",
+        messageId: `Q-${qid.slice(0, 8)}`,
+        quote: "EU, as I told you",
+        value: EU,
+      },
+      OTHER_AGENT
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      status: "relayed",
+      stakes: "routine",
+      questionId: qid,
+    });
+    expect((await slot(sessionId)).answer).toMatchObject({
+      answeredBy: OWNER,
+      via: "relayed",
+      relayedBy: OTHER_AGENT,
+      quote: "EU, as I told you",
+    });
+    expect((await roomPost(qid)).answer).toMatchObject({
+      relayedBy: OTHER_AGENT,
+    });
+
+    // A commitment another agent relays is never answered: the tap decides.
+    const deploy = await seed();
+    const dq = await ask(deploy.channelId, { slotLabel: LABEL, ask: DEPLOY });
+    const held = await relay(
+      deploy.sessionId,
+      {
+        disposition: "answered",
+        messageId: dq,
+        quote: "yes ship it",
+        value: { type: "confirm", confirmed: true },
+      },
+      OTHER_AGENT
+    );
+    expect(held.status).toBe(200);
+    expect(await held.json()).toMatchObject({
+      status: "awaiting_tap",
+      stakes: "commitment",
+    });
+    const s = await slot(deploy.sessionId);
+    expect(s.owner).toBe("human");
+    expect(s.answer).toBeUndefined();
+    expect(s.pendingRelay).toMatchObject({ relayedBy: OTHER_AGENT });
   });
 
   it("a relay after the person's tap is told the slot is no longer open, never that it is not the asker's", async () => {

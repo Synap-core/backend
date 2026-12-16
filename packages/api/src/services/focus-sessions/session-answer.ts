@@ -77,11 +77,9 @@ import {
   liveRunStatusWhere,
   isNull,
   MessageAuthorType,
+  gte,
+  lte,
   openRoomQuestionConditions as sharedOpenRoomQuestionConditions,
-  proposals,
-  ProposalStatus,
-  inArray,
-  or,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -144,8 +142,7 @@ import {
   criterionMetBy,
   type AttestExpectedOutputResult,
 } from "./satisfy-expected-output.js";
-import { AWAITED_GATE_PROPOSAL_TYPES, readCriteria } from "@synap/playbooks";
-import type { PROPOSE_REASON } from "@synap/governance-policy";
+import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
@@ -184,6 +181,13 @@ import { isUuid } from "@synap-core/types/property-render";
 import { shortenTitle } from "@synap-core/types/titles";
 import { clip } from "../../utils/section-excerpt.js";
 import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
+import {
+  NO_POD_STAKES_FACTS,
+  podForcesCommitment,
+  readPodStakesFacts,
+  type PodStakesFacts,
+  type StakesAsk,
+} from "./ask-stakes.js";
 
 const logger = createLogger({ module: "session-answer" });
 
@@ -377,6 +381,36 @@ async function dropRelayedQuestionStamp(
     )
     .returning({ id: messages.id });
   return dropped.length > 0;
+}
+
+/**
+ * The full id of the ONE agent question of this room whose id starts with a
+ * `Q-<id8>` short id (`questionShortId`), or null when none or more than one
+ * does. A uuid RANGE on the id (its first 8 hex digits fixed), never a text
+ * cast of the key: uuids order as their hex spelling.
+ */
+async function resolveQuestionShortId(
+  channelId: string,
+  shortId: string
+): Promise<string | null> {
+  const head = shortId.slice(2).toLowerCase();
+  const rows = await db
+    .select({ id: messages.id, metadata: messages.metadata })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.channelId, channelId),
+        gte(messages.id, `${head}-0000-0000-0000-000000000000`),
+        lte(messages.id, `${head}-ffff-ffff-ffff-ffffffffffff`),
+        eq(messages.authorType, MessageAuthorType.AI_AGENT),
+        isNull(messages.deletedAt)
+      )
+    )
+    .limit(2);
+  const questions = rows.filter(
+    (r) => readRoomPostMeta(r.metadata)?.kind === "question"
+  );
+  return questions.length === 1 ? questions[0]!.id : null;
 }
 
 /**
@@ -2014,10 +2048,16 @@ export type RelayDisposition = (typeof RELAY_DISPOSITIONS)[number];
  * (Hub `POST /focus-sessions/:id/answers/relay`, MCP `synap_relay_answer`)
  * before {@link relaySessionAnswer}.
  */
+/** A room question's short id, as an agent's chat shows it (`questionShortId`). */
+const QUESTION_SHORT_ID_RE = /^Q-[0-9a-f]{8}$/i;
+
 export const RelaySessionAnswerInputSchema = z.object({
   disposition: z.enum(RELAY_DISPOSITIONS),
-  // The EXACT question: a room question's message id, and/or a slot label.
-  messageId: z.string().uuid().optional(),
+  // The EXACT question: a room question's message id (or its `Q-<id8>`
+  // short form, as chats show it), and/or a slot label.
+  messageId: z
+    .union([z.string().uuid(), z.string().regex(QUESTION_SHORT_ID_RE)])
+    .optional(),
   slotLabel: z.string().min(1).max(500).optional(),
   // The person's words, verbatim — required for `answered`. Over the answer
   // cap they are kept whole as a document (`relaySessionAnswer`).
@@ -2113,63 +2153,15 @@ export type RelaySessionAnswerResult =
     };
 
 /**
- * What the pod knows about where a slot's answer leads — facts an agent cannot
- * author, read by {@link readRelayPodFacts}.
+ * What the pod knows about where a slot's answer leads: the ONE stakes rule
+ * (`./ask-stakes.ts`), shared with the question door's checks (F5).
  */
-export interface RelayPodFacts {
-  /**
-   * The session is stopped at its plan/deploy gate: a PENDING proposal of an
-   * awaited gate type (`AWAITED_GATE_PROPOSAL_TYPES`) filed in it.
-   */
-  gatePending: boolean;
-  /** Objects with a PENDING human-only status move (`HUMAN_ONLY_STATUS`). */
-  humanOnlyMoveOn: ReadonlySet<string>;
-}
+export type RelayPodFacts = PodStakesFacts;
 
-const NO_RELAY_POD_FACTS: RelayPodFacts = {
-  gatePending: false,
-  humanOnlyMoveOn: new Set(),
-};
-
-/** The governance rung's reason code on a human-only status move proposal. */
-const HUMAN_ONLY_STATUS_REASON =
-  "HUMAN_ONLY_STATUS" satisfies keyof typeof PROPOSE_REASON;
+const NO_RELAY_POD_FACTS: RelayPodFacts = NO_POD_STAKES_FACTS;
 
 /** A slot's ask as `effectiveSlotAsk` reads it. */
-type RelayAsk = SlotAsk | Ask | null;
-
-/** The in-pod entities a slot is ABOUT: its `ref` and what its ask looked at. Pure. */
-function slotEntityIds(slot: ExpectedOutput, ask: RelayAsk): string[] {
-  const ids = new Set<string>();
-  const ref = slot.ref;
-  if (ref && "kind" in ref && ref.kind === "entity") ids.add(ref.id);
-  for (const r of ask?.lookedAt ?? []) if (r.kind === "entity") ids.add(r.id);
-  return [...ids];
-}
-
-/**
- * A COMMITMENT the pod forces from its own facts (founder default: plan/deploy
- * gates, human-only status moves, provide-secret, spend). Pure.
- *   - GATE: the session is stopped at its plan/deploy gate, or the gate raised
- *     the ask (`askCause.kind === 'gate'`) — a relayed "yes" while the gate is
- *     pending would read as the go-ahead the gate exists to take;
- *   - HUMAN-ONLY STATUS: the slot is about (its `ref`, or what its ask looked
- *     at) an object with a pending human-only status move;
- *   - a provide-SECRET is forced by `effectiveAskStakes` itself.
- * NOT computable, stated: SPEND — no pod fact marks a write as spending, so
- * the agent's declared `stakes` stays the only signal for it.
- */
-function podForcesCommitment(p: {
-  slot: ExpectedOutput | null;
-  ask: RelayAsk;
-  facts: RelayPodFacts;
-}): boolean {
-  if (!p.slot) return false;
-  if (p.facts.gatePending || p.slot.askCause?.kind === "gate") return true;
-  return slotEntityIds(p.slot, p.ask).some((id) =>
-    p.facts.humanOnlyMoveOn.has(id)
-  );
-}
+type RelayAsk = StakesAsk;
 
 /** One read of the pending proposals {@link podForcesCommitment} looks for. */
 async function readRelayPodFacts(
@@ -2177,42 +2169,7 @@ async function readRelayPodFacts(
   slot: ExpectedOutput | null
 ): Promise<RelayPodFacts> {
   if (!slot) return NO_RELAY_POD_FACTS;
-  const entityIds = slotEntityIds(slot, effectiveSlotAsk(slot));
-  const rows = await db
-    .select({
-      proposalType: proposals.proposalType,
-      targetId: proposals.targetId,
-      governanceReason: proposals.governanceReason,
-    })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.status, ProposalStatus.PENDING),
-        or(
-          and(
-            eq(proposals.sessionId, sessionId),
-            inArray(proposals.proposalType, [...AWAITED_GATE_PROPOSAL_TYPES])
-          ),
-          ...(entityIds.length > 0
-            ? [
-                and(
-                  eq(proposals.governanceReason, HUMAN_ONLY_STATUS_REASON),
-                  inArray(proposals.targetId, entityIds)
-                ),
-              ]
-            : [])
-        )
-      )
-    );
-  const gates = AWAITED_GATE_PROPOSAL_TYPES as readonly string[];
-  return {
-    gatePending: rows.some((r) => gates.includes(r.proposalType)),
-    humanOnlyMoveOn: new Set(
-      rows
-        .filter((r) => r.governanceReason === HUMAN_ONLY_STATUS_REASON)
-        .map((r) => r.targetId)
-    ),
-  };
+  return readPodStakesFacts(sessionId, [slot]);
 }
 
 /**
@@ -2404,7 +2361,13 @@ export async function relaySessionAnswer(p: {
   let label = wantedLabel;
   if (p.messageId) {
     const found = session.channelId
-      ? await findRoomQuestion(session.channelId, p.messageId)
+      ? await findRoomQuestion(
+          session.channelId,
+          QUESTION_SHORT_ID_RE.test(p.messageId)
+            ? ((await resolveQuestionShortId(session.channelId, p.messageId)) ??
+                "")
+            : p.messageId
+        )
       : null;
     if (!found) return { status: "no_such_question" };
     if (found.meta.answer || found.meta.closed || found.meta.pendingRelay) {
@@ -2436,13 +2399,18 @@ export async function relaySessionAnswer(p: {
     return notOpen(slot.answer);
   }
 
-  // 3. Whose it is: the asker's.
+  // 3. Whose it is: the asker's. RELAY FROM ANY AGENT (A8): another agent
+  // of the owner (the session is floored on them above) may carry the
+  // person's ANSWER to a question it names exactly (its id or `Q-<id8>`,
+  // or its slot): the person answered wherever they were. The stakes rule
+  // still holds: a commitment waits for the person's tap. Withdrawing stays
+  // the asker's: only the agent that asked knows its need is gone.
   const mine = question
     ? question.agentUserId === p.agentUserId
     : slot?.askedBy
       ? slot.askedBy === p.agentUserId
       : (session.agentIds ?? []).includes(p.agentUserId);
-  if (!mine) return { status: "not_yours" };
+  if (!mine && p.disposition !== "answered") return { status: "not_yours" };
   const now = p.now ?? new Date();
   const facts = await readRelayPodFacts(session.id, slot);
 
@@ -2681,6 +2649,15 @@ async function withdrawRelayedQuestion(p: {
   const label = owed && p.slot ? p.slot.label : null;
   const expectedLabel = p.slot?.label ?? null;
   const done = await db.transaction(async (tx) => {
+    // LOCK ORDER (F3): the session row FIRST, then the room's message, as
+    // the correction and every slot write take them. Taking the message
+    // first here while a correction holds the session and waits on the
+    // message deadlocks the two.
+    await tx
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.sessionId))
+      .for("update");
     let questionId: string | null = null;
     if (p.question) {
       if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
@@ -3104,7 +3081,7 @@ export function describeRelayRefusal(
       return {
         code: "NOT_FOUND",
         message:
-          "No agent question with that `messageId` in this session's room.",
+          "No agent question with that `messageId` (or `Q-<id8>`) in this session's room.",
       };
     case "not_open": {
       // Two shapes answer `not_open`: the relay's own (`answered` when it
@@ -3128,7 +3105,7 @@ export function describeRelayRefusal(
       return {
         code: "FORBIDDEN",
         message:
-          "Only the agent that asked a question may relay its answer (a slot with no room question: an agent on the session).",
+          "Only the agent that asked a question may withdraw it (a slot with no room question: an agent on the session). Any agent may relay the person's answer to it.",
       };
     case "quote_required":
       return {
