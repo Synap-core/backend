@@ -7861,6 +7861,7 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"table",
 	"kanban",
 	"gallery",
+	"calendar",
 	"pipeline",
 	"bento"
 ];
@@ -12589,6 +12590,7 @@ declare const VIEW_FILTER_OPERATORS: readonly [
 	"not_equals",
 	"contains",
 	"not_contains",
+	"starts_with",
 	"in",
 	"not_in",
 	"greater_than",
@@ -14010,6 +14012,25 @@ export interface CompositeCreateViewOp {
 	containerRef?: string;
 	/** Render config overrides, validated by the views door. */
 	config?: Record<string, unknown>;
+	/**
+	 * A SAVED FILTER instead of a fixed set (an import's views, decision
+	 * 99b638b1): stored as `query.filters`, so the list grows with the next
+	 * import. Never together with `entityRefs`.
+	 */
+	filters?: EntityFilter[];
+	/**
+	 * PIN the view to a project (`views.projectId`): a `create_project` ref of
+	 * this batch or an existing project id. A view pinned to a project that did
+	 * not apply (unticked, failed) is not made.
+	 */
+	projectRef?: string;
+	projectId?: string;
+	/**
+	 * The view's stable identity (`views.metadata.importKey`): a view the pod
+	 * already holds under this key in the same space is reused, never made
+	 * twice (a re-import finds the views its first run made).
+	 */
+	stableKey?: string;
 }
 /**
  * ── UI ops (a playbook's UI, 2026-11-09) ────────────────────────────────────
@@ -14187,6 +14208,16 @@ export interface CompositeCreateProjectOp {
 	evidenceEntityIds?: string[];
 	/** Server-stamped — any caller-supplied value is overwritten. */
 	evidence?: PlanProjectEvidence;
+	/**
+	 * An IMPORT's proposed project (a vault folder, decision 99b638b1): per-op
+	 * RESILIENT like the records beside it, never a plan. A reviewer may untick
+	 * it (a `reject` disposition on its `ref`); then, or when it does not
+	 * apply, its members are filed without it and its views are not made. A
+	 * project of the same name that already exists is reused, its subject
+	 * untouched. A batch whose only plan-kind ops are resilient projects is
+	 * not a plan (`isPlanOperation`).
+	 */
+	resilient?: true;
 }
 /**
  * A GOAL in the plan (pathway plan 368179d7, P7). Materialized through THE
@@ -29908,7 +29939,32 @@ export interface StartHere {
 			 * launch it fresh (with no record of one, launch nothing).
 			 */
 			resume?: true;
+			/**
+			 * The ROLE this agent was handed the work in (a personality the
+			 * person can wear, `hand-role.ts`): wear its instructions and load
+			 * its skills (`roles[slug]`) for this session. Absent when the hand
+			 * named none. `status: "unavailable"` = the roles could not be
+			 * read: the slug is known, its words are not.
+			 */
+			role?: {
+				label: string;
+				slug: string;
+			} | {
+				slug: string;
+				status: "unavailable";
+			};
 			startedAt: string | null;
+		}>;
+		/**
+		 * The words of each role an item names (`items[].role.slug`), ONCE
+		 * per slug: the instructions to wear and the skills to load.
+		 * `available: false` = the person can no longer wear it (archived):
+		 * no instructions. Absent when no item names a readable role.
+		 */
+		roles?: Record<string, {
+			available: boolean;
+			instructions: string | null;
+			skills: string[];
 		}>;
 	}
 	/**
@@ -31571,6 +31627,16 @@ export type ReactionVia =
 	link: "slot_stage";
 }
 /**
+ * A session → the ONE output of its parent it was spawned FOR (a lane,
+ * work model W7: `spawned_from` with `forOutput`, recorded only when the
+ * spawner may write the parent). The `roll_up` effect meets that output
+ * when the lane closed done with its own output of the same key
+ * delivered (api `focus-sessions/lane-rollup.ts`).
+ */
+ | {
+	link: "spawned_for";
+}
+/**
  * A thing → the thing(s) a declared relation links it to (a
  * relation's `reactions`, `@synap-core/types/relations`). `parent` names
  * the end that moves: `target` for `part_of` (child → parent), `source`
@@ -31603,9 +31669,12 @@ export type ReactionDo =
 	effect: "advance_stage";
 }
 /**
- * Roll the parent up (decision D5): when every non-lost part is done and
- * at least one is, the parent moves to `to`, else to its next status
- * (`moveStatus`, the thing's own door).
+ * Roll the parent up. Along a declared relation (decision D5): when every
+ * non-lost part is done and at least one is, the parent moves to `to`,
+ * else to its next status (`moveStatus`, the thing's own door). Along
+ * `spawned_for` (a lane, R5b): the parent's output the lane was spawned
+ * for is met by the lane's delivery (`satisfyStageSlotsFromChild`, the
+ * done door of a child's delivery); `to` is not read.
  */
  | {
 	effect: "roll_up";
@@ -31658,6 +31727,24 @@ export type ReactionDo =
  */
  | {
 	effect: "create_next_occurrence";
+}
+/**
+ * Ask the target's owner the question of this kind about the target
+ * (`askQuestion`): the kind decides, from the target's rows, whether
+ * there is anything to ask now, and asks through its own ask door.
+ */
+ | {
+	effect: "ask";
+	question: string;
+}
+/**
+ * The person answered a question (a `slot_answered` fact): the answer
+ * goes to the code of its question KIND (`routeAnswer`), which acts on it
+ * through its own doors. One router for every kind; a slot no kind
+ * recognizes routes nowhere.
+ */
+ | {
+	effect: "route_answer";
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -34373,8 +34460,8 @@ export interface AgentMoveTargets {
 	} | null;
 	computers: Array<{
 		/**
-		 * The agent already in its place there (same engine, OS user and job),
-		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
+		 * The agent already in its place there (same engine and OS user, any
+		 * duty: 0530), so a move there is refused (TAKEN); null = free.
 		 */
 		holder: {
 			id: string;
@@ -35086,13 +35173,27 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/** Records drawn out of notes (not a file's own note). */
+		extracted?: number;
+		/** Of those: nothing of their own (no body, description or field). */
+		extractedEmpty?: number;
+		/** Of those: no body and no description. */
+		extractedWithoutBody?: number;
 		/** Empty files: nothing to import, skipped and named. */
 		filesEmpty?: number;
 		filesFailed?: number;
 		/** Files imported as their own note only: the model gave no answer. */
 		filesNotStructured?: number;
 		filesProcessed?: number;
+		foldedFiles?: number;
 		linkedExisting: number;
+		/**
+		 * What the run would lose or blur, counted so a high score cannot hide
+		 * it (audit 9b1fb0bb: 95/100 while 5 files lost their body). Present
+		 * when the caller measured it (`measureImportIntegrity`).
+		 */
+		lostBodies?: number;
+		pathTwins?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -35165,19 +35266,6 @@ export interface ReimportSummary {
 	};
 }
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
-/** Entities per profile slug — what a run FOUND, not what it read. */
-export type SyncProfileCounts = Record<string, {
-	created: number;
-	merged: number;
-}>;
-export type SyncCounts = {
-	/** Absent on state written before it existed. */
-	byProfile?: SyncProfileCounts;
-	created: number;
-	fetched: number;
-	merged: number;
-	skipped: number;
-};
 export interface ProviderSyncKind {
 	kind: string;
 	profileSlugs: string[];
@@ -35218,6 +35306,19 @@ export interface EnrichmentResult {
 	confidence: number;
 	data: Record<string, unknown>;
 }
+/** Entities per profile slug — what a run FOUND, not what it read. */
+export type SyncProfileCounts = Record<string, {
+	created: number;
+	merged: number;
+}>;
+export type SyncCounts = {
+	/** Absent on state written before it existed. */
+	byProfile?: SyncProfileCounts;
+	created: number;
+	fetched: number;
+	merged: number;
+	skipped: number;
+};
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
 	"decision-blocking",
@@ -37585,6 +37686,33 @@ export interface SessionUsage {
 	/** What the session's latest run spent; null = no run turn reported. */
 	cost: RunCostRead | null;
 }
+export interface ImportRunMade {
+	/** Records created by the run, all kinds. */
+	total: number;
+	byKind: Array<{
+		kind: string;
+		n: number;
+	}>;
+	projects: Array<{
+		id: string;
+		name: string;
+		reused: boolean;
+	}>;
+	views: Array<{
+		id: string;
+		name: string;
+		viewType: string;
+	}>;
+	/** The import's space (where its home is made), when it had one. */
+	workspaceId: string | null;
+	/** The ONE invitation: run this playbook with these params. */
+	homeInvite: {
+		params: {
+			what: string;
+		};
+		playbookId: string;
+	} | null;
+}
 declare const IMPORT_RUN_ITEM_STATUSES: readonly [
 	"failed",
 	"proposed",
@@ -37705,7 +37833,9 @@ export interface ImportRunView {
 		proposals: boolean;
 	};
 }
-export type ImportRunRead = ImportRunView | {
+export type ImportRunRead = (ImportRunView & {
+	made: ImportRunMade | null;
+}) | {
 	sessionId: string;
 	status: "not_import";
 };
@@ -52484,6 +52614,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentId: string;
 				id: string;
 				removeAgentId?: string | undefined;
+				role?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -53528,6 +53659,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				params?: Record<string, unknown> | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | null | undefined;
+				role?: string | undefined;
 				subjectEntityId?: string | null | undefined;
 				targets?: string[] | undefined;
 				templateId?: string | undefined;
@@ -63998,6 +64130,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				reasoning?: string | undefined;
 				remember?: boolean | undefined;
+				role?: string | undefined;
 				runOn?: "synap_ai" | undefined;
 				runner?: unknown;
 				source?: string | undefined;
