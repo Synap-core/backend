@@ -373,7 +373,7 @@ describe("the seam: the frame's lean read draws what the whole session read draw
   });
 });
 
-describe("the proposal card's actions: approve and reject in place (frame contract 35)", () => {
+describe("the proposal card's actions: approve and reject in place (frame contract 36)", () => {
   const PROPOSAL = "22222222-2222-4222-8222-222222222222";
   const answer = (
     over: Partial<ProposalCardAnswer> = {}
@@ -383,6 +383,7 @@ describe("the proposal card's actions: approve and reject in place (frame contra
     heading: 'Update Decision "Pricing"',
     title: 'Update "Pricing"',
     askedBy: "Claude Code",
+    askedByRole: "agent",
     createdAt: null,
     revision: 3,
     decidedBy: null,
@@ -390,6 +391,7 @@ describe("the proposal card's actions: approve and reject in place (frame contra
     viewerCanReview: true,
     viewerCanReviewReason: null,
     needsInput: false,
+    pageOnly: null,
     ...over,
   });
   const card = (over: Partial<ProposalCardAnswer> = {}) =>
@@ -447,6 +449,8 @@ describe("the proposal card's actions: approve and reject in place (frame contra
       card({ status: "approved" }),
       card({ status: "rejected" }),
       card({ needsInput: true }),
+      card({ pageOnly: "executable_skill" }),
+      card({ pageOnly: "acts_on_its_own" }),
       { state: "hidden" },
       { state: "failed", retrying: false },
       { state: "loading" },
@@ -479,7 +483,7 @@ describe("the proposal card's actions: approve and reject in place (frame contra
     );
   });
 
-  it("a refusal's code rides a denial only (frame contract 35)", () => {
+  it("a refusal's code rides a denial only (frame contract 36)", () => {
     expect(
       blockActionAnswer("denied", {
         error: "Not authorized",

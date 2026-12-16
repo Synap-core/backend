@@ -36,7 +36,7 @@ export type CellBridgeFrameMessage =
  * ever answers `denied` (`CELL_BRIDGE_WRITE_REFUSED`); a module host answers
  * all three (`createCellFrameHost`, `frame-host.ts`).
  *
- * `code` (frame contract 35, `error-codes.ts`) rides beside `error` only
+ * `code` (frame contract 36, `error-codes.ts`) rides beside `error` only
  * when the door typed its refusal; an older frame ignores it.
  */
 export type CellBridgeHostMessage =

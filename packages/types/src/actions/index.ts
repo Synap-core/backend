@@ -4,7 +4,7 @@
  * like on the session page), as ONE contract every host and frame reads.
  * An ask card answers its question (`answer-ask`); a proposal card approves
  * or rejects its request (`approve-proposal`, `reject-proposal`, frame
- * contract 35); grading a criterion and moving a status are later rows of
+ * contract 36); grading a criterion and moving a status are later rows of
  * the same table.
  *
  * The chain, end to end:
@@ -376,7 +376,7 @@ export function blockActionAnswer(
   detail: {
     error?: string;
     proposalId?: string;
-    /** The code the door typed a refusal with (frame contract 35). */
+    /** The code the door typed a refusal with (frame contract 36). */
     code?: CellBridgeErrorCode;
   } = {}
 ): CellBridgeMutateResult {

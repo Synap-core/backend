@@ -180,7 +180,7 @@ export function cellBridgeErrorText(err: unknown): string {
 
 /**
  * A failed read's answer: its words, and the code the door typed it with
- * (`cellBridgeErrorCode`, frame contract 35) when it is one a frame may read.
+ * (`cellBridgeErrorCode`, frame contract 36) when it is one a frame may read.
  * No code: any other failure, as before.
  */
 export function cellBridgeFailure(

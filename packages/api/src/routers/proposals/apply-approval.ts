@@ -887,11 +887,20 @@ export function assertProposalMayBeApproved(proposal: {
 }): void {
   const status = proposal.status as ProposalStatus | null | undefined;
   if (!status || canTransitionProposal(status, ProposalStatus.APPROVED)) return;
+  throw alreadyDecidedApprovalError(status);
+}
+
+/**
+ * THE refusal of approving a request someone already decided (CONFLICT): the
+ * status door's (`assertProposalMayBeApproved`) and an in-place approval's
+ * (`proposals.approve` `requireUndecided`), one sentence.
+ */
+export function alreadyDecidedApprovalError(status: string): TRPCError {
   const reopen =
     status === ProposalStatus.REJECTED || status === ProposalStatus.REVERTED
       ? " Reopen it first."
       : "";
-  throw new TRPCError({
+  return new TRPCError({
     code: "CONFLICT",
     message: `This proposal was already decided (${resolveStatusLabel(status)}), so it cannot be approved.${reopen}`,
   });

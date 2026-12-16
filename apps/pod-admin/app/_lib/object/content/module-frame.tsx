@@ -81,6 +81,7 @@ import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
   REFUSED_WRITE_ANSWER,
   UNREAD_WRITE_ANSWER,
+  proposalDecidedBy,
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
@@ -1256,6 +1257,11 @@ export function ModuleFrame({
         } else if (icon?.kind === "project") {
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
+        }
+        // A request a card decided: the Review list and needs-you read again.
+        if (proposalDecidedBy(request, result)) {
+          void utils.proposals.invalidate();
+          void utils.signals.invalidate();
         }
       },
       onWriteError: (err) => showReceipt(writeErrorReceipt(err)),

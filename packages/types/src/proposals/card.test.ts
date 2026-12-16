@@ -27,6 +27,7 @@ const ANSWER: ProposalCardAnswer = {
   heading: 'Update Decision "Pricing"',
   title: 'Update "Pricing"',
   askedBy: "Claude Code",
+  askedByRole: "agent",
   createdAt: "2026-12-16T10:00:00.000Z",
   revision: 2,
   decidedBy: null,
@@ -34,6 +35,7 @@ const ANSWER: ProposalCardAnswer = {
   viewerCanReview: true,
   viewerCanReviewReason: null,
   needsInput: false,
+  pageOnly: null,
 };
 
 const read = (over: Partial<Parameters<typeof proposalEmbedRead>[0]>) =>
@@ -88,8 +90,26 @@ describe("proposalEmbedRead", () => {
     expect(read({ data: { ...ANSWER, status: "approval_failed" } }).state).toBe(
       "open"
     );
-    expect(read({ data: { ...ANSWER, needsInput: true } }).state).toBe(
-      "elsewhere"
+    expect(read({ data: { ...ANSWER, needsInput: true } })).toMatchObject({
+      state: "elsewhere",
+      reason: "identity_choice",
+    });
+  });
+
+  it("a request only its page may approve is decided there: elsewhere, with why", () => {
+    for (const pageOnly of [
+      "executable_skill",
+      "acts_on_its_own",
+      "identity_choice",
+    ] as const) {
+      expect(read({ data: { ...ANSWER, pageOnly } })).toMatchObject({
+        state: "elsewhere",
+        reason: pageOnly,
+      });
+    }
+    // A reason the card does not know is not one: open, never guessed.
+    expect(read({ data: { ...ANSWER, pageOnly: "made_up" } }).state).toBe(
+      "open"
     );
   });
 });

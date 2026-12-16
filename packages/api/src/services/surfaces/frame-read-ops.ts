@@ -661,7 +661,7 @@ export async function runFrameReadOp(
         slot: required(op, "a slot", str(p.slot)),
       });
     }
-    // One request (frame contract 35): the read a proposal card draws from,
+    // One request (frame contract 36): the read a proposal card draws from,
     // the viewer's own `proposals.get` projected lean; a request the viewer
     // may not see is NOT_FOUND, never told apart from one that is not there.
     case "proposals.get": {

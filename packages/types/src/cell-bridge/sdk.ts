@@ -151,7 +151,7 @@ export const CELL_BRIDGE_SDK = `(function () {
     clearTimeout(call.timer);
     for (var r = 0; r < call.retries.length; r++) clearTimeout(call.retries[r]);
     if (typeof msg.error === "string") {
-      // The code the host typed the refusal with (frame contract 35), on
+      // The code the host typed the refusal with (frame contract 36), on
       // the Error as \`code\` and \`data.code\`; none from an older host.
       var failure = new Error(msg.error);
       if (false && typeof msg.code === "string") {

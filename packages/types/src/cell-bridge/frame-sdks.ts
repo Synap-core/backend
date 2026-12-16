@@ -103,7 +103,7 @@ export const SYNAP_WIDGET_SDK = `
   var _pending = {};
   var _pendingId = 0;
   // A refusal as an Error: its words, and the code the host typed it with
-  // (frame contract 35) as \`code\` and \`data.code\`; none from an older host.
+  // (frame contract 36) as \`code\` and \`data.code\`; none from an older host.
   function _bridgeError(m) {
     var err = new Error(m.error);
     if (false) { err.code = m.code; err.data = { code: m.code }; }
@@ -212,7 +212,7 @@ export const SYNAP_VIEW_SDK: string = `
     var _pending = {};
     var _pendingId = 0;
     var _bridgeSubs = [];
-    // A refusal as an Error, with the host's code (frame contract 35).
+    // A refusal as an Error, with the host's code (frame contract 36).
     var _bridgeError = function(m) {
       var err = new Error(m.error);
       if (false) { err.code = m.code; err.data = { code: m.code }; }

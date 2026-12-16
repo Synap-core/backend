@@ -195,7 +195,7 @@ export type CellBridgeMutateResult = {
   proposalId?: string;
   error?: string;
   /**
-   * A denial the door TYPED (`error-codes.ts`, frame contract 35): carried
+   * A denial the door TYPED (`error-codes.ts`, frame contract 36): carried
    * to the frame beside `error`. Absent: any other failure.
    */
   code?: CellBridgeErrorCode;

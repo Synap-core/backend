@@ -1,5 +1,5 @@
 /**
- * A refusal's CODE crosses the bridge (frame contract 35, `error-codes.ts`),
+ * A refusal's CODE crosses the bridge (frame contract 36, `error-codes.ts`),
  * end to end: the door's thrown error → the host (`createCellFrameHost`,
  * `createCellBridgeHost`) → the result message → the frame's SDK → the
  * rejected Error → the card's read (`askEmbedRead`, `proposalEmbedRead`).
@@ -366,6 +366,37 @@ describe("a write's denial keeps its code; a success never carries one", () => {
       status: "denied",
       error: "Entity not found",
       code: "NOT_FOUND",
+    });
+  });
+
+  it("a write whose status is unreadable keeps the pod's own words (and a typed code)", async () => {
+    const said = await moduleHostAnswers(new Error("x"), async () => ({
+      status: "bogus" as never,
+      error: "Proposal not found",
+    }));
+    expect(said[1]).toEqual({
+      type: "synap:mutate:result",
+      id: "m1",
+      status: "denied",
+      error: "Proposal not found",
+    });
+    const typed = await moduleHostAnswers(new Error("x"), async () => ({
+      status: "bogus" as never,
+      error: "Proposal not found",
+      code: "NOT_FOUND",
+    }));
+    expect(typed[1]).toMatchObject({
+      status: "denied",
+      error: "Proposal not found",
+      code: "NOT_FOUND",
+    });
+    // No words at all: the host says it does not know.
+    const silent = await moduleHostAnswers(new Error("x"), async () => ({
+      status: "bogus" as never,
+    }));
+    expect(silent[1]).toMatchObject({
+      status: "denied",
+      error: "The pod did not say whether the change was made.",
     });
   });
 
