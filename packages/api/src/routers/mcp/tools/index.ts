@@ -2093,6 +2093,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_request_upload",
+      repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
       access: fence.WRITE,
       annotations: {
@@ -3496,6 +3497,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_rerun_session",
+      repeatable: "a rerun is a new run by design",
       group: "sessions",
       actsOnSession: true,
       access: fence.WRITE,
@@ -6022,6 +6024,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_worker",
+      repeatable: "each run of a worker is a new run",
       group: "tracks",
       access: fence.WRITE,
       annotations: {
@@ -7161,6 +7164,8 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_post_message",
+      // A post that asks the AI to answer: asking again is asking again.
+      repeatable: (args) => args.triggerAI === true,
       group: "entry",
       access: fence.WRITE,
       teaches: ["feed.post"],
@@ -7836,6 +7841,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_trigger_automation",
+      repeatable: "each trigger fires the automation again",
       group: "capabilities",
       access: fence.WRITE,
       brief: {

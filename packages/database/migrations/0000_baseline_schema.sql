@@ -7389,3 +7389,26 @@ CREATE TABLE IF NOT EXISTS "scheduled_job_runs" (
   "last_error" text,
   "updated_at" timestamptz NOT NULL DEFAULT now()
 );
+
+-- 0531: write_receipts — a guarded write's claim and first answer, replayed
+-- to a retry (Hub Idempotency-Key, MCP write tools). Mirrors
+-- 0531_write_receipts.sql.
+CREATE TABLE IF NOT EXISTS "write_receipts" (
+  "id"              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "principal"       text NOT NULL,
+  "door"            text NOT NULL,
+  "key"             text NOT NULL,
+  "request_hash"    text NOT NULL,
+  "status"          text NOT NULL DEFAULT 'writing',
+  "response_status" integer,
+  "response_body"   text,
+  "content_type"    text,
+  "created_at"      timestamptz NOT NULL DEFAULT now(),
+  "completed_at"    timestamptz
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
+  ON "write_receipts" ("principal", "door", "key", "request_hash");
+
+CREATE INDEX IF NOT EXISTS "write_receipts_created_at_idx"
+  ON "write_receipts" ("created_at");

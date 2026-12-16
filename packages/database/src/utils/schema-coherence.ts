@@ -49,6 +49,7 @@ import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
 import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
+import { writeReceipts } from "../schema/write-receipts.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2608,6 +2609,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "last_success_at",
     addedBy: "0532_scheduled_job_runs.sql",
   },
+  // Write receipts (0531): the Hub Idempotency-Key and MCP write claim.
+  // Absence means every guarded write's claim fails and runs unguarded (the
+  // store fails open), so a retried write duplicates again.
+  {
+    table: "write_receipts",
+    column: "request_hash",
+    addedBy: "0531_write_receipts.sql",
+  },
+  {
+    table: "write_receipts",
+    column: "response_body",
+    addedBy: "0531_write_receipts.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -3796,6 +3810,10 @@ const REQUIRED_INDEX_TABLES = [
   // once" (the door's insert conflicts on it); the pending and per-subject
   // partial indexes are what the claim's turn check and the sweep read.
   eventOutbox,
+  // Write receipts (0531): `write_receipts_claim_uq` IS "one receipt per
+  // principal, door, key and request"; the claim conflicts on it. The purge
+  // reads `write_receipts_created_at_idx`.
+  writeReceipts,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */
