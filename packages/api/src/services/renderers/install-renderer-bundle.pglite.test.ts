@@ -1665,6 +1665,18 @@ describe("declared presentation: a control cell is shown directly", () => {
     ).toBe("content");
   });
 
+  it("stores a page cell's presentation too (frame contract 37: the cell IS the object's page)", async () => {
+    await installRendererBundle(declaring("page"), opts);
+    const config = await configOf(CARD);
+    expect(config).toEqual({ presentation: "page" });
+    expect(cellPresentation({ defaultConfig: config })).toBe("page");
+  });
+
+  it("content is the default: never stored", async () => {
+    await installRendererBundle(declaring("content"), opts);
+    expect(await configOf(CARD)).toEqual({});
+  });
+
   it("an update that drops the declaration drops it from the cell", async () => {
     await installRendererBundle(declaring("control"), opts);
     await installRendererBundle(bundle(), { ...opts, version: "1.0.1" });

@@ -20,13 +20,16 @@
  *      `queryAgentUsers` (the agent roster's own floor).
  *
  * SCOPE (what the room names): `@` = the room's members first, then its
- * space's members, then its space's agents; when the room has a roster,
- * agents are the roster's only (the composer's `participantIds` rule,
- * `useMentionables`). `#` = records, views, documents, channels and projects
- * of the channel's space (records: plus pod-wide globals and records
- * role-attached there, as `entities.search`), pod-wide (the viewer's floor)
- * when the channel has no space. Projects are cross-cutting: read on the
- * viewer's floor, the channel's own project first.
+ * space's members, then its space's agents; when an agent is on the room's
+ * roster, agents are the roster's only (the composer's rule: `useRoomMembers`
+ * passes `participantIds` only when the room has agent members, and
+ * `useMentionables` then narrows the agents to them). `#` = records, views,
+ * documents (filed ones: `filedDocumentWhere`, as `documents.list`),
+ * channels and projects of the channel's space (records: plus pod-wide
+ * globals and records role-attached there, as `entities.search`), pod-wide
+ * (the viewer's floor) when the channel has no space. Projects are
+ * cross-cutting: read on the viewer's floor, the channel's own project
+ * first.
  *
  * RANKING: by the query (exact name, then prefix, then a word's prefix, then
  * anywhere; `rankMentionable`), then `@` by tier (room, space, agents) and
@@ -34,8 +37,14 @@
  * (`CHAT_MENTIONABLES_MAX_LIMIT`). With no query: the same order, unranked.
  *
  * COST (rules/read-performance): the channel, then every list in ONE
- * `Promise.all`; each list one indexed query bounded by `limit` (people:
- * `limit` past the roster), no N+1, lean columns only.
+ * `Promise.all`; each list one query bounded by `limit` (the roster by
+ * `ROOM_ROSTER_READ_MAX`), no N+1, lean columns only. Bounded, NOT indexed:
+ * a query is a substring match (`ILIKE '%q%'`, no trigram index), as
+ * `entities.search`; its live cost is to be measured before the composer
+ * reads it on every keystroke (not measured here). The SQL keeps a name that
+ * starts with the query, then the newest; the final rank is
+ * `rankMentionable`'s, so a word-prefix match may be cut by the SQL limit
+ * behind newer substring matches.
  */
 
 import { z } from "zod";
@@ -57,6 +66,7 @@ import {
   ne,
   or,
   drizzleSql,
+  filedDocumentWhere,
   getWorkspaceMembership,
   listableEntityWhere,
   notAnAppAgent,
@@ -163,6 +173,9 @@ function reference(
 
 const time = (d: Date | null | undefined) => (d ? d.getTime() : 0);
 
+/** The most roster rows read for one room (a room is small; never unbounded). */
+const ROOM_ROSTER_READ_MAX = 500;
+
 /** A space's agents, through the agent roster's own floor (no computers). */
 async function spaceAgentsOf(userId: string, workspaceId: string) {
   const { queryAgentUsers } = await import("../agent-users.js");
@@ -253,6 +266,9 @@ export async function listMentionables(
         .from(channelMembers)
         .innerJoin(users, eq(users.id, channelMembers.memberId))
         .where(eq(channelMembers.channelId, channel.id))
+        // Whole (unfiltered by the query): whether an agent is on it decides
+        // which agents `@` offers.
+        .limit(ROOM_ROSTER_READ_MAX)
     : Promise.resolve([]);
 
   // The space's people, read only by one of its members (the rule of
@@ -337,6 +353,10 @@ export async function listMentionables(
           where: and(
             ws ? eq(documents.workspaceId, ws) : undefined,
             isNull(documents.deletedAt),
+            // What a document LIST shows (`documents.list`): the documents
+            // someone filed, never another row's body, an intake capture or
+            // a library item.
+            filedDocumentWhere(documents),
             nameMatches(documents.title)
           ),
           columns: { id: true, title: true, updatedAt: true },
@@ -387,9 +407,19 @@ export async function listMentionables(
       })
     : Promise.resolve([]);
 
+  // The space's agents, through the agent roster's own floor. Read beside
+  // the others; dropped below when an agent is on the room's roster.
+  const spaceAgentsRead: Promise<
+    Array<{ id: string; name: string | null; email: string | null }>
+  > =
+    kinds.has("ai_agent") && ws
+      ? spaceAgentsOf(ctx.userId, ws)
+      : Promise.resolve([]);
+
   const [
     roster,
     spacePeople,
+    spaceAgentRows,
     entityRows,
     viewRows,
     docRows,
@@ -398,6 +428,7 @@ export async function listMentionables(
   ] = await Promise.all([
     rosterRead,
     spacePeopleRead,
+    spaceAgentsRead,
     entitiesRead,
     viewsRead,
     documentsRead,
@@ -405,14 +436,12 @@ export async function listMentionables(
     projectsRead,
   ]);
 
-  // Agents: the roster's when the room has one (the composer's
-  // `participantIds` rule), else the space's, through the roster's floor.
-  const agentSpace = kinds.has("ai_agent") && roster.length === 0 ? ws : null;
-  const spaceAgents: Array<{
-    id: string;
-    name: string | null;
-    email: string | null;
-  }> = agentSpace ? await spaceAgentsOf(ctx.userId, agentSpace) : [];
+  // Agents: the roster's when an agent is on it (the composer's
+  // `participantIds` rule), else the space's.
+  const rosterHasAgents = roster.some(
+    (r) => r.memberKind === ChannelMemberKind.AI_AGENT
+  );
+  const spaceAgents = rosterHasAgents ? [] : spaceAgentRows;
 
   const person = (
     row: {

@@ -1303,12 +1303,18 @@ export async function runFrameReadOp(
     // procedure's enum would refuse the whole read); a limit past the cap is
     // held to it.
     case "chat.mentionables": {
+      const kinds = listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS);
+      // Kinds asked and none known: the frame's error, never "every kind".
+      if (p.kinds !== undefined && !kinds)
+        throw badRequest(
+          `"${op}" knows no kind of these (${CHAT_MENTIONABLE_KINDS.join(", ")}).`
+        );
       const { channelsRouter } = await import("../../routers/channels.js");
       return channelsRouter.createCaller(ctx).listMentionables(
         defined({
           channelId: required(op, "a channelId", str(p.channelId)),
           query: str(p.query),
-          kinds: listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS) as
+          kinds: kinds as
             Array<(typeof CHAT_MENTIONABLE_KINDS)[number]> | undefined,
           limit: int(p.limit, 1, CHAT_MENTIONABLES_MAX_LIMIT),
         })

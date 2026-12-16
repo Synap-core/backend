@@ -28,8 +28,10 @@
  * change the host's chrome only, never what a cell asks or is told; `page`
  * also adds what the init tells a page cell (frame contract 37,
  * `CELL_FRAME_PAGE_INIT_FIELDS`). A pod that does not know the field never
- * stores it and draws the cell as before (content), so an older host
- * degrades to today's look: its object page around the cell.
+ * stores it and draws the cell as before (content). A pod on 36 or older
+ * knows the field but not `page`: it would refuse the bundle as invalid, so
+ * a bundle that declares `page` needs frame contract 37 and an older pod
+ * holds it (never draws it as content).
  */
 
 /** The presentations a renderer cell may declare. */

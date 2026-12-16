@@ -249,8 +249,9 @@
  *      `synap:chat:read`, the host marks the channel ITS page shows read for
  *      the person (`chat.markChannelRead`) and answers
  *      `synap:chat:read:done`. A bundle that declares the new reads or the op
- *      needs 37; a pod on 36 would refuse them, so it holds the bundle. An
- *      older cell ignores the two init fields; an older pod draws a page cell
- *      as `content`, inside its own object page.
+ *      needs 37; a pod on 36 would refuse them, so it holds the bundle. A
+ *      bundle that declares `presentation: page` needs 37 too (a pod on 36
+ *      refuses the value as invalid, so it holds the bundle). An older cell
+ *      ignores the two init fields.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 37;

@@ -10,9 +10,10 @@
  *   project  through the `projects` visibility rule (`scopedDb`), the floor
  *            `projects.get` reads, on the viewer's whole floor (no lens).
  *
- * A part the channel has not, or the viewer may not read, is `null` (the
- * trail leaves it out). Both reads are by id and run together; a failed read
- * fails the whole answer (never folded into `null`).
+ * A part the channel has not, the viewer may not read, or whose name is
+ * blank is `null` (the trail leaves it out); a name is trimmed. Both reads
+ * are by id and run together; a failed read fails the whole answer (never
+ * folded into `null`).
  */
 
 import { db, and, eq, userVisibleWhere } from "@synap/database";
@@ -44,8 +45,11 @@ export async function resolveChannelPlace(
         })
       : undefined,
   ]);
-  return {
-    workspace: workspace ? { id: workspace.id, name: workspace.name } : null,
-    project: project ? { id: project.id, name: project.name } : null,
+  // A blank name is no name: that part is left out, as the room's trail
+  // leaves out a part it cannot name.
+  const part = (row: { id: string; name: string } | undefined) => {
+    const name = row?.name?.trim();
+    return row && name ? { id: row.id, name } : null;
   };
+  return { workspace: part(workspace), project: part(project) };
 }

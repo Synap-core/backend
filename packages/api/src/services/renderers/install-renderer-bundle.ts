@@ -480,8 +480,10 @@ async function installTimed(
                 ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
                 : {}),
               // How a host presents it (`cellPresentation`): stored only when
-              // it is not the default, on an update too.
-              ...(cell.presentation === "control"
+              // it is not the default (`control`, and from frame contract 37
+              // `page`), on an update too.
+              ...(cell.presentation !== undefined &&
+              cell.presentation !== "content"
                 ? { [CELL_PRESENTATION_CONFIG_KEY]: cell.presentation }
                 : {}),
             },

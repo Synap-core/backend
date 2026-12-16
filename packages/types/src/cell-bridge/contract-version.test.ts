@@ -15,6 +15,7 @@ import {
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PAGE_INIT_FIELDS,
+  CELL_FRAME_PLACEMENTS,
   CHAT_MENTIONABLE_KINDS,
   FRAME_CHAT_MESSAGE_TYPES,
   FRAME_CHAT_PROTOCOL_VERSION,
@@ -87,7 +88,7 @@ import {
  * (`CELL_BRIDGE_ERROR_CODES`).
  * 37 adds `chat.channel`'s `includePlace`, the reads `chat.mentionables`
  * and `chat.search`, the list param `kinds`, the live op `chat.markRead`,
- * and from 37 also the page cell's init fields (`pageInit`), the read-mark
+ * and from 37 also the page cell's init fields and placements (`pageInit`), the read-mark
  * messages (`chat`) and the kinds the composer's menus name
  * (`mentionableKinds`).
  */
@@ -162,7 +163,7 @@ describe("the frame contract's version", () => {
           ],
           blockActions: BLOCK_ACTION_SLUGS,
           errorCodes: CELL_BRIDGE_ERROR_CODES,
-          pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
+          pageInit: [CELL_FRAME_PAGE_INIT_FIELDS, CELL_FRAME_PLACEMENTS],
           chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
         })
