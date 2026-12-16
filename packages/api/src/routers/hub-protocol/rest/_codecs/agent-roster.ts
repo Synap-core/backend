@@ -38,12 +38,24 @@ export const LeanRosterAgentSchema = z.object({
   name: z.string().nullable(),
   agentType: z.string().nullable(),
   computer: z.string().nullable(),
-  roles: z.object({
-    default: z.string().nullable(),
-    also: z.array(z.string()),
-  }),
-  live: z.boolean(),
-  nobodyRuns: z.boolean().nullable(),
+  role: z
+    .string()
+    .nullable()
+    .describe("Its default role's slug; null = General."),
+  also: z
+    .array(z.string())
+    .optional()
+    .describe("Only when it can also be other roles: their slugs."),
+  live: z
+    .literal(true)
+    .optional()
+    .describe("Only when a runner serves it now."),
+  nobodyRuns: z
+    .boolean()
+    .optional()
+    .describe(
+      "Only when measured: true = nothing on its computer runs it now."
+    ),
   wake: z.enum(["awake", "can_wake", "cant_wake"]),
   wakeWhy: z.string().optional(),
   canTakeYourWork: z.boolean(),

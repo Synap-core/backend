@@ -967,8 +967,18 @@ describe("leanRoster — what choosing who takes work needs, in one reply", () =
       });
       const lean = leanRoster(full);
       expect(full.agents.length).toBeGreaterThanOrEqual(60);
-      const leanChars = JSON.stringify(lean).length;
-      const fullChars = JSON.stringify(full).length;
+      // What one synap_list_agents reply carries: a page of 50 rows
+      // (LIST_PAGE_DEFAULT, routers/mcp/handlers/shared.ts) beside the
+      // computers, the roles' words and the orchestrator.
+      const PAGE = 50;
+      const leanChars = JSON.stringify({
+        ...lean,
+        agents: lean.agents.slice(0, PAGE),
+      }).length;
+      const fullChars = JSON.stringify({
+        ...full,
+        agents: full.agents.slice(0, PAGE),
+      }).length;
       // Room for the reply's paging and fit notice (reply-cap.ts).
       expect(leanChars).toBeLessThan(REPLY_CAP_CHARS - 1_200);
       expect(fullChars).toBeGreaterThan(REPLY_CAP_CHARS);
@@ -983,9 +993,9 @@ describe("leanRoster — what choosing who takes work needs, in one reply", () =
         name: "Claude Code worker 0",
         agentType: "claude-code",
         computer: "devbox",
-        roles: { default: "developer", also: ["reviewer"] },
-        live: false,
-        nobodyRuns: null,
+        role: "developer",
+        also: ["reviewer"],
+        // Not live and not measured (its key never served it): left out.
         wake: full.agents.find((a) => a.agentUserId === extra[0])!.wake.state,
         ...(full.agents.find((a) => a.agentUserId === extra[0])!.wake.why
           ? {

@@ -33,6 +33,18 @@ vi.mock("../utils/assert-key-may-write.js", () => ({
   },
 }));
 
+// A mutation runs the read-only guard and the audit middleware, which read
+// the database; this suite has none (as the sibling agent-users suites).
+vi.mock("../middleware/read-only-guard.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../middleware/audit-log.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { auditLogMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../utils/audit-log.js", () => ({ auditLog: () => {} }));
+
 import { agentUsersRouter } from "./agent-users.js";
 
 const caller = (ctx: Record<string, unknown>) =>

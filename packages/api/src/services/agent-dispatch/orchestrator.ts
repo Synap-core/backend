@@ -11,7 +11,8 @@
  * Written ONLY here, by a person: an AI never appoints the orchestrator, so
  * every door refuses an agent caller before calling `setOrchestrator`
  * (`agentUsers.setOrchestrator`, `PUT /api/hub/agents/orchestrator`). The
- * agent must be the person's own (the lineage door, `ownedAgentIds`), an
+ * agent must be the person's own (the lineage door, `ownAgentUserFilter`;
+ * not `ownedAgentIds`, a pick floor only `route()` calls), an
  * agent and not a computer, not an app's own agent, and not paused. Naming
  * the person's own Synap AI stores NULL: it is the default.
  *
@@ -34,7 +35,7 @@ import {
 } from "@synap/database";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { auditLog } from "../../utils/audit-log.js";
-import { ownedAgentIds } from "./agent-binding.js";
+import { ownAgentUserFilter } from "../agent-identity-service.js";
 
 /**
  * The agent that orchestrates `userId`'s work, or `null` = Synap AI. A
@@ -90,6 +91,8 @@ export async function setOrchestrator(p: {
         pausedAt: users.agentPausedAt,
         // TRUE for an agent that is no app's own.
         notApp: drizzleSql<boolean>`${notAnAppAgent(users.id)}`,
+        // TRUE for one of the caller's own agents (the one lineage door).
+        owned: drizzleSql<boolean>`${ownAgentUserFilter(users.id, p.callerId)}`,
       })
       .from(users)
       .where(and(eq(users.id, p.agentUserId), eq(users.userType, "agent")))
@@ -100,8 +103,7 @@ export async function setOrchestrator(p: {
         message: ORCHESTRATOR_REFUSALS.notFound,
       });
     }
-    const owned = await ownedAgentIds(p.callerId, [agent.id]);
-    if (!owned.has(agent.id)) {
+    if (!agent.owned) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: ORCHESTRATOR_REFUSALS.notOwned,

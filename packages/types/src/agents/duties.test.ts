@@ -172,6 +172,7 @@ describe("the duty picker view model", () => {
       "duty:researcher",
       "duty:editor",
       "duty:video-render",
+      "duty:orchestrator",
       "duty:sales-desk",
     ]);
     expect(m.selectedKey).toBe("general");

@@ -656,8 +656,9 @@ export async function readAgentsForHandoff(
  * One agent in the LEAN roster: what an orchestrator reads to choose who
  * takes a piece of work, nothing more. Roles by slug (their words are listed
  * once, in `roles` beside the agents); a field that would only say "no"
- * (`paused`, `orchestrator`, `whyNot`, `wakeWhy`) is left out rather than
- * repeated on every row.
+ * or "not measured" (`also`, `live`, `nobodyRuns`, `paused`, `orchestrator`,
+ * `whyNot`, `wakeWhy`) is left out rather than repeated on every row, so a
+ * page of 50 agents (`LIST_PAGE_DEFAULT`) fits one MCP reply.
  */
 export interface LeanHandoffAgent {
   agentUserId: string;
@@ -665,9 +666,14 @@ export interface LeanHandoffAgent {
   agentType: string | null;
   /** The computer's name; null = it runs on none. */
   computer: string | null;
-  roles: { default: string | null; also: string[] };
-  live: boolean;
-  nobodyRuns: boolean | null;
+  /** Its default role's slug; null = General, the engine's own agent. */
+  role: string | null;
+  /** Only when it can also be other roles: their slugs. */
+  also?: string[];
+  /** Only when a runner serves it now. */
+  live?: true;
+  /** Only when measured (see the full roster's `nobodyRuns`). */
+  nobodyRuns?: boolean;
   wake: AgentWake["state"];
   /** Only when `wake` is `cant_wake`: the one reason. */
   wakeWhy?: NonNullable<AgentWake["why"]>;
@@ -710,12 +716,12 @@ export function leanRoster(roster: HandoffRoster): LeanHandoffRoster {
       name: a.name,
       agentType: a.agentType,
       computer: a.computer?.name ?? null,
-      roles: {
-        default: a.roles.default?.slug ?? null,
-        also: a.roles.also.map((r) => r.slug),
-      },
-      live: a.live,
-      nobodyRuns: a.nobodyRuns,
+      role: a.roles.default?.slug ?? null,
+      ...(a.roles.also.length > 0
+        ? { also: a.roles.also.map((r) => r.slug) }
+        : {}),
+      ...(a.live ? { live: true as const } : {}),
+      ...(a.nobodyRuns !== null ? { nobodyRuns: a.nobodyRuns } : {}),
       wake: a.wake.state,
       ...(a.wake.state === "cant_wake" && a.wake.why
         ? { wakeWhy: a.wake.why }
