@@ -347,6 +347,8 @@ export function hubTimeoutBody(timeoutMs: number) {
     message:
       `The pod did not answer within ${Math.round(timeoutMs / 1000)} s. ` +
       "The work may still finish: check before retrying a write.",
+    // A write that timed out may have landed: neither applied nor failed.
+    outcome: "unknown" as const,
     timeoutMs,
   };
 }
