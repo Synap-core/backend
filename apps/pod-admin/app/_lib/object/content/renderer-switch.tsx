@@ -71,6 +71,7 @@ export type RendererSwitchPlacement = "chip" | "menu";
 const MENU_SAVE = "menu:save";
 const MENU_RESET = "menu:reset";
 const MENU_SENT = "menu:sent";
+const MENU_CHANGE_LOOK = "menu:change-look";
 
 /**
  * The switch as drawn, from its state: the button, and when the person's
@@ -84,6 +85,7 @@ export function RendererSwitchView({
   onReset,
   saving = false,
   placement = "chip",
+  onChangeLook,
 }: {
   sw: RendererSwitchState;
   subjectKind: RendererSubject["kind"];
@@ -92,6 +94,11 @@ export function RendererSwitchView({
   onReset: () => void;
   saving?: boolean;
   placement?: RendererSwitchPlacement;
+  /**
+   * The chip's last item, "Change look…": opens the document's Look picker
+   * (`look-picker/`), where a look is saved for everyone. Absent: no item.
+   */
+  onChangeLook?: () => void;
 }) {
   const t = rendererSwitchT();
   const basicName = t("switch.basic");
@@ -258,13 +265,27 @@ export function RendererSwitchView({
         </DropdownTrigger>
         <DropdownMenu
           aria-label={t("switch.menu")}
-          onAction={choose}
+          onAction={(key) => {
+            if (key === MENU_CHANGE_LOOK) onChangeLook?.();
+            else choose(key);
+          }}
           variant="flat"
         >
           <DropdownSection title={t("switch.menu")} showDivider={!!basic}>
             {cells.map(item)}
           </DropdownSection>
-          <DropdownSection>{basic ? [item(basic)] : []}</DropdownSection>
+          <DropdownSection showDivider={!!onChangeLook}>
+            {basic ? [item(basic)] : []}
+          </DropdownSection>
+          <DropdownSection>
+            {onChangeLook
+              ? [
+                  <DropdownItem key={MENU_CHANGE_LOOK}>
+                    {t("switch.changeLook")}
+                  </DropdownItem>,
+                ]
+              : []}
+          </DropdownSection>
         </DropdownMenu>
       </Dropdown>
     </div>
@@ -281,12 +302,15 @@ export function RendererSwitch({
   workspaceId,
   viewConfig,
   placement = "chip",
+  onChangeLook,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
   viewConfig?: unknown;
   /** `menu`: drawn as an object header's ⋯ menu (`RendererSwitchView`). */
   placement?: RendererSwitchPlacement;
+  /** The chip's "Change look…" item (`RendererSwitchView`). */
+  onChangeLook?: () => void;
 }) {
   const t = rendererSwitchT();
   const utils = trpc.useUtils();
@@ -400,6 +424,7 @@ export function RendererSwitch({
       onReset={pick.reset}
       saving={saving}
       placement={placement}
+      {...(onChangeLook ? { onChangeLook } : {})}
     />
   );
 }
