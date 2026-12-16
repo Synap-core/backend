@@ -133,6 +133,19 @@ vi.mock("../../../lib/trpc", () => {
   };
 });
 
+/* A link is a plain anchor here (no Next router in this test). */
+vi.mock("next/link", () => ({
+  default: (props: {
+    href: string;
+    className?: string;
+    children?: ReactNode;
+  }) => (
+    <a href={props.href} className={props.className}>
+      {props.children}
+    </a>
+  ),
+}));
+
 /* The preview's cell: recorded with the props it is drawn with, never run. */
 vi.mock("../object/content/rendered-object", async (importOriginal) => ({
   ...(await importOriginal<
