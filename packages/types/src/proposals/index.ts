@@ -129,14 +129,15 @@ export type ProposalRejectionReasonCode =
 export const PROPOSAL_ITEM_REJECTION_REASONS = [
   ...PROPOSAL_REJECTION_REASONS,
   "accepted",
-  /**
-   * Filed OFF by the producer, not denied by a reviewer: an import's project
-   * whose folder nothing confirms starts unticked (decision 99b638b1). Not a
-   * denial (`countRejectedDispositions` skips it); ticking it is
-   * `restoreItem`.
-   */
-  "not_confirmed",
 ] as const;
+
+/**
+ * The reason of an item filed OFF by its producer, never by a reviewer: an
+ * import's project whose folder nothing confirms (and its view) starts
+ * unticked (decision 99b638b1). Not a denial (`countRejectedDispositions`
+ * skips it), not a chip a reviewer picks; ticking it is `restoreItem`.
+ */
+export const PROPOSAL_ITEM_FILED_OFF = "not_confirmed" as const;
 
 export type ProposalItemRejectionReasonCode =
   (typeof PROPOSAL_ITEM_REJECTION_REASONS)[number];
@@ -2117,8 +2118,12 @@ export interface ProposalMaterializedRecord {
  */
 export interface ProposalItemDisposition {
   status: "accept" | "reject" | "edit";
-  /** `accepted` ("keep it as it is") is item-only: see PROPOSAL_ITEM_REJECTION_REASONS. */
-  reasonCode?: ProposalItemRejectionReasonCode;
+  /**
+   * `accepted` ("keep it as it is") is item-only: see
+   * PROPOSAL_ITEM_REJECTION_REASONS. `not_confirmed`: filed off by the
+   * producer (`PROPOSAL_ITEM_FILED_OFF`).
+   */
+  reasonCode?: ProposalItemRejectionReasonCode | typeof PROPOSAL_ITEM_FILED_OFF;
   reason?: string;
   /** Edited entity fields for an `edit`-status entity item. */
   edits?: Record<string, unknown>;
@@ -2169,7 +2174,7 @@ export function countRejectedDispositions(data: unknown): number {
       typeof value === "object" &&
       (value as { status?: unknown }).status === "reject" &&
       // Filed off by the producer: nobody denied it.
-      (value as { reasonCode?: unknown }).reasonCode !== "not_confirmed"
+      (value as { reasonCode?: unknown }).reasonCode !== PROPOSAL_ITEM_FILED_OFF
     ) {
       rejected += 1;
     }

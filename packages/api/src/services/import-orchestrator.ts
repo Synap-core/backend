@@ -891,6 +891,10 @@ export class ImportOrchestrator {
     let deepStructureMeta: StructureRunMeta | null | undefined;
 
     if (isProse && input.aiStructure === true && items.length > 0) {
+      // The pod's projects the model may file a note into. Read before the
+      // model call: a failed read is this import's failure, never "the AI is
+      // unavailable".
+      const availableProjects = await readProjectsForModel(userId);
       try {
         const { client } = await resolveIntelligenceService({
           userId,
@@ -904,7 +908,7 @@ export class ImportOrchestrator {
             availableProfiles,
             validSlugs,
             availableWorkspaces,
-            availableProjects: await readProjectsForModel(userId),
+            availableProjects,
             runWorkspaceId: workspaceId,
             resolveExisting: makeGraphResolver(searchService, {
               userId,
@@ -2091,18 +2095,15 @@ export class ImportOrchestrator {
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
-    const vault = await ImportOrchestrator.withVaultStructure(
-      [...operations],
-      {
-        userId,
-        source: input.source,
-        items,
-        refOfItem: (i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
-        workspaceId,
-        corpusMap,
-        folderHandling: folders.corpusMap.folderHandling,
-      }
-    );
+    const vault = await ImportOrchestrator.withVaultStructure([...operations], {
+      userId,
+      source: input.source,
+      items,
+      refOfItem: (i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
+      workspaceId,
+      corpusMap,
+      folderHandling: folders.corpusMap.folderHandling,
+    });
     operations.length = 0;
     for (const op of vault.operations) operations.push(op);
     const nothingChanged =

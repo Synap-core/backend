@@ -565,8 +565,22 @@ describe("readImportRun", () => {
           },
         ],
         views: [
-          { ref: "vview0", name: "Notes", viewType: "list", basis: "kind", records: 2, tickedByDefault: true },
-          { ref: "vview1", name: "Off", viewType: "list", basis: "kind", records: 2, tickedByDefault: false },
+          {
+            ref: "vview0",
+            name: "Notes",
+            viewType: "list",
+            basis: "kind",
+            records: 2,
+            tickedByDefault: true,
+          },
+          {
+            ref: "vview1",
+            name: "Off",
+            viewType: "list",
+            basis: "kind",
+            records: 2,
+            tickedByDefault: false,
+          },
         ],
       },
       materialized: {
@@ -575,7 +589,11 @@ describe("readImportRun", () => {
           src1: { op: "create_entity", entityId: "n1" },
           e0: { op: "create_entity", entityId: "p0" },
           e1: { op: "create_entity", entityId: "p1", linked: true },
-          vproject0: { op: "create_project", projectId: "proj-1", linked: false },
+          vproject0: {
+            op: "create_project",
+            projectId: "proj-1",
+            linked: false,
+          },
           vview0: { op: "create_view", viewId: "view-1" },
         },
       },

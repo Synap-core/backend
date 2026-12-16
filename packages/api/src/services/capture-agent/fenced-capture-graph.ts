@@ -707,7 +707,11 @@ export async function fenceImportGraphOperations(
     // A vault folder proposed as a project (`resilient`, decision
     // 99b638b1): `project.create`, which the approving person runs.
     if (op.op === "create_project" && op.resilient === true) {
-      await deny({ subjectType: "project", action: "create", workspaceId: null });
+      await deny({
+        subjectType: "project",
+        action: "create",
+        workspaceId: null,
+      });
       continue;
     }
     if (op.op !== "create_entity")

@@ -85,6 +85,16 @@ const chain = (rows: unknown[]) => {
   return c;
 };
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

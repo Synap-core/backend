@@ -158,8 +158,6 @@ export async function readImportRunMade(args: {
     projects,
     views,
     workspaceId,
-    homeInvite: playbook
-      ? { playbookId: playbook.id, params: { what } }
-      : null,
+    homeInvite: playbook ? { playbookId: playbook.id, params: { what } } : null,
   };
 }

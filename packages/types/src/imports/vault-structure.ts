@@ -50,7 +50,12 @@ export interface VaultProjectProposal {
 }
 
 /** Why a view was proposed. */
-export const VAULT_VIEW_BASES = ["kind", "project", "calendar", "folder"] as const;
+export const VAULT_VIEW_BASES = [
+  "kind",
+  "project",
+  "calendar",
+  "folder",
+] as const;
 export type VaultViewBasis = (typeof VAULT_VIEW_BASES)[number];
 
 export interface VaultViewProposal {

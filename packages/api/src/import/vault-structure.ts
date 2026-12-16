@@ -213,8 +213,7 @@ export function planVaultStructure(
   // a folder takes the notes no deeper project took; one that does not
   // qualify leaves its notes to the folder around it.
   const qualifies = (c: Candidate, n: number): boolean =>
-    n > 0 &&
-    (n >= VAULT_PROJECT_MIN_NOTES || existingByName.has(norm(c.name)));
+    n > 0 && (n >= VAULT_PROJECT_MIN_NOTES || existingByName.has(norm(c.name)));
   const membersOf = new Map<Candidate, string[]>();
   const claimed = new Set<string>();
   for (const c of [...candidates].sort(
@@ -391,11 +390,7 @@ export function planVaultStructure(
         (f) => f.intent === "resource" || f.intent === "collection"
       );
       for (const f of listed) {
-        if (
-          listed.some(
-            (o) => o !== f && f.path.startsWith(`${o.path}/`)
-          )
-        )
+        if (listed.some((o) => o !== f && f.path.startsWith(`${o.path}/`)))
           continue; // an outer one lists it
         const inside = notes.filter((n) => inFolder(f.path, n.folder));
         if (inside.length < VAULT_FOLDER_VIEW_MIN) continue;

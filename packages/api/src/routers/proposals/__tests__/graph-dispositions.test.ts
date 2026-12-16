@@ -299,7 +299,9 @@ describe("applyGraphDispositions — an import's projects and views", () => {
     });
     expect(refsOf(out)).toEqual(["src0", "src1", "vproject0", "vview0"]);
     expect(
-      out.filter((o) => o.op === "create_entity" && o.projectRef === "vproject0")
+      out.filter(
+        (o) => o.op === "create_entity" && o.projectRef === "vproject0"
+      )
     ).toHaveLength(2);
   });
 

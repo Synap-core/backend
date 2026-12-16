@@ -8,7 +8,10 @@ import { describe, it, expect } from "vitest";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { vaultViewKey } from "@synap-core/types/imports";
 import { buildCorpusMap, planFolderHandling } from "../corpus-map.js";
-import { planVaultStructure, type VaultStructureInput } from "../vault-structure.js";
+import {
+  planVaultStructure,
+  type VaultStructureInput,
+} from "../vault-structure.js";
 
 const WS = "11111111-1111-1111-1111-111111111111";
 
@@ -22,7 +25,11 @@ type Note = {
 
 /** A vault: Projects/ holds WineSafe (folder note with frontmatter) and Empire (no folder note). */
 const VAULT: Note[] = [
-  { path: ["5. Projects", "WineSafe"], title: "WineSafe", metadata: { type: "project", goal: "Ship v1" } },
+  {
+    path: ["5. Projects", "WineSafe"],
+    title: "WineSafe",
+    metadata: { type: "project", goal: "Ship v1" },
+  },
   { path: ["5. Projects", "WineSafe"], title: "Pitch" },
   { path: ["5. Projects", "WineSafe"], title: "Pricing" },
   { path: ["5. Projects", "WineSafe", "Research"], title: "Competitors" },
@@ -160,7 +167,9 @@ describe("planVaultStructure: projects", () => {
       (o) => o.op === "create_entity" && o.ref === "src1"
     );
     expect(op).toMatchObject({ projectId: "pod-project" });
-    expect(op && "projectRef" in op ? op.projectRef : undefined).toBe(undefined);
+    expect(op && "projectRef" in op ? op.projectRef : undefined).toBe(
+      undefined
+    );
   });
 
   it("reuses a pod project of the same name, spelled as the pod spells it, and keeps its subject", () => {
@@ -290,9 +299,7 @@ describe("planVaultStructure: views are saved filters with a stable key", () => 
 
   it("an import with no space makes only project lists, and says why", () => {
     const plan = planVaultStructure(build(VAULT, { workspaceId: null }));
-    expect(
-      plan.structure.views.every((v) => v.basis === "project")
-    ).toBe(true);
+    expect(plan.structure.views.every((v) => v.basis === "project")).toBe(true);
     expect(plan.structure.withheld?.views).toMatch(/no space/);
   });
 });

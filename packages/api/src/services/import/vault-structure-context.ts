@@ -35,53 +35,51 @@ export async function readVaultStructureContext(args: {
   workspaceId: string | null;
 }): Promise<VaultStructureContext> {
   const grant = getRequestGrant();
-  const [projectDenied, viewDenied, projectRows, viewRows] = await Promise.all(
-    [
-      grant
-        ? grantDeniedKey(
-            { subjectType: "project", action: "create", workspaceId: null },
-            grant
-          )
-        : Promise.resolve(null),
-      grant
-        ? grantDeniedKey(
-            {
-              subjectType: "view",
-              action: "create",
-              workspaceId: args.workspaceId,
-            },
-            grant
-          )
-        : Promise.resolve(null),
-      db
-        .select({ id: projects.id, name: projects.name })
-        .from(projects)
-        .where(
-          and(
-            ownerPrivateVisibleWhere(
-              projects.workspaceId,
-              projects.userId,
-              args.userId
-            ),
-            eq(projects.status, "active")
-          )
+  const [projectDenied, viewDenied, projectRows, viewRows] = await Promise.all([
+    grant
+      ? grantDeniedKey(
+          { subjectType: "project", action: "create", workspaceId: null },
+          grant
         )
-        .limit(PROJECTS_READ_MAX),
-      db
-        .select({
-          key: drizzleSql<string>`${views.metadata} ->> 'importKey'`,
-        })
-        .from(views)
-        .where(
-          and(
-            args.workspaceId
-              ? inArray(views.workspaceId, [args.workspaceId])
-              : isNull(views.workspaceId),
-            drizzleSql`${views.metadata} ->> 'importKey' LIKE ${`${VAULT_VIEW_KEY_PREFIX}%`}`
-          )
-        ),
-    ]
-  );
+      : Promise.resolve(null),
+    grant
+      ? grantDeniedKey(
+          {
+            subjectType: "view",
+            action: "create",
+            workspaceId: args.workspaceId,
+          },
+          grant
+        )
+      : Promise.resolve(null),
+    db
+      .select({ id: projects.id, name: projects.name })
+      .from(projects)
+      .where(
+        and(
+          ownerPrivateVisibleWhere(
+            projects.workspaceId,
+            projects.userId,
+            args.userId
+          ),
+          eq(projects.status, "active")
+        )
+      )
+      .limit(PROJECTS_READ_MAX),
+    db
+      .select({
+        key: drizzleSql<string>`${views.metadata} ->> 'importKey'`,
+      })
+      .from(views)
+      .where(
+        and(
+          args.workspaceId
+            ? inArray(views.workspaceId, [args.workspaceId])
+            : isNull(views.workspaceId),
+          drizzleSql`${views.metadata} ->> 'importKey' LIKE ${`${VAULT_VIEW_KEY_PREFIX}%`}`
+        )
+      ),
+  ]);
   return {
     existingProjects: projectRows,
     heldViewKeys: new Set(

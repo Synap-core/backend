@@ -66,9 +66,10 @@ const ops = (): CompositeProposalOperation[] => [
   },
 ];
 
-function callers(project: {
-  create: PlanCallers["projectCaller"]["create"];
-}): { plan: PlanCallers; setSubject: ReturnType<typeof vi.fn> } {
+function callers(project: { create: PlanCallers["projectCaller"]["create"] }): {
+  plan: PlanCallers;
+  setSubject: ReturnType<typeof vi.fn>;
+} {
   const setSubject = vi.fn(async () => undefined);
   const refuse = async () => {
     throw new Error("not in this test");
