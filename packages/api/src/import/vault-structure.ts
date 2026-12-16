@@ -301,7 +301,10 @@ export function planVaultStructure(
       viewType: view.viewType,
       ...proposal,
     });
-    if (!proposal.tickedByDefault) dispositions[ref] = NOT_CONFIRMED;
+    // A project's view follows its project (ticked with it, dropped with
+    // it at approval): it carries no disposition of its own.
+    if (!proposal.tickedByDefault && !proposal.projectRef)
+      dispositions[ref] = NOT_CONFIRMED;
     return ref;
   };
   const kindsOf = (refs: Iterable<string>): string[] => {

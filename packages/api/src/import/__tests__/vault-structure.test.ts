@@ -281,7 +281,8 @@ describe("planVaultStructure: views are saved filters with a stable key", () => 
         (o) => o.op === "create_view" && o.ref === p.viewRef
       );
       expect(op).toMatchObject({ projectRef: p.ref });
-      expect(Boolean(plan.dispositions[view.ref])).toBe(!p.tickedByDefault);
+      // It follows its project: no disposition of its own.
+      expect(plan.dispositions[view.ref]).toBeUndefined();
     }
   });
 
