@@ -169,6 +169,12 @@ import {
   readRendererHostModules,
   readRendererStatus,
 } from "./read-renderer-bundle.js";
+import { installCellFromDefinition } from "../cells/install-cell-from-definition.js";
+import {
+  resolvePackFallback,
+  subjectContentType,
+} from "@synap-core/types/renderables";
+import { resolveObjectRenderer } from "@synap-core/types/renderer-resolution";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0436 = readFileSync(
@@ -1768,5 +1774,156 @@ describe("installRendererBundle: one hash, and where the time goes", () => {
     expect(Object.keys(h.logs[0]!.obj.phasesMs as object)).not.toContain(
       "writes"
     );
+  });
+});
+
+// ─── A cell made for the command bar (founder, 16 Dec 2026, finding eb0ffc6e) ─
+// The pod keeps a cell's contentKind `command-bar` (and `document`) instead of
+// folding it into `widget`, so the bar a person binds can win over the
+// bundle's: the one resolution draws a bound bar only when the INSTALLED cell's
+// contentKind is `command-bar`. Everything below reads the installed list the
+// way every host does, through `readRendererStatus` over the real rows.
+describe("a cell made for the command bar keeps its kind", () => {
+  const BAR =
+    'import { Card } from "@synap/kit";\nexport default function Bar() { return null; }';
+  /** Today's bundle plus its command bar, named in `defaults["command-bar"]`. */
+  function withBar() {
+    const def = bundle();
+    return {
+      ...def,
+      cells: [
+        ...def.cells,
+        {
+          key: "command-bar",
+          name: "Command bar",
+          code: BAR,
+          sha256: sha(BAR),
+          contentKind: "command-bar",
+          kitImports: ["Card"],
+        },
+      ],
+      defaults: { ...def.defaults, "command-bar": "command-bar" },
+    };
+  }
+  const BUNDLE_BAR = "cell:synap-renderers:command-bar";
+  const SPACE = "11111111-1111-4111-8111-111111111111";
+  const PERSON_BAR = "cell:acme:palette";
+  const kindOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ content_kind: string }>(
+        `select content_kind from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.content_kind;
+  const opts = { userId: "user-1", source: "synap", version: "1.0.0" };
+
+  it("the install keeps `command-bar` on the row and in renderers.status", async () => {
+    await installRendererBundle(withBar(), opts);
+    expect(await kindOf(BUNDLE_BAR)).toBe("command-bar");
+    const status = await readRendererStatus({ workspaceId: null });
+    expect(status.installed.find((c) => c.key === BUNDLE_BAR)).toEqual({
+      key: BUNDLE_BAR,
+      runtime: "frame",
+      contentKind: "command-bar",
+      viewTypes: [],
+    });
+  });
+
+  it("the next install corrects a bar a pod stored as `widget` before the kind existed", async () => {
+    await installRendererBundle(withBar(), opts);
+    // The live state of every pod that installed its bundle before 16 Dec 2026.
+    await h.client!.exec(
+      `update widget_definitions set content_kind = 'widget' where type_key = '${BUNDLE_BAR}'`
+    );
+    expect(await kindOf(BUNDLE_BAR)).toBe("widget");
+    await installRendererBundle(withBar(), { ...opts, version: "1.0.1" });
+    expect(await kindOf(BUNDLE_BAR)).toBe("command-bar");
+  });
+
+  it("a bar a person binds wins over the bundle's, on the stored shape", async () => {
+    await installRendererBundle(withBar(), opts);
+    // A person installs their own palette cell for the bar in their space,
+    // through the cell install door (Hub /cells/install, packages/apply):
+    // the kind it declares is stored only when the pod knows it.
+    await installCellFromDefinition({
+      definition: {
+        key: "palette",
+        code: BAR,
+        contentKind: "command-bar",
+        rendererType: "frame",
+      },
+      name: "Palette",
+      packageSlug: "acme",
+      cellKey: "palette",
+      workspaceId: SPACE,
+      userId: "person-1",
+    });
+    expect(await kindOf(PERSON_BAR)).toBe("command-bar");
+
+    const status = await readRendererStatus({ workspaceId: SPACE });
+    const subject = { kind: "host-slot", slot: "command-bar" } as const;
+    const installed = (key: string) =>
+      status.installed.find((c) => c.key === key);
+    const fallback =
+      resolvePackFallback({
+        contentType: subjectContentType(subject),
+        packs: status.packs,
+        choices: status.choices,
+        installed,
+      })?.ref ?? "builtin";
+    expect(fallback).toEqual({ kind: "cell", cellKey: BUNDLE_BAR, props: {} });
+    const resolve = (bound: string | null) =>
+      resolveObjectRenderer({
+        subject,
+        // The bindings read's answer for a host slot: its `detail` slot is
+        // stored under `entity-detail` (SLOT_TO_CONTENT_KIND), `default` when
+        // nothing is bound.
+        effective: {
+          state: "ok",
+          result: bound
+            ? {
+                "entity-detail": { kind: "cell", cellKey: bound, props: {} },
+                sources: { "entity-detail": "workspace" },
+              }
+            : {
+                "entity-detail": { kind: "builtin" },
+                sources: { "entity-detail": "default" },
+              },
+        },
+        installed,
+        host: { localFallback: () => fallback },
+      });
+
+    expect(resolve(PERSON_BAR)).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: PERSON_BAR, props: {} },
+      via: "binding",
+      readFailed: false,
+    });
+    // Nothing bound: the bundle's bar.
+    expect(resolve(null)).toMatchObject({
+      kind: "cell",
+      ref: { cellKey: BUNDLE_BAR },
+      via: "host-fallback",
+    });
+    // The same palette stored as `widget` (the fold) never wins: the bundle's.
+    await h.client!.exec(
+      `update widget_definitions set content_kind = 'widget' where type_key = '${PERSON_BAR}'`
+    );
+    const folded = await readRendererStatus({ workspaceId: SPACE });
+    expect(
+      resolveObjectRenderer({
+        subject,
+        effective: {
+          state: "ok",
+          result: {
+            "entity-detail": { kind: "cell", cellKey: PERSON_BAR, props: {} },
+            sources: { "entity-detail": "workspace" },
+          },
+        },
+        installed: (key) => folded.installed.find((c) => c.key === key),
+        host: { localFallback: () => fallback },
+      })
+    ).toMatchObject({ ref: { cellKey: BUNDLE_BAR }, via: "host-fallback" });
   });
 });
