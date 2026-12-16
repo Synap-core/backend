@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { execFileSync } from "child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { join, relative } from "path";
 import { fileURLToPath } from "url";
@@ -24,6 +25,13 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * LAST line, and a line may only LOWER its file's count (0 = paid). A file
  * absent from the first day's lines can never join. So raising the debt
  * means rewriting a past line, which this file's diff shows plainly.
+ *
+ * A PR could still rewrite the whole history in one diff, so the history is
+ * also compared with main's: this file at the merge base with origin/main
+ * (CI's shallow checkout: main's tip, fetched). Main's lines must stay, in
+ * order and unedited; LEDGER_OPENED_ON must not move; no file's allowance and
+ * not the total may rise above main's. When main's copy cannot be read the
+ * check FAILS in CI and is skipped only on a machine without origin/main.
  *
  * Scanned by GLOB (every `packages/<pkg>/src` and `apps/<app>/src`, tests
  * excluded), comments stripped. It sees calls spelled `oweAndDispatch(` and
@@ -94,6 +102,108 @@ function historyViolations(
 }
 
 const POST_COMMIT_OWE_LEDGER = ledger(POST_COMMIT_OWE_HISTORY);
+
+type LedgerText = {
+  history: typeof POST_COMMIT_OWE_HISTORY;
+  openedOn: string;
+};
+
+/** The history and opening day written in a copy of this file, or null. */
+function parseLedgerSource(src: string): LedgerText | null {
+  const code = stripComments(src, "ts");
+  const opened = /const LEDGER_OPENED_ON = "([^"]*)"/.exec(code);
+  const block = /const POST_COMMIT_OWE_HISTORY[^=]*=\s*\[([\s\S]*?)\];/.exec(
+    code
+  );
+  if (!opened || !block) return null;
+  const history: Array<{ on: string; file: string; count: number }> = [];
+  const LINE =
+    /\{\s*on:\s*"([^"]*)",\s*file:\s*"([^"]*)",\s*count:\s*(-?\d+),?\s*\}/g;
+  for (const m of block[1]!.matchAll(LINE)) {
+    history.push({ on: m[1]!, file: m[2]!, count: Number(m[3]) });
+  }
+  // Every object in the array must be a line the pattern read.
+  if ((block[1]!.match(/\{/g)?.length ?? 0) !== history.length) return null;
+  return { history, openedOn: opened[1]! };
+}
+
+/** Why this history rises above main's, or [] when it holds. */
+function baseViolations(current: LedgerText, base: LedgerText): string[] {
+  const out: string[] = [];
+  if (current.openedOn !== base.openedOn) {
+    out.push(
+      `LEDGER_OPENED_ON moved from ${base.openedOn} to ${current.openedOn}`
+    );
+  }
+  base.history.forEach((line, i) => {
+    const now = current.history[i];
+    if (
+      !now ||
+      now.on !== line.on ||
+      now.file !== line.file ||
+      now.count !== line.count
+    ) {
+      out.push(
+        `main's line ${i + 1} (${line.file} ${line.count} on ${line.on}) was edited or removed; the history is append-only`
+      );
+    }
+  });
+  const was = ledger(base.history);
+  const is = ledger(current.history);
+  for (const [file, count] of Object.entries(is)) {
+    if (count > (was[file] ?? 0)) {
+      out.push(`${file}: ${was[file] ?? 0} on main -> ${count}`);
+    }
+  }
+  const total = (l: Record<string, number>) =>
+    Object.values(l).reduce((a, b) => a + b, 0);
+  if (total(is) > total(was)) {
+    out.push(`total ${total(was)} on main -> ${total(is)}`);
+  }
+  return out;
+}
+
+/** CI must read main's copy; only a local run without origin/main skips. */
+function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
+  return env.CI && env.CI !== "false" ? "fail" : "skip";
+}
+
+const THIS_FILE = fileURLToPath(import.meta.url);
+const LEDGER_PATH = relative(REPO, THIS_FILE).split("\\").join("/");
+
+/** This file as main has it: at the merge base, else (CI) main's fetched tip. */
+function readBaseLedger():
+  { ref: string; ledger: LedgerText } | { error: string } {
+  const git = (args: string[]) =>
+    execFileSync("git", args, {
+      cwd: REPO,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 60_000,
+    });
+  let ref: string;
+  try {
+    ref = git(["merge-base", "HEAD", "origin/main"]).trim();
+  } catch (mergeBaseError) {
+    if (whenBaseUnreadable(process.env) === "skip") {
+      return { error: `no merge base with origin/main: ${mergeBaseError}` };
+    }
+    try {
+      git(["fetch", "-q", "--depth=1", "origin", "main"]);
+      ref = git(["rev-parse", "FETCH_HEAD"]).trim();
+    } catch (fetchError) {
+      return { error: `cannot fetch origin/main: ${fetchError}` };
+    }
+  }
+  try {
+    const parsed = parseLedgerSource(git(["show", `${ref}:${LEDGER_PATH}`]));
+    return parsed
+      ? { ref, ledger: parsed }
+      : { error: `${ref}:${LEDGER_PATH} has no readable ledger` };
+  } catch (showError) {
+    return { error: `git show ${ref}:${LEDGER_PATH}: ${showError}` };
+  }
+}
 
 /** The definition of the post-commit door itself (not a call site). */
 const DEFINITION = "packages/events/src/owed-events.ts";
@@ -194,6 +304,80 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
         { on: "2026-12-20", file: "packages/api/src/y.ts", count: 1 },
       ])
     ).toHaveLength(1);
+  });
+
+  it("this file's ledger text reads back as the ledger (non-vacuous)", () => {
+    expect(parseLedgerSource(readFileSync(THIS_FILE, "utf8"))).toEqual({
+      history: POST_COMMIT_OWE_HISTORY,
+      openedOn: LEDGER_OPENED_ON,
+    });
+  });
+
+  const BASE = readBaseLedger();
+  it.skipIf("error" in BASE && whenBaseUnreadable(process.env) === "skip")(
+    "the ledger never rises above main's (this file at the merge base)",
+    () => {
+      if ("error" in BASE) {
+        throw new Error(
+          `main's ledger could not be read, and CI must compare with it: ${BASE.error}`
+        );
+      }
+      expect(
+        baseViolations(
+          { history: POST_COMMIT_OWE_HISTORY, openedOn: LEDGER_OPENED_ON },
+          BASE.ledger
+        ),
+        `compared with ${BASE.ref}: owe the fact in the write's transaction instead of raising main's ledger`
+      ).toEqual([]);
+    }
+  );
+
+  it("the main comparison refuses a rewritten history, allows an appended lowering (non-vacuous)", () => {
+    const file = "packages/api/src/x.ts";
+    const main: LedgerText = {
+      history: [{ on: LEDGER_OPENED_ON, file, count: 2 }],
+      openedOn: LEDGER_OPENED_ON,
+    };
+    const lowered: LedgerText = {
+      history: [...main.history, { on: "2026-12-20", file, count: 1 }],
+      openedOn: LEDGER_OPENED_ON,
+    };
+    expect(baseViolations(main, main)).toEqual([]);
+    expect(baseViolations(lowered, main)).toEqual([]);
+    // The seed line raised in place: passes historyViolations, not main's.
+    const raised: LedgerText = {
+      history: [{ on: LEDGER_OPENED_ON, file, count: 3 }],
+      openedOn: LEDGER_OPENED_ON,
+    };
+    expect(historyViolations(raised.history)).toEqual([]);
+    expect(baseViolations(raised, main)).toEqual([
+      expect.stringContaining("was edited or removed"),
+      `${file}: 2 on main -> 3`,
+      "total 2 on main -> 3",
+    ]);
+    // A new file slipped in by moving the opening day.
+    const moved: LedgerText = {
+      history: [
+        { on: "2026-12-20", file, count: 2 },
+        { on: "2026-12-20", file: "packages/api/src/y.ts", count: 1 },
+      ],
+      openedOn: "2026-12-20",
+    };
+    expect(historyViolations(moved.history, moved.openedOn)).toEqual([]);
+    const why = baseViolations(moved, main);
+    expect(why).toContain(
+      `LEDGER_OPENED_ON moved from ${LEDGER_OPENED_ON} to 2026-12-20`
+    );
+    expect(why).toContain("packages/api/src/y.ts: 0 on main -> 1");
+    expect(why).toContain("total 2 on main -> 3");
+  });
+
+  it("an unreadable main ledger fails in CI and skips only locally", () => {
+    expect(whenBaseUnreadable({ CI: "true" })).toBe("fail");
+    expect(whenBaseUnreadable({ CI: "1" })).toBe("fail");
+    expect(whenBaseUnreadable({})).toBe("skip");
+    expect(whenBaseUnreadable({ CI: "false" })).toBe("skip");
+    expect(parseLedgerSource("const x = 1;")).toBeNull();
   });
 
   it("the scan sees every pool-handle spelling, never a transaction (non-vacuous)", () => {
