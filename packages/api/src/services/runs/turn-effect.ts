@@ -21,8 +21,12 @@
  * judges again once it is (`settleRunTurnPersisted`).
  *
  * The turn started when its triggering message was posted (`turnKey`), else
- * at the end of the turn before it, else at the run's start. A failed read
- * answers `applied`: an unread turn is never taken for an empty one.
+ * at the end of the turn before it, else at the run's start. That instant is
+ * read FIRST, at microsecond precision, and both bounds the session's events
+ * and room posts (`{ since }`: a constant lower time bound on the `events`
+ * hypertable, where each read planned every chunk) and is what they are
+ * compared with, so the bound cuts no row the judgment could count. A failed
+ * read answers `applied`: an unread turn is never taken for an empty one.
  */
 import {
   chatTurns,
@@ -48,6 +52,21 @@ export function runDeclaresOutputs(definitionSnapshot: unknown): boolean {
   return Array.isArray(outputs) && outputs.length > 0;
 }
 
+/**
+ * When the message `id` was posted, as UTC ISO text at MICROSECOND precision
+ * (a JS Date keeps milliseconds: a mark in the same millisecond, before the
+ * message, would count), or null when there is no such message.
+ */
+async function postedAt(id: string): Promise<string | null> {
+  const [row] = rowsOf<{ at: string | null }>(
+    await db.execute(drizzleSql`
+      SELECT to_char(${messages.timestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+        FROM ${messages}
+       WHERE ${messages.id} = ${id}::uuid`)
+  );
+  return row?.at ?? null;
+}
+
 export async function judgeTurnEffect(p: {
   runId: string;
   sessionId: string;
@@ -58,23 +77,22 @@ export async function judgeTurnEffect(p: {
 }): Promise<TurnEffect> {
   const replyCounts = !runDeclaresOutputs(p.definitionSnapshot);
   const key = p.turnKey && isUuid(p.turnKey) ? p.turnKey : null;
-  const fallback = p.since
-    ? drizzleSql`${p.since.toISOString()}::timestamptz`
-    : drizzleSql`'-infinity'::timestamptz`;
-  const since = key
-    ? drizzleSql`coalesce((SELECT ${messages.timestamp} FROM ${messages} WHERE ${messages.id} = ${key}::uuid), ${fallback})`
-    : fallback;
-  const marks = replyCounts
-    ? sessionLastAgentMarkSql("fs")
-    : sessionLastAgentWriteSql("fs");
   const replyUnsaved =
     replyCounts && key
       ? drizzleSql`EXISTS (SELECT 1 FROM ${chatTurns} WHERE ${chatTurns.userMessageId} = ${key}::uuid AND ${chatTurns.status} = 'running')`
       : drizzleSql`false`;
   try {
+    // A run's start is NOT NULL: `-infinity` is the type's case, not a pod's.
+    const since =
+      (key ? await postedAt(key) : null) ??
+      p.since?.toISOString() ??
+      "-infinity";
+    const marks = replyCounts
+      ? sessionLastAgentMarkSql("fs", { since })
+      : sessionLastAgentWriteSql("fs", { since });
     const [row] = rowsOf<{ effect: boolean; unsaved: boolean }>(
       await db.execute(drizzleSql`
-        SELECT coalesce(${marks} >= ${since}, false) AS effect,
+        SELECT coalesce(${marks} >= ${since}::timestamptz, false) AS effect,
                ${replyUnsaved} AS unsaved
         FROM ${focusSessions} fs
         WHERE fs.id = ${p.sessionId}::uuid

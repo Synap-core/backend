@@ -64,6 +64,7 @@ import {
   OWED_SLOT_CLAUSES,
   owedSlotPredicateIn,
   owedSlotWhere,
+  needsYouClassSince,
   needsYouSlotClassSql,
   SLOT_HAS_ASK_SQL,
   sessionAgentEventClocks,
@@ -755,6 +756,9 @@ export async function listOwedSlots(
         }
       )
     : undefined;
+  // The lens always has its clocks (`pageIds` is the lens); the class bound
+  // stands in for the type only.
+  const evidence = clocks ?? needsYouClassSince(params.now ?? new Date());
   const fields = {
     id: focusSessions.id,
     title: focusSessions.title,
@@ -771,10 +775,10 @@ export async function listOwedSlots(
           turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
           lastAgentActivityAt: drizzleSql<
             Date | string | null
-          >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
+          >`${sessionLastAgentActivitySql("focus_sessions", evidence)}`,
           lastAgentWorkAt: drizzleSql<
             Date | string | null
-          >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
+          >`${sessionLastAgentWorkSql("focus_sessions", evidence)}`,
         }
       : {}),
   };

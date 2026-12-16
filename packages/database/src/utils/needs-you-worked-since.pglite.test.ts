@@ -33,6 +33,8 @@ import {
 const NOW = Date.parse("2026-12-13T12:00:00.000Z");
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
+/** The clocks read per row from the epoch: every row, the exact value. */
+const EXACT = { since: new Date(0) };
 
 let client: PGlite;
 const dialect = new PgDialect();
@@ -79,7 +81,7 @@ async function plan(sql: SQL): Promise<PlanNode[]> {
 beforeAll(async () => {
   client = new PGlite();
   await client.exec(`
-    create table focus_sessions (id uuid primary key, status text, channel_id uuid, started_at timestamptz);
+    create table focus_sessions (id uuid primary key, status text, channel_id uuid, started_at timestamptz not null);
     create table messages (id uuid primary key, channel_id uuid, author_type text, timestamp timestamptz, metadata jsonb);
     create index messages_channel_timestamp_idx on messages (channel_id, timestamp);
     create table chat_turns (id uuid primary key, channel_id uuid, status text, updated_at timestamptz);
@@ -93,10 +95,11 @@ beforeAll(async () => {
   // that is not work: a question, a coordination post, a person's post, an
   // ask event, a person's proposal), and a room shared by several. Ages sit
   // on both sides of every window, and one at exactly 7 days (the Stopped
-  // cutoff, where `>=` and `<` meet). Starts: recent, old, or none.
+  // cutoff, where `>=` and `<` meet). Starts: recent or old.
   const shared = randomUUID();
   const ages = [1, 23, 25, 100, 168, 400];
-  const starts = [ago(10), ago(1000), null];
+  // `started_at` is NOT NULL, as in the schema (0114).
+  const starts = [ago(10), ago(1000)];
   const kinds = [
     "none",
     "post",
@@ -173,7 +176,7 @@ afterAll(async () => {
 function compare(hours: number): SQL {
   return drizzleSql`
     select focus_sessions.id::text as id,
-           coalesce(${sessionLastAgentWorkSql("focus_sessions")} > ${since(hours)}, false) as clock,
+           coalesce(${sessionLastAgentWorkSql("focus_sessions", EXACT)} > ${since(hours)}, false) as clock,
            ${sessionAgentWorkedSinceSql("focus_sessions", since(hours))} as bounded
       from focus_sessions`;
 }
@@ -222,7 +225,7 @@ describe("sessionAgentWorkedSinceSql", () => {
 function compareActed(hours: number): SQL {
   return drizzleSql`
     select focus_sessions.id::text as id,
-           coalesce(${sessionLastAgentActivitySql("focus_sessions")} >= ${since(hours)}, false) as clock,
+           coalesce(${sessionLastAgentActivitySql("focus_sessions", EXACT)} >= ${since(hours)}, false) as clock,
            ${sessionAgentActedSinceSql("focus_sessions", since(hours))} as bounded
       from focus_sessions`;
 }
@@ -248,7 +251,7 @@ describe("sessionAgentActedSinceSql and the open session's Stopped arm", () => {
              ${openSessionStoppedSql("focus_sessions", now)} as bounded
         from focus_sessions`);
     expect(got).toHaveLength(ids.length);
-    // Both answers, and a session with no start on each side.
+    // Both answers, from a recent start and an old one.
     expect(got.some((r) => r.class_stopped === true)).toBe(true);
     expect(got.some((r) => r.class_stopped === false)).toBe(true);
     for (const r of got) {
