@@ -92,7 +92,12 @@ const TIMELINE_RANGE =
 const SUBJECT_KEY =
   "a question's subjectKey (A4, backend#1941): the subject the checks before filing compare (answered already, asked again), after the manifest was frozen";
 
+const BAR_KIND =
+  "the pod keeps a cell's contentKind `document` and `command-bar` (founder 16 Dec 2026, finding eb0ffc6e): CONTENT_KINDS gains both, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_create_cell.properties.contentKind.enum": BAR_KIND,
+  "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.pr.description": TIMELINE_RANGE,

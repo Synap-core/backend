@@ -4284,7 +4284,7 @@ export function toolDefinitions() {
           .enum(CONTENT_KINDS)
           .optional()
           .describe(
-            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'widget' (the default) = generic and placeable only. Only a slot other than 'widget' is offered as a profile renderer."
+            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'document' = a text document, 'command-bar' = the command bar, 'widget' (the default) = generic and placeable only. Only the first four are offered as a profile renderer."
           ),
         // Parsed as the placement the cell service takes (a view UUID and
         // nothing else), advertised as main's open `{viewId}`.

@@ -47032,7 +47032,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					cellId: string;
 					changes: {
 						configSchema?: Record<string, unknown> | undefined;
-						contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
+						contentKind?: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
 						defaultConfig?: Record<string, unknown> | undefined;
 						description?: string | null | undefined;
 						icon?: string | null | undefined;
@@ -75300,7 +75300,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
-				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
+				contentKind: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
 				contentSha256: string | null;
 				createdAt: Date;
 				defaultConfig: Record<string, unknown> | null;
@@ -75345,7 +75345,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
-				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
+				contentKind: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
 				contentSha256: string | null;
 				createdAt: Date;
 				defaultConfig: Record<string, unknown> | null;
@@ -75390,7 +75390,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
-				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
+				contentKind: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
 				contentSha256: string | null;
 				createdAt: Date;
 				defaultConfig: Record<string, unknown> | null;
@@ -75431,7 +75431,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				category?: string | undefined;
 				configSchema?: Record<string, unknown> | undefined;
-				contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
+				contentKind?: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
 				defaultConfig?: Record<string, unknown> | undefined;
 				defaultSize?: {
 					h: number;
@@ -75456,7 +75456,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				bundleSource: string | null;
 				category: string | null;
 				configSchema: Record<string, unknown>;
-				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
+				contentKind: "collection" | "command-bar" | "document" | "entity-card" | "entity-detail" | "entity-profile" | "widget";
 				contentSha256: string | null;
 				createdAt: Date;
 				defaultConfig: Record<string, unknown> | null;
