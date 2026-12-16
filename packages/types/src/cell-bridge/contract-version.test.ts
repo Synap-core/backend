@@ -15,7 +15,6 @@ import {
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PAGE_INIT_FIELDS,
-  CELL_FRAME_PLACEMENTS,
   CHAT_MENTIONABLE_KINDS,
   FRAME_CHAT_MESSAGE_TYPES,
   FRAME_CHAT_PROTOCOL_VERSION,
@@ -88,7 +87,7 @@ import {
  * (`CELL_BRIDGE_ERROR_CODES`).
  * 37 adds `chat.channel`'s `includePlace`, the reads `chat.mentionables`
  * and `chat.search`, the list param `kinds`, the live op `chat.markRead`,
- * and from 37 also the page cell's init fields and placements (`pageInit`), the read-mark
+ * and from 37 also the page cell's init fields (`pageInit`), the read-mark
  * messages (`chat`) and the kinds the composer's menus name
  * (`mentionableKinds`).
  */
@@ -127,7 +126,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
   36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
-  37: "PENDING-DEVBOX",
+  37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
 };
 
 describe("the frame contract's version", () => {
@@ -163,7 +162,7 @@ describe("the frame contract's version", () => {
           ],
           blockActions: BLOCK_ACTION_SLUGS,
           errorCodes: CELL_BRIDGE_ERROR_CODES,
-          pageInit: [CELL_FRAME_PAGE_INIT_FIELDS, CELL_FRAME_PLACEMENTS],
+          pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
           chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
         })
