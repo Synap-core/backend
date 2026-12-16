@@ -82,6 +82,8 @@ import {
   fileAskList,
   parkedBeforeFiling,
   parkedMessage,
+  foldedBeforeFiling,
+  foldedMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -239,6 +241,8 @@ export type BlockExpectedOutputResult =
        * push until its fact, or its lapse. The person was NOT told.
        */
       parked?: true;
+      /** Block only: folded under the agent's head question (A5): not told. */
+      folded?: true;
     };
 
 /**
@@ -481,11 +485,15 @@ export async function blockExpectedOutput(
   const parkedAdvice = parkedBeforeFiling(lockedBefore, lockedAfter).map(
     parkedMessage
   );
+  // Folded under the agent's head question (A5): no push either.
+  const foldedAdvice = foldedBeforeFiling(lockedBefore, lockedAfter).map(
+    foldedMessage
+  );
 
   // AFTER the stamp: tell the person (once per session window) that an agent
   // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
   // a slot that was already theirs is not a second hand-off.
-  if (parkedAdvice.length === 0)
+  if (parkedAdvice.length === 0 && foldedAdvice.length === 0)
     await notifySessionNeedsYou({
       sessionId: params.sessionId,
       byAgent: !!params.agentUserId,
@@ -545,15 +553,18 @@ export async function blockExpectedOutput(
     ...(hint ? { hint } : {}),
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
     ...(parkedAdvice.length > 0 ? { parked: true as const } : {}),
+    ...(foldedAdvice.length > 0 ? { folded: true as const } : {}),
     ...(unblocksAdvice ||
     lifeWarning ||
     envelopeAdvice.length > 0 ||
-    parkedAdvice.length > 0
+    parkedAdvice.length > 0 ||
+    foldedAdvice.length > 0
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
             ...(lifeWarning ? [lifeWarning] : []),
             ...parkedAdvice,
+            ...foldedAdvice,
             ...envelopeAdvice,
           ],
         }

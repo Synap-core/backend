@@ -44572,6 +44572,23 @@
                           "minLength": 1,
                           "maxLength": 40
                         },
+                        "foldedInto": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["key", "at"],
+                          "additionalProperties": false
+                        },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
                         "attestedAt": { "type": "string" },
@@ -49105,6 +49122,23 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 40
+                        },
+                        "foldedInto": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["key", "at"],
+                          "additionalProperties": false
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },

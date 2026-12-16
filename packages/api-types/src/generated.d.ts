@@ -17947,6 +17947,18 @@ export interface ExpectedOutput {
 	 * never invisible. SERVER-STAMPED by the question door.
 	 */
 	parkedAt?: string;
+	/**
+	 * FOLDED (A5 friction, lead decision 14 Dec): the asker passed a soft cap
+	 * (3 open per session, 8 a day), so this ROUTINE question was filed under
+	 * the asker's oldest open question of the same session (`key`): owed, its
+	 * own lapse and Wait, but no card while that head is open. When the head
+	 * closes, the earliest folded one becomes the head and gets its card
+	 * (`isFoldedHidden`, `@synap-core/types/needs-you`). SERVER-STAMPED.
+	 */
+	foldedInto?: {
+		at: string;
+		key: string;
+	};
 }
 /** See {@link ExpectedOutput.lands}. */
 export interface OutputLanding {
@@ -29216,9 +29228,10 @@ export interface ContinuationPacket {
 	userMustDecide: {
 		owedSlots: PacketSection<PacketSlotItem>;
 		/**
-		 * How many of `owedSlots` were filed PARKED (A4 check 3): owed, with no
-		 * card or push until their machine fact or their lapse. Absent when none,
-		 * so a parked question is never invisible to the agent.
+		 * How many of `owedSlots` have no card now: filed PARKED (A4 check 3,
+		 * until their machine fact or their lapse) or FOLDED under an open head
+		 * (A5, until it is the head). Absent when none, so such a question is
+		 * never invisible to the agent.
 		 */
 		parked?: number;
 		pendingProposals: PacketSection<PacketProposalItem>;
@@ -53258,6 +53271,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					decisionId?: string | undefined;
 					delegatedAt?: string | undefined;
 					delegatedTo?: string | undefined;
+					foldedInto?: {
+						at: string;
+						key: string;
+					} | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
@@ -54724,6 +54741,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					decisionId?: string | undefined;
 					delegatedAt?: string | undefined;
 					delegatedTo?: string | undefined;
+					foldedInto?: {
+						at: string;
+						key: string;
+					} | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;

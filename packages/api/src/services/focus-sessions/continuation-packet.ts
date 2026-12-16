@@ -142,7 +142,7 @@ import type {
   SlotAsk,
 } from "@synap/playbooks";
 import { isOwedSlot, projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
-import { isParked } from "@synap-core/types/needs-you";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
 import { deriveSlotKeys, slotLabelForKey } from "./slot-keys.js";
 import {
   listSessionOutputs,
@@ -885,9 +885,10 @@ export interface ContinuationPacket {
     owedSlots: PacketSection<PacketSlotItem>;
     pendingProposals: PacketSection<PacketProposalItem>;
     /**
-     * How many of `owedSlots` were filed PARKED (A4 check 3): owed, with no
-     * card or push until their machine fact or their lapse. Absent when none,
-     * so a parked question is never invisible to the agent.
+     * How many of `owedSlots` have no card now: filed PARKED (A4 check 3,
+     * until their machine fact or their lapse) or FOLDED under an open head
+     * (A5, until it is the head). Absent when none, so such a question is
+     * never invisible to the agent.
      */
     parked?: number;
   };
@@ -3311,7 +3312,8 @@ export async function projectContinuationPacket(
   const owedSlots = section(owed.map(owedItem));
   // Filed parked (A4 check 3): owed, counted, never a card.
   const parkedCount = all.filter(
-    (o) => isParked(o) && isOwedSlot(o, all)
+    (o) =>
+      (isParked(o) || isFoldedHidden(o, all as never)) && isOwedSlot(o, all)
   ).length;
   const blockers = section(
     owed.filter((s) => s.blockedReason !== undefined).map(owedItem)
