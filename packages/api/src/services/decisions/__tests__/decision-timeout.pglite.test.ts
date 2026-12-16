@@ -74,6 +74,7 @@ import {
   DECIDED_BY_TIMEOUT_NOTIFICATION_TYPE,
   DECISION_OVERDUE_NOTIFICATION_TYPE,
   decisionTimeoutWaitEffect,
+  answerByDueAt,
   authorKindOfEvent,
   planDecisionTimeout,
   stampDefaultOptionAuthor,
@@ -513,5 +514,97 @@ describe("the timeout on time, through its Wait (W5c)", () => {
     expect(h.updates.filter((u) => u.id === id)).toHaveLength(0);
     // Not decided: its timeout record was given back.
     expect((await systemOf(id)).decidedByTimeout).toBeUndefined();
+  });
+});
+
+describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a time is read as a time)", () => {
+  const AUCKLAND = "Pacific/Auckland"; // UTC+13 in November (daylight time)
+  const setZone = (zone: string) =>
+    q(`update users set timezone = $2 where id = $1`, [OWNER, zone]);
+  const timeoutWaits = async (id: string) =>
+    (
+      await q<{ until_ref: string; state: string }>(
+        `select until_ref, state from waits
+          where origin = 'decision_timeout' and subject_id = $1 order by created_at`,
+        [id]
+      )
+    ).rows;
+  beforeEach(() => setZone("UTC"));
+
+  it("a date-only answerBy is due at the START of that day in the owner's zone, never midnight UTC", () => {
+    expect(answerByDueAt("2026-11-24", AUCKLAND)?.toISOString()).toBe(
+      "2026-11-23T11:00:00.000Z"
+    );
+    expect(answerByDueAt("2026-11-24", null)?.toISOString()).toBe(
+      "2026-11-24T00:00:00.000Z"
+    );
+    expect(
+      answerByDueAt("2026-11-24T09:00:00+10:00", AUCKLAND)?.toISOString()
+    ).toBe("2026-11-23T23:00:00.000Z");
+    expect(answerByDueAt("soon", AUCKLAND)).toBeNull();
+    // NOW is 23 Nov 12:00 UTC = 24 Nov 01:00 in Auckland: the 24th has begun.
+    const plan = {
+      status: "proposed",
+      answerBy: "2026-11-24",
+      defaultOption: "raise",
+      defaultOptionBy: { option: "raise", kind: "person" },
+      optionKeys: ["raise", "bootstrap"],
+      now: NOW,
+    };
+    expect(planDecisionTimeout({ ...plan, timeZone: AUCKLAND })).toEqual({
+      action: "apply",
+      option: "raise",
+    });
+    expect(planDecisionTimeout({ ...plan, timeZone: "UTC" }).action).toBe(
+      "wait"
+    );
+  });
+
+  it("the sweep decides a date-only answerBy once the owner's day began (rules out 'a day is midnight UTC')", async () => {
+    await setZone(AUCKLAND);
+    const id = await decision({
+      answerBy: "2026-11-24",
+      defaultOption: "bootstrap",
+    });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(1);
+    expect(await statusOf(id)).toBe("accepted");
+  });
+
+  it("a date-only answerBy's Wait keeps the DAY (`date:2026-11-25`), never re-spelled as midnight UTC", async () => {
+    const id = await decision({
+      answerBy: "2026-11-25",
+      defaultOption: "bootstrap",
+    });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    expect(await timeoutWaits(id)).toEqual([
+      { until_ref: "date:2026-11-25", state: "waiting" },
+    ]);
+  });
+
+  it("the horizon reads answerBy as a time, not text: `2026-11-24T20:00+10:00` (10:00 UTC, within 24 h) gets its Wait", async () => {
+    // As text it sorts after the horizon `2026-11-24T12:00:00.000Z`.
+    const id = await decision({
+      answerBy: "2026-11-24T20:00:00+10:00",
+      defaultOption: "bootstrap",
+    });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    expect(await timeoutWaits(id)).toEqual([
+      { until_ref: "date:2026-11-24T10:00:00.000Z", state: "waiting" },
+    ]);
+  });
+
+  it("CONTROL: a bad answerBy (31 April, words) is never due and never throws the sweep", async () => {
+    const a = await decision({
+      answerBy: "2026-04-31",
+      defaultOption: "raise",
+    });
+    const b = await decision({ answerBy: "next week", defaultOption: "raise" });
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    expect(await timeoutWaits(a)).toEqual([]);
+    expect(await timeoutWaits(b)).toEqual([]);
+    expect(h.created).toHaveLength(0);
   });
 });
