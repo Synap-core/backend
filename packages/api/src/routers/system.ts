@@ -9,7 +9,13 @@
  * Used by the admin dashboard to visualize and interact with the system.
  */
 
-import { happenedDefaultSince } from "@synap-core/types/cell-bridge";
+import {
+  decodeEventsWindowCursor,
+  encodeEventsWindowCursor,
+  happenedDefaultSince,
+  happenedWindowMaxDays,
+  timeCapRefusal,
+} from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -31,7 +37,7 @@ import { createSynapEvent } from "@synap-core/core";
 import { eventRepository, readBackupStatus } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
-import { db, eq, and, desc, sqlDrizzle } from "@synap/database";
+import { db, eq, and, desc, gte, lte, sqlDrizzle } from "@synap/database";
 import {
   users,
   workspaces,
@@ -64,6 +70,15 @@ import {
 } from "../services/server-faults/read.js";
 
 const execAsync = promisify(execCb);
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The audit log's window when the caller names no start (decision T5, the
+ * time plan c083faca: a history reads its last 30 days by default, 50 rows a
+ * page, 200 at most), within the time caps' narrowest width.
+ */
+const AUDIT_LOG_DEFAULT_DAYS = 30;
 
 /**
  * System Router
@@ -1509,6 +1524,17 @@ export const systemRouter = router({
   // Distinct from searchEvents (raw debugging tool). This endpoint filters
   // to a fixed set of audit-relevant subject types and resolves user names
   // in a single batch so the UI can render readable rows.
+  //
+  // A window of time, always (decision T5): from `fromDate`, else
+  // AUDIT_LOG_DEFAULT_DAYS before `toDate` (or now), a constant lower bound,
+  // so the events hypertable plans only the chunks it covers. An explicit
+  // `fromDate` reads at most the time caps' width for the read's scope
+  // (`TIME_READ_CAPS.happened`: a month, a quarter with the presence lens,
+  // which names one event type). Every filter, the `completed` phase
+  // included, is SQL before the limit: a page is never cut short by rows
+  // dropped after it. Paging: `cursor` (keyset on (timestamp, id), the
+  // previous page's `nextCursor`: exact while rows are written), or the
+  // older `offset`, kept for the callers that page by it.
   // ─────────────────────────────────────────────────────────────────────
   listAuditLogs: podAdminProcedure
     .input(
@@ -1523,6 +1549,8 @@ export const systemRouter = router({
         toDate: z.string().datetime().optional(),
         limit: z.number().min(1).max(200).default(50),
         offset: z.number().min(0).default(0),
+        /** The previous page's `nextCursor`: the page right after it. */
+        cursor: z.string().max(120).optional(),
         /**
          * The approvals and changes that went through without a proof of
          * presence (report mode): only `presence.missing` events, and with
@@ -1569,36 +1597,98 @@ export const systemRouter = router({
       // that list.
       const lens = input.presenceMissing;
 
-      const events = await eventRepository.searchEvents({
-        userId: input.userId ?? undefined,
-        eventType: lens ? "presence.missing" : undefined,
-        subjectType: input.subjectType ?? undefined,
-        subjectTypes:
-          lens || input.subjectType ? undefined : AUDIT_SUBJECT_TYPES,
-        dataEquals: lens?.kind
-          ? { key: "proposalType", value: lens.kind }
-          : undefined,
-        actions,
-        workspaceId: input.workspaceId ?? undefined,
-        fromDate: input.fromDate ? new Date(input.fromDate) : undefined,
-        toDate: input.toDate ? new Date(input.toDate) : undefined,
-        limit: input.limit,
-        offset: input.offset,
-      });
+      const until = input.toDate ? new Date(input.toDate) : new Date();
+      const from = input.fromDate
+        ? new Date(input.fromDate)
+        : new Date(until.getTime() - AUDIT_LOG_DEFAULT_DAYS * DAY_MS);
+      const maxDays = happenedWindowMaxDays({ types: !!lens });
+      if (until.getTime() - from.getTime() > maxDays * DAY_MS) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: timeCapRefusal(maxDays),
+        });
+      }
+      const cursor = input.cursor
+        ? decodeEventsWindowCursor(input.cursor)
+        : null;
+      if (input.cursor && !cursor) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "`cursor` is not one this read gave (its `nextCursor`).",
+        });
+      }
+      if (cursor && input.offset > 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Page by `cursor` or by `offset`, not both.",
+        });
+      }
 
-      // Restrict to phase=completed so we surface only successful audit events.
-      // Action filtering is now handled by searchEvents on the backend.
-      // `presence.missing` has no phase segment: the lens keeps every row.
-      const filtered = lens
-        ? events
-        : events.filter((ev) => {
-            const parts = ev.eventType.split(".");
-            const phase = parts[parts.length - 1];
-            return phase === "completed";
-          });
-
+      const rows = await db
+        .select({
+          id: eventsTable.id,
+          timestamp: eventsTable.timestamp,
+          eventType: eventsTable.type,
+          subjectType: eventsTable.subjectType,
+          subjectId: eventsTable.subjectId,
+          userId: eventsTable.userId,
+          data: eventsTable.data,
+          metadata: eventsTable.metadata,
+          source: eventsTable.source,
+          correlationId: eventsTable.correlationId,
+          // The keyset position at microsecond precision (a Date keeps ms).
+          cursorAt: sqlDrizzle<string>`to_char(${eventsTable.timestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        })
+        .from(eventsTable)
+        .where(
+          and(
+            gte(eventsTable.timestamp, from),
+            input.toDate ? lte(eventsTable.timestamp, until) : undefined,
+            input.userId ? eq(eventsTable.userId, input.userId) : undefined,
+            // Workspace context lives in the column (0223); older rows may
+            // carry it only in `data`.
+            input.workspaceId
+              ? sqlDrizzle`COALESCE(${eventsTable.workspaceId}, ${eventsTable.data}->>'workspaceId') = ${input.workspaceId}`
+              : undefined,
+            lens ? eq(eventsTable.type, "presence.missing") : undefined,
+            input.subjectType
+              ? eq(eventsTable.subjectType, input.subjectType)
+              : lens
+                ? undefined
+                : inArray(eventsTable.subjectType, AUDIT_SUBJECT_TYPES),
+            lens?.kind
+              ? sqlDrizzle`${eventsTable.data}->>'proposalType' = ${lens.kind}`
+              : undefined,
+            actions && actions.length > 0
+              ? inArray(
+                  sqlDrizzle`split_part(${eventsTable.type}, '.', 2)`,
+                  actions
+                )
+              : undefined,
+            // Only the successful audit events (the `completed` phase, the
+            // type's last segment). `presence.missing` has no phase segment:
+            // the lens keeps every row.
+            lens
+              ? undefined
+              : sqlDrizzle`(${eventsTable.type} LIKE '%.completed' OR ${eventsTable.type} = 'completed')`,
+            // Strictly older than the cursor's row, with a plain timestamp
+            // bound the index can use.
+            cursor
+              ? sqlDrizzle`${eventsTable.timestamp} <= ${cursor.at}::timestamptz AND (${eventsTable.timestamp} < ${cursor.at}::timestamptz OR ${eventsTable.id} < ${cursor.id})`
+              : undefined
+          )
+        )
+        .orderBy(desc(eventsTable.timestamp), desc(eventsTable.id))
+        .limit(input.limit + 1)
+        .offset(cursor ? 0 : input.offset);
+      const page = rows.slice(0, input.limit);
+      const last = page[page.length - 1];
+      const nextCursor =
+        rows.length > input.limit && last
+          ? encodeEventsWindowCursor(last.cursorAt, last.id)
+          : null;
       // Batch-resolve actor user info so the UI can show readable names.
-      const uniqueUserIds = Array.from(new Set(filtered.map((e) => e.userId)));
+      const uniqueUserIds = Array.from(new Set(page.map((e) => e.userId)));
       const actorMap: Record<
         string,
         { id: string; email: string | null; name: string | null }
@@ -1620,7 +1710,7 @@ export const systemRouter = router({
       // Resolve workspace names for the optional "workspace" column.
       const uniqueWorkspaceIds = Array.from(
         new Set(
-          filtered
+          page
             .map((e) => (e.data as Record<string, unknown>)?.workspaceId)
             .filter((v): v is string => typeof v === "string" && v.length > 0)
         )
@@ -1637,7 +1727,7 @@ export const systemRouter = router({
       }
 
       return {
-        events: filtered.map((ev) => {
+        events: page.map((ev) => {
           const parts = ev.eventType.split(".");
           const wsId = (ev.data as Record<string, unknown>)?.workspaceId;
           return {
@@ -1650,15 +1740,22 @@ export const systemRouter = router({
             subjectId: ev.subjectId,
             userId: ev.userId,
             workspaceId: typeof wsId === "string" ? wsId : null,
-            source: ev.source,
+            // The shapes the repository read answered (`EventRecord`), so
+            // the console's types are unchanged.
+            source: ev.source as string,
             correlationId: ev.correlationId ?? null,
-            data: ev.data,
-            metadata: ev.metadata,
+            data: ev.data as Record<string, unknown>,
+            metadata: (ev.metadata ?? undefined) as
+              Record<string, unknown> | undefined,
           };
         }),
         actors: actorMap,
         workspaces: workspaceMap,
         availableSubjectTypes: AUDIT_SUBJECT_TYPES,
+        /** The window's start this page was read from (the default, if none was asked). */
+        from: from.toISOString(),
+        /** Pass back as `cursor` for the next (older) page; null on the last. */
+        nextCursor,
       };
     }),
 
