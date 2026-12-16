@@ -45,6 +45,14 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
 }));
 
+// The revoke owes its fact for real (`event_outbox`); the after-commit
+// delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => {},
+  dispatchOwed: async () => 0,
+}));
+
 // The pod-admin gate is pinned in its own tests; here one admin passes it.
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

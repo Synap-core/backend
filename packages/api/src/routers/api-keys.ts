@@ -66,7 +66,8 @@ import {
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
   INTEGRATION_HUB_SCOPES,
@@ -671,12 +672,30 @@ export const apiKeysRouter = router({
       // 2. Direct DB operation via repository
       const database = await getDb();
       const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
 
-      await apiKeyRepo.revoke(input.keyId, ctx.userId, input.reason);
+      // The revoke and its fact commit together (durable events W-d2).
+      const owed = await database.transaction(async (tx) => {
+        await new ApiKeyRepository(tx, eventRepo).revoke(
+          input.keyId,
+          ctx.userId,
+          input.reason
+        );
+        return oweEvent(tx, {
+          subjectType: "apiKey",
+          action: "revoke",
+          subjectId: input.keyId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
+      // The revoke door dropped the verification cache BEFORE the commit (a
+      // request in between can re-cache the still-active row): drop it again.
+      apiKeyService.invalidateVerificationCache();
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "revoke",
         phase: "completed",
@@ -684,16 +703,12 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         data: { reason: input.reason },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "revoke",
-        subjectId: input.keyId,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "revoked" as const,
@@ -755,16 +770,33 @@ export const apiKeysRouter = router({
       // 2. Direct DB operation via repository (handles bcrypt + revoke old)
       const database = await getDb();
       const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
 
-      const newApiKey = await apiKeyRepo.rotate(
-        input.keyId,
-        newKey,
-        ctx.userId
-      );
+      // The new key, the old key's revoke and the fact commit together
+      // (durable events W-d2): the repository's own transaction runs as a
+      // savepoint of this one.
+      const { newApiKey, owed } = await database.transaction(async (tx) => {
+        const rotated = await new ApiKeyRepository(tx, eventRepo).rotate(
+          input.keyId,
+          newKey,
+          ctx.userId
+        );
+        const owedFact = await oweEvent(tx, {
+          subjectType: "apiKey",
+          action: "rotate",
+          subjectId: rotated.id,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+        return { newApiKey: rotated, owed: owedFact };
+      });
+      // The old key's revoke dropped the verification cache BEFORE the commit
+      // (a request in between can re-cache it as valid): drop it again.
+      apiKeyService.invalidateVerificationCache();
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "rotate",
         phase: "completed",
@@ -772,16 +804,12 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         data: { rotatedFromId: input.keyId },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "rotate",
-        subjectId: newApiKey.id,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         id: newApiKey.id,
@@ -1927,15 +1955,30 @@ export const apiKeysRouter = router({
 
       const database = await getDb();
       const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
 
-      await apiKeyRepo.revoke(
-        input.keyId,
-        ctx.userId,
-        "Revoked via workspace admin"
-      );
+      // The revoke and its fact commit together (durable events W-d2).
+      const owed = await database.transaction(async (tx) => {
+        await new ApiKeyRepository(tx, eventRepo).revoke(
+          input.keyId,
+          ctx.userId,
+          "Revoked via workspace admin"
+        );
+        return oweEvent(tx, {
+          subjectType: "apiKey",
+          action: "revoke",
+          subjectId: input.keyId,
+          userId: ctx.userId,
+          workspaceId: ctx.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      // The revoke door dropped the verification cache BEFORE the commit (a
+      // request in between can re-cache the still-active row): drop it again.
+      apiKeyService.invalidateVerificationCache();
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "revoke",
         phase: "completed",
@@ -1943,15 +1986,10 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: ctx.workspaceId,
         data: { scope: "workspace" },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "revoke",
-        subjectId: input.keyId,
-        userId: ctx.userId,
-        workspaceId: ctx.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return { status: "revoked" as const };
     }),

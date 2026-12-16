@@ -54,12 +54,18 @@ vi.mock("../utils/audit-log.js", () => ({
   },
 }));
 
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (payload: Record<string, unknown>) => {
-    h.effects.push(payload);
-  },
-}));
+// The door OWES its fact (`oweEvent`, real, into `event_outbox`), captured
+// here; the after-commit delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => h.effects.push(f)),
+    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
+  };
+});
 
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -107,10 +113,10 @@ async function addKey(): Promise<string> {
   return id;
 }
 
-/** `<subject>.<action>` of every event the procedure recorded. */
+/** `<subject>.<action>` of every event the procedure recorded or owed. */
 const recorded = () => [
   ...h.audits.map((a) => `audit:${a.subjectType}.${a.action}`),
-  ...h.effects.map((e) => `effect:${e.subjectType}.${e.action}`),
+  ...h.effects.map((e) => `owed:${e.subjectType}.${e.action}`),
 ];
 
 beforeAll(async () => {
@@ -129,7 +135,9 @@ describe("API key lifecycle events say what happened", () => {
   it("revoke is recorded as apiKey.revoke (the gate keeps apiKey.delete)", async () => {
     const keyId = await addKey();
     await caller().revoke({ keyId });
-    expect(recorded()).toEqual(["audit:apiKey.revoke", "effect:apiKey.revoke"]);
+    expect(recorded()).toEqual(["audit:apiKey.revoke", "owed:apiKey.revoke"]);
+    // The audit row IS the owed fact's one events row.
+    expect(h.audits[0]!.id).toBe(h.effects[0]!.eventId);
     expect(h.gates.map((g) => `${g.subjectType}.${g.action}`)).toEqual([
       "apiKey.delete",
     ]);
@@ -138,7 +146,8 @@ describe("API key lifecycle events say what happened", () => {
   it("rotate is recorded as apiKey.rotate (the gate keeps apiKey.update)", async () => {
     const keyId = await addKey();
     await caller().rotate({ keyId });
-    expect(recorded()).toEqual(["audit:apiKey.rotate", "effect:apiKey.rotate"]);
+    expect(recorded()).toEqual(["audit:apiKey.rotate", "owed:apiKey.rotate"]);
+    expect(h.audits[0]!.id).toBe(h.effects[0]!.eventId);
     expect(h.gates.map((g) => `${g.subjectType}.${g.action}`)).toEqual([
       "apiKey.update",
     ]);

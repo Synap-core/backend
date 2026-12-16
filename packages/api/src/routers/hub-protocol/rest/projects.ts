@@ -29,7 +29,7 @@ import {
   drizzleSql,
   listableEntityWhere,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { storage } from "@synap/storage";
 import {
   buildDigestSummary,
@@ -665,7 +665,38 @@ export function registerProjectsRoutes(app: HubHono): void {
         // 5) Delete the project row.
         await tx.delete(projects).where(eq(projects.id, id));
 
+        // 6) The de-index facts of what was removed, owed with the deletes
+        //    (durable events W-d2): pod-wide rows, so no workspace.
+        const owed: OwedEvent[] = [];
+        for (const eid of deleteEntityIds) {
+          owed.push(
+            await oweEvent(tx, {
+              subjectType: "entity",
+              action: "delete",
+              subjectId: eid,
+              userId,
+              workspaceId: null,
+              data: {},
+              delivery: "full",
+            })
+          );
+        }
+        for (const did of documentIds) {
+          owed.push(
+            await oweEvent(tx, {
+              subjectType: "document",
+              action: "delete",
+              subjectId: did,
+              userId,
+              workspaceId: null,
+              data: {},
+              delivery: "full",
+            })
+          );
+        }
+
         return {
+          owed,
           deleteEntityIds,
           documentIds,
           storageKeys,
@@ -685,24 +716,9 @@ export function registerProjectsRoutes(app: HubHono): void {
           logger.warn({ err, key }, "Project purge: MinIO blob delete failed");
         }
       }
-      for (const eid of result.deleteEntityIds) {
-        void emitSideEffects({
-          subjectType: "entity",
-          action: "delete",
-          subjectId: eid,
-          userId,
-          workspaceId: null,
-        });
-      }
-      for (const did of result.documentIds) {
-        void emitSideEffects({
-          subjectType: "document",
-          action: "delete",
-          subjectId: did,
-          userId,
-          workspaceId: null,
-        });
-      }
+      // De-index the removed rows: the owed facts' delivery (never throws;
+      // not awaited, as the fire-and-forget emits it replaces were not).
+      void dispatchOwed(result.owed);
 
       logger.warn(
         {

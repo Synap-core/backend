@@ -32,7 +32,7 @@ import {
 } from "@synap/database";
 import { apiKeys, grants } from "@synap/database/schema";
 import { isAppPublicId } from "@synap-core/types/membrane";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { auditLog } from "../utils/audit-log.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import {
@@ -108,26 +108,40 @@ export async function replaceKeyGrants(args: {
     }
   }
 
-  await new GrantRepository(db).attachMany(
-    args.grants.map((grant) => ({
-      apiKeyId: key.id,
-      principalUserId: key.userId,
-      onBehalfOf: key.linkedUserId ?? key.userId,
-      permissions: grant.permissions,
-      workspaceIds: grant.workspaceIds ?? null,
-      projectIds: grant.projectIds ?? null,
-      entityIds: grant.entityIds ?? null,
-      expiresAt: key.expiresAt ?? null,
-      label: grant.label ?? null,
-      roleId: grant.roleId ?? null,
-      createdBy: actorId,
-    }))
-  );
+  // The new grant set and its fact commit together (durable events W-d2):
+  // the repository's own transaction runs as a savepoint of this one.
+  const owed = await db.transaction(async (tx) => {
+    await new GrantRepository(tx).attachMany(
+      args.grants.map((grant) => ({
+        apiKeyId: key.id,
+        principalUserId: key.userId,
+        onBehalfOf: key.linkedUserId ?? key.userId,
+        permissions: grant.permissions,
+        workspaceIds: grant.workspaceIds ?? null,
+        projectIds: grant.projectIds ?? null,
+        entityIds: grant.entityIds ?? null,
+        expiresAt: key.expiresAt ?? null,
+        label: grant.label ?? null,
+        roleId: grant.roleId ?? null,
+        createdBy: actorId,
+      }))
+    );
+    return oweEvent(tx, {
+      subjectType: "apiKey",
+      action: "update",
+      subjectId: key.id,
+      userId: actorId,
+      workspaceId: null,
+      data: {},
+      delivery: "full",
+    });
+  });
   // A hosted agent's key stays within its computer; a computer's change
   // re-clips the agents it hosts (MACHINE-IDENTITY-PLAN §2c).
   await clipHostedAgentGrants(key.userId, actorId);
 
-  auditLog({
+  // The audit row IS the fact's one events row (same type, the owed id).
+  await auditLog({
     subjectType: "apiKey",
     action: "update",
     phase: "completed",
@@ -139,12 +153,9 @@ export async function replaceKeyGrants(args: {
         workspaceIds: g.workspaceIds ?? null,
       })),
     },
+    id: owed.id,
+    timestamp: owed.at,
   });
-  emitSideEffects({
-    subjectType: "apiKey",
-    action: "update",
-    subjectId: key.id,
-    userId: actorId,
-  });
+  await dispatchOwed(owed);
   return { keyId: key.id, principalUserId: key.userId };
 }
