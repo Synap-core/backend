@@ -8491,6 +8491,32 @@ export interface CatalogSyncStamp {
 	 */
 	retirementsUnreported?: true;
 }
+export type PodAppsMode = "all" | "approved_only" | "synap_only";
+/**
+ * One app approved for the whole pod: every member connects it with no
+ * consent screen, within `template` ∩ what that member may give ∩ their own
+ * spaces. Names the app by its OAuth `client_id`, or (a self-registering
+ * client, whose id is minted per registration) by the host its redirect URI
+ * points at.
+ */
+export interface PodAppApproval {
+	clientId: string | null;
+	redirectHost: string | null;
+	/** The name it gives itself, as text, when approved. */
+	name: string | null;
+	/** What it may do: grant permissions, held in each member's own spaces. */
+	template: {
+		permissions: string[];
+	};
+	/**
+	 * sha256 of its description document when approved: a different document
+	 * makes the approval lapse (the screen shows again) until an admin looks
+	 * again. null for an app with no document (approved by redirect host).
+	 */
+	documentSha256: string | null;
+	approvedBy: string;
+	approvedAt: string;
+}
 /**
  * The last ATTEMPT to pull the plan, kept apart from the plan itself so a
  * failed pull never overwrites the last good answer.
@@ -27035,7 +27061,38 @@ export interface OAuthConsentContext {
 	 * (`PodCredentialRequiredError`).
 	 */
 	podCredentialRequired: boolean;
+	/**
+	 * What the pod decides for this person and this request, before anything
+	 * is shown (`podConsentDecision`): `silent` = the screen Allows at once
+	 * (`podApproved` on the decision), with no choice and no proof asked of the
+	 * person; `consent` = the person decides here, `reason` saying why (a lapsed
+	 * approval is flagged to them). Optional so a screen written before it
+	 * still types.
+	 */
+	podConsent?: PodConsentView | null;
 }
+/** The pod's consent decision, as the consent screen reads it. */
+export interface PodConsentView {
+	decision: "consent" | "silent";
+	/** Why the person decides on the screen; null when it is silent. */
+	reason: PodConsentReason | null;
+}
+/** Why the person decides on the consent screen (`podConsentDecision`). */
+export type PodConsentReason = 
+/** Not a pod app (a Synap app's device, an MCP client): its own screen. */
+"not_pod_app"
+/** No pod approval names this app. */
+ | "not_approved"
+/** Its description document changed since the approval: an admin looks again. */
+ | "lapsed"
+/** The app asked for the screen (`prompt=consent`). */
+ | "prompt_consent"
+/** The app asks for one more thing (`synap_ask`). */
+ | "asks_more"
+/** The request needs a fresh sign-in first (`prompt=login`, `max_age`). */
+ | "sign_in_again"
+/** The approval gives this person nothing in their own spaces. */
+ | "nothing_to_give";
 /**
  * API Keys Router
  *
@@ -27297,6 +27354,28 @@ export interface GrantRoleHoldersResult {
 	readonly scope: "mine" | "pod";
 	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
 	readonly roles: readonly RoleHolders[];
+}
+/** An approval as the pod admin reads it. */
+export interface AdminPodApproval extends PodAppApproval {
+	domain: string | null;
+	verified: boolean;
+	/**
+	 * The app's description document changed since it was approved: members
+	 * see the consent screen again until an admin approves it once more.
+	 */
+	lapsed: boolean;
+}
+/** An app the company uses, as every member reads it (`apps.podApproved`). */
+export interface PodApprovedApp {
+	/** Its OAuth client id, or null for an app approved by redirect host. */
+	clientId: string | null;
+	name: string;
+	domain: string | null;
+	/** Where to open it: its own https home page, or null. */
+	href: string | null;
+	verified: boolean;
+	/** What it may do for each member, in their own spaces (grant permissions). */
+	permissions: string[];
 }
 export interface MadeAppRow {
 	id: string;
@@ -42253,6 +42332,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				codeChallenge?: string | undefined;
 				codeChallengeMethod?: string | undefined;
 				maxAge?: string | number | undefined;
+				podApproved?: boolean | undefined;
 				presence?: {
 					challengeId: string;
 					keyId: string;
@@ -42953,6 +43033,54 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reconsent: ReconsentView | null;
 			};
 		}>;
+		adminApprovePodApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId?: string | undefined;
+				permissions?: string[] | undefined;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				redirectHost?: string | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				unverifiedLive: number;
+			};
+		}>;
 		adminGet: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				publicId: string;
@@ -43053,8 +43181,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				allowUnverified: boolean;
+				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
 				unverifiedLive: number;
 			};
 		}>;
@@ -43087,15 +43219,38 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revoked: number;
 			};
 		}>;
+		adminRevokePodApproval: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId?: string | undefined;
+				redirectHost?: string | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				unverifiedLive: number;
+			};
+		}>;
 		adminSetPolicy: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				mode: "all" | "approved_only" | "synap_only";
+			} | {
 				allowUnverified: boolean;
 			};
 			meta: object;
 			output: {
 				allowUnverified: boolean;
+				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
 				unverifiedLive: number;
 			};
 		}>;
@@ -43306,6 +43461,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				removed_at: Date | null;
 				revoked_at: Date | null;
 			};
+		}>;
+		podApproved: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PodApprovedApp[];
 		}>;
 		remove: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -65705,7 +65865,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {

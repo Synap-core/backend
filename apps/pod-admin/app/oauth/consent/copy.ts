@@ -201,6 +201,11 @@ export const en = {
   "page.keepEditing": "Keep editing",
   "page.revokeInstead": "To take everything away, revoke it.",
   "page.confirmLaterTitle": "One thing to confirm",
+  "podApproved.connecting": "Connecting {name}…",
+  "podApproved.why":
+    "Your pod admin approved it for everyone here. It works only in your own spaces.",
+  "podApproved.lapsed":
+    "Your pod admin approved this app, but it changed since. Review it yourself, or ask them to look at it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -397,6 +402,11 @@ export const fr: Catalog<typeof en> = {
   "page.keepEditing": "Continuer",
   "page.revokeInstead": "Pour tout retirer, révoquez-le.",
   "page.confirmLaterTitle": "Un point à confirmer",
+  "podApproved.connecting": "Connexion de {name}…",
+  "podApproved.why":
+    "L’admin de votre pod l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
+  "podApproved.lapsed":
+    "L’admin de votre pod a approuvé cette app, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
 };
 
 /** The consent's translator, in the ambient catalog locale. */
