@@ -35,8 +35,10 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
-  const fakeDb = {
+  const fakeDb: Record<string, unknown> = {
     query: { views: { findFirst: vi.fn(async () => h.viewRow) } },
+    // The write and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) => fn(fakeDb),
   };
   return {
     ...actual,
@@ -50,7 +52,17 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/storage", () => ({
   storage: { buildPath: vi.fn(), upload: vi.fn() },
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn(async () => false),
   getSyncGenerationState: vi.fn(async () => ({

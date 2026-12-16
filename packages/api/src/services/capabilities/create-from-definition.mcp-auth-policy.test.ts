@@ -52,7 +52,17 @@ vi.mock("../../utils/split-brain-service.js", () => ({
   getSyncGenerationState: async () => ({ generation: 1, isPrimary: true }),
   invalidateSyncGenerationCache: vi.fn(),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -79,6 +89,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       tag: "tag",
     })),
     db: {
+      // A write and its owed fact share one transaction (durable events).
+      async transaction(fn: (tx: unknown) => unknown) {
+        return fn(this);
+      },
       select: () => selectChain,
       update: () => updateChain,
       insert: (table: unknown) => ({
