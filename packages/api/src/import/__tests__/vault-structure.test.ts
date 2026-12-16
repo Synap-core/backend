@@ -202,15 +202,15 @@ describe("planVaultStructure: projects", () => {
 });
 
 describe("planVaultStructure: nested project folders", () => {
-  // Under "5. Projects": an essay whose chapters are folders of their own,
+  // Under "5. Projects": a novel whose parts are folders of their own,
   // and an idea folder holding a sub-folder with its own folder note.
   const NESTED: Note[] = [
     ...["Intro", "Plan", "Sources"].map((title) => ({
-      path: ["5. Projects", "Essay"],
+      path: ["5. Projects", "Novel"],
       title,
     })),
     ...["One", "Two", "Three"].map((title) => ({
-      path: ["5. Projects", "Essay", "Drafts"],
+      path: ["5. Projects", "Novel", "Drafts"],
       title,
     })),
     { path: ["5. Projects", "Ideas"], title: "Inbox" },
@@ -224,8 +224,8 @@ describe("planVaultStructure: nested project folders", () => {
   it("a chapter folder is part of its project; a confirmed sub-folder is its own", () => {
     const plan = planVaultStructure(build(NESTED));
     const byName = new Map(plan.structure.projects.map((p) => [p.name, p]));
-    expect([...byName.keys()].sort()).toEqual(["Essay", "Rocket"]);
-    expect(byName.get("Essay")).toMatchObject({
+    expect([...byName.keys()].sort()).toEqual(["Novel", "Rocket"]);
+    expect(byName.get("Novel")).toMatchObject({
       notes: 6,
       signal: "folder",
     });
