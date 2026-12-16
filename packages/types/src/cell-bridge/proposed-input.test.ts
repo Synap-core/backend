@@ -63,9 +63,35 @@ describe("readCellFrameProposed: what a frame reads from its init", () => {
       { op: "create", fields: [], content: { format: "html", after: "<p>" } },
       { op: "create", fields: [], content: { format: "markdown" } },
       { op: "create", fields: [], content: null },
+      { op: "update", fields: [], requestId: 7 },
+      { op: "update", fields: [], requestId: "" },
+      {
+        op: "update",
+        fields: [{ path: "shape:a", op: "remove", requestId: 3 }],
+      },
     ]) {
       expect(readCellFrameProposed(bad)).toBeNull();
     }
+  });
+
+  it("keeps the requests of several waiting at once (a board)", () => {
+    const several = {
+      op: "update",
+      requestId: "r1",
+      fields: [
+        {
+          path: "shape:a",
+          op: "change",
+          after: { x: 10 },
+          drift: "unknown",
+          requestId: "r1",
+        },
+        { path: "shape:b", op: "remove", drift: "unknown", requestId: "r2" },
+      ],
+    };
+    expect(readCellFrameProposed(JSON.parse(JSON.stringify(several)))).toEqual(
+      several
+    );
   });
 });
 

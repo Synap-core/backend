@@ -207,6 +207,82 @@ describe("what stays on the request page", () => {
   });
 });
 
+describe("a whiteboard change opens on its board (Track 1 slice 1)", () => {
+  const VIEW = "88888888-8888-4888-8888-888888888888";
+  const BOARD_DOC = "99999999-9999-4999-8999-999999999999";
+  /** As the gate files it: the target is the board's DOCUMENT. */
+  const board = (changeType: string, data: Record<string, unknown>) => ({
+    id: ID,
+    status: "pending",
+    proposalType: changeType,
+    targetType: "whiteboard",
+    targetId: BOARD_DOC,
+    data: {
+      targetType: "whiteboard",
+      changeType,
+      data: { viewId: VIEW, documentId: BOARD_DOC, ...data },
+    },
+  });
+  const update = board("update_shapes", {
+    update: [{ shapeId: "shape:a", x: 10 }],
+  });
+  const removal = board("delete_shapes", { shapeIds: ["shape:b"] });
+
+  it("a change or a removal of shapes opens on the board's VIEW, never its document", () => {
+    expect(proposalOpenPath(update)).toBe(`/open/view/${VIEW}?change=${ID}`);
+    expect(proposalOpenPath(removal)).toBe(`/open/view/${VIEW}?change=${ID}`);
+    expect(proposalOpenTarget(update)?.id).not.toBe(BOARD_DOC);
+  });
+
+  it("decided, it opens there too, with its decided line", () => {
+    for (const status of ["approved", "auto_approved", "rejected"]) {
+      expect(proposalOpenPath({ ...update, status })).toBe(
+        `/open/view/${VIEW}?change=${ID}`
+      );
+    }
+  });
+
+  it("a placement stays on the request page until the board previews it", () => {
+    expect(
+      proposalOpenPath(
+        board("place", { resources: [{ kind: "note", text: "Hi" }] })
+      )
+    ).toBeNull();
+  });
+
+  it("no board in the payload, or no shape it can draw: the request page", () => {
+    expect(
+      proposalOpenPath({
+        ...update,
+        data: { changeType: "update_shapes", data: { update: [] } },
+      })
+    ).toBeNull();
+    expect(
+      proposalOpenPath(
+        board("update_shapes", {
+          viewId: "not-a-uuid",
+          update: [{ shapeId: "shape:a", x: 10 }],
+        })
+      )
+    ).toBeNull();
+    expect(
+      proposalOpenPath(board("delete_shapes", { shapeIds: [] }))
+    ).toBeNull();
+  });
+
+  it("a view's own update stays on the request page (unchanged)", () => {
+    expect(
+      proposalOpenPath({
+        ...update,
+        proposalType: "update_view_content",
+        targetType: "view",
+        targetId: VIEW,
+        data: { changeType: "update_view_content", data: { viewId: VIEW } },
+      })
+    ).toBeNull();
+  });
+});
+
 describe("the page table", () => {
   it("every kind's page is one of the pages it names, and each kind resolves to it", () => {
     for (const [kind, page] of Object.entries(PROPOSAL_OBJECT_PAGES)) {

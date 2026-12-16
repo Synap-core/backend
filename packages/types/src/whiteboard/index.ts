@@ -8,6 +8,8 @@
  * - `apply.ts`: what a write does to the records the board holds NOW (pure;
  *   the realtime server runs it on the live map).
  * - `fractional-index.ts`: tldraw's index key, "the one above".
+ * - `proposed-board.ts`: a pending board change (`update_shapes`,
+ *   `delete_shapes`) as the board's cell draws it (`CellFrameProposedField`).
  *
  * Consumers: the backend door (Hub `POST /whiteboards/:viewId/placements`,
  * MCP `synap_place_on_board`), the IS place tools, the browser (pending mark
@@ -18,3 +20,4 @@ export * from "./resources.js";
 export * from "./records.js";
 export * from "./apply.js";
 export { indexAbove, isValidIndexKey } from "./fractional-index.js";
+export * from "./proposed-board.js";
