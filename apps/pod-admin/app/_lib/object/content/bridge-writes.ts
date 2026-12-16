@@ -23,8 +23,10 @@
  *                     the whole settings);
  *                     `approve-proposal` → proposals.approve, bound to the
  *                     revision the card showed (`expectedRevision`, read
- *                     off the fingerprint): the ONE approve door, where an
- *                     AI's key is refused and the review ladder re-checked;
+ *                     off the fingerprint), with the proof of presence when
+ *                     the pod asks for one (`approveProposalFromFrame`): the
+ *                     ONE approve door, where an AI's key is refused and the
+ *                     review ladder re-checked;
  *                     `reject-proposal` → proposals.reject (`reason`).
  *                     Only a frame its host lets act sends it
  *                     (`CellFrameHostOptions.acts`).
@@ -69,6 +71,8 @@ import {
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
 import { proposalRevisionOf } from "@synap-core/types/proposals/card";
+import { approveProposalFromFrame } from "../../presence/frame-approval";
+import type { ProvePresence } from "../../presence/presence-model";
 import { readableError } from "../../../../lib/format";
 import type { BridgeClient } from "./html-bridge-reads";
 
@@ -253,7 +257,8 @@ export const ACT_NEEDS_REVISION =
  */
 async function actForFrame(
   client: BridgeClient,
-  payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"]
+  payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"],
+  doors: FrameWriteDoors
 ): Promise<CellBridgeMutateResult> {
   const picked = pickBlockActionInput(payload.action, payload.input);
   if (!picked.ok) return blockActionAnswer("denied", { error: picked.error });
@@ -313,9 +318,11 @@ async function actForFrame(
       if (expectedRevision === null)
         return blockActionAnswer("denied", { error: ACT_NEEDS_REVISION });
       try {
-        await client.proposals.approve.mutate({
+        await approveProposalFromFrame({
+          client,
           proposalId: payload.subjectId,
           expectedRevision,
+          ...(doors.prove ? { prove: doors.prove } : {}),
         });
       } catch (err) {
         return actRefusal(err);
@@ -355,10 +362,21 @@ function iconActAnswer(answer: unknown): CellBridgeMutateResult {
   return blockActionAnswer("failed", { error: UNREAD_WRITE_ANSWER });
 }
 
+/** What the host lends a write beyond its client. */
+export interface FrameWriteDoors {
+  /**
+   * Asks the person for a proof of presence when the pod refuses an approval
+   * for one (the console's presence dialog, `usePresence().prove`). Absent:
+   * an approval goes without a proof and the pod decides.
+   */
+  prove?: ProvePresence;
+}
+
 /** One checked, stamped write → the pod's governed door → its answer. */
 export async function writeForFrame(
   client: BridgeClient,
-  request: CellFrameWriteRequest
+  request: CellFrameWriteRequest,
+  doors: FrameWriteDoors = {}
 ): Promise<CellBridgeMutateResult> {
   const { viewContext, source } = request;
   try {
@@ -462,7 +480,7 @@ export async function writeForFrame(
         );
       }
       case "act":
-        return await actForFrame(client, request.payload);
+        return await actForFrame(client, request.payload, doors);
       default: {
         // Every op of the one write table has a case: a new op fails the build here.
         const unanswered: never = request;

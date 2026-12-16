@@ -116,6 +116,8 @@ import {
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
+import { usePresence } from "../../presence/presence-provider";
+import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
 
 /** What the frame IS: the pod resolves a write's trust from it. */
@@ -191,6 +193,12 @@ export function moduleFrameHostIdentity(
 export function createModuleFrameHost(options: {
   frameWindow: () => CellBridgeTarget | null;
   client: BridgeClient;
+  /**
+   * The console's proof of presence (`usePresence().prove`): a proposal
+   * card's Approve asks the person when the pod refuses it for a proof
+   * (`FrameWriteDoors`). Absent: the approval goes without one.
+   */
+  prove?: ProvePresence;
   /**
    * The console's query cache: a map's read is kept between visits
    * (`frame-read-cache.ts`), and a write from the frame marks every kept
@@ -322,7 +330,11 @@ export function createModuleFrameHost(options: {
           write: async (request: CellFrameWriteRequest) => {
             let result: CellBridgeMutateResult;
             try {
-              result = await writeForFrame(client, request);
+              result = await writeForFrame(
+                client,
+                request,
+                options.prove ? { prove: options.prove } : {}
+              );
             } catch (err) {
               options.onWriteError?.(err, request);
               throw err;
@@ -1048,6 +1060,11 @@ export function ModuleFrame({
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
+  // The proof of presence a proposal card's Approve may need, read per call
+  // so the host is not rebuilt when the dialog's state changes.
+  const { prove } = usePresence();
+  const proveRef = useRef(prove);
+  proveRef.current = prove;
   // The console's query cache (none when a test renders the frame bare):
   // a map's read is kept between visits (`frame-read-cache.ts`).
   const queryClient = useContext(QueryClientContext) ?? null;
@@ -1192,6 +1209,7 @@ export function ModuleFrame({
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
+      prove: (...args) => proveRef.current(...args),
       readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),

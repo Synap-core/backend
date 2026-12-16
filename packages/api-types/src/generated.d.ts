@@ -8132,6 +8132,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "propertyDefs.list": readonly [
 		"profileId"
 	];
+	readonly "proposals.get": readonly [
+		"id"
+	];
 	readonly "relations.from": readonly [
 		"sourceIds",
 		"type",

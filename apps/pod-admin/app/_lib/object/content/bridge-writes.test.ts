@@ -512,6 +512,38 @@ describe("act: a proposal card approves or rejects through the ONE door each (fr
     expect(result).toEqual({ status: "approved", data: { result: "applied" } });
   });
 
+  it("a sensitive approval the pod refuses for its proof asks the person, then approves again with it", async () => {
+    const calls: unknown[] = [];
+    const client = {
+      proposals: {
+        approve: {
+          mutate: async (input: Record<string, unknown>) => {
+            calls.push(input);
+            if (!input.presence)
+              throw Object.assign(new Error("A passkey is needed."), {
+                data: { code: "FORBIDDEN", reasonCode: "PRESENCE_REQUIRED" },
+              });
+            return { success: true };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    const asked: unknown[] = [];
+    const proof = { challengeId: "c-1", signature: "s" };
+    const result = await writeForFrame(client, act("approve-proposal"), {
+      prove: async (subject) => {
+        asked.push(subject);
+        return proof as never;
+      },
+    });
+    expect(asked).toEqual([{ proposalId: PROPOSAL }]);
+    expect(calls).toEqual([
+      { proposalId: PROPOSAL, expectedRevision: 2 },
+      { proposalId: PROPOSAL, expectedRevision: 2, presence: proof },
+    ]);
+    expect(result).toEqual({ status: "approved", data: { result: "applied" } });
+  });
+
   it("an approval naming no revision reaches no door", async () => {
     for (const fingerprint of ["", "latest", "-1", "1.5"]) {
       const { client, calls } = recording({ success: true });
