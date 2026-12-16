@@ -172,7 +172,7 @@ async function seedSession(user: string): Promise<string> {
 /** Every `blocked_by` edge out of a unit, as `<kind>:<id>`, sorted. */
 const waitsOn = (fromType: string, fromId: string) =>
   q<{ to_type: string; to_id: string }>(
-    `select to_type, to_id from links where link_type = 'blocked_by' and from_type = $1 and from_id = $2 order by to_type, to_id`,
+    `select to_type, to_id from links where link_type = 'blocked_by' and state = 'active' and from_type = $1 and from_id = $2 order by to_type, to_id`,
     [fromType, fromId]
   ).then((r) => r.rows.map((x) => `${x.to_type}:${x.to_id}`));
 
@@ -208,9 +208,11 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
-  // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.
+  // `insertDependencyEdge`'s ON CONFLICT target needs its unique index:
+  // partial on ACTIVE links (0535), as on a pod, so a released edge can be
+  // made again.
   await h.client!.exec(
-    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type);`
+    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';`
   );
 }, 120_000);
 

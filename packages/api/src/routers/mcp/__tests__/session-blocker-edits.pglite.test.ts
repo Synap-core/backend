@@ -152,7 +152,7 @@ async function seedSession(
 
 const blockersOf = (sessionId: string) =>
   q<{ to_id: string }>(
-    `select to_id from links where link_type = 'blocked_by' and from_type = 'session' and from_id = $1 order by to_id`,
+    `select to_id from links where link_type = 'blocked_by' and state = 'active' and from_type = 'session' and from_id = $1 order by to_id`,
     [sessionId]
   ).then((r) => r.rows.map((x) => x.to_id));
 
@@ -183,9 +183,11 @@ describe("synap_update_session — blockers on a running session", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
-    // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.
+    // `insertDependencyEdge`'s ON CONFLICT target needs its unique index:
+    // partial on ACTIVE links (0535), as on a pod, so a released edge can be
+    // made again.
     await h.client!.exec(
-      `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type);`
+      `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';`
     );
   }, 120_000);
 

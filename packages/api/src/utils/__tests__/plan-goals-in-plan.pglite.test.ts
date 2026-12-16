@@ -202,8 +202,10 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(migration(f));
   }
+  // Partial on ACTIVE links (0535), as on a pod: an undo puts a released
+  // blocker back as a new live row.
   await h.client!.exec(
-    `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
+    `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );
   // The real column default (0495): the hand-built DDL emits none, and the
   // link door's deletes keep released history by reading `state`.

@@ -132,7 +132,7 @@ vi.mock("../../../middleware/audit-log.js", () => ({
   auditLogMiddleware: async (opts: { next: () => unknown }) => opts.next(),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig, PgDialect, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   proposalPageOnlyReason,
@@ -156,6 +156,7 @@ return r;`;
 const PURE = `const n = Number(args.n ?? 0);
 return { doubled: n * 2 };`;
 
+const DIALECT = new PgDialect();
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
 function ddlFor(table: PgTable): string {
@@ -185,16 +186,20 @@ function ddlFor(table: PgTable): string {
     else if (c.hasDefault && type.endsWith("[]")) def = ` default '{}'`;
     return `"${c.name}" ${type}${pk}${def}`;
   });
-  // The schema's plain unique indexes too: an `on conflict (…)` insert (links'
-  // `idx_links_unique_edge`) needs its target. Partial or expression indexes
-  // are left out; no write here depends on one.
+  // The schema's plain unique indexes too: an `on conflict (…)` insert needs
+  // its target. Links' `idx_links_unique_edge` is partial (ACTIVE links only,
+  // 0535) and the link door's conflict clause names that predicate, so it
+  // keeps it. Other partial or expression indexes are left out; no write here
+  // depends on one.
   const uniques = cfg.indexes.flatMap((idx) => {
     const { unique, where, columns, name } = idx.config;
     const names = columns.map((c) => (c as { name?: unknown }).name);
-    if (!unique || where || !names.every((n) => typeof n === "string"))
-      return [];
+    if (!unique || !names.every((n) => typeof n === "string")) return [];
+    if (where && cfg.name !== "links") return [];
+    const pred = where ? DIALECT.sqlToQuery(where) : null;
+    if (pred && pred.params.length > 0) return [];
     return [
-      `create unique index "${name ?? `${cfg.name}_${names.join("_")}_uidx`}" on "${cfg.name}" (${names.map((n) => `"${n}"`).join(", ")});`,
+      `create unique index "${name ?? `${cfg.name}_${names.join("_")}_uidx`}" on "${cfg.name}" (${names.map((n) => `"${n}"`).join(", ")})${pred ? ` where ${pred.sql}` : ""};`,
     ];
   });
   return [`create table "${cfg.name}" (${cols.join(", ")});`, ...uniques].join(
