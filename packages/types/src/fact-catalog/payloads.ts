@@ -152,6 +152,17 @@ export const SlotTransitionPayload = z.looseObject({
   trackId: id.nullable(),
 });
 
+/** A link's state moved: released or voided (links plan L3). */
+export const LinkTransitionPayload = z.looseObject({
+  ...transitionBase,
+  linkType: z.string(),
+  fromType: z.string(),
+  fromId: id,
+  toType: z.string(),
+  toId: id,
+  replacedBy: id.nullable(),
+});
+
 /** The status watcher's signal (`services/status/watcher.ts` `raise`). */
 export const StatusSignalPayload = z.looseObject({
   /** stuck | late | approaching | hold_review_due | a dev signal. */

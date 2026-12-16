@@ -36,6 +36,7 @@
  * (`review-rows.ts`).
  */
 
+import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TRPCClientError } from "@trpc/client";
@@ -73,6 +74,7 @@ import {
   reviewRowMembers,
   type RowGroup,
   batchOf,
+  expectedRevisionsOf,
   focusedRow,
   liveAskSlot,
   reviewChipCounts,
@@ -202,6 +204,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         proposalType: p.proposalType,
         targetType: p.targetType,
         targetId: p.targetId,
+        targetProfileSlug: (p as { targetProfileSlug?: string | null })
+          .targetProfileSlug,
         viewerCanReview: p.viewerCanReview,
         appName: p.appName,
         agentName: p.agentName,
@@ -209,17 +213,28 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         agentActorName: p.agentActorName,
         principal: p.principal,
         actorKind: p.actorKind,
+        subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
         requestData: p.request?.data,
+        ...(Array.isArray(p.revisionHistory)
+          ? { revision: p.revisionHistory.length }
+          : {}),
       });
     }
     return map;
   }, [pending.data]);
 
+  const viewerUserId = useViewerId();
   const rows = useMemo(
-    () => reviewRows(signals.data?.page?.blocking.rows ?? [], facts),
-    [signals.data, facts]
+    () =>
+      reviewRows(
+        signals.data?.page?.blocking.rows ?? [],
+        facts,
+        Date.now(),
+        viewerUserId
+      ),
+    [signals.data, facts, viewerUserId]
   );
   // Narrowed to a session, the pod-wide count says nothing about its rows.
   const counts = reviewChipCounts(
@@ -331,6 +346,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     try {
       res = await batchApprove.mutateAsync({
         proposalIds,
+        // Bound to the revision the list read: an item that acts on its own
+        // passes the pod only so, one changed since is refused alone
+        // (decision d3bf0b7b).
+        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
         // The sensitive ones are proved up front (proof of presence, W3).
         upFrontIds: proposalIds.filter((id) => {
           const f = facts.get(id);

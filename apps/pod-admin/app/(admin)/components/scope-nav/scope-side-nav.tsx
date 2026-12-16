@@ -74,7 +74,7 @@ import {
   useNavWords,
   useOpenSections,
 } from "../side-nav";
-import { useConsoleRole } from "../side-nav-role";
+import { useConsoleGate, useConsoleRole } from "../side-nav-role";
 import { NAV_ICONS } from "../nav-icons";
 import { SCOPE_NAV_CATALOGS } from "./copy";
 import {
@@ -448,6 +448,7 @@ function ScopeSections({
   onNavigate?: () => void;
 }) {
   const role = useConsoleRole();
+  const opens = useConsoleGate();
   const words = useNavWords();
   const activeSection = activeSectionId(pathname);
   const activePage = activeNavId(pathname);
@@ -455,7 +456,7 @@ function ScopeSections({
   const views = sections
     .map((r) => (r.target.kind === "section" ? r.target.section : null))
     .filter((id): id is SpaceNavSection => id !== null)
-    .map((id) => sectionFor(navSection(id), role))
+    .map((id) => sectionFor(navSection(id), role, opens))
     .filter((v): v is NavSectionView => v !== null)
     .map((v) => scopedSectionView(scope, v));
   return (

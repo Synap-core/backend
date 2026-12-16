@@ -12,7 +12,10 @@
  * when one is drawing everything and carries the room (the founder's review
  * of a pack before it ships), else the pod's bundle. With no room cell (no
  * bundle, an older bundle), and while it cannot run, the read-only
- * transcript (`RoomMessages`) stands in its place, never a blank.
+ * transcript (`RoomMessages`) stands in its place, never a blank. A FAILED
+ * read of the pod's renderers is not "no room": it says so, with Retry,
+ * above the transcript (rule: an empty result and a failed read are
+ * different facts), so the person knows why replying is off.
  */
 
 import {
@@ -25,7 +28,10 @@ import {
   type BundleCellPlacement,
 } from "../../_lib/bundle-cell/placement";
 import { RendererSkeleton } from "../../_lib/object/content/module-frame";
-import { CellByKey } from "../../_lib/object/content/rendered-object";
+import {
+  CellByKey,
+  FailedWithDoor,
+} from "../../_lib/object/content/rendered-object";
 import { useLocalPack } from "../../_lib/object/content/local-pack/local-pack-provider";
 import {
   drawnRead,
@@ -88,8 +94,17 @@ export function ChannelRoom({
   switch (placement.state) {
     case "loading":
       return <RendererSkeleton subject="cell" />;
-    // No room cell here, or its read failed: the transcript, as before.
+    // The read failed: say so, with Retry, above the transcript.
     case "failed":
+      return (
+        <FailedWithDoor
+          subject="cell"
+          failure={placement.failure}
+          retry={() => void status.refetch()}
+          content={transcript}
+        />
+      );
+    // No room cell here: the transcript, as before.
     case "absent":
       return transcript;
     case "cell":

@@ -22,6 +22,9 @@
 import {
   APP_PERSON_WRITE_UNSUPPORTED,
   appPersonWriteAllowed,
+  DESTRUCTIVE_DOOR_REFUSED,
+  DESTRUCTIVE_DOOR_REFUSED_CODE,
+  destructiveDoorAllowed,
   isDelegationDoorAllowed,
   isDelegationDoorRefusal,
   GRANT_DOOR_UNSUPPORTED,
@@ -261,6 +264,19 @@ async function authenticateIsDelegation(
   c.set("keyWorkspaceId", null);
   const refused = await refuseGuestPrincipal(c);
   if (refused) return refused;
+  // A turn of the AI service is never the person at their controls: it
+  // purges nothing, whatever its grant (finding c26c9a96).
+  if (
+    !destructiveDoorAllowed(c.req.method, hubRelativePath(c.req.path), {
+      keyType: "is_internal",
+      agentUserId: delegation.agentUserId ?? null,
+    })
+  ) {
+    return c.json(
+      { error: DESTRUCTIVE_DOOR_REFUSED, code: DESTRUCTIVE_DOOR_REFUSED_CODE },
+      403
+    );
+  }
   // The turn's grant. FAIL CLOSED: a claim that does not parse is refused, never widened to `*`; a paused Synap AI is
   // refused; a ceiling that cannot be read throws (a failed read is not "none").
   //  1. A turn that names the person's Synap AI (`act.sub`, `resolveSynapAiCeiling` applies) reads under the ceiling
@@ -728,6 +744,28 @@ export const hubAuthMiddleware = async (
     // Guest containment: evaluated on the FINAL principal (after every remap).
     const refusedKey = await refuseGuestPrincipal(c);
     if (refusedKey) return refusedKey;
+    // Destructive doors (a hard purge of a space or a project): only the
+    // person's own key with unrestricted access, never an agent's, an app's,
+    // a service's or an integration's (finding c26c9a96). Read on the FINAL
+    // principal, after every remap above.
+    if (
+      !destructiveDoorAllowed(c.req.method, rel, {
+        keyType: keyRecord.keyType,
+        keyHubId: keyRecord.hubId ?? null,
+        principalKind: keyIdentity.principal.kind,
+        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+        externalUserId: subTokenResolved ? "external" : null,
+        grant: keyIdentity.grant,
+      })
+    ) {
+      return c.json(
+        {
+          error: DESTRUCTIVE_DOOR_REFUSED,
+          code: DESTRUCTIVE_DOOR_REFUSED_CODE,
+        },
+        403
+      );
+    }
     // Request write facts for the floors below: D8 probe key, D6 agent principal
     // (read AFTER every remap above set it). A plain human key enters no scope.
     // C1: the calling client, so an agent write without `X-Session-Id` groups

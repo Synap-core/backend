@@ -3130,6 +3130,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "home",
     addedBy: "0512_agent_template_home.sql",
   },
+  // Whether a template is Synap's own (0526): the roster and the agent
+  // templates door read it, so its absence would 500 both.
+  {
+    table: "agent_templates",
+    column: "official",
+    addedBy: "0526_agent_templates_official.sql",
+  },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {
     table: "agent_duties",
@@ -3826,6 +3833,25 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Ownership floor (0528): a pod has exactly one owner. Without this trigger
+  // a second `owner` row in the pod-admin space is accepted silently, and
+  // "who owns this pod" has two answers (founder, 15 Dec 2026).
+  const oneOwner = await sql<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_trigger
+       WHERE tgname = 'trg_pod_admin_one_owner'
+         AND NOT tgisinternal
+    ) AS present
+  `;
+  if (!oneOwner[0]?.present) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the one-owner trigger " +
+        "'trg_pod_admin_one_owner' is missing (migration " +
+        "0528_pod_admin_one_owner.sql). A pod could get a second owner; the " +
+        "pod refuses to start."
     );
   }
 

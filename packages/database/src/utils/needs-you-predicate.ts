@@ -381,6 +381,62 @@ export function sessionAgentWorkedSinceSql(s: string, since: SQL): SQL {
          AND ny_we.timestamp > ${since}))`;
 }
 
+/**
+ * SQL boolean, never NULL: the session aliased `s` has agent ACTIVITY at or
+ * after `since` (SQL timestamptz). The same answer as
+ * `coalesce(sessionLastAgentActivitySql(s) >= since, false)`: the newest of
+ * the terms (every agent post but a coordination post, an agent proposal, any
+ * agent event, a turn) is at or after `since` exactly when one of them has a
+ * row there. `>=` because the class tests `< since` for Stopped. Bounded like
+ * {@link sessionAgentWorkedSinceSql}, for the readers that only ask whether a
+ * session moved since a cutoff. It is a second spelling of the Activity
+ * clock ({@link sessionLastAgentActivitySql}): change one, change both. Two
+ * tests hold them equal: `needs-you-worked-since.pglite.test.ts` (the clock
+ * at three cutoffs) and the rule's parity tripwire
+ * (`needs-you-predicate.parity.pglite.test.ts`, "openSessionStoppedSql ===
+ * needsYouSessionClass").
+ */
+export function sessionAgentActedSinceSql(s: string, since: SQL): SQL {
+  return drizzleSql`(EXISTS (SELECT 1 FROM messages ny_am
+       WHERE ny_am.channel_id = ${col(s, "channel_id")}
+         AND ny_am.timestamp >= ${since}
+         AND ny_am.author_type = ${MessageAuthorType.AI_AGENT}
+         AND ${notCoordinationPost("ny_am")})
+    OR EXISTS (SELECT 1 FROM chat_turns ny_at
+       WHERE ny_at.channel_id = ${col(s, "channel_id")}
+         AND ny_at.updated_at >= ${since})
+    OR EXISTS (SELECT 1 FROM proposals ny_ap
+       WHERE ny_ap.session_id = ${col(s, "id")}
+         AND ny_ap.agent_user_id IS NOT NULL
+         AND ny_ap.created_at >= ${since})
+    OR EXISTS (SELECT 1 FROM events ny_ae
+       WHERE ny_ae.session_id = ${col(s, "id")}
+         AND ny_ae.agent_user_id IS NOT NULL
+         AND ny_ae.timestamp >= ${since}))`;
+}
+
+/**
+ * SQL boolean, never NULL: the OPEN session aliased `s` reads Stopped at
+ * `now` — `needsYouSessionClassSql(s, now) = 'stopped'` for a session whose
+ * status is not ended, asked as a yes/no: `GREATEST(activity, started_at)`
+ * is before the cutoff exactly when no activity is at or after it AND the
+ * start is before it (or, with no start, some activity exists at all: no
+ * readable clock is never Stopped). The bounded read answers the first half;
+ * only a session with no `started_at` reads its clock unbounded (the CASE
+ * keeps the other arm from running it; none on the founder's pod, 15 Dec
+ * 2026). A second spelling of {@link needsYouSessionClassSql}'s Stopped arm:
+ * the rule's parity tripwire (`needs-you-predicate.parity.pglite.test.ts`)
+ * holds it equal to the class and to `needsYouSessionClass` on every fixture.
+ */
+export function openSessionStoppedSql(s: string, now: Date): SQL {
+  const cutoff = at(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS);
+  return drizzleSql`(NOT ${sessionAgentActedSinceSql(s, cutoff)}
+    AND CASE WHEN ${col(s, "started_at")} IS NOT NULL
+             THEN ${col(s, "started_at")} < ${cutoff}
+             ELSE ${sessionLastAgentActivitySql(s)} IS NOT NULL
+        END)`;
+}
+
 /** SQL boolean: an IS turn is running in the room of the session aliased `s`. */
 export function sessionTurnInFlightSql(s: string): SQL {
   return drizzleSql`EXISTS (
@@ -392,7 +448,10 @@ export function sessionTurnInFlightSql(s: string): SQL {
 
 /**
  * SQL text: `needsYouSessionClass` — `'stopped' | 'working' | 'live'` for the
- * session aliased `s`, at `now`. The agent evidence is measured ONCE.
+ * session aliased `s`, at `now`. The agent evidence is measured ONCE. Its
+ * Stopped arm has a bounded twin for open sessions,
+ * {@link openSessionStoppedSql} (the reaper's): a change here goes red in
+ * the parity tripwire until the twin follows.
  */
 export function needsYouSessionClassSql(
   s: string,
@@ -458,6 +517,7 @@ function commitmentSql(): SQL {
  * SQL text: `classifyOwedAsk` for the slot aliased `slot` on the session
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
+ * PARKED slot (A4 check 3, `parkedAt`) is in no list; on a
  * stopped session only an ask that ends with it is Stopped
  * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
  * Review later (decision a93a7086) unless it blocks an open PR; a deliverable
@@ -483,6 +543,9 @@ export function needsYouSlotClassSql(
   return drizzleSql`(CASE
       WHEN NOT (${owedSlotPredicateIn(col(s, "expected_outputs"))}) THEN NULL
       WHEN ${plannedSessionSql(s)} THEN NULL
+      -- Parked (A4 check 3, \`isParked\`): owed, in no list.
+      WHEN coalesce(jsonb_typeof(slot->'parkedAt') = 'string'
+        AND slot->>'parkedAt' <> '', false) THEN NULL
       WHEN NOT ${realAskerSql()} THEN 'from_system'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
@@ -572,8 +635,11 @@ export function sessionStoppedOnItsAsksWhere(
   now: Date = new Date(),
   s: string = "focus_sessions"
 ): SQL {
+  // `needsYouSessionClassSql(s, now) = 'stopped'` for an open session, read
+  // bounded (`openSessionStoppedSql`): the unbounded clock cost the hourly
+  // reaper ~2.4 s a tick on the founder's pod (15 Dec 2026).
   return drizzleSql`(${col(s, "status")} IN ('active', 'paused')
-    AND ${needsYouSessionClassSql(s, now)} = 'stopped'
+    AND ${openSessionStoppedSql(s, now)}
     AND EXISTS (SELECT 1 FROM ${slotsOf(s)} WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))})
     AND NOT EXISTS (
       SELECT 1 FROM ${slotsOf(s)}

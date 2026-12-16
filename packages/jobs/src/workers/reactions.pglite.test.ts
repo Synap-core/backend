@@ -221,6 +221,41 @@ describe("the reactor", () => {
       reactionsReactor.match!({ ...payload, subjectType: "track" } as never)
     ).toBe(false);
   });
+
+  it("a thing's own close queues a job (recurring items); a role's close or a move between closed options does not", () => {
+    const close = {
+      subjectType: "entity",
+      action: "transition",
+      subjectId: "e1",
+      userId: "u1",
+      eventId: "t-7",
+      data: {
+        transitionId: "t-7",
+        to: "done",
+        category: "done",
+        fromCategory: "active",
+        role: null,
+      },
+    };
+    expect(reactionsReactor.match!(close as never)).toBe(true);
+    expect(
+      reactionsReactor.match!({
+        ...close,
+        data: { ...close.data, role: "client" },
+      } as never)
+    ).toBe(false);
+    expect(
+      reactionsReactor.match!({
+        ...close,
+        data: {
+          ...close.data,
+          to: "dropped",
+          category: "lost",
+          fromCategory: "done",
+        },
+      } as never)
+    ).toBe(false);
+  });
 });
 
 describe("default 4: a run that stops early goes to Needs you", () => {

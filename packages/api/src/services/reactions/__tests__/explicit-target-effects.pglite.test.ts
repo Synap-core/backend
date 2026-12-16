@@ -131,6 +131,7 @@ import { resumeEffect, resumeReactionEffect } from "../resume-effect.js";
 import { closeAskReactionEffect } from "../close-ask-effect.js";
 import { runFlowReactionEffect } from "../run-flow-effect.js";
 import { startPlaybookReactionEffect } from "../start-playbook-effect.js";
+import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -251,6 +252,9 @@ beforeEach(() => {
     closeAskReactionEffect,
     runFlowReactionEffect,
     startPlaybookReactionEffect,
+    // The pod's built-ins are always on: a thing's close also reaches the
+    // recurring-items rule, which plans nothing for a thing with no repeat.
+    createNextOccurrenceReactionEffect,
   ]) {
     registerReactionEffect(e);
   }

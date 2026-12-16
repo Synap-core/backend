@@ -10,7 +10,7 @@
 import type { Capability } from "@synap/playbooks";
 import { verbType } from "./capability-catalog.js";
 import { runPosture } from "./run-posture.js";
-import { declaredReadOnly } from "./capability-drift.js";
+import { declaredReadRunsUnasked } from "./capability-drift.js";
 import { isVerbLaunchable } from "./verb-launchable.js";
 import type { CapabilityNextAction } from "./capability-enable-link.js";
 
@@ -181,6 +181,7 @@ export function projectWithSource(
       const skill = capability as Capability & {
         skillKind?: string | null;
         skillMetadata?: Record<string, unknown> | null;
+        skillCallSendsBody?: boolean;
       };
       actions.push({
         source: capability,
@@ -194,7 +195,11 @@ export function projectWithSource(
           governance: runPosture({
             verbId: capability.name,
             skillKind: skill.skillKind,
-            declaredReadOnly: declaredReadOnly(skill.skillMetadata),
+            declaredReadOnly: declaredReadRunsUnasked({
+              kind: skill.skillKind,
+              sendsBody: skill.skillCallSendsBody,
+              metadata: skill.skillMetadata,
+            }),
           }),
           enabled: true,
           // Direction for the Synap Core builtins too — the same `verbType` the

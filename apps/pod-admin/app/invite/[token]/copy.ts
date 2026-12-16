@@ -21,6 +21,12 @@ export const en = {
   "done.signInAs":
     "Sign in to {where} as {email}{way, select, passkey { with your passkey.} password { with your company’s Synap password.} synap_cloud { with Synap Cloud.} other {.}}",
   "done.yourSynap": "your company’s Synap",
+  // An ownership invite ("Change the owner", founder 15 Dec 2026).
+  "owner.title": "Become the owner",
+  "owner.line":
+    "{inviter} invited you to own this pod. You’ll become the owner of {where}, and {inviter} will stay as an admin.",
+  "owner.joined": "You now own {where}",
+  "owner.thisPod": "this pod",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -37,6 +43,11 @@ export const fr: Catalog<typeof en> = {
   "done.signInAs":
     "Connectez-vous sur {where} avec l’adresse {email}{way, select, passkey { et votre clé d’accès.} password { et le mot de passe du Synap de votre entreprise.} synap_cloud { via Synap Cloud.} other {.}}",
   "done.yourSynap": "le Synap de votre entreprise",
+  "owner.title": "Devenir propriétaire",
+  "owner.line":
+    "{inviter} vous invite à devenir propriétaire de ce pod. Vous deviendrez propriétaire de {where}, et {inviter} restera administrateur.",
+  "owner.joined": "Vous êtes propriétaire de {where}",
+  "owner.thisPod": "ce pod",
 };
 
 /** The invite page's translator, in the ambient catalog locale. */

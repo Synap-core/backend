@@ -34,6 +34,7 @@
  * says beside them that the refresh failed.
  */
 
+import { useViewerId } from "../../../../lib/viewer-id";
 import { useState } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
@@ -100,6 +101,7 @@ import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
   runSweep,
+  sweepMarkOf,
   sweepPlan,
   type SweepPlan,
   type SweepRow,
@@ -370,10 +372,46 @@ function CriterionVerdictButtons({
   };
 
   return (
-    <div className="mt-1 flex flex-col gap-2">
+    <div className="mt-1">
+      <GradeButtons
+        // A grade ask's option key IS its value (`askOptionKey`): pass / fail.
+        options={control.options}
+        busy={answer.isPending}
+        note={note}
+        onNote={setNote}
+        onGrade={grade}
+        failure={failure}
+      />
+    </div>
+  );
+}
+
+/**
+ * The ONE look of a Pass / Fail grade: its two buttons, a note on demand,
+ * and the failure. The two grade doors stay apart (an escalated slot's
+ * answer, `answerOutput`; the owner's own verdict, `grade`): only the UI and
+ * its words are shared.
+ */
+function GradeButtons({
+  options,
+  busy,
+  note,
+  onNote,
+  onGrade,
+  failure,
+}: {
+  options: readonly { key: string; label: string }[];
+  busy: boolean;
+  note: string | null;
+  onNote: (note: string | null) => void;
+  onGrade: (key: string) => void;
+  failure: string | null;
+}) {
+  const t = objectViewsT();
+  return (
+    <div data-grade-buttons="" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {control.options.map((o) => {
-          // A grade ask's option key IS its value (`askOptionKey`): pass / fail.
+        {options.map((o) => {
           const pass = o.key === "pass";
           return (
             <Button
@@ -385,8 +423,8 @@ function CriterionVerdictButtons({
               startContent={
                 pass ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />
               }
-              isDisabled={answer.isPending}
-              onPress={() => grade(o.key)}
+              isDisabled={busy}
+              onPress={() => onGrade(o.key)}
             >
               {o.label}
             </Button>
@@ -397,21 +435,21 @@ function CriterionVerdictButtons({
             size="sm"
             radius="md"
             variant="light"
-            isDisabled={answer.isPending}
-            onPress={() => setNote("")}
+            isDisabled={busy}
+            onPress={() => onNote("")}
           >
-            Add a note
+            {t("act.grade.note")}
           </Button>
         )}
       </div>
       {note !== null && (
         <Input
           size="sm"
-          aria-label="Note with your grade"
-          placeholder="Why (optional), sent with Pass or Fail"
+          aria-label={t("act.grade.noteLabel")}
+          placeholder={t("act.grade.notePlaceholder")}
           value={note}
-          onValueChange={setNote}
-          isDisabled={answer.isPending}
+          onValueChange={onNote}
+          isDisabled={busy}
           autoFocus
         />
       )}
@@ -655,56 +693,20 @@ function CriterionVerdict({
   };
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[12px] text-foreground/65">
+      <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
         {t("act.grade.ask")}
       </span>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          radius="md"
-          variant="flat"
-          color="success"
-          startContent={<Check className="h-4 w-4" />}
-          isDisabled={grade.isPending}
-          onPress={() => send("pass")}
-        >
-          {t("act.grade.pass")}
-        </Button>
-        <Button
-          size="sm"
-          radius="md"
-          variant="flat"
-          color="danger"
-          startContent={<X className="h-4 w-4" />}
-          isDisabled={grade.isPending}
-          onPress={() => send("fail")}
-        >
-          {t("act.grade.fail")}
-        </Button>
-        {note === null && (
-          <Button
-            size="sm"
-            radius="md"
-            variant="light"
-            isDisabled={grade.isPending}
-            onPress={() => setNote("")}
-          >
-            {t("act.grade.note")}
-          </Button>
-        )}
-      </div>
-      {note !== null && (
-        <Input
-          size="sm"
-          aria-label={t("act.grade.noteLabel")}
-          placeholder={t("act.grade.notePlaceholder")}
-          value={note}
-          onValueChange={setNote}
-          isDisabled={grade.isPending}
-          autoFocus
-        />
-      )}
-      {failure && <ErrorNote message={failure} />}
+      <GradeButtons
+        options={[
+          { key: "pass", label: t("act.grade.pass") },
+          { key: "fail", label: t("act.grade.fail") },
+        ]}
+        busy={grade.isPending}
+        note={note}
+        onNote={setNote}
+        onGrade={(key) => send(key === "pass" ? "pass" : "fail")}
+        failure={failure}
+      />
     </div>
   );
 }
@@ -765,10 +767,14 @@ export function ProposedChangesSection({
   const sensitivity = usePodSensitivity();
   const utils = trpc.useUtils();
   const [all, setAll] = useState(false);
+  const [allApart, setAllApart] = useState(false);
   const [failures, setFailures] = useState<FailedItem[]>([]);
   useReauthOnUnauthorized(list.error);
   const t = objectViewsT();
-  const title = set ? t("set.heading") : "Proposed changes";
+  /* Every change asked during this work, never "Proposed changes": the
+     header's chip counts the changes to the work itself, a different
+     population (review 0d30741a: "1 proposed change" beside "10 waiting"). */
+  const title = set ? t("set.heading") : t("proposed.heading");
 
   // Waits for the work read too, so a gate it draws never flashes here first.
   if (list.isLoading || drawnAbove === "pending") return null;
@@ -811,6 +817,9 @@ export function ProposedChangesSection({
   const apart = new Set(plan.apart.map((a) => a.row.id));
   const sweepable = items.filter((p) => !apart.has(p.id));
   const shown = all ? sweepable : sweepable.slice(0, PROPOSALS_SHOWN);
+  const apartShown = allApart
+    ? plan.apart
+    : plan.apart.slice(0, PROPOSALS_SHOWN);
   const headingOf = new Map(
     items.map((p) => [
       p.id,
@@ -822,11 +831,14 @@ export function ProposedChangesSection({
     <SectionCard
       variant="flat"
       title={title}
-      hint={`${items.length}${more} waiting for review`}
+      hint={t("proposed.waiting", { n: `${items.length}${more}` })}
       actions={
         plan.sweep.length > 0 && (
           <ApproveAllButton
             plan={plan}
+            needsInput={
+              plan.apart.filter((a) => a.reason === "needs_input").length
+            }
             titleOf={(id) => headingOf.get(id) ?? id}
             onDone={(failed) => {
               setFailures(failed);
@@ -856,9 +868,17 @@ export function ProposedChangesSection({
       )}
       {sweepable.length > 0 && (
         <ul className="flex flex-col">
-          {shown.map((p) => (
-            <ProposedRow key={p.id} proposal={p} />
-          ))}
+          {shown.map((p) => {
+            // Taken by Approve all; the mark is for the reader only.
+            const mark = sweepMarkOf(p);
+            return (
+              <ProposedRow
+                key={p.id}
+                proposal={p}
+                note={mark ? t(`sweep.hold.${mark}`) : undefined}
+              />
+            );
+          })}
         </ul>
       )}
       {!all && sweepable.length > PROPOSALS_SHOWN && (
@@ -867,16 +887,24 @@ export function ProposedChangesSection({
           {more}
         </button>
       )}
+      {/* The rest, under a sub-heading of the same card (one surface per
+        level), capped like the list above. "Not part of Approve all" only
+        when there is an Approve all to be left out of. */}
       {plan.apart.length > 0 && (
-        <SectionCard
-          variant="flat"
-          className="mt-2"
-          title={t("sweep.apart")}
-          count={plan.apart.length}
-          hint={t("sweep.apartHint")}
-        >
+        <div data-sweep-apart="" className="mt-2 flex flex-col gap-1">
+          <h3 className="text-[length:var(--synap-text-sm)] font-medium text-foreground">
+            {t("sweep.apart")}{" "}
+            <span className="font-normal text-foreground/60">
+              {plan.apart.length}
+            </span>
+          </h3>
+          {plan.sweep.length > 0 && (
+            <p className="text-[length:var(--synap-text-xs)] text-foreground/65">
+              {t("sweep.apartHint")}
+            </p>
+          )}
           <ul className="flex flex-col">
-            {plan.apart.map(({ row, reason }) => (
+            {apartShown.map(({ row, reason }) => (
               <ProposedRow
                 key={row.id}
                 proposal={row}
@@ -884,7 +912,16 @@ export function ProposedChangesSection({
               />
             ))}
           </ul>
-        </SectionCard>
+          {!allApart && plan.apart.length > PROPOSALS_SHOWN && (
+            <button
+              type="button"
+              onClick={() => setAllApart(true)}
+              className={`self-start ${DOOR}`}
+            >
+              {t("proposed.showAll", { n: plan.apart.length })}
+            </button>
+          )}
+        </div>
       )}
     </SectionCard>
   );
@@ -903,6 +940,7 @@ function ProposedRow({
   /** Why it is not in Approve all. */
   note?: string;
 }) {
+  const viewerUserId = useViewerId();
   const payload = p.request?.data ?? p.data;
   const { heading } = proposalHeading(p, payload);
   const kind = proposalSubjectKind(p, payload);
@@ -932,7 +970,7 @@ function ProposedRow({
         <span className="text-[12px] text-foreground/65">
           {[
             kindLabel(kind),
-            proposalRequester(p),
+            proposalRequester(p, { viewerUserId }),
             formatRelative(p.createdAt, { empty: "" }),
             note,
           ]
@@ -959,10 +997,13 @@ function ProposedRow({
  */
 function ApproveAllButton({
   plan,
+  needsInput,
   titleOf,
   onDone,
 }: {
   plan: SweepPlan<SweepRow>;
+  /** Left out because each needs the person's input: said in the receipt. */
+  needsInput: number;
   titleOf: (id: string) => string;
   onDone: (failures: FailedItem[]) => void;
 }) {
@@ -987,6 +1028,7 @@ function ApproveAllButton({
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          needsInput,
         })
       );
     }

@@ -430,6 +430,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: an invitation the invitee redeems with their own sign-in",
     "routers/workspaces/invites.ts regenerateInvite":
       "replaces an invitation link (the old one stops)",
+    "routers/workspaces/invites.ts changeOwner":
+      "FOUNDER: the owner offers the pod to an email; nothing moves until that person accepts with their own sign-in (founder, 15 Dec 2026, asked for a fresh sign-in)",
+    "routers/workspaces/invites.ts setPodAdmin":
+      "FOUNDER: the owner makes or removes a pod admin (owner only, founder 15 Dec 2026)",
   };
 
   /**

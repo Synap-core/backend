@@ -491,3 +491,18 @@ describe("the grace window (18 Nov 2026)", () => {
     ).toBeNull();
   });
 });
+
+describe("presenceApprovalSetDigest — what one bulk approve's proof signs (decision d3bf0b7b)", () => {
+  it("is the same whatever order the set is listed in, and changes with any id or revision", async () => {
+    const { presenceApprovalSetDigest, presenceApprovalSetSubject } =
+      await import("./index.js");
+    const a = await presenceApprovalSetDigest({ p1: 0, p2: 3 });
+    expect(await presenceApprovalSetDigest({ p2: 3, p1: 0 })).toBe(a);
+    expect(await presenceApprovalSetDigest({ p1: 0, p2: 4 })).not.toBe(a);
+    expect(await presenceApprovalSetDigest({ p1: 0 })).not.toBe(a);
+    expect(await presenceApprovalSetDigest({ p1: 0, p2: 3, p3: 0 })).not.toBe(
+      a
+    );
+    expect(presenceApprovalSetSubject(a)).toBe(`approvals:${a}`);
+  });
+});

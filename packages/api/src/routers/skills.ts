@@ -69,6 +69,11 @@ import {
   skillExecFieldsChanged,
 } from "../services/capabilities/skill-exec-fields.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
+import {
+  assertUnchangedSinceBase,
+  editBaseOf,
+  type EditBase,
+} from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
 import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
@@ -536,6 +541,22 @@ function isDefinitionApplier(ctx: unknown): boolean {
     ctx !== null &&
     (ctx as Record<symbol, unknown>)[SKILL_DEFINITION_APPLIER] === true
   );
+}
+
+/**
+ * The base of a skill edit: the fingerprint of every column it writes and of
+ * every metadata key it patches, as the skill stands when the edit is filed.
+ */
+function skillEditBase(
+  existing: Record<string, unknown>,
+  columnPatch: Record<string, unknown>,
+  metadataPatch: Record<string, unknown> | undefined
+): EditBase {
+  const paths = [
+    ...Object.keys(columnPatch).filter((k) => columnPatch[k] !== undefined),
+    ...Object.keys(metadataPatch ?? {}).map((k) => `metadata.${k}`),
+  ];
+  return editBaseOf(existing, paths);
 }
 
 export const skillsRouter = router({
@@ -1727,6 +1748,13 @@ export const skillsRouter = router({
         metadata: z.record(z.string(), z.unknown()).optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
+        /**
+         * The base this edit was proposed on (`services/proposals/edit-base`):
+         * stamped by the gate when it files the proposal, so the approval's
+         * replay writes only if the touched fields still hold those values.
+         * `__`: server-stamped, never drawn on the review card.
+         */
+        __editBase: z.record(z.string(), z.string()).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1740,6 +1768,7 @@ export const skillsRouter = router({
         reasoning,
         metadata: metadataPatch,
         requiredToolIds: requestedToolIds,
+        __editBase: filedBase,
         ...updateData
       } = input;
 
@@ -1868,6 +1897,10 @@ export const skillsRouter = router({
           id,
           ...updateData,
           ...(metadataPatch ? { metadata: metadataPatch } : {}),
+          // The base the approval is checked against (lost update, 3e98af1b).
+          __editBase:
+            filedBase ??
+            skillEditBase(existingSkill, updateData, metadataPatch),
           // Replayed by the `skill/update` executor (procedure input); the
           // names are display-only and stripped by this input schema.
           ...(requiredToolIds !== undefined
@@ -1962,26 +1995,54 @@ export const skillsRouter = router({
       > & { providerSpec?: ProviderVerbSpec };
 
       // 2. Direct DB operation
-      const [_updated] = await db
-        .update(skills)
-        .set({
-          ...columnPatch,
-          // Shallow-merge the metadata patch onto the existing bag (never replace)
-          // — same semantics as views/automations update.
-          ...(metadataPatch
-            ? {
-                metadata: {
-                  ...((existingSkill.metadata as Record<string, unknown>) ??
-                    {}),
-                  ...metadataPatch,
-                },
-              }
-            : {}),
-          ...(execChanged ? { approved: false } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(skills.id, id))
-        .returning();
+      const writeSkillRow = (
+        exec: Pick<typeof db, "update">,
+        currentMetadata: unknown
+      ) =>
+        exec
+          .update(skills)
+          .set({
+            ...columnPatch,
+            // Shallow-merge the metadata patch onto the existing bag (never
+            // replace) — same semantics as views/automations update.
+            ...(metadataPatch
+              ? {
+                  metadata: {
+                    ...((currentMetadata as Record<string, unknown>) ?? {}),
+                    ...metadataPatch,
+                  },
+                }
+              : {}),
+            ...(execChanged ? { approved: false } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(skills.id, id))
+          .returning();
+
+      // An approved proposal carries its base: re-read the row under a lock and
+      // write only if the touched fields still hold it, so a second approval
+      // never erases the first (finding 3e98af1b). No base: as before.
+      const [_updated] = filedBase
+        ? await db.transaction(async (tx) => {
+            const [current] = await tx
+              .select()
+              .from(skills)
+              .where(eq(skills.id, id))
+              .for("update");
+            if (!current) {
+              throw new TRPCError({
+                code: "NOT_FOUND",
+                message: "Skill not found",
+              });
+            }
+            assertUnchangedSinceBase(
+              "skill",
+              current as unknown as Record<string, unknown>,
+              filedBase
+            );
+            return writeSkillRow(tx, current.metadata);
+          })
+        : await writeSkillRow(db, existingSkill.metadata);
 
       if (requiredToolIds !== undefined) {
         await replaceSkillRequiredTools({

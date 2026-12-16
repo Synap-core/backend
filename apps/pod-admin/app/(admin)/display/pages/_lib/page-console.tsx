@@ -38,6 +38,7 @@ import {
   ObjectConsole,
   type ConsoleBack,
 } from "../../_lib/console/object-console";
+import { useKeptFilters } from "../../_lib/console/use-console-query";
 import { displayTabHref } from "../../_lib/display-tabs";
 import { FOCUS_OUTLINE } from "../../_lib/focus";
 import { CATALOGS } from "./copy";
@@ -69,6 +70,7 @@ export function PageConsole({
   spaceWord: (workspaceId: string | null) => string;
 }) {
   const t = useT(CATALOGS);
+  const keep = useKeptFilters();
   const [view, setView] = useState<PageView>("preview");
   const query = trpc.documents.get.useQuery(
     { documentId: id, format: "raw" },
@@ -221,7 +223,7 @@ export function PageConsole({
                 </p>
               )}
               <Link
-                href={displayTabHref("surfaces")}
+                href={displayTabHref("surfaces", keep)}
                 className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
               >
                 {t("attached.open")}

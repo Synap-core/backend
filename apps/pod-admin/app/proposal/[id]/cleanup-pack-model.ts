@@ -66,15 +66,26 @@ export interface PackItemFact {
   value: number | string | null;
 }
 
+/**
+ * What a group of rows does: a cleanup action, or an update pack's one
+ * group (`update-pack-model.ts`: the same review, its items field changes).
+ */
+export type PackGroupAction =
+  CleanupPackAction | LegacyCleanupPackAction | "update_entities";
+
 export interface CleanupPackRow {
   ref: string;
-  action: CleanupPackAction | LegacyCleanupPackAction;
-  subject: ReadCleanupPackItem["subject"];
+  action: PackGroupAction;
+  /** Read from a cleanup item, or an update pack item (its kind a profile). */
+  subject: Pick<ReadCleanupPackItem["subject"], "id" | "name"> & {
+    kind: string;
+  };
   /** The subject's page, or null when pod admin has none for its kind. */
   href: string | null;
   /** The one-glance evidence line, ending with the analysis claim when an agent filed it. */
   reasonLine: string;
-  origin: CleanupItemOrigin;
+  /** Who found it; null for an item an agent filed as a plain change. */
+  origin: CleanupItemOrigin | null;
   facts: PackItemFact[];
   /** Only a person's approval applies it: an automatic approval refuses it. */
   humanOnly: boolean;
@@ -87,7 +98,7 @@ export interface CleanupPackRow {
 }
 
 export interface CleanupPackGroup {
-  action: CleanupPackAction | LegacyCleanupPackAction;
+  action: PackGroupAction;
   /** "Merge 2 duplicate entities", from the one heading door. */
   heading: string;
   rows: CleanupPackRow[];
@@ -96,6 +107,8 @@ export interface CleanupPackGroup {
 export interface CleanupPackReview {
   /** The pack waits: each item's decision can still change. */
   decidable: boolean;
+  /** The decisions an item offers: an update pack has no "keep as it is". */
+  decisions: readonly PackItemDecision[];
   /** The pack was applied: rows carry outcomes, applied ones may be undone. */
   applied: boolean;
   groups: CleanupPackGroup[];
@@ -193,6 +206,7 @@ export function deriveCleanupPackReview(
   const kept = rows.filter((r) => r.decision === "keep").length;
   return {
     decidable: status === "pending",
+    decisions: PACK_ITEM_DECISIONS,
     applied,
     groups,
     rows,

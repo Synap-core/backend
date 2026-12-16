@@ -346,7 +346,9 @@ describe("the switch as an object header's ⋯ menu (page grammar §5)", () => {
   it("is the ⋯ button: no named chip on the row, the choices inside", () => {
     const m = menu();
     expect(m).toContain('data-renderer-switch="menu"');
-    expect(m).toContain("More: drawn by Board");
+    // The button says what it is; the renderer's name is inside the menu.
+    expect(m).toContain('aria-label="More"');
+    expect(m).not.toContain("drawn by");
     // The choices live in the menu, not as a labelled header button.
     const row = m.slice(0, m.indexOf("data-menu"));
     expect(row).not.toContain(">Board<");
@@ -358,7 +360,7 @@ describe("the switch as an object header's ⋯ menu (page grammar §5)", () => {
     menu();
     actions.onAction?.("basic");
     const m = menu();
-    expect(m).toContain("More: drawn by Basic, not your default");
+    expect(m).toContain('aria-label="More: not your default look"');
     const items = m.slice(m.indexOf("data-menu"));
     expect(items).toContain("Not your default");
     expect(items).toContain("Reset");

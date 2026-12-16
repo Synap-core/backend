@@ -548,6 +548,7 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       version: null,
       wake: officialAgentTemplateOf("claude-code")!.spec.wake,
       run: null,
+      official: true,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
       slug: "codex",
@@ -555,6 +556,7 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       version: null,
       wake: officialAgentTemplateOf("codex")!.spec.wake,
       run: null,
+      official: true,
     });
     // A type that names no template: none, never a guess.
     for (const id of [HOUSE, BOUND, NEVER]) expect(row(id).template).toBeNull();

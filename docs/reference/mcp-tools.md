@@ -859,6 +859,7 @@ Put ONE thing in front of the PERSON: a question only they can answer, a choice,
 | `ask`           | object           | yes      | HOW the person answers (shapes: synap_load_skill("system/synap/asks")). mode: confirm {prompt, yes?, no?} \| choose {options 1-8, at most one recommended} \| form {form:{fields}} \| act {steps, url?} \| provide {provide:{kind: connection\|file\|secret}}. |
 | `why`           | string           | no       | ONE line: why it needs the person (what is missing), never a repeat of the question.                                                                                                                                                                           |
 | `unblocks`      | string           | no       | ONE line: what moves once they answer ('the EU launch deploy').                                                                                                                                                                                                |
+| `subjectKey`    | string           | no       |                                                                                                                                                                                                                                                                |
 | `blockedReason` | enum             | no       | What kind of thing unblocks you. Default from the ask: decision (confirm/choose/form), physical (act, a file), credential (a secret or a connection). One of: `credential`, `permission`, `capability`, `policy`, `decision`, `physical`.                      |
 | `ref`           | object \| object | no       | Where to go for it: {"kind":"entity\|document\|view\|cell\|automation\|playbook","id":"<uuid>"} in the pod, or {"url":"https://..."}. Refused if you cannot see the object.                                                                                    |
 | `urgency`       | enum             | no       | A hint: now \| today (default) \| whenever. None RAISES the pod's priority: now ranks as today, whenever lower. One of: `now`, `today`, `whenever`.                                                                                                            |
@@ -1001,13 +1002,21 @@ No parameters.
 
 **Get a timeline** · Group: `sessions` · readOnlyHint: true · openWorldHint: false
 
-What happened to a goal, a session or a pull request, newest first — read-only. Name exactly ONE: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, its status moves with their `hold`, the dev facts of its PRs and devbox jobs: pr_opened / pr_merged / pr_closed, checks_finished; its decisions and asks; its chain: stage_moved, child_started, runner_seen, room_post (one line, never the body: open the room at refs.messageId)) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event: `id`, `kind`, `at` (when it HAPPENED), `recordedAt` only when the pod recorded it a second or more later (a backdated move, a late webhook), `actor` (named by the pod) and `refs` (doors: sessionId, proposalId, url, messageId, channelId, runnerId). `truncated` = older events exist.
+What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.
 
-| Parameter   | Type   | Required | Description                                       |
-| ----------- | ------ | -------- | ------------------------------------------------- |
-| `goalId`    | string | no       | A goal (track) id.                                |
-| `sessionId` | string | no       | A focus session id.                               |
-| `pr`        | string | no       | A pull request: `owner/name#n` or its GitHub url. |
+| Parameter      | Type          | Required | Description                                                                                            |
+| -------------- | ------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `goalId`       | string        | no       |                                                                                                        |
+| `sessionId`    | string        | no       |                                                                                                        |
+| `pr`           | string        | no       |                                                                                                        |
+| `from`         | string        | no       |                                                                                                        |
+| `to`           | string        | no       |                                                                                                        |
+| `preset`       | enum          | no       | One of: `today`, `yesterday`, `last-7-days`, `this-week`, `this-month`, `last-30-days`, `on-this-day`. |
+| `workspaceId`  | string        | no       |                                                                                                        |
+| `subjectIds`   | array<string> | no       |                                                                                                        |
+| `subjectTypes` | array<string> | no       | Default: entity, document.                                                                             |
+| `types`        | array<string> | no       |                                                                                                        |
+| `cursor`       | string        | no       |                                                                                                        |
 
 ## synap_list_agents
 
@@ -2037,7 +2046,7 @@ Amend a pending proposal you authored, or REPAIR one whose approval failed (stat
 
 **Reject proposal** · Group: `governance` · readOnlyHint: false · destructiveHint: true · openWorldHint: false
 
-Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.
+Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.
 
 | Parameter    | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                               |
 | ------------ | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

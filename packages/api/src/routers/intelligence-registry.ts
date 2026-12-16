@@ -37,6 +37,7 @@ import { randomUUID } from "crypto";
 import { encryptServiceKey } from "@synap/database";
 import { scopedProcedure } from "../middleware/api-key-auth.js";
 import { assertSafeServiceUrl } from "../utils/intelligence-service-url.js";
+import { SERVER_OWNED_WORKSPACE_SETTINGS_KEYS } from "../connectors/server-owned-settings.js";
 import {
   setDefaultIntelligenceService,
   selectPodDefaultService,
@@ -530,7 +531,13 @@ export const intelligenceRegistryRouter = router({
       const wsRepo = new WorkspaceRepository(db, disconnectEventRepo);
       await wsRepo.update(
         ctx.workspaceId,
-        { settings: updatedSettings },
+        {
+          settings: updatedSettings,
+          // The server-owned keys (template version stamps) are read by the
+          // UPDATE itself, so one stamped between the read above and this
+          // write is not reverted (lost update, P8).
+          preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
+        },
         ctx.userId
       );
 

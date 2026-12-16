@@ -7,6 +7,7 @@ import { isUuid } from "../../../../lib/format";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { en, fr } from "./copy";
 import { HistoryList } from "./history-list";
+import { ObjectHistory } from "./object-history";
 
 const CATALOGS = { en, fr };
 
@@ -40,7 +41,7 @@ export function HistoryPage() {
           </Link>
         </p>
       )}
-      <HistoryList subject={subject} />
+      {subject ? <ObjectHistory subject={subject} /> : <HistoryList />}
     </PageShell>
   );
 }

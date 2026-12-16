@@ -47,6 +47,8 @@ import {
  */
 export type PresenceChallengeSubject =
   | { proposalId: string }
+  /** One bulk approve's sensitive items, each at the revision shown. */
+  | { approvalSet: Record<string, number> }
   | { pendingKeyId: string }
   | { request: { kind: PresenceRequestKind; id: string } }
   | { action: { path: SensitiveActionPath; input: unknown } }
@@ -289,6 +291,40 @@ export async function proveEachUpFront(args: {
     if (proof) proofs[id] = proof;
   }
   return proofs;
+}
+
+/**
+ * ONE proof for a set of approvals (one bulk approve, founder 15 Dec 2026,
+ * decision d3bf0b7b: "really all in one click"): the person confirms once,
+ * and the challenge names every item `ids` holds a revision for, each at
+ * that revision (`presence.challenge {approvalSet}`). The pod accepts it for
+ * those items, at those revisions, in the request it rides; an item with no
+ * revision read cannot be bound and is left to its own proof. Null when no
+ * item can be bound, or (up front) when the person cannot prove here.
+ */
+export async function proveApprovalSet(args: {
+  ids: readonly string[];
+  revisions: Readonly<Record<string, number>>;
+  prove: ProvePresence;
+  /** What the dialog names: "3 requests". */
+  label: (n: number) => string;
+  refusal: PresenceRefusalCode;
+  upFront?: boolean;
+}): Promise<{ proof: PresenceProof; set: Record<string, number> } | null> {
+  const set: Record<string, number> = {};
+  for (const id of args.ids) {
+    const revision = args.revisions[id];
+    if (revision !== undefined) set[id] = revision;
+  }
+  const n = Object.keys(set).length;
+  if (n === 0) return null;
+  const proof = await args.prove(
+    { approvalSet: set, label: args.label(n) },
+    args.refusal,
+    undefined,
+    args.upFront ? { upFront: true } : undefined
+  );
+  return proof ? { proof, set } : null;
 }
 
 /**

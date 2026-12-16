@@ -1927,6 +1927,11 @@
                   "type": "string",
                   "maxLength": 200
                 },
+                "subjectKey": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
+                },
                 "ref": {
                   "description": "WHERE it lives (evidence for a claimed deliverable): {\"kind\":\"entity|document|view|cell|automation|playbook\",\"id\":\"<uuid>\"} of something you can see, or {\"url\":\"https://...\"}.",
                   "oneOf": [
@@ -2314,6 +2319,11 @@
                   "description": "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning.",
                   "type": "string",
                   "maxLength": 200
+                },
+                "subjectKey": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
                 },
                 "ref": {
                   "description": "WHERE it lives (evidence for a claimed deliverable): {\"kind\":\"entity|document|view|cell|automation|playbook\",\"id\":\"<uuid>\"} of something you can see, or {\"url\":\"https://...\"}.",
@@ -3096,6 +3106,11 @@
             "type": "string",
             "maxLength": 200
           },
+          "subjectKey": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$"
+          },
           "blockedReason": {
             "description": "What kind of thing unblocks you. Default from the ask: decision (confirm/choose/form), physical (act, a file), credential (a secret or a connection).",
             "type": "string",
@@ -3548,20 +3563,63 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What happened to a goal, a session or a pull request, newest first — read-only. Name exactly ONE: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, its status moves with their `hold`, the dev facts of its PRs and devbox jobs: pr_opened / pr_merged / pr_closed, checks_finished; its decisions and asks; its chain: stage_moved, child_started, runner_seen, room_post (one line, never the body: open the room at refs.messageId)) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event: `id`, `kind`, `at` (when it HAPPENED), `recordedAt` only when the pod recorded it a second or more later (a backdated move, a late webhook), `actor` (named by the pod) and `refs` (doors: sessionId, proposalId, url, messageId, channelId, runnerId). `truncated` = older events exist.",
+      "description": "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "goalId": {
-            "description": "A goal (track) id.",
             "type": "string"
           },
           "sessionId": {
-            "description": "A focus session id.",
             "type": "string"
           },
           "pr": {
-            "description": "A pull request: `owner/name#n` or its GitHub url.",
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "today",
+              "yesterday",
+              "last-7-days",
+              "this-week",
+              "this-month",
+              "last-30-days",
+              "on-this-day"
+            ]
+          },
+          "workspaceId": {
+            "type": "string"
+          },
+          "subjectIds": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subjectTypes": {
+            "description": "Default: entity, document.",
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "types": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cursor": {
             "type": "string"
           }
         }
@@ -8673,7 +8731,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
+      "description": "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       "inputSchema": {
         "type": "object",
         "properties": {

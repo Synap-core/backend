@@ -307,7 +307,10 @@ vi.mock("../../../../lib/trpc", () => {
         list: {
           useQuery: (input: { sessionId?: string; proposalIds?: string[] }) => {
             calls.push(["proposals.list", input]);
-            const all = seen.proposals as Array<{ id: string }>;
+            const all = seen.proposals as Array<{
+              id: string;
+              sessionId?: string;
+            }>;
             const failed = seen.failed.proposals;
             return {
               data:
@@ -315,7 +318,11 @@ vi.mock("../../../../lib/trpc", () => {
                   ? undefined
                   : {
                       items: input.sessionId
-                        ? all.filter((p) => p.id === proposalHere.id)
+                        ? all.filter(
+                            (p) =>
+                              p.id === proposalHere.id ||
+                              p.sessionId === input.sessionId
+                          )
                         : input.proposalIds
                           ? all.filter((p) => input.proposalIds!.includes(p.id))
                           : all,
@@ -365,7 +372,7 @@ import {
   en as REQUEST_EN,
   jobNoun,
 } from "../../request/copy";
-import { createT } from "@synap-core/types/i18n";
+import { createT, setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 /** Visible text only — attributes and tags stripped. */
 const text = (html: string) =>
@@ -599,7 +606,7 @@ describe("Proposed changes — this session's pending proposals", () => {
       expect.objectContaining({ sessionId: SESSION_ID, status: "pending" }),
     ]);
     const seenText = text(html);
-    expect(seenText).toContain("Proposed changes");
+    expect(seenText).toContain("Changes asked during this work");
     expect(seenText).toContain("Draft the launch post");
     expect(seenText).toContain("Claude-code");
     expect(html).toContain(`href="/proposal/${proposalHere.id}"`);
@@ -610,6 +617,48 @@ describe("Proposed changes — this session's pending proposals", () => {
     // 2026), which asks to confirm before it sends.
     expect(seenText.match(/\bApprove\b/g)).toHaveLength(1);
     expect(seenText).toContain("Approve all 1");
+  });
+
+  // Review 0d30741a: the header's chip counts the changes to the work
+  // itself; this section every change asked during it. Never both called
+  // "proposed changes" with two different numbers.
+  it("is named for what it counts, never 'Proposed changes'", () => {
+    seen.proposals = [proposalHere];
+    const seenText = text(
+      render(<ProposedChangesSection sessionId={SESSION_ID} />)
+    );
+    expect(seenText).not.toContain("Proposed changes");
+    expect(seenText).toContain("1 waiting for review");
+  });
+
+  it("what needs your input is capped, under a sub-heading of the same card, its hint only beside an Approve all", () => {
+    const pageOnly = Array.from({ length: 7 }, (_, i) => ({
+      ...proposalHere,
+      id: `7a000000-0000-4000-8000-00000000010${i}`,
+      sessionId: SESSION_ID,
+      targetName: `Skill number ${i}`,
+      data: twinData,
+    }));
+    seen.proposals = pageOnly;
+    const html = render(<ProposedChangesSection sessionId={SESSION_ID} />);
+    const seenText = text(html);
+    // One surface: never a card inside the card.
+    expect(html.match(/<section\b/g)).toHaveLength(1);
+    expect(html).toContain("data-sweep-apart");
+    expect(seenText).toContain("Needs your input 7");
+    expect(seenText).toContain("Skill number 4");
+    expect(seenText).not.toContain("Skill number 5");
+    expect(seenText).toContain("Show all 7");
+    // No Approve all here, so nothing says what it leaves out.
+    expect(seenText).not.toContain("Approve all");
+    expect(seenText).not.toContain("Not part of Approve all");
+
+    seen.proposals = [proposalHere, ...pageOnly];
+    const both = text(
+      render(<ProposedChangesSection sessionId={SESSION_ID} />)
+    );
+    expect(both).toContain("Approve all 1");
+    expect(both).toContain("Not part of Approve all");
   });
 
   it('names an entity proposal by its kind, not the generic "Entity"', () => {
@@ -663,25 +712,59 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
     targetName: "Post to LinkedIn",
   };
   const gone = "7a000000-0000-4000-8000-000000000009";
+  const twin = {
+    ...proposalHere,
+    id: "7a000000-0000-4000-8000-000000000004",
+    targetName: "Ada Lovelace",
+    data: twinData,
+  };
 
-  it("reads exactly the set, sweeps only what the shared rule takes, and lists the rest apart, each a door", () => {
-    seen.proposals = [proposalHere, proposalElsewhere, skill];
-    const ids = [proposalHere.id, skill.id, gone];
+  it("reads exactly the set, sweeps everything but what needs input, and lists that apart, each a door", () => {
+    seen.proposals = [proposalHere, proposalElsewhere, skill, twin];
+    const ids = [proposalHere.id, skill.id, twin.id, gone];
     const html = render(<ProposedChangesSection proposalIds={ids} />);
     expect(calls).toContainEqual([
       "proposals.list",
       expect.objectContaining({ proposalIds: ids, status: "pending" }),
     ]);
     const seenText = text(html);
-    // The page-only skill is not in the one press: Approve all takes 1.
-    expect(seenText).toContain("Approve all 1");
+    // Approve all takes everything (decision d3bf0b7b): the skill that acts
+    // on its own too. Only the twin, which needs the person's choice, is apart.
+    expect(seenText).toContain("Approve all 2");
     expect(seenText).toMatch(
-      /Needs its own review.*Post to LinkedIn.*Decided on its own page/
+      /Needs your input.*Ada Lovelace.*Asks you to choose/
     );
+    expect(seenText).not.toMatch(/Needs your input.*Post to LinkedIn/);
     expect(html).toContain(`href="/proposal/${skill.id}"`);
+    expect(html).toContain(`href="/proposal/${twin.id}"`);
     expect(seenText).not.toContain("Another session's task");
     // Named in the set, not listed: said, never folded into the count.
     expect(seenText).toContain("1 of this set no longer waits for you");
+  });
+
+  it("takes an irreversible item and an update pack, each marked for the reader only", () => {
+    const send = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000005",
+      targetName: "Send the newsletter",
+      revertable: false,
+    };
+    const pack = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000006",
+      proposalType: "update_pack",
+      targetType: "entity",
+      revertable: false,
+      data: { data: { schema: 1, batchId: "b-1", items: [] } },
+    };
+    seen.proposals = [send, pack];
+    const html = render(
+      <ProposedChangesSection proposalIds={[send.id, pack.id]} />
+    );
+    const seenText = text(html);
+    expect(seenText).toContain("Approve all 2");
+    expect(seenText).toMatch(/Send the newsletter.*Can’t be undone/);
+    expect(html).not.toContain("data-sweep-apart");
   });
 
   it("a set with nothing left says so; a failed read says it failed", () => {
@@ -789,6 +872,21 @@ describe("A criterion's grade — once, in the rail", () => {
       "signals.list",
       expect.objectContaining({ lens: "needs-you", sessionId: SESSION_ID }),
     ]);
+  });
+
+  // Review 0d30741a: this grade's words were hand-written English beside a
+  // twin that read the catalog. One look, its words from the catalog.
+  it("its words come from the catalog: in French, French", () => {
+    seen.signals = [owedHere, criterionSlot];
+    setAmbientCatalogLocale("fr");
+    try {
+      render(
+        <CriterionGrade sessionId={SESSION_ID} criterionKey="relay-approve" />
+      );
+      expect(buttons.map((b) => b.children)).toContain("Ajouter une note");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 
   it("one click grades: Pass and Fail each send the answer door with the ask the reader saw", () => {
@@ -1693,3 +1791,19 @@ describe('"More about this request" — only for what the ask carries, and it op
     expect(text(depth)).toContain("Merging");
   });
 });
+/** A create whose twin is a record: only the person's choice applies it. */
+const twinData = {
+  duplicateCheck: {
+    status: "possible",
+    subject: "entity",
+    candidates: [
+      {
+        ref: "record",
+        id: "ent-ada",
+        kind: "person",
+        title: "Ada Lovelace",
+        why: "same_name",
+      },
+    ],
+  },
+};
