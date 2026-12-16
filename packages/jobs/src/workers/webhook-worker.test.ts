@@ -349,6 +349,9 @@ describe("domain events through the one webhook door", () => {
   // message, a message from or to someone outside) is opt-in too.
   it.each([
     ["channel_message", "created", { channelId: "c1", content: "hello" }],
+    // Extended by default: an edit or a delete of that message too.
+    ["channel_message", "update", { channelId: "c1" }],
+    ["channel_message", "delete", { channelId: "c1" }],
     ["external_message", "received", { provider: "whatsapp", content: "hi" }],
     ["external_message", "sent", { provider: "whatsapp", content: "hey" }],
   ])(

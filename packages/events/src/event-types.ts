@@ -1206,6 +1206,10 @@ const EmittedEventTypes = {
     reach: "fan-out",
     // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
     reachesMatcher: false,
+    // Listed subscriptions only, like the message itself (decision 712468b1,
+    // extended by default: the family stays uniform, so `channel_message.*`
+    // names an opt-in-only family). The payload carries no text.
+    webhookOptIn: true,
     waitable: false,
   },
   CHANNEL_MESSAGE_DELETED: {
@@ -1220,6 +1224,10 @@ const EmittedEventTypes = {
     reach: "fan-out",
     // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
     reachesMatcher: false,
+    // Listed subscriptions only, like the message itself (decision 712468b1,
+    // extended by default: the family stays uniform, so `channel_message.*`
+    // names an opt-in-only family). The payload carries no text.
+    webhookOptIn: true,
     waitable: false,
   },
   EXTERNAL_WEBHOOK_RECEIVED: {
@@ -1671,8 +1679,8 @@ const FAN_OUT_TYPES: readonly string[] = Object.values(
  * Does an automation trigger `pattern` that is NOT the type itself reach an
  * opt-in-only type (follow-up F1 of decision 712468b1)? Only when the
  * pattern names an opt-in-only family: every fan-out type it covers is
- * opt-in (`external_message.*`, the `message.received` alias). A wider
- * pattern (`focus_session.*`, `channel_message.*`, `*`) never does: whoever
+ * opt-in (`channel_message.*`, `external_message.*`, the `message.received`
+ * alias). A wider pattern (`focus_session.*`, `*`) never does: whoever
  * wrote it asked for moves, not for what a person wrote or was asked. A
  * trigger that names the type exactly always matches (the caller checks that
  * first). `covers` is the caller's own pattern match (the matcher's
