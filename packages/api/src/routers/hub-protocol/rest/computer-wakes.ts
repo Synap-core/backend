@@ -28,10 +28,16 @@
  * minutes). Each session says whether a run of THAT agent is on it now
  * (`running`: a live `session_runners` row of the agent, 0497), so the waker
  * skips a session already being run and starts the others: dedupe per
- * session, not per agent. Nothing starts twice: the waker never starts a
- * second worker of an agent it already runs, and a `--once` worker exits when
- * another worker of the agent runs on the computer (synap-cli `planWakes`,
- * `holdAgentWorker`).
+ * session, not per agent. An agent `awake` through a runner that a run is
+ * on now, on ANY session, is left out: it is busy, not gone, and its worker
+ * (one the waker did not start, a service worker) takes the next session
+ * after; a `--once` worker started per hand would only exit
+ * (`agentsWithLiveRun`, the rule "nobody is running it" reads). Nothing
+ * starts twice from synap-cli 1.13.1 on: the waker never starts a second
+ * worker of an agent it already runs, and a `--once` worker exits when
+ * another worker of the agent runs on the computer (`planWakes`,
+ * `holdAgentWorker`). The pod's minimum CLI (`CLI_MIN_VERSION`, 1.13.0 on
+ * 16 Dec 2026) is what refuses an older waker once it is raised past 1.13.1.
  * Each session also says when the agent was last put on it (`handedAt`) and,
  * for a session to resume, since when it is quiet (`quietSince`), as orient
  * gives them to the worker: the waker sees a re-hand (finding caf1e9cf).
@@ -96,13 +102,16 @@ import {
 } from "../../../services/worker-served.js";
 import { recordDeviceReport } from "../../../services/fleet/devices.js";
 import { loadSessionRunnersFor } from "../../../services/focus-sessions/session-runners.js";
+import { agentsWithLiveRun } from "../../../services/agent-dispatch/nobody-running.js";
 
 /**
  * Whether this computer's waker may start an agent of the roster: THE wake
  * rule reads it `can_wake`, or `awake` through a runner (`how: "runner"`)
  * whose template can start it. The second is a runner's stamp, not a process
  * running now: the stamp outlives the run that made it, so it never hides
- * handed work from the waker. The sessions decide (`running`), not the stamp.
+ * handed work from the waker. The sessions decide (`running`), not the stamp;
+ * the route then leaves out such an agent while a run of it is live anywhere
+ * (`agentsWithLiveRun`).
  */
 export function wakerMayStart(a: {
   wake: { state: string; how: string | null };
@@ -284,12 +293,35 @@ export function registerComputerWakesRoutes(app: HubHono): void {
     const handedTo = [];
     const unreadable: string[] = [];
     // Each agent's handed read is its own (orient's, one per agent of this
-    // computer): read together, never one after another.
+    // computer), and the agents `awake` through a runner that a run is on
+    // now, anywhere, are ONE grouped read: all read together, never one after
+    // another. A busy one is left out (its worker takes the next session); a
+    // failed busy read fails the poll (503), never "nobody is busy".
     const owner = machine.owner;
-    const handedReads = await Promise.all(
-      mine.map((a) => readHandedToYou(owner, a.agentUserId))
-    );
+    const awake = mine
+      .filter((a) => a.wake.state === "awake")
+      .map((a) => a.agentUserId);
+    const [handedReads, busy] = await Promise.all([
+      Promise.all(mine.map((a) => readHandedToYou(owner, a.agentUserId))),
+      agentsWithLiveRun(awake).catch((err: unknown) => {
+        logger.warn(
+          { err, machineId: machine.id },
+          "computer wakes: live runs unreadable"
+        );
+        return null;
+      }),
+    ]);
+    if (!busy) {
+      return c.json(
+        {
+          code: "ROSTER_UNAVAILABLE",
+          error: "The agents could not be read. Try again.",
+        },
+        503
+      );
+    }
     for (const [i, a] of mine.entries()) {
+      if (busy.has(a.agentUserId)) continue;
       const handed = handedReads[i]!;
       if (!("items" in handed)) {
         // "unavailable" is a failed read, said; "paused" / "bound" cannot be

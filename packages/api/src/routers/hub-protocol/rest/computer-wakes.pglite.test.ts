@@ -9,7 +9,9 @@
  * work handed to them, and a handed read that failed is said, never dropped.
  * It decides by SESSION, never by the agent's served stamp (finding
  * be72c0ea): a session handed to an agent stamped awake, with no live run of
- * it, is offered at once; one it runs now says `running`.
+ * it anywhere, is offered at once; one a run works now says `running`. An
+ * agent stamped awake that a run is on now, on ANY session, is busy, not
+ * gone: left out (its worker takes the next session).
  *
  * It says what the computer takes and leaves out each session the agent may
  * not be handed there (decision a47cab7b).
@@ -303,9 +305,10 @@ describe("GET /computers/me/wakes", () => {
     expect(stamp.rows[0]!.worker_served_version).toBe(CLI_MIN_VERSION);
   });
 
-  it("decides by session, not the served stamp: an agent a runner stamped awake is offered the session handed to it that no run of it works (be72c0ea)", async () => {
+  it("decides by session, not the served stamp: an agent a runner stamped awake, no run of it live, is offered what was handed to it (be72c0ea)", async () => {
     // Hermes, 16 Dec 2026: a one-shot run's stamp kept it `awake` for the
-    // live window; the session handed meanwhile waited 13 minutes.
+    // live window after the run ended; the session handed meanwhile waited
+    // 13 minutes.
     const S8 = "00000000-0000-4000-8000-0000000000a8";
     const S9 = "00000000-0000-4000-8000-0000000000a9";
     const HANDED = "2026-12-16T11:09:51.930Z";
@@ -329,10 +332,10 @@ describe("GET /computers/me/wakes", () => {
         },
       ],
     });
-    // A run of the agent works S9 now; nothing runs S8.
+    // The one-shot run that stamped it worked S9 and ended: no run is live.
     await q(
       `INSERT INTO session_runners (session_id, client_key, user_id, agent_user_id, harness, conversation_id, process_key, state, last_seen_at)
-       VALUES ($1, 'key:k|conv:claude-code:c9', $2, 'stamped', 'claude-code', 'c9', 'hermes:9:1761600000000', 'busy', now())`,
+       VALUES ($1, 'key:k|conv:claude-code:c9', $2, 'stamped', 'claude-code', 'c9', 'hermes:9:1761600000000', 'ended', now())`,
       [S9, PERSON]
     );
     const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
@@ -347,19 +350,58 @@ describe("GET /computers/me/wakes", () => {
     expect(body.agents.map((a) => [a.agentUserId, a.wake.state])).toEqual([
       ["stamped", "awake"],
     ]);
-    // S8 is offered within this poll; S9, which its run works now, is not
-    // started twice (`running`, the waker's per-session dedupe). Each says
+    // Both are offered within this poll (an ended run is no run). Each says
     // when it was handed, and S9 since when it is quiet (caf1e9cf).
     expect(body.agents[0]!.sessions).toEqual([
       { id: S8, running: false, handedAt: HANDED },
       {
         id: S9,
         resume: true,
-        running: true,
+        running: false,
         handedAt: HANDED,
         quietSince: "2026-12-16T10:00:00.000Z",
       },
     ]);
+  });
+
+  it("an agent stamped awake that a run is on now, anywhere, is busy: left out until that run ends (review of #2033)", async () => {
+    // A service worker the waker did not start (`--max-parallel 1`) works
+    // S10; S11 is handed meanwhile. Starting a `--once` worker for S11 would
+    // only exit: the running worker takes S11 after S10.
+    const S10 = "00000000-0000-4000-8000-0000000000b0";
+    const S11 = "00000000-0000-4000-8000-0000000000b1";
+    const wake = { program: "synap", args: ["worker", "--once"] };
+    h.roster = {
+      agents: [agentRow("busy-svc", MACHINE, "awake", undefined, wake)],
+      computers: [],
+    };
+    h.handed.set("busy-svc", {
+      count: 1,
+      countIsLowerBound: false,
+      items: [{ id: S11, goal: "g", startedAt: null }],
+    });
+    await q(
+      `INSERT INTO session_runners (session_id, client_key, user_id, agent_user_id, harness, conversation_id, process_key, state, last_seen_at)
+       VALUES ($1, 'key:k|conv:claude-code:c10', $2, 'busy-svc', 'claude-code', 'c10', 'svc:10:1761600000000', 'busy', now())`,
+      [S10, PERSON]
+    );
+    const poll = async () => {
+      const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        agents: Array<{ agentUserId: string; sessions: unknown[] }>;
+      };
+      return body.agents;
+    };
+    expect(await poll()).toEqual([]);
+    // Its run on S10 ends: the stamp alone no longer hides S11.
+    await q(
+      `UPDATE session_runners SET state = 'ended' WHERE session_id = $1`,
+      [S10]
+    );
+    const after = await poll();
+    expect(after.map((a) => a.agentUserId)).toEqual(["busy-svc"]);
+    expect(after[0]!.sessions).toEqual([{ id: S11, running: false }]);
   });
 
   it("with the switch off, an empty list that says so, and the roster is not read", async () => {
