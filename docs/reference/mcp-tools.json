@@ -490,13 +490,13 @@
           "name": "limit",
           "type": "number",
           "required": false,
-          "description": "Max content chars (slice)"
+          "description": "Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned."
         },
         {
           "name": "offset",
           "type": "number",
           "required": false,
-          "description": "Chars to skip (nextOffset)"
+          "description": "Chars to skip (the previous `slice.nextOffset`)"
         }
       ],
       "inputSchema": {
@@ -509,11 +509,11 @@
             "enum": ["raw", "readable"]
           },
           "limit": {
-            "description": "Max content chars (slice)",
+            "description": "Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned.",
             "type": "number"
           },
           "offset": {
-            "description": "Chars to skip (nextOffset)",
+            "description": "Chars to skip (the previous `slice.nextOffset`)",
             "type": "number"
           }
         },
@@ -1916,7 +1916,7 @@
           "name": "reads",
           "type": "array",
           "required": false,
-          "description": "An html page's declared reads: [{op, params?}] of window.synap.query; \"*\" = any. Others are refused."
+          "description": "An html page's declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never \"*\"); in `params`, a value of \"*\" means any value of that param. Anything else is refused."
         },
         {
           "name": "reasoning",
@@ -1993,7 +1993,7 @@
             "type": ["string", "null"]
           },
           "reads": {
-            "description": "An html page's declared reads: [{op, params?}] of window.synap.query; \"*\" = any. Others are refused.",
+            "description": "An html page's declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never \"*\"); in `params`, a value of \"*\" means any value of that param. Anything else is refused.",
             "type": "array"
           },
           "reasoning": {

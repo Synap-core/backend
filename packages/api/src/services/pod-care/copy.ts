@@ -134,6 +134,16 @@ export const POD_CARE_COPY_EN = {
   "podCare.job.step.runbook":
     "If the database lags its image, follow deploy/runbooks/timescaledb-update.md.",
 
+  "podCare.queue.label": "Get the scheduled job {queue} running again",
+  "podCare.queue.why.since":
+    "{queue} has failed {failures} runs in a row and has not succeeded since {when} (it runs every {every}). Last error: {error}",
+  "podCare.queue.why.never":
+    "{queue} has failed all {failures} of its runs so far. Last error: {error}",
+  "podCare.queue.step.logs":
+    "On the pod host, run `synap logs` and look for {queue} to read the whole error.",
+  "podCare.queue.step.doctor":
+    "Run `synap doctor`: it checks the database and the services the job needs.",
+
   "podCare.extension.label": "Update the TimescaleDB extension",
   "podCare.extension.why":
     "The database runs TimescaleDB {installed}; its postgres image ships {available}. Background jobs (compression, retention) can fail until it is updated.",

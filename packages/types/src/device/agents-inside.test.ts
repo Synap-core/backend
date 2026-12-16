@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_SEATS_FEATURE,
+  ONE_AGENT_PER_PROGRAM_FEATURE,
   DEVICE_IN_USE_WINDOW_MS,
   POD_FEATURES,
   approveDecision,
@@ -90,14 +91,23 @@ describe("recommendRowAction — by evidence", () => {
       })
     ).toMatchObject({ action: "add", reason: "other-seat" });
   });
-  it("a job is its own agent: the CRM worker never matches the dev worker", () => {
-    const crm = [agent({ role: "crm-worker", liveKeyLastUsedAt: null })];
+  it("a job never picks the agent (0530): the dev worker row reconnects the CRM worker's agent", () => {
+    const crm = [
+      agent({ seat: "agent", role: "crm-worker", liveKeyLastUsedAt: null }),
+    ];
     expect(
       rec({
         row: { agentType: "claude-code", role: "dev-worker" },
         agents: crm,
       })
-    ).toEqual({ action: "add", agentId: null, reason: "new" });
+    ).toEqual({ action: "reconnect", agentId: "a-crm", reason: "this-seat" });
+    // An idle seat-less agent with another job is reconnected too.
+    expect(
+      rec({
+        row: { agentType: "claude-code", role: "dev-worker" },
+        agents: [agent({ role: "crm-worker", liveKeyLastUsedAt: null })],
+      })
+    ).toEqual({ action: "reconnect", agentId: "a-crm", reason: "idle" });
   });
 });
 
@@ -360,6 +370,11 @@ describe("the pod's feature mark (a CLI reads it before it mints)", () => {
     // this pod as an older one.
     expect(AGENT_SEATS_FEATURE).toBe("agent-seats");
     expect(POD_FEATURES).toContain("agent-seats");
+  });
+
+  it("serves one-agent-per-program under its wire name (0530)", () => {
+    expect(ONE_AGENT_PER_PROGRAM_FEATURE).toBe("one-agent-per-program");
+    expect(POD_FEATURES).toContain("one-agent-per-program");
   });
 
   it("serves the console page marks, so an app links only to pages the pod has", () => {

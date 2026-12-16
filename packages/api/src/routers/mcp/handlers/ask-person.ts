@@ -462,6 +462,22 @@ export const askPersonHandlers = {
         next: `Do not wait: the pod already knew (${from ?? "on file"}). Read it there and go on; ask again only if what you need differs.`,
       });
     }
+    if (stored?.foldedInto && !stored.retiredAt) {
+      const head = (
+        Array.isArray(result.session?.expectedOutputs)
+          ? (result.session.expectedOutputs as ExpectedOutput[])
+          : []
+      ).find((o) => o?.key === stored.foldedInto!.key);
+      return ok({
+        status: "folded",
+        sessionId,
+        filedOn,
+        question,
+        under: head?.label ?? stored.foldedInto.key,
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: `Folded under "${head?.label ?? stored.foldedInto.key}": you are past a soft cap of questions. The person sees it once that one is answered or closed; it keeps its own lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) returns its answer when it lands.`,
+      });
+    }
     if (stored?.parkedAt && !stored.retiredAt) {
       return ok({
         status: "parked",

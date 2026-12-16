@@ -44956,6 +44956,23 @@
                           "minLength": 1,
                           "maxLength": 40
                         },
+                        "foldedInto": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["key", "at"],
+                          "additionalProperties": false
+                        },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
                         "attestedAt": { "type": "string" },
@@ -49489,6 +49506,23 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 40
+                        },
+                        "foldedInto": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["key", "at"],
+                          "additionalProperties": false
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
@@ -54482,6 +54516,123 @@
                     "answers",
                     "nextSince",
                     "hasMore"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/focus-sessions/{id}/review": {
+      "get": {
+        "tags": ["FocusSessions"],
+        "summary": "The review bundle of one output of a session",
+        "description": "What a person reads before approving ONE result of a session, in one read (the same bundle as tRPC `focusSessions.reviewBundle`). `output`: the declared output (`outputKey`), `reviewKind` `code` (a code change the session recorded) or `pod_data`, and its outcome. `changed`: its work unit with the change state the pod recorded, the records produced for it, and every proposal that claims it (`data.expectedKey`, else `data.expectedLabel`). `checks`: the criteria that check it, with their verdicts, and the session's check jobs. `run`: the newest run (verdict, exit, model, provider), the completion summary and the room's last lines. `decision`: the pending proposals that claim it (each title says what approving it does) and the grades owed on it. A section that failed is `{status: 'unavailable', reason}`, never empty. 404 when the session is not readable or declares no output with that key (an input slot, a playbook param or a criterion's grade, is not one); 400 without `outputKey`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "required": true,
+            "name": "outputKey",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The review bundle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": { "type": "number", "enum": [1] },
+                    "sessionId": { "type": "string" },
+                    "output": {
+                      "type": "object",
+                      "properties": {
+                        "key": { "type": "string" },
+                        "label": { "type": "string" },
+                        "kind": { "type": "string" },
+                        "reviewKind": {
+                          "type": "string",
+                          "enum": ["code", "pod_data"]
+                        },
+                        "outcome": {}
+                      },
+                      "required": ["key", "label", "kind", "reviewKind"]
+                    },
+                    "changed": {
+                      "type": "object",
+                      "properties": {
+                        "workUnits": {},
+                        "records": {},
+                        "proposals": {}
+                      }
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": { "criteria": {}, "gates": {} }
+                    },
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "latest": {},
+                        "completion": {},
+                        "room": {}
+                      }
+                    },
+                    "decision": {
+                      "type": "object",
+                      "properties": { "pending": {}, "owed": {} }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sessionId",
+                    "output",
+                    "changed",
+                    "checks",
+                    "run",
+                    "decision"
                   ]
                 }
               }

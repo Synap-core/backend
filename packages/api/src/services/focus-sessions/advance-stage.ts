@@ -425,6 +425,11 @@ export async function advanceSessionStage(
       sessionId: session.id,
       agentUserId: input.agentUserId ?? null,
       data: stageChangedData,
+      // The chain this move came with (a reaction's, `bySystem`): a rule
+      // that hears this fact counts one link deeper, so a fact rule that
+      // re-advances on its own fact stops at the depth cap. A person's or an
+      // agent's own advance starts a chain (none).
+      cause: input.bySystem?.cause ?? null,
       delivery: "full",
     });
   });

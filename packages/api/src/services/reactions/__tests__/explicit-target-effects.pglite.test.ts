@@ -80,7 +80,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: await h.init(),
     getDb: async () => h.init(),
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
@@ -111,8 +112,13 @@ vi.mock("../../playbooks/run-playbook.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { setSessionStatus } from "@synap/database";
-import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
+  handleReactions,
+  reactionsReactor,
+  REACTIONS_QUEUE,
+} from "@synap/jobs/workers/reactions.js";
+import {
+  MAX_REACTION_DEPTH,
   registerReactionSource,
   resetReactionRegistryForTests,
   type ReactionDeclaration,
@@ -783,5 +789,279 @@ describe("a via that names no target", () => {
     expect(out).toEqual({ applied: 0, proposed: 0, skipped: 0 });
     expect(h.notices).toEqual([]);
     expect(h.runs).toEqual([]);
+  });
+});
+
+/**
+ * R4: a DURABLE fact as a trigger. The fact is what the event outbox
+ * delivers in full: its `event_outbox` row (when it was owed, its chain) and
+ * THE `events` row appended under the same id and time. The job reads both
+ * again, never the delivery's payload.
+ */
+describe("R4: a durable fact fires its rules", () => {
+  async function delivered(
+    type: string,
+    subjectType: string,
+    subjectId: string,
+    cause: Record<string, unknown> | null = null,
+    delivery: "full" | "shadow" = "full"
+  ): Promise<string> {
+    const id = randomUUID();
+    const at = new Date("2026-12-15T10:00:00.000Z");
+    const [, action] = type.split(".");
+    await q(
+      `insert into event_outbox (id, type, subject_key, payload, user_id, workspace_id, cause, event_id, emitted_at, created_at)
+       values ($1, $2, $3, $4::jsonb, $5, $6, $7::jsonb, $1, $8, $8)`,
+      [
+        id,
+        type,
+        `${subjectType}:${subjectId}`,
+        JSON.stringify({
+          subjectType,
+          action,
+          subjectId,
+          data: {},
+          delivery,
+        }),
+        OWNER,
+        SPACE,
+        cause ? JSON.stringify(cause) : null,
+        at.toISOString(),
+      ]
+    );
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+       values ($1, $2, $3, $4, $5, '{}'::jsonb, $6, $7)`,
+      [id, at.toISOString(), type, subjectId, subjectType, OWNER, SPACE]
+    );
+    return id;
+  }
+
+  async function automation(): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata, created_at, updated_at)
+       values ($1, $2, $3, 'File the lease', 'manual', '{}'::jsonb, '{"nodes":[],"edges":[]}'::jsonb, 'active', '{}'::jsonb, now(), now())`,
+      [id, SPACE, OWNER]
+    );
+    return id;
+  }
+
+  it("one fact fires its rule once: one run, and a retried job starts nothing (the key is rule + fact)", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-run",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const eventId = await delivered("entity.create.completed", "entity", id);
+
+    expect((await handleReactions({ eventId })).applied).toBe(1);
+    expect((await handleReactions({ eventId })).applied).toBe(0);
+
+    const started = h.sends.filter((s) => s.queue === "automation-execute");
+    expect(started).toHaveLength(1);
+    expect(started[0]!.data).toMatchObject({
+      automationId,
+      cause: { by: "automation", automationId, depth: 1 },
+    });
+    const [claim] = (
+      await q<{ claim_key: string }>(
+        `select claim_key from automation_claims where claim_key like $1`,
+        [`%${eventId}%`]
+      )
+    ).rows;
+    // The act's own key names the fact: a second fact is a second run.
+    expect(claim?.claim_key).toContain(eventId);
+    expect(await logOf("r-fact-run")).toEqual([
+      expect.objectContaining({ outcome: "applied", code: "applied" }),
+    ]);
+  });
+
+  it("carries the chain the fact's outbox row recorded, one link deeper", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-chain",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const chainId = randomUUID();
+    const eventId = await delivered("entity.create.completed", "entity", id, {
+      by: "automation",
+      automationId: randomUUID(),
+      transitionId: randomUUID(),
+      chainId,
+      depth: 1,
+    });
+    expect((await handleReactions({ eventId })).applied).toBe(1);
+    const started = h.sends.filter((s) => s.queue === "automation-execute");
+    expect(started[0]!.data).toMatchObject({
+      cause: { chainId, depth: 2 },
+    });
+  });
+
+  it("a fact the catalog does not let a rule hear (logged only) fires nothing", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-logged",
+        { on: "fact", type: ["focus_session.update.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const eventId = await delivered(
+      "focus_session.update.completed",
+      "focus_session",
+      id
+    );
+    expect(await handleReactions({ eventId })).toEqual({
+      applied: 0,
+      proposed: 0,
+      skipped: 0,
+    });
+    expect(h.sends).toEqual([]);
+  });
+
+  it("a fact rule naming an effect that reads a move's statuses plans nothing, said once", async () => {
+    const id = await thing();
+    rules = [
+      rule(
+        "r-fact-move",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "pause_session" },
+        { link: "run_session" }
+      ),
+    ];
+    const eventId = await delivered("entity.create.completed", "entity", id);
+    expect((await handleReactions({ eventId })).skipped).toBe(1);
+    expect(await logOf("r-fact-move")).toEqual([
+      expect.objectContaining({
+        code: "effect_unavailable",
+        detail: "effect pause_session does not act on a fact",
+      }),
+    ]);
+  });
+
+  it("a fact owed in SHADOW plans nothing, even when its job is queued", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-shadow",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const eventId = await delivered(
+      "entity.create.completed",
+      "entity",
+      id,
+      null,
+      "shadow"
+    );
+    expect(await handleReactions({ eventId })).toEqual({
+      applied: 0,
+      proposed: 0,
+      skipped: 0,
+    });
+    expect(h.sends).toEqual([]);
+  });
+
+  it("a fact rule that re-fires on the facts its own acts cause stops at the depth cap", async () => {
+    const id = await thing();
+    const automationId = await automation();
+    rules = [
+      rule(
+        "r-fact-loop",
+        { on: "fact", type: ["entity.create.completed"] },
+        { effect: "run_flow", automationId }
+      ),
+    ];
+    const chainId = randomUUID();
+    const link = (depth: number) => ({
+      by: "automation",
+      automationId: randomUUID(),
+      transitionId: randomUUID(),
+      chainId,
+      depth,
+    });
+    // One link under the cap: it runs, at the cap.
+    const under = await delivered(
+      "entity.create.completed",
+      "entity",
+      id,
+      link(MAX_REACTION_DEPTH - 1)
+    );
+    expect((await handleReactions({ eventId: under })).applied).toBe(1);
+    expect(
+      h.sends.filter((s) => s.queue === "automation-execute")[0]!.data
+    ).toMatchObject({ cause: { chainId, depth: MAX_REACTION_DEPTH } });
+    // The fact that run's write owes carries the cap (the doors owe their
+    // fact with their cause): the rule hears it and stops.
+    const atCap = await delivered(
+      "entity.create.completed",
+      "entity",
+      id,
+      link(MAX_REACTION_DEPTH)
+    );
+    const out = await handleReactions({ eventId: atCap });
+    expect(out.applied).toBe(0);
+    expect(out.skipped).toBe(1);
+    expect(await logOf("r-fact-loop")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "chain_depth" })])
+    );
+  });
+
+  it("the reactor queues ONE job per durable fact a rule hears, keyed on the fact; never a shadow delivery or an unheard type", async () => {
+    registerReactionSource({
+      id: "facts",
+      subjectTypes: [],
+      factTypes: ["entity.create.completed"],
+      list: async () => rules,
+    });
+    const send = vi.fn(async () => "job");
+    // THE outbox delivery of a fact owed in full (`owedSideEffect`).
+    const fact = {
+      subjectType: "entity",
+      action: "create",
+      subjectId: "e-1",
+      userId: OWNER,
+      workspaceId: SPACE,
+      eventId: "ev-1",
+      durable: true,
+      owedDelivery: "full",
+      data: {},
+    };
+    expect(reactionsReactor.match!(fact as never)).toBe(true);
+    await reactionsReactor.handler(fact as never, { boss: { send } } as never);
+    expect(send).toHaveBeenCalledWith(
+      REACTIONS_QUEUE,
+      { eventId: "ev-1" },
+      expect.objectContaining({ singletonKey: "reaction:fact:ev-1" })
+    );
+    // Not durable (an older fire-and-forget emit): the outbox's is the one.
+    expect(
+      reactionsReactor.match!({ ...fact, durable: undefined } as never)
+    ).toBe(false);
+    // The door's older fire-and-forget emit of a fact (recordDomainMutation):
+    // durable, the same eventId, but no owed delivery. A crash between the
+    // commit and that emit loses it, so it queues nothing.
+    const fireAndForget = { ...fact, owedDelivery: undefined };
+    expect(reactionsReactor.match!(fireAndForget as never)).toBe(false);
+    // The outbox's delivery of a SHADOW fact (it reaches the matcher alone).
+    expect(
+      reactionsReactor.match!({ ...fact, owedDelivery: "shadow" } as never)
+    ).toBe(false);
+    // A type no rule hears.
+    expect(
+      reactionsReactor.match!({ ...fact, action: "update" } as never)
+    ).toBe(false);
   });
 });

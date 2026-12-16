@@ -870,6 +870,15 @@ export interface ExpectedOutput {
    * never invisible. SERVER-STAMPED by the question door.
    */
   parkedAt?: string;
+  /**
+   * FOLDED (A5 friction, lead decision 14 Dec): the asker passed a soft cap
+   * (3 open per session, 8 a day), so this ROUTINE question was filed under
+   * the asker's oldest open question of the same session (`key`): owed, its
+   * own lapse and Wait, but no card while that head is open. When the head
+   * closes, the earliest folded one becomes the head and gets its card
+   * (`isFoldedHidden`, `@synap-core/types/needs-you`). SERVER-STAMPED.
+   */
+  foldedInto?: { key: string; at: string };
 }
 
 /** See {@link ExpectedOutput.lands}. */
@@ -2532,13 +2541,19 @@ export interface Capability {
    * — a distinction the read-model previously omitted, leaving agents to infer it
    * from `governance`, which is an approval fact, not a connection fact.
    *
-   * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-   * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-   * authoritative live state and the connect/disconnect actions live behind the
-   * connectors door. Absent for capabilities that need no external connection
-   * (builtins, skills, commands, verb-less non-provider tools).
+   * `connected` for a brokered provider is the broker's LIVE list for the
+   * person (the same read as the connectors door and dispatch); for a
+   * vault-backed one, whether its stored secret exists. `unverified` is set
+   * when the broker could not be read: `connected: false` then means "not
+   * seen", never "not connected". Absent for capabilities that need no external
+   * connection (builtins, skills, commands, verb-less non-provider tools).
    */
-  connection?: { required: boolean; connected: boolean; provider: string };
+  connection?: {
+    required: boolean;
+    connected: boolean;
+    provider: string;
+    unverified?: { reason: string; message: string };
+  };
 }
 
 /**

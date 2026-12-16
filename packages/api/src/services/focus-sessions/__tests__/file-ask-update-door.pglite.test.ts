@@ -156,6 +156,7 @@ vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { updateFocusSession } from "../update-session.js";
+import { readAskCost } from "../file-ask-context.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -164,6 +165,9 @@ const q = <T>(sql: string, params?: unknown[]) =>
 const posted = () => (h as unknown as { posted: string[] }).posted;
 const USER = randomUUID();
 const AGENT = randomUUID();
+// A5's own asker: the suites above pose AGENT's asks for real (owed and
+// delivered), so the day's count starts from zero only for another agent.
+const ASKER = randomUUID();
 const LABEL = "Publish the March post?";
 const SHORT = /short of a full question/;
 
@@ -203,6 +207,11 @@ beforeAll(async () => {
     `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
      values ($1, 'Agent', 'a@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
     [AGENT, USER]
+  );
+  await q(
+    `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+     values ($1, 'Asker', 'k@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
+    [ASKER, USER]
   );
 }, 120_000);
 
@@ -488,5 +497,67 @@ describe("update_session — fields already on file (A4 check 2, review item 4)"
       warnings.some((w) => /"Grace's email\?" was not asked/.test(w))
     ).toBe(true);
     expect(warnings.some((w) => /written by an agent/.test(w))).toBe(false);
+  });
+});
+
+describe("update_session — what asking costs (A5)", () => {
+  it("says the cost on a write that poses a question, its own ask counted, and the cap once passed", async () => {
+    const id = await session();
+    // Seven asks this agent already posed today, on record.
+    for (let i = 0; i < 7; i++) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+        [randomUUID(), id, JSON.stringify({ askedByAgentUserId: ASKER }), USER]
+      );
+    }
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: ASKER,
+      expectedOutputs: [{ ...bare(), label: "Eighth?" } as ExpectedOutput],
+    });
+    // Its own ask is owed in the write and delivered before the cost reads.
+    expect(res).toMatchObject({
+      status: "updated",
+      askCost: {
+        openInSession: 1,
+        openPerSessionCap: 3,
+        askedTodayByAgent: 8,
+        perAgentPerDayCap: 8,
+      },
+    });
+    // At the cap, not past it: no line.
+    expect(warningsOf(res).some((w) => /soft cap/.test(w))).toBe(false);
+    const again = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: ASKER,
+      expectedOutputs: [{ ...bare(), label: "Ninth?" } as ExpectedOutput],
+    });
+    expect(
+      warningsOf(again).some((w) =>
+        /you asked 9 questions today \(soft cap 8\)/.test(w)
+      )
+    ).toBe(true);
+  });
+
+  it("counts this write's owed asks once, delivered or still owed", async () => {
+    const id = await session();
+    const delivered = randomUUID();
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+       values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+      [delivered, id, JSON.stringify({ askedByAgentUserId: ASKER }), USER]
+    );
+    const before = await readAskCost({ agentUserId: ASKER, outputs: [] });
+    expect(before).not.toBeNull();
+    // One delivered (its row is there: not counted twice), one still owed.
+    const cost = await readAskCost({
+      agentUserId: ASKER,
+      outputs: [],
+      owedAskIds: [delivered, randomUUID()],
+    });
+    expect(cost?.askedTodayByAgent).toBe(before!.askedTodayByAgent + 1);
   });
 });

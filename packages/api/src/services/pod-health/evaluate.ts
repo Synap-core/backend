@@ -31,7 +31,9 @@
  *     its last run and has not succeeded in JOB_FAILING_PERIODS of its
  *     periods (or never, after that many runs): a warning;
  *   - the TimescaleDB extension behind what the postgres image ships
- *     (`extension:timescaledb`): a warning.
+ *     (`extension:timescaledb`): a warning;
+ *   - each scheduled pg-boss queue (`job:queue:<name>`, from the run ledger
+ *     0532) on the same evidence rule as a TimescaleDB job: a warning.
  */
 
 import type { BackupHealth } from "@synap/database";
@@ -479,6 +481,47 @@ export interface PodOwnReadings {
     installed: string | null;
     available: string | null;
   } | null;
+  /**
+   * The scheduled pg-boss queues that failed since their last success (the
+   * run ledger, 0532, joined to `pgboss.schedule`). Absent = not read; null =
+   * the read failed (both keep the alerts as they are). A queue not listed
+   * has not failed since its last success.
+   */
+  scheduledQueues?: ScheduledQueueReading[] | null;
+}
+
+/** One scheduled pg-boss queue that failed since its last success. */
+export interface ScheduledQueueReading {
+  queue: string;
+  /** Its schedule's period (from its cron); null = could not be told. */
+  periodMs: number | null;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+}
+
+/**
+ * Whether a scheduled queue is failing, on EVIDENCE only (the TimescaleDB
+ * job rule): runs failed since its last success, and either it never
+ * succeeded after JOB_FAILING_PERIODS runs, or it has had no success in
+ * JOB_FAILING_PERIODS of its periods AND a run failed inside that window. A
+ * queue that has not run, or that stopped running (no failure in the
+ * window), is not failing.
+ */
+export function scheduledQueueFailing(
+  q: ScheduledQueueReading,
+  now: Date
+): boolean {
+  if (q.consecutiveFailures < 1 || q.lastFailureAt === null) return false;
+  if (q.lastSuccessAt === null)
+    return q.consecutiveFailures >= JOB_FAILING_PERIODS;
+  const ok = Date.parse(q.lastSuccessAt);
+  const failed = Date.parse(q.lastFailureAt);
+  if (Number.isNaN(ok) || Number.isNaN(failed)) return false;
+  if (q.periodMs === null || !(q.periodMs > 0)) return false;
+  const window = JOB_FAILING_PERIODS * q.periodMs;
+  return now.getTime() - ok > window && now.getTime() - failed <= window;
 }
 
 /** One TimescaleDB background job, as its stats say it. */
@@ -532,6 +575,7 @@ export function compareVersions(a: string, b: string): number {
 
 export const TIMESCALE_JOB_METRIC_PREFIX = "job:timescaledb:";
 export const TIMESCALE_EXTENSION_METRIC = "extension:timescaledb";
+export const SCHEDULED_QUEUE_METRIC_PREFIX = "job:queue:";
 
 export type ReadingKind =
   | "readings"
@@ -890,6 +934,34 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     }
   }
   // Unreadable (null) or not read: every job alert is kept as it was.
+  const queues = pod.scheduledQueues;
+  const failingQueues: ScheduledQueueReading[] = [];
+  if (queues) {
+    const seen = new Set<string>();
+    for (const q of queues) {
+      const key = `${SCHEDULED_QUEUE_METRIC_PREFIX}${q.queue}`;
+      seen.add(key);
+      const failing = scheduledQueueFailing(q, now);
+      if (failing) failingQueues.push(q);
+      if (!failing && !metrics[key]) continue;
+      const lastOk = q.lastSuccessAt ? Date.parse(q.lastSuccessAt) : NaN;
+      metrics[key] = judgedMetric(
+        metrics[key],
+        failing ? "warning" : "ok",
+        Number.isNaN(lastOk) ? null : Math.max(0, now.getTime() - lastOk),
+        nowIso
+      );
+    }
+    // A queue no longer listed succeeded since (or lost its schedule):
+    // cleared once, then forgotten.
+    for (const key of Object.keys(metrics)) {
+      if (!key.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX) || seen.has(key))
+        continue;
+      const m = metrics[key]!;
+      if (m.level === "ok" && !m.notified) delete metrics[key];
+      else metrics[key] = judgedMetric(m, "ok", null, nowIso);
+    }
+  }
   const ext = pod.timescaleExtension;
   const extBehind =
     ext && ext.installed !== null && ext.available !== null
@@ -1089,6 +1161,28 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         totalRuns: job.totalRuns,
         totalFailures: job.totalFailures,
         lastError: job.lastError,
+      },
+    });
+  }
+  for (const q of failingQueues) {
+    const key = `${SCHEDULED_QUEUE_METRIC_PREFIX}${q.queue}`;
+    readings.push({
+      key,
+      kind: "scheduledJob",
+      label: q.queue,
+      value: metrics[key]?.value ?? null,
+      unit: "ms",
+      mark: metrics[key]?.level ?? "warning",
+      since: metrics[key]?.since ?? null,
+      alerting: true,
+      detail: {
+        engine: "pg-boss",
+        queue: q.queue,
+        periodMs: q.periodMs,
+        lastSuccessAt: q.lastSuccessAt,
+        lastFailureAt: q.lastFailureAt,
+        consecutiveFailures: q.consecutiveFailures,
+        lastError: q.lastError,
       },
     });
   }

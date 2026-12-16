@@ -66,7 +66,7 @@ import {
   type NeedsYouPriority,
 } from "@synap-core/types/needs-you";
 import type { NotificationPriority } from "@synap/database";
-import { isParked } from "@synap-core/types/needs-you";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { NOTIFICATION_REGISTRY } from "../../notifications/registry.js";
@@ -186,6 +186,8 @@ export function newlyOwedSlots(
       isOwedSlot(o, now) &&
       // Filed parked (A4 check 3): owed, but no push until its fact.
       !isParked(o) &&
+      // Folded under an open head (A5): no push until it is the head.
+      !isFoldedHidden(o, now as never) &&
       !owedBefore.has(normalizeExpectedLabel(o.label) ?? "")
   );
 }

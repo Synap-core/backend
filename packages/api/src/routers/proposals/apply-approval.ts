@@ -46,7 +46,10 @@ import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import type { PropertyDecisionMap } from "@synap/database";
-import { storedSessionSource } from "@synap/database";
+import {
+  storedSessionSource,
+  proposalProjectExplicitOnly,
+} from "@synap/database";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -203,6 +206,7 @@ async function stampProjectMembership(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (!placement.projectId) return;
   for (const entityId of entityIds) {
@@ -887,11 +891,20 @@ export function assertProposalMayBeApproved(proposal: {
 }): void {
   const status = proposal.status as ProposalStatus | null | undefined;
   if (!status || canTransitionProposal(status, ProposalStatus.APPROVED)) return;
+  throw alreadyDecidedApprovalError(status);
+}
+
+/**
+ * THE refusal of approving a request someone already decided (CONFLICT): the
+ * status door's (`assertProposalMayBeApproved`) and an in-place approval's
+ * (`proposals.approve` `requireUndecided`), one sentence.
+ */
+export function alreadyDecidedApprovalError(status: string): TRPCError {
   const reopen =
     status === ProposalStatus.REJECTED || status === ProposalStatus.REVERTED
       ? " Reopen it first."
       : "";
-  throw new TRPCError({
+  return new TRPCError({
     code: "CONFLICT",
     message: `This proposal was already decided (${resolveStatusLabel(status)}), so it cannot be approved.${reopen}`,
   });

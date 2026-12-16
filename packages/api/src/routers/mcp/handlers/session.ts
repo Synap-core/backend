@@ -2106,6 +2106,8 @@ export const sessionHandlers = {
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),
+          // What asking costs the person (A5 friction): the soft caps.
+          ...(result.askCost ? { askCost: result.askCost } : {}),
           // What answers each question without the person: given, chosen by
           // the door (`derived`), or already happened (`notAsked`: stored
           // closed, never shown; also a top-level `warnings` line).

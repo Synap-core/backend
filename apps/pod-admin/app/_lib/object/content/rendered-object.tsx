@@ -365,6 +365,7 @@ export function CellByKey({
   sayTooLarge = false,
   bundleSlug,
   failedContent = fallback,
+  review,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -418,6 +419,13 @@ export function CellByKey({
   sayTooLarge?: boolean;
   /** Under a failed draw (default: `fallback`); null: the failure alone. */
   failedContent?: ReactNode;
+  /**
+   * Draw it in REVIEW MODE (`review-mode.ts`): the review sandbox, no write,
+   * no link, and NO live room, channel or action, whatever the cell declares
+   * (a look previewed in a picker: the page's own editor stays the one that
+   * edits). Absent: the cell runs as installed.
+   */
+  review?: CellFrameReview | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -431,13 +439,17 @@ export function CellByKey({
   // A local cell with writes on joins the room under its OWN key, never the
   // installed cell's (`roomCellKey`); with writes off it declares none.
   const roomKey = roomCellKey(cellKey);
+  // In review the cell joins no room and sends nothing.
   const room = useMemo(
-    () => roomTargetFor(query.data, roomKey, roomDocumentId),
-    [query.data, roomKey, roomDocumentId]
+    () => (review ? null : roomTargetFor(query.data, roomKey, roomDocumentId)),
+    [query.data, roomKey, roomDocumentId, review]
   );
   const turn = useMemo(
-    () => turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
-    [query.data, roomKey, roomChannelId, query.local]
+    () =>
+      review
+        ? null
+        : turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
+    [query.data, roomKey, roomChannelId, query.local, review]
   );
   if (query.error) {
     const code = query.error.data?.code;
@@ -508,6 +520,7 @@ export function CellByKey({
           anchor={moduleFrameAnchor(identity)}
           refusedAction={basicDoor}
           fit={fit}
+          {...(review ? { review } : {})}
         />
         {footer && <div className="flex justify-end">{footer}</div>}
       </div>
@@ -537,8 +550,9 @@ export function CellByKey({
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
-        acts={!proposed && !query.local && cellMayAct(query.data)}
+        acts={!review && !proposed && !query.local && cellMayAct(query.data)}
         proposed={proposed ?? null}
+        review={review ?? null}
         initialHeight={initialHeight}
         local={query.local}
         {...(bundleSlug ? { bundleSlug } : {})}

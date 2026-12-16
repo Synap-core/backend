@@ -9,6 +9,7 @@
  * `write-ops.ts` to the pod's governed doors.
  */
 
+import type { CellBridgeErrorCode } from "./error-codes.js";
 import type { SurfaceContext } from "./surface-context.js";
 
 /** Frame → host. */
@@ -34,9 +35,18 @@ export type CellBridgeFrameMessage =
  * for review, `proposalId`) or `denied` (`error` says why). A page host only
  * ever answers `denied` (`CELL_BRIDGE_WRITE_REFUSED`); a module host answers
  * all three (`createCellFrameHost`, `frame-host.ts`).
+ *
+ * `code` (frame contract 36, `error-codes.ts`) rides beside `error` only
+ * when the door typed its refusal; an older frame ignores it.
  */
 export type CellBridgeHostMessage =
-  | { type: "synap:query:result"; id: string; data?: unknown; error?: string }
+  | {
+      type: "synap:query:result";
+      id: string;
+      data?: unknown;
+      error?: string;
+      code?: CellBridgeErrorCode;
+    }
   /** The frame's context (`surface-context.ts`), or why there is none. */
   | {
       type: "synap:context:result";
@@ -51,6 +61,7 @@ export type CellBridgeHostMessage =
       data?: unknown;
       proposalId?: string;
       error?: string;
+      code?: CellBridgeErrorCode;
     };
 
 const MAX_ID_LENGTH = 100;

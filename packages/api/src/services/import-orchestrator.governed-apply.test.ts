@@ -221,7 +221,7 @@ describe("analyze settles the session after the duplicate lookup (source order)"
   for (const [label, start, end] of [
     [
       "analyze",
-      "  async analyze(input: ImportAnalyzeInput)",
+      "  async analyze(rawInput: ImportAnalyzeInput)",
       "  async apply(input: ImportApplyInput)",
     ],
     ["analyzeLarge", "  async analyzeLarge(", "  async queueLinkedInContacts("],

@@ -245,6 +245,57 @@ export const SlotAttestedPayload = z.looseObject({
   unblocksTarget: z.unknown().optional(),
 });
 
+/**
+ * `focus_session.update.completed`: a session's fields edited, LOGGED by its
+ * two doors through `auditLog`: the person's own edit
+ * (`recordSessionEdited`, `session-edited-event.ts`) and an agent's
+ * own-session bookkeeping receipt (`recordSessionBookkeepingReceipt`,
+ * `utils/session-bookkeeping-receipt.ts`, with the verdict that let it
+ * through). Field NAMES only, never values: the row holds them.
+ */
+export const SessionUpdatedPayload = z.looseObject({
+  fields: z.array(z.string()),
+  autoApproved: z.looseObject({}).optional(),
+});
+
+/** `focus_session.slot_asked`: an ask posed on a slot (`slotAskedEventData`). */
+export const SlotAskedPayload = z.looseObject({
+  sessionId: id,
+  expectedLabel: z.string(),
+  kind: z.string().nullable().optional(),
+  blockedReason: z.string().nullable(),
+  why: z.string().nullable(),
+  ask: z.unknown(),
+  askFingerprint: z.string().nullable(),
+  askedByAgentUserId: id.nullable(),
+  decisionId: id.optional(),
+});
+
+/** `focus_session.question_withdrawn`: an agent took its question back. */
+export const QuestionWithdrawnPayload = z.looseObject({
+  sessionId: id,
+  expectedLabel: z.string().nullable(),
+  questionId: id.nullable(),
+  withdrawnBy: id,
+  note: z.string(),
+  handedBack: z.boolean(),
+  withdrawnAt: z.string(),
+});
+
+/** `focus_session.slot_handed_back`: the person said "Not mine". */
+export const SlotHandedBackPayload = z.looseObject({
+  sessionId: id,
+  expectedLabel: z.string(),
+  kind: z.string().nullable().optional(),
+  blockedReason: z.string().nullable(),
+  askMode: z.string().nullable(),
+  askedBy: z.string().nullable(),
+  handedBackBy: id,
+  handedBackAt: z.string(),
+  /** Rows logged before W-a only: the fact is owed before its room line. */
+  messageId: id.nullable().optional(),
+});
+
 export const RelayCorrectedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string().nullable().optional(),
@@ -460,7 +511,7 @@ export const ChannelMessageChangedPayload = z.object({
   channelId: id,
 });
 
-/** `message.received` / `message.sent` (`emitMessageEvent`). */
+/** `message.received` / `message.sent` (`oweMessageEvent`, delivery "log"). */
 export const MessageFactPayload = z.looseObject({
   channelId: id,
   messageId: id,

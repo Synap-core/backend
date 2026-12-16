@@ -52,6 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
+      // The insert and its owed fact run in ONE transaction (W-b).
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       select: () => {
         h.selectCalls += 1;
         const chain: Record<string, unknown> = {
@@ -73,7 +77,8 @@ vi.mock("@synap/database", async (importOriginal) => {
         };
       },
     },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
     computeMessageHash: () => "hash",
   };
 });

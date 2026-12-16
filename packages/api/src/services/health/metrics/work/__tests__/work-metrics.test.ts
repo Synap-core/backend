@@ -80,7 +80,7 @@ beforeEach(() => {
 });
 
 describe("the WORK registry", () => {
-  it("registers the eight metrics in display order, each keyed work.<name>", () => {
+  it("registers the nine metrics in display order, each keyed work.<name>", () => {
     expect(WORK_METRICS.map((m) => m.key)).toEqual([
       "work.stuck",
       "work.closed_properly",
@@ -90,6 +90,7 @@ describe("the WORK registry", () => {
       "work.filed_into_goal",
       "work.link_use",
       "work.holds_without_wait",
+      "work.asks_per_day",
     ]);
     for (const m of WORK_METRICS) expect(m.section).toBe("work");
     // Only closed_properly writes in the background.

@@ -21,6 +21,7 @@ import type {
   ResourceReading,
 } from "../pod-health/evaluate.js";
 import {
+  SCHEDULED_QUEUE_METRIC_PREFIX,
   TIMESCALE_EXTENSION_METRIC,
   TIMESCALE_JOB_METRIC_PREFIX,
 } from "../pod-health/evaluate.js";
@@ -42,6 +43,7 @@ export function isNoticeMetric(metric: string): boolean {
   return (
     metric === "backup" ||
     metric.startsWith(TIMESCALE_JOB_METRIC_PREFIX) ||
+    metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX) ||
     metric === TIMESCALE_EXTENSION_METRIC
   );
 }
@@ -128,6 +130,39 @@ function jobCard(
   };
 }
 
+/** A scheduled pg-boss queue that keeps failing (the run ledger, 0532). */
+function queueCard(r: ResourceReading, now: Date): NoticeCondition["card"] {
+  const d = r.detail;
+  const queue = str(d.queue);
+  if (!queue) return null;
+  const error = str(d.lastError) ?? podCareText("podCare.job.noError");
+  const failures = num(d.consecutiveFailures) ?? 0;
+  const lastOk = str(d.lastSuccessAt);
+  const period = num(d.periodMs);
+  const why = lastOk
+    ? podCareText("podCare.queue.why.since", {
+        queue,
+        failures: String(failures),
+        when: when(lastOk, now),
+        every: period === null ? "?" : formatDuration(period),
+        error,
+      })
+    : podCareText("podCare.queue.why.never", {
+        queue,
+        failures: String(failures),
+        error,
+      });
+  return {
+    label: podCareText("podCare.queue.label", { queue }),
+    why,
+    steps: [
+      podCareText("podCare.queue.step.logs", { queue }),
+      podCareText("podCare.queue.step.doctor"),
+      podCareText("podCare.notice.closes"),
+    ],
+  };
+}
+
 function extensionCard(r: ResourceReading): NoticeCondition["card"] {
   const installed = str(r.detail.installed);
   const available = str(r.detail.available);
@@ -161,7 +196,9 @@ export function noticeConditionsOf(
           ? backupCard(r, now)
           : metric === TIMESCALE_EXTENSION_METRIC
             ? extensionCard(r)
-            : jobCard(r, extensionBehind, now);
+            : metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX)
+              ? queueCard(r, now)
+              : jobCard(r, extensionBehind, now);
     out.push({
       metric,
       level: m.level,

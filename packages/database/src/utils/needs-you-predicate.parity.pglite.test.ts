@@ -866,6 +866,73 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
       expect(await sqlClass(id)).toBe(cls);
     }
   });
+
+  it("a folded question has no card while its head is asked; when the head closes the EARLIEST folded one becomes the head (A5)", async () => {
+    const ask = { mode: "confirm" };
+    const head = {
+      key: "head",
+      label: "Head?",
+      owner: "human",
+      owedSince: ago(DAY),
+      askedBy: "agent-1",
+      ask,
+    };
+    const fold = (key: string, since: string) => ({
+      key,
+      label: `${key}?`,
+      owner: "human",
+      owedSince: since,
+      askedBy: "agent-1",
+      ask,
+      foldedInto: { key: "head", at: since },
+    });
+    const f1 = fold("first", ago(DAY / 2));
+    const f2 = fold("second", ago(DAY / 4));
+    const answered = {
+      ...head,
+      answer: {
+        text: "Yes",
+        messageId: null,
+        answeredBy: "p",
+        answeredAt: ago(DAY / 8),
+      },
+    };
+    const slotClassSql = async (id: string, key: string) =>
+      ((
+        await run(drizzleSql`
+          select ${needsYouSlotClassSql("fs", NOW)} as c
+          from focus_sessions fs, jsonb_array_elements(fs.expected_outputs) as slot
+          where fs.id = ${id}::uuid and slot->>'key' = ${key}`)
+      )[0]?.c as string | null) ?? null;
+    for (const [slots, hidden] of [
+      [[head, f1, f2], { first: true, second: true }],
+      // Promotion: the head answered, the earliest folded one is the head now.
+      [[answered, f1, f2], { first: false, second: true }],
+      // …and once it is answered too, the next one.
+      [
+        [
+          answered,
+          { ...f1, retiredAt: ago(DAY / 9), retiredReason: "lapsed" },
+          f2,
+        ],
+        { first: null, second: false },
+      ],
+    ] as const) {
+      const id = await insertSession(LIVE, [...slots]);
+      for (const slot of slots) {
+        if (!("foldedInto" in slot)) continue;
+        const cls = classifyOwedAsk(
+          slot,
+          { ...factsOf(LIVE), expectedOutputs: slots },
+          NOW
+        );
+        const want = (hidden as Record<string, boolean | null>)[slot.key];
+        if (want === true) expect(cls, slot.key).toBeNull();
+        if (want === false) expect(cls, slot.key).not.toBeNull();
+        expect(await slotClassSql(id, slot.key), slot.key).toBe(cls);
+      }
+    }
+  });
 });
 
 // TRIPWIRE: `openSessionStoppedSql` is the bounded second spelling of "is
