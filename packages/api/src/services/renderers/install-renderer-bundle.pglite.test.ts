@@ -169,7 +169,7 @@ import {
   readRendererHostModules,
   readRendererStatus,
 } from "./read-renderer-bundle.js";
-import { defineCell } from "../cells/define-cell.js";
+import { installCellFromDefinition } from "../cells/install-cell-from-definition.js";
 import {
   resolvePackFallback,
   subjectContentType,
@@ -1767,15 +1767,20 @@ describe("a cell made for the command bar keeps its kind", () => {
 
   it("a bar a person binds wins over the bundle's, on the stored shape", async () => {
     await installRendererBundle(withBar(), opts);
-    // A person defines a palette cell for the bar in their space: the person
-    // door (`defineCell`, behind Hub /cells/define and synap_create_cell).
-    await defineCell({
+    // A person installs their own palette cell for the bar in their space,
+    // through the cell install door (Hub /cells/install, packages/apply):
+    // the kind it declares is stored only when the pod knows it.
+    await installCellFromDefinition({
+      definition: {
+        key: "palette",
+        code: BAR,
+        contentKind: "command-bar",
+        rendererType: "frame",
+      },
       name: "Palette",
-      typeKey: PERSON_BAR,
+      packageSlug: "acme",
+      cellKey: "palette",
       workspaceId: SPACE,
-      rendererSource: BAR,
-      rendererType: "frame",
-      contentKind: "command-bar",
       userId: "person-1",
     });
     expect(await kindOf(PERSON_BAR)).toBe("command-bar");
