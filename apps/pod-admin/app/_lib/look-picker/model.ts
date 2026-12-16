@@ -13,9 +13,12 @@
  *                   (`via: "attached-surface"`), else Read
  *   the write       a cell: `surfaces.create` on the `document` anchor, body
  *                   `cell`, slot `detail` (a second look replaces the first:
- *                   `isOneLookSlot`); Read while a look is saved:
- *                   `surfaces.detach` of that look (the document goes back
- *                   to the default); Read while nothing is saved: nothing
+ *                   `isOneLookSlot`, which also deletes the replaced cell
+ *                   instance); Read while a look is saved: `surfaces.detach`
+ *                   of that look (the document goes back to the default; the
+ *                   detached instance stays: no door clears a document's
+ *                   slot AND deletes its instance yet); Read while nothing
+ *                   is saved: nothing
  *
  * "Suggested" comes only from a look a template declares; no such field
  * exists yet, so this model suggests nothing (design decision 3).
@@ -43,8 +46,6 @@ import {
 
 /** The row of the Read look (the default: the editor, or the reader). */
 export const READ_KEY = "read";
-/** The row that invites an AI to design a new look. */
-export const AI_KEY = "ai";
 /** A cell's row key. */
 export const lookKey = (cellKey: string): string => `look:${cellKey}`;
 
@@ -99,8 +100,7 @@ export function lookPickerRead(input: {
     installed: status.installed,
     localFallback: fallback,
   });
-  const readCell =
-    fallback && typeof fallback.cellKey === "string" ? fallback.cellKey : null;
+  const readCell = readCellKeyOf(status, subject);
   const others = candidateCellKeys(status, subject, resolution)
     .filter((key) => key !== readCell)
     .map((cellKey) => ({
@@ -181,26 +181,33 @@ export function lookWrite(input: {
   };
 }
 
-/** What the picker says after a write. */
-export type LookWriteState =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "proposed"; proposalId: string | null }
-  | { kind: "refused"; detail: string }
-  | { kind: "failed"; detail: string };
+/**
+ * Whether choosing `key` would change nothing: it is the current look, and
+ * not Read while a look is still saved (a saved look whose cell was
+ * uninstalled draws as Read, yet stays on the document until it is taken
+ * off: Read stays pressable then).
+ */
+export function isCurrentChoice(
+  read: Extract<LookPickerRead, { state: "ready" }>,
+  key: string
+): boolean {
+  if (key !== read.currentKey) return false;
+  return !(key === READ_KEY && read.saved !== null);
+}
 
 /**
- * A refusal is the pod saying no (a seat that cannot write, a document that
- * is not an anchor, a cell that does not exist): the door throws FORBIDDEN,
- * NOT_FOUND or BAD_REQUEST (`settle` in the surfaces router). Anything else
- * (the network, a server fault) is a failure the person may retry.
+ * The cell that IS Read here: the pack's editor (`bundleFallback`), or null
+ * when none is installed (Read is then the page's own reader). The header's
+ * switch names this cell "Read" too, so one look has one name.
  */
-export function lookWriteError(err: unknown): LookWriteState {
-  const detail = err instanceof Error ? err.message : String(err);
-  const code = (err as { data?: { code?: unknown } } | null)?.data?.code;
-  return code === "FORBIDDEN" || code === "NOT_FOUND" || code === "BAD_REQUEST"
-    ? { kind: "refused", detail }
-    : { kind: "failed", detail };
+export function readCellKeyOf(
+  status: RenderersStatus,
+  subject: DocumentSubject
+): string | null {
+  const fallback = bundleFallback(status, subject);
+  return fallback && typeof fallback.cellKey === "string"
+    ? fallback.cellKey
+    : null;
 }
 
 /**

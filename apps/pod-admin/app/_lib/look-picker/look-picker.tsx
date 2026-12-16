@@ -10,39 +10,54 @@
  *             pack's editor, the default) and the installed cells made for
  *             documents; the CURRENT one marked; "Suggested" only once a
  *             template declares a look (no such field yet: none is shown).
- *             Then the invitation "Ask an AI to design a new look": a request
- *             to copy, naming the doors an agent already has (no second
- *             creation path).
- *   preview   the selected look drawing THIS document (the real cell, never a
- *             picture of it)
- *   footer    Cancel and ONE filled act, "Use this look": the ONE write door
- *             (`lookWrite`: `surfaces.create` on the `document` anchor, slot
- *             `detail`; Read takes a saved look off with `surfaces.detach`).
- *             An editor's save applies; an agent's or a reader's is a
- *             request, shown "Waiting for review"; a refusal is said.
- *   where     one line: saved for everyone, or, when this device has its own
- *             pick (the header switch), that it comes first, with a way to
- *             clear it.
+ *             Only Read: one sentence says no other look exists yet. No
+ *             "make a new look" row: no door makes a cell for documents yet
+ *             (the cell door takes only `CONTENT_KINDS`).
+ *   preview   the selected look drawing THIS document in REVIEW MODE, on the
+ *             person's own data: no live room, no write, no action (the
+ *             page's own editor stays the one that edits)
+ *   footer    Cancel and ONE filled act, "Use for this document": the ONE
+ *             write door (`lookWrite`: `surfaces.create` on the `document`
+ *             anchor, slot `detail`; Read takes a saved look off with
+ *             `surfaces.detach`), run by the pickers' one write hook
+ *             (`../picker/write`). An editor's save applies; an agent's or a
+ *             member's is a request: that look says "Waiting for review" with
+ *             a door to the request, read from the request itself
+ *             (`pending.ts`, `proposals.get`), so it holds across a reload and
+ *             ends once the request is decided. A reader who cannot write in
+ *             the document's space is told so, with no act.
+ *   where     one line: saved for everyone; or, when this device has its own
+ *             pick (the header switch), what it shows; "Show the saved look"
+ *             only when that pick hides a saved look.
  *
  * States: loading · failed read with Try again (never an empty list) ·
- * saving · saved (a receipt, the picker closes) · proposed · refused.
+ * saving · saved (a receipt, the picker closes) · nothing to change ·
+ * proposed · refused · failed.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
-import { addToast, Button } from "@heroui/react";
-import { FileText, LayoutGrid, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { Button } from "@heroui/react";
+import { FileText, LayoutGrid } from "lucide-react";
+import type { CellFrameReview } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { CopyButton, ErrorNote } from "../copy-button";
+import { ErrorNote } from "../copy-button";
 import { CellByKey } from "../object/content/rendered-object";
 import { RendererSwitch } from "../object/content/renderer-switch";
 import { useRendererPick } from "../object/content/renderer-pick";
 import { cellName } from "../object/content/renderer-switch-model";
 import {
+  en as switchEn,
+  fr as switchFr,
+} from "../object/content/renderer-switch-copy";
+import {
   effectiveRenderersInput,
   framePackOf,
+  readRenderersStatus,
 } from "../object/content/use-object-renderer";
-import { lookWriteOutcome } from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
+import { SAMPLE_READ } from "../../(admin)/display/blocks/cells/_lib/cell-sample-read";
+import { homeWriteAccess } from "../scope-home/model";
 import {
   PickerBody,
   PickerFooter,
@@ -57,71 +72,48 @@ import {
   PickerRow,
   usePickerSteps,
 } from "../picker/picker";
+import { usePickerWrite } from "../picker/write";
 import { LOOK_PICKER_CATALOGS } from "./copy";
 import {
-  AI_KEY,
   READ_KEY,
   deviceOverride,
+  isCurrentChoice,
   lookPickerRead,
   lookWrite,
-  lookWriteError,
+  readCellKeyOf,
   type DocumentSubject,
   type LookChoice,
-  type LookWrite,
-  type LookWriteState,
 } from "./model";
+import { usePendingLook } from "./pending";
+
+/** The renderer switch's words: "Basic" is one name wherever it is shown. */
+const SWITCH_CATALOGS = { en: switchEn, fr: switchFr };
 
 /**
- * The write a choice makes, and what it says: its state outlives the picker,
- * so a request sent for review still reads "Waiting for review" when the
- * picker opens again, and no second press files a twin.
+ * The preview's review mode, on the person's own data (as Display's "Run with
+ * my data" runs a kept version): reads only, no write, no link.
  */
-export function useLookWrite(onSaved: () => void) {
-  const t = useT(LOOK_PICKER_CATALOGS);
-  // The doors are called when a look is used, never at render (the header
-  // mounts this on every text document).
-  const utils = trpc.useUtils();
-  const [state, setState] = useState<LookWriteState>({ kind: "idle" });
+const ON_MY_DATA: CellFrameReview = {
+  source: "pod",
+  sample: SAMPLE_READ,
+  withMyData: true,
+};
 
-  const use = async (write: LookWrite, name: string) => {
-    setState({ kind: "saving" });
-    try {
-      const res = (
-        write.door === "create"
-          ? await utils.client.surfaces.create.mutate(write.input)
-          : await utils.client.surfaces.detach.mutate(write.input)
-      ) as { status?: string; proposalId?: string | null };
-      const outcome = lookWriteOutcome(res);
-      if (outcome.kind === "proposed") {
-        setState({ kind: "proposed", proposalId: outcome.proposalId });
-        addToast({ title: t("look.proposed"), color: "default" });
-        return;
-      }
-      setState({ kind: "idle" });
-      addToast({ title: t("look.saved", { name }), color: "default" });
-      // What a look write changed: the resolution and the object's surfaces.
-      await Promise.all([
-        utils.profiles.getEffectiveRenderers.invalidate(),
-        utils.surfaces.forObject.invalidate(),
-      ]);
-      onSaved();
-    } catch (err) {
-      setState(lookWriteError(err));
-    }
-  };
-
-  /** A failure belongs to its try: opening the picker again starts clean. */
-  const clearFailed = () => {
-    if (state.kind === "failed" || state.kind === "refused")
-      setState({ kind: "idle" });
-  };
-
-  return { use, clearFailed, state };
+/** Run `f` after the frame the browser paints next (after a dialog's own focus restore). */
+function afterPaint(f: () => void): () => void {
+  if (typeof requestAnimationFrame === "function") {
+    const id = requestAnimationFrame(() => f());
+    return () => cancelAnimationFrame(id);
+  }
+  const id = setTimeout(f, 0);
+  return () => clearTimeout(id);
 }
 
 /**
  * The document header's look control: the renderer switch (device pick, as
- * before) with "Change look…", and the picker it opens.
+ * before) with "Change look…", and the picker it opens. Focus goes back to
+ * the switch's button when the picker closes (the menu item that opened it
+ * is gone by then).
  */
 export function DocumentLook({
   subject,
@@ -136,17 +128,36 @@ export function DocumentLook({
   /** The page's own reader: Read's preview when no editor is installed. */
   readBody?: ReactNode;
 }) {
+  const t = useT(LOOK_PICKER_CATALOGS);
   const [picking, setPicking] = useState(false);
-  const write = useLookWrite(() => setPicking(false));
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (picking) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    return afterPaint(() => trigger.current?.focus());
+  }, [picking]);
+  // The editor is named "Read" in the header's menu too (one look, one name).
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const parsed = readRenderersStatus(status.data);
+  const readCell = parsed ? readCellKeyOf(parsed, subject) : null;
+  const readName = t("look.pick.read.name");
+  const nameOverrides = useMemo(
+    () => new Map<string, string>(readCell ? [[readCell, readName]] : []),
+    [readCell, readName]
+  );
   return (
     <>
       <RendererSwitch
         subject={subject}
         workspaceId={workspaceId}
-        onChangeLook={() => {
-          write.clearFailed();
-          setPicking(true);
-        }}
+        onChangeLook={() => setPicking(true)}
+        nameOverrides={nameOverrides}
+        triggerRef={trigger}
       />
       <LookPicker
         isOpen={picking}
@@ -155,7 +166,6 @@ export function DocumentLook({
         workspaceId={workspaceId}
         title={title}
         readBody={readBody}
-        write={write}
       />
     </>
   );
@@ -173,7 +183,6 @@ export function LookPicker({
   workspaceId: string | null;
   title: string;
   readBody?: ReactNode;
-  write: ReturnType<typeof useLookWrite>;
 }) {
   const t = useT(LOOK_PICKER_CATALOGS);
   return (
@@ -192,17 +201,17 @@ function LookPickerBody({
   workspaceId,
   title,
   readBody,
-  write,
   onClose,
 }: {
   subject: DocumentSubject;
   workspaceId: string | null;
   title: string;
   readBody?: ReactNode;
-  write: ReturnType<typeof useLookWrite>;
   onClose: () => void;
 }) {
   const t = useT(LOOK_PICKER_CATALOGS);
+  const sw = useT(SWITCH_CATALOGS);
+  const utils = trpc.useUtils();
   // The same reads the page's drawing makes (one cache entry each).
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const effective = trpc.profiles.getEffectiveRenderers.useQuery(
@@ -210,6 +219,11 @@ function LookPickerBody({
     { retry: false }
   );
   const meta = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
+    retry: false,
+  });
+  const mySpaces = trpc.workspaces.list.useQuery(undefined, {
+    // The reader's seat in the document's space decides the act.
+    staleTime: 60_000,
     retry: false,
   });
   const names = useMemo(
@@ -221,10 +235,37 @@ function LookPickerBody({
   );
   const read = lookPickerRead({ subject, status, effective, names });
   const pick = useRendererPick(subject);
+  const access = homeWriteAccess(workspaceId, mySpaces);
   const retry = () => {
     void status.refetch();
     void effective.refetch();
   };
+
+  // The request sent for review on this document, read from the request.
+  const kept = usePendingLook(subject.documentId);
+  const request = trpc.proposals.get.useQuery(
+    { proposalId: kept.pending?.proposalId ?? "" },
+    { enabled: Boolean(kept.pending), retry: false }
+  );
+  const requestStatus = (request.data as { status?: string } | undefined)
+    ?.status;
+  const decided =
+    Boolean(kept.pending) &&
+    (request.isError ||
+      (requestStatus !== undefined && requestStatus !== "pending"));
+  useEffect(() => {
+    if (!decided) return;
+    // Decided (or gone): nothing waits; what it changed is read again.
+    kept.set(null);
+    void utils.profiles.getEffectiveRenderers.invalidate();
+  }, [decided]);
+  // Until the request is read, its look still waits (no twin request).
+  const waitingKey = kept.pending && !decided ? kept.pending.key : null;
+
+  const create = trpc.surfaces.create.useMutation();
+  const detach = trpc.surfaces.detach.useMutation();
+  const saving = create.isPending || detach.isPending;
+  const write = usePickerWrite();
 
   const currentKey = read.state === "ready" ? read.currentKey : null;
   // `undefined` = untouched: the current look stands selected.
@@ -237,91 +278,117 @@ function LookPickerBody({
   };
 
   const looks = read.state === "ready" ? read.looks : [];
-  const lookName = (c: LookChoice) => c.name ?? t("look.pick.read.name");
+  const readName = t("look.pick.read.name");
+  const lookName = (c: LookChoice) => c.name ?? readName;
   const selectedLook = looks.find((c) => c.key === selected) ?? null;
-  const waiting = write.state.kind === "proposed";
-  const saving = write.state.kind === "saving";
-  const request = t("look.ai.request", { title, id: subject.documentId });
 
-  // The device's own pick, when it comes before the saved look.
+  const use = (choice: LookChoice) => {
+    if (read.state !== "ready") return;
+    const planned = lookWrite({
+      documentId: subject.documentId,
+      choice,
+      saved: read.saved,
+      workspaceId,
+    });
+    if (!planned) return;
+    const name = lookName(choice);
+    void write.run(
+      async () =>
+        (planned.door === "create"
+          ? await create.mutateAsync(planned.input)
+          : await detach.mutateAsync(planned.input)) as {
+          status?: string;
+          proposalId?: string | null;
+        },
+      {
+        // A detach that found nothing changed nothing: said so.
+        applied: (res) =>
+          res.status === "absent"
+            ? t("look.unchanged")
+            : t("look.saved", { name }),
+        proposed: t("look.proposed"),
+        reread: () =>
+          Promise.all([
+            utils.profiles.getEffectiveRenderers.invalidate(),
+            utils.surfaces.forObject.invalidate(),
+          ]),
+        onApplied: onClose,
+        onProposed: (proposalId) => {
+          if (proposalId) kept.set({ proposalId, key: choice.key });
+        },
+      }
+    );
+  };
+
+  // The device's own pick, when it comes before what is saved.
   const override =
     read.state === "ready"
       ? deviceOverride(read, subject, pick.stored?.pick)
       : null;
-  const readCellKey = looks.find((c) => c.key === READ_KEY)?.cellKey ?? null;
+  const readCell = looks.find((c) => c.key === READ_KEY)?.cellKey ?? null;
   const overrideName = !override
     ? null
     : override.kind === "basic"
-      ? t("look.pick.device.basic")
-      : override.cellKey === readCellKey
-        ? t("look.pick.read.name")
+      ? sw("switch.basic")
+      : override.cellKey === readCell
+        ? readName
         : cellName(override.cellKey, names);
+  const currentLook = looks.find((c) => c.key === currentKey) ?? null;
+  // A look is saved and drawn for everyone (not the default Read).
+  const savedShown = currentKey !== null && currentKey !== READ_KEY;
 
   // The act this selection owns: the footer's ONE filled button.
   let act: ReactNode = null;
   let why: string | null = null;
-  if (waiting && selected !== AI_KEY) {
-    why = t("look.pick.why.waiting");
-    act = (
-      <p role="status" className="text-small text-foreground/70">
-        {t("look.waiting")}
-      </p>
-    );
-  } else if (selected === AI_KEY) {
-    why = t("look.pick.why.ai");
-    act = (
-      <CopyButton
-        text={request}
-        label={t("look.pick.ai.copy")}
-        copiedLabel={t("look.pick.ai.copied")}
-        size="md"
-        variant="solid"
-        color="primary"
-      />
-    );
-  } else if (selectedLook && read.state === "ready") {
-    const isCurrent = selectedLook.key === read.currentKey;
-    const planned = lookWrite({
-      documentId: subject.documentId,
-      choice: selectedLook,
-      saved: read.saved,
-      workspaceId,
-    });
-    why = isCurrent
-      ? t("look.pick.why.isCurrent", { title })
-      : selectedLook.key === READ_KEY
-        ? t("look.pick.why.read", { title })
-        : t("look.pick.why.set", { title });
-    act = (
-      <Button
-        color="primary"
-        isDisabled={saving || isCurrent || !planned}
-        isLoading={saving}
-        onPress={() => {
-          if (planned) void write.use(planned, lookName(selectedLook));
-        }}
-      >
-        {t("look.pick.use")}
-      </Button>
-    );
+  if (access !== "read-only" && selectedLook && read.state === "ready") {
+    if (waitingKey === selectedLook.key && kept.pending) {
+      why = t("look.pick.why.waiting");
+      act = (
+        <span className="flex items-center gap-2">
+          <span role="status" className="text-small text-foreground/70">
+            {t("look.waiting")}
+          </span>
+          <Link
+            href={`/proposal/${encodeURIComponent(kept.pending.proposalId)}`}
+            className="text-small font-medium text-primary underline-offset-2 hover:underline"
+          >
+            {t("look.waiting.open")}
+          </Link>
+        </span>
+      );
+    } else {
+      const unchanged = isCurrentChoice(read, selectedLook.key);
+      const planned = lookWrite({
+        documentId: subject.documentId,
+        choice: selectedLook,
+        saved: read.saved,
+        workspaceId,
+      });
+      why = unchanged
+        ? t("look.pick.why.isCurrent", { title })
+        : selectedLook.key !== READ_KEY
+          ? t("look.pick.why.set", { title })
+          : read.currentKey === READ_KEY
+            ? t("look.pick.why.clear", { title })
+            : t("look.pick.why.read", { title });
+      act = (
+        <Button
+          color="primary"
+          isDisabled={saving || unchanged || !planned}
+          isLoading={saving}
+          onPress={() => use(selectedLook)}
+        >
+          {t("look.pick.use")}
+        </Button>
+      );
+    }
   }
 
   const preview = () => {
-    if (selected === AI_KEY) {
-      return (
-        <PickerPreview
-          name={t("look.pick.ai.name")}
-          meta={t("look.pick.ai.label")}
-        >
-          <p className="max-w-prose whitespace-pre-wrap p-4 text-small text-foreground/80">
-            {request}
-          </p>
-        </PickerPreview>
-      );
-    }
     if (selectedLook && read.state === "ready") {
       const cellKey = selectedLook.cellKey;
       const pack = cellKey ? framePackOf(read.status, cellKey) : undefined;
+      const hint = <PickerHint>{t("look.pick.hint")}</PickerHint>;
       return (
         <PickerPreview name={lookName(selectedLook)} meta={t("look.pick.live")}>
           <PickerPreviewFrame>
@@ -334,15 +401,14 @@ function LookPickerBody({
                 workspaceId={workspaceId}
                 title={title}
                 fill
-                roomDocumentId={subject.documentId}
-                fallback={
-                  readBody ?? <PickerHint>{t("look.pick.hint")}</PickerHint>
-                }
+                // Review mode, no room: a preview never edits the document.
+                review={ON_MY_DATA}
+                fallback={readBody ?? hint}
                 subject="cell"
                 {...(pack ? { bundleSlug: pack } : {})}
               />
             ) : (
-              (readBody ?? <PickerHint>{t("look.pick.hint")}</PickerHint>)
+              (readBody ?? hint)
             )}
           </PickerPreviewFrame>
         </PickerPreview>
@@ -350,25 +416,6 @@ function LookPickerBody({
     }
     return <PickerHint>{t("look.pick.hint")}</PickerHint>;
   };
-
-  const row = (
-    key: string,
-    icon: ReactNode,
-    name: string,
-    meta: string,
-    tags?: readonly string[]
-  ) => (
-    <PickerRow
-      key={key}
-      selected={selected === key}
-      rowRef={steps.rowRef(key)}
-      onPress={() => choose(key)}
-      icon={icon}
-      name={name}
-      meta={meta}
-      tags={tags}
-    />
-  );
 
   const list = (
     <>
@@ -387,36 +434,41 @@ function LookPickerBody({
           </Button>
         </div>
       )}
-      <PickerList label={t("look.pick.list.label")}>
-        {read.state === "ready" && (
-          <>
-            <PickerGroupTitle>{t("look.pick.group.have")}</PickerGroupTitle>
-            {looks.map((c) =>
-              row(
-                c.key,
+      {read.state === "ready" && (
+        <PickerList label={t("look.pick.list.label")}>
+          <PickerGroupTitle>{t("look.pick.group.have")}</PickerGroupTitle>
+          {looks.map((c) => (
+            <PickerRow
+              key={c.key}
+              selected={selected === c.key}
+              rowRef={steps.rowRef(c.key)}
+              onPress={() => choose(c.key)}
+              icon={
                 c.key === READ_KEY ? (
                   <FileText className="h-4 w-4" aria-hidden />
                 ) : (
                   <LayoutGrid className="h-4 w-4" aria-hidden />
-                ),
-                lookName(c),
+                )
+              }
+              name={lookName(c)}
+              meta={
                 c.key === READ_KEY
                   ? t("look.pick.read.meta")
-                  : t("look.pick.cell.meta"),
-                // "Suggested" joins here once a template declares a look.
-                [c.key === read.currentKey ? t("look.pick.currentTag") : ""]
-              )
-            )}
-          </>
-        )}
-        <PickerGroupTitle>{t("look.pick.group.new")}</PickerGroupTitle>
-        {row(
-          AI_KEY,
-          <Sparkles className="h-4 w-4" aria-hidden />,
-          t("look.pick.ai.name"),
-          t("look.pick.ai.meta")
-        )}
-      </PickerList>
+                  : t("look.pick.cell.meta")
+              }
+              // "Suggested" joins here once a template declares a look.
+              tags={[
+                c.key === read.currentKey ? t("look.pick.currentTag") : "",
+              ]}
+            />
+          ))}
+        </PickerList>
+      )}
+      {read.state === "ready" && looks.length === 1 && (
+        <p className="px-2 text-small text-foreground/70">
+          {t("look.pick.none")}
+        </p>
+      )}
     </>
   );
 
@@ -424,36 +476,42 @@ function LookPickerBody({
     <>
       <PickerHeader>{t("look.pick.title", { title })}</PickerHeader>
       <PickerBody>
-        {(write.state.kind === "refused" || write.state.kind === "failed") && (
+        {write.state.kind === "failed" && (
           <ErrorNote
-            message={
-              write.state.kind === "refused"
-                ? t("look.refused")
-                : t("look.failed")
-            }
+            message={write.state.refused ? t("look.refused") : t("look.failed")}
             detail={write.state.detail}
           />
         )}
-        {saving && (
-          <p role="status" className="sr-only">
-            {t("look.saving")}
+        {access === "read-only" ? (
+          <p className="max-w-prose text-small text-foreground/70">
+            {t("look.pick.readOnly")}
           </p>
-        )}
-        {read.state === "ready" && (
-          <div className="flex flex-wrap items-center gap-2 text-small text-foreground/70">
-            {override && overrideName ? (
-              <>
-                <span>
-                  {t("look.pick.device.overrides", { name: overrideName })}
-                </span>
-                <Button size="sm" variant="light" onPress={pick.reset}>
-                  {t("look.pick.device.clear")}
-                </Button>
-              </>
-            ) : (
-              <span>{t("look.pick.saved.everyone")}</span>
-            )}
-          </div>
+        ) : (
+          read.state === "ready" && (
+            <div className="flex flex-wrap items-center gap-2 text-small text-foreground/70">
+              {override && overrideName ? (
+                savedShown ? (
+                  <>
+                    <span>
+                      {t("look.pick.device.overrides", { name: overrideName })}
+                    </span>
+                    <Button size="sm" variant="light" onPress={pick.reset}>
+                      {t("look.pick.device.clear")}
+                    </Button>
+                  </>
+                ) : (
+                  <span>
+                    {t("look.pick.device.only", {
+                      name: overrideName,
+                      current: currentLook ? lookName(currentLook) : readName,
+                    })}
+                  </span>
+                )
+              ) : (
+                <span>{t("look.pick.saved.everyone")}</span>
+              )}
+            </div>
+          )
         )}
         <PickerPanes
           steps={steps}

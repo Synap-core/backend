@@ -4,13 +4,13 @@
  * is one door per choice; a refusal and a failure are told apart.
  */
 import { describe, expect, it } from "vitest";
+import { failedWriteState } from "../picker/write";
 import {
-  AI_KEY,
   READ_KEY,
+  isCurrentChoice,
   lookKey,
   lookPickerRead,
   lookWrite,
-  lookWriteError,
 } from "./model";
 
 const DOC = "77777777-7777-4777-8777-777777777777";
@@ -167,25 +167,54 @@ describe("lookWrite: one door per choice", () => {
       })
     ).toBeNull();
   });
-  it("the AI row is never a write", () => {
-    expect(
-      lookWrite({
-        documentId: DOC,
-        choice: { key: AI_KEY, cellKey: null, name: null },
-        saved: null,
-        workspaceId: null,
-      })
-    ).toBeNull();
+});
+
+describe("isCurrentChoice: what would change nothing", () => {
+  const st = (installed: unknown[]) => status(installed);
+  it("the current look changes nothing; another look does", () => {
+    const read = lookPickerRead({
+      subject,
+      status: st([frame(EDITOR), frame(REPORT)]),
+      effective: looks(saved(REPORT)),
+      names,
+    });
+    if (read.state !== "ready") throw new Error(read.state);
+    expect(isCurrentChoice(read, lookKey(REPORT))).toBe(true);
+    expect(isCurrentChoice(read, READ_KEY)).toBe(false);
+  });
+  it("Read with nothing saved changes nothing", () => {
+    const read = lookPickerRead({
+      subject,
+      status: st([frame(EDITOR)]),
+      effective: looks(null),
+      names,
+    });
+    if (read.state !== "ready") throw new Error(read.state);
+    expect(isCurrentChoice(read, READ_KEY)).toBe(true);
+  });
+  it("a saved look whose cell was uninstalled: Read draws, yet Read still takes it off", () => {
+    const read = lookPickerRead({
+      subject,
+      status: st([frame(EDITOR)]),
+      effective: looks(saved(REPORT)),
+      names,
+    });
+    if (read.state !== "ready") throw new Error(read.state);
+    expect(read.currentKey).toBe(READ_KEY);
+    expect(isCurrentChoice(read, READ_KEY)).toBe(false);
   });
 });
 
-describe("lookWriteError: the pod's no is a refusal, anything else a failure", () => {
+describe("failedWriteState: the pod's no is a refusal, anything else a failure", () => {
   it("FORBIDDEN, NOT_FOUND, BAD_REQUEST refuse; a network error fails", () => {
     for (const code of ["FORBIDDEN", "NOT_FOUND", "BAD_REQUEST"]) {
-      expect(lookWriteError({ message: "no", data: { code } }).kind).toBe(
-        "refused"
+      expect(failedWriteState({ message: "no", data: { code } })).toMatchObject(
+        { kind: "failed", refused: true }
       );
     }
-    expect(lookWriteError(new Error("fetch failed")).kind).toBe("failed");
+    expect(failedWriteState(new Error("fetch failed"))).toEqual({
+      kind: "failed",
+      detail: "fetch failed",
+    });
   });
 });

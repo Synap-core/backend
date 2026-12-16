@@ -25,7 +25,7 @@
  * while the look is not the default.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type Ref } from "react";
 import Link from "next/link";
 import {
   Button,
@@ -86,6 +86,7 @@ export function RendererSwitchView({
   saving = false,
   placement = "chip",
   onChangeLook,
+  triggerRef,
 }: {
   sw: RendererSwitchState;
   subjectKind: RendererSubject["kind"];
@@ -99,6 +100,11 @@ export function RendererSwitchView({
    * (`look-picker/`), where a look is saved for everyone. Absent: no item.
    */
   onChangeLook?: () => void;
+  /**
+   * The chip's button, which stays mounted: where focus goes back when what
+   * a menu item opened (the Look picker) closes, the item itself being gone.
+   */
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const t = rendererSwitchT();
   const basicName = t("switch.basic");
@@ -254,6 +260,7 @@ export function RendererSwitchView({
       <Dropdown placement="bottom-end">
         <DropdownTrigger>
           <Button
+            ref={triggerRef}
             size="sm"
             variant="bordered"
             aria-label={t("switch.aria", { name })}
@@ -303,6 +310,8 @@ export function RendererSwitch({
   viewConfig,
   placement = "chip",
   onChangeLook,
+  nameOverrides,
+  triggerRef,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -311,6 +320,13 @@ export function RendererSwitch({
   placement?: RendererSwitchPlacement;
   /** The chip's "Change look…" item (`RendererSwitchView`). */
   onChangeLook?: () => void;
+  /**
+   * Names a page gives some cells over their registered ones (a document's
+   * editor is its "Read" look): one look, one name in the menu and the page.
+   */
+  nameOverrides?: ReadonlyMap<string, string>;
+  /** The chip's button (`RendererSwitchView`). */
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const t = rendererSwitchT();
   const utils = trpc.useUtils();
@@ -327,10 +343,13 @@ export function RendererSwitch({
   });
   const names = useMemo(
     () =>
-      new Map<string, string>(
-        (meta.data ?? []).map((r) => [r.typeKey, r.name] as [string, string])
-      ),
-    [meta.data]
+      new Map<string, string>([
+        ...(meta.data ?? []).map(
+          (r) => [r.typeKey, r.name] as [string, string]
+        ),
+        ...(nameOverrides ?? []),
+      ]),
+    [meta.data, nameOverrides]
   );
   const sw = resolved
     ? rendererSwitchState({
@@ -425,6 +444,7 @@ export function RendererSwitch({
       saving={saving}
       placement={placement}
       {...(onChangeLook ? { onChangeLook } : {})}
+      {...(triggerRef ? { triggerRef } : {})}
     />
   );
 }
