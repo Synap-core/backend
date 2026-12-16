@@ -125,8 +125,7 @@ export function criterionAttempts(
   let clipped = 0;
   for (const r of rows) {
     if (r.evaluatorKind === "human") continue;
-    if (isClippedUnmeasured(r)) clipped++;
-    else attempts++;
+    attempts++;
   }
   const spentBy =
     attempts >= MAX_NON_HUMAN_ATTEMPTS
