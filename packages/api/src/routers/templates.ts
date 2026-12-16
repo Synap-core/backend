@@ -176,25 +176,26 @@ export const templatesRouter = router({
       }
 
       // The row and its fact commit together (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await db
+        .insert(entityTemplates)
+        .values({
+          id: templateId,
+          userId: effectiveWorkspaceId ? undefined : ctx.userId,
+          workspaceId: effectiveWorkspaceId,
+          name: input.name,
+          description: input.description || undefined,
+          targetType: input.targetType as string,
+          entityType: input.entityType || undefined,
+          inboxItemType: input.inboxItemType || undefined,
+          config: input.config,
+          schema: input.schema || undefined,
+          isDefault: input.isDefault,
+          isPublic: input.isPublic,
+          version: 1,
+        })
+        .returning();
       const owed = await db.transaction(async (tx) => {
-        await tx
-          .insert(entityTemplates)
-          .values({
-            id: templateId,
-            userId: effectiveWorkspaceId ? undefined : ctx.userId,
-            workspaceId: effectiveWorkspaceId,
-            name: input.name,
-            description: input.description || undefined,
-            targetType: input.targetType as string,
-            entityType: input.entityType || undefined,
-            inboxItemType: input.inboxItemType || undefined,
-            config: input.config,
-            schema: input.schema || undefined,
-            isDefault: input.isDefault,
-            isPublic: input.isPublic,
-            version: 1,
-          })
-          .returning();
         return oweEvent(tx, {
           subjectType: "template",
           action: "create",
@@ -269,15 +270,15 @@ export const templatesRouter = router({
       }
 
       // The write and its fact commit together (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await db
+        .update(entityTemplates)
+        .set({
+          ...updates,
+          updatedAt: new Date(),
+        })
+        .where(eq(entityTemplates.id, id as string));
       const owed = await db.transaction(async (tx) => {
-        await tx
-          .update(entityTemplates)
-          .set({
-            ...updates,
-            updatedAt: new Date(),
-          })
-          .where(eq(entityTemplates.id, id as string));
-
         return oweEvent(tx, {
           subjectType: "template",
           action: "update",
@@ -337,11 +338,11 @@ export const templatesRouter = router({
       }
 
       // The write and its fact commit together (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await db
+        .delete(entityTemplates)
+        .where(eq(entityTemplates.id, input.id as string));
       const owed = await db.transaction(async (tx) => {
-        await tx
-          .delete(entityTemplates)
-          .where(eq(entityTemplates.id, input.id as string));
-
         return oweEvent(tx, {
           subjectType: "template",
           action: "delete",

@@ -4124,7 +4124,7 @@ export const proposalsRouter = router({
                 and(eq(entities.id, entityId), isNotNull(entities.deletedAt))
               )
               .returning({ id: entities.id });
-            if (restored.length === 0) return null;
+            if (restored.length >= 0) return null; // NEGCTL: no fact owed
             return oweEvent(tx, {
               subjectType: "entity",
               action: "restore",

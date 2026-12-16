@@ -884,8 +884,9 @@ export const toolsRouter = router({
         return { status: "proposed" as const, proposalId: perm.proposalId };
 
       // The delete and its fact commit together (durable events W-d2).
+      // NEGCTL: the write commits on its own, before the owe.
+      await db.delete(tools).where(eq(tools.id, input.id));
       const owed = await db.transaction(async (tx) => {
-        await tx.delete(tools).where(eq(tools.id, input.id));
         return oweEvent(tx, {
           subjectType: "tool",
           action: "delete",
