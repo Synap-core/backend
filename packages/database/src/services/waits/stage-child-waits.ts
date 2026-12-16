@@ -28,6 +28,7 @@ import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { UNTIL_TO_ENDED } from "@synap-core/types/waits";
 import type * as schema from "../../schema/index.js";
 import { focusSessions } from "../../schema/focus-sessions.js";
+import { uuidFromTextSql } from "../../utils/uuid-from-text.js";
 import { sessionStageRuns } from "../../schema/session-stage-runs.js";
 import {
   createWait,
@@ -167,7 +168,12 @@ export async function backfillStageChildWaits(
     .from(focusSessions)
     .innerJoin(
       sessionStageRuns,
-      sql`${sessionStageRuns.id}::text = ${focusSessions.metadata} -> 'stageOf' ->> 'stageRunId'`
+      eq(
+        sessionStageRuns.id,
+        uuidFromTextSql(
+          sql`${focusSessions.metadata} -> 'stageOf' ->> 'stageRunId'`
+        )
+      )
     )
     .where(
       and(
