@@ -9,8 +9,8 @@ import { matchPattern } from "../automation-trigger-matcher.js";
  * Follow-up F1 of decision 712468b1: an automation trigger reaches an
  * OPT-IN-ONLY type (what a person wrote or was asked: the catalog's
  * `webhookOptIn`) only when it NAMES it: the type itself, or a pattern whose
- * every fan-out type is opt-in (`external_message.*`, the `message.received`
- * alias). A wider wildcard (`focus_session.*`, `channel_message.*`, `*`) asked
+ * every fan-out type is opt-in (`channel_message.*`, `external_message.*`,
+ * the `message.received` alias). A wider wildcard (`focus_session.*`, `*`) asked
  * for moves, so the person's answer or message never rides it into a flow
  * (and from there to an outside URL).
  */
@@ -20,10 +20,20 @@ const ASKED = "focus_session.slot_asked.completed";
 const RECEIVED = "external_message.received.completed";
 const SENT = "external_message.sent.completed";
 const CREATED = "channel_message.created.completed";
+const UPDATED = "channel_message.update.completed";
+const DELETED = "channel_message.delete.completed";
 
 describe("a wildcard trigger skips the opt-in-only types (F1)", () => {
   it("the opt-in set holds the question facts and the message facts (non-vacuous)", () => {
-    for (const t of [ANSWERED, ASKED, RECEIVED, SENT, CREATED]) {
+    for (const t of [
+      ANSWERED,
+      ASKED,
+      RECEIVED,
+      SENT,
+      CREATED,
+      UPDATED,
+      DELETED,
+    ]) {
       expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(t), t).toBe(true);
     }
   });
@@ -44,11 +54,11 @@ describe("a wildcard trigger skips the opt-in-only types (F1)", () => {
     expect(matchPattern(CREATED, "channel_message.created.*")).toBe(true);
   });
 
-  it("channel_message.* no longer reaches a new message, still reaches an edit", () => {
-    expect(matchPattern(CREATED, "channel_message.*")).toBe(false);
-    expect(
-      matchPattern("channel_message.update.completed", "channel_message.*")
-    ).toBe(true);
+  it("channel_message.* names an opt-in-only family: every channel message fact is opt-in", () => {
+    for (const t of [CREATED, UPDATED, DELETED]) {
+      expect(matchPattern(t, "channel_message.*"), t).toBe(true);
+      expect(matchPattern(t, "*"), t).toBe(false);
+    }
   });
 
   it("a pattern that names a messages-only family keeps firing", () => {

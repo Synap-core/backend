@@ -237,10 +237,11 @@ describe("matchesEventPattern", () => {
     ).toBe(false);
   });
 
-  it("mirrors the matcher's opt-in rule (F1): channel_message.* and * no longer bind a new message", () => {
+  it("mirrors the matcher's opt-in rule (F1): * no longer binds a new message, its own family still does", () => {
     const created = "channel_message.created.completed";
-    expect(matchesEventPattern(created, "channel_message.*")).toBe(false);
     expect(matchesEventPattern(created, "*")).toBe(false);
+    // Every channel_message fact is opt-in, so its family names opt-in types.
+    expect(matchesEventPattern(created, "channel_message.*")).toBe(true);
     expect(
       matchesEventPattern("external_message.received.completed", "*")
     ).toBe(false);

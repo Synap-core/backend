@@ -65,7 +65,7 @@ function matchesMessageAlias(eventType: string, pattern: string): boolean {
  * `message.received` alias, or a trailing `*` that swallows the rest. Both
  * channel events are OPT-IN ONLY (decision 712468b1), so, as in the matcher, a
  * wider pattern reaches them only when it names an opt-in-only family
- * (`external_message.*`, `message.*`), never `channel_message.*` or `*`.
+ * (`channel_message.*`, `external_message.*`, `message.*`), never `*`.
  */
 export function matchesEventPattern(
   eventType: string,
