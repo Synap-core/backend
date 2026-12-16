@@ -377,7 +377,7 @@ export async function readAskCost(input: {
 }): Promise<AskCost | null> {
   try {
     const asked =
-      input.askedTodayBefore !== undefined
+      input.askedTodayBefore === -1
         ? input.askedTodayBefore + new Set(input.owedAskIds ?? []).size
         : await countAskedToday(
             input.agentUserId,

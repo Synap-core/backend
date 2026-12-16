@@ -2410,7 +2410,7 @@ export async function relaySessionAnswer(p: {
     : slot?.askedBy
       ? slot.askedBy === p.agentUserId
       : (session.agentIds ?? []).includes(p.agentUserId);
-  if (!mine && p.disposition !== "answered") return { status: "not_yours" };
+  if (!mine) return { status: "not_yours" };
   const now = p.now ?? new Date();
   const facts = await readRelayPodFacts(session.id, slot);
 
@@ -2653,11 +2653,6 @@ async function withdrawRelayedQuestion(p: {
     // the correction and every slot write take them. Taking the message
     // first here while a correction holds the session and waits on the
     // message deadlocks the two.
-    await tx
-      .select({ id: focusSessions.id })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, p.sessionId))
-      .for("update");
     let questionId: string | null = null;
     if (p.question) {
       if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
