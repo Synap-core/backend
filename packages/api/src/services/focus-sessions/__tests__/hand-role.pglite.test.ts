@@ -730,22 +730,34 @@ describe("the readers: each role named once, an archived one unavailable", () =>
   });
 
   it("orient handedToYou: a failed role read degrades the item's role, never the section", async () => {
+    // Its own agent: the read is capped (HANDED_TO_YOU_READ_CAP), and the
+    // other tests hand WORKER many sessions.
+    const reader = randomUUID();
+    await h.client!.query(
+      `insert into users (id, email, name, user_type) values ($1, $2, 'Reader', 'agent')`,
+      [reader, `${reader}@x.test`]
+    );
+    await h.client!.query(
+      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active) values ($1, $2, 'hub_inbound', $3, true)`,
+      [randomUUID(), reader, USER]
+    );
     const sessionId = await seedSession([]);
     await updateFocusSession({
       sessionId,
       userId: USER,
-      addAgentId: WORKER,
+      addAgentId: reader,
       role: "reviewer",
     });
     h.failRoles = true;
-    const handed = (await readHandedToYou(USER, WORKER)) as {
+    const handed = (await readHandedToYou(USER, reader)) as {
       count?: number;
       roles?: unknown;
       items?: Array<{ id: string; role?: unknown }>;
     };
     expect(handed).not.toHaveProperty("status");
     expect(handed).not.toHaveProperty("roles");
-    expect(handed.items!.find((i) => i.id === sessionId)!.role).toEqual({
+    expect(handed.items!.map((i) => i.id)).toEqual([sessionId]);
+    expect(handed.items![0]!.role).toEqual({
       slug: "reviewer",
       status: "unavailable",
     });
