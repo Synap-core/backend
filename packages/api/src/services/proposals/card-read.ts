@@ -92,6 +92,8 @@ function asker(
     { viewerUserId }
   );
   const name = actor ? shownName(actor.name) : null;
+  if (str(p.agentActorName))
+    return { askedBy: str(p.agentActorName), askedByRole: "agent" };
   return name && actor
     ? { askedBy: name, askedByRole: actor.role }
     : { askedBy: null, askedByRole: null };

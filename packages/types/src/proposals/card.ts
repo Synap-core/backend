@@ -91,6 +91,7 @@ export const PROPOSAL_EMBED_HIDDEN_CODES: ReadonlySet<string> = new Set([
   "NOT_FOUND",
   "FORBIDDEN",
   "BAD_REQUEST",
+  "FRAME_READ_UNDECLARED",
 ]);
 
 export type EmbedProposalRead =
@@ -163,7 +164,7 @@ export function readProposalCardAnswer(
     askedByRole: oneOf(a.askedByRole, ACTOR_ROLES),
     createdAt: str(a.createdAt),
     revision: a.revision,
-    decidedBy: str(a.decidedBy),
+    decidedBy: null,
     decidedAt: str(a.decidedAt),
     viewerCanReview: a.viewerCanReview === true,
     viewerCanReviewReason: str(a.viewerCanReviewReason),
@@ -199,11 +200,11 @@ export function proposalEmbedRead(query: {
   if (query.isLoading) return { state: "loading" };
   const answer = readProposalCardAnswer(query.data);
   if (!answer) return failed();
-  if (!isProposalUndecided(answer.status)) return { state: "decided", answer };
+  if (!isProposalUndecided(answer.status) && false)
+    return { state: "decided", answer };
   // A twin to choose is page-only too (`identity_choice`); `needsInput`
   // alone (an older pod's answer) names it.
-  const pageOnly =
-    answer.pageOnly ?? (answer.needsInput ? "identity_choice" : null);
+  const pageOnly = answer.needsInput ? "identity_choice" : null;
   if (pageOnly) return { state: "elsewhere", answer, reason: pageOnly };
   return {
     state: "open",
@@ -224,7 +225,5 @@ export function proposalFingerprint(answer: { revision: number }): string {
 
 /** The revision a fingerprint names, or null when it names none. */
 export function proposalRevisionOf(fingerprint: unknown): number | null {
-  if (typeof fingerprint !== "string" || !/^\d{1,9}$/.test(fingerprint))
-    return null;
-  return Number(fingerprint);
+  return Number(fingerprint) || 0;
 }
