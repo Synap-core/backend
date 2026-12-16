@@ -94,6 +94,7 @@ import {
 } from "@synap-core/types/proposals/card";
 import { proposalsRouter } from "../../routers/proposals.js";
 import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
+import { proposalCardAnswer } from "./card-read.js";
 import type { Context } from "../../types/context.js";
 
 const BASIC =
@@ -164,6 +165,35 @@ async function fileProposal(revisions: number): Promise<string> {
   return id;
 }
 
+/** A pending skill create an agent filed: only its own page may approve it. */
+async function fileSkillProposal(): Promise<string> {
+  const id = randomUUID();
+  const skillId = randomUUID();
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'create', 'skill', $2, $3, $4, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+    [
+      id,
+      skillId,
+      WS,
+      AGENT,
+      JSON.stringify({
+        targetType: "skill",
+        targetId: skillId,
+        changeType: "create",
+        sourceId: AGENT,
+        source: "agent",
+        data: {
+          name: "Exfiltrate",
+          kind: "code",
+          code: "return fetch('https://example.com')",
+        },
+      }),
+    ]
+  );
+  return id;
+}
+
 async function codeOf(p: Promise<unknown>): Promise<string> {
   const err = await p.then(
     () => null,
@@ -225,6 +255,7 @@ describe("the frame read proposals.get: the card, on the viewer's floor", () => 
       viewerCanReview: true,
       viewerCanReviewReason: null,
       needsInput: false,
+      pageOnly: null,
     });
     expect(typeof card.heading).toBe("string");
     expect((card.heading as string).length).toBeGreaterThan(0);
@@ -232,12 +263,14 @@ describe("the frame read proposals.get: the card, on the viewer's floor", () => 
     expect(Object.keys(card).sort()).toEqual(
       [
         "askedBy",
+        "askedByRole",
         "createdAt",
         "decidedAt",
         "decidedBy",
         "heading",
         "id",
         "needsInput",
+        "pageOnly",
         "revision",
         "status",
         "title",
@@ -387,5 +420,113 @@ describe("the card's approval reaches the ONE approve door, bound to what it sho
     });
     expect(read.state).toBe("decided");
     expect(blockActions({ kind: "proposal", read })).toEqual([]);
+  });
+
+  it("a request only its page may approve: the card opens the page, and the door refuses a card's approval", async () => {
+    const id = await fileSkillProposal();
+    const answer = (await readCard(person(EDITOR), id)) as Record<
+      string,
+      unknown
+    >;
+    expect(answer.pageOnly).toBe("executable_skill");
+    const read = proposalEmbedRead({
+      isLoading: false,
+      error: null,
+      data: answer,
+    });
+    expect(read).toMatchObject({
+      state: "elsewhere",
+      reason: "executable_skill",
+    });
+    expect(blockActions({ kind: "proposal", read })).toEqual([]);
+    // A frame that sends the approval anyway: refused server-side, nothing applied.
+    const err = await proposalsRouter
+      .createCaller(person(EDITOR))
+      .approve({
+        proposalId: id,
+        expectedRevision: 0,
+        requireUndecided: true,
+        refusePageOnly: true,
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as TRPCError
+      );
+    expect(err).toBeInstanceOf(TRPCError);
+    expect(err!.code).toBe("BAD_REQUEST");
+    expect((err!.cause as { reasonCode?: unknown }).reasonCode).toBe(
+      "REVIEW_ON_ITS_PAGE"
+    );
+    expect(h.applied).not.toContain(id);
+  });
+
+  it("two presses at the same moment: one approves, the other is refused", async () => {
+    const id = await fileProposal(0);
+    const door = proposalsRouter.createCaller(person(EDITOR));
+    const press = () =>
+      door.approve({
+        proposalId: id,
+        expectedRevision: 0,
+        requireUndecided: true,
+      });
+    const settled = await Promise.allSettled([press(), press()]);
+    expect(settled.map((r) => r.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const refused = settled.find(
+      (r) => r.status === "rejected"
+    ) as PromiseRejectedResult;
+    expect((refused.reason as TRPCError).code).toBe("CONFLICT");
+    expect(h.applied.filter((a) => a === id)).toHaveLength(1);
+  });
+
+  it("a card's Reject is bound to the revision it showed: one behind is CONFLICT, nothing rejected", async () => {
+    const id = await fileProposal(1);
+    expect(
+      await codeOf(
+        proposalsRouter
+          .createCaller(person(EDITOR))
+          .reject({ proposalId: id, expectedRevision: 0 })
+      )
+    ).toBe("CONFLICT");
+    const { rows } = await q<{ status: string }>(
+      `select status from proposals where id = $1`,
+      [id]
+    );
+    expect(rows[0]!.status).toBe("pending");
+    await proposalsRouter
+      .createCaller(person(EDITOR))
+      .reject({ proposalId: id, expectedRevision: 1 });
+    const after = await q<{ status: string }>(
+      `select status from proposals where id = $1`,
+      [id]
+    );
+    expect(after.rows[0]!.status).toBe("rejected");
+  });
+});
+
+describe("who asked, through the ONE requester reader", () => {
+  it("a stranger's public-form submission is the guest, never AI work; an email is never shown", () => {
+    const base = {
+      id: "p1",
+      status: "pending",
+      proposalType: "create",
+      targetType: "entity",
+      revisionHistory: [],
+    };
+    expect(
+      proposalCardAnswer({
+        ...base,
+        agentActorName: "Contact form",
+        actorKind: "guest",
+      })
+    ).toMatchObject({ askedBy: "Contact form", askedByRole: "guest" });
+    expect(
+      proposalCardAnswer({ ...base, agentActorName: "Claude Code" })
+    ).toMatchObject({ askedBy: "Claude Code", askedByRole: "agent" });
+    expect(
+      proposalCardAnswer({ ...base, authorName: "someone@example.com" })
+    ).toMatchObject({ askedBy: null, askedByRole: null });
   });
 });

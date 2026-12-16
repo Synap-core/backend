@@ -383,6 +383,7 @@ describe("the proposal card's actions: approve and reject in place (frame contra
     heading: 'Update Decision "Pricing"',
     title: 'Update "Pricing"',
     askedBy: "Claude Code",
+    askedByRole: "agent",
     createdAt: null,
     revision: 3,
     decidedBy: null,
@@ -390,6 +391,7 @@ describe("the proposal card's actions: approve and reject in place (frame contra
     viewerCanReview: true,
     viewerCanReviewReason: null,
     needsInput: false,
+    pageOnly: null,
     ...over,
   });
   const card = (over: Partial<ProposalCardAnswer> = {}) =>
@@ -447,6 +449,8 @@ describe("the proposal card's actions: approve and reject in place (frame contra
       card({ status: "approved" }),
       card({ status: "rejected" }),
       card({ needsInput: true }),
+      card({ pageOnly: "executable_skill" }),
+      card({ pageOnly: "acts_on_its_own" }),
       { state: "hidden" },
       { state: "failed", retrying: false },
       { state: "loading" },

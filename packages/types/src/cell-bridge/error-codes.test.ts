@@ -369,6 +369,37 @@ describe("a write's denial keeps its code; a success never carries one", () => {
     });
   });
 
+  it("a write whose status is unreadable keeps the pod's own words (and a typed code)", async () => {
+    const said = await moduleHostAnswers(new Error("x"), async () => ({
+      status: "bogus" as never,
+      error: "Proposal not found",
+    }));
+    expect(said[1]).toEqual({
+      type: "synap:mutate:result",
+      id: "m1",
+      status: "denied",
+      error: "Proposal not found",
+    });
+    const typed = await moduleHostAnswers(new Error("x"), async () => ({
+      status: "bogus" as never,
+      error: "Proposal not found",
+      code: "NOT_FOUND",
+    }));
+    expect(typed[1]).toMatchObject({
+      status: "denied",
+      error: "Proposal not found",
+      code: "NOT_FOUND",
+    });
+    // No words at all: the host says it does not know.
+    const silent = await moduleHostAnswers(new Error("x"), async () => ({
+      status: "bogus" as never,
+    }));
+    expect(silent[1]).toMatchObject({
+      status: "denied",
+      error: "The pod did not say whether the change was made.",
+    });
+  });
+
   it("an approved answer, or a code outside the set, never reaches the frame", async () => {
     const approved = await moduleHostAnswers(new Error("x"), async () => ({
       status: "approved",
