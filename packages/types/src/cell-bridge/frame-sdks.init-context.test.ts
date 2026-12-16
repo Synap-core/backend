@@ -67,9 +67,21 @@ describe("the frame SDK's init context", () => {
       "filters",
       "brand",
       "proposed",
+      "placement",
+      "hostInset",
     ]) {
       expect(context).not.toHaveProperty(key);
     }
+  });
+
+  it("carries where a page cell sits and the room the host's controls take (contract 37)", async () => {
+    const context = await frameWith({
+      workspaceId: "w1",
+      placement: "side",
+      hostInset: { start: 0, end: 72 },
+    });
+    expect(context.placement).toBe("side");
+    expect(context.hostInset).toEqual({ start: 0, end: 72 });
   });
 
   it("carries the proposed state a host sends to a cell that declared it (contract v9)", async () => {

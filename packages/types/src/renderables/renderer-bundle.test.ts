@@ -696,21 +696,24 @@ describe("a cell's declared inputs (frame contract v9, the proposed input)", () 
   });
 });
 
-describe("a cell's declared presentation (control or content)", () => {
+describe("a cell's declared presentation (control, content or page)", () => {
   const withPresentation = (presentation: unknown) => {
     const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
     d.cells[0]!.presentation = presentation;
     return d;
   };
 
-  it("a cell may declare control or content, or declare nothing", () => {
+  it("a cell may declare control, content or page, or declare nothing", () => {
     expect(paths(withPresentation("control"))).toEqual([]);
     expect(paths(withPresentation("content"))).toEqual([]);
+    // The cell IS the object's page (the room, an entity's page): open to
+    // any bundle, like control (channel wave, 16 Dec 2026).
+    expect(paths(withPresentation("page"))).toEqual([]);
     expect(paths(bundle())).toEqual([]);
   });
 
   it("refuses an unknown presentation", () => {
-    for (const presentation of ["card", "", 1, null, ["control"]]) {
+    for (const presentation of ["card", "", 1, null, ["control"], "Page"]) {
       expect(paths(withPresentation(presentation))).toEqual([
         "cells[0].presentation",
       ]);

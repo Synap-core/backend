@@ -8,18 +8,32 @@
  *   control  a cell that IS a control (an icon picker, a menu, a form): the
  *            host places it (position, size) and adds no layout UI of its
  *            own: no ring, no Full size row, no reserved empty height.
+ *   page     a cell that IS the page of the object it is placed for (founder,
+ *            16 Dec 2026, the channel wave, plan b70cb81c: the room, and an
+ *            entity's page drawn by a renderer): the host draws NO object
+ *            page around it (no header, no facts, no Advanced, no linked
+ *            object chip, no fixed-height box). The cell gets the whole region
+ *            and owns its scroll; the host keeps only its WINDOW controls
+ *            (Close, Full screen, Side panel, Share, Home, Back), overlaid on
+ *            the cell's header row, and tells the frame where it placed it and
+ *            how much room those controls take (`placement`, `hostInset` in
+ *            the init, `CellFrameInitContext`). Open to any bundle, like
+ *            `control`: the host's window controls never move, so a page cell
+ *            cannot hide Close or Home.
  *
  * It is a declaration of the cell (`RendererBundleCell.presentation`, checked
  * by `validateRendererBundleDefinition`), kept in the installed cell's config
  * (`CELL_PRESENTATION_CONFIG_KEY`, beside its `inputs`), and read ONCE by the
- * host that runs the cell (`cellPresentation`). No frame-contract bump: it
- * changes the host's chrome only, never what a cell asks or is told. A pod
- * that does not know the field never stores it and draws the cell as before
- * (content), so an older host degrades to today's look.
+ * host that runs the cell (`cellPresentation`). `content` and `control`
+ * change the host's chrome only, never what a cell asks or is told; `page`
+ * also adds what the init tells a page cell (frame contract 37,
+ * `CELL_FRAME_PAGE_INIT_FIELDS`). A pod that does not know the field never
+ * stores it and draws the cell as before (content), so an older host
+ * degrades to today's look: its object page around the cell.
  */
 
 /** The presentations a renderer cell may declare. */
-export const CELL_PRESENTATIONS = ["content", "control"] as const;
+export const CELL_PRESENTATIONS = ["content", "control", "page"] as const;
 export type CellPresentation = (typeof CELL_PRESENTATIONS)[number];
 
 /** Where the pod keeps a cell's declared presentation: its `defaultConfig`. */
