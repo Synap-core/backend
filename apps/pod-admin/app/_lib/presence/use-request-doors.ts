@@ -4,7 +4,8 @@
  * The console's doors that decide a sensitive request WITHOUT a proposal
  * (W3 slice 2, backend#808), with the proof of presence: a key or device
  * request, an OAuth consent, an application connection, an outside issuer,
- * a catalog source's new key, and a skill or tool turned ON. Each challenge
+ * a catalog source's new key, a skill or tool turned ON, and an app approved
+ * for the whole pod. Each challenge
  * names that request (`{request: {kind, id}}`, `PRESENCE_REQUEST_KINDS`) or
  * the authorization a consent screen shows (`{oauthConsent}`).
  *
@@ -17,7 +18,7 @@
  * and nothing else.
  */
 
-import { presenceBatchId } from "@synap-core/types/presence";
+import { podAppApprovalId, presenceBatchId } from "@synap-core/types/presence";
 import { trpc } from "../../../lib/trpc";
 import {
   labelled,
@@ -97,6 +98,40 @@ export function useApproveConnectionRequest(
     (input: { requestId: string }) =>
       labelled(
         { request: { kind: "app_connection_request", id: input.requestId } },
+        label,
+        input
+      ),
+    defaults
+  );
+}
+
+/**
+ * `apps.adminApprovePodApp`: an app approved for the WHOLE pod (decision
+ * 15a58e96). Its members then connect it with no consent screen and no proof
+ * of their own, so this approval carries the proof (`pod_app_approval`, named
+ * by `podAppApprovalId` of this exact approval).
+ */
+export function useApprovePodApp(
+  label?: DoorLabel<{ clientId?: string; redirectHost?: string }>,
+  defaults: DoorHandlers<
+    Resolves<typeof trpc.apps.adminApprovePodApp.useMutation>,
+    InputFor<typeof trpc.apps.adminApprovePodApp.useMutation>
+  > = {}
+) {
+  return usePresenceDoor(
+    trpc.apps.adminApprovePodApp.useMutation(),
+    async (input: {
+      clientId?: string;
+      redirectHost?: string;
+      permissions?: string[];
+    }) =>
+      labelled(
+        {
+          request: {
+            kind: "pod_app_approval",
+            id: await podAppApprovalId(input),
+          },
+        },
         label,
         input
       ),

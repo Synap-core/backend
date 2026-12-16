@@ -137,6 +137,11 @@ import type {
 } from "../routers/hub-protocol/rest/_shared.js";
 import { apiKeyService } from "./api-keys.js";
 import { podAppViews } from "./app-connect.js";
+import { invalidatePresenceMode } from "./presence/mode.js";
+import {
+  PRESENCE_REQUIRED,
+  podAppApprovalId,
+} from "@synap-core/types/presence";
 import { resolveKeyIdentity } from "../access/key-identity.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
 
@@ -274,6 +279,9 @@ beforeEach(async () => {
   await h.client!.exec(
     `insert into pod_settings (settings) values ('{"presence":{"mode":"report","changedBy":"test","changedAt":"2026-11-05T00:00:00.000Z"}}'::jsonb)`
   );
+  // The mode is cached for 5 s (presence/mode.ts): a test that wrote it
+  // (`enforcePresence`) must not leak its mode into the next one.
+  invalidatePresenceMode();
 });
 
 const ctxOf = (userId: string, agentUserId?: string) =>
@@ -1013,9 +1021,15 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
       }).toString()}`
     );
 
-  /** The pod's default: presence ENFORCED (no `presence` setting). */
-  const enforcePresence = () =>
-    q(`update pod_settings set settings = settings - 'presence'`);
+  /**
+   * The pod's default: presence ENFORCED (no `presence` setting). The mode is
+   * cached for 5 s (presence/mode.ts), and a call earlier in the test read
+   * `report`: drop the cache, or the floor under test reads the old mode.
+   */
+  const enforcePresence = async () => {
+    await q(`update pod_settings set settings = settings - 'presence'`);
+    invalidatePresenceMode();
+  };
 
   const teamParams = (extra: Record<string, string> = {}) => ({
     ...authorizeParams(TEAM, TEAM_CB),
@@ -1053,6 +1067,39 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     await expect(
       resolveClientAndRedirect({ clientId: DCR, redirectUri: DCR_CB })
     ).resolves.toMatchObject({ redirectUri: DCR_CB });
+  });
+
+  it("approving an app for the whole pod asks the admin's own proof of presence", async () => {
+    await enforcePresence();
+    // No proof: refused by the gate, naming THIS approval, before anything
+    // is stored, whatever names the app.
+    for (const approval of [
+      { clientId: TEAM },
+      { redirectHost: "claude.ai" },
+      { clientId: TEAM, permissions: [READ] },
+    ]) {
+      const err = await caller(ADMIN)
+        .adminApprovePodApp(approval)
+        .then(
+          () => null,
+          (e: unknown) => e
+        );
+      expect(err).toMatchObject({ code: "FORBIDDEN" });
+      const cause = (
+        err as { cause?: { reasonCode?: string; proposalId?: string } }
+      ).cause;
+      expect(cause?.reasonCode).toBe(PRESENCE_REQUIRED);
+      expect(cause?.proposalId).toBe(
+        `pod_app_approval:${await podAppApprovalId(approval)}`
+      );
+    }
+    expect((await caller(ADMIN).adminPolicy()).approved).toEqual([]);
+    // The member's consent then still asks the member: nothing was approved.
+    const context = await getOAuthConsentContext(teamParams(), MEMBER);
+    expect(context.podConsent).toEqual({
+      decision: "consent",
+      reason: "not_approved",
+    });
   });
 
   it("an approved app connects a member with no screen and no proof, only in that member's own spaces", async () => {

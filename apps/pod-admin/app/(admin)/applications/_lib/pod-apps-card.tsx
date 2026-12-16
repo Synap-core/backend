@@ -25,6 +25,7 @@ import { useState } from "react";
 import { SquareCode } from "lucide-react";
 import { permissionLabel } from "@synap-core/types/grants";
 import { trpc } from "../../../../lib/trpc";
+import { useApprovePodApp } from "../../../_lib/presence/use-request-doors";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FormModal } from "../../components/form-modal";
@@ -77,7 +78,9 @@ export function PodAppsCard() {
   // approval, or the "Approve an app" form), and end an approval.
   const [adding, setAdding] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
-  const approve = trpc.apps.adminApprovePodApp.useMutation({
+  // With the admin's proof of presence: members then connect it with no
+  // screen and no proof of their own (`pod_app_approval`).
+  const approve = useApprovePodApp(t("podApps.add.title"), {
     onSuccess: (next) => {
       utils.apps.adminPolicy.setData(undefined, next);
       void utils.apps.podApproved.invalidate();

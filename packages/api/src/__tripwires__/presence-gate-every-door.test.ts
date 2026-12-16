@@ -310,7 +310,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     ]);
     // An app a pod admin approved for the whole pod (decision 15a58e96): the
     // consent door connects it with no proof asked of the person, resting on
-    // the admin's approval (`apps.adminApprovePodApp`, a fresh sign-in).
+    // the admin's approval (`apps.adminApprovePodApp`, which asks its own
+    // proof, `pod_app_approval`).
     expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
@@ -369,8 +370,6 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminRevokeClient": "only takes power away",
     "apps.adminSetPolicy":
       "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
-    "apps.adminApprovePodApp":
-      "FOUNDER: approves an app for the whole pod (decision 15a58e96, 'no consent screen' for members); a fresh sign-in, no passkey proof; each member's connection then holds only the approval in their own spaces",
     "apps.adminRevokePodApproval": "only takes power away",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
