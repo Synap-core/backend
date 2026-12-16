@@ -116,6 +116,8 @@ import {
 } from "./ProposedObject";
 import { ProposedRendered } from "./ProposedRendered";
 import { ProposedDocumentRendered } from "./ProposedDocumentRendered";
+import { ProposedBoardRendered } from "./ProposedBoardRendered";
+import { boardChangeOf } from "@synap-core/types/whiteboard";
 import {
   leaveOutRefs,
   leftOutRefs,
@@ -1251,12 +1253,22 @@ export function ProposalReviewBody({
   /* Waiting, on the object's own page, a change its view carries: drawn in
      the view's place with no request frame around it (the page's body is
      the object; `changeInViewOf`). */
+  /* A board's shapes changed or removed: the board's own view draws it. */
+  const boardRequest = {
+    id: p.id,
+    proposalType: p.proposalType ? String(p.proposalType) : null,
+    targetType: p.targetType ? String(p.targetType) : null,
+    targetId: p.targetId ?? null,
+    data: p.data,
+    request: { data: p.request.data },
+  };
   const inView = changeInViewOf({
     place,
     status,
     documentEdit: !!docChanges && p.targetType === "document",
     htmlPage: htmlReplaceCandidate(payload) !== null,
     entityChange: entityFramed && action !== "create",
+    boardChange: !graph && !itemPack && boardChangeOf(boardRequest) !== null,
   });
   /* The object's door sits on its frame while it is to decide. */
   const aboutDoor = objectDoor ? (
@@ -1789,7 +1801,13 @@ export function ProposalReviewBody({
         {...(readsWide && !inView ? { [READS_WIDE_ATTR]: "" } : {})}
       >
         <div data-change-view="" className="flex min-w-0 flex-col gap-4">
-          {hasChange ? (
+          {inView === "whiteboard" ? (
+            /* The board itself, the change drawn over it; the request's
+               own body when its cell cannot draw one. */
+            <ProposedBoardRendered proposal={boardRequest}>
+              {hasChange ? nowChange : null}
+            </ProposedBoardRendered>
+          ) : hasChange ? (
             nowChange
           ) : (
             <EmptyChange
@@ -1809,8 +1827,9 @@ export function ProposalReviewBody({
           note={why.proposer ?? null}
         />
         {/* Never the verbs over a change nothing draws: it is decided on
-          the request's own page (`EmptyChange`'s door). */}
-        {hasChange && footer}
+          the request's own page (`EmptyChange`'s door). A board change is
+          drawn by the board, or by its own body. */}
+        {(hasChange || inView === "whiteboard") && footer}
       </div>
     );
   }

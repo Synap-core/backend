@@ -41,6 +41,8 @@ const OBJECT_PAGES = [
   "app/open/_views/document-view.tsx",
   "app/open/_views/entity-view.tsx",
   "app/_lib/object/views/session-body.tsx",
+  // A board's changes (its view page, plan b24e4f1a Track 1 slice 1).
+  "app/open/_views/view-view.tsx",
 ];
 
 /** The pieces only the decision bar draws. */

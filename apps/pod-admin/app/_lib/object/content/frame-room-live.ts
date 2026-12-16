@@ -30,6 +30,11 @@ export interface FrameRoomTarget {
   forCell: string;
   /** The installed cell's editor schema (its config), for the handshake. */
   editorSchema?: number;
+  /**
+   * The frame only SEES the room (it draws a proposed state): the relay
+   * answers `read` and takes no update or write-back from it.
+   */
+  readOnly?: boolean;
 }
 
 export function startFrameRoom(options: {
@@ -57,6 +62,7 @@ export function startFrameRoom(options: {
     },
     user: options.user,
     onEnd: options.onEnd,
+    ...(target.readOnly ? { readOnly: true } : {}),
     writeBack: roomWriteBackThrough(target.documentId, options.updateDocument),
     open: socketRoomConnection({
       url: options.url,

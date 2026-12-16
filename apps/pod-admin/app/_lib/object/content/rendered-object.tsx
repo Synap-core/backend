@@ -529,8 +529,10 @@ export function CellByKey({
         notDrawn={fallback}
         failedContent={failedContent}
         door={basicDoor}
-        // A proposed state joins no live room: it is read-only.
-        room={proposed ? null : room}
+        // A proposed state never writes the live room: it joins the room
+        // the PAGE names read-only (a board draws its pending change over
+        // the board as it is), and none when the page names none.
+        room={proposed ? (room ? { ...room, readOnly: true } : null) : room}
         // A proposed state sends nothing.
         turn={proposed ? null : turn}
         // A block's action only from a cell whose installed row declares it

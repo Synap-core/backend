@@ -128,14 +128,22 @@ export function useProposedChanges(
   {
     onLanded,
     historyLine = false,
+    enabled = true,
   }: {
     onLanded?: () => void;
     /** The page draws the object's history line: a decided request is its entry. */
     historyLine?: boolean;
+    /**
+     * Off while the page does not know the object's id yet, or draws no
+     * change on it (a view that is not a board): nothing is read, nothing
+     * is drawn above it.
+     */
+    enabled?: boolean;
   } = {}
 ): ProposedChanges {
   const list = trpc.proposals.list.useQuery(pendingChangesInput(targetId), {
     staleTime: 30_000,
+    enabled: enabled && targetId.length > 0,
   });
   const utils = trpc.useUtils();
   // `/proposal/<id>` sends a request about this object here with `?change=`.

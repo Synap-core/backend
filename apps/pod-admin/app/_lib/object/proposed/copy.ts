@@ -29,6 +29,12 @@ export const en = {
   "decideThere.door": "Decide on the request page",
   // Decided here, but the request could not be read again to draw its line.
   "decided.unread": "Decided. This page couldn’t show it yet: reload it.",
+  // A board change, when the board's own renderer cannot draw it.
+  "board.loading": "Loading the board",
+  "board.changes":
+    "{n, plural, one {Changes # shape on the board} other {Changes # shapes on the board}}",
+  "board.removes":
+    "{n, plural, one {Removes # shape from the board} other {Removes # shapes from the board}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -54,6 +60,11 @@ export const fr: Catalog<typeof en> = {
   "decideThere.door": "Décider sur la page de la demande",
   "decided.unread":
     "C’est décidé. Cette page n’a pas encore pu l’afficher : rechargez-la.",
+  "board.loading": "Chargement du tableau",
+  "board.changes":
+    "{n, plural, one {Modifie # forme du tableau} other {Modifie # formes du tableau}}",
+  "board.removes":
+    "{n, plural, one {Retire # forme du tableau} other {Retire # formes du tableau}}",
 };
 
 export const PROPOSED_CHANGES_CATALOGS = { en, fr };
