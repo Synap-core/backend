@@ -4490,6 +4490,9 @@ export async function updateFocusSession(
           agentUserId,
           outputs: outputsAfter,
           owedAskIds: askedOwed.map((o) => o.id),
+          // Read once per asking write (F6): the count the fold read before
+          // the lock, plus this write's own asks.
+          askedTodayBefore: askContext?.askedTodayByAgent,
         })
       : null;
   const costLine = askCost ? askCostWarning(askCost) : null;

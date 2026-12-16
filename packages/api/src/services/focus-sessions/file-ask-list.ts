@@ -7,7 +7,6 @@
 
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
-  effectiveAskStakes,
   isDeclinedAnswer,
   normalizeAskSubjectKey,
   type Ask,
@@ -25,6 +24,8 @@ import {
   stampAskProvenance,
   type AskProvenance,
 } from "./slot-asked-event.js";
+import { slotStakes, type PodStakesFacts } from "./ask-stakes.js";
+import { isFoldedHidden, stripMoreLine } from "@synap-core/types/needs-you";
 
 /**
  * Every producer that writes a slot list which can hand a question to the
@@ -109,7 +110,22 @@ export interface FileAskContext {
    * does not carry one yet.
    */
   resolvesWhenByLabel?: ReadonlyMap<string, { moves: string }>;
+  /**
+   * The pod's facts that force a commitment (`readPodStakesFacts`): a pending
+   * plan/deploy gate, a pending human-only move on what a question is about
+   * (review of #2014, F5). Absent: only what the slot itself shows (its ask,
+   * a gate cause) raises its stakes.
+   */
+  podFacts?: PodStakesFacts;
 }
+
+/**
+ * Is this question a COMMITMENT for the checks (F5): its EFFECTIVE stakes,
+ * the asker's raised by the pod's facts, never the ask alone. A commitment
+ * is never answered from the pod, parked or folded. Pure.
+ */
+const isCommitment = (slot: ExpectedOutput, context: FileAskContext) =>
+  slotStakes(slot, context.podFacts) === "commitment";
 
 /**
  * Check 3's machine facts, read through THE until grammar (`parseWaitUntil`,
@@ -224,7 +240,7 @@ function checkSameSubject(
 ): ExpectedOutput {
   const key = slot.subjectKey;
   if (!key || !context.subjectQuestions?.length) return slot;
-  if (effectiveAskStakes({ ask }) === "commitment") return slot;
+  if (isCommitment(slot, context)) return slot;
   const nowMs = Date.parse(at);
   const since = nowMs - SAME_SUBJECT_WINDOW_DAYS * 86_400_000;
   const same = context.subjectQuestions.filter(
@@ -301,21 +317,13 @@ function checkOne(
   const ask = slot.ask as Ask | undefined;
   // A commitment is never answered from the pod (review of #1941, item 3):
   // accepting a decision is not approving a deploy.
-  if (
-    refId &&
-    ask?.mode === "confirm" &&
-    effectiveAskStakes({ ask }) !== "commitment"
-  ) {
+  if (refId && ask?.mode === "confirm" && !isCommitment(slot, context)) {
     const status = context.decisionStatuses?.get(refId);
     if (status && DECIDED_STATUSES.has(status)) {
       return answeredBy(slot, `decision:${refId}`, status, at);
     }
   }
-  if (
-    refId &&
-    ask?.mode === "form" &&
-    effectiveAskStakes({ ask }) !== "commitment"
-  ) {
+  if (refId && ask?.mode === "form" && !isCommitment(slot, context)) {
     const props = context.entityProperties?.get(refId);
     if (props) {
       const onFile = new Set(formFieldsOnFile(slot, context).map((f) => f.key));
@@ -334,7 +342,7 @@ function checkOne(
   if (!ask) return slot;
   const reused = checkSameSubject(slot, ask, context, at);
   if (reused !== slot) return reused;
-  return parkOnMachineFact(slot, ask, context, at);
+  return parkOnMachineFact(slot, context, at);
 }
 
 /** One form field the pod already holds (check 2), as the door reports it. */
@@ -358,7 +366,7 @@ export function formFieldsOnFile(
   const ask = slot.ask as Ask | undefined;
   const refId = refIdOf(slot);
   if (!refId || ask?.mode !== "form") return [];
-  if (effectiveAskStakes({ ask }) === "commitment") return [];
+  if (isCommitment(slot, context)) return [];
   const props = context.entityProperties?.get(refId);
   if (!props) return [];
   const writtenBy = context.entityWrittenByAgent?.has(refId)
@@ -398,11 +406,10 @@ export function fieldsOnFileMessage(
  */
 function parkOnMachineFact(
   slot: ExpectedOutput,
-  ask: Ask,
   context: FileAskContext,
   at: string
 ): ExpectedOutput {
-  if (effectiveAskStakes({ ask }) === "commitment") return slot;
+  if (isCommitment(slot, context)) return slot;
   const until =
     slot.resolvesWhen?.moves != null
       ? slot.resolvesWhen
@@ -447,14 +454,19 @@ export function checkBeforeFiling<T extends ExpectedOutput>(
   return foldOverCaps(before, checked, context, at);
 }
 
-/** A question the person sees now: still asked, not parked, not folded. */
-const visibleOpen = (o: ExpectedOutput) =>
+/**
+ * A question the person sees now: still asked, not parked, and not HIDDEN
+ * behind a fold (`isFoldedHidden`, the read rule): a folded question promoted
+ * to head when its head closed is on the card again, so it counts toward the
+ * cap and can be a head itself (review of #2014, F4). Pure.
+ */
+const visibleOpen = (o: ExpectedOutput, slots: readonly ExpectedOutput[]) =>
   o.owner === "human" &&
   o.answer === undefined &&
   !o.retiredAt &&
   o.status !== "done" &&
   !o.parkedAt &&
-  !o.foldedInto;
+  !isFoldedHidden(o, slots as ReadonlyArray<Record<string, unknown>>);
 
 export { withMoreLine } from "@synap-core/types/needs-you";
 
@@ -476,12 +488,12 @@ function foldOverCaps<T extends ExpectedOutput>(
 ): T[] {
   const posedNow = posedBy(before, after);
   const out = [...after];
-  let open = out.filter((o) => visibleOpen(o) && !posedNow(o)).length;
+  let open = out.filter((o) => visibleOpen(o, out) && !posedNow(o)).length;
   let today = context.askedTodayByAgent;
   let folded = false;
   for (let i = 0; i < out.length; i++) {
     const q = out[i]!;
-    if (!posedNow(q) || !visibleOpen(q)) continue;
+    if (!posedNow(q) || !visibleOpen(q, out)) continue;
     open += 1;
     if (today !== undefined) today += 1;
     const over =
@@ -489,13 +501,12 @@ function foldOverCaps<T extends ExpectedOutput>(
       (today !== undefined && today > ASK_PER_AGENT_PER_DAY_CAP);
     const asker = q.askedBy;
     if (!over || !asker) continue;
-    if (effectiveAskStakes({ ask: (q.ask as Ask) ?? null }) === "commitment")
-      continue;
+    if (isCommitment(q, context)) continue;
     const head = out
       .filter(
         (o, j) =>
           j !== i &&
-          visibleOpen(o) &&
+          visibleOpen(o, out) &&
           o.askedBy === asker &&
           typeof o.key === "string" &&
           o.key.length > 0 &&
@@ -613,9 +624,15 @@ export function fileAskList<T extends ExpectedOutput>(
     context?: FileAskContext;
   }
 ): T[] {
+  // The "+N more" line is derived on read, never stored (F6): a `why` an
+  // agent copied back from a card is written without it.
+  const clean = after.map((o) => {
+    const why = stripMoreLine(o?.why);
+    return why === o?.why ? o : ({ ...o, why } as T);
+  });
   const stamped = opts.provenance
-    ? (stampAskProvenance(before, after, opts.provenance) as T[])
-    : [...after];
+    ? (stampAskProvenance(before, clean, opts.provenance) as T[])
+    : clean;
   // The checks before filing (A4), on what the writer read for this write.
   return opts.context
     ? checkBeforeFiling(before, stamped, opts.context)
