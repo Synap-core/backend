@@ -7,9 +7,10 @@
  *
  * The session page's own Proposed changes section, narrowed to the set
  * (`ProposedChangesSection proposalIds`): the same rows, the same Approve
- * all (only what the shared sweep rule takes, structure first, each bound to
- * the revision shown, each refusal named) and the rest listed apart, each a
- * door to its own review. The link carries no authority: it narrows what is
+ * all (everything but what needs the person's input, decision d3bf0b7b;
+ * structure first, each bound to the revision shown, each refusal named) and
+ * what needs input listed apart, each a door to its own review. The link
+ * carries no authority: it narrows what is
  * read, and every request is still read and approved through the reader's
  * own floors on the pod.
  */

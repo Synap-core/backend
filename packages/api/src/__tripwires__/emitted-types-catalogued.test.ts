@@ -37,7 +37,7 @@
  *
  * MATCHER REACH. A fan-out type whose every door emits it with no
  * `workspaceId` never reaches the automation matcher
- * (`side-effects.ts`, `automation-trigger-match`: a workspace-scoped event, a
+ * (`automation-trigger-match-reactor.ts`: a workspace-scoped event, a
  * pod-wide `external_message`, a pod-wide role attach), so its entry must say
  * `reachesMatcher: false` and no picker offers it (`getEventCatalog`); the
  * reverse holds too. The same condition 2 of
@@ -106,7 +106,7 @@ const FAN_OUT_DOORS = new Set([
 
 /**
  * The types the automation matcher takes WITHOUT a workspace
- * (`automation-trigger-match` in `side-effects.ts`: a workspace-scoped event,
+ * (`automation-trigger-match-reactor.ts`: a workspace-scoped event,
  * a pod-wide `external_message`, a pod-wide role attach). Every other fan-out
  * type reaches the matcher only when a door emits it with a `workspaceId`.
  */

@@ -76,15 +76,20 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
         ? r.declaredOn.source
         : r.declaredOn.target
       : null;
-  const subject = child
-    ? article(child.name.toLowerCase())
-    : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType);
+  const subject =
+    (child
+      ? article(child.name.toLowerCase())
+      : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType)) +
+    (r.when.carries ? ` with a ${r.when.carries}` : "");
   const to = [...(r.when.to ?? []), ...(r.when.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
   );
+  const from = r.when.notFromCategory?.length
+    ? ` from anything but ${r.when.notFromCategory.join(" or ")}`
+    : "";
   return to.length > 0
-    ? `${subject} moves to ${to.join(" or ")}`
-    : `${subject} moves`;
+    ? `${subject} moves to ${to.join(" or ")}${from}`
+    : `${subject} moves${from}`;
 }
 
 /** VIA, in words. Pure. */
@@ -137,6 +142,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has an automation's steps run on it";
     case "start_playbook":
       return "has a playbook started on it, unless one already runs on it";
+    case "create_next_occurrence":
+      return "gets its next occurrence, if it repeats (at most one)";
   }
 }
 

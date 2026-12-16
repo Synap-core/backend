@@ -54,8 +54,11 @@ export const REPEAT_LATE_POLICIES = [
 ] as const;
 export type RepeatLatePolicy = (typeof REPEAT_LATE_POLICIES)[number];
 
-/** THE setting. The founder's answer is a one-line change here. */
+/** THE setting: the founder's pick (14 Dec 2026, ask `repeat-late-items`). */
 export const REPEAT_LATE_POLICY: RepeatLatePolicy = "keep_and_one_more";
+
+/** `keep_and_one_more`: the most open items a series may hold. */
+export const REPEAT_MAX_OPEN_PER_SERIES = 2;
 
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 

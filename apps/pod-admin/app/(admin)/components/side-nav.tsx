@@ -72,7 +72,11 @@ import {
   type NavBadge,
   type NavBadges,
 } from "./side-nav-badges";
-import { useConsoleRole, useOwnerOperations } from "./side-nav-role";
+import {
+  useConsoleGate,
+  useConsoleRole,
+  useOwnerOperations,
+} from "./side-nav-role";
 import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
 
 const BADGE_PILL: Record<BadgeTone, string> = {
@@ -124,9 +128,10 @@ function useNavState(): {
   badges: NavBadges;
 } {
   const role = useConsoleRole();
+  const opens = useConsoleGate();
   const pathname = usePathname() ?? "";
   return {
-    groups: navFor(role),
+    groups: navFor(role, opens),
     activeSection: activeSectionId(pathname),
     activePage: activeNavId(pathname),
     badges: useConsoleBadges(),

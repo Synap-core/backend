@@ -163,8 +163,10 @@ export async function readEffectTarget(
           }
         : null;
     }
-    // A proposal is never an explicit-target effect's target yet.
+    // A proposal is never an explicit-target effect's target yet; nor a link
+    // (links plan L3: R3b's release_link effect reads its own target).
     case "proposal":
+    case "link":
       return null;
   }
 }

@@ -22,7 +22,11 @@ import { PGlite } from "@electric-sql/pglite";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import {
+  needsYouSessionClassSql,
+  openSessionStoppedSql,
+  sessionAgentActedSinceSql,
   sessionAgentWorkedSinceSql,
+  sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
 } from "./needs-you-predicate.js";
 
@@ -75,10 +79,10 @@ async function plan(sql: SQL): Promise<PlanNode[]> {
 beforeAll(async () => {
   client = new PGlite();
   await client.exec(`
-    create table focus_sessions (id uuid primary key, status text, channel_id uuid);
+    create table focus_sessions (id uuid primary key, status text, channel_id uuid, started_at timestamptz);
     create table messages (id uuid primary key, channel_id uuid, author_type text, timestamp timestamptz, metadata jsonb);
     create index messages_channel_timestamp_idx on messages (channel_id, timestamp);
-    create table chat_turns (id uuid primary key, channel_id uuid, updated_at timestamptz);
+    create table chat_turns (id uuid primary key, channel_id uuid, status text, updated_at timestamptz);
     create index chat_turns_channel_idx on chat_turns (channel_id);
     create table proposals (id uuid primary key, session_id uuid, agent_user_id text, created_at timestamptz);
     create index proposals_session_id_idx on proposals (session_id);
@@ -87,9 +91,12 @@ beforeAll(async () => {
   `);
   // Each session gets one kind of evidence at one age (or none, or evidence
   // that is not work: a question, a coordination post, a person's post, an
-  // ask event, a person's proposal), and a room shared by several.
+  // ask event, a person's proposal), and a room shared by several. Ages sit
+  // on both sides of every window, and one at exactly 7 days (the Stopped
+  // cutoff, where `>=` and `<` meet). Starts: recent, old, or none.
   const shared = randomUUID();
-  const ages = [1, 23, 25, 100, 400];
+  const ages = [1, 23, 25, 100, 168, 400];
+  const starts = [ago(10), ago(1000), null];
   const kinds = [
     "none",
     "post",
@@ -109,8 +116,8 @@ beforeAll(async () => {
       const room = n++ % 7 === 0 ? shared : randomUUID();
       ids.push(id);
       await client.query(
-        `insert into focus_sessions (id, status, channel_id) values ($1, 'active', $2)`,
-        [id, room]
+        `insert into focus_sessions (id, status, channel_id, started_at) values ($1, 'active', $2, $3)`,
+        [id, room, starts[n % starts.length]]
       );
       const msg = (author: string, metadata: object) =>
         client.query(
@@ -135,7 +142,7 @@ beforeAll(async () => {
       if (kind === "person-post") await msg("user", {});
       if (kind === "turn")
         await client.query(
-          `insert into chat_turns (id, channel_id, updated_at) values ($1, $2, $3)`,
+          `insert into chat_turns (id, channel_id, status, updated_at) values ($1, $2, 'done', $3)`,
           [randomUUID(), room, ago(age)]
         );
       if (kind === "agent-proposal") await proposal("agent");
@@ -203,6 +210,68 @@ describe("sessionAgentWorkedSinceSql", () => {
             .join(" ");
           expect(conds, `${table}: ${JSON.stringify(scan)}`).toMatch(
             /"?timestamp"?\s*>/
+          );
+        }
+      }
+    } finally {
+      await client.exec(`reset enable_seqscan;`);
+    }
+  });
+});
+
+function compareActed(hours: number): SQL {
+  return drizzleSql`
+    select focus_sessions.id::text as id,
+           coalesce(${sessionLastAgentActivitySql("focus_sessions")} >= ${since(hours)}, false) as clock,
+           ${sessionAgentActedSinceSql("focus_sessions", since(hours))} as bounded
+      from focus_sessions`;
+}
+
+describe("sessionAgentActedSinceSql and the open session's Stopped arm", () => {
+  it("answers what the Activity clock compared with the cutoff answers (>=, the boundary included)", async () => {
+    for (const hours of [24, 24 * 7, 24 * 14]) {
+      const got = await rows(compareActed(hours));
+      expect(got).toHaveLength(ids.length);
+      expect(got.some((r) => r.clock === true)).toBe(true);
+      expect(got.some((r) => r.clock === false)).toBe(true);
+      for (const r of got) {
+        expect(r.bounded, `${r.id} at ${hours} h`).toBe(r.clock);
+      }
+    }
+  });
+
+  it("reads Stopped exactly as needsYouSessionClassSql does for an open session", async () => {
+    const now = new Date(NOW);
+    const got = await rows(drizzleSql`
+      select focus_sessions.id::text as id,
+             (${needsYouSessionClassSql("focus_sessions", now)} = 'stopped') as class_stopped,
+             ${openSessionStoppedSql("focus_sessions", now)} as bounded
+        from focus_sessions`);
+    expect(got).toHaveLength(ids.length);
+    // Both answers, and a session with no start on each side.
+    expect(got.some((r) => r.class_stopped === true)).toBe(true);
+    expect(got.some((r) => r.class_stopped === false)).toBe(true);
+    for (const r of got) {
+      expect(r.bounded, r.id as string).toBe(r.class_stopped);
+    }
+  });
+
+  it("reads events and room messages from the cutoff on, on their (key, timestamp) index", async () => {
+    await client.exec(`set enable_seqscan = off;`);
+    try {
+      const nodes = await plan(
+        drizzleSql`select focus_sessions.id from focus_sessions
+                    where ${sessionAgentActedSinceSql("focus_sessions", since(24 * 7))}`
+      );
+      for (const table of ["events", "messages"]) {
+        const scans = nodes.filter((n) => n["Relation Name"] === table);
+        expect(scans.length, `a scan of ${table}`).toBeGreaterThan(0);
+        for (const scan of scans) {
+          const conds = [scan["Index Cond"], scan["Recheck Cond"]]
+            .filter(Boolean)
+            .join(" ");
+          expect(conds, `${table}: ${JSON.stringify(scan)}`).toMatch(
+            /"?timestamp"?\s*>=/
           );
         }
       }

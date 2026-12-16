@@ -145,14 +145,18 @@ export function usesSummary(uses: readonly CellUse[]): {
  * How the list says a failed read, so it is never shown as an empty one:
  * filtered to custom cells, a failed custom read IS the list (an error with
  * Retry); otherwise the built-ins stay listed and the failure is a line
- * under them. A failed usage read is always a line under the list.
+ * under them. A failed usage read is always a line under the list. Opened in
+ * a project whose spaces could not be read (`whereFailed`), no cell can be
+ * placed: that IS the list's error.
  */
 export function cellsListState(input: {
   customFailed: boolean;
   usageFailed: boolean;
   origin: CellOrigin | null;
+  whereFailed?: boolean;
 }): { listError: boolean; customLine: boolean; usageLine: boolean } {
-  const listError = input.customFailed && input.origin === "custom";
+  const listError =
+    (input.customFailed && input.origin === "custom") || !!input.whereFailed;
   return {
     listError,
     customLine: input.customFailed && !listError,

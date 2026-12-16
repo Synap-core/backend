@@ -46,16 +46,10 @@ const PAGE_SIZE = 50;
 
 export function HistoryList({
   sessionId,
-  subject,
   onOpen,
 }: {
   /** Narrowed to one session (Review's `?session=`): its decisions only. */
   sessionId?: string | null;
-  /**
-   * Narrowed to one object (`/history?entity=`): the requests ABOUT it,
-   * `proposals.list({ subject })`, the same derivation as its history line.
-   */
-  subject?: { kind: "entity" | "document"; id: string } | null;
   /**
    * Inside Review: open a decision that is about no object in Review's
    * drawer instead of its page (one about an object opens on the object).
@@ -68,7 +62,6 @@ export function HistoryList({
       status: "all",
       limit: PAGE_SIZE,
       ...(sessionId ? { sessionId } : {}),
-      ...(subject ? { subject } : {}),
     },
     {
       getNextPageParam: (last) => last.pagination.nextCursor ?? undefined,
@@ -100,10 +93,17 @@ export function HistoryList({
     return <ResourceRowEmpty message={t("empty")} />;
 
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // A row is a link to its page (a new tab, the address shown); only a
+  // decision Review opens in its drawer stays a button.
+  const drawer = (row: HistoryRow) => !!onOpen && !row.onObject;
+  const hrefOf = (id: string) => {
+    const row = byId.get(id);
+    return row && !drawer(row) ? row.href : null;
+  };
   const open = (id: string) => {
     const row = byId.get(id);
     if (!row) return;
-    if (onOpen && !row.onObject) onOpen(row.id, row.title);
+    if (drawer(row)) onOpen?.(row.id, row.title);
     else router.push(row.href);
   };
   return (
@@ -123,6 +123,7 @@ export function HistoryList({
           onExpand={() => setShowAll(true)}
           showAllLabel={t("showAll", { n: rows.length })}
           onSelect={(e) => open(e.key)}
+          hrefOf={(e) => hrefOf(e.key)}
           detail={(e) => detailOf(byId.get(e.key), t)}
           actions={(e) => actionsOf(byId.get(e.key), t)}
         />
@@ -159,11 +160,14 @@ function detailOf(
   t: TFunction<typeof en>
 ): string | null {
   if (!row) return null;
+  // The row's own line already names one person (`decisionEntry`: who
+  // decided, else who asked): never said a second time here.
+  const decider = row.who?.kind === "decided" ? row.who.name : null;
   return (
     [
       row.kindLabel,
-      row.askedBy ? t("row.askedBy", { who: row.askedBy }) : null,
-      row.who?.text ?? null,
+      row.askedBy && decider ? t("row.askedBy", { who: row.askedBy }) : null,
+      decider ? null : (row.who?.text ?? null),
       row.space,
     ]
       .filter(Boolean)

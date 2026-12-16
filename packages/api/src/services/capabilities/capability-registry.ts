@@ -61,7 +61,10 @@ import {
 import { userVisibleWhere } from "@synap/database";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { isToolRowLaunchable } from "./verb-launchable.js";
-import { declaredReadOnly } from "./capability-drift.js";
+import {
+  declaredReadRunsUnasked,
+  readCallSendsBody,
+} from "./capability-drift.js";
 import { verbType } from "./capability-catalog.js";
 import {
   toolNotMethodRowWhere,
@@ -158,11 +161,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
    */
   backingSkillExecutable?: boolean;
   /**
-   * The backing skill's AUTHORED `metadata.readOnly` declaration, when it
-   * declares one. The gate short-circuits to `run` on it, so every door's
-   * `governance` must see it too — without this the registry displayed
-   * `propose` for a verb the gate would RUN (observed live on `exa_search`).
-   * Absent = the skill declares nothing, never `false`.
+   * The backing skill's AUTHORED `metadata.readOnly` declaration AS THE GATE
+   * HONOURS IT (`declaredReadRunsUnasked`): `true` only for a declared read
+   * whose call sends no body it wrote; a declared read that POSTs one (a code
+   * verb such as `exa_search`, a GraphQL call) reads `false` here because the
+   * gate asks for it (H1). Every door's `governance` must see what the gate
+   * does. Absent = the skill declares nothing.
    */
   declaredReadOnly?: boolean;
   /**
@@ -295,6 +299,14 @@ export type RegistryCapability = Omit<Capability, "verbs"> & {
    */
   skillKind?: string | null;
   skillMetadata?: Record<string, unknown> | null;
+  /**
+   * Does a run of this `skill` row send a body it wrote to a third party
+   * (`readCallSendsBody`, read off `skills.kind` + `provider_spec` when the
+   * row is built)? A declared read that does is outward: the gate asks for it
+   * (H1), so every door's posture reads this beside `skillMetadata`. Absent on
+   * every other kind.
+   */
+  skillCallSendsBody?: boolean;
   /**
    * The approval gate: the row's `approved` column. `true` for kinds with no
    * approval column (commands, IS-native tools) — the gate's approval step does
@@ -717,6 +729,8 @@ interface SkillVerbFacts {
   status: string;
   approved: boolean | null;
   metadata: unknown;
+  /** `skills.provider_spec`: whether a declared read sends a body (H1). */
+  providerSpec?: unknown;
   parameters: unknown;
   intent: string | null;
 }
@@ -771,9 +785,11 @@ function buildSkillVerb(
   /** The approval row for everyone on this verb (D2), when one names it. */
   verdict?: "auto" | "propose" | "deny"
 ): CapabilityVerbStateWithResponseShape[] {
-  const declared = declaredReadOnly(
-    (row.metadata as Record<string, unknown> | null) ?? null
-  );
+  const declared = declaredReadRunsUnasked({
+    kind: row.kind,
+    providerSpec: row.providerSpec,
+    metadata: (row.metadata as Record<string, unknown> | null) ?? null,
+  });
   // The COLUMN is the single writer (migration 0292). The map is built from
   // `skillRows` with the same empty-string-is-absent rule the write door applies
   // (`z.string().min(1)`), so a `""` never becomes a routable slug.
@@ -1114,7 +1130,7 @@ export async function listCapabilities(
     if (Array.isArray(s.urlPatterns) && s.urlPatterns.length > 0) {
       urlPatternsByName.set(s.name, s.urlPatterns);
     }
-    const declared = declaredReadOnly(s.metadata);
+    const declared = declaredReadRunsUnasked(s);
     if (declared !== undefined) declaredReadOnlyByName.set(s.name, declared);
     // Empty string is treated as absent, matching the write door's `z.string()
     // .min(1)` — an empty intent is not a routable slug.
@@ -1370,6 +1386,7 @@ export async function listCapabilities(
           skillKind: row.kind,
           skillMetadata:
             (row.metadata as Record<string, unknown> | null) ?? null,
+          skillCallSendsBody: readCallSendsBody(row),
           containerId:
             containerByMember.get(containerMemberKey("skill", row.id))?.id ??
             null,
@@ -1784,7 +1801,11 @@ export function sectionCapabilities(
           governance: runPosture({
             verbId: c.name,
             skillKind: c.skillKind,
-            declaredReadOnly: declaredReadOnly(c.skillMetadata),
+            declaredReadOnly: declaredReadRunsUnasked({
+              kind: c.skillKind,
+              sendsBody: c.skillCallSendsBody,
+              metadata: c.skillMetadata,
+            }),
           }),
           enabled: c.enabled,
           containerId: c.containerId ?? null,

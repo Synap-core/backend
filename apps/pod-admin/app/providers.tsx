@@ -11,6 +11,7 @@
  * rare call that acts in one space names it per call (see the split link).
  */
 
+import { ViewerIdProvider } from "../lib/viewer-id";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_LOCALE,
@@ -274,7 +275,9 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
                     isAdmin={consoleRole === "admin"}
                   >
                     <LocalPackBanner />
-                    {children}
+                    <ViewerIdProvider value={identityId}>
+                      {children}
+                    </ViewerIdProvider>
                   </LocalPackProvider>
                 </CommandBarProvider>
               </ConsoleLocaleProvider>

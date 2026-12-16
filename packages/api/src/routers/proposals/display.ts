@@ -2153,7 +2153,11 @@ export async function enrichProposalsForDisplay(
       ),
       // FATE on silence (pending only) and who WAITS on it:
       // the context card's "If you ignore it" and "Waiting on it" lines.
-      ...proposalFateFields(row),
+      // A request something waits on never ends unanswered (its fate says so).
+      ...proposalFateFields({
+        ...row,
+        waits: waitsByProposal.get(String(row.id))?.waits ?? null,
+      }),
       ...proposalWaitsFields(row.id, waitsByProposal),
       // REPLACED (supersede, `insertPendingProposal`): the newer proposal's id,
       // the door "Replaced by a newer version" opens. Withdrawn rows only.
@@ -2179,6 +2183,12 @@ export async function enrichProposalsForDisplay(
       ...(principal ? { principal } : {}),
       ...(approverName ? { approverName } : {}),
       targetName,
+      // The KIND of the entity a request changes, as the viewer may read it
+      // (`entityById` is name-floored): rows say "Decision", "Finding", never
+      // the generic "Entity" (`proposalSubjectKind`; review 0d30741a).
+      ...(row.targetType === "entity" && entityMeta?.type
+        ? { targetProfileSlug: entityMeta.type }
+        : {}),
       ...(row.sessionId && sessionGoalById.has(row.sessionId)
         ? { sessionGoal: sessionGoalById.get(row.sessionId)! }
         : {}),

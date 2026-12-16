@@ -96,6 +96,7 @@ import type {
 } from "../../pod-health/clean-request.js";
 import {
   applyPodCareAnswer,
+  POD_CARE_NOTICE_KIND,
   POD_CARE_RUN_KIND,
   POD_CARE_SLOT_KIND,
   runPodCare,
@@ -556,5 +557,118 @@ describe("Not now asks again at the next level", () => {
     await runPodCare(readAt("ok"), deps);
     await runPodCare(readAt("warning"), deps);
     expect(await openCards()).toHaveLength(1);
+  });
+});
+
+/**
+ * A backup failure as the tick saw it, with NO fresh host sample (notices
+ * never wait on the host's readings: a failed backup is the pod's own fact).
+ */
+function backupAt(
+  level: "ok" | "warning" | "critical",
+  status: "ok" | "stale" | "failed" | "never"
+) {
+  return {
+    evaluation: {
+      level,
+      hostState: "absent",
+      hostSampledAt: null,
+      state: {
+        version: 1,
+        hostSampledAt: null,
+        evaluatedAt: null,
+        metrics: {
+          backup: {
+            level,
+            since: null,
+            overWarn: 0,
+            overCritical: 0,
+            notified: null,
+            value: null,
+          },
+        },
+        diskHistory: {},
+      },
+      readings: [
+        {
+          key: "backup",
+          kind: "backup",
+          value: null,
+          unit: "ms",
+          mark: level,
+          since: null,
+          alerting: true,
+          detail: { status, lastSuccessAt: "2026-12-05T03:00:00.000Z" },
+        },
+      ],
+      reclaimable: null,
+    },
+    host: { read: "absent" },
+  } as never;
+}
+
+const openNotices = async () =>
+  (await slotsOf()).filter(
+    (o) =>
+      o.kind === POD_CARE_NOTICE_KIND &&
+      o.owner === "human" &&
+      !o.answer &&
+      !o.retiredAt
+  );
+
+describe("a failure the pod cannot fix becomes ONE notice card (findings e59b8323, b5cac3b8)", () => {
+  it("a failed backup files one act card for the owner, with no host sample; a second tick files no twin", async () => {
+    const { deps } = fakeHost();
+    await runPodCare(backupAt("critical", "failed"), deps);
+    await runPodCare(backupAt("critical", "failed"), deps);
+    const cards = await openNotices();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      label: "Get your backups working again",
+      blockedReason: "capability",
+      ask: { mode: "act" },
+    });
+    expect(cards[0]!.why).toMatch(/failed\. Last good backup: 5 Dec/);
+    expect(cards[0]!.ask.steps.join(" ")).toMatch(/synap backup/);
+    expect(await sessionsOf(ADMIN)).toEqual([]);
+    expect(h.notified.filter((n) => n.newlyOwed > 0)).toEqual([
+      { recipientUserId: OWNER, newlyOwed: 1 },
+    ]);
+  });
+
+  it("the backup working again retires the card by itself", async () => {
+    const { deps } = fakeHost();
+    await runPodCare(backupAt("critical", "failed"), deps);
+    await runPodCare(backupAt("ok", "ok"), deps);
+    expect(await openNotices()).toEqual([]);
+    const retired = (await slotsOf()).filter(
+      (o) => o.kind === POD_CARE_NOTICE_KIND && o.retiredAt
+    );
+    expect(retired).toHaveLength(1);
+  });
+
+  it("a pod with no backup configured (never) gets no card and no session", async () => {
+    const { deps } = fakeHost();
+    await runPodCare(backupAt("ok", "never"), deps);
+    expect(await sessionsOf(OWNER)).toEqual([]);
+  });
+
+  it("a card answered while the failure goes on is settled: no new card each tick, one at a higher level", async () => {
+    const { deps } = fakeHost();
+    await runPodCare(backupAt("warning", "stale"), deps);
+    const [card] = await openNotices();
+    expect(card!.why).toMatch(/No backup has succeeded since 5 Dec/);
+    const sessionId = await answer(card!.label, { type: "done" }, OWNER, {
+      askSnapshot: { mode: "act" },
+    });
+    // Nothing runs on a notice's answer: the reactor does not match it.
+    expect(
+      await applyPodCareAnswer({ sessionId, expectedLabel: card!.label }, deps)
+    ).toEqual({ ran: false, reason: "no_answer" });
+    await runPodCare(backupAt("warning", "stale"), deps);
+    await runPodCare(backupAt("warning", "stale"), deps);
+    expect(await openNotices()).toEqual([]);
+    await runPodCare(backupAt("critical", "failed"), deps);
+    expect(await openNotices()).toHaveLength(1);
   });
 });

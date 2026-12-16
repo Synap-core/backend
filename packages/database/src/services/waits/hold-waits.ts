@@ -447,8 +447,10 @@ export async function lockHeldSubject(
         .where(eq(playbookRuns.id, subject.subjectId))
         .for("update");
       return;
+    // A proposal, a slot or a link (links plan L3) never pauses.
     case "proposal":
     case "slot":
+    case "link":
       return;
   }
 }
@@ -553,19 +555,51 @@ export async function holdsWithoutWaits(
   const unbound: CurrentHold[] = [];
   const ended: CurrentHold[] = [];
   for (const h of live) {
-    const part = holdWaitPart(h.facetId);
-    const resume = known.filter(
-      (w) =>
-        w.subjectType === h.subjectType &&
-        w.subjectId === h.subjectId &&
-        w.subjectPart === part &&
-        w.then.kind !== HOLD_REVIEW_SIGNAL.kind &&
-        holdStillWaits(h, w) === "same"
-    );
+    const resume = resumeWaitsOfHold(h, known);
     if (resume.some((w) => w.state === "waiting")) continue;
     (resume.length > 0 ? ended : unbound).push(h);
   }
   return { withUntil: live.length, unbound, ended };
+}
+
+/** A hold's resume Waits (any state) among `known`, by the evaluator's own rule. */
+function resumeWaitsOfHold(
+  h: CurrentHold,
+  known: readonly WaitRecord[]
+): WaitRecord[] {
+  const part = holdWaitPart(h.facetId);
+  return known.filter(
+    (w) =>
+      w.subjectType === h.subjectType &&
+      w.subjectId === h.subjectId &&
+      w.subjectPart === part &&
+      w.then.kind !== HOLD_REVIEW_SIGNAL.kind &&
+      holdStillWaits(h, w) === "same"
+  );
+}
+
+/**
+ * Each hold's WAITING resume Wait, by transition id, in one read (the
+ * subject index), matched by the evaluator's own rule ({@link
+ * holdStillWaits}): a hold that carries no `waitId` (recorded before W2 and
+ * backfilled, or bound late) is found by `since` and `until`. A hold with
+ * none waiting is absent. hold-resume reads it so a Wait-served hold is
+ * never resumed or graded beside its Wait unclaimed (W-off).
+ */
+export async function waitingResumeWaitsOf(
+  db: Db | Tx,
+  holds: readonly CurrentHold[]
+): Promise<Map<string, WaitRecord>> {
+  const out = new Map<string, WaitRecord>();
+  if (holds.length === 0) return out;
+  const known = await holdWaitsOf(db, holds);
+  for (const h of holds) {
+    const waiting = resumeWaitsOfHold(h, known).find(
+      (w) => w.state === "waiting"
+    );
+    if (waiting) out.set(h.transitionId, waiting);
+  }
+  return out;
 }
 
 export interface HoldWaitBackfillCounts {

@@ -451,9 +451,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Same seam, entity writes: a `proposed` decision opens ONE owed ask
       // slot for the person; a decision resolved elsewhere retires it.
       api.registerDecisionAskReactor();
-      // Same seam: an item with a `repeat` closed (done or lost) queues its
-      // ONE next item (recurring items, time plan slice 11).
-      api.registerRepeatNextReactor();
       // "Choose an agent" answered ⇒ the run that owed it is re-dispatched
       // through the same executor path, idempotently.
       api.registerAgentChoiceRedispatchReactor();
@@ -465,11 +462,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // The pod-care card's answer runs the fix the pod owner picked, one
       // host action at a time (decision 9c39c3b4).
       api.registerPodCareAnswerReactor();
-      // Same close event again: a session that ENDED with required criteria
-      // still unmet is news the founder is told once, on the phone — it is the
-      // one moment a course correction is cheap. Re-derives the verdict from
-      // `session_evaluations` rather than trusting the event's payload.
-      api.registerSessionCriteriaUnmetReactor();
       // Same two events (a run closed, a goal moved or its loop switched on):
       // the goal proposes its next run while a required criterion is unmet.
       api.registerGoalLoopReactor();
@@ -831,7 +823,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
-        const { registerAskCloser } =
+        const { registerAskCloser, registerWaitEffect, regradeGateWaitEffect } =
           await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
@@ -896,6 +888,15 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // ... and its Wait grades it through the same slot (W-off-a): the
+        // hold's Wait and hold-resume each claim that Wait first, so the
+        // dual-run runs the judge once. Unfilled, the Wait stays
+        // hold-resume's (`left_to_hold_resume`).
+        registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+        // A decision's timeout arm, on time (W5c): its Wait at `answerBy`
+        // settles it through the same door the hourly sweep uses (only the
+        // person's default decides; anything else reminds).
+        registerWaitEffect("settle_arms", api.decisionTimeoutWaitEffect);
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
@@ -934,6 +935,15 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerReactionEffect(api.closeAskReactionEffect);
         registerReactionEffect(api.runFlowReactionEffect);
         registerReactionEffect(api.startPlaybookReactionEffect);
+        // Recurring items, the close half: a repeating thing closed gets its
+        // ONE next item (`builtin:closed-repeat-makes-next`, time plan slice
+        // 11), through the next-item door.
+        registerReactionEffect(api.createNextOccurrenceReactionEffect);
+        // The words of the notices built-in rules send (R5d): a session that
+        // ENDED with required criteria still unmet is news its owner is told
+        // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
+        // notice re-derives the verdict from `session_evaluations`.
+        api.registerCriteriaUnmetNotice();
         registerReactionSource(api.relationReactionSource);
         registerReactionStateSource(() => api.reactionEnabledStates());
         // The status watcher (W6): late, approaching, stuck and

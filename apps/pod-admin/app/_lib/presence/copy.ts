@@ -20,6 +20,7 @@ export const en = {
   "title.progress": "Confirm it’s you ({index} of {total})",
   action: "To approve “{action}”, confirm with your passkey.",
   "action.unnamed": "To approve this request, confirm with your passkey.",
+  approvalSet: "{n, plural, one {# request} other {# requests}}",
   act: "Confirm “{doing}” with your passkey.",
   whyToggle: "Why?",
   why: "Some approvals need you in person, not only a signed-in browser: an app or an AI using your session can’t approve them for you. Your browser will ask for Touch ID, Windows Hello or your security key.",
@@ -107,6 +108,7 @@ const fr: Catalog<typeof en> = {
   action: "Pour approuver « {action} », confirmez avec votre clé d’accès.",
   "action.unnamed":
     "Pour approuver cette demande, confirmez avec votre clé d’accès.",
+  approvalSet: "{n, plural, one {# demande} other {# demandes}}",
   act: "Confirmez « {doing} » avec votre clé d’accès.",
   whyToggle: "Pourquoi ?",
   why: "Certaines approbations demandent votre présence, pas seulement un navigateur connecté : une app ou une IA qui utilise votre session ne peut pas les approuver à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",

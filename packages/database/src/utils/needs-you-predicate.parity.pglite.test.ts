@@ -40,7 +40,9 @@ import { PGlite } from "@electric-sql/pglite";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import {
+  needsYouSessionClassSql,
   needsYouSlotClassSql,
+  openSessionStoppedSql,
   sessionAgentEventClocks,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
@@ -50,6 +52,7 @@ import {
 } from "./needs-you-predicate.js";
 import {
   classifyOwedAsk,
+  needsYouSessionClass,
   type NeedsYouSlotFacts,
 } from "../../../types/src/needs-you/rule.js";
 import {
@@ -862,6 +865,49 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
       expect(cls).toBe(want);
       expect(await sqlClass(id)).toBe(cls);
     }
+  });
+});
+
+// TRIPWIRE: `openSessionStoppedSql` is the bounded second spelling of "is
+// this open session Stopped?" (the reaper's stopped-on-asks arm reads it).
+// It must say exactly what the rule says (`needsYouSessionClass`) and what
+// the one class derivation says (`needsYouSessionClassSql`) on every open
+// fixture: a change to the Activity clock that misses
+// `sessionAgentActedSinceSql` goes red here.
+describe("openSessionStoppedSql === needsYouSessionClass 'stopped' (open sessions)", () => {
+  const OPEN = ROWS.map((r) => r.session).filter(
+    (s) => !["closed", "cancelled", "failed"].includes(s.status ?? "active")
+  );
+  // The edges of the bounded arm: the cutoff itself (`>=` against `<`), no
+  // start (the clock read unbounded), no readable clock at all.
+  const EDGES: SessionFixture[] = [
+    { startedAt: ago(30 * DAY), agentPostAt: ago(7 * DAY) },
+    { startedAt: ago(30 * DAY), agentEventAt: ago(7 * DAY + 1) },
+    { startedAt: ago(7 * DAY) },
+    { startedAt: null, agentEventAt: ago(10 * DAY) },
+    { startedAt: null, agentProposalAt: ago(2 * DAY) },
+    { startedAt: null },
+    { startedAt: ago(30 * DAY), agentQuestionAt: ago(DAY) },
+    { startedAt: ago(30 * DAY), coordinationPostAt: ago(DAY) },
+    { startedAt: ago(30 * DAY), humanPostAt: ago(DAY) },
+  ];
+
+  it("agrees with the rule and the class on every open fixture and edge", async () => {
+    const seen = new Set<boolean>();
+    for (const session of [...OPEN, ...EDGES]) {
+      const id = await insertSession(session, []);
+      const [row] = await run(drizzleSql`
+        select ${openSessionStoppedSql("fs", NOW)} as bounded,
+               (${needsYouSessionClassSql("fs", NOW)} = 'stopped') as class_stopped
+          from focus_sessions fs where fs.id = ${id}::uuid`);
+      const rule = needsYouSessionClass(factsOf(session), NOW) === "stopped";
+      seen.add(rule);
+      expect(
+        { session, bounded: row!.bounded, cls: row!.class_stopped },
+        JSON.stringify(session)
+      ).toEqual({ session, bounded: rule, cls: rule });
+    }
+    expect([...seen].sort()).toEqual([false, true]);
   });
 });
 

@@ -17,6 +17,7 @@ import {
   asksUpFront,
   needsPresence,
   presenceRefusal,
+  proveApprovalSet,
   proveEachUpFront,
   typedProof,
   type ProvePresence,
@@ -423,5 +424,57 @@ describe("typedProof: a typed code becomes the proof the pod checks", () => {
   });
   it("nothing typed is no proof", () => {
     expect(typedProof(id, "   ")).toBeNull();
+  });
+});
+
+describe("proveApprovalSet — ONE confirmation for a bulk approve (decision d3bf0b7b)", () => {
+  const proof: PresenceProof = {
+    kind: "device_key",
+    challengeId: "c-1",
+    keyId: "k-1",
+    signature: "s",
+  };
+
+  it("asks once for every sensitive item it can bind, each at its revision", async () => {
+    const asked: PresenceSubject[] = [];
+    const prove: ProvePresence = async (subject) => {
+      asked.push(subject);
+      return proof;
+    };
+    const out = await proveApprovalSet({
+      ids: ["a", "b", "c", "loose"],
+      revisions: { a: 0, b: 2, c: 1 },
+      prove,
+      label: (n) => `${n} requests`,
+      refusal: "PRESENCE_REQUIRED",
+      upFront: true,
+    });
+    expect(asked).toEqual([
+      { approvalSet: { a: 0, b: 2, c: 1 }, label: "3 requests" },
+    ]);
+    expect(out).toEqual({ proof, set: { a: 0, b: 2, c: 1 } });
+  });
+
+  it("asks nothing when no item can be bound, and passes on a declined ask", async () => {
+    const prove = vi.fn<ProvePresence>(async () => null);
+    expect(
+      await proveApprovalSet({
+        ids: ["loose"],
+        revisions: {},
+        prove,
+        label: String,
+        refusal: "PRESENCE_REQUIRED",
+      })
+    ).toBeNull();
+    expect(prove).not.toHaveBeenCalled();
+    expect(
+      await proveApprovalSet({
+        ids: ["a"],
+        revisions: { a: 0 },
+        prove,
+        label: String,
+        refusal: "PRESENCE_REQUIRED",
+      })
+    ).toBeNull();
   });
 });

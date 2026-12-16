@@ -35,6 +35,8 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  /** The agent-limit governance check's answer (granted by default). */
+  limitVerdict: "granted" as "granted" | "propose" | "deny",
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -68,9 +70,29 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   isPodAdmin: async (id: string) => h.admins.has(id),
   getPodAdminRole: async (id: string) => (h.admins.has(id) ? "admin" : null),
 }));
+const LIMIT_PROPOSAL = "00000000-0000-4000-8000-00000000aaaa";
+const isLimitCheck = (o: { subjectType?: string; action?: string }) =>
+  o.subjectType === "agent" && o.action === "updateCapabilities";
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  checkPermissionOrPropose: async () => ({ granted: true }),
+  checkPermissionOrPropose: async (o: {
+    subjectType?: string;
+    action?: string;
+  }) =>
+    !isLimitCheck(o) || h.limitVerdict === "granted"
+      ? { granted: true }
+      : h.limitVerdict === "propose"
+        ? { granted: false, proposalId: LIMIT_PROPOSAL }
+        : { denied: true, reason: "Only a pod admin changes a limit." },
+  previewPermissionDecision: async (o: {
+    subjectType?: string;
+    action?: string;
+  }) =>
+    !isLimitCheck(o) || h.limitVerdict === "granted"
+      ? { decision: "execute" }
+      : h.limitVerdict === "propose"
+        ? { decision: "propose" }
+        : { decision: "deny", reason: "Only a pod admin changes a limit." },
 }));
 
 import { is } from "drizzle-orm";
@@ -99,6 +121,7 @@ import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { signalFromAccessWiden } from "../services/signals/needs-you-union.js";
 import { decideAgentPolicy } from "@synap/governance-policy";
 import { runRefusedPermissions } from "../services/runs/run-access-refusals.js";
+import { widenAgentLimit } from "../services/access-change.js";
 
 const OWNER = "owner-p3";
 const ADMIN = "admin-p3";
@@ -279,7 +302,28 @@ beforeAll(async () => {
 
 beforeEach(() => {
   resetRefusalWindow();
+  h.limitVerdict = "granted";
 });
+
+/** A session row owned by this person (the refusal marks only its key's own). */
+async function sessionOf(userId: string): Promise<string> {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into focus_sessions (id, user_id) values ($1, $2)`,
+    [id, userId]
+  );
+  return id;
+}
+
+async function lastSession(keyId: string): Promise<string | null> {
+  const [row] = (
+    await h.client!.query<{ last_session_id: string | null }>(
+      `select last_session_id from access_refusals where api_key_id = $1`,
+      [keyId]
+    )
+  ).rows;
+  return row?.last_session_id ?? null;
+}
 
 describe("the refusal record", () => {
   it("one row per key and permission set, counted; the window counts in memory", async () => {
@@ -312,7 +356,7 @@ describe("the refusal record", () => {
 
   it("records the session the refusal was made in, and a run reads its own (0484)", async () => {
     const w = await world();
-    const sid = randomUUID();
+    const sid = await sessionOf(OWNER);
     const before = new Date(Date.now() - 60_000);
     await runWithNamedSession(sid, () =>
       noteAccessRefusal({
@@ -336,6 +380,41 @@ describe("the refusal record", () => {
         sessionId: randomUUID(),
         startedAt: before,
       })
+    ).toEqual([]);
+  });
+
+  it("a second run refused inside the window still reads its own refusal; no session, or another person's, never erases the mark", async () => {
+    const w = await world();
+    const before = new Date(Date.now() - 60_000);
+    const first = await sessionOf(OWNER);
+    const second = await sessionOf(OWNER);
+    const foreign = await sessionOf(OTHER);
+    const now = Date.now();
+    const note = (sid: string | null, at: number) => {
+      const call = () =>
+        noteAccessRefusal({
+          keyId: w.macKey,
+          permissions: ["agent.read"],
+          door: "write",
+          now: at,
+        });
+      return sid ? runWithNamedSession(sid, call) : call();
+    };
+    await note(first, now);
+    // Inside the window: counted in memory, and the second run is marked.
+    await note(second, now + 1_000);
+    expect(await lastSession(w.macKey)).toBe(second);
+    expect(
+      await runRefusedPermissions({ sessionId: second, startedAt: before })
+    ).toEqual(["agent.read"]);
+    // A refusal outside any session, past the window: the mark stays.
+    await note(null, now + REFUSAL_WINDOW_MS + 1);
+    expect(await lastSession(w.macKey)).toBe(second);
+    // A session of another person, named by the caller: never recorded.
+    await note(foreign, now + 2 * REFUSAL_WINDOW_MS + 2);
+    expect(await lastSession(w.macKey)).toBe(second);
+    expect(
+      await runRefusedPermissions({ sessionId: foreign, startedAt: before })
     ).toEqual([]);
   });
 
@@ -636,6 +715,79 @@ describe("access.requests", () => {
     expect(res.status).toBe("applied");
     expect(await livePerms(w.macKey)).toContain("agent.read");
     expect(await livePerms(w.agentKey)).toContain("agent.read");
+  });
+
+  it("a limit change that waits for approval: the key widens, and the answer says so and names what waits", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["document.update"]);
+    h.limitVerdict = "propose";
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res).toMatchObject({
+      status: "proposed",
+      keyChanged: true,
+      pendingProposalId: LIMIT_PROPOSAL,
+    });
+    expect(await livePerms(w.macKey)).toContain("document.update");
+    expect(res.request.status).toBe("open");
+  });
+
+  it("a limit change the person may not make refuses the whole Allow: nothing written", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["document.update"]);
+    h.limitVerdict = "deny";
+    await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await livePerms(w.macKey)).not.toContain("document.update");
+    expect((await as(OWNER).requests.get({ id })).status).toBe("open");
+  });
+
+  it("Allow less that never reaches what the computer's limit refuses asks no raise", async () => {
+    const w = await world();
+    // The computer's key allows seeing agents: only its LIMIT refuses the write.
+    await grant(w.macKey, w.mac, ["agent.read"]);
+    const id = await filed(w.agentKey, ["agent.read", "document.update"]);
+    const res = await as(ADMIN).requests.allow({
+      id,
+      levels: { agents: "see" },
+    });
+    expect(res.status).toBe("applied");
+    const perms = await livePerms(w.agentKey);
+    expect(perms).toContain("agent.read");
+    expect(perms).not.toContain("document.update");
+  });
+
+  it("two limit widenings at once both land (no lost update)", async () => {
+    const w = await world();
+    const results = await Promise.all([
+      widenAgentLimit({
+        agentUserId: w.mac,
+        permissions: ["document.update"],
+        actorId: OWNER,
+        regrantKeys: false,
+      }),
+      widenAgentLimit({
+        agentUserId: w.mac,
+        permissions: ["document.delete"],
+        actorId: OWNER,
+        regrantKeys: false,
+      }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["applied", "applied"]);
+    const [{ caps }] = (
+      await h.client!.query<{ caps: string[] }>(
+        `select agent_metadata->'capabilities' as caps from users where id = $1`,
+        [w.mac]
+      )
+    ).rows as [{ caps: string[] }];
+    for (const action of ["update", "delete"])
+      expect(
+        decideAgentPolicy({
+          subjectType: "document",
+          action,
+          agentCapabilities: caps,
+        }).verdict
+      ).not.toBe("deny");
   });
 
   it("Allow less: the levels the person chose in the editor", async () => {

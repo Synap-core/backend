@@ -82,8 +82,10 @@ export function findLifecycleOption(
  * a playbook run through `setRunStatus`; a proposal through
  * `transitionProposal`; an owed slot (a session's declared output, whose
  * status is DERIVED, `slotStatusOf`) through the slot doors, which owe a move
- * when its derived status changes. All six write the SAME shape
- * below, through the same outbox.
+ * when its derived status changes; a link (`links.state`, the types
+ * reactions use) through the link door's release, a compare-and-set
+ * (`releaseLinks`). All seven write the SAME shape below, through the same
+ * outbox.
  */
 export const TRANSITION_SUBJECT_TYPES = [
   "entity",
@@ -92,6 +94,7 @@ export const TRANSITION_SUBJECT_TYPES = [
   "playbook_run",
   "proposal",
   "slot",
+  "link",
 ] as const;
 export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
 
@@ -364,13 +367,32 @@ export interface SlotTransitionPayload extends TransitionBase {
   trackId: string | null;
 }
 
+/**
+ * The payload of `link.transition.completed`: a link's state moved (the link
+ * door's release or void, links plan L3). `subjectId` is the `links` row;
+ * `property` is `state`; the edge is named so a reaction can filter on it
+ * without reading the row. Only the types reactions use transition
+ * (`TRANSITIONING_LINK_TYPES`, `@synap-core/types/units`).
+ */
+export interface LinkTransitionPayload extends TransitionBase {
+  subjectType: "link";
+  linkType: string;
+  fromType: string;
+  fromId: string;
+  toType: string;
+  toId: string;
+  /** The link that replaces it, when one does. */
+  replacedBy: string | null;
+}
+
 /** Any transition, discriminated on `subjectType`. */
 export type AnyTransitionPayload =
   | LifecycleTransitionPayload
   | WorkUnitTransitionPayload
   | RunTransitionPayload
   | ProposalTransitionPayload
-  | SlotTransitionPayload;
+  | SlotTransitionPayload
+  | LinkTransitionPayload;
 
 export {
   HOLD_DEV_MOVES_HELP,

@@ -110,6 +110,11 @@ beforeAll(async () => {
     expect(byName.has(n)).toBe(true);
   }
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The real column default (0495): the hand-built DDL emits none, and a
+  // live read (`liveLinkWhere`, links plan L4) skips a link with no state.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
 
   for (const u of [OWNER, MEMBER]) {
     await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);

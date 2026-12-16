@@ -70,7 +70,19 @@ vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { db, eventOutbox, links, projectTracks } from "@synap/database";
+import {
+  db,
+  eventOutbox,
+  LINK_STATES,
+  lifecycleTransitionOutbox,
+  links,
+  projectTracks,
+} from "@synap/database";
+import { OperationalEventTypes, TRANSITION_EVENT_TYPES } from "@synap/events";
+import {
+  LINK_STATE_VALUES,
+  LINK_STATUS_DECLARATION,
+} from "@synap-core/types/units";
 import {
   commitLinkWrite,
   deleteLinks,
@@ -91,7 +103,12 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 beforeAll(async () => {
   await h.init();
-  for (const t of [links, eventOutbox, projectTracks])
+  for (const t of [
+    links,
+    eventOutbox,
+    projectTracks,
+    lifecycleTransitionOutbox,
+  ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   // The partial unique edge the door is built for (the contract step of
   // 0495, its own migration, held until 0495 ships in a release): the DDL
@@ -397,5 +414,110 @@ describe("the link write door", () => {
       [workspace]
     );
     expect(left.rows).toEqual([{ from_id: goalOld, state: "released" }]);
+  });
+
+  // ── L3: a link is the seventh transition subject ─────────────────────────
+  const transitionsOf = async (linkId: string) =>
+    (
+      await q<{ transition: Record<string, unknown> }>(
+        `select transition from lifecycle_transition_outbox where transition->>'subjectId' = $1`,
+        [linkId]
+      )
+    ).rows.map((r) => r.transition);
+
+  it("a release of a blocked_by link owes its transition, active → released, in the release's transaction", async () => {
+    const e = edge();
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [e], actor)))
+      .rows[0]!.id;
+    // Creating a link is a birth, not a move: no transition.
+    expect(await transitionsOf(id)).toEqual([]);
+    await commitLinkWrite((tx) =>
+      releaseLinks(
+        tx,
+        { ids: [id] },
+        { actor: { ...actor, agentUserId: AGENT }, reason: "Re-planned" }
+      )
+    );
+    expect(await transitionsOf(id)).toEqual([
+      expect.objectContaining({
+        subjectType: "link",
+        subjectId: id,
+        property: "state",
+        from: "active",
+        to: "released",
+        fromCategory: "active",
+        category: "done",
+        actorKind: "agent",
+        userId: USER,
+        agentUserId: AGENT,
+        reason: "Re-planned",
+        proposalId: PROPOSAL,
+        linkType: "blocked_by",
+        fromType: "session",
+        fromId: e.fromId,
+        toType: "session",
+        toId: e.toId,
+      }),
+    ]);
+  });
+
+  it("a rolled-back release owes no transition; a void is active → voided (lost)", async () => {
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [edge()], actor)))
+      .rows[0]!.id;
+    await expect(
+      db.transaction(async (tx) => {
+        await releaseLinks(tx, { ids: [id] }, { actor, reason: "x" });
+        throw new Error("rolled back");
+      })
+    ).rejects.toThrow("rolled back");
+    expect(await transitionsOf(id)).toEqual([]);
+    await commitLinkWrite((tx) =>
+      releaseLinks(
+        tx,
+        { ids: [id] },
+        { actor, reason: "mistake", as: "voided" }
+      )
+    );
+    expect(await transitionsOf(id)).toEqual([
+      expect.objectContaining({ to: "voided", category: "lost" }),
+    ]);
+  });
+
+  it("only the types reactions use transition: a released `produced` link owes its fact, not a transition", async () => {
+    const id = (
+      await commitLinkWrite((tx) =>
+        insertLinks(
+          tx,
+          [
+            {
+              ...edge(),
+              toType: "entity" as never,
+              linkType: "produced" as never,
+            },
+          ],
+          actor
+        )
+      )
+    ).rows[0]!.id;
+    await commitLinkWrite((tx) =>
+      releaseLinks(tx, { ids: [id] }, { actor, reason: "x" })
+    );
+    expect(await transitionsOf(id)).toEqual([]);
+    expect((await owedFor(id)).map((r) => r.type)).toContain(
+      "link.release.completed"
+    );
+  });
+
+  it("the subject is registered: its event type, its catalog entry, one category per stored state", () => {
+    expect(TRANSITION_EVENT_TYPES.link).toBe("link.transition.completed");
+    expect(
+      Object.values(
+        OperationalEventTypes as Record<string, { type: string }>
+      ).map((e) => e.type)
+    ).toContain("link.transition.completed");
+    expect([...LINK_STATE_VALUES].sort()).toEqual([...LINK_STATES].sort());
+    expect(Object.keys(LINK_STATUS_DECLARATION).sort()).toEqual(
+      [...LINK_STATES].sort()
+    );
   });
 });

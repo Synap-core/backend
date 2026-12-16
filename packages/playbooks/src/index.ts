@@ -844,8 +844,9 @@ export interface ExpectedOutput {
    */
   /**
    * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
-   * the same question in another session is found. Optional for an agent,
-   * derived when missing, required for a system producer (O6).
+   * the same question in another session is found. The asker's word
+   * (declarable, A4); none is derived when missing (a key from the `ref`
+   * would give two questions about one object the same subject).
    */
   subjectKey?: string;
   /**
@@ -861,6 +862,14 @@ export interface ExpectedOutput {
   resolvedBy?: AskResolvedBy;
   /** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
   mergedInto?: AskMergedInto;
+  /**
+   * PARKED (A4 check 3, lead decision 14 Dec): ISO — when a ROUTINE question
+   * waiting on a machine fact (`resolvesWhen` on a PR, a thing, a proposal)
+   * was filed with no card and no push. Still owed: its Wait closes it when
+   * the fact arrives, or it lapses back to the asker. Counted ("N parked"),
+   * never invisible. SERVER-STAMPED by the question door.
+   */
+  parkedAt?: string;
 }
 
 /** See {@link ExpectedOutput.lands}. */

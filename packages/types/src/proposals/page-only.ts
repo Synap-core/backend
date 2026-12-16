@@ -162,7 +162,19 @@ export function proposalPageOnlyReason(
   return null;
 }
 
-/** True when no inline Approve and no batch may decide this proposal. */
+/** True when no inline Approve decides this proposal from a row. */
 export function proposalNeedsItsPage(p: PageOnlyProposalFacts): boolean {
   return proposalPageOnlyReason(p) !== null;
+}
+
+/**
+ * True when approving alone cannot apply it: the person must answer first
+ * (a create whose twin is a record waits for their choice, `identity_choice`).
+ * The one item "Approve all" leaves out (`bulkEligibility`, founder 15 Dec
+ * 2026): an acting item is swept in, bound to the revision the reader saw.
+ */
+export function proposalNeedsInput(p: PageOnlyProposalFacts): boolean {
+  return needsIdentityChoice({
+    duplicate: deriveDuplicateReview(p.data, { singleEntityCreate: true }),
+  });
 }

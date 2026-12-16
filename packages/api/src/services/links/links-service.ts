@@ -41,12 +41,24 @@ import {
   or,
   inArray,
   links,
+  liveLinkWhere,
   LINK_UNIQUE_EDGE_CONFLICT,
   playbookAutomations,
+  insertTransitionOutbox,
+  transitionBaseOf,
+  workUnitActorOf,
 } from "@synap/database";
 import type { Link } from "@synap/database/schema";
 import type { LinkInput, LinkEndpointType } from "@synap/playbooks";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import type {
+  LinkTransitionPayload,
+  TransitionCause,
+} from "@synap-core/types/lifecycle";
+import {
+  LINK_STATUS_DECLARATION,
+  isTransitioningLinkType,
+} from "@synap-core/types/units";
 import { createLogger } from "@synap-core/core";
 import type { SQL } from "drizzle-orm";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
@@ -95,6 +107,15 @@ export type LinkExecutor = Pick<
   typeof db,
   "insert" | "update" | "delete" | "select"
 >;
+
+/**
+ * An OPEN transaction, never the bare pod db: a release owes its fact and its
+ * transition (links plan L3) with the row, so it must commit or roll back with
+ * them. `rollback` is what a transaction has and the db does not. Open one
+ * with {@link commitLinkWrite}, or pass the caller's own.
+ */
+export type LinkTransaction = LinkExecutor &
+  Pick<Parameters<Parameters<typeof db.transaction>[0]>[0], "rollback">;
 
 /** The five columns that name one edge. */
 export interface LinkEdgeKey {
@@ -312,13 +333,15 @@ export async function insertLinks(
  * `replacedBy` names the link that takes its place (plan P2).
  */
 export async function releaseLinks(
-  tx: LinkExecutor,
+  tx: LinkTransaction,
   selector: LinkSelector,
   opts: {
     actor: LinkActor;
     reason: string;
     as?: "released" | "voided";
     replacedBy?: string | null;
+    /** The move that caused this release (a reaction, a Wait). */
+    cause?: TransitionCause | null;
   }
 ): Promise<LinkWrite> {
   const reason = opts.reason.trim();
@@ -339,6 +362,23 @@ export async function releaseLinks(
     })
     .where(and(where, eq(links.state, "active")))
     .returning()) as Link[];
+  // THE SEVENTH SUBJECT (links plan L3, decision F2): a release or a void of
+  // a type reactions use owes its transition in this same transaction,
+  // through the one transition outbox, so the log, the reactions and the
+  // Waits see it like any status move.
+  await insertTransitionOutbox(
+    tx as unknown as Parameters<typeof insertTransitionOutbox>[0],
+    released
+      .filter((row) => isTransitioningLinkType(row.linkType))
+      .map((row) =>
+        linkTransitionOf(row, {
+          to: state,
+          actor: opts.actor,
+          reason,
+          cause: opts.cause ?? null,
+        })
+      )
+  );
   return oweLinkFacts(
     tx,
     state === "voided" ? "void" : "release",
@@ -350,6 +390,55 @@ export async function releaseLinks(
       ...(opts.replacedBy ? { replacedBy: opts.replacedBy } : {}),
     })
   );
+}
+
+/**
+ * A link's transition (`link.transition.completed`): from `active` to its new
+ * state, categories from `LINK_STATUS_DECLARATION`, the edge named. Pure.
+ */
+export function linkTransitionOf(
+  row: Pick<
+    Link,
+    | "id"
+    | "linkType"
+    | "fromType"
+    | "fromId"
+    | "toType"
+    | "toId"
+    | "workspaceId"
+    | "replacedByLinkId"
+  >,
+  move: {
+    to: "released" | "voided";
+    actor: LinkActor;
+    reason: string;
+    cause?: TransitionCause | null;
+  }
+): LinkTransitionPayload {
+  return {
+    ...transitionBaseOf({
+      subjectId: row.id,
+      from: "active",
+      to: move.to,
+      fromCategory: LINK_STATUS_DECLARATION.active.category,
+      category: LINK_STATUS_DECLARATION[move.to].category,
+      actor: workUnitActorOf(move.actor.userId, move.actor.agentUserId),
+      ownerUserId: move.actor.userId,
+      sessionId: move.actor.sessionId ?? null,
+      reason: move.reason,
+      proposalId: move.actor.proposalId ?? null,
+      workspaceId: row.workspaceId,
+      cause: move.cause ?? null,
+    }),
+    property: "state",
+    subjectType: "link",
+    linkType: row.linkType,
+    fromType: row.fromType,
+    fromId: row.fromId,
+    toType: row.toType,
+    toId: row.toId,
+    replacedBy: row.replacedByLinkId ?? null,
+  };
 }
 
 /**
@@ -397,7 +486,7 @@ export async function deleteLinks(
  * For a caller with no transaction open.
  */
 export async function commitLinkWrite(
-  write: (tx: LinkExecutor) => Promise<LinkWrite>,
+  write: (tx: LinkTransaction) => Promise<LinkWrite>,
   database: Pick<typeof db, "transaction"> = db
 ): Promise<LinkWrite> {
   const done = await database.transaction((tx) => write(tx));
@@ -474,6 +563,9 @@ export async function createLink(
       toId: input.toId,
       linkType: input.linkType,
       metadata: input.metadata ?? {},
+      // Written, never left to the column default: what is live is what
+      // `liveLinkWhere` reads (links plan L4).
+      state: "active" as const,
     })
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning();
@@ -505,6 +597,7 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
         toId: input.toId,
         linkType: input.linkType,
         metadata: input.metadata ?? {},
+        state: "active" as const,
       }))
     )
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
@@ -517,6 +610,9 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
  * Return EVERY edge touching (type, id) on either end — the one query that
  * powers a detail page's related panel + the capability graph:
  *   WHERE (from_type, from_id) = (type, id) OR (to_type, to_id) = (type, id)
+ *
+ * LIVE only (`liveLinkWhere`, links plan L4): a released or voided link is
+ * not related any more; its history is `readEdgeViews({ history: true })`.
  *
  * SCOPED: results are restricted to edges the user may see —
  * `userVisibleWhere(links.workspaceId, userId)` = pod-wide (workspaceId NULL)
@@ -539,7 +635,10 @@ export async function getLinksFor(
         or(
           and(eq(links.fromType, type), eq(links.fromId, id)),
           and(eq(links.toType, type), eq(links.toId, id))
-        )
+        ),
+        // What is linked NOW (links plan L4): a released or voided link is
+        // history, read through `readEdgeViews({ history: true })`.
+        liveLinkWhere()
       )
     );
 
@@ -624,7 +723,9 @@ export async function getCapabilityMemberParts(
       and(
         eq(links.toType, "capability"),
         inArray(links.toId, capabilityIds),
-        eq(links.linkType, "member_of")
+        eq(links.linkType, "member_of"),
+        // A part that left the container is not one of its parts now.
+        liveLinkWhere()
       )
     );
   // Dedup by kind+id so a part shared by two granted containers (or a duplicate

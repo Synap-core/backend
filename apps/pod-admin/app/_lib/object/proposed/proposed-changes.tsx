@@ -27,13 +27,14 @@
  *           chip counts what still waits. Where the bar was, ONE line says
  *           it ("Approved by you · Undo") until the page is left, whichever
  *           way the change was opened (the chip or `?change=`); no toast
- *           says it a second time (rule 89d5beaa, founder 7 Dec 2026).
+ *           says it a second time (rule 89d5beaa), unless the request
+ *           cannot be read again to draw that line.
  *   named   `?change=<id>`: where the request is drawn is decided by ITS OWN
  *           read (`proposals.get`), never by the waiting list alone. A list
  *           that has not caught up (a stale or failed read, the moment after
  *           a decision) must not draw a request that still waits ABOVE the
- *           object: that drew the page twice, its bar between them (founder,
- *           7 Dec 2026). Still undecided: drawn in place of the object, as
+ *           object: that drew the page twice, its bar between them. Still
+ *           undecided: drawn in place of the object, as
  *           the panel draws it. Decided earlier: nothing above the object
  *           on a page with a history line (the line holds its entry,
  *           `decidedChangeId` is the entry it opens on); on a page without
@@ -67,6 +68,11 @@ import {
 import { requestReadFailure } from "../../../proposal/[id]/request-read-failure";
 import { RequestUnreadable } from "../../../proposal/[id]/RequestUnreadable";
 import { PROPOSED_CHANGES_CATALOGS } from "./copy";
+import { showReceipt } from "../../receipt/decision-receipt-toast";
+import {
+  OpenChangeProvider,
+  type OpenChangeInPlace,
+} from "./open-change-context";
 import {
   oldestFirst,
   openedChange,
@@ -261,8 +267,13 @@ export function ProposedChangesDoor({
     chip &&
     (changes.read.status === "failed" ||
       (changes.read.status === "ok" && changes.read.items.length > 0));
+  const waiting = changes.read.status === "ok" ? changes.read.items : [];
+  const inPlace: OpenChangeInPlace = {
+    has: (id) => waiting.some((c) => c.id === id),
+    open: changes.pick,
+  };
   return (
-    <>
+    <OpenChangeProvider value={inPlace}>
       {showsChip && <ProposedChangesChip changes={changes} />}
       {changes.open && changes.shown ? (
         <ProposedChangePanel changes={changes} shown={changes.shown} />
@@ -282,7 +293,7 @@ export function ProposedChangesDoor({
           )}
         </>
       )}
-    </>
+    </OpenChangeProvider>
   );
 }
 
@@ -501,6 +512,7 @@ function ObjectRequest({
 }) {
   const { query, sourceExits, workspaceName } = useProposalReview(proposalId);
   const { identity } = useReceiverIdentity();
+  const unreadLine = useT(PROPOSED_CHANGES_CATALOGS)("decided.unread");
   if (query.isLoading) return <RequestLoading />;
   const p = query.data;
   const failure = requestReadFailure(query.error, !!p);
@@ -525,9 +537,14 @@ function ObjectRequest({
       identity={identity}
       // The request itself is read again, as its own page does: the object's
       // page then draws it decided, never the stale "waiting" read with its
-      // verbs again above the object (founder, 7 Dec 2026).
+      // verbs again above the object.
       onDecided={() => {
-        void query.refetch();
+        // The bar left the toast to this page's line ("Approved by you ·
+        // Undo"): a re-read that fails would draw no line, so it is said.
+        void Promise.resolve(query.refetch()).then((read) => {
+          if (read?.isError)
+            showReceipt({ title: unreadLine, tone: "default", undo: false });
+        });
         onDecided(proposalId);
       }}
       barClassName="bottom-0 py-3"

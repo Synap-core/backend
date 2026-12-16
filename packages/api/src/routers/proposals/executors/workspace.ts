@@ -1,3 +1,4 @@
+import { isEditBase } from "../../../services/proposals/edit-base.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -731,6 +732,11 @@ export function registerWorkspaceExecutors(): void {
               : {}),
             ...(inner.settings && typeof inner.settings === "object"
               ? { settings: inner.settings as Record<string, unknown> }
+              : {}),
+            // The base it was proposed on: only the keys it changed are
+            // written, onto the current settings (lost update, P8).
+            ...(isEditBase(inner.__editBase)
+              ? { __editBase: inner.__editBase }
               : {}),
           })
         );

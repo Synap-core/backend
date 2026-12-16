@@ -76,7 +76,10 @@ import {
 } from "./failure-classification.js";
 import { recordProposalFault } from "../../services/server-faults/record.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
-import { assertPresenceForApproval } from "../../services/presence/gate.js";
+import {
+  assertPresenceForApproval,
+  type ApprovalSetProof,
+} from "../../services/presence/gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -628,6 +631,12 @@ export async function applyProposalApproval(args: {
    * (`services/presence/gate.ts`); ignored for an everyday one.
    */
   presence?: PresenceProof | null;
+  /**
+   * ONE proof the batch door verified for a set of approvals, when it covers
+   * THIS one (`setProofCovers`, decision d3bf0b7b). Only `batchApprove`
+   * passes it.
+   */
+  presenceSet?: ApprovalSetProof | null;
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
@@ -673,6 +682,7 @@ export async function applyProposalApproval(args: {
       proof: args.presence,
       door: args.door ?? "applyProposalApproval",
       ...(args.setsActionMode ? { setsActionMode: true } : {}),
+      ...(args.presenceSet ? { setProof: args.presenceSet } : {}),
     });
   }
 

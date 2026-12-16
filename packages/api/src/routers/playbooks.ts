@@ -149,6 +149,15 @@ import {
   previewPermissionDecision,
   proposedMessageFor,
 } from "../utils/permission-check.js";
+import {
+  assertUnchangedSinceBase,
+  editBaseOf,
+  hasStagesBase,
+  mergeStagesOnBase,
+  stagesEditBase,
+  withoutStagesBase,
+  type EditBase,
+} from "../services/proposals/edit-base.js";
 import { definitionVersionChanged } from "../services/playbooks/definition-version.js";
 import {
   playbookSearchText,
@@ -606,6 +615,55 @@ function playbookVersionConflictMessage(
     : `This playbook changed since you read it (it is at version ${stored}, you read version ${read}): read it again.`;
 }
 
+/** Playbook fields a proposal carries that are not definition content. */
+const NOT_EDITED_KEYS = new Set([
+  "id",
+  "expectedVersion",
+  "__editBase",
+  "agentUserId",
+  "source",
+  "reasoning",
+]);
+
+/**
+ * The base of a playbook edit as the playbook stands now: a fingerprint per
+ * field it writes, and its stage list per stage (`stagesEditBase`).
+ */
+function playbookEditBase(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>
+): EditBase {
+  const fields = Object.keys(input).filter(
+    (k) => input[k] !== undefined && !NOT_EDITED_KEYS.has(k) && k !== "stages"
+  );
+  return {
+    ...editBaseOf(existing, fields),
+    ...(input.stages !== undefined ? stagesEditBase(existing.stages) : {}),
+  };
+}
+
+/**
+ * Check an approved edit against its base: CONFLICT when a field it writes
+ * changed since. Returns the stage list merged onto the current one when the
+ * edit writes stages (else `null`).
+ */
+function playbookEditOnBase(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>,
+  base: EditBase
+): unknown[] | null {
+  assertUnchangedSinceBase("playbook", existing, withoutStagesBase(base));
+  if (input.stages === undefined || !hasStagesBase(base)) return null;
+  const merged = mergeStagesOnBase(existing.stages, input.stages, base);
+  if (!merged.ok) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `STALE_REVISION: this playbook changed since the edit was proposed (${merged.changed.join(", ")}). Not overwritten: ask for the change again against the current version.`,
+    });
+  }
+  return merged.stages;
+}
+
 export const updateInputSchema = z.object({
   id: z.string().uuid(),
   /**
@@ -618,6 +676,14 @@ export const updateInputSchema = z.object({
    * proposal's payload: a proposed edit is judged by its reviewer.
    */
   expectedVersion: z.number().int().positive().optional(),
+  /**
+   * The base a PROPOSED edit was filed on (`services/proposals/edit-base`):
+   * stamped by the gate, replayed by the `playbook/update` executor. The
+   * approval writes each touched field only if it still holds its base, and
+   * merges a stage list stage by stage onto the current one (finding
+   * 4f3db0c9). `__`: server-stamped, never drawn on the review card.
+   */
+  __editBase: z.record(z.string(), z.string()).optional(),
   agentUserId: z.string().uuid().optional(),
   source: z.string().optional(),
   reasoning: z.string().optional(),
@@ -2681,6 +2747,13 @@ export const playbooksRouter = router({
         });
       }
 
+      // 2''. An approved proposal carries its base: every field it touches must
+      // still hold it, and its stage list is merged onto the current one.
+      if (input.__editBase) {
+        const merged = playbookEditOnBase(existing, input, input.__editBase);
+        if (merged) input.stages = merged as typeof input.stages;
+      }
+
       // 2a. A `subjectProfile` patch keeps the stored process keys it does not
       // name (`carryProcessOver`) — the patch REPLACES the jsonb they live in.
       if (input.subjectProfile !== undefined) {
@@ -2874,6 +2947,8 @@ export const playbooksRouter = router({
         // what kind of template this is.
         data: {
           id: input.id,
+          // The base the approval is checked against (lost update, 4f3db0c9).
+          __editBase: input.__editBase ?? playbookEditBase(existing, input),
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined
             ? { description: input.description }
@@ -2972,6 +3047,12 @@ export const playbooksRouter = router({
         set.version = (existing.version ?? 1) + 1;
       }
 
+      // The version the UPDATE must still find: the caller's read, or for an
+      // approved proposal the version its base was checked against above.
+      const casVersion =
+        input.expectedVersion ??
+        (input.__editBase ? existing.version : undefined);
+
       let updated: Playbook;
       try {
         updated = await database.transaction(async (tx) => {
@@ -2984,10 +3065,10 @@ export const playbooksRouter = router({
             .update(playbooks)
             .set(set)
             .where(
-              input.expectedVersion !== undefined
+              casVersion !== undefined
                 ? and(
                     eq(playbooks.id, input.id),
-                    eq(playbooks.version, input.expectedVersion)
+                    eq(playbooks.version, casVersion)
                   )
                 : eq(playbooks.id, input.id)
             )

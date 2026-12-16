@@ -7,8 +7,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import {
   BUILT_IN_REACTIONS,
+  CRITERIA_UNMET_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
+  REPEAT_NEXT_REACTION_ID,
   STAGE_MET_REACTION_ID,
   bornReceiptTransition,
   chainAllowsNextLink,
@@ -79,7 +81,83 @@ describe("the built-in rules", () => {
         "A step whose work is all met moves on to the next step",
         40,
       ],
+      [
+        CRITERIA_UNMET_REACTION_ID,
+        "A session that ends with required criteria unmet tells you",
+        50,
+      ],
+      [
+        REPEAT_NEXT_REACTION_ID,
+        "A repeating item that is closed makes its next one",
+        60,
+      ],
     ]);
+  });
+
+  it("recurring items: a thing's own close from an open category makes its next one, nothing else does", () => {
+    const next = BUILT_IN_REACTIONS.find(
+      (r) => r.id === REPEAT_NEXT_REACTION_ID
+    )!;
+    expect(next).toMatchObject({
+      via: { link: "subject" },
+      do: { effect: "create_next_occurrence" },
+      hearsUnchained: true,
+    });
+    const close = {
+      subjectType: "entity" as const,
+      to: "done",
+      category: "done" as const,
+      fromCategory: "active" as const,
+      role: null,
+      profileSlug: "task",
+    };
+    expect(reactionMatches(next, close)).toBe(true);
+    expect(
+      reactionMatches(next, { ...close, to: "dropped", category: "lost" })
+    ).toBe(true);
+    // Any kind, and a move with no known starting category.
+    expect(
+      reactionMatches(next, { ...close, profileSlug: null, fromCategory: null })
+    ).toBe(true);
+    // A role's move on its facet is not the thing's close.
+    expect(reactionMatches(next, { ...close, role: "client" })).toBe(false);
+    // A move between two closed options is not a close.
+    expect(
+      reactionMatches(next, {
+        ...close,
+        to: "dropped",
+        category: "lost",
+        fromCategory: "done",
+      })
+    ).toBe(false);
+    // A reopen is not a close.
+    expect(
+      reactionMatches(next, {
+        ...close,
+        to: "active",
+        category: "active",
+        fromCategory: "done",
+      })
+    ).toBe(false);
+  });
+
+  it("R5d: an ended session's unmet criteria are told through notify, never on cancel", () => {
+    const told = BUILT_IN_REACTIONS.find(
+      (r) => r.id === CRITERIA_UNMET_REACTION_ID
+    )!;
+    expect(told).toMatchObject({
+      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      via: { link: "subject" },
+      do: { effect: "notify", notification: "session.closed.criteria_unmet" },
+    });
+    const move = (to: string, category: "done" | "lost") => ({
+      subjectType: "focus_session" as const,
+      to,
+      category,
+    });
+    expect(reactionMatches(told, move("closed", "done"))).toBe(true);
+    expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 
   it("default 3 opts out of D3 and says why; default 4 never moves into done or lost", () => {
@@ -89,10 +167,10 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs and slots only", () => {
+  it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
     expect(
       [...new Set(BUILT_IN_REACTIONS.map((r) => r.when.subjectType))].sort()
-    ).toEqual(["playbook_run", "proposal", "slot"]);
+    ).toEqual(["entity", "focus_session", "playbook_run", "proposal", "slot"]);
   });
 });
 
@@ -175,6 +253,8 @@ describe("the one list", () => {
       "builtin:stopped-run-needs-you",
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
+      CRITERIA_UNMET_REACTION_ID,
+      REPEAT_NEXT_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -297,6 +377,60 @@ describe("the guards", () => {
       decideReactionWrites({ source: caused, planned, causedBy: null })
         .skipped[0]
     ).toMatchObject({ code: "not_chained" });
+  });
+
+  it("a rule that hears unchained moves goes on with its ACTS only; its moves, and other rules' acts, stay not_chained", () => {
+    const made = rule("maker");
+    const caused = {
+      transitionId: "t-2",
+      cause: {
+        reactionId: "maker",
+        transitionId: "t-1",
+        chainId: "t-1",
+        depth: 1,
+      },
+    };
+    const act: PlannedWrite = { ...write("e9", "make:e9"), kind: "act" };
+    const move = write("e8", "x");
+    const out = decideReactionWrites({
+      source: caused,
+      planned: [
+        {
+          reaction: rule("hears", { hearsUnchained: true }),
+          writes: [act, move],
+        },
+        { reaction: rule("deaf"), writes: [{ ...act }] },
+      ],
+      causedBy: made,
+    });
+    expect(
+      out.decided.map((d) => [d.reaction.id, d.write.target.subjectId])
+    ).toEqual([["hears", "e9"]]);
+    expect(out.decided[0]!.cause).toMatchObject({
+      reactionId: "hears",
+      chainId: "t-1",
+      depth: 2,
+    });
+    expect(
+      out.skipped.map((k) => [k.reaction.id, k.write.target.subjectId, k.code])
+    ).toEqual([
+      ["deaf", "e9", "not_chained"],
+      ["hears", "e8", "not_chained"],
+    ]);
+
+    // The depth cap still stops its act.
+    const deep = decideReactionWrites({
+      source: {
+        transitionId: "t-9",
+        cause: { ...caused.cause, depth: MAX_REACTION_DEPTH },
+      },
+      planned: [
+        { reaction: rule("hears", { hearsUnchained: true }), writes: [act] },
+      ],
+      causedBy: made,
+    });
+    expect(deep.decided).toEqual([]);
+    expect(deep.skipped[0]).toMatchObject({ code: "chain_depth" });
   });
 
   it("a move an automation caused fires its reactions, one link deeper in the automation's chain", () => {
