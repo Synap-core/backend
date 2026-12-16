@@ -49,7 +49,13 @@ export type PodCpPurpose =
   /** Whether a new pod's server registered (compute lease sweeper, plan B1). */
   | "compute"
   /** The official renderer bundle (`GET /internal/renderer-bundles/:slug`). */
-  | "renderers";
+  | "renderers"
+  /**
+   * A narrowed GitHub App token for one agent run
+   * (`POST /pods/:id/github/installation-token`); the CP accepts a pod-signed
+   * token only for it.
+   */
+  | "github";
 
 /** The credential a call site used before R1-b (its transition fallback). */
 export type PodCpLegacyCredential = "internal-key" | "relay-key";

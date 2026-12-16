@@ -207,6 +207,9 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   // rest/focus-sessions.ts — a run claim needs the key's session update right
   // where the session counts (the PATCH door's check).
   "POST /focus-sessions/:id/run-claim": "grantWriteDenial",
+  // The GitHub pass (design 2763e190 G2b) leads to writes on the session's
+  // work: the claim's check, before the live-run check.
+  "POST /focus-sessions/:id/github-pass": "grantWriteDenial",
 };
 
 const ID = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";

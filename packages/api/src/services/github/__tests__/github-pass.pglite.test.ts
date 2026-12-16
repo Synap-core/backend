@@ -1,0 +1,460 @@
+/**
+ * THE GITHUB PASS (design 2763e190 G2b), driven through the real Hub door and
+ * the real grant door on PGlite.
+ *
+ * Rules out:
+ *   - a pass for a run that is not the session's LIVE CLAIMED run: a stale
+ *     epoch, a run a newer claim replaced, a run that never claimed, a run
+ *     that ended, another agent, a closed session;
+ *   - a pass when the person has not allowed agents to push, or for a
+ *     repository they did not allow (case-insensitive intersection);
+ *   - an agent (or any key) granting itself the right to push, through the
+ *     grant door or through the generic preferences update;
+ *   - a token that reaches the event log, or a Control Plane call that is not
+ *     a pod-signed `github` call naming the run's person;
+ *   - a pod with no enrolled key asking the Control Plane at all.
+ *
+ * Real: the session_runners migrations (0342 → 0510), the claim, the Hub
+ * route, the grant door, the events table. Stubbed: the database handle
+ * (PGlite), the pod's Control Plane credential and URL, and `fetch` (the
+ * Control Plane).
+ */
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+vi.setConfig({ testTimeout: 120_000 });
+
+const holder = vi.hoisted(() => ({
+  db: undefined as unknown,
+  enrolled: true,
+  cp: "https://cp.test" as string | null,
+  purposes: [] as string[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const mocked = { ...actual };
+  Object.defineProperty(mocked, "db", {
+    get: () => holder.db,
+    enumerable: true,
+  });
+  mocked.readPodEnrollment = () =>
+    holder.enrolled
+      ? {
+          podId: "pod-1",
+          kid: "k",
+          issuer: null,
+          controlPlaneUrl: null,
+          enrolledAt: null,
+        }
+      : null;
+  mocked.podCpAuthHeaders = async (o: { purpose: string }) => {
+    holder.purposes.push(o.purpose);
+    return holder.enrolled
+      ? {
+          via: "pod-jwt",
+          headers: { Authorization: "Bearer pod-signed" },
+          bearer: "pod-signed",
+        }
+      : { via: "internal-key", headers: { "X-Internal-Key": "fleet" } };
+  };
+  return mocked;
+});
+vi.mock("@synap-core/core/control-plane-url", () => ({
+  controlPlaneBaseUrl: () => holder.cp,
+}));
+
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import * as schema from "@synap/database/schema";
+import { runWithCallingKey } from "@synap/database";
+import {
+  allSchemaTables,
+  pgliteTableDdl,
+} from "../../../__tests__/pglite-ddl.js";
+import { claimRun, resetLazyClaims } from "../../focus-sessions/run-fence.js";
+import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
+import { preferencesRouter } from "../../../routers/preferences.js";
+import { setAgentGithubPush } from "../github-pass.js";
+
+const OWNER = randomUUID();
+const MACHINE = randomUUID();
+const AGENT = randomUUID();
+const AGENT_2 = randomUUID();
+const KEY = randomUUID();
+const TOKEN = "ghs_pass_TOKEN_never_logged";
+
+const MIGRATIONS = resolve(__dirname, "../../../../../database/migrations");
+const migration = (f: string) => readFileSync(resolve(MIGRATIONS, f), "utf8");
+
+let client: PGlite;
+const q = <T>(sql: string, params?: unknown[]) =>
+  client.query<T>(sql, params).then((r) => r.rows);
+
+let pid = 5000;
+const proc = (host = "mac-a") => `${host}:${++pid}:1765400000000`;
+
+async function session(
+  agentIds: string[] = [AGENT],
+  status = "active"
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, title, status, agent_ids, expected_outputs, metadata, criteria, created_at, updated_at, started_at)
+     values ($1, $2, 'Ship billing', 'Ship billing', $3, $4, '[]'::jsonb, '{}'::jsonb, '[]'::jsonb, now(), now(), now())`,
+    [id, OWNER, status, agentIds]
+  );
+  return id;
+}
+
+const claim = async (s: string, processKey: string, agent = AGENT) => {
+  const r = await claimRun({
+    sessionId: s,
+    ownerId: OWNER,
+    agentUserId: agent,
+    apiKeyId: KEY,
+    processKey,
+    clientKey: `key:${KEY}`,
+    harness: "",
+    conversationId: "",
+    launchedBy: "worker",
+  });
+  if (r.status !== "claimed") throw new Error(`claim: ${r.status}`);
+  return r.epoch;
+};
+
+type CpCall = { url: string; headers: Record<string, string>; body: any };
+let cpCalls: CpCall[];
+let cpAnswer: { status: number; body: unknown };
+
+function door(agent: string = AGENT) {
+  const a = new OpenAPIHono();
+  a.use("*", async (c, next) => {
+    c.set("userId" as never, OWNER as never);
+    c.set("scopes" as never, ["hub-protocol.write"] as never);
+    c.set("agentUserId" as never, agent as never);
+    await next();
+  });
+  registerFocusSessionsRoutes(a as never);
+  return (s: string, body: Record<string, unknown>) =>
+    runWithCallingKey(KEY, async () => {
+      const res = await a.request(`/focus-sessions/${s}/github-pass`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return {
+        status: res.status,
+        cacheControl: res.headers.get("cache-control"),
+        body: (await res.json()) as Record<string, any>,
+      };
+    });
+}
+
+const grant = (repositories: string[] | null) =>
+  setAgentGithubPush({ userId: OWNER, repositories });
+
+const passEvents = () =>
+  q<{ data: unknown; session_id: string; subject_type: string }>(
+    `select data, session_id, subject_type from events where type = 'github.pass_minted'`
+  );
+
+beforeAll(async () => {
+  client = new PGlite();
+  for (const t of allSchemaTables()) {
+    if (t === (schema.sessionRunners as unknown)) continue;
+    await client.exec(pgliteTableDdl(t));
+  }
+  for (const f of [
+    "0342_session_runners.sql",
+    "0373_session_runners_process.sql",
+    "0384_session_runners_state.sql",
+    "0389_session_runners_model.sql",
+    "0497_session_runners_run_end.sql",
+    "0510_session_runners_fence.sql",
+  ])
+    await client.exec(migration(f));
+  await client.exec(
+    `create unique index if not exists "channel_members_channel_member_unique"
+       on "channel_members" ("channel_id", "member_id");`
+  );
+  holder.db = drizzle(client, { schema });
+  await q(
+    `insert into users (id, email, name, user_type, agent_type, host_user_id) values
+      ($1, 'o@x.test', 'Owner', 'human', null, null),
+      ($2, 'm@x.test', 'devbox', 'agent', 'machine', null),
+      ($3, 'a@x.test', 'Claude', 'agent', 'claude-code', $2),
+      ($4, 'b@x.test', 'Codex', 'agent', 'codex', $2)`,
+    [OWNER, MACHINE, AGENT, AGENT_2]
+  );
+});
+
+beforeEach(async () => {
+  resetLazyClaims();
+  holder.enrolled = true;
+  holder.cp = "https://cp.test";
+  holder.purposes = [];
+  cpCalls = [];
+  cpAnswer = {
+    status: 200,
+    body: {
+      token: TOKEN,
+      expiresAt: "2026-12-17T00:00:00.000Z",
+      repositories: ["Synap-core/backend"],
+      permissions: { contents: "write", pull_requests: "write" },
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      cpCalls.push({
+        url,
+        headers: init.headers as Record<string, string>,
+        body: JSON.parse(String(init.body)),
+      });
+      return Response.json(cpAnswer.body, { status: cpAnswer.status });
+    })
+  );
+  await grant(["Synap-core/backend", "Synap-core/synap-cli"]);
+  await q(`delete from events where type = 'github.pass_minted'`);
+});
+
+describe("the live claimed run gets its pass", () => {
+  it("200 with the token, no-store; the Control Plane is asked pod-signed for the person; the event has no token", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, {
+      process: p,
+      epoch,
+      repositories: ["synap-core/BACKEND", "Synap-core/app-bases"],
+    });
+    expect(r.status).toBe(200);
+    expect(r.cacheControl).toBe("no-store");
+    expect(r.body).toEqual({
+      token: TOKEN,
+      expiresAt: "2026-12-17T00:00:00.000Z",
+      repositories: ["Synap-core/backend"],
+      permissions: { contents: "write", pull_requests: "write" },
+    });
+    expect(holder.purposes).toEqual(["github"]);
+    expect(cpCalls).toHaveLength(1);
+    expect(cpCalls[0]!.url).toBe(
+      "https://cp.test/pods/pod-1/github/installation-token"
+    );
+    expect(cpCalls[0]!.headers.Authorization).toBe("Bearer pod-signed");
+    // Only the granted repositories reach the Control Plane, in the grant's spelling.
+    expect(cpCalls[0]!.body).toEqual({
+      podUserId: OWNER,
+      repositories: ["Synap-core/backend"],
+      permissions: { contents: "write", pull_requests: "write" },
+    });
+    const ev = await passEvents();
+    expect(ev).toHaveLength(1);
+    expect(ev[0]!.session_id).toBe(s);
+    expect(ev[0]!.subject_type).toBe("focus_session");
+    expect(ev[0]!.data).toMatchObject({
+      agentUserId: AGENT,
+      process: p,
+      epoch,
+      repositories: ["Synap-core/backend"],
+    });
+    expect(JSON.stringify(ev)).not.toContain(TOKEN);
+  });
+
+  it("no repositories asked = every granted one", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    expect((await door()(s, { process: p, epoch })).status).toBe(200);
+    expect(cpCalls[0]!.body.repositories).toEqual([
+      "Synap-core/backend",
+      "Synap-core/synap-cli",
+    ]);
+  });
+});
+
+describe("any other run is refused, and the Control Plane is never asked", () => {
+  it("a stale epoch is RUN_SUPERSEDED", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch: epoch + 1 });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("RUN_SUPERSEDED");
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("a run a newer claim replaced is RUN_SUPERSEDED, with who replaced it", async () => {
+    const s = await session();
+    const old = proc();
+    const epoch = await claim(s, old);
+    // The old run left the live window, then a newer run claimed.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 hours' where process_key = $1`,
+      [old]
+    );
+    await claim(s, proc("mac-b"));
+    const r = await door()(s, { process: old, epoch });
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: "RUN_SUPERSEDED", epoch: 2 });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("a run that never claimed is RUN_NOT_CLAIMED", async () => {
+    const s = await session();
+    const r = await door()(s, { process: proc(), epoch: 1 });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("RUN_NOT_CLAIMED");
+  });
+
+  it("a run that said it ended is RUN_NOT_LIVE", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    await q(
+      `update session_runners set state = 'ended' where process_key = $1`,
+      [p]
+    );
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("RUN_NOT_LIVE");
+  });
+
+  it("a run that stopped reporting is RUN_NOT_LIVE", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 hours' where process_key = $1`,
+      [p]
+    );
+    expect((await door()(s, { process: p, epoch })).body.code).toBe(
+      "RUN_NOT_LIVE"
+    );
+  });
+
+  it("another agent's key on the same process is SESSION_NOT_YOURS", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door(AGENT_2)(s, { process: p, epoch });
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe("SESSION_NOT_YOURS");
+  });
+
+  it("a closed session is SESSION_NOT_YOURS", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [s]);
+    expect((await door()(s, { process: p, epoch })).body.code).toBe(
+      "SESSION_NOT_YOURS"
+    );
+    expect(cpCalls).toHaveLength(0);
+  });
+});
+
+describe("the person's grant", () => {
+  it("no grant: GITHUB_PUSH_NOT_GRANTED, nothing asked", async () => {
+    await grant(null);
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("only repositories outside the grant: GITHUB_REPOS_NOT_GRANTED", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, {
+      process: p,
+      epoch,
+      repositories: ["Synap-core/app-bases"],
+    });
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe("GITHUB_REPOS_NOT_GRANTED");
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("an agent key cannot grant it, through its door or the generic update", async () => {
+    await grant(null);
+    const agentCaller = preferencesRouter.createCaller({
+      authenticated: true,
+      workspaceId: null,
+      userId: OWNER,
+      session: null,
+      keyType: "agent",
+      agentUserId: AGENT,
+      db: holder.db,
+    } as never);
+    await expect(
+      agentCaller.setAgentGithubPush({ repositories: ["Synap-core/backend"] })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await agentCaller
+      .update({ agentGithubPush: { repositories: ["a/b"] } } as never)
+      .catch(() => undefined);
+    const [row] = await q<{ agent_github_push: unknown }>(
+      `select agent_github_push from user_preferences where user_id = $1`,
+      [OWNER]
+    );
+    expect(row?.agent_github_push ?? null).toBeNull();
+  });
+
+  it("the signed-in person grants it; a repository that is not owner/name is refused", async () => {
+    const person = preferencesRouter.createCaller({
+      authenticated: true,
+      workspaceId: null,
+      userId: OWNER,
+      session: { id: "s" },
+      db: holder.db,
+    } as never);
+    const { grant: g } = await person.setAgentGithubPush({
+      repositories: ["Synap-core/backend", "synap-core/BACKEND"],
+    });
+    expect(g?.repositories).toEqual(["Synap-core/backend"]);
+    await expect(
+      person.setAgentGithubPush({ repositories: ["Synap-core/backend/x"] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(
+      (await person.setAgentGithubPush({ repositories: null })).grant
+    ).toBeNull();
+  });
+});
+
+describe("the pod's Control Plane credential", () => {
+  it("a pod with no enrolled key never asks the Control Plane (412)", async () => {
+    holder.enrolled = false;
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(412);
+    expect(r.body.code).toBe("GITHUB_POD_NOT_ENROLLED");
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("a Control Plane refusal carries its code, and writes no event", async () => {
+    cpAnswer = {
+      status: 403,
+      body: { code: "GITHUB_OWNER_NOT_INSTALLED", error: "not installed" },
+    };
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(403);
+    expect(r.body).toMatchObject({
+      code: "GITHUB_MINT_REFUSED",
+      cpCode: "GITHUB_OWNER_NOT_INSTALLED",
+    });
+    expect(await passEvents()).toHaveLength(0);
+  });
+});

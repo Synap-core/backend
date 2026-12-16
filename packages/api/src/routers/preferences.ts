@@ -28,6 +28,13 @@ import {
   writeShowOperations,
 } from "../services/preferences/console-view.js";
 import type { Context } from "../context.js";
+import { assertSignedInPerson } from "../utils/signed-in-person.js";
+import {
+  GITHUB_GRANT_MAX_REPOSITORIES,
+  GithubPassError,
+  readAgentGithubPush,
+  setAgentGithubPush,
+} from "../services/github/github-pass.js";
 import { workspacesRouter } from "./workspaces.js";
 import { entitiesRouter } from "./entities.js";
 
@@ -280,6 +287,49 @@ export const preferencesRouter = router({
       });
     return { homeLastSeenAt: now.toISOString() };
   }),
+
+  /**
+   * Whether the person lets their agents push to GitHub, and to which
+   * repositories (0539, design 2763e190 G2b). Null = not allowed.
+   */
+  agentGithubPush: protectedProcedure.query(async ({ ctx }) => ({
+    grant: await readAgentGithubPush(ctx.userId),
+  })),
+
+  /**
+   * The person allows (repositories) or withdraws (null) their agents
+   * pushing to GitHub. Person-only: every key is refused, an agent's
+   * included; an agent can only ask the person.
+   */
+  setAgentGithubPush: protectedProcedure
+    .input(
+      z.object({
+        repositories: z
+          .array(z.string().min(3).max(201))
+          .min(1)
+          .max(GITHUB_GRANT_MAX_REPOSITORIES)
+          .nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can let agents push to GitHub. Ask them to allow it in pod admin."
+      );
+      try {
+        return {
+          grant: await setAgentGithubPush({
+            userId: ctx.userId,
+            repositories: input.repositories,
+          }),
+        };
+      } catch (err) {
+        if (err instanceof GithubPassError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
+    }),
 
   /**
    * Get user preferences

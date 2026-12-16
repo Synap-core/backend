@@ -3383,6 +3383,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "onboarding_step"                   text,
   "home_last_seen_at"                 timestamp with time zone,
   "orchestrator_agent_id"             text,
+  "agent_github_push"                 jsonb,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3398,6 +3399,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_completed" b
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "agent_github_push" jsonb;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────

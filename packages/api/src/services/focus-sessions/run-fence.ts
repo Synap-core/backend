@@ -451,6 +451,93 @@ export async function claimRun(p: {
   });
 }
 
+/** Whether a run, named by its process and epoch, holds its session NOW. */
+export type LiveRunCheck =
+  | { status: "live"; epoch: number }
+  /** Replaced (a newer claim, a hand-off, a close), or a stale epoch. */
+  | { status: "superseded"; fence: RunFence | null }
+  /** Not the key's person's session, ended, or the agent is off its roster. */
+  | { status: "not_yours" }
+  /** No claim of this process on this key (it never called run-claim). */
+  | { status: "not_claimed" }
+  /** Claimed, but the run said it ended or left the live window. */
+  | { status: "not_live" };
+
+/**
+ * THE check of a door that hands something to ONE run only (the GitHub pass,
+ * design 2763e190 G2b): the session is the key's person's, open, with the
+ * calling agent on its roster (the claim's own rule); this process on this
+ * key claimed it with exactly `epoch`; the run is not fenced, has not ended,
+ * and is live on one of its rows (`runnerLiveSql`). A stale epoch is
+ * `superseded` (the run that holds the session now is another).
+ */
+export async function checkLiveClaimedRun(p: {
+  sessionId: string;
+  ownerId: string;
+  agentUserId: string | null;
+  apiKeyId: string;
+  processKey: string;
+  epoch: number;
+  database?: Database;
+}): Promise<LiveRunCheck> {
+  const database = p.database ?? db;
+  const proc = parseProcessIdentity(p.processKey);
+  if (!proc || !p.agentUserId) return { status: "not_yours" };
+  const run: RunRef = {
+    sessionId: p.sessionId,
+    apiKeyId: p.apiKeyId.toLowerCase(),
+    processKey: proc.key,
+  };
+  const [owned] = await database
+    .select({
+      status: focusSessions.status,
+      onRoster: drizzleSql<boolean>`(${p.agentUserId}::text = ANY(coalesce(${focusSessions.agentIds}, '{}'::text[])))`,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, p.sessionId),
+        eq(focusSessions.userId, p.ownerId)
+      )
+    )
+    .limit(1);
+  if (
+    !owned ||
+    isTerminalSessionStatus(owned.status) ||
+    owned.onRoster !== true
+  )
+    return { status: "not_yours" };
+  const fence = await readRunFence(run, database);
+  if (fence) return { status: "superseded", fence };
+  const [own] = await database
+    .select({
+      epoch: sessionRunners.runEpoch,
+      live: drizzleSql<boolean>`bool_or(${runnerLiveSql()})`,
+      ended: drizzleSql<boolean>`bool_or(${sessionRunners.state} = 'ended')`,
+    })
+    .from(sessionRunners)
+    .where(and(ofRun(run), isNotNull(sessionRunners.runEpoch)))
+    .groupBy(sessionRunners.runEpoch)
+    .orderBy(desc(sessionRunners.runEpoch))
+    .limit(1);
+  if (own?.epoch == null) return { status: "not_claimed" };
+  if (own.epoch !== p.epoch) return { status: "superseded", fence: null };
+  // Any newer claim on the session is a newer run, whatever fenced it.
+  const [newer] = await database
+    .select({ epoch: sessionRunners.runEpoch })
+    .from(sessionRunners)
+    .where(
+      and(
+        eq(sessionRunners.sessionId, p.sessionId),
+        drizzleSql`${sessionRunners.runEpoch} > ${p.epoch}`
+      )
+    )
+    .limit(1);
+  if (newer) return { status: "superseded", fence: null };
+  if (own.ended === true || own.live !== true) return { status: "not_live" };
+  return { status: "live", epoch: own.epoch };
+}
+
 /**
  * SQL boolean: the run of the row in scope is LIVE on ANY of its rows (THE
  * runner rule, `runnerLiveSql`). Liveness is the run's, never one row's: a
