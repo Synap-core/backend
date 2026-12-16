@@ -30,7 +30,8 @@ const REFUSAL_SLOT_LIST_MAX = 12;
  */
 export function roomQuestionSlotRefusal(
   check: RoomQuestionSlotCheck,
-  slotLabel: string
+  /** Absent for a slotless question: only `stopped` can refuse it. */
+  slotLabel?: string | null
 ): string | null {
   if (check.status === "no_session") {
     return `NOTHING WAS POSTED: slotLabel "${slotLabel}" names a session output, but this room belongs to no session. Post the question in the session's room (session.channelId), or drop slotLabel and ask.`;

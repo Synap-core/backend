@@ -401,7 +401,9 @@ export async function postChannelMessage(
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
-  if (agentUserId && params.kind === "question" && params.slotLabel?.trim()) {
+  // EVERY agent question, with a slot or without, meets the escalation stop
+  // (P11) here: dropping `slotLabel` is no way around it.
+  if (agentUserId && params.kind === "question") {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =

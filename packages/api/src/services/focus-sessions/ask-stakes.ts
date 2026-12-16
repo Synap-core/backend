@@ -105,6 +105,20 @@ export function slotStakes(
 }
 
 /**
+ * Is this slot's question a COMMITMENT (spend, a plan/deploy gate, a
+ * human-only move, a provide-secret)? THE one reading every door that treats
+ * a commitment apart decides by: the checks before filing (never answered
+ * from the pod, parked or folded, `file-ask-list.ts`) and the escalation stop
+ * (never stopped, `ask-escalation-stop.ts`). Pure.
+ */
+export function isCommitmentSlot(
+  slot: ExpectedOutput,
+  facts: PodStakesFacts = NO_POD_STAKES_FACTS
+): boolean {
+  return slotStakes(slot, facts) === "commitment";
+}
+
+/**
  * ONE read of the pending proposals {@link podForcesCommitment} looks for,
  * for every slot of a write at once: the session's awaited gate, and the
  * human-only moves on the entities the slots are about.

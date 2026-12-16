@@ -48,8 +48,8 @@ import type {
   BlockExpectedOutputResult,
 } from "./block-output.js";
 import { fileAsk } from "./file-ask.js";
-import { handOverPoses } from "./block-output.js";
-import { escalationStopRefusal } from "./ask-escalation-stop.js";
+import { handOverStamped } from "./block-output.js";
+import { escalationStop } from "./ask-escalation-stop.js";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
 import {
   vetAskResolvesWhen,
@@ -178,25 +178,34 @@ function questionHandOver(
 }
 
 /**
- * Does `slotLabel` (a key or a label, `findSlotIndex`) name a slot of the
- * session behind `channelId`? Read-only; the same resolution
- * `fileRoomQuestionOnSlot` makes after the post.
+ * May this room QUESTION be posted? With a `slotLabel` (a key or a label,
+ * `findSlotIndex`): does it name a slot of the session behind `channelId`,
+ * the same resolution `fileRoomQuestionOnSlot` makes after the post. Without
+ * one, only the escalation stop applies. Read-only.
  */
 export async function checkRoomQuestionSlot(p: {
   channelId: string;
-  slotLabel: string;
+  /** Absent or blank: a slotless question (only the stop is checked). */
+  slotLabel?: string | null;
   userId: string;
   /**
-   * The posting agent: its question is checked against the escalation stop
-   * (P11, `ask-escalation-stop.ts`) before anything is posted.
+   * The posting agent: EVERY question it posts in a session's room, with a
+   * slot or without, is checked against the escalation stop (P11,
+   * `ask-escalation-stop.ts`) before anything is posted, so dropping
+   * `slotLabel` is no way around it (review of #2027, item 1).
    */
   agentUserId?: string | null;
   /** The question's ask, as the post would file it. */
   ask?: SlotAsk;
 }): Promise<RoomQuestionSlotCheck> {
+  const label = p.slotLabel?.trim();
   const session = await resolveRoomSession(p.channelId);
-  if (!session) return { status: "no_session" };
-  if (session.userId !== p.userId) return { status: "not_owner" };
+  // A slotless question in a room of no session (or not the poster's) is a
+  // question in the room, nothing more: no session's stop applies.
+  if (!session) return label ? { status: "no_session" } : { status: "ok" };
+  if (session.userId !== p.userId) {
+    return label ? { status: "not_owner" } : { status: "ok" };
+  }
   const [row] = await db
     .select({ expectedOutputs: focusSessions.expectedOutputs })
     .from(focusSessions)
@@ -212,30 +221,46 @@ export async function checkRoomQuestionSlot(p: {
     : [];
   // WHAT IT UNBLOCKS (decision E) is ADVISED, never refused (rv-be-needs
   // F1): the filing (`blockExpectedOutput`) stamps the default and says so.
-  const existing = slots[findSlotIndex(slots, p.slotLabel)];
-  if (existing) {
-    // THE ESCALATION STOP (P11): only a question the post newly poses.
-    if (p.agentUserId) {
-      const poses = handOverPoses(existing, {
-        blockedReason: questionHandOver(existing, { ask: p.ask }).blockedReason,
-        ...(p.ask ? { ask: p.ask } : {}),
-      });
-      if (poses) {
-        const stop = await escalationStopRefusal({
-          sessionId: session.id,
-          agentUserId: p.agentUserId,
-          outputs: slots,
-        });
-        if (stop) return { status: "stopped", reason: stop };
-      }
-    }
-    return { status: "ok" };
+  const existing = label ? slots[findSlotIndex(slots, label)] : undefined;
+  if (label && !existing) {
+    const keys = deriveSlotKeys(slots);
+    return {
+      status: "unknown_label",
+      declared: slots.map((s, i) => ({ key: keys[i] ?? "", label: s.label })),
+    };
   }
-  const keys = deriveSlotKeys(slots);
+  // THE ESCALATION STOP (P11), on the question as it would be filed: the
+  // slot as the hand-over stamps it, or, slotless, the question alone (its
+  // ask), so a commitment is never stopped (`isCommitmentSlot`).
+  if (p.agentUserId) {
+    const posing = existing
+      ? handOverStamped(existing, {
+          blockedReason: questionHandOver(existing, { ask: p.ask })
+            .blockedReason,
+          ...(p.ask ? { ask: p.ask } : {}),
+        })
+      : slotlessQuestion(p.ask);
+    const stop = await escalationStop({
+      sessionId: session.id,
+      agentUserId: p.agentUserId,
+      outputs: slots,
+      posing: [posing],
+    });
+    if (stop) return { status: "stopped", reason: stop.reason };
+  }
+  return { status: "ok" };
+}
+
+/**
+ * A slotless room question as a slot, for the stakes reading only (its ask
+ * declares them; it names no object). Never stored. Pure.
+ */
+function slotlessQuestion(ask: SlotAsk | undefined): ExpectedOutput {
   return {
-    status: "unknown_label",
-    declared: slots.map((s, i) => ({ key: keys[i] ?? "", label: s.label })),
-  };
+    kind: "decision",
+    label: "(room question)",
+    ...(ask ? { ask } : {}),
+  } as ExpectedOutput;
 }
 
 /**

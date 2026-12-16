@@ -24,7 +24,7 @@ import {
   stampAskProvenance,
   type AskProvenance,
 } from "./slot-asked-event.js";
-import { slotStakes, type PodStakesFacts } from "./ask-stakes.js";
+import { isCommitmentSlot, type PodStakesFacts } from "./ask-stakes.js";
 import { isFoldedHidden, stripMoreLine } from "@synap-core/types/needs-you";
 
 /**
@@ -125,7 +125,7 @@ export interface FileAskContext {
  * is never answered from the pod, parked or folded. Pure.
  */
 const isCommitment = (slot: ExpectedOutput, context: FileAskContext) =>
-  slotStakes(slot, context.podFacts) === "commitment";
+  isCommitmentSlot(slot, context.podFacts);
 
 /**
  * Check 3's machine facts, read through THE until grammar (`parseWaitUntil`,

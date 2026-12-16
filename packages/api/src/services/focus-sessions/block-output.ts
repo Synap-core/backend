@@ -71,7 +71,7 @@ import {
 } from "./block-guidelines.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import { archivedAnswerHistory } from "./answer-history.js";
-import { escalationStopRefusal } from "./ask-escalation-stop.js";
+import { escalationStop } from "./ask-escalation-stop.js";
 import {
   oweSlotsAsked,
   posedBy,
@@ -342,14 +342,21 @@ export async function blockExpectedOutput(
 
   // THE ESCALATION STOP (P11): an agent whose questions in this session were
   // declined or lapsed `ASK_ESCALATION_STOP_AFTER` times asks no new one
-  // here. Only a question this hand-over newly poses; nothing is written.
+  // here, unless it is a commitment (`isCommitmentSlot`). Only a question
+  // this hand-over newly poses; nothing is written.
   if (params.agentUserId && !params.askCause && handOverPoses(slot, params)) {
-    const stop = await escalationStopRefusal({
+    const stop = await escalationStop({
       sessionId: params.sessionId,
       agentUserId: params.agentUserId,
       outputs: loaded.outputs,
+      posing: [handOverStamped(slot, params)],
     });
-    if (stop) return { status: "ask_refused", reason: stop };
+    if (stop) {
+      return {
+        status: "ask_refused",
+        reason: `${stop.reason} Nothing was changed: your outputs and the session stay as they are.`,
+      };
+    }
   }
 
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
@@ -736,12 +743,26 @@ function handOverMissingUnblocks(
  */
 export function handOverPoses(
   slot: ExpectedOutput,
-  params: Pick<
-    BlockExpectedOutputParams,
-    "blockedReason" | "why" | "ref" | "ask" | "unblocks"
-  >
+  params: HandOverFields
 ): boolean {
-  const stamped = stampBlocked(
+  const stamped = [handOverStamped(slot, params)];
+  return stamped.some(posedBy([slot], stamped));
+}
+
+type HandOverFields = Pick<
+  BlockExpectedOutputParams,
+  "blockedReason" | "why" | "ref" | "ask" | "unblocks"
+>;
+
+/**
+ * The slot as an agent's hand-over would stamp it (`stampBlocked`): what the
+ * question checks read its stakes on. Pure.
+ */
+export function handOverStamped(
+  slot: ExpectedOutput,
+  params: HandOverFields
+): ExpectedOutput {
+  return stampBlocked(
     [slot],
     slot.label,
     params.blockedReason,
@@ -750,8 +771,7 @@ export function handOverPoses(
     params.ref,
     params.ask,
     params.unblocks
-  );
-  return stamped.some(posedBy([slot], stamped));
+  )[0]!;
 }
 
 /**

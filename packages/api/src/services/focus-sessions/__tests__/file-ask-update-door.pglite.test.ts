@@ -27,6 +27,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** Item 5 (review of #2027): the pod's stakes read fails when set. */
+    failStakes: false,
     /** What the IS judge endpoint answers next: status + JSON body. */
     judge: { status: 200, body: {} as unknown },
     judgeCalls: 0,
@@ -137,6 +139,18 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitHubRealtimeEvent: vi.fn(),
 }));
+// The real stakes read, failing on demand (item 5 of the review of #2027:
+// a failed proposals read never stops a filing).
+vi.mock("../ask-stakes.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ask-stakes.js")>();
+  return {
+    ...actual,
+    readPodStakesFacts: (...a: Parameters<typeof actual.readPodStakesFacts>) =>
+      h.failStakes
+        ? Promise.reject(new Error("proposals read failed"))
+        : actual.readPodStakesFacts(...a),
+  };
+});
 vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
@@ -656,11 +670,19 @@ describe("the escalation stop (P11): 3 declined or lapsed, the next question is 
         [id]
       )
     ).rows[0]!.expected_outputs;
-  /** The durable record of an ask `askedBy` posed on `label` in `sessionId`. */
-  const askedEvent = (sessionId: string, label: string, askedBy: string) =>
+  /**
+   * The durable record of an ask `askedBy` posed on `label` in `sessionId`,
+   * `hoursAgo` hours before now (before the declines, answered now).
+   */
+  const askedEvent = (
+    sessionId: string,
+    label: string,
+    askedBy: string,
+    hoursAgo = 1
+  ) =>
     q(
       `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
-       values (gen_random_uuid(), now(), 'focus_session.slot_asked.completed', $1, 'focus_session', $2::jsonb, $3)`,
+       values (gen_random_uuid(), now() - make_interval(hours => $4::int), 'focus_session.slot_asked.completed', $1, 'focus_session', $2::jsonb, $3)`,
       [
         sessionId,
         JSON.stringify({
@@ -669,6 +691,7 @@ describe("the escalation stop (P11): 3 declined or lapsed, the next question is 
           askedByAgentUserId: askedBy,
         }),
         USER,
+        hoursAgo,
       ]
     );
   const ask = (sessionId: string, agentUserId: string) =>
@@ -763,5 +786,122 @@ describe("the escalation stop (P11): 3 declined or lapsed, the next question is 
       ask: { mode: "confirm", prompt: "Formal tone?" },
     });
     expect(res).toMatchObject({ status: "blocked" });
+  });
+
+  it("another agent's declines and lapses never count against this one, though it once asked the same slots (item 2)", async () => {
+    // AGENT asked each slot first; ASKER asked them again, and it is ASKER's
+    // asks the person declined, and ASKER's question that lapsed.
+    const id = await session([
+      declined(1),
+      declined(2),
+      lapsed(3, ASKER),
+      work(),
+    ]);
+    for (const label of ["Declined 1", "Declined 2", "Lapsed 3"]) {
+      await askedEvent(id, label, AGENT, 3);
+      await askedEvent(id, label, ASKER, 2);
+    }
+    const res = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedLabel: "The draft",
+      blockedReason: "decision",
+      why: "Which tone?",
+      unblocks: "The draft goes out",
+      ask: { mode: "confirm", prompt: "Formal tone?" },
+    });
+    expect(res).toMatchObject({ status: "blocked" });
+  });
+
+  it("CONTROL: the same slots, declined on THIS agent's asks, stop it", async () => {
+    const id = await session([declined(1), declined(2), lapsed(3, AGENT)]);
+    for (const label of ["Declined 1", "Declined 2"]) {
+      await askedEvent(id, label, ASKER, 3);
+      await askedEvent(id, label, AGENT, 2);
+    }
+    const res = await ask(id, AGENT);
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(STOP);
+  });
+
+  it("only the question is refused: the rest of the patch lands, and the reply names what was not asked (item 3)", async () => {
+    const id = await session([
+      lapsed(1, AGENT),
+      lapsed(2, AGENT),
+      lapsed(3, AGENT),
+      work(),
+    ]);
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        { kind: "document", label: "The summary" } as ExpectedOutput,
+        {
+          ...bare(),
+          label: "One more question?",
+          why: "Only you can say.",
+        } as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    const said = warningsOf(res).find((w) => STOP.test(w));
+    expect(said).toMatch(/Not asked: "One more question\?"/);
+    const labels = (await outputsOf(id)).map((o) => o.label);
+    expect(labels).toContain("The summary");
+    expect(labels).not.toContain("One more question?");
+  });
+
+  it("a COMMITMENT is never stopped: the person's step (item 4, isCommitmentSlot)", async () => {
+    const id = await session([
+      lapsed(1, AGENT),
+      lapsed(2, AGENT),
+      lapsed(3, AGENT),
+      work(),
+    ]);
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      addOutput: {
+        ...bare(),
+        label: "Spend $40 on the domain?",
+        why: "It is your card.",
+        ask: {
+          mode: "confirm",
+          prompt: "Spend $40 on the domain?",
+          stakes: "commitment",
+        },
+      } as ExpectedOutput,
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    const slot = (await outputsOf(id)).find(
+      (o) => o.label === "Spend $40 on the domain?"
+    );
+    expect(slot?.owner).toBe("human");
+  });
+
+  it("a failed stakes read never stops a filing: the slot's own stakes (item 5)", async () => {
+    const id = await session([work()]);
+    h.failStakes = true;
+    try {
+      const res = await fileAsk({
+        sessionId: id,
+        userId: USER,
+        agentUserId: ASKER,
+        expectedLabel: "The draft",
+        blockedReason: "decision",
+        why: "Which tone?",
+        unblocks: "The draft goes out",
+        ask: { mode: "confirm", prompt: "Formal tone?" },
+      });
+      expect(res).toMatchObject({ status: "blocked" });
+    } finally {
+      h.failStakes = false;
+    }
+    expect(
+      (await outputsOf(id)).find((o) => o.label === "The draft")?.owner
+    ).toBe("human");
   });
 });

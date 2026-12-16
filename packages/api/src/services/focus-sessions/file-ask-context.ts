@@ -52,7 +52,7 @@ import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
-import { readPodStakesFacts } from "./ask-stakes.js";
+import { NO_POD_STAKES_FACTS, readPodStakesFacts } from "./ask-stakes.js";
 import {
   SAME_SUBJECT_WINDOW_DAYS,
   type FieldOnFile,
@@ -259,7 +259,13 @@ async function readFoldContext(input: {
   now: Date;
 }): Promise<Pick<FileAskContext, "podFacts" | "askedTodayByAgent">> {
   const [podFacts, today] = await Promise.all([
-    readPodStakesFacts(input.sessionId, input.slots),
+    // A failed read never stops a filing: no pod facts, only what the slot
+    // itself shows (its ask, a gate cause) raises its stakes, as the day cap
+    // below falls back to none (review of #2027, item 5).
+    readPodStakesFacts(input.sessionId, input.slots).catch((err: unknown) => {
+      logger.warn({ err }, "pod stakes facts not read (the slot's own stakes)");
+      return NO_POD_STAKES_FACTS;
+    }),
     input.agentUserId
       ? askedTodayBy(input.agentUserId, input.now)
       : Promise.resolve(null),
