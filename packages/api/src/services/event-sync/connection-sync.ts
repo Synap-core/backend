@@ -441,7 +441,7 @@ async function readAll(
     const items = page.items.slice(0, remaining);
     fetched += items.length;
     run.counts.fetched += items.length;
-    const mapped = run.handler.mapItems(items);
+    const mapped = run.handler.mapItems(items, run.ctx);
     run.counts.skipped += mapped.skipped;
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
@@ -863,7 +863,7 @@ async function runAuto(run: KindRun): Promise<void> {
     const items = page.items.slice(0, remaining);
     fetched += items.length;
     run.counts.fetched += items.length;
-    const mapped = run.handler.mapItems(items);
+    const mapped = run.handler.mapItems(items, run.ctx);
     run.counts.skipped += mapped.skipped;
     await run.advance("mapping");
     const landed = await upsertSyncGraph(
