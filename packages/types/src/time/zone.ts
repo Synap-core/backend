@@ -205,3 +205,82 @@ export function shiftPeriodIn(
     tz
   );
 }
+
+// ── Due dates: THE "late" / "past due" rule ─────────────────────────────────
+
+/**
+ * `true` for a WHOLE-DAY value: a calendar date with no time ("2026-12-20"),
+ * or that date written as midnight with no offset or a zero offset
+ * ("2026-12-20T00:00:00.000Z", how a date picker stores a plain date). A date
+ * with no time stays a date (founder T2), never an instant at midnight UTC.
+ */
+export function isWholeDayValue(value: string): boolean {
+  if (!value.includes("T") && !/\d{2}:\d{2}/.test(value)) return true;
+  return /T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?$/.test(value);
+}
+
+/**
+ * The calendar day a whole-day value names (`YYYY-MM-DD`), or `null` when
+ * `value` is not a whole-day value or names no real day ("2026-02-31").
+ */
+export function wholeDayOf(value: string): string | null {
+  const v = value.trim();
+  if (!isWholeDayValue(v)) return null;
+  const day = v.slice(0, 10);
+  if (!DATE_RE.test(day)) return null;
+  return dateOfDayNumber(dayNumber(day)) === day ? day : null;
+}
+
+/**
+ * THE due rule: the instant (epoch ms) a due value falls due for a person
+ * whose zone is `tz`.
+ *   - a whole-day value: the END of that calendar day in `tz` (the first
+ *     instant of the next day there), so a thing due on the 20th is late from
+ *     the 21st in its owner's day, never from UTC's 21st;
+ *   - a timestamp: that instant, whatever the zone.
+ * `null` when the value is not a date. `tz` defaults to UTC; an unknown zone
+ * reads as UTC ({@link timeZoneOr}). The status watcher's "late" and the
+ * repeating items' "past due" both ask this, so they never disagree.
+ */
+export function dueAtIn(
+  value: unknown,
+  tz: string = DEFAULT_TIME_ZONE
+): number | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (v === "") return null;
+  if (isWholeDayValue(v)) {
+    const day = wholeDayOf(v);
+    if (day === null) return null;
+    return dayStartIn(addCalendarDays(day, 1), timeZoneOr(tz)).getTime();
+  }
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? at : null;
+}
+
+/** `true` once `value` has fallen due at `now` in `tz` ({@link dueAtIn}). */
+export function isPastDueIn(
+  value: unknown,
+  tz: string,
+  now: Date | number = Date.now()
+): boolean {
+  const due = dueAtIn(value, tz);
+  return due !== null && due <= (typeof now === "number" ? now : now.getTime());
+}
+
+/**
+ * The calendar day in `tz` a due value falls on: a whole-day value's own day
+ * (whatever the zone), a timestamp's local day in `tz`. `null` when it is not
+ * a date. What "due today / tomorrow / in 3 days" counts from.
+ */
+export function dueDayIn(
+  value: unknown,
+  tz: string = DEFAULT_TIME_ZONE
+): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (v === "") return null;
+  if (isWholeDayValue(v)) return wholeDayOf(v);
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? calendarDayIn(at, timeZoneOr(tz)) : null;
+}
