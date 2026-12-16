@@ -4,9 +4,12 @@
  * reverted in turn, see the PR).
  */
 import { describe, expect, it } from "vitest";
-import { askCardSlotOf, askCardView } from "../ask/card.js";
+import {
+  askCardSlotOf,
+  askCardView,
+  type AskCardSlotSource,
+} from "../ask/card.js";
 import type { ProposalReviewGraph } from "../proposals/index.js";
-import { deliverableOwedBy } from "../units/index.js";
 import { projectSessionOutcomes } from "../units/outcome.js";
 import {
   agentLineOf,
@@ -69,22 +72,23 @@ describe("isOpenQuestion", () => {
   });
 });
 
-describe("isOpenQuestion agrees with the pod's owed rule", () => {
-  // Rows where a hand-written rule tends to drift from `deliverableOwedBy`.
-  const rows: Array<[string, RoomSlot]> = [
-    ["owed", open()],
-    ["retired, empty stamp", open({ retiredAt: "" })],
-    ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" })],
-    ["optional true", open({ optional: true })],
+describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
+  const rows: Array<[string, RoomSlot, boolean]> = [
+    ["owed", open(), true],
+    ["retired, empty stamp", open({ retiredAt: "" }), false],
+    ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" }), false],
+    ["optional true", open({ optional: true }), false],
     [
       "optional 'true' string",
       open({ optional: "true" as unknown as boolean }),
+      true,
     ],
-    ["done", open({ status: "done" })],
-    ["answered, decision filed", open(DECIDED)],
+    ["done", open({ status: "done" }), false],
+    ["answered, decision filed", open(DECIDED), false],
     [
       "answered, no decision filed",
       open({ answer: { text: "x", answeredAt: "2026-11-18T11:00Z" } }),
+      true,
     ],
     [
       "answered with a refusal",
@@ -96,19 +100,19 @@ describe("isOpenQuestion agrees with the pod's owed rule", () => {
           askSnapshot: { mode: "choose" },
         },
       }),
+      true,
     ],
-    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" })],
+    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" }), true],
     [
       "a form answer",
       open({ ...DECIDED, answer: { askSnapshot: { mode: "form" } } }),
+      true,
     ],
-    ["the agent's", open({ owner: "agent" })],
+    ["the agent's", open({ owner: "agent" }), false],
   ];
-  for (const [name, slot] of rows) {
+  for (const [name, slot, expected] of rows) {
     it(name, () => {
-      expect(isOpenQuestion(slot)).toBe(
-        deliverableOwedBy(slot as never) === "you"
-      );
+      expect(isOpenQuestion(slot)).toBe(expected);
     });
   }
 });
@@ -682,11 +686,10 @@ describe("roomCards: child", () => {
       },
       NOW
     );
-    const askSlot = askCardSlotOf(
-      asked as unknown as Parameters<typeof askCardSlotOf>[0]
-    );
+    const askSlot = askCardSlotOf(asked as AskCardSlotSource);
     const heading = askCardView(askSlot, { now: NOW }).heading;
-    expect(heading).not.toBe("Which port should it use?");
+    // The label with its "Decide:" prefix stripped, never the choose's prompt.
+    expect(heading).toBe("which port");
     expect(cards.items).toEqual([
       {
         kind: "child",

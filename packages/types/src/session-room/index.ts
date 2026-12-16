@@ -10,12 +10,19 @@
  * A model, not a widget: the kit (shadcn, every generated app) and the
  * browser (spatial-ui) each render it, so no surface forks the rule. Pure:
  * no I/O, no clock (`now` is a parameter). It imports the runner live window
- * (the runner-state leaf), so the room and the pod read ONE number, and the
- * one derivation of each thing a card shows: the ask card (`askCardView`)
- * and the session's outcomes (`SessionOutcome`, from `projectSessionOutcomes`).
+ * (the runner-state leaf), so the room and the pod read ONE number, the
+ * pod's owed rule (`deliverableOwedBy`), and the one derivation of each thing
+ * a card shows: the ask card (`askCardView`) and the session's outcomes
+ * (`SessionOutcome`, from `projectSessionOutcomes`).
  */
-import { askCardSlotOf, askCardView, type AskCardSlot } from "../ask/card.js";
+import {
+  askCardSlotOf,
+  askCardView,
+  type AskCardSlot,
+  type AskCardSlotSource,
+} from "../ask/card.js";
 import type { ProposalReviewGraph } from "../proposals/index.js";
+import { deliverableOwedBy } from "../units/deliverable.js";
 import type { SessionOutcome } from "../units/outcome.js";
 import { RUNNER_LIVE_WINDOW_SECONDS } from "../units/runner-state.js";
 
@@ -75,52 +82,16 @@ export interface RoomMessageLike {
   seenByAgentAt?: string | null;
 }
 
-/** The ask modes whose answer files a decision (`DECIDING_ASK_MODES`). */
-const DECIDING_MODES: readonly string[] = ["confirm", "choose"];
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === "object" && !Array.isArray(v);
-
-/**
- * Decided by the person's answer: a copy of `isDecidedByAnswer`
- * (`@synap-core/types/units`), kept here so this file imports nothing.
- */
-function decidedByAnswer(slot: RoomSlot): boolean {
-  if (typeof slot.decisionId !== "string" || slot.decisionId === "") {
-    return false;
-  }
-  if (slot.kind === "criterion") return false;
-  if (typeof slot.criterionKey === "string" && slot.criterionKey !== "") {
-    return false;
-  }
-  const answer = slot.answer;
-  if (!isRecord(answer)) return false;
-  if (isRecord(answer.value) && answer.value.type === "declined") return false;
-  const snapshot = answer.askSnapshot;
-  return isRecord(snapshot) && DECIDING_MODES.includes(snapshot.mode as string);
-}
-
-/** Still owed at all: a copy of `isDeliverableOutstanding`. */
-function outstanding(slot: RoomSlot): boolean {
-  return (
-    slot.status !== "done" &&
-    !decidedByAnswer(slot) &&
-    slot.retiredAt == null &&
-    slot.optional !== true
-  );
-}
-
 const labelled = (slot: RoomSlot): boolean =>
   typeof slot.label === "string" && slot.label.trim() !== "";
 
 /**
  * "This question is still open for the person": the pod's owed rule,
- * `deliverableOwedBy(slot) === "you"` (`@synap-core/types/units`), on a slot
- * with a label. Copied rather than imported (the kit vendors this file); the
- * parity test in `index.test.ts` holds the copy to the original.
+ * `deliverableOwedBy(slot) === "you"` (`../units/deliverable.ts`), on a slot
+ * with a label.
  */
 export function isOpenQuestion(slot: RoomSlot): boolean {
-  return slot.owner === "human" && outstanding(slot) && labelled(slot);
+  return deliverableOwedBy(slot) === "you" && labelled(slot);
 }
 
 /** A slot the person answered (its answer stamp), not open any more. */
@@ -812,9 +783,7 @@ function childCard(child: RoomChildFacts, now: Date): RoomChildCard {
     ? roomQuestions(slotItems).filter((q) => q.state === "open")
     : [];
   const first = questions[0]?.slot ?? null;
-  const askSlot = first
-    ? askCardSlotOf(first as unknown as Parameters<typeof askCardSlotOf>[0])
-    : null;
+  const askSlot = first ? askCardSlotOf(first as AskCardSlotSource) : null;
 
   const last = child.lastMessage ?? null;
   const lastText = last ? str(last.text) : null;
