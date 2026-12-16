@@ -319,6 +319,8 @@ describe("review bundle of one output", () => {
     if (b.changed.proposals.status !== "ok") throw new Error("proposals");
     expect(b.changed.proposals.items.map((p) => p.id)).toEqual([P.otherOutput]);
     expect(b.checks.criteria).toEqual({ status: "ok", items: [] });
+    // The session-wide check jobs are the bundle's `gates` (a read, never absent).
+    expect(["ok", "unavailable"]).toContain(b.checks.gates.status);
     if (b.decision.owed.status !== "ok") throw new Error("owed");
     expect(b.decision.owed.items).toEqual([]);
     // The run, as its runner said.

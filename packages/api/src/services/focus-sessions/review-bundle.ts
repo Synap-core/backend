@@ -7,7 +7,7 @@
  *     the PR; for a POD-DATA output, the records produced for it (the
  *     outcome's evidence) and the proposals that claim it.
  *   - `checks`: the criteria that check this output (with their verdicts), the
- *     PR's checks as the pod recorded them, and the session's devbox jobs.
+ *     PR's checks as the pod recorded them, and the session's check jobs.
  *   - `run`: how the run went: its newest runner (verdict, exit, model,
  *     provider), the session's completion summary and the room's last lines.
  *   - `decision`: what is left for the person: the pending proposals that
@@ -16,7 +16,7 @@
  *
  * A COMPOSITION, never a twin: every section is read through the reader the
  * session read already uses (`readSessionOutcomesSection`, `workUnitsSection`
- * + `withPullRequestStates`, `readSessionDevboxJobs`, `loadSessionRunners`,
+ * + `readAllWorkUnits`, `readSessionCheckJobs`, `loadSessionRunners`,
  * `readSessionRoom`, `readLastCompletion`). The one read of its own is the
  * proposals that claim the output: the claim proposals already carry
  * (`data.expectedKey` / `data.expectedLabel`, written by governance,
@@ -55,19 +55,17 @@ import { extractProposalName } from "../proposals/fingerprint.js";
 import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
 import {
   readLastCompletion,
+  readAllWorkUnits,
+  readSessionCheckJobs,
   sessionSlots,
-  withPullRequestStates,
   workUnitsSection,
   type ContinuationPacket,
+  type PacketCheckJobsSection,
   type PacketSection,
   type PacketWorkUnitItem,
 } from "./continuation-packet.js";
 import { readSessionRoom, type PacketRoomMessage } from "./room-messages.js";
 import { readSessionOutcomesSection } from "./session-outputs.js";
-import {
-  readSessionDevboxJobs,
-  type PacketDevboxJobsSection,
-} from "./session-notify.js";
 import { loadSessionRunners } from "./session-runners.js";
 import { findClaimedSlotIndex } from "./slot-keys.js";
 
@@ -154,8 +152,8 @@ export interface SessionReviewBundle {
   checks: {
     /** The criteria that check this output, each with its current verdict. */
     criteria: ReviewSection<{ items: OutcomeCriterion[] }>;
-    /** The session's devbox jobs (session-wide: jobs name no output). */
-    devboxJobs: PacketDevboxJobsSection;
+    /** The session's check jobs (session-wide: jobs name no output). */
+    gates: PacketCheckJobsSection;
   };
   run: {
     /** The newest runner; `run: null` = none ever attached. */
@@ -322,14 +320,9 @@ export async function readSessionReviewBundle(
     unitsOfSession.status === "ok"
       ? unitsOfSession.items.filter((u) => u.key === outputKey)
       : [];
-  const ownUnits: PacketSection<PacketWorkUnitItem> = {
-    status: "ok",
-    total: ownItems.length,
-    items: ownItems,
-  };
   const reviewKind = ownItems.length > 0 ? "code" : "pod_data";
 
-  const [outcomes, workUnits, proposalsRead, devboxJobs, runners, room] =
+  const [outcomes, workUnits, proposalsRead, gates, runners, room] =
     await Promise.all([
       // Never throws: a failed read is its own `unavailable`.
       readSessionOutcomesSection({
@@ -338,10 +331,12 @@ export async function readSessionReviewBundle(
         roster: ctx.roster,
         sessionId: row.id,
       }),
-      // A failed PR read marks the unit's `prState` unavailable, never drops it.
-      withPullRequestStates(ownUnits, reader, database, {
-        sessionsCreatedAt: [row.createdAt],
-      }),
+      // A failed state read marks the unit's `prState` unavailable, never drops it.
+      readAllWorkUnits(
+        row,
+        { userId: ctx.userId, roster: ctx.roster, database },
+        { key: outputKey }
+      ),
       readOutputProposals(database, row.id, raw, found.index)
         .then((r) => ({ status: "ok" as const, ...r }))
         .catch(
@@ -351,15 +346,7 @@ export async function readSessionReviewBundle(
             "The proposals for this result could not be read."
           )
         ),
-      readSessionDevboxJobs(database, reader, row)
-        .then((r): PacketDevboxJobsSection => ({ status: "ok", ...r }))
-        .catch(
-          unavailable(
-            row.id,
-            "devboxJobs",
-            "This session's devbox jobs could not be read."
-          )
-        ),
+      readSessionCheckJobs(database, reader, row),
       // The newest runner only: most recently seen first.
       loadSessionRunners(row.id, { database, limit: 1 })
         .then((rs): SessionReviewBundle["run"]["latest"] => {
@@ -444,7 +431,7 @@ export async function readSessionReviewBundle(
         outcomes.status === "ok"
           ? { status: "ok", items: outcome?.criteria ?? [] }
           : outcomesFailed,
-      devboxJobs,
+      gates,
     },
     run: {
       latest: runners,

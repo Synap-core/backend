@@ -3601,7 +3601,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             records: z.unknown(),
             proposals: z.unknown(),
           }),
-          checks: z.object({ criteria: z.unknown() }),
+          checks: z.object({ criteria: z.unknown(), gates: z.unknown() }),
           run: z.object({
             latest: z.unknown(),
             completion: z.unknown(),

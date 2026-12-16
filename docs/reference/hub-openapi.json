@@ -54178,7 +54178,7 @@
                     },
                     "checks": {
                       "type": "object",
-                      "properties": { "criteria": {} }
+                      "properties": { "criteria": {}, "gates": {} }
                     },
                     "run": {
                       "type": "object",

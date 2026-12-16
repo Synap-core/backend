@@ -1981,6 +1981,30 @@ export function workUnitsSection(
     : section(items);
 }
 
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
+
+/**
+ * The session's check jobs (session-wide: a job names no output), as the
+ * packet and the review bundle read them. A failed read is `unavailable`,
+ * never "no jobs".
+ */
+export function readSessionCheckJobs(
+  database: typeof db,
+  reader: SessionReader,
+  row: SessionRow
+): Promise<PacketCheckJobsSection> {
+  return readSessionDevboxJobs(database, reader, row)
+    .then((r): PacketCheckJobsSection => ({ status: "ok", ...r }))
+    .catch(
+      unavailable(
+        row.id,
+        "devboxJobs",
+        "This session's devbox jobs could not be read."
+      )
+    );
+}
+
 /**
  * EVERY work unit the session recorded, each PR with its state: the session
  * page's "Show all" of its pull requests and branches. The packet carries the
@@ -1991,10 +2015,21 @@ export function workUnitsSection(
  */
 export async function readAllWorkUnits(
   row: SessionRow,
-  ctx: ProjectContinuationPacketCtx
+  ctx: ProjectContinuationPacketCtx,
+  /** Only the unit of this output key (the review bundle's one output). */
+  only?: { key: string }
 ): Promise<PacketSection<PacketWorkUnitItem>> {
+  const all = workUnitsSection(slots(row), { uncapped: true });
+  const onlyKey = only?.key;
+  const items =
+    onlyKey !== undefined && all.status === "ok"
+      ? all.items.filter((u) => u.key === onlyKey)
+      : null;
+  const units: PacketSection<PacketWorkUnitItem> = items
+    ? { status: "ok", total: items.length, items }
+    : all;
   return withPullRequestStates(
-    workUnitsSection(slots(row), { uncapped: true }),
+    units,
     { userId: ctx.userId, roster: ctx.roster },
     ctx.database ?? db,
     { sessionsCreatedAt: [row.createdAt] }
@@ -3339,15 +3374,7 @@ export async function projectContinuationPacket(
     )
   );
   const notifyReads = Promise.all([
-    readSessionDevboxJobs(database, reader, row)
-      .then((r): PacketDevboxJobsSection => ({ status: "ok", ...r }))
-      .catch(
-        unavailable(
-          row.id,
-          "devboxJobs",
-          "This session's devbox jobs could not be read."
-        )
-      ),
+    readSessionCheckJobs(database, reader, row),
     readSessionMuted(database, ctx.userId, row.id)
       .then((muted): PacketMuted => ({ status: "ok", muted }))
       .catch(
