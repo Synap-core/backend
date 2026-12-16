@@ -344,4 +344,39 @@ describe("domain events through the one webhook door", () => {
       expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: TYPE });
     }
   );
+
+  // Decision 712468b1 (founder, 16 Dec): what someone WROTE (a channel
+  // message, a message from or to someone outside) is opt-in too.
+  it.each([
+    ["channel_message", "created", { channelId: "c1", content: "hello" }],
+    ["external_message", "received", { provider: "whatsapp", content: "hi" }],
+    ["external_message", "sent", { provider: "whatsapp", content: "hey" }],
+  ])(
+    "OPT-IN ONLY: %s.%s reaches a subscription that lists it, never a catch-all (decision 712468b1)",
+    async (subjectType, action, data) => {
+      const TYPE = `${subjectType}.${action}.completed`;
+      expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(TYPE)).toBe(true);
+      const fact = {
+        subjectType,
+        action,
+        subjectId: SUBJECT,
+        userId: "user-a",
+        workspaceId: "ws-1",
+        data,
+        eventId: EVENT_ROW,
+      };
+      h.subs[0]!.eventTypes = [];
+      await emitAndDrain(fact);
+      expect(calls()).toEqual([]);
+      // Non-vacuity: the same catch-all still receives an ordinary fact.
+      await emitAndDrain(EVENT);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+
+      h.fetch.mockClear();
+      h.subs[0]!.eventTypes = [TYPE];
+      await emitAndDrain(fact);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+      expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: TYPE });
+    }
+  );
 });

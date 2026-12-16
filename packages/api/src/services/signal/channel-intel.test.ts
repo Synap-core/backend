@@ -236,6 +236,20 @@ describe("matchesEventPattern", () => {
       matchesEventPattern("entity.create.completed", "message.received")
     ).toBe(false);
   });
+
+  it("mirrors the matcher's opt-in rule (F1): channel_message.* and * no longer bind a new message", () => {
+    const created = "channel_message.created.completed";
+    expect(matchesEventPattern(created, "channel_message.*")).toBe(false);
+    expect(matchesEventPattern(created, "*")).toBe(false);
+    expect(
+      matchesEventPattern("external_message.received.completed", "*")
+    ).toBe(false);
+    // Named exactly, or by its own family, it still binds.
+    expect(matchesEventPattern(created, created)).toBe(true);
+    expect(matchesEventPattern(created, "channel_message.created.*")).toBe(
+      true
+    );
+  });
 });
 
 describe("classifyChannelAutomationBinding", () => {

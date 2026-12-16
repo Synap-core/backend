@@ -24,6 +24,10 @@
  */
 
 import type { AutomationTriggerConfig } from "@synap/database";
+import {
+  WEBHOOK_OPT_IN_ONLY_TYPES,
+  patternReachesOptInTypes,
+} from "@synap/events/event-types";
 
 export type ChannelAutomationBinding =
   "channel" | "entity" | "workspace" | "capability";
@@ -58,13 +62,28 @@ function matchesMessageAlias(eventType: string, pattern: string): boolean {
 
 /**
  * Verbatim mirror of the matcher's `matchPattern`: exact match, the synthetic
- * `message.received` alias, or a trailing `*` that swallows the rest.
+ * `message.received` alias, or a trailing `*` that swallows the rest. Both
+ * channel events are OPT-IN ONLY (decision 712468b1), so, as in the matcher, a
+ * wider pattern reaches them only when it names an opt-in-only family
+ * (`external_message.*`, `message.*`), never `channel_message.*` or `*`.
  */
 export function matchesEventPattern(
   eventType: string,
   pattern: string | undefined
 ): boolean {
   if (!pattern) return false;
+  if (pattern === eventType) return true;
+  if (
+    WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType) &&
+    !patternReachesOptInTypes(pattern, coversByPattern)
+  ) {
+    return false;
+  }
+  return coversByPattern(eventType, pattern);
+}
+
+/** {@link matchesEventPattern} without the opt-in rule. */
+function coversByPattern(eventType: string, pattern: string): boolean {
   if (pattern === eventType) return true;
   if (matchesMessageAlias(eventType, pattern)) return true;
   const patternParts = pattern.split(".");
