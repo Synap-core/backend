@@ -38,6 +38,7 @@ import {
 import { randomUUID } from "crypto";
 import type { SlotAsk } from "@synap/playbooks";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import { TRPCError } from "@trpc/server";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import {
@@ -198,6 +199,8 @@ export interface PostChannelMessageResult {
     warnings?: string[];
     /** ONE CARD PER QUESTION: the open card this question was filed on instead. */
     deduped?: { key: string | null; label: string; asked: string };
+    /** What asking cost (A9): open questions and asks today, against the soft caps. */
+    askCost?: AskCost;
   };
 }
 
@@ -338,6 +341,9 @@ async function fileSlotQuestion(
       ...("hint" in filed && filed.hint ? { hint: filed.hint } : {}),
       ...("warnings" in filed && filed.warnings?.length
         ? { warnings: filed.warnings }
+        : {}),
+      ...("askCost" in filed && filed.askCost
+        ? { askCost: filed.askCost }
         : {}),
     };
   } catch (err) {

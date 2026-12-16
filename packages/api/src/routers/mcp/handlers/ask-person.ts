@@ -426,6 +426,8 @@ export const askPersonHandlers = {
       return ok({ ...result, sessionId, filedOn });
     }
     if (result.status !== "updated") return ok({ ...result, sessionId });
+    // A9: every result says what asking cost (the soft caps), when read.
+    const cost = result.askCost ? { askCost: result.askCost } : {};
 
     // NOT ASKED (the birth policy): stored closed with its receipt, never in
     // front of the person, no push. Nothing to wait for.
@@ -458,6 +460,7 @@ export const askPersonHandlers = {
         filedOn,
         question,
         answeredFrom: from,
+        ...cost,
         ...(result.warnings?.length ? { warnings: result.warnings } : {}),
         next: `Do not wait: the pod already knew (${from ?? "on file"}). Read it there and go on; ask again only if what you need differs.`,
       });
@@ -474,6 +477,7 @@ export const askPersonHandlers = {
         filedOn,
         question,
         under: head?.label ?? stored.foldedInto.key,
+        ...cost,
         ...(result.warnings?.length ? { warnings: result.warnings } : {}),
         next: `Folded under "${head?.label ?? stored.foldedInto.key}": you are past a soft cap of questions. The person sees it once that one is answered or closed; it keeps its own lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) returns its answer when it lands.`,
       });
@@ -485,6 +489,7 @@ export const askPersonHandlers = {
         filedOn,
         question,
         ...(stored.resolvesWhen ? { resolvesWhen: stored.resolvesWhen } : {}),
+        ...cost,
         ...(result.warnings?.length ? { warnings: result.warnings } : {}),
         next: `Filed parked: the person gets no card or push. It closes by itself when ${stored.resolvesWhen?.moves ?? "its fact"} happens, or comes back to you at its lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) still returns an answer if one lands.`,
       });
@@ -508,6 +513,7 @@ export const askPersonHandlers = {
       filedOn,
       question,
       expectedPriority,
+      ...cost,
       // An ask filed with the PERSON's own key (no agent principal) lands in
       // Needs you but never rings their phone (`notifySessionNeedsYou` tells
       // the person only what an agent handed them).

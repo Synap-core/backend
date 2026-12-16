@@ -157,6 +157,7 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { updateFocusSession } from "../update-session.js";
 import { readAskCost } from "../file-ask-context.js";
+import { fileAsk } from "../file-ask.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -559,5 +560,62 @@ describe("update_session — what asking costs (A5)", () => {
       owedAskIds: [delivered, randomUUID()],
     });
     expect(cost?.askedTodayByAgent).toBe(before!.askedTodayByAgent + 1);
+  });
+});
+
+describe("the block door: the day cap and the cost (F6, A9)", () => {
+  it("an agent past 8 asks today: its question folds under its head, and the result says the cost", async () => {
+    // Its own agent: the suites above pose other agents' asks today.
+    const BLOCKER = randomUUID();
+    await q(
+      `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+       values ($1, 'Blocker', 'b@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
+      [BLOCKER, USER]
+    );
+    const id = await session([
+      {
+        key: "head",
+        kind: "decision",
+        label: "Head?",
+        owner: "human",
+        blockedReason: "decision",
+        owedSince: new Date(Date.now() - 3_600_000).toISOString(),
+        askedBy: BLOCKER,
+        ask: { mode: "confirm", prompt: "Head?" },
+      } as unknown as ExpectedOutput,
+      { kind: "decision", label: "Second" } as ExpectedOutput,
+    ]);
+    for (let i = 0; i < 8; i++) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+        [
+          randomUUID(),
+          id,
+          JSON.stringify({ askedByAgentUserId: BLOCKER }),
+          USER,
+        ]
+      );
+    }
+    const res = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: BLOCKER,
+      expectedLabel: "Second",
+      blockedReason: "decision",
+      why: "Which one goes first?",
+      unblocks: "The March post goes out",
+      ask: { mode: "confirm", prompt: "Second?" },
+    });
+    expect(res).toMatchObject({
+      status: "blocked",
+      folded: true,
+      askCost: { askedTodayByAgent: 9, perAgentPerDayCap: 8 },
+    });
+    expect(
+      warningsOf(res).some((w) =>
+        /you asked 9 questions today \(soft cap 8\)/.test(w)
+      )
+    ).toBe(true);
   });
 });

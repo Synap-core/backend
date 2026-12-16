@@ -86,7 +86,12 @@ import {
   foldedMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
-import { readBlockAskContext } from "./file-ask-context.js";
+import {
+  askCostWarning,
+  readAskCost,
+  readBlockAskContext,
+} from "./file-ask-context.js";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
   DECLINED_REASK_MESSAGE,
   isIdenticalReaskOfDecline,
@@ -244,6 +249,12 @@ export type BlockExpectedOutputResult =
       parked?: true;
       /** Block only: folded under the agent's head question (A5): not told. */
       folded?: true;
+      /**
+       * Block only, an agent's question (A9: every result says its cost):
+       * the session's open questions and this agent's asks today, against
+       * the soft caps. Absent when it could not be read.
+       */
+      askCost?: AskCost;
     };
 
 /**
@@ -505,6 +516,19 @@ export async function blockExpectedOutput(
   // sweeper retries what fails).
   await dispatchOwed(askedOwed);
 
+  // WHAT ASKING COSTS (A9: every result says it): counted from the door's
+  // one read before the lock plus this write's own ask (F6).
+  const askCost =
+    params.agentUserId && askedOwed.length > 0
+      ? await readAskCost({
+          agentUserId: params.agentUserId,
+          outputs: lockedAfter,
+          owedAskIds: askedOwed.map((o) => o.id),
+          askedTodayBefore: askContext.askedTodayByAgent,
+        })
+      : null;
+  const costLine = askCost ? askCostWarning(askCost) : null;
+
   // Filed parked (A4 check 3): owed, but no push until its fact.
   const parkedAdvice = parkedBeforeFiling(lockedBefore, lockedAfter).map(
     parkedMessage
@@ -578,11 +602,13 @@ export async function blockExpectedOutput(
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
     ...(parkedAdvice.length > 0 ? { parked: true as const } : {}),
     ...(foldedAdvice.length > 0 ? { folded: true as const } : {}),
+    ...(askCost ? { askCost } : {}),
     ...(unblocksAdvice ||
     lifeWarning ||
     envelopeAdvice.length > 0 ||
     parkedAdvice.length > 0 ||
-    foldedAdvice.length > 0
+    foldedAdvice.length > 0 ||
+    costLine
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
@@ -590,6 +616,7 @@ export async function blockExpectedOutput(
             ...parkedAdvice,
             ...foldedAdvice,
             ...envelopeAdvice,
+            ...(costLine ? [costLine] : []),
           ],
         }
       : {}),
