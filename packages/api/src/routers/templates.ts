@@ -28,7 +28,7 @@ import { TRPCError } from "@trpc/server";
 import { auditLog } from "../utils/audit-log.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 
 export const templatesRouter = router({
   // List templates (user's + workspace's)
@@ -175,41 +175,49 @@ export const templatesRouter = router({
         });
       }
 
-      const [_template] = await db
-        .insert(entityTemplates)
-        .values({
-          id: templateId,
-          userId: effectiveWorkspaceId ? undefined : ctx.userId,
-          workspaceId: effectiveWorkspaceId,
-          name: input.name,
-          description: input.description || undefined,
-          targetType: input.targetType as string,
-          entityType: input.entityType || undefined,
-          inboxItemType: input.inboxItemType || undefined,
-          config: input.config,
-          schema: input.schema || undefined,
-          isDefault: input.isDefault,
-          isPublic: input.isPublic,
-          version: 1,
-        })
-        .returning();
+      // The row and its fact commit together (durable events W-d2).
+      const owed = await db.transaction(async (tx) => {
+        await tx
+          .insert(entityTemplates)
+          .values({
+            id: templateId,
+            userId: effectiveWorkspaceId ? undefined : ctx.userId,
+            workspaceId: effectiveWorkspaceId,
+            name: input.name,
+            description: input.description || undefined,
+            targetType: input.targetType as string,
+            entityType: input.entityType || undefined,
+            inboxItemType: input.inboxItemType || undefined,
+            config: input.config,
+            schema: input.schema || undefined,
+            isDefault: input.isDefault,
+            isPublic: input.isPublic,
+            version: 1,
+          })
+          .returning();
+        return oweEvent(tx, {
+          subjectType: "template",
+          action: "create",
+          subjectId: templateId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "template",
         action: "create",
         phase: "completed",
         subjectId: templateId,
         userId: ctx.userId,
         workspaceId: input.workspaceId,
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "template",
-        action: "create",
-        subjectId: templateId,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return { status: "created", templateId };
     }),
@@ -260,30 +268,38 @@ export const templatesRouter = router({
         }
       }
 
-      await db
-        .update(entityTemplates)
-        .set({
-          ...updates,
-          updatedAt: new Date(),
-        })
-        .where(eq(entityTemplates.id, id as string));
+      // The write and its fact commit together (durable events W-d2).
+      const owed = await db.transaction(async (tx) => {
+        await tx
+          .update(entityTemplates)
+          .set({
+            ...updates,
+            updatedAt: new Date(),
+          })
+          .where(eq(entityTemplates.id, id as string));
 
-      auditLog({
+        return oweEvent(tx, {
+          subjectType: "template",
+          action: "update",
+          subjectId: id,
+          userId: ctx.userId,
+          workspaceId: existing.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
+
+      await auditLog({
         subjectType: "template",
         action: "update",
         phase: "completed",
         subjectId: id,
         userId: ctx.userId,
         workspaceId: existing.workspaceId || undefined,
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "template",
-        action: "update",
-        subjectId: id,
-        userId: ctx.userId,
-        workspaceId: existing.workspaceId || undefined,
-      });
+      await dispatchOwed(owed);
 
       return { status: "updated" };
     }),
@@ -320,26 +336,34 @@ export const templatesRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "Unauthorized" });
       }
 
-      await db
-        .delete(entityTemplates)
-        .where(eq(entityTemplates.id, input.id as string));
+      // The write and its fact commit together (durable events W-d2).
+      const owed = await db.transaction(async (tx) => {
+        await tx
+          .delete(entityTemplates)
+          .where(eq(entityTemplates.id, input.id as string));
 
-      auditLog({
+        return oweEvent(tx, {
+          subjectType: "template",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: template.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
+
+      await auditLog({
         subjectType: "template",
         action: "delete",
         phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
         workspaceId: template.workspaceId || undefined,
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "template",
-        action: "delete",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: template.workspaceId || undefined,
-      });
+      await dispatchOwed(owed);
 
       return { status: "deleted" };
     }),
