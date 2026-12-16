@@ -516,7 +516,7 @@ export async function evaluateSession(
             );
             return judge(sent);
           });
-          const clipped = isClippedMaterial(sent);
+          const clipped = isClippedMaterial(first);
           const byKey = new Map(judgement.verdicts.map((v) => [v.key, v]));
           for (const c of group) {
             const v = byKey.get(c.key);
