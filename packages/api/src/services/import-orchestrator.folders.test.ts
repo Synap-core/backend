@@ -175,6 +175,9 @@ beforeEach(() => {
           documentCount: 0,
           degradedToNote: 0,
           degradedByProfile: {},
+          extractedDropped: { "section-copy": 0, "no-own-content": 0 },
+          sectionCopiesRemoved: 0,
+          kindCorrected: {},
           sourceDocCount: items.length,
           itemsProcessed: items.length,
           itemsFailed: 0,
@@ -186,6 +189,7 @@ beforeEach(() => {
           homesByWorkspace: {},
         },
         structureMeta: null,
+        recordSourceFileByRef: new Map(),
       })
     );
 });

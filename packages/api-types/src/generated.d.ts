@@ -34452,8 +34452,8 @@ export interface AgentMoveTargets {
 	} | null;
 	computers: Array<{
 		/**
-		 * The agent already in its place there (same engine, OS user and job),
-		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
+		 * The agent already in its place there (same engine and OS user, any
+		 * duty: 0530), so a move there is refused (TAKEN); null = free.
 		 */
 		holder: {
 			id: string;
@@ -35165,13 +35165,27 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/** Records drawn out of notes (not a file's own note). */
+		extracted?: number;
+		/** Of those: nothing of their own (no body, description or field). */
+		extractedEmpty?: number;
+		/** Of those: no body and no description. */
+		extractedWithoutBody?: number;
 		/** Empty files: nothing to import, skipped and named. */
 		filesEmpty?: number;
 		filesFailed?: number;
 		/** Files imported as their own note only: the model gave no answer. */
 		filesNotStructured?: number;
 		filesProcessed?: number;
+		foldedFiles?: number;
 		linkedExisting: number;
+		/**
+		 * What the run would lose or blur, counted so a high score cannot hide
+		 * it (audit 9b1fb0bb: 95/100 while 5 files lost their body). Present
+		 * when the caller measured it (`measureImportIntegrity`).
+		 */
+		lostBodies?: number;
+		pathTwins?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */

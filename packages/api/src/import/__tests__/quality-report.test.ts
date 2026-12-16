@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildImportQualityReport } from "../quality-report.js";
+import {
+  buildImportQualityReport,
+  measureImportIntegrity,
+} from "../quality-report.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 
 describe("buildImportQualityReport", () => {
@@ -160,5 +163,98 @@ describe("buildImportQualityReport", () => {
     expect(ids).not.toContain("no-containers");
     expect(ids).not.toContain("no-hierarchy-edges");
     expect(q.hierarchy.containerCount).toBe(0);
+  });
+});
+
+describe("what a run loses or blurs is counted, so a high score cannot hide it", () => {
+  const files = [
+    { title: "Hub", body: "See [[Atlas]].", sourceFile: "Hub.md" },
+    { title: "Atlas", body: "The real body.", sourceFile: "Atlas.md" },
+    { title: "IA", body: "Info IA.", sourceFile: "Info/IA.md" },
+    { title: "Vide", body: "  ", sourceFile: "Vide.md" },
+  ];
+
+  it("measures folded files, bodies that would not land, and paths in two Unicode forms", () => {
+    const nfc = "Économie/Cours.md";
+    const integrity = measureImportIntegrity({
+      items: files,
+      refOfItem: (i) => `src${i}`,
+      foldedInto: new Map([["src1", "e0"]]),
+      linkedByName: new Set(["src2"]),
+      // One run in NFD against keys stored in NFC is matched: no twin.
+      rawPaths: [nfc.normalize("NFD"), "Hub.md"],
+      // An earlier run stored the same file twice, once per form: a twin.
+      knownPaths: [nfc, nfc.normalize("NFD"), "Hub.md"],
+    });
+    expect(integrity).toEqual({
+      foldedFiles: ["Atlas.md"],
+      lostBodies: ["Atlas.md", "Info/IA.md"],
+      pathTwins: [nfc],
+    });
+    const matched = measureImportIntegrity({
+      items: [],
+      refOfItem: () => undefined,
+      rawPaths: [nfc.normalize("NFD")],
+      knownPaths: [nfc],
+    });
+    expect(matched.pathTwins).toEqual([]);
+  });
+
+  it("a run that loses bodies is a blocker and scores low; empty drawn-out records are counted", () => {
+    const ops: CompositeProposalOperation[] = [
+      {
+        op: "create_entity",
+        ref: "src0",
+        profileSlug: "note",
+        title: "Hub",
+        content: "x",
+      },
+      { op: "create_entity", ref: "e0", profileSlug: "note", title: "Atlas" },
+      {
+        op: "create_entity",
+        ref: "e1",
+        profileSlug: "person",
+        title: "Ada Lovelace",
+      },
+      {
+        op: "create_entity",
+        ref: "e2",
+        profileSlug: "knowledge",
+        title: "K",
+        properties: { ek_claim: "A claim", knowledgeForm: "fact" },
+      },
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "src0",
+        targetRef: "e0",
+      },
+    ];
+    const clean = buildImportQualityReport({
+      operations: ops,
+      fileRefs: new Set(["src0"]),
+      integrity: { lostBodies: [], foldedFiles: [], pathTwins: [] },
+    });
+    const lossy = buildImportQualityReport({
+      operations: ops,
+      fileRefs: new Set(["src0"]),
+      integrity: {
+        lostBodies: ["Atlas.md", "Info/IA.md"],
+        foldedFiles: ["Atlas.md"],
+        pathTwins: [],
+      },
+    });
+    expect(lossy.findings.find((f) => f.id === "lost-bodies")?.severity).toBe(
+      "blocker"
+    );
+    expect(lossy.counts).toMatchObject({ lostBodies: 2, foldedFiles: 1 });
+    expect(clean.score - lossy.score).toBe(2 * 8 + 3);
+    // Of 3 drawn-out records, 3 have no body, 2 have nothing of their own.
+    expect(clean.counts).toMatchObject({
+      extracted: 3,
+      extractedWithoutBody: 3,
+      extractedEmpty: 2,
+    });
+    expect(clean.findings.map((f) => f.id)).toContain("empty-extracted");
   });
 });

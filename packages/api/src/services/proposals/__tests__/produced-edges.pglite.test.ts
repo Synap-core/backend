@@ -33,7 +33,10 @@ const DDL = `
     id uuid primary key, user_id text not null, workspace_id uuid,
     deleted_at timestamptz
   );
-  create table entities (id uuid primary key, workspace_id uuid);
+  create table entities (
+    id uuid primary key, workspace_id uuid,
+    properties jsonb not null default '{}'::jsonb
+  );
   create table links (
     id uuid primary key default gen_random_uuid(), workspace_id uuid,
     from_type text not null, from_id text not null,
@@ -54,6 +57,8 @@ async function setup(opts: {
   documents: { userId: string; deleted?: boolean }[];
   entityCount: number;
   subjectUserId?: string | null;
+  /** Entity i names document `sourceDocumentOf[i]` (an index) as its source file. */
+  sourceDocumentOf?: Array<number | null>;
 }) {
   const client = new PGlite();
   await client.exec(DDL);
@@ -74,9 +79,18 @@ async function setup(opts: {
   for (let i = 0; i < opts.entityCount; i++) {
     const id = randomUUID();
     entityIds.push(id);
+    const docIndex = opts.sourceDocumentOf?.[i];
     await client.query(
-      `insert into entities (id, workspace_id) values ($1, $2)`,
-      [id, WORKSPACE]
+      `insert into entities (id, workspace_id, properties) values ($1, $2, $3::jsonb)`,
+      [
+        id,
+        WORKSPACE,
+        JSON.stringify(
+          docIndex === undefined || docIndex === null
+            ? {}
+            : { importSourceDocumentId: documentIds[docIndex] }
+        ),
+      ]
     );
   }
   const proposalId = randomUUID();
@@ -122,6 +136,28 @@ describe("stampMaterialized — document --produced--> entity", () => {
       expect(r.workspace_id).toBe(WORKSPACE);
       expect(r.metadata.proposalId).toBe(proposalId);
     }
+  });
+
+  it("an import record links only to the file it came from, never to every file of the run", async () => {
+    const { database, proposalId, documentIds, entityIds, edges } = await setup(
+      {
+        documents: [{ userId: OWNER }, { userId: OWNER }, { userId: OWNER }],
+        entityCount: 4,
+        // Two records from file 0, one from file 2, one naming no file.
+        sourceDocumentOf: [0, 0, 2, null],
+      }
+    );
+
+    await stampMaterialized({ proposalId, record: { entityIds }, database });
+
+    const rows = await edges();
+    expect(rows.map((r) => `${r.from_id}>${r.to_id}`).sort()).toEqual(
+      [
+        `${documentIds[0]}>${entityIds[0]}`,
+        `${documentIds[0]}>${entityIds[1]}`,
+        `${documentIds[2]}>${entityIds[2]}`,
+      ].sort()
+    );
   });
 
   it("a re-stamp writes no duplicate and adds only the missing edge", async () => {

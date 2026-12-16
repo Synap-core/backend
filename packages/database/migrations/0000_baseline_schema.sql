@@ -61,6 +61,8 @@ ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "timezone_chosen_at" timestamp with
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_user_id" text;
 -- 0395: the OS user an agent runs as on its computer, and its job (the
 -- (person, type, computer, seat, role) unique index lives in 0395).
+-- 0530: the role left that index: one agent per (person, type, computer,
+-- seat), its index in 0530; `agent_role` is the agent's default role.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_seat" text;
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_role" text;
 -- 0329: agent pause (agent routing W1b).

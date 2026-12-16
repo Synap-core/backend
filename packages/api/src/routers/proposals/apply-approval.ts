@@ -46,7 +46,10 @@ import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import type { PropertyDecisionMap } from "@synap/database";
-import { storedSessionSource } from "@synap/database";
+import {
+  storedSessionSource,
+  proposalProjectExplicitOnly,
+} from "@synap/database";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -203,6 +206,7 @@ async function stampProjectMembership(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (!placement.projectId) return;
   for (const entityId of entityIds) {

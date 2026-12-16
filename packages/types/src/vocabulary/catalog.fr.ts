@@ -397,6 +397,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.widen_scopes.past": "Accès élargi",
   "action.file_entities.imperative": "Classer",
   "action.file_entities.past": "Classé",
+  "action.wear_role.imperative": "Ajouter un rôle",
+  "action.wear_role.past": "Rôle ajouté",
   "action.held_writes.imperative": "Écritures en attente de revue",
   "action.held_writes.past": "Écritures en attente de revue",
   "action.file.imperative": "Classer",
