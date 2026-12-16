@@ -62,6 +62,10 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeEach(async () => {
+  // The PGlite client (and its table) is made by the `@synap/database` mock
+  // factory, which runs on the module's first import: never rely on the code
+  // under test to import it first (the old middleware never does).
+  await import("@synap/database");
   await h.client!.exec(`DELETE FROM "write_receipts"`);
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });

@@ -47,6 +47,10 @@ import {
 } from "./idempotency.js";
 
 beforeEach(async () => {
+  // The PGlite client (and its table) is made by the `@synap/database` mock
+  // factory, which runs on the module's first import: never rely on the code
+  // under test to import it first (the old middleware never does).
+  await import("@synap/database");
   __resetIdempotencyStoreForTests();
   await h.client!.exec(`DELETE FROM "write_receipts"`);
   // Silence the secret-body warning so test output stays clean.
