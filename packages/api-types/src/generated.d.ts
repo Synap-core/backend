@@ -7978,14 +7978,26 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "chat.channel": readonly [
 		"channelId",
-		"includeContext"
+		"includeContext",
+		"includePlace"
 	];
 	readonly "chat.members": readonly [
 		"channelId"
 	];
+	readonly "chat.mentionables": readonly [
+		"channelId",
+		"query",
+		"kinds",
+		"limit"
+	];
 	readonly "chat.messages": readonly [
 		"channelId",
 		"cursor",
+		"limit"
+	];
+	readonly "chat.search": readonly [
+		"channelId",
+		"query",
 		"limit"
 	];
 	readonly "commands.list": readonly [
@@ -8287,6 +8299,7 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
 declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.markRead": {};
 	readonly "chat.send": {};
 	readonly "document.room": {};
 };
@@ -8412,6 +8425,60 @@ export interface SurfaceContext {
 	 * it and `parseSurfaceContext` always fills it.
 	 */
 	workspaceIds?: string[];
+}
+/** One part of where a channel lives, named on the viewer's floor. */
+export interface ChatChannelPlacePart {
+	id: string;
+	name: string;
+}
+/**
+ * Where a channel lives, for the room's header trail: its space and its
+ * project, each named only when the viewer may read it (the space by
+ * membership or pod visibility, the project by its own visibility rule).
+ * `null` = the channel has none, or the viewer may not read it: the trail
+ * leaves that part out. What the channel BELONGS to (a session, a record) is
+ * `chat.getChannel`'s `linkedObject`, unchanged.
+ */
+export interface ChatChannelPlace {
+	workspace: ChatChannelPlacePart | null;
+	project: ChatChannelPlacePart | null;
+}
+declare const CHAT_MENTIONABLE_KINDS: readonly [
+	"human",
+	"ai_agent",
+	"entity",
+	"view",
+	"document",
+	"channel",
+	"project"
+];
+export type ChatMentionableKind = (typeof CHAT_MENTIONABLE_KINDS)[number];
+/**
+ * One item of the composer's menus, in the app's own shape
+ * (`ChatParticipant` minus the colour slot, which the app derives from the
+ * id): a person or an agent (`id` = the user id, picked as `@Name`), or a
+ * thing (`id` = `<marker kind>:<id>`, `insertText` = its
+ * `[[kind:id|label]] ` marker, so the sent message draws it as a chip).
+ */
+export interface ChatMentionable {
+	id: string;
+	name: string;
+	kind: ChatMentionableKind;
+	avatarUrl?: string;
+	/** A record's kind slug, a view's type: the menu's icon. */
+	entityType?: string;
+	insertText?: string;
+}
+/**
+ * `chat.listMentionables`' answer: `mentionables` (people and agents, for
+ * `@`: the room's members first, then its space's members and agents) and
+ * `hashables` (records, views, documents, channels and projects, for `#`:
+ * of the channel's space, pod-wide when it has none). Each list is ranked by
+ * the query and holds at most the asked limit.
+ */
+export interface ChatMentionablesAnswer {
+	mentionables: ChatMentionable[];
+	hashables: ChatMentionable[];
 }
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
@@ -47976,6 +48043,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				channelId: string;
 				includeBranches?: boolean | undefined;
 				includeContext?: boolean | undefined;
+				includePlace?: boolean | undefined;
 			};
 			meta: object;
 			output: {
@@ -48027,6 +48095,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectName: string | null;
 				})[] | undefined;
 				linkedObject: ChannelLinkedObject | null;
+				place: ChatChannelPlace | undefined;
 			};
 		}>;
 		getChannelContext: import("@trpc/server").TRPCQueryProcedure<{
@@ -48423,6 +48492,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					offset: number;
 				};
 			};
+		}>;
+		listMentionables: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				channelId: string;
+				kinds?: ("ai_agent" | "channel" | "document" | "entity" | "human" | "project" | "view")[] | undefined;
+				limit?: number | undefined;
+				query?: string | undefined;
+			};
+			meta: object;
+			output: ChatMentionablesAnswer;
 		}>;
 		listPersonalConversationHistory: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
