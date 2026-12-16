@@ -29,11 +29,13 @@ import {
   db,
   drizzleSql,
   eq,
+  findPersonalAgentUserId,
   isNull,
   notAnAppAgent,
   userPreferences,
   users,
 } from "@synap/database";
+import type { OrchestratorProof } from "@synap/database/agent-governance";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { auditLog } from "../../utils/audit-log.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
@@ -59,6 +61,43 @@ export async function readOrchestratorAgentId(
     )
     .limit(1);
   return row?.id ?? null;
+}
+
+/**
+ * The agent that orchestrates `userId`'s work RIGHT NOW: the pointer
+ * ({@link readOrchestratorAgentId}), else their Synap AI. A paused Synap AI
+ * orchestrates nothing (null). Read fresh at every hand-off, never cached:
+ * a switch or a pause takes effect on the next hand-off.
+ */
+export async function currentOrchestratorAgentId(
+  userId: string
+): Promise<string | null> {
+  const pointer = await readOrchestratorAgentId(userId);
+  if (pointer) return pointer;
+  const synapAi = await findPersonalAgentUserId(db, userId);
+  if (!synapAi) return null;
+  const [row] = await db
+    .select({ pausedAt: users.agentPausedAt })
+    .from(users)
+    .where(eq(users.id, synapAi))
+    .limit(1);
+  return row && !row.pausedAt ? synapAi : null;
+}
+
+/**
+ * The proof the governance resolver needs before the person's "my
+ * orchestrator may hand work without asking" row may match
+ * (`OrchestratorProof`): `agentUserId` IS `userId`'s current orchestrator.
+ * Null for any other agent: its hand-off asks as before.
+ */
+export async function orchestratorProof(
+  userId: string,
+  agentUserId: string
+): Promise<OrchestratorProof | null> {
+  const current = await currentOrchestratorAgentId(userId);
+  return current !== null && current === agentUserId
+    ? { agentUserId, forUserId: userId }
+    : null;
 }
 
 /** Why a named agent cannot be the orchestrator (the door's sentences). */

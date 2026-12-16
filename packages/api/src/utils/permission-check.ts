@@ -66,6 +66,7 @@ import {
   resolveOriginTrust,
   resolvePendingProposalCap,
   isOwnSessionBookkeeping,
+  type OrchestratorProof,
   type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
@@ -1263,6 +1264,13 @@ export interface PermissionCheckBaseOpts {
    */
   ruleSubject?: RuleSubject;
   /**
+   * The hand-off gate (`gateAgentHandOff`) PROVED the acting agent is the
+   * person's current orchestrator: only then may their "my orchestrator may
+   * hand work without asking" row for the space match (rung 2.8). Set ONLY
+   * by that gate, for `focus_session/assign_agent`.
+   */
+  orchestratorOf?: OrchestratorProof | null;
+  /**
    * The duplicate door (`findDuplicateCandidates`) found a possible twin of
    * this create (same kind, same name or strong identity, as a record or a
    * pending proposal). An AI write is then proposed with the
@@ -2389,6 +2397,7 @@ async function evaluatePermission(
         heldAsDraft: opts.heldAsDraft,
         heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
+        ...(opts.orchestratorOf ? { orchestratorOf: opts.orchestratorOf } : {}),
         podAdminSchemaChange,
         agentHtmlPage,
         // #4 instruction-provenance (rung 2.55): the acting channel + the human

@@ -16,7 +16,12 @@ import {
 } from "drizzle-orm";
 import { users, type AgentMetadata } from "../schema/users.js";
 import { workspaces, type WorkspaceSettings } from "../schema/workspaces.js";
-import { governanceRules } from "../schema/governance-rules.js";
+import {
+  governanceRules,
+  GOVERNANCE_PRINCIPAL_CLASSES,
+  ORCHESTRATOR_HAND_OFF_EVENT_KEY,
+  ORCHESTRATOR_PRINCIPAL_CLASS,
+} from "../schema/governance-rules.js";
 import {
   governanceCeilings,
   type GovernanceCeilingAxis,
@@ -244,6 +249,22 @@ export interface ResolveAgentGovernanceInput {
    * matches; without it a subject rule never matches.
    */
   ruleSubject?: RuleSubject | null;
+  /**
+   * The hand-off door PROVED, at decision time, that the acting agent is the
+   * person's current orchestrator (`gateAgentHandOff`). Only then may the
+   * person's "my orchestrator may hand work without asking" row for the space
+   * match (`ORCHESTRATOR_PRINCIPAL_CLASS`). Every other door omits it.
+   */
+  orchestratorOf?: OrchestratorProof | null;
+}
+
+/**
+ * The acting agent IS `forUserId`'s orchestrator right now (the pointer
+ * re-read by the door, `readOrchestratorAgentId`, else their Synap AI).
+ */
+export interface OrchestratorProof {
+  agentUserId: string;
+  forUserId: string;
 }
 
 /** The object a write acts on, as a subject rule names it (0420). */
@@ -361,6 +382,8 @@ interface GovernanceRuleCandidate {
   targetSubjectId: string | null;
   targetSubjectVersion: number | null;
   principalOwnerId: string | null;
+  /** Read so the orchestrator row is told apart (`isOrchestratorRow`). */
+  principalClass?: string | null;
   verdict: GovernanceRuleVerdict;
   createdAt: Date;
   /** The agent posture that wrote the row (0536), else null. */
@@ -390,8 +413,35 @@ function principalEligible(
     and(eq(table.principalKind, "agent"), eq(table.agentUserId, agentUserId)),
     and(
       eq(table.principalKind, "class"),
+      // Only the classes an agent_type names: never `orchestrator`, which is
+      // also the agent_type of every person's Synap AI (see
+      // ORCHESTRATOR_PRINCIPAL_CLASS). That row is matched below, on proof.
+      inArray(table.principalClass, [...GOVERNANCE_PRINCIPAL_CLASSES]),
       sql`${table.principalClass} = (SELECT ${users.agentType} FROM ${users} WHERE ${users.id} = ${agentUserId})`
     )
+  );
+}
+
+/**
+ * The person's "my orchestrator may hand work without asking" row, eligible
+ * only when the door proved the acting agent is their current orchestrator.
+ */
+function orchestratorEligible(proof: OrchestratorProof) {
+  return and(
+    eq(governanceRules.principalKind, "class"),
+    eq(governanceRules.principalClass, ORCHESTRATOR_PRINCIPAL_CLASS),
+    eq(governanceRules.principalOwnerId, proof.forUserId)
+  );
+}
+
+/** Is this candidate the orchestrator row? */
+function isOrchestratorRow(rule: {
+  principalKind: string;
+  principalClass?: string | null;
+}): boolean {
+  return (
+    rule.principalKind === "class" &&
+    rule.principalClass === ORCHESTRATOR_PRINCIPAL_CLASS
   );
 }
 
@@ -567,6 +617,11 @@ export function draftRuleMatchesWrite(
     if (
       !write.agentUserId ||
       !rule.principalClass ||
+      // Only an agent_type class; the orchestrator row needs a door's proof,
+      // which a historical write does not carry (ORCHESTRATOR_PRINCIPAL_CLASS).
+      !(GOVERNANCE_PRINCIPAL_CLASSES as readonly string[]).includes(
+        rule.principalClass
+      ) ||
       rule.principalClass !== write.agentClass
     ) {
       return false;
@@ -699,6 +754,8 @@ export interface ResolveGovernanceRuleInput {
   ownWorkOrganise?: boolean;
   /** The write's subject, for a rule that names one (0420). */
   ruleSubject?: RuleSubject | null;
+  /** See {@link ResolveAgentGovernanceInput.orchestratorOf}. */
+  orchestratorOf?: OrchestratorProof | null;
   /**
    * The subject's STORED kind, read only when `profileSlug` is absent and a
    * candidate row names a kind. An entity update's payload names a kind only
@@ -782,6 +839,7 @@ export async function resolveGovernanceRule(
     ownWorkOrganise = false,
     ruleSubject = null,
     storedProfileSlug,
+    orchestratorOf = null,
   } = input;
   const eventKey = `${subjectType}.${action}`;
   const capabilityContainerIds =
@@ -792,10 +850,17 @@ export async function resolveGovernanceRule(
   // B3: the class may cover only an attributed write its door proved.
   const organise =
     ownWorkOrganise && !!agentUserId && isOwnOrganiseWrite(eventKey);
+  // The orchestrator row needs a proof FOR THE AGENT THIS PASS JUDGES, or
+  // for the agent its computer pass stands in for (the door sets both ids).
+  const orchestrator =
+    orchestratorOf && agentUserId && includeAgentPrincipal
+      ? orchestratorOf
+      : null;
   const candidates = await selectGovernanceRuleCandidates(db, {
     agentUserId,
     includeAgentPrincipal,
     workspaceId,
+    orchestratorOf: orchestrator,
   });
 
   // The kind a kind-naming row is matched against: the payload's, else the
@@ -831,15 +896,20 @@ async function selectGovernanceRuleCandidates(
     agentUserId?: string | null;
     includeAgentPrincipal: boolean;
     workspaceId?: string | null;
+    orchestratorOf?: OrchestratorProof | null;
   }
 ): Promise<GovernanceRuleCandidate[]> {
-  const { agentUserId, includeAgentPrincipal, workspaceId } = input;
+  const { agentUserId, includeAgentPrincipal, workspaceId, orchestratorOf } =
+    input;
   // A CLASS row ("for all computers") is per-agent-identity like an agent
   // row, so it follows the same `includeAgentPrincipal` gate.
-  const principalCondition =
+  const eligible =
     includeAgentPrincipal && agentUserId
       ? principalEligible(governanceRules, agentUserId)
       : eq(governanceRules.principalKind, "any");
+  const principalCondition = orchestratorOf
+    ? or(eligible, orchestratorEligible(orchestratorOf))
+    : eligible;
 
   return (await db
     .select({
@@ -852,6 +922,7 @@ async function selectGovernanceRuleCandidates(
       targetSubjectId: governanceRules.targetSubjectId,
       targetSubjectVersion: governanceRules.targetSubjectVersion,
       principalOwnerId: governanceRules.principalOwnerId,
+      principalClass: governanceRules.principalClass,
       verdict: governanceRules.verdict,
       createdAt: governanceRules.createdAt,
       posture: governanceRules.posture,
@@ -1003,6 +1074,14 @@ function rankBySpecificity(
     // can never accidentally let an agent-scoped rule leak into a caller
     // (the automation door) that must not consult per-agent rules.
     if (!includeAgentPrincipal && rule.principalKind !== "any") continue;
+    // The orchestrator row covers ONE write, the hand-off itself: never a
+    // removal, a goal hand-off or anything else, whatever its stored target.
+    if (
+      isOrchestratorRow(rule) &&
+      eventKey !== ORCHESTRATOR_HAND_OFF_EVENT_KEY
+    ) {
+      continue;
+    }
     // ATTRIBUTION IS THE PREREQUISITE of the reversible-by-default lane: an
     // anonymous write (no agent) never matches the class row, so it keeps the
     // floor it had (rung 8 / propose).
@@ -2646,6 +2725,7 @@ export async function resolveAgentGovernanceDecision(
     ...principalInput,
     agentUserId: own.hostUserId,
     hostPass: true,
+    proofAgentUserId: input.agentUserId,
   });
   if (host.resolution.decision === "not-agent") return own.resolution;
   // Which pass won rides on the resolution, so the proposal it files (and the
@@ -2658,11 +2738,52 @@ export async function resolveAgentGovernanceDecision(
     : { ...own.resolution, decidedBy: { principal: "agent" } };
 }
 
+/**
+ * The orchestrator proof as THIS pass may use it. The agent's own pass: only
+ * when the proof names that agent. The computer pass (`hostPass`): the
+ * computer stands in for the proven agent (the person's orchestrator choice
+ * is about the agent, not the machine it runs on), unless the person set the
+ * computer to ask first ("Every change asks you first": its write mode,
+ * `resolveAgentWriteMode`, the one derivation every surface shows). A
+ * computer's own `propose` or `deny` rule IN THE SAME SPACE still outranks
+ * the row (agent principal 2 > class 1); a pod-wide one does not (the shared
+ * ranking: space 2 > pod 0, `rule-ranking.ts`).
+ *
+ * NOT the raw `writesRequireProposal` flag: every computer is inserted with
+ * it on (`agent-identity-service.ts`), and with the pod default on it still
+ * reads "pod-default", so the flag alone would switch the row off on every
+ * computer.
+ */
+async function orchestratorProofFor(
+  input: PrincipalInput,
+  agentMetadata: AgentMetadata | null
+): Promise<OrchestratorProof | null> {
+  const proof = input.orchestratorOf;
+  if (!proof) return null;
+  if (!input.hostPass) {
+    return proof.agentUserId === input.agentUserId ? proof : null;
+  }
+  if (input.proofAgentUserId !== proof.agentUserId) return null;
+  const posture = agentMetadata?.governancePosture ?? null;
+  const asksFirst =
+    posture === "ask-first" ||
+    (posture === null &&
+      agentMetadata?.writesRequireProposal === true &&
+      resolveAgentWriteMode({
+        posture,
+        podDefaultEnabled: (await readReversibleDefault(input.db)).enabled,
+        writesRequireProposal: true,
+      }) === "ask-first");
+  return asksFirst ? null : proof;
+}
+
 /** The resolver's per-principal input: the proven F2 answer rides along. */
 type PrincipalInput = ResolveAgentGovernanceInput & {
   ownSessionBookkeeping?: () => Promise<boolean>;
   /** This pass judges the agent's computer (the engine's `hostPass`). */
   hostPass?: boolean;
+  /** On the computer pass: the acting agent it stands in for. */
+  proofAgentUserId?: string;
 };
 
 /**
@@ -2791,6 +2912,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     includeAgentPrincipal: input.preferAgentMetadataAutoApproveFor,
     ownWorkOrganise: input.ownWorkOrganise,
     ruleSubject: input.ruleSubject,
+    orchestratorOf: await orchestratorProofFor(input, agentMetadata),
   });
 
   // (c.55) Rungs 2.08 / 2.09's I/O half: is this write's floor family

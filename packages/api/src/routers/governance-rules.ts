@@ -113,6 +113,11 @@ import { authoredByUser } from "../services/agent-identity-service.js";
 import { appAgentGovernanceDenial } from "../services/app-agent-floor.js";
 import { readAgentMatrix } from "../services/governance/agent-matrix.js";
 import {
+  readOrchestratorHandOff,
+  setOrchestratorHandOff,
+} from "../services/governance/orchestrator-hand-off.js";
+import { resolveOrchestratorHandOffPersonOnlyLine } from "@synap-core/types/vocabulary";
+import {
   ACTION_ALWAYS_ASKS,
   ACTION_MODES_BATCH_MAX,
   actionsMayRunOnTheirOwn,
@@ -286,6 +291,26 @@ async function revokeReplacedSubjectRules(
     db,
     replaced.map((r) => r.id)
   );
+}
+
+/**
+ * "My orchestrator may hand work without asking" is the PERSON's switch
+ * (founder decision 3, plan 50e1ee8e W0): an agent credential and a scoped
+ * key (an app's sign-in) are refused before anything is read, as for a
+ * playbook's pre-approval. Only a person's full-access sign-in.
+ */
+function assertPersonSetsOrchestratorHandOff(ctx: {
+  agentUserId?: string | null;
+  keyType?: string | null;
+}): void {
+  const grant = isAgentCaller(ctx) ? null : getRequestGrant();
+  if (isAgentCaller(ctx) || (!!grant && !isFullAccessGrant(grant))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: resolveOrchestratorHandOffPersonOnlyLine(),
+      cause: { reasonCode: "PERSON_ONLY" },
+    });
+  }
 }
 
 /**
@@ -943,6 +968,45 @@ export const governanceRulesRouter = router({
       return setOwnOrganiseDefault(db, {
         enabled: input.enabled,
         userId: ctx.userId,
+      });
+    }),
+
+  /**
+   * "My orchestrator may hand work without asking" in ONE space: is the
+   * person's switch on, who their orchestrator is right now, and the one
+   * sentence a surface shows (`services/governance/orchestrator-hand-off.ts`).
+   * The caller's own switch only; refused to an agent or a scoped key.
+   */
+  orchestratorHandOff: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      assertPersonSetsOrchestratorHandOff(ctx);
+      await assertWorkspaceUsable(ctx.userId, input.workspaceId);
+      return readOrchestratorHandOff({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+    }),
+
+  /**
+   * Switch it for one space: on, the person's CURRENT orchestrator hands a
+   * session to one of their agents there without a proposal; a reassign, a
+   * removal, another agent and another space still ask. A person only (an
+   * agent or a scoped key is refused before anything is written), a space
+   * they may write in, with the step-up of every rule-writing door.
+   */
+  setOrchestratorHandOff: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ workspaceId: z.string().uuid(), enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertPersonSetsOrchestratorHandOff(ctx);
+      await assertWorkspaceWrite(db, ctx.userId, {
+        workspaceId: input.workspaceId,
+      });
+      return setOrchestratorHandOff({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        enabled: input.enabled,
       });
     }),
 

@@ -4166,6 +4166,31 @@ export function resolveWorkProtocolLabel(
 }
 
 /**
+ * The person's "my orchestrator may hand work without asking" switch for one
+ * space, as the ONE sentence a surface shows beside it (`enabled` = the
+ * switch). `who` is the orchestrator's name (Synap AI by default).
+ */
+export function resolveOrchestratorHandOffLine(p: {
+  enabled: boolean;
+  who: string;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  return p.enabled
+    ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
+    : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/** Why the switch refused a caller: only the person sets it. */
+export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
+  locale?: Locale;
+}): string {
+  return sentences(catalogLocaleOf(opts?.locale))(
+    "vocabulary.orchestratorHandOff.personOnly"
+  );
+}
+
+/**
  * A route refusal as the ONE sentence a person (or the AI relaying it)
  * reads. `who` is the agent's name. For `wrong_work`, `work` is the
  * session's protocol and `takes` what the agent may be handed
