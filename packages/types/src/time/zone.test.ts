@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   dayRangeIn,
+  dueAtIn,
+  dueDayIn,
+  isPastDueIn,
   isTimeZone,
+  isWholeDayValue,
   periodStartIn,
   shiftPeriodIn,
   startOfTodayIn,
@@ -151,5 +155,92 @@ describe("periods cut in a zone", () => {
         tz
       ).toISOString()
     ).toBe("2026-12-06T23:00:00.000Z");
+  });
+});
+
+describe("the due rule: a date is due at the end of its day in the owner's zone", () => {
+  const iso = (ms: number | null) =>
+    ms === null ? null : new Date(ms).toISOString();
+
+  it("a Paris owner's task due 20 Dec is late from Paris's 21st, not UTC's", () => {
+    expect(iso(dueAtIn("2026-12-20", "Europe/Paris"))).toBe(
+      "2026-12-20T23:00:00.000Z"
+    );
+    expect(
+      isPastDueIn(
+        "2026-12-20",
+        "Europe/Paris",
+        new Date("2026-12-20T23:30:00+01:00")
+      )
+    ).toBe(false);
+    expect(
+      isPastDueIn(
+        "2026-12-20",
+        "Europe/Paris",
+        new Date("2026-12-21T00:30:00+01:00")
+      )
+    ).toBe(true);
+  });
+
+  it("a Los Angeles owner's task due 20 Dec is not late at UTC's 21st", () => {
+    expect(
+      isPastDueIn(
+        "2026-12-20",
+        "America/Los_Angeles",
+        new Date("2026-12-20T16:00:00Z")
+      )
+    ).toBe(false);
+    // 21 Dec 03:00 UTC is still 20 Dec, 19:00, in Los Angeles.
+    expect(
+      isPastDueIn(
+        "2026-12-20",
+        "America/Los_Angeles",
+        new Date("2026-12-21T03:00:00Z")
+      )
+    ).toBe(false);
+    expect(iso(dueAtIn("2026-12-20", "America/Los_Angeles"))).toBe(
+      "2026-12-21T08:00:00.000Z"
+    );
+  });
+
+  it("a date written as UTC midnight stays a date, never an instant", () => {
+    expect(isWholeDayValue("2026-12-20T00:00:00.000Z")).toBe(true);
+    expect(dueAtIn("2026-12-20T00:00:00.000Z", "Europe/Paris")).toBe(
+      dueAtIn("2026-12-20", "Europe/Paris")
+    );
+  });
+
+  it("a timestamp is due at its instant, whatever the zone", () => {
+    const at = "2026-12-20T10:00:00.000Z";
+    expect(iso(dueAtIn(at, "Europe/Paris"))).toBe(at);
+    expect(iso(dueAtIn(at, "America/Los_Angeles"))).toBe(at);
+    expect(isPastDueIn(at, "UTC", new Date("2026-12-20T10:00:01Z"))).toBe(true);
+  });
+
+  it("a day a DST change shortens ends at the next local midnight", () => {
+    // Paris springs forward on 29 Mar 2026: 28 Mar ends at 23:00 UTC.
+    expect(iso(dueAtIn("2026-03-28", "Europe/Paris"))).toBe(
+      "2026-03-28T23:00:00.000Z"
+    );
+    // ...and 29 Mar ends at 22:00 UTC (summer time).
+    expect(iso(dueAtIn("2026-03-29", "Europe/Paris"))).toBe(
+      "2026-03-29T22:00:00.000Z"
+    );
+  });
+
+  it("anything that is not a date has no due moment; an unknown zone reads as UTC", () => {
+    for (const v of [null, undefined, "", "soon", "2026-02-31", 42, {}]) {
+      expect(dueAtIn(v, "Europe/Paris")).toBeNull();
+    }
+    expect(iso(dueAtIn("2026-12-20", "Mars/Olympus"))).toBe(
+      "2026-12-21T00:00:00.000Z"
+    );
+  });
+
+  it("dueDayIn: a date is its own day; a timestamp falls on a local day", () => {
+    expect(dueDayIn("2026-12-20", "America/Los_Angeles")).toBe("2026-12-20");
+    expect(dueDayIn("2026-12-20T23:30:00Z", "Europe/Paris")).toBe("2026-12-21");
+    expect(dueDayIn("2026-12-20T23:30:00Z", "UTC")).toBe("2026-12-20");
+    expect(dueDayIn("soon")).toBeNull();
   });
 });

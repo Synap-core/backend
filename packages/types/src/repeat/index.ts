@@ -19,7 +19,7 @@
  * Nothing is expanded ahead: {@link nextOccurrence} answers ONE next date when
  * the current item is closed or past due, and the next item is a real row.
  *
- * Pure and dependency-free (Intl only): safe in the pod, the renderer bundle,
+ * Pure (Intl and `../time` only): safe in the pod, the renderer bundle,
  * relay and the CLI. Every door that reads or writes `repeat` imports this.
  *
  * Choices this module makes (each named in the design):
@@ -34,6 +34,8 @@
  *    spring-forward gap skips (02:30) moves forward by the gap (03:30); a
  *    time the fall-back repeats takes its first instant.
  */
+
+import { isWholeDayValue } from "../time/zone.js";
 
 // ── Setting: what happens to a LATE item ───────────────────────────────────
 
@@ -547,10 +549,13 @@ export function dayInZone(at: Date, tz: string): string {
 
 // ── The next date ───────────────────────────────────────────────────────────
 
-/** A due value: whole-day (a calendar date) or an instant. */
+/**
+ * A due value: whole-day (a calendar date) or an instant. THE check of
+ * `@synap-core/types/time` ({@link isWholeDayValue}), so the repeat rule and
+ * the due rule (`dueAtIn`) never read one value two ways.
+ */
 export function isAllDayValue(value: string): boolean {
-  if (!value.includes("T") && !/\d{2}:\d{2}/.test(value)) return true;
-  return /T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?$/.test(value);
+  return isWholeDayValue(value);
 }
 
 /** Write date `date` in the SAME shape as `like` (a plain date or UTC midnight). */

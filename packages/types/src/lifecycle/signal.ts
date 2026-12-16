@@ -21,9 +21,12 @@
  *                       it turned red, no fix PR named), told to the session
  *                       of the PR that turned it red.
  *
- * Calendar time only (plan Q3.1): no business days, no time zones beyond UTC.
- * Pure: no imports at run time.
+ * Calendar time only (plan Q3.1): no business days. A date is cut in the
+ * thing's owner's day (time plan T1): the caller passes the owner's zone, UTC
+ * when none is known. Pure: imports only the time vocabulary.
  */
+
+import { DEFAULT_TIME_ZONE, dueAtIn } from "../time/zone.js";
 
 export const STATUS_SIGNALS = [
   "stuck",
@@ -48,36 +51,37 @@ export function isStatusSignal(value: unknown): value is StatusSignal {
 export const DATE_APPROACHING_DAYS = 3;
 
 const DAY_MS = 86_400_000;
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * When a bound date falls DUE, in ms: a date-only value (`2026-10-20`) at the
- * END of that day (UTC), so a thing due on the 20th is late from the 21st; a
- * timestamp at that instant. `null` when the value is not a date.
+ * When a bound date falls DUE, in ms, for an owner in `timeZone`: THE due rule
+ * (`dueAtIn`, `@synap-core/types/time`), the one repeating items' "past due"
+ * asks too. A date (`2026-10-20`, or that date at midnight UTC) at the END of
+ * that day in the zone, so a thing due on the 20th is late from the owner's
+ * 21st; a timestamp at that instant. `null` when the value is not a date.
  */
-export function dateDueAt(value: unknown): number | null {
-  if (typeof value !== "string" || value.trim() === "") return null;
-  const v = value.trim();
-  const at = Date.parse(DATE_ONLY.test(v) ? `${v}T00:00:00.000Z` : v);
-  if (!Number.isFinite(at)) return null;
-  return DATE_ONLY.test(v) ? at + DAY_MS : at;
+export function dateDueAt(
+  value: unknown,
+  timeZone: string = DEFAULT_TIME_ZONE
+): number | null {
+  return dueAtIn(value, timeZone);
 }
 
 /**
  * The date signal of a thing standing in a step bound to `value`: late once it
  * is due, approaching within {@link DATE_APPROACHING_DAYS} before, else null.
  * `beganAt` = when that state began (ISO): the due moment, or the start of
- * the approaching window.
+ * the approaching window. `timeZone` = the thing's owner's zone.
  */
 export function dateSignalOf(
   value: unknown,
-  now: number = Date.now()
+  now: number = Date.now(),
+  timeZone: string = DEFAULT_TIME_ZONE
 ): {
   signal: "late" | "approaching";
   dueAt: string;
   beganAt: string;
 } | null {
-  const due = dateDueAt(value);
+  const due = dateDueAt(value, timeZone);
   if (due === null) return null;
   const dueAt = new Date(due).toISOString();
   if (due <= now) return { signal: "late", dueAt, beganAt: dueAt };
