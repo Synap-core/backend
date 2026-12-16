@@ -146,7 +146,8 @@ export function receiverWidthClass(width: ReceiverWidth): string {
  * is: `pinsBar` must provably change the card, not only its signature.
  */
 export function receiverCardClass(pinsBar: boolean): string {
-  const base = "bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10";
+  const base =
+    "pa-glass bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10";
   return pinsBar ? `${base} overflow-visible` : base;
 }
 

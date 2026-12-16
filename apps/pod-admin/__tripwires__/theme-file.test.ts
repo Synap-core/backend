@@ -10,6 +10,7 @@ import {
   parseThemeFile,
   declaredSynapTokens,
 } from "../lib/theme-file";
+import { receiverCardClass } from "../app/_lib/receiver-shell";
 import { heroUIColors, readTokens } from "../lib/ochre-theme";
 
 /**
@@ -47,6 +48,14 @@ describe("a theme file holds tokens only", () => {
     ["a font in one mode only", ".dark { --pa-font-sans: system-ui; }"],
   ])("refuses %s", (_label, css) => {
     expect(parse(css).length).toBeGreaterThan(0);
+  });
+
+  it("collapses a value wrapped over several lines", () => {
+    const { file } = parseThemeFile(
+      ":root { --pa-font-sans:\n    system-ui,\n    sans-serif; }",
+      known
+    );
+    expect(file.root["--pa-font-sans"]).toBe("system-ui, sans-serif");
   });
 
   it("refuses a file over 32 KiB", () => {
@@ -99,6 +108,14 @@ describe("the compiled stylesheet", () => {
         /^(\/\*.*\*\/|:root(:root|\.light|\.dark) \{|\}| {2}--[a-z0-9-]+: [^;{}<>]+;|)$/
       );
     }
+  });
+
+  it("the glass hook is on a real surface and sets only a backdrop", () => {
+    expect(receiverCardClass(false)).toContain("pa-glass");
+    const css = readFileSync(join(ROOT, "app/globals.css"), "utf8");
+    const rule = /\n\.pa-glass \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("backdrop-filter");
+    expect(rule).not.toMatch(/background|box-shadow/);
   });
 
   it("refuses a palette whose text is unreadable", () => {

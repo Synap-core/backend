@@ -59,11 +59,9 @@ export const PA_TOKENS = {
   "pa-dur-base": "any",
   "pa-dur-slow": "any",
   "pa-press-scale": "any",
-  /** Glass: `.pa-glass` (globals.css) reads these. */
+  /** Glass: the `.pa-glass` backdrop (globals.css) reads these. */
   "pa-glass-blur": "any",
   "pa-glass-saturate": "any",
-  "pa-glass-fill": "any",
-  "pa-glass-edge": "any",
 } as const;
 
 type PaToken = keyof typeof PA_TOKENS;
@@ -183,7 +181,11 @@ export function parseThemeFile(
         continue;
       }
       const name = decl.slice(0, colon).trim();
-      const value = decl.slice(colon + 1).trim();
+      // A long value may wrap over lines: one space, so the output is one line.
+      const value = decl
+        .slice(colon + 1)
+        .replace(/\s+/g, " ")
+        .trim();
       if (name.startsWith("--synap-")) {
         if (!known.has(name)) {
           errors.push(

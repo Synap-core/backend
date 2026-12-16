@@ -30,51 +30,12 @@ body {
 }
 
 /* ----------------------------------------------------------------------
- * Glass icon — visionOS material (verbatim port from Eve).
- *   1. Brand color base via inline `style.background`.
- *   2. 1px white inner ring at 18% — implies glass thickness.
- *   3. Top-edge linear-gradient highlight — system specular stand-in.
- *
- * NO drop shadow. NO ::before glossy reflection. NO bottom-shade gradient.
- * ------------------------------------------------------------------- */
-.glass-icon {
-  position: relative;
-  isolation: isolate;
-  border-radius: 8px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-  transition:
-    transform 200ms ease-out,
-    box-shadow 200ms ease-out;
-  overflow: hidden;
-}
-.glass-icon::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    transparent 50%
-  );
-  pointer-events: none;
-  z-index: 1;
-}
-.glass-icon > * {
-  position: relative;
-  z-index: 2;
-}
-.glass-icon:hover {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
-}
-
-/* ----------------------------------------------------------------------
- * Glass — a material a theme file turns on (--pa-glass-*). With none set the
- * blur is 0 and the fill is the card, so the default look is unchanged.
+ * Glass: the backdrop of a translucent surface, turned on by a theme file
+ * (--pa-glass-blur / --pa-glass-saturate). It sets NO fill and NO shadow: the
+ * surface keeps its own translucent fill and ring, so with no theme the blur is
+ * 0 and the look is unchanged. A surface adopts it by carrying the class.
  * ------------------------------------------------------------------- */
 .pa-glass {
-  background-color: var(--pa-glass-fill, var(--synap-paper));
-  box-shadow: inset 0 0 0 1px var(--pa-glass-edge, transparent);
   -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
     saturate(var(--pa-glass-saturate, 100%));
   backdrop-filter: blur(var(--pa-glass-blur, 0px))
@@ -82,7 +43,6 @@ body {
 }
 @media (prefers-reduced-transparency: reduce) {
   .pa-glass {
-    background-color: var(--synap-paper);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }

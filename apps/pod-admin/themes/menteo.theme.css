@@ -11,13 +11,42 @@
   --pa-radius-large: 24px;
 
   /* Type: SF on Apple devices, a rounded face for headings (Menteo --font-text / --font-round). */
-  --pa-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  --pa-font-heading: ui-rounded, "SF Pro Rounded", Nunito, system-ui, -apple-system, sans-serif;
+  --pa-font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+    sans-serif;
+  --pa-font-heading:
+    ui-rounded, "SF Pro Rounded", Nunito, system-ui, -apple-system, sans-serif;
   --pa-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Motion: --ease-ios, --dur-fast/base/slow, --press-scale-card. */
   --pa-ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --pa-ease-spring: linear(0, 0.049, 0.157, 0.285, 0.411, 0.526, 0.624, 0.706, 0.772, 0.825, 0.867, 0.899, 0.924, 0.943, 0.957, 0.968, 0.976, 0.983, 0.987, 0.99, 0.993, 0.995, 0.996, 0.997, 1);
+  --pa-ease-spring: linear(
+    0,
+    0.049,
+    0.157,
+    0.285,
+    0.411,
+    0.526,
+    0.624,
+    0.706,
+    0.772,
+    0.825,
+    0.867,
+    0.899,
+    0.924,
+    0.943,
+    0.957,
+    0.968,
+    0.976,
+    0.983,
+    0.987,
+    0.99,
+    0.993,
+    0.995,
+    0.996,
+    0.997,
+    1
+  );
   --pa-dur-fast: 160ms;
   --pa-dur-base: 260ms;
   --pa-dur-slow: 420ms;
@@ -80,12 +109,10 @@
   --synap-theme-shadow-base: rgba(52, 40, 25, 1);
 
   --synap-elevation-card: 0 1px 2px rgba(52, 40, 25, 0.06);
-  --synap-elevation-card-hover: 0 10px 30px rgba(52, 40, 25, 0.09), 0 1px 2px rgba(52, 40, 25, 0.06);
+  --synap-elevation-card-hover:
+    0 10px 30px rgba(52, 40, 25, 0.09), 0 1px 2px rgba(52, 40, 25, 0.06);
   --synap-elevation-overlay: 0 14px 34px rgba(52, 40, 25, 0.12);
   --synap-elevation-floating: 0 30px 80px rgba(40, 30, 20, 0.25);
-
-  --pa-glass-fill: rgba(255, 255, 255, 0.55);
-  --pa-glass-edge: rgba(255, 255, 255, 0.8);
 }
 
 .dark {
@@ -138,10 +165,8 @@
   --synap-theme-shadow-base: rgba(0, 0, 0, 1);
 
   --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --synap-elevation-card-hover: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --synap-elevation-card-hover:
+    0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.3);
   --synap-elevation-overlay: 0 14px 34px rgba(0, 0, 0, 0.35);
   --synap-elevation-floating: 0 30px 80px rgba(0, 0, 0, 0.5);
-
-  --pa-glass-fill: rgba(42, 40, 36, 0.55);
-  --pa-glass-edge: rgba(255, 255, 255, 0.08);
 }
