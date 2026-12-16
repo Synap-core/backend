@@ -123,6 +123,31 @@ vi.mock("../../../utils/domain-mutation.js", () => ({
   },
 }));
 
+// A drop RELEASES a `blocked_by` row (L5): the release write (row lock,
+// state move, its transition owed in the outbox) runs for real in
+// blocked-by-release.pglite; here it is captured, and answers the queued rows.
+const releases: Array<{ selector: unknown; reason: unknown }> = [];
+vi.mock("../links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releaseLinks: async (
+    _tx: unknown,
+    selector: unknown,
+    opts: { reason: unknown }
+  ) => {
+    releases.push({ selector, reason: opts.reason });
+    return {
+      rows: (queue.shift() ?? []) as Array<{ id: string }>,
+      afterCommit: async () => {},
+    };
+  },
+}));
+// Its Wait (R3b): bound and ended for real in blocked-by-release.pglite.
+vi.mock("../blocked-by-waits.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  bindBlockedByWait: async () => "bound" as const,
+  endBlockedByWaits: async () => 0,
+}));
+
 const stamps: Array<Record<string, unknown>> = [];
 vi.mock("../../proposals/stamp-materialized.js", () => ({
   stampAutoApprovedCreate: async (o: Record<string, unknown>) => {
@@ -156,6 +181,7 @@ beforeEach(() => {
   deletes.length = 0;
   mutations.length = 0;
   stamps.length = 0;
+  releases.length = 0;
   visibility.mockClear();
   oneEnd.mockClear();
   oneEnd.mockResolvedValue(null);
@@ -239,7 +265,7 @@ describe("validateDependencyEdge — the endpoint floor", () => {
   it("M1: removing floors ONLY the blocked end — a blocker the owner cannot see can still be dropped", async () => {
     visibility.mockResolvedValue({ status: 404, error: "Track not found" });
     queue.push([{ w: "ws-1", o: U }]); // from-end home
-    queue.push([{ id: "link-1", workspaceId: "ws-1" }]); // delete … returning
+    queue.push([{ id: "link-1", workspaceId: "ws-1" }]); // the released row
     const r = await governedRemoveDependencyLink({
       edge,
       userId: U,
@@ -362,9 +388,9 @@ describe("governedDependencyLink — governance + event", () => {
     });
   });
 
-  it("delete emits link.delete per removed row", async () => {
+  it("a removal RELEASES the edge with its reason, never a delete (L5)", async () => {
     queue.push([{ w: "ws-1" }]);
-    queue.push([{ id: "link-3", workspaceId: "ws-1" }]);
+    queue.push([{ id: "link-3", workspaceId: "ws-1" }]); // the released row
     const r = await governedRemoveDependencyLink({
       edge,
       userId: U,
@@ -372,11 +398,10 @@ describe("governedDependencyLink — governance + event", () => {
     });
     expect(r).toEqual({ status: "removed", removed: 1 });
     expect(gate.mock.calls[0]![0]).toMatchObject({ action: "delete" });
-    expect(mutations[0]).toMatchObject({
-      subjectType: "link",
-      action: "delete",
-      subjectId: "link-3",
-    });
+    expect(releases).toEqual([
+      { selector: { edge }, reason: "Removed (no reason given)" },
+    ]);
+    expect(deletes).toHaveLength(0);
   });
 });
 

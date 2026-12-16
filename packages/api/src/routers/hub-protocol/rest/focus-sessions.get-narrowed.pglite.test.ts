@@ -84,7 +84,12 @@ function ddlFor(table: PgTable): string {
       : "";
     return `"${c.name}" ${type}${key}`;
   });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 async function seedSession(

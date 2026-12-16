@@ -430,11 +430,12 @@ describe("goals in the one plan (P7)", () => {
     const waits = async (from: string) =>
       (
         await q<{ to_type: string; to_id: string }>(
-          `select to_type, to_id from links where link_type = 'blocked_by' and from_type = 'session' and from_id = $1 order by to_type`,
+          `select to_type, to_id from links where link_type = 'blocked_by' and state = 'active' and from_type = 'session' and from_id = $1 order by to_type`,
           [from]
         )
       ).rows.map((r) => `${r.to_type}:${r.to_id}`);
-    // The old blocker is gone, the decision is in; the new step waits on the goal.
+    // The old blocker no longer holds (released, kept as history: L5), the
+    // decision is in; the new step waits on the goal.
     expect(await waits(step)).toEqual([`entity:${decision}`]);
     expect(await waits(term)).toEqual([`track:${born[goalName].id}`]);
     const [row] = (

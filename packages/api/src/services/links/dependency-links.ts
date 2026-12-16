@@ -1127,12 +1127,13 @@ function withArmOption<T extends { metadata: unknown }>(
  */
 export async function followReplacements(
   start: readonly DependencyNodeRef[],
-  seen: Set<string>
+  seen: Set<string>,
+  reader: DependencyReader = db
 ): Promise<DependencyEdge[]> {
   const walked: DependencyEdge[] = [];
   let frontier: DependencyNodeRef[] = [...start];
   for (let hop = 0; hop < MAX_REPLACEMENT_HOPS && frontier.length; hop++) {
-    const rows = await db
+    const rows = await reader
       .select({
         fromType: links.fromType,
         fromId: links.fromId,
@@ -1172,13 +1173,23 @@ export async function followReplacements(
  */
 export interface DependencyReadOptions {
   roster?: boolean;
+  /**
+   * Where the reads run: a caller inside a transaction (the `release_link`
+   * effect, in its Wait's) passes its executor, so the read sees that
+   * transaction and never waits on it. Default: the pod's `db`.
+   */
+  executor?: DependencyReader;
 }
+
+/** The one thing a dependency read needs of its executor. */
+export type DependencyReader = Pick<typeof db, "select">;
 
 async function readStates(
   refs: readonly DependencyNodeRef[],
   userId: string,
   opts: DependencyReadOptions = {}
 ): Promise<Map<string, DependencyNodeState>> {
+  const reader = opts.executor ?? db;
   const out = new Map<string, DependencyNodeState>();
   const idsOf = (kind: string) => [
     ...new Set(refs.filter((r) => r.kind === kind).map((r) => r.id)),
@@ -1189,7 +1200,7 @@ async function readStates(
   if (sessionIds.length) {
     const visible = new Set(
       (
-        await db
+        await reader
           .select({ id: focusSessions.id })
           .from(focusSessions)
           .where(
@@ -1200,7 +1211,7 @@ async function readStates(
           )
       ).map((r) => r.id)
     );
-    const rows = await db
+    const rows = await reader
       .select({
         id: focusSessions.id,
         status: focusSessions.status,
@@ -1235,7 +1246,7 @@ async function readStates(
   if (entityIds.length) {
     const visible = new Set(
       (
-        await db
+        await reader
           .select({ id: entities.id })
           .from(entities)
           .where(
@@ -1243,7 +1254,7 @@ async function readStates(
           )
       ).map((r) => r.id)
     );
-    const rows = await db
+    const rows = await reader
       .select({
         id: entities.id,
         title: entities.title,
@@ -1286,7 +1297,7 @@ async function readStates(
   if (trackIds.length) {
     const visible = new Set(
       (
-        await db
+        await reader
           .select({ id: projectTracks.id })
           .from(projectTracks)
           .where(
@@ -1297,7 +1308,7 @@ async function readStates(
           )
       ).map((r) => r.id)
     );
-    const rows = await db
+    const rows = await reader
       .select({
         id: projectTracks.id,
         status: projectTracks.status,
@@ -1336,8 +1347,9 @@ export async function readDependencyState(
   userId: string,
   opts: DependencyReadOptions = {}
 ): Promise<DependencyState> {
+  const reader = opts.executor ?? db;
   const declaredRows = (
-    await db
+    await reader
       .select({
         fromType: links.fromType,
         fromId: links.fromId,
@@ -1364,7 +1376,7 @@ export async function readDependencyState(
 
   // Follow `replaces` INTO the frontier: `X --replaces--> blocker`.
   const seen = new Set(declared.map(refKey));
-  edges.push(...(await followReplacements(declared, seen)));
+  edges.push(...(await followReplacements(declared, seen, opts.executor)));
 
   const refs = [...seen].map((k) => {
     const i = k.indexOf(":");

@@ -67,7 +67,10 @@ import {
   type LinkExecutor,
   type LinkTransaction,
 } from "./links-service.js";
-import { readDependencyState } from "./dependency-links.js";
+import {
+  readDependencyState,
+  type DependencyReader,
+} from "./dependency-links.js";
 
 const logger = createLogger({ module: "blocked-by-waits" });
 
@@ -194,11 +197,15 @@ export async function endBlockedByWaits(
  */
 async function stillHolds(
   link: { fromType: string; fromId: string; toType: string; toId: string },
-  userId: string
+  userId: string,
+  executor: DependencyReader
 ): Promise<"not_delivered" | "held_by_replacement" | "still_open" | null> {
   const state = await readDependencyState(
     { kind: link.fromType, id: link.fromId },
-    userId
+    userId,
+    // In the Wait's transaction: it sees what that transaction sees, and a
+    // one-connection pod (PGlite) never waits on itself.
+    { executor }
   );
   const held = state.openBlockers.find((b) => {
     const declared = b.replaces ?? b;
@@ -240,7 +247,11 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     if (row.linkType !== DEPENDENCY_LINK_TYPE) {
       return { status: "lost", outcomeCode: "not_a_dependency" };
     }
-    const holds = await stillHolds(row, wait.userId);
+    const holds = await stillHolds(
+      row,
+      wait.userId,
+      tx as unknown as DependencyReader
+    );
     if (holds) return { status: "lost", outcomeCode: holds };
     const write = await releaseLinks(
       tx as unknown as LinkTransaction,

@@ -103,7 +103,13 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { eventOutbox, focusSessions, links, proposals } from "@synap/database";
+import {
+  eventOutbox,
+  focusSessions,
+  lifecycleTransitionOutbox,
+  links,
+  proposals,
+} from "@synap/database";
 
 const { sessionHandlers } = await import("../handlers/session.js");
 
@@ -120,7 +126,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -162,7 +173,14 @@ async function call(
 
 describe("synap_update_session — blockers on a running session", () => {
   beforeAll(async () => {
-    for (const t of [eventOutbox, focusSessions, links, proposals]) {
+    for (const t of [
+      eventOutbox,
+      focusSessions,
+      links,
+      proposals,
+      // A dropped blocker is RELEASED (L5): its state move is owed here.
+      lifecycleTransitionOutbox,
+    ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
     // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.
