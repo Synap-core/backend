@@ -583,6 +583,60 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     ]);
   });
 
+  it("a date-only answerBy's Wait fires at the owner's day start, never at UTC midnight (the evaluator reads the owner's zone)", async () => {
+    registerWaitEffect("settle_arms", decisionTimeoutWaitEffect);
+    await setZone(AUCKLAND);
+    // The 25th starts in Auckland at 24 Nov 11:00 UTC.
+    const id = await decision({
+      answerBy: "2026-11-25",
+      defaultOption: "bootstrap",
+    });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    const [w] = (
+      await q<{ id: string; until_at: Date }>(
+        `select id, until_at from waits where origin = 'decision_timeout' and subject_id = $1`,
+        [id]
+      )
+    ).rows;
+    expect(new Date(w!.until_at).toISOString()).toBe(
+      "2026-11-24T11:00:00.000Z"
+    );
+    const judge = (at: string) =>
+      evaluateWait({ waitId: w!.id, eventId: null, why: "due" }, new Date(at));
+    expect(await judge("2026-11-24T10:59:00.000Z")).toBe("waiting");
+    expect(await judge("2026-11-24T11:00:30.000Z")).toBe("fired");
+    expect(await statusOf(id)).toBe("accepted");
+  });
+
+  it("any door that names no zone: a calendar-day Wait is due at the OWNER's day start (createWait reads it); an instant needs none", async () => {
+    const { createWait, db } = await import("@synap/database");
+    await setZone(AUCKLAND);
+    const bind = (date: string) =>
+      createWait(db, {
+        userId: OWNER,
+        subjectType: "entity",
+        subjectId: randomUUID(),
+        until: { date },
+        then: { kind: "notify" },
+        origin: "test",
+      });
+    const day = await bind("2026-11-25");
+    expect(day.status).toBe("created");
+    expect(day.status === "created" && day.wait.untilAt?.toISOString()).toBe(
+      "2026-11-24T11:00:00.000Z"
+    );
+    const instant = await bind("2026-11-25T09:00:00.000Z");
+    expect(
+      instant.status === "created" && instant.wait.untilAt?.toISOString()
+    ).toBe("2026-11-25T09:00:00.000Z");
+    await setZone("UTC");
+    const utc = await bind("2026-11-25");
+    expect(utc.status === "created" && utc.wait.untilAt?.toISOString()).toBe(
+      "2026-11-25T00:00:00.000Z"
+    );
+  });
+
   it("the horizon reads answerBy as a time, not text: `2026-11-24T20:00+10:00` (10:00 UTC, within 24 h) gets its Wait", async () => {
     // As text it sorts after the horizon `2026-11-24T12:00:00.000Z`.
     const id = await decision({
