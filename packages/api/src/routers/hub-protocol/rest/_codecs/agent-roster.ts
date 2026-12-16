@@ -79,6 +79,64 @@ export const LeanRosterSchema = z.object({
   orchestrator: OrchestratorSchema,
 });
 
+const ComputerSchema = z.object({
+  agentUserId: z.string().nullable(),
+  name: z.string(),
+  belongsTo: z.string().nullable(),
+});
+
+/** One agent of the FULL roster (`detail=full`, `agentUsers.roster`). */
+export const FullRosterAgentSchema = z
+  .object({
+    agentUserId: z.string(),
+    name: z.string().nullable(),
+    agentType: z.string().nullable(),
+    duty: RoleSchema.nullable().describe(
+      "The old field: `roles.default` carries the same."
+    ),
+    roles: z.object({
+      default: RoleSchema.nullable(),
+      also: z.array(RoleSchema),
+    }),
+    orchestrator: z.boolean(),
+    computer: ComputerSchema.nullable(),
+    lastSeenOn: z.string().nullable(),
+    reach: z.string(),
+    canTakeYourWork: z.boolean(),
+    whyNot: z.string().nullable(),
+    live: z.boolean(),
+    paused: z.boolean(),
+    lastSeenAt: z.string().nullable(),
+    servedAt: z.string().nullable(),
+    nobodyRuns: z
+      .boolean()
+      .nullable()
+      .describe("true = nothing runs it now; null = not measured."),
+    open: z.record(z.string(), z.unknown()).nullable(),
+    template: z.record(z.string(), z.unknown()).nullable(),
+    wake: z.object({
+      state: z.enum(["awake", "can_wake", "cant_wake"]),
+      how: z.string().nullable(),
+      why: z.string().nullable(),
+    }),
+    allowedWork: z.array(z.string()),
+    handOff: z.enum(["direct", "asks_you", "blocked"]),
+    handOffReason: z.string().nullable(),
+  })
+  .passthrough();
+
+export const FullRosterSchema = z.object({
+  agents: z.array(FullRosterAgentSchema),
+  computers: z.array(ComputerSchema.extend({ agents: z.number() })),
+  orchestrator: OrchestratorSchema,
+});
+
+/** GET /agents/roster: lean (the default) or full (`detail=full`). */
+export const RosterResponseSchema = z.union([
+  LeanRosterSchema,
+  FullRosterSchema,
+]);
+
 export const SetOrchestratorBodySchema = z.object({
   agentUserId: z
     .string()

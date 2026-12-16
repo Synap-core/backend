@@ -132,6 +132,9 @@ export interface HandoffAgent {
    * can hand work "to my reviewer" without guessing from names. `null` =
    * General, the engine's own agent. A value the catalog no longer lists
    * shows its slug, never null.
+   *
+   * The OLD field: `roles.default` carries the same thing. Kept for the
+   * readers that already read `duty`; a new reader reads `roles`.
    */
   duty: { slug: string; label: string; sentence: string | null } | null;
   /**
@@ -140,7 +143,7 @@ export interface HandoffAgent {
    */
   roles: HandoffRoles;
   /**
-   * The person's designated orchestrator (`user_preferences`, 0529): the
+   * The person's designated orchestrator (`user_preferences`, 0534): the
    * agent they named, else their Synap AI. At most one row is `true`.
    */
   orchestrator: boolean;
@@ -511,15 +514,14 @@ export async function readAgentsForHandoff(
       : null,
     rolesRead,
     // The duty catalog names each agent's roles — personalities, pod-wide
-    // or its person's own (0506); read only when some agent holds one. A
-    // failed read never costs the roster (the slug still shows).
-    rolesRead.then((byId): AgentDuty[] | Promise<AgentDuty[]> =>
-      [...byId.values()].some((r) => r.default || r.also.length > 0)
-        ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
-            (): AgentDuty[] => []
-          )
-        : []
-    ),
+    // or its person's own (0506); read beside the roles, never after them
+    // (one round trip). A failed read never costs the roster (the slug
+    // still shows).
+    v.agentIds.length > 0
+      ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
+          (): AgentDuty[] => []
+        )
+      : Promise.resolve<AgentDuty[]>([]),
     // What each may be handed, from the templates above and the computers
     // already read (every agent's host is among `machineRows`): no second read.
     installedRead.then((installed) =>
@@ -528,7 +530,7 @@ export async function readAgentsForHandoff(
         hostMeta: new Map(v.machineRows.map((m) => [m.id, m.agentMetadata])),
       })
     ),
-    // The person's designated orchestrator (0529); null = Synap AI.
+    // The person's designated orchestrator (0534); null = Synap AI.
     readOrchestratorAgentId(userId),
   ]);
   const dutyOf = (role: string | null | undefined): HandoffRole | null => {

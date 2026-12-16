@@ -121,7 +121,7 @@ export interface UserPreference {
   onboardingCompleted: boolean;
   onboardingStep: string | null;
   homeLastSeenAt: Date | null;
-  /** The agent that orchestrates this person's work; null = Synap AI (0529). */
+  /** The agent that orchestrates this person's work; null = Synap AI (0534). */
   orchestratorAgentId: string | null;
   updatedAt: Date;
 }

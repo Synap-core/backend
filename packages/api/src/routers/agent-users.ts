@@ -1415,7 +1415,7 @@ export const agentUsersRouter = router({
 
   /**
    * Name (or clear with `null`, back to Synap AI) the agent that
-   * orchestrates the caller's work (0529, founder decisions of 15 Dec 2026):
+   * orchestrates the caller's work (0534, founder decisions of 15 Dec 2026):
    * any agent they own, not paused, one at a time. HUMAN-ONLY: an AI never
    * appoints the orchestrator, so every agent credential is refused before
    * anything is read. The roster then marks the row (`orchestrator: true`).

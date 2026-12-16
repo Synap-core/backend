@@ -1237,7 +1237,7 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
-  // The same roster with roles and the designated orchestrator (0529),
+  // The same roster with roles and the designated orchestrator (0534),
   // lean by default (`rest/agents.ts`, `readAgentsForHandoff`): what an
   // orchestrator (the intelligence service, an agent) reads to choose who
   // takes work. The person's own roster, which no space holds: the same

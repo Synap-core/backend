@@ -1,5 +1,5 @@
 /**
- * Hub Protocol REST — the person's roster and their orchestrator (0529):
+ * Hub Protocol REST — the person's roster and their orchestrator (0534):
  *
  *   GET /agents/roster        lean by default (what an orchestrator, the
  *                             intelligence service first, reads to choose who

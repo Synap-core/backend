@@ -10,7 +10,7 @@
  *                                     already is: given, open, quiet)
  *   GET  /agents/access-requests/:id  pending / allowed / declined / expired
  *
- * Who can take the person's work, and who orchestrates it (0529):
+ * Who can take the person's work, and who orchestrates it (0534):
  *   GET  /agents/roster               the roster with roles, lean by default
  *                                     (`readAgentsForHandoff` → `leanRoster`)
  *   PUT  /agents/orchestrator         { agentUserId | null } — a PERSON's act
@@ -65,7 +65,7 @@ import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
   AgentRosterQuerySchema,
-  LeanRosterSchema,
+  RosterResponseSchema,
   SetOrchestratorBodySchema,
   SetOrchestratorResultSchema,
 } from "./_codecs/agent-roster.js";
@@ -202,7 +202,7 @@ export function registerAgentsRoutes(app: HubHono): void {
     }
   });
 
-  // ── The roster with roles, and the designated orchestrator (0529) ───────
+  // ── The roster with roles, and the designated orchestrator (0534) ───────
   registerOpenApi(app, {
     method: "get",
     path: "/agents/roster",
@@ -213,7 +213,10 @@ export function registerAgentsRoutes(app: HubHono): void {
       "`detail=lean` (default) is what choosing who takes work needs; `detail=full` is every field (`agentUsers.roster`). The same read as MCP `synap_list_agents`.",
     request: { query: AgentRosterQuerySchema },
     responses: {
-      200: { description: "The roster", schema: LeanRosterSchema },
+      200: {
+        description: "The roster: lean (default), or full with `detail=full`",
+        schema: RosterResponseSchema,
+      },
       400: { description: "Invalid detail", schema: ErrorSchema },
       403: { description: "Missing scope", schema: ErrorSchema },
     },

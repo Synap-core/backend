@@ -1144,12 +1144,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "home_last_seen_at",
     addedBy: "0333_user_preferences_home_last_seen.sql",
   },
-  // The person's designated orchestrator (0529). The roster selects it on
+  // The person's designated orchestrator (0534). The roster selects it on
   // every read (`orchestrator: true`), so a missing column 500s the roster.
   {
     table: "user_preferences",
     column: "orchestrator_agent_id",
-    addedBy: "0529_orchestrator_pointer.sql",
+    addedBy: "0534_orchestrator_pointer.sql",
   },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.

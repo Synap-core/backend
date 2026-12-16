@@ -1,5 +1,5 @@
 /**
- * The designated orchestrator (0529, founder decisions of 15 Dec 2026) on
+ * The designated orchestrator (0534, founder decisions of 15 Dec 2026) on
  * PGlite with every @synap/database table:
  *   - a person names one of their own agents: stored, read back, and the
  *     roster marks that row (`orchestrator: true`, at most one);
@@ -218,5 +218,26 @@ describe("the designated orchestrator — refused, nothing written", () => {
     expect(
       roster.agents.filter((a) => a.orchestrator).map((a) => a.agentUserId)
     ).toEqual([SYNAP_AI]);
+  });
+
+  it("an orchestrator paused after it was named reads as Synap AI until it is resumed", async () => {
+    await setOrchestrator({ callerId: OWNER, agentUserId: CODEX });
+    await q(`update users set agent_paused_at = now() where id = $1`, [CODEX]);
+    try {
+      // The pointer stays (the person named it); the reader skips it.
+      expect(await pointer()).toBe(CODEX);
+      expect(await readOrchestratorAgentId(OWNER)).toBeNull();
+      const roster = await readAgentsForHandoff(OWNER);
+      expect(roster.orchestrator).toEqual({
+        agentUserId: SYNAP_AI,
+        synapAi: true,
+      });
+      expect(
+        roster.agents.filter((a) => a.orchestrator).map((a) => a.agentUserId)
+      ).toEqual([SYNAP_AI]);
+    } finally {
+      await q(`update users set agent_paused_at = null where id = $1`, [CODEX]);
+    }
+    expect(await readOrchestratorAgentId(OWNER)).toBe(CODEX);
   });
 });

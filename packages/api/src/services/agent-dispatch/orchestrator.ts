@@ -4,7 +4,7 @@
  * Synap AI by default, switchable, one at a time.
  *
  * Stored on the person's own preferences row
- * (`user_preferences.orchestrator_agent_id`, 0529). NULL = Synap AI (the
+ * (`user_preferences.orchestrator_agent_id`, 0534). NULL = Synap AI (the
  * person's personal agent). One row per person, so one orchestrator at a
  * time.
  *
@@ -29,6 +29,7 @@ import {
   db,
   drizzleSql,
   eq,
+  isNull,
   notAnAppAgent,
   userPreferences,
   users,
@@ -39,7 +40,8 @@ import { ownAgentUserFilter } from "../agent-identity-service.js";
 
 /**
  * The agent that orchestrates `userId`'s work, or `null` = Synap AI. A
- * pointer naming an agent that is gone, or not theirs, reads null. One read.
+ * pointer naming an agent that is gone, not theirs (the one lineage door,
+ * `ownAgentUserFilter`), or paused since it was named reads null. One read.
  */
 export async function readOrchestratorAgentId(
   userId: string
@@ -51,8 +53,8 @@ export async function readOrchestratorAgentId(
     .where(
       and(
         eq(userPreferences.userId, userId),
-        eq(users.userType, "agent"),
-        eq(users.createdByUserId, userId)
+        ownAgentUserFilter(userPreferences.orchestratorAgentId, userId),
+        isNull(users.agentPausedAt)
       )
     )
     .limit(1);

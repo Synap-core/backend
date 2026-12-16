@@ -19,7 +19,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { OFFICIAL_AGENT_DUTIES as CATALOG } from "@synap-core/types/agents";
 
-// The catalog as 0469 knew it: the orchestrator's duty came later (0529).
+// The catalog as 0469 knew it: the orchestrator's duty came later (0534).
 const OFFICIAL_AGENT_DUTIES = CATALOG.filter((d) => d.slug !== "orchestrator");
 import { agentDuties } from "./schema/agent-duties.js";
 import {

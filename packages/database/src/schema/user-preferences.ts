@@ -91,7 +91,7 @@ export const userPreferences = pgTable("user_preferences", {
   }),
 
   /**
-   * The agent that orchestrates this person's work (0529, founder decisions
+   * The agent that orchestrates this person's work (0534, founder decisions
    * of 15 Dec 2026): any agent they own, one at a time. Null = Synap AI (the
    * person's personal agent). Written only by the person-only door
    * (`agentUsers.setOrchestrator`); an agent never appoints it. A dangling id

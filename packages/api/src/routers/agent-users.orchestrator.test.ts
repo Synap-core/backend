@@ -1,5 +1,5 @@
 /**
- * `agentUsers.setOrchestrator` — the person-only door (0529, founder
+ * `agentUsers.setOrchestrator` — the person-only door (0534, founder
  * decisions of 15 Dec 2026): an AI never appoints the orchestrator. An agent
  * key and the intelligence service's internal key are refused BEFORE
  * anything is read or written; a key's grant bounds a person's key too; a

@@ -144,7 +144,7 @@ export const OFFICIAL_AGENT_DUTIES: readonly AgentDuty[] = [
     source: "official",
   },
   // The designated orchestrator's role (founder decisions, 15 Dec 2026;
-  // seeded by 0529, not 0469/0506): plans, hands each piece with a role,
+  // seeded by 0534, not 0469/0506): plans, hands each piece with a role,
   // follows, brings results to review. Not a worker: an orchestrator is
   // talked to (a chat app, Synap AI, an interactive agent), never woken.
   {

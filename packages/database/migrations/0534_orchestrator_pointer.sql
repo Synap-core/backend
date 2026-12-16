@@ -1,4 +1,4 @@
--- 0529 — The designated orchestrator (founder decisions, 15 Dec 2026,
+-- 0534 — The designated orchestrator (founder decisions, 15 Dec 2026,
 -- orchestration plan 50e1ee8e §2): any agent a person owns can be their
 -- orchestrator, Synap AI by default, switchable, one at a time.
 --

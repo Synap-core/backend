@@ -1,8 +1,8 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0529 — the designated
+ * REAL-POSTGRES (PGlite) test for migration 0534 — the designated
  * orchestrator (founder decisions, 15 Dec 2026):
  *   - `user_preferences` ends with exactly the drizzle columns, from the
- *     baseline alone and from a pod that booted before 0529; the boot
+ *     baseline alone and from a pod that booted before 0534; the boot
  *     coherence list names the pointer;
  *   - the `orchestrator` role is a pod-wide system personality exactly as
  *     `OFFICIAL_AGENT_DUTIES` declares it, on a pod that ran 0506 and on a
@@ -26,9 +26,9 @@ const read = (f: string) =>
 const M0469 = read("0469_agent_duties.sql");
 const M0471 = read("0471_personalities.sql");
 const M0506 = read("0506_personalities_one_object.sql");
-const M0529 = read("0529_orchestrator_pointer.sql");
+const M0534 = read("0534_orchestrator_pointer.sql");
 const BASELINE = read("0000_baseline_schema.sql");
-const FILE = "0529_orchestrator_pointer.sql";
+const FILE = "0534_orchestrator_pointer.sql";
 
 const USERS = `CREATE TABLE users (id text PRIMARY KEY, name text, agent_role text);`;
 
@@ -41,8 +41,8 @@ function baselinePreferences(): string {
   return BASELINE.slice(from, to);
 }
 
-/** user_preferences as a pod had it before 0529 (the baseline without the pointer). */
-function preferencesBefore0529(): string {
+/** user_preferences as a pod had it before 0534 (the baseline without the pointer). */
+function preferencesBefore0534(): string {
   return baselinePreferences()
     .split("\n")
     .filter((l) => !l.includes("orchestrator_agent_id"))
@@ -89,22 +89,22 @@ const ORCHESTRATOR = OFFICIAL_AGENT_DUTIES.find(
 
 let pg: PGlite;
 beforeAll(async () => {
-  // A pod that booted before 0529: preferences without the pointer, and the
+  // A pod that booted before 0534: preferences without the pointer, and the
   // duties as 0506 left them.
   pg = new PGlite();
   await pg.exec(USERS);
-  await pg.exec(preferencesBefore0529());
+  await pg.exec(preferencesBefore0534());
   await pg.exec(`INSERT INTO user_preferences (user_id) VALUES ('alice');`);
   await pg.exec(M0469);
   await pg.exec(M0471);
   await pg.exec(M0506);
-  await pg.exec(M0529);
+  await pg.exec(M0534);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
 });
 
-describe("migration 0529 — the designated orchestrator", () => {
+describe("migration 0534 — the designated orchestrator", () => {
   it("adds the pointer: a pod that booted before ends with the drizzle columns, and so does the baseline", async () => {
     expect(declared).toContain("orchestrator_agent_id");
     expect(await columns(pg, "user_preferences")).toEqual(declared);
@@ -159,7 +159,7 @@ describe("migration 0529 — the designated orchestrator", () => {
   it("runs again without adding or changing anything", async () => {
     const before = (await pg.query(`SELECT * FROM personalities ORDER BY slug`))
       .rows;
-    await pg.exec(M0529);
+    await pg.exec(M0534);
     expect(
       (await pg.query(`SELECT * FROM personalities ORDER BY slug`)).rows
     ).toEqual(before);
@@ -167,11 +167,11 @@ describe("migration 0529 — the designated orchestrator", () => {
   });
 });
 
-describe("migration 0529 on a pod that already has its own orchestrator", () => {
+describe("migration 0534 on a pod that already has its own orchestrator", () => {
   it("keeps the pod's own pod-wide row: its name and words, never the catalog's", async () => {
     const own = new PGlite();
     await own.exec(USERS);
-    await own.exec(preferencesBefore0529());
+    await own.exec(preferencesBefore0534());
     await own.exec(M0469);
     await own.exec(M0471);
     await own.exec(M0506);
@@ -179,7 +179,7 @@ describe("migration 0529 on a pod that already has its own orchestrator", () => 
       INSERT INTO personalities (slug, name, instructions, scope, origin)
       VALUES ('orchestrator', 'Chief of staff', 'Our way.', 'pod', 'person');
     `);
-    await own.exec(M0529);
+    await own.exec(M0534);
     expect(await podRows(own, "orchestrator")).toEqual([
       expect.objectContaining({
         name: "Chief of staff",
@@ -191,8 +191,8 @@ describe("migration 0529 on a pod that already has its own orchestrator", () => 
   });
 });
 
-describe("migration 0529 on a fresh pod", () => {
-  it("the baseline, then 0469, 0471, 0506 and 0529: every official duty exists, once", async () => {
+describe("migration 0534 on a fresh pod", () => {
+  it("the baseline, then 0469, 0471, 0506 and 0534: every official duty exists, once", async () => {
     const fresh = new PGlite();
     await fresh.exec(USERS);
     await fresh.exec(baselinePreferences());
@@ -200,8 +200,8 @@ describe("migration 0529 on a fresh pod", () => {
     await fresh.exec(M0469);
     await fresh.exec(M0471);
     await fresh.exec(M0506);
-    await fresh.exec(M0529);
-    await fresh.exec(M0529);
+    await fresh.exec(M0534);
+    await fresh.exec(M0534);
     const { rows } = await fresh.query<{ slug: string; origin: string }>(
       `SELECT slug, origin FROM personalities WHERE scope = 'pod' ORDER BY slug`
     );
