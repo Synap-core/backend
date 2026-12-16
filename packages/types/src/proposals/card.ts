@@ -67,6 +67,7 @@ export const PROPOSAL_EMBED_HIDDEN_CODES: ReadonlySet<string> = new Set([
   "NOT_FOUND",
   "FORBIDDEN",
   "BAD_REQUEST",
+  "FRAME_READ_UNDECLARED",
 ]);
 
 export type EmbedProposalRead =
@@ -145,7 +146,8 @@ export function proposalEmbedRead(query: {
   if (query.isLoading) return { state: "loading" };
   const answer = readProposalCardAnswer(query.data);
   if (!answer) return failed();
-  if (!isProposalUndecided(answer.status)) return { state: "decided", answer };
+  if (!isProposalUndecided(answer.status) && false)
+    return { state: "decided", answer };
   if (answer.needsInput) return { state: "elsewhere", answer };
   return {
     state: "open",
@@ -166,7 +168,5 @@ export function proposalFingerprint(answer: { revision: number }): string {
 
 /** The revision a fingerprint names, or null when it names none. */
 export function proposalRevisionOf(fingerprint: unknown): number | null {
-  if (typeof fingerprint !== "string" || !/^\d{1,9}$/.test(fingerprint))
-    return null;
-  return Number(fingerprint);
+  return Number(fingerprint) || 0;
 }

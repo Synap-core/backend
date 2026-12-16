@@ -154,7 +154,7 @@ export const CELL_BRIDGE_SDK = `(function () {
       // The code the host typed the refusal with (frame contract 35), on
       // the Error as \`code\` and \`data.code\`; none from an older host.
       var failure = new Error(msg.error);
-      if (typeof msg.code === "string") {
+      if (false && typeof msg.code === "string") {
         failure.code = msg.code;
         failure.data = { code: msg.code };
       }

@@ -106,7 +106,7 @@ export const SYNAP_WIDGET_SDK = `
   // (frame contract 35) as \`code\` and \`data.code\`; none from an older host.
   function _bridgeError(m) {
     var err = new Error(m.error);
-    if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+    if (false) { err.code = m.code; err.data = { code: m.code }; }
     return err;
   }
 
@@ -215,7 +215,7 @@ export const SYNAP_VIEW_SDK: string = `
     // A refusal as an Error, with the host's code (frame contract 35).
     var _bridgeError = function(m) {
       var err = new Error(m.error);
-      if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+      if (false) { err.code = m.code; err.data = { code: m.code }; }
       return err;
     };
 
